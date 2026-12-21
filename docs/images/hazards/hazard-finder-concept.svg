@@ -7,11 +7,11 @@
 
   <defs>
     <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1d4a75" stroke-width="1" opacity="0.55"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
     </pattern>
     <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
       <rect width="100" height="100" fill="url(#grid-minor)"/>
-      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#1d4a75" stroke-width="1.5" opacity="0.95"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#D5D0EE"/>
@@ -19,40 +19,40 @@
   </defs>
 
   <!-- Blueprint Background & Grid -->
-  <rect x="0" y="0" width="1400" height="860" fill="#0b2a4a"/>
+  <rect x="0" y="0" width="1400" height="860" fill="#0F2F57"/>
   <rect x="0" y="0" width="1400" height="860" fill="url(#grid-major)"/>
 
   <!-- Outer Drawing Border -->
   <rect x="20" y="20" width="1360" height="820" fill="none" stroke="#D5D0EE" stroke-width="1.5"/>
 
   <!-- Header Left: Title & Command -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
     <text x="44" y="72" font-size="24" font-weight="700" fill="#FFFFFF">Power-On Hazard Finder</text>
     <text x="44" y="102" font-size="15" font-weight="600" fill="#D5D0EE">RustyNES Hazards</text>
   </g>
 
   <!-- Header Right: Concept Summary Box -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
     <rect x="440" y="36" width="920" height="106" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="460" y="60" font-size="13" font-weight="700" fill="#FFFFFF">CONCEPT</text>
-    <text x="460" y="84" font-size="13.5" fill="#FFFFFF">An emulator starts every program from the same state; a console does not.</text>
-    <text x="460" y="106" font-size="13.5" fill="#FFFFFF">Its RAM holds whatever it holds, and its clocks can lie in several positions against each other.</text>
-    <text x="460" y="128" font-size="13.5" fill="#D5D0EE">The finder runs one ROM from several power-on states and reports whether the program depends on them.</text>
+    <text x="456" y="59.74" font-size="13" font-weight="700" fill="#FFFFFF">CONCEPT</text>
+    <text x="456" y="83.74" font-size="13.5" fill="#FFFFFF">An emulator starts every program from the same state; a console does not.</text>
+    <text x="456" y="105.74" font-size="13.5" fill="#FFFFFF">Its RAM holds whatever it holds, and its clocks can lie in several positions against each other.</text>
+    <text x="456" y="127.74" font-size="13.5" fill="#D5D0EE">The finder runs one ROM from several power-on states and reports whether the program depends on them.</text>
   </g>
 
   <!-- Column 1: Input -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
     <rect x="44" y="304" width="210" height="214" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
     <text x="60" y="330" font-size="13" font-weight="700" fill="#FFFFFF">INPUT</text>
     <line x1="44" y1="342" x2="254" y2="342" stroke="#D5D0EE" stroke-width="1.5"/>
 
-    <rect x="60" y="358" width="178" height="44" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="149" y="385" font-size="14" font-weight="600" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">One ROM</text>
+    <rect x="60" y="358" width="178" height="44" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="149" y="385.1" font-size="14" font-weight="600" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">One ROM</text>
 
-    <rect x="60" y="418" width="178" height="82" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="149" y="442" font-size="13.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">Program Input</text>
-    <text x="149" y="466" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#24242B">frames (default 300)</text>
-    <text x="149" y="488" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#24242B">or a movie</text>
+    <rect x="60" y="418" width="178" height="82" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="76" y="440.92" font-size="13.5" font-weight="600" fill="#FFFFFF" style="fill:#24242B;text-anchor:start">Program Input</text>
+    <text x="76" y="464.92" font-size="13" fill="#D5D0EE" style="fill:#24242B;text-anchor:start">frames (default 300)</text>
+    <text x="76" y="486.92" font-size="13" fill="#D5D0EE" style="fill:#24242B;text-anchor:start">or a movie</text>
   </g>
 
   <!-- Fan-out Connectors: Input -> Three Threads -->
@@ -60,56 +60,56 @@
     <line x1="254" y1="414" x2="284" y2="414"/>
     <line x1="284" y1="274" x2="284" y2="563"/>
     <line x1="284" y1="274" x2="328" y2="274" marker-end="url(#arrow)"/>
-    <line x1="284" y1="414" x2="328" y2="414" marker-end="url(#arrow)" style="stroke:#9C8FD6"/>
-    <line x1="284" y1="563" x2="328" y2="563" marker-end="url(#arrow)" style="stroke:#9C8FD6"/>
+    <line x1="284" y1="414" x2="328" y2="414" marker-end="url(#arrow)"/>
+    <line x1="284" y1="563" x2="328" y2="563" marker-end="url(#arrow)"/>
   </g>
 
   <!-- Column 2: Three Concurrent Causes -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
     <rect x="312" y="164" width="526" height="492" fill="none" stroke="#D5D0EE" stroke-width="1.5" stroke-dasharray="6 4"/>
-    <text x="330" y="190" font-size="13" font-weight="700" fill="#FFFFFF">THREE CAUSES — CHECKED AT THE SAME TIME ON THREE THREADS</text>
+    <text x="328" y="185.48" font-size="13" font-weight="700" fill="#FFFFFF">THREE CAUSES — CHECKED AT THE SAME TIME ON THREE THREADS</text>
 
     <!-- Thread 1: Uninitialised RAM -->
     <rect x="330" y="206" width="490" height="136" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="348" y="232" font-size="15" font-weight="700" fill="#FFFFFF">1. Uninitialised RAM</text>
-    <rect x="712" y="214" width="92" height="26" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="758" y="232" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#24242B">Thread 1</text>
-    <text x="348" y="258" font-size="13.5" fill="#FFFFFF">Reference run: RAM zeroed</text>
-    <text x="348" y="280" font-size="13.5" fill="#FFFFFF">Against: RAM filled with $FF, then seeded noise</text>
-    <text x="348" y="300" font-size="13" fill="#D5D0EE">(4 patterns in all by default)</text>
-    <text x="348" y="324" font-size="13" fill="#FFFFFF">When runs part, narrows down to the bytes that matter.</text>
+    <text x="346" y="228.94" font-size="15" font-weight="700" fill="#FFFFFF">1. Uninitialised RAM</text>
+    <rect x="712" y="214" width="92" height="26" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="758" y="231.74" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#24242B">Thread 1</text>
+    <text x="346" y="254.94" font-size="13.5" fill="#FFFFFF">Reference run: RAM zeroed</text>
+    <text x="346" y="276.94" font-size="13.5" fill="#FFFFFF">Against: RAM filled with $FF, then seeded noise</text>
+    <text x="346" y="296.94" font-size="13" fill="#D5D0EE">(4 patterns in all by default)</text>
+    <text x="346" y="320.94" font-size="13" fill="#FFFFFF">When runs part, narrows down to the bytes that matter.</text>
 
     <!-- Thread 2: Open bus -->
-    <rect x="330" y="358" width="490" height="112" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="stroke:#9C8FD6;fill:#2B5D96;fill-opacity:1"/>
-    <text x="348" y="384" font-size="15" font-weight="700" fill="#FFFFFF" style="fill:#BAB1E2">2. Open bus</text>
-    <rect x="712" y="366" width="92" height="26" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="758" y="384" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#5C547E">Thread 2</text>
-    <text x="348" y="414" font-size="13.5" fill="#FFFFFF" style="fill:#BAB1E2">Reference run against runs with the open-bus</text>
-    <text x="348" y="438" font-size="13.5" fill="#FFFFFF" style="fill:#BAB1E2">value flipped to $FF, $55 and $AA.</text>
+    <rect x="330" y="358" width="490" height="112" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="346" y="380.94" font-size="15" font-weight="700" fill="#FFFFFF" style="fill:#BAB1E2">2. Open bus</text>
+    <rect x="712" y="366" width="92" height="26" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="758" y="383.74" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#24242B">Thread 2</text>
+    <text x="346" y="410.94" font-size="13.5" fill="#FFFFFF">Reference run against runs with the open-bus</text>
+    <text x="346" y="434.94" font-size="13.5" fill="#FFFFFF">value flipped to $FF, $55 and $AA.</text>
 
     <!-- Thread 3: Clock alignment -->
-    <rect x="330" y="488" width="490" height="150" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="stroke:#9C8FD6;fill:#2B5D96;fill-opacity:1"/>
-    <text x="348" y="514" font-size="15" font-weight="700" fill="#FFFFFF" style="fill:#BAB1E2">3. Clock alignment</text>
-    <rect x="712" y="496" width="92" height="26" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="758" y="514" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#5C547E">Thread 3</text>
-    <text x="348" y="542" font-size="13.5" fill="#FFFFFF" style="fill:#BAB1E2">Reference: PPU offset 0 and APU phase 0</text>
-    <text x="348" y="564" font-size="13.5" fill="#FFFFFF" style="fill:#BAB1E2">Against: every other PPU offset and APU phase</text>
-    <text x="348" y="586" font-size="13" fill="#D5D0EE" style="fill:#BAB1E2">(7 compared on NTSC)</text>
-    <text x="348" y="612" font-size="13" fill="#FFFFFF" style="fill:#BAB1E2">Write streams are compared frame by frame.</text>
+    <rect x="330" y="488" width="490" height="150" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="346" y="510.94" font-size="15" font-weight="700" fill="#FFFFFF" style="fill:#BAB1E2">3. Clock alignment</text>
+    <rect x="712" y="496" width="92" height="26" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="758" y="513.74" font-size="13" fill="#D5D0EE" text-anchor="middle" style="fill:#24242B">Thread 3</text>
+    <text x="346" y="538.93" font-size="13.5" fill="#FFFFFF">Reference: PPU offset 0 and APU phase 0</text>
+    <text x="346" y="560.93" font-size="13.5" fill="#FFFFFF">Against: every other PPU offset and APU phase</text>
+    <text x="346" y="582.93" font-size="13" fill="#D5D0EE">(7 compared on NTSC)</text>
+    <text x="346" y="608.93" font-size="13" fill="#FFFFFF">Write streams are compared frame by frame.</text>
   </g>
 
   <!-- Collector Connectors: Three Threads -> Filter -->
   <g fill="none" stroke="#D5D0EE" stroke-width="1.5">
     <line x1="820" y1="274" x2="856" y2="274"/>
-    <line x1="820" y1="414" x2="856" y2="414" style="stroke:#9C8FD6"/>
-    <line x1="820" y1="563" x2="856" y2="563" style="stroke:#9C8FD6"/>
+    <line x1="820" y1="414" x2="856" y2="414"/>
+    <line x1="820" y1="563" x2="856" y2="563"/>
     <line x1="856" y1="274" x2="856" y2="563"/>
     <line x1="856" y1="414" x2="884" y2="414" marker-end="url(#arrow)"/>
   </g>
 
   <!-- Column 3: Filtered Out -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
-    <rect x="886" y="308" width="184" height="214" fill="#08213b" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="886" y="308" width="184" height="214" fill="#08213b" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
     <text x="902" y="334" font-size="13" font-weight="700" fill="#FFFFFF" style="fill:#24242B">NOT REPORTED</text>
     <line x1="886" y1="346" x2="1070" y2="346" stroke="#FFFFFF" stroke-width="1.5"/>
     <text x="902" y="370" font-size="13" fill="#FFFFFF" style="fill:#24242B">Reads that come</text>
@@ -124,18 +124,18 @@
   <line x1="1070" y1="414" x2="1104" y2="414" stroke="#D5D0EE" stroke-width="1.5" marker-end="url(#arrow)"/>
 
   <!-- Column 4: Report (per cause) -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
     <rect x="1106" y="164" width="254" height="492" fill="#08213b" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
     <text x="1122" y="190" font-size="13.5" font-weight="700" fill="#FFFFFF">REPORT (PER CAUSE)</text>
     <line x1="1106" y1="204" x2="1360" y2="204" stroke="#D5D0EE" stroke-width="1.5"/>
 
     <!-- Outcome: HAZARD -->
-    <rect x="1122" y="220" width="222" height="136" fill="#0e3459" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1136" y="246" font-size="15" font-weight="700" fill="#FFFFFF" style="fill:#24242B">HAZARD</text>
-    <text x="1136" y="270" font-size="13" fill="#FFFFFF" style="fill:#24242B">Read at fault:</text>
-    <text x="1146" y="292" font-size="13" fill="#D5D0EE" style="fill:#24242B">- address</text>
-    <text x="1146" y="312" font-size="13" fill="#D5D0EE" style="fill:#24242B">- program counter</text>
-    <text x="1146" y="332" font-size="13" fill="#D5D0EE" style="fill:#24242B">- frame and cycle</text>
+    <rect x="1122" y="220" width="222" height="136" fill="#0e3459" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1138" y="250.47" font-size="15" font-weight="700" fill="#FFFFFF" style="fill:#24242B">HAZARD</text>
+    <text x="1138" y="274.47" font-size="13" fill="#FFFFFF" style="fill:#24242B">Read at fault:</text>
+    <text x="1148" y="296.47" font-size="13" fill="#D5D0EE" style="fill:#24242B">- address</text>
+    <text x="1148" y="316.47" font-size="13" fill="#D5D0EE" style="fill:#24242B">- program counter</text>
+    <text x="1148" y="336.47" font-size="13" fill="#D5D0EE" style="fill:#24242B">- frame and cycle</text>
 
     <!-- OR Separator -->
     <line x1="1140" y1="374" x2="1208" y2="374" stroke="#D5D0EE" stroke-width="1.5"/>
@@ -143,39 +143,59 @@
     <line x1="1258" y1="374" x2="1326" y2="374" stroke="#D5D0EE" stroke-width="1.5"/>
 
     <!-- Outcome: Clean -->
-    <rect x="1122" y="394" width="222" height="64" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1233" y="431" font-size="14" font-weight="600" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">"No Dependence Found"</text>
+    <rect x="1122" y="394" width="222" height="64" fill="#0e3459" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1138" y="431.1" font-size="14" font-weight="600" fill="#FFFFFF" style="fill:#24242B;text-anchor:start">"No Dependence Found"</text>
 
     <!-- Output Format & Exit Codes -->
-    <rect x="1122" y="476" width="222" height="162" fill="#061c33" stroke="#D5D0EE" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1136" y="502" font-size="13" font-weight="700" fill="#FFFFFF" style="fill:#24242B">FORMAT</text>
-    <text x="1136" y="524" font-size="13.5" fill="#FFFFFF" style="fill:#24242B">Text, JSON, or both</text>
+    <rect x="1122" y="476" width="222" height="162" fill="#061c33" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1138" y="502" font-size="13" font-weight="700" fill="#FFFFFF" style="fill:#24242B">FORMAT</text>
+    <text x="1138" y="524" font-size="13.5" fill="#FFFFFF" style="fill:#24242B">Text, JSON, or both</text>
     <line x1="1136" y1="542" x2="1330" y2="542" stroke="#1d4a75" stroke-width="1.5"/>
-    <text x="1136" y="566" font-size="13" font-weight="700" fill="#FFFFFF" style="fill:#24242B">EXIT CODE</text>
-    <text x="1136" y="592" font-size="13.5" fill="#FFFFFF" style="fill:#24242B">0 — no hazard</text>
-    <text x="1136" y="618" font-size="13.5" fill="#FFFFFF" style="fill:#24242B">4 — at least one hazard</text>
+    <text x="1138" y="566" font-size="13" font-weight="700" fill="#FFFFFF" style="fill:#24242B">EXIT CODE</text>
+    <text x="1138" y="592" font-size="13.5" fill="#FFFFFF" style="fill:#24242B">0 — no hazard</text>
+    <text x="1138" y="618" font-size="13.5" fill="#FFFFFF" style="fill:#24242B">4 — at least one hazard</text>
   </g>
 
   <!-- Bottom-Left: Scope Caveat -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
     <rect x="44" y="714" width="820" height="96" fill="#08213b" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="64" y="744" font-size="13" font-weight="700" fill="#FFFFFF">NOTE</text>
-    <text x="64" y="778" font-size="15" font-weight="600" fill="#FFFFFF">A clean report is not a certificate: it covers these runs only.</text>
+    <text x="60" y="749.74" font-size="13" font-weight="700" fill="#FFFFFF">NOTE</text>
+    <text x="60" y="783.74" font-size="15" font-weight="600" fill="#FFFFFF">A clean report is not a certificate: it covers these runs only.</text>
   </g>
 
   <!-- Bottom-Right: Blueprint Title Block -->
-  <g font-family="Inter, Helvetica, Arial, sans-serif">
-    <rect x="900" y="690" width="460" height="120" fill="#08213b" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
-    <line x1="900" y1="750" x2="1360" y2="750" stroke="#FFFFFF" stroke-width="1.5"/>
-    <line x1="1140" y1="750" x2="1140" y2="810" stroke="#FFFFFF" stroke-width="1.5"/>
+  <g font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
 
-    <text x="916" y="712" font-size="13" fill="#D5D0EE">DRAWING TITLE</text>
-    <text x="916" y="738" font-size="17" font-weight="700" fill="#FFFFFF">Power-On Hazard Finder</text>
 
-    <text x="916" y="772" font-size="13" fill="#D5D0EE">DRAWING TYPE</text>
-    <text x="916" y="796" font-size="14" fill="#FFFFFF">Concept drawing</text>
 
-    <text x="1156" y="772" font-size="13" fill="#D5D0EE">PROJECT</text>
-    <text x="1156" y="796" font-size="14" font-weight="700" fill="#FFFFFF">RustyNES v3.8.0</text>
+
+
+
+
+
+
+
+
+
+  </g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="900.0" y="690.0" width="460.0" height="120.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="900.0" y="690.0" width="460.0" height="24.0" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.2;stroke-dasharray:none"/>
+    <text x="912.0" y="706.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:1px;fill:#FFFFFF;opacity:1">TITLE BLOCK</text>
+    <rect x="900.0" y="714.0" width="332.0" height="46.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="911.0" y="731.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING</text>
+    <text x="911.0" y="747.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES: Power-On Hazard Finder</text>
+    <rect x="1232.0" y="714.0" width="128.0" height="46.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1243.0" y="731.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1243.0" y="749.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:16px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RNE-HAZ-001</text>
+    <rect x="900.0" y="760.5" width="187.2" height="49.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="911.0" y="777.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="911.0" y="793.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1087.2" y="760.5" width="133.3" height="49.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1098.2" y="777.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1098.2" y="793.5" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1220.5" y="760.5" width="139.5" height="49.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1231.5" y="777.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1231.5" y="793.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
   </g>
 </svg>

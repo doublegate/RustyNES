@@ -27,35 +27,35 @@
   <g id="title-block">
     <rect x="36" y="32" width="1528" height="82" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
     <text x="56" y="67" font-family="DejaVu Sans, Verdana, sans-serif" font-size="24" font-weight="bold" fill="#EFE6D2">RustyNES Release Lines</text>
-    <text x="56" y="96" font-family="DejaVu Sans, Verdana, sans-serif" font-size="15" fill="#B8B7C2">v1.0.0 to v3.8.0 "Slipstream", and the plan to v4.x</text>
+    <text x="56" y="96" font-family="DejaVu Sans, Verdana, sans-serif" font-size="15" fill="#B8B7C2">v1.0.0 to v3.8.0 <tspan style="font-weight:700">"Slipstream"</tspan>, and the plan to v4.x</text>
 
     <!-- Color Key -->
     <g id="color-key" font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
       <!-- v1.x -->
-      <rect x="1106" y="64" width="16" height="16" rx="2" fill="#1C3B7A" stroke="#9AB2E3" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="1130" y="77">v1.x</text>
+      <rect x="597.7" y="64.0" width="16" height="16" rx="2" fill="#1C3B7A" stroke="#9AB2E3" stroke-width="1.5" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+      <text x="621.7" y="77.0">v1.x</text>
 
       <!-- v2.x -->
-      <rect x="1186" y="64" width="16" height="16" rx="2" fill="#0E542E" stroke="#17874A" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="1210" y="77">v2.x</text>
+      <rect x="677.7" y="64.0" width="16" height="16" rx="2" fill="#0E542E" stroke="#17874A" stroke-width="1.5" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+      <text x="701.7" y="77.0">v2.x</text>
 
       <!-- v3.x -->
-      <rect x="1266" y="64" width="16" height="16" rx="2" fill="#D7263D" stroke="#EC97A2" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="1290" y="77">v3.x</text>
+      <rect x="757.7" y="64.0" width="16" height="16" rx="2" fill="#D7263D" stroke="#EC97A2" stroke-width="1.5" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
+      <text x="781.7" y="77.0">v3.x</text>
 
       <!-- MiSTer -->
-      <rect x="1346" y="64" width="16" height="16" rx="2" fill="#58131D" stroke="#C9939B" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="1370" y="77">MiSTer</text>
+      <rect x="837.7" y="64.0" width="16" height="16" rx="2" fill="#58131D" stroke="#C9939B" stroke-width="1.5" style="fill:#A3334A;fill-opacity:1;stroke:#D0A1A8;stroke-width:1.5"/>
+      <text x="861.7" y="77.0">MiSTer</text>
 
       <!-- current -->
-      <rect x="1448" y="64" width="16" height="16" rx="2" fill="#471922" stroke="#C59A2E" stroke-width="3" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="1474" y="77" fill="#E3CF9B" font-weight="bold">Current</text>
+      <rect x="939.7" y="64.0" width="16" height="16" rx="2" fill="#471922" stroke="#C59A2E" stroke-width="3" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:2"/>
+      <text x="965.7" y="77.0" fill="#F8AC62" font-weight="bold">Current</text>
     </g>
   </g>
 
   <!-- Section Caption above Shipped Lines (opaque backdrop keeps grid lines off text) -->
-  <rect x="34" y="121" width="444" height="22" fill="#0F2F57" style="fill:#A9C6EA;fill-opacity:1"/>
-  <text x="40" y="137" font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#B8B7C2" style="fill:#24242B">Shipped Lines (counts are versions with a CHANGELOG heading)</text>
+  <rect x="34" y="121" width="444" height="22" fill="#0F2F57" style="fill:#BFE3F7;fill-opacity:1"/>
+  <text x="256" y="136.74" font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#B8B7C2" style="fill:#24242B;text-anchor:middle">Shipped Lines (counts are versions with a CHANGELOG heading)</text>
 
   <!-- ============================================================ -->
   <!-- PANEL 1: v1.x line (Blue)                                    -->
@@ -63,37 +63,37 @@
   <g id="panel-v1">
     <rect x="36" y="148" width="340" height="520" fill="#1A2845" stroke="#9AB2E3" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="36" y="148" width="340" height="38" fill="#1C3B7A" stroke="#9AB2E3" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="52" y="173" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2">v1.x line</text>
+    <text x="52" y="172.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2">v1.x line</text>
 
     <!-- Summary -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#B8B7C2">
       <text x="52" y="210">31 versions,</text>
       <text x="52" y="229"><tspan font-family="DejaVu Sans Mono, monospace">v1.0.0</tspan> (2026-06-13)</text>
-      <text x="52" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v1.10.0</tspan> "Arcade" (2026-07-01)</text>
+      <text x="52" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v1.10.0</tspan> <tspan style="font-weight:700">"Arcade"</tspan> (2026-07-01)</text>
     </g>
 
     <line x1="52" y1="264" x2="360" y2="264" stroke="#9AB2E3" stroke-width="1" stroke-opacity="0.35"/>
 
     <!-- Bullets -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-      <rect x="52" y="281" width="5" height="5" fill="#9AB2E3" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="281" width="5" height="5" fill="#9AB2E3" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="66" y="288"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.0.0</tspan>: the cycle-accurate core</text>
 
-      <rect x="52" y="317" width="5" height="5" fill="#9AB2E3" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="317" width="5" height="5" fill="#9AB2E3" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="66" y="324"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.1.0</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.10.0</tspan>: additive,</text>
       <text x="66" y="344">off-by-default feature and platform</text>
       <text x="66" y="364">releases on the <tspan font-family="DejaVu Sans Mono, monospace">v1.0.0</tspan> core</text>
 
-      <rect x="52" y="395" width="5" height="5" fill="#9AB2E3" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="66" y="402"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.8.x</tspan> "Atlas":</text>
+      <rect x="52" y="395" width="5" height="5" fill="#9AB2E3" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="66" y="402"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.8.x</tspan> <tspan style="font-weight:700">"Atlas"</tspan>:</text>
       <text x="66" y="422" style="fill:#B5ADD2">the Android app train</text>
 
-      <rect x="52" y="453" width="5" height="5" fill="#9AB2E3" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="66" y="460"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.9.x</tspan> "Workshop":</text>
+      <rect x="52" y="453" width="5" height="5" fill="#9AB2E3" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="66" y="460"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.9.x</tspan> <tspan style="font-weight:700">"Workshop"</tspan>:</text>
       <text x="66" y="480">the iOS TestFlight train</text>
 
-      <rect x="52" y="511" width="5" height="5" fill="#9AB2E3" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="66" y="518"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.10.0</tspan> "Arcade":</text>
+      <rect x="52" y="511" width="5" height="5" fill="#9AB2E3" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="66" y="518"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v1.10.0</tspan> <tspan style="font-weight:700">"Arcade"</tspan>:</text>
       <text x="66" y="538" style="fill:#B5ADD2">the libretro core</text>
     </g>
   </g>
@@ -107,34 +107,34 @@
   <g id="panel-v2">
     <rect x="408" y="148" width="340" height="520" fill="#153226" stroke="#17874A" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="408" y="148" width="340" height="38" fill="#0E542E" stroke="#17874A" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="424" y="173" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2">v2.x line</text>
+    <text x="424" y="172.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2">v2.x line</text>
 
     <!-- Summary -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#B8B7C2">
       <text x="424" y="210">105 versions,</text>
-      <text x="424" y="229"><tspan font-family="DejaVu Sans Mono, monospace">v2.0.0</tspan> "Timebase" (2026-07-03)</text>
-      <text x="424" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v2.9.9</tspan> "Ballast" (2026-10-04)</text>
+      <text x="424" y="229"><tspan font-family="DejaVu Sans Mono, monospace">v2.0.0</tspan> <tspan style="font-weight:700">"Timebase"</tspan> (2026-07-03)</text>
+      <text x="424" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v2.9.9</tspan> <tspan style="font-weight:700">"Ballast"</tspan> (2026-10-04)</text>
     </g>
 
     <line x1="424" y1="264" x2="732" y2="264" stroke="#17874A" stroke-width="1" stroke-opacity="0.45"/>
 
     <!-- Bullets -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-      <rect x="424" y="281" width="5" height="5" fill="#17874A" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="438" y="288"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.0.0</tspan> "Timebase":</text>
+      <rect x="424" y="281" width="5" height="5" fill="#17874A" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="438" y="288"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.0.0</tspan> <tspan style="font-weight:700">"Timebase"</tspan>:</text>
       <text x="438" y="308" style="fill:#BAB1E2">one master clock,</text>
       <text x="438" y="328" style="fill:#BAB1E2">every-cycle bus access</text>
 
-      <rect x="424" y="359" width="5" height="5" fill="#17874A" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="438" y="366"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.1.x</tspan> "Fathom":</text>
+      <rect x="424" y="359" width="5" height="5" fill="#17874A" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="438" y="366"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.1.x</tspan> <tspan style="font-weight:700">"Fathom"</tspan>:</text>
       <text x="438" y="386">the accuracy line</text>
 
-      <rect x="424" y="417" width="5" height="5" fill="#17874A" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="438" y="424"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.5.0</tspan> "Fabric":</text>
+      <rect x="424" y="417" width="5" height="5" fill="#17874A" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="438" y="424"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.5.0</tspan> <tspan style="font-weight:700">"Fabric"</tspan>:</text>
       <text x="438" y="444">the MiSTer co-simulation programme</text>
       <text x="438" y="464">starts (RustyNES is the oracle)</text>
 
-      <rect x="424" y="495" width="5" height="5" fill="#17874A" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="424" y="495" width="5" height="5" fill="#17874A" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="438" y="502"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.6.x</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v2.9.x</tspan>:</text>
       <text x="438" y="522">the MiSTer core rungs, the audits,</text>
       <text x="438" y="542">the release-candidate path</text>
@@ -150,43 +150,43 @@
   <g id="panel-v3">
     <rect x="780" y="148" width="368" height="520" fill="#471922" stroke="#EC97A2" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="780" y="148" width="368" height="38" fill="#D7263D" stroke="#EC97A2" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="796" y="173" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF">v3.x line</text>
+    <text x="796" y="172.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF">v3.x line</text>
 
     <!-- Summary -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#B8B7C2">
       <text x="796" y="210">21 versions,</text>
-      <text x="796" y="229"><tspan font-family="DejaVu Sans Mono, monospace">v3.0.0</tspan> "Cornerstone" (2026-10-06)</text>
-      <text x="796" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> "Slipstream" (2026-12-20)</text>
+      <text x="796" y="229"><tspan font-family="DejaVu Sans Mono, monospace">v3.0.0</tspan> <tspan style="font-weight:700">"Cornerstone"</tspan> (2026-10-06)</text>
+      <text x="796" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> <tspan style="font-weight:700">"Slipstream"</tspan> (2026-12-20)</text>
     </g>
 
     <line x1="796" y1="264" x2="1132" y2="264" stroke="#EC97A2" stroke-width="1" stroke-opacity="0.35"/>
 
     <!-- Bullets -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-      <rect x="796" y="281" width="5" height="5" fill="#EC97A2" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="810" y="288"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.0.0</tspan> "Cornerstone":</text>
+      <rect x="796" y="281" width="5" height="5" fill="#EC97A2" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="810" y="288"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.0.0</tspan> <tspan style="font-weight:700">"Cornerstone"</tspan>:</text>
       <text x="810" y="308">the API major, a release-candidate</text>
       <text x="810" y="328" style="fill:#D0A1A8">FPGA core</text>
 
-      <rect x="796" y="359" width="5" height="5" fill="#EC97A2" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="796" y="359" width="5" height="5" fill="#EC97A2" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="810" y="366"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.1.0</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.8.0</tspan>:</text>
       <text x="810" y="386">oracle themes beside MiSTer phases</text>
       <text x="810" y="406">F1 to F4</text>
 
-      <rect x="796" y="437" width="5" height="5" fill="#EC97A2" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="810" y="444"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.7.5</tspan> "Sideband":</text>
+      <rect x="796" y="437" width="5" height="5" fill="#EC97A2" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="810" y="444"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.7.5</tspan> <tspan style="font-weight:700">"Sideband"</tspan>:</text>
       <text x="810" y="464">the EPSM (YMF288) sound board</text>
     </g>
 
     <!-- CURRENT Release Highlight Box (Gold) -->
     <g id="current-release-box">
-      <rect x="796" y="490" width="336" height="148" rx="4" fill="#471922" stroke="#C59A2E" stroke-width="3" style="fill:#A9C6EA;fill-opacity:1"/>
-      <text x="812" y="518" font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" font-weight="bold" fill="#E3CF9B" style="fill:#24242B"><tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.8.0</tspan> "Slipstream" (CURRENT)</text>
+      <rect x="796" y="490" width="336" height="148" rx="4" fill="#471922" stroke="#C59A2E" stroke-width="3" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:2"/>
+      <text x="812" y="518" font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" font-weight="bold" style="fill:#FFFFFF;opacity:1"><tspan font-family="DejaVu Sans Mono, monospace" style="fill:#FFFFFF;opacity:1">v3.8.0</tspan> "Slipstream" (CURRENT)</text>
       <line x1="812" y1="532" x2="1116" y2="532" stroke="#C59A2E" stroke-width="1" stroke-opacity="0.5"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="812" y="556" style="fill:#24242B">ghost races, 265 mapper families,</text>
-        <text x="812" y="578" style="fill:#24242B">the VRC7's FM sound,</text>
-        <text x="812" y="600" style="fill:#24242B">four-screen cartridges</text>
+        <text x="812" y="556" style="fill:#FFFFFF;opacity:1">ghost races, 265 mapper families,</text>
+        <text x="812" y="578" style="fill:#FFFFFF;opacity:1">the VRC7's FM sound,</text>
+        <text x="812" y="600" style="fill:#FFFFFF;opacity:1">four-screen cartridges</text>
       </g>
     </g>
   </g>
@@ -200,16 +200,16 @@
   <g id="panel-planned">
     <rect x="1180" y="148" width="384" height="816" fill="#34333A" stroke="#8E8D98" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="1180" y="148" width="384" height="38" fill="#58575E" stroke="#8E8D98" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="1196" y="173" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2">Planned (No Dates)</text>
+    <text x="1196" y="172.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2">Planned (No Dates)</text>
 
     <!-- Step 1 -->
     <g id="plan-step-1">
-      <rect x="1198" y="206" width="348" height="112" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1198" y="206" width="348" height="112" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#BFE3F7;fill-opacity:1"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="1212" y="232" font-weight="bold" style="fill:#24242B">1. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.9.0</tspan>:</text>
-        <text x="1212" y="253" style="fill:#24242B">the MiSTer RTL feature freeze,</text>
-        <text x="1212" y="274" style="fill:#24242B">the parity re-measure,</text>
-        <text x="1212" y="295" style="fill:#24242B">the release-candidate pair</text>
+        <text x="1214" y="235.24" font-weight="bold" style="fill:#24242B">1. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.9.0</tspan>:</text>
+        <text x="1214" y="256.24" style="fill:#24242B">the MiSTer RTL feature freeze,</text>
+        <text x="1214" y="277.24" style="fill:#24242B">the parity re-measure,</text>
+        <text x="1214" y="298.24" style="fill:#24242B">the release-candidate pair</text>
       </g>
     </g>
 
@@ -218,11 +218,11 @@
 
     <!-- Step 2 -->
     <g id="plan-step-2">
-      <rect x="1198" y="348" width="348" height="96" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1198" y="348" width="348" height="96" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#BFE3F7;fill-opacity:1"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="1212" y="376" font-weight="bold" style="fill:#24242B">2. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.9.x</tspan>:</text>
-        <text x="1212" y="398" style="fill:#24242B">distribution, signed leaderboards,</text>
-        <text x="1212" y="420" style="fill:#24242B"><tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.0.0</tspan> preparation</text>
+        <text x="1214" y="378.74" font-weight="bold" style="fill:#24242B">2. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.9.x</tspan>:</text>
+        <text x="1214" y="400.74" style="fill:#24242B">distribution, signed leaderboards,</text>
+        <text x="1214" y="422.74" style="fill:#24242B"><tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.0.0</tspan> preparation</text>
       </g>
     </g>
 
@@ -231,11 +231,11 @@
 
     <!-- Step 3 -->
     <g id="plan-step-3">
-      <rect x="1198" y="474" width="348" height="96" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1198" y="474" width="348" height="96" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#BFE3F7;fill-opacity:1"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="1212" y="502" font-weight="bold" style="fill:#24242B">3. The hardware release</text>
-        <text x="1212" y="524" style="fill:#24242B">(the last <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.9.x</tspan>):</text>
-        <text x="1212" y="546" style="fill:#24242B">the board session and the device runs</text>
+        <text x="1214" y="504.74" font-weight="bold" style="fill:#24242B">3. The hardware release</text>
+        <text x="1214" y="526.74" style="fill:#24242B">(the last <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v3.9.x</tspan>):</text>
+        <text x="1214" y="548.74" style="fill:#24242B">the board session and the device runs</text>
       </g>
     </g>
 
@@ -244,11 +244,11 @@
 
     <!-- Step 4 -->
     <g id="plan-step-4">
-      <rect x="1198" y="600" width="348" height="96" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1198" y="600" width="348" height="96" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#BFE3F7;fill-opacity:1"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="1212" y="628" font-weight="bold" style="fill:#24242B">4. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.0.0</tspan>:</text>
-        <text x="1212" y="650" style="fill:#24242B">the remaining public enums</text>
-        <text x="1212" y="672" style="fill:#24242B">non_exhaustive, MiSTer feature parity</text>
+        <text x="1214" y="630.74" font-weight="bold" style="fill:#24242B">4. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.0.0</tspan>:</text>
+        <text x="1214" y="652.74" style="fill:#24242B">the remaining public enums</text>
+        <text x="1214" y="674.74" style="fill:#24242B">non_exhaustive, MiSTer feature parity</text>
       </g>
     </g>
 
@@ -257,10 +257,10 @@
 
     <!-- Step 5 -->
     <g id="plan-step-5">
-      <rect x="1198" y="726" width="348" height="88" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1198" y="726" width="348" height="88" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#BFE3F7;fill-opacity:1"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="1212" y="760" font-weight="bold" style="fill:#24242B">5. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.1</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.5</tspan>:</text>
-        <text x="1212" y="784" style="fill:#24242B">the power-user line (D33)</text>
+        <text x="1214" y="762.74" font-weight="bold" style="fill:#24242B">5. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.1</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.5</tspan>:</text>
+        <text x="1214" y="786.74" style="fill:#24242B">the power-user line (D33)</text>
       </g>
     </g>
 
@@ -269,10 +269,10 @@
 
     <!-- Step 6 -->
     <g id="plan-step-6">
-      <rect x="1198" y="844" width="348" height="88" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1198" y="844" width="348" height="88" rx="3" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#BFE3F7;fill-opacity:1"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="1212" y="878" font-weight="bold" style="fill:#24242B">6. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.6</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.9</tspan>:</text>
-        <text x="1212" y="902" style="fill:#24242B">the agents-and-scale line (D34)</text>
+        <text x="1214" y="880.74" font-weight="bold" style="fill:#24242B">6. <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.6</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" style="fill:#24242B">v4.9</tspan>:</text>
+        <text x="1214" y="904.74" style="fill:#24242B">the agents-and-scale line (D34)</text>
       </g>
     </g>
   </g>
@@ -283,22 +283,22 @@
   <g id="panel-glance">
     <rect x="36" y="708" width="440" height="256" fill="#34333A" stroke="#8E8D98" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="36" y="708" width="440" height="38" fill="#58575E" stroke="#8E8D98" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="52" y="733" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2"><tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> at a Glance</text>
+    <text x="52" y="732.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2"><tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> at a Glance</text>
 
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" fill="#EFE6D2">
-      <rect x="52" y="776" width="5" height="5" fill="#8E8D98" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="776" width="5" height="5" fill="#8E8D98" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="68" y="784">AccuracyCoin 147/147</text>
 
-      <rect x="52" y="812" width="5" height="5" fill="#8E8D98" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="812" width="5" height="5" fill="#8E8D98" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="68" y="820" style="fill:#F2B21C">265 mapper families</text>
 
-      <rect x="52" y="848" width="5" height="5" fill="#8E8D98" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="848" width="5" height="5" fill="#8E8D98" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="68" y="856">emulation epoch 14</text>
 
-      <rect x="52" y="884" width="5" height="5" fill="#8E8D98" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="884" width="5" height="5" fill="#8E8D98" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="68" y="892">movie format 10, netplay protocol 10</text>
 
-      <rect x="52" y="920" width="5" height="5" fill="#8E8D98" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="52" y="920" width="5" height="5" fill="#8E8D98" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="68" y="928">licence: GPL-3.0-only</text>
     </g>
   </g>
@@ -307,13 +307,13 @@
   <!-- BOTTOM CENTER: MiSTer core (Maroon)                          -->
   <!-- ============================================================ -->
   <g id="panel-mister">
-    <rect x="508" y="708" width="640" height="256" fill="#34171F" stroke="#C9939B" stroke-width="2" style="stroke:#D0A1A8;fill:#1A4475;fill-opacity:1"/>
+    <rect x="508" y="708" width="640" height="256" fill="#34171F" stroke="#C9939B" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="508" y="708" width="640" height="38" fill="#58131D" stroke="#C9939B" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="524" y="733" font-family="DejaVu Sans, Verdana, sans-serif" font-size="15" font-weight="bold" fill="#EFE6D2" style="fill:#D0A1A8">MiSTer Core (separate repository, verified against RustyNES)</text>
+    <text x="524" y="732.47" font-family="DejaVu Sans, Verdana, sans-serif" font-size="15" font-weight="bold" fill="#EFE6D2">MiSTer Core (separate repository, verified against RustyNES)</text>
 
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" fill="#EFE6D2">
-      <rect x="526" y="778" width="5" height="5" fill="#C9939B" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
-      <text x="546" y="786" style="fill:#D0A1A8">rungs 0 to 5 closed</text>
+      <rect x="526" y="778" width="5" height="5" fill="#C9939B" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="546" y="786">rungs 0 to 5 closed</text>
 
       <!-- Warning triangle in #F26B2D beside rung 6 line -->
       <g id="rung6-warning">
@@ -323,11 +323,29 @@
       </g>
       <text x="546" y="832">rung 6 (hardware) open: no hardware has run any bitstream</text>
 
-      <rect x="526" y="870" width="5" height="5" fill="#C9939B" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+      <rect x="526" y="870" width="5" height="5" fill="#C9939B" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="546" y="878">rung 7: banking green, SDRAM not run on a board</text>
 
-      <rect x="526" y="916" width="5" height="5" fill="#C9939B" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+      <rect x="526" y="916" width="5" height="5" fill="#C9939B" style="fill:#BFE3F7;fill-opacity:1"/>
       <text x="546" y="924">MiSTer <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan>: built, released after the RustyNES <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> release</text>
     </g>
+  </g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1032.0" y="45.0" width="524.0" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1032.0" y="45.0" width="79.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1041.0" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="1041.0" y="87.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <rect x="1111.2" y="45.0" width="106.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1120.2" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1120.2" y="87.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RNE-REL-001</text>
+    <rect x="1217.5" y="45.0" width="141.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1226.5" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1226.5" y="87.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1358.9" y="45.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1367.9" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1367.9" y="87.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1457.2" y="45.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1466.2" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1466.2" y="87.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
   </g>
 </svg>

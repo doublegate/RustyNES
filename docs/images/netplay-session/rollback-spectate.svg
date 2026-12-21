@@ -5,16 +5,19 @@
 
   <defs>
     <pattern id="bp-grid" width="100" height="100" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 20 100 M 40 0 L 40 100 M 60 0 L 60 100 M 80 0 L 80 100 M 0 20 L 100 20 M 0 40 L 100 40 M 0 60 L 100 60 M 0 80 L 100 80"
-            fill="none" stroke="#1a4375" stroke-width="0.6"/>
-      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#24538c" stroke-width="1.1"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 20 0 L 20 100 M 40 0 L 40 100 M 60 0 L 60 100 M 80 0 L 80 100 M 0 20 L 100 20 M 0 40 L 100 40 M 0 60 L 100 60 M 0 80 L 100 80"
+            fill="none"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
     </pattern>
 
     <marker id="arrow-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#FFFFFF"/>
     </marker>
+    <marker id="arrow-light--E3B341" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#E3B341"/>
+    </marker>
     <marker id="arrow-mint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#9ECDB3"/>
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#E3B341"/>
     </marker>
     <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#D5D0EE"/>
@@ -34,7 +37,7 @@
       .body { font-size: 14px; }
       .small { font-size: 13.5px; }
       .muted { fill: #D3D8E0; }
-      .mint { fill: #9ECDB3; }
+      .mint { fill: #FFFFFF; }
       .cyan { fill: #D5D0EE; }
       .amber { fill: #FFFFFF; }
       .tb-head { font-size: 14px; font-weight: 700; }
@@ -93,37 +96,37 @@
   <g id="panel-a">
     <rect x="44" y="44" width="1512" height="370" fill="#0d294d" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="44" y="44" width="1512" height="32" fill="#153c6e" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="60" y="65" class="panel-title">Panel A: Rollback Between Two Peers</text>
+    <text x="60" y="66.2" class="panel-title">Panel A: Rollback Between Two Peers</text>
 
     <!-- PEER A -->
     <rect x="64" y="90" width="476" height="102" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
-    <text x="80" y="112" class="box-title" style="fill:#785F22">Peer A</text>
+    <text x="80" y="112.94" class="box-title" style="fill:#785F22">Peer A</text>
     <!-- Peer A internal pipeline -->
-    <rect x="80" y="126" width="108" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="134" y="154" text-anchor="middle" class="body" style="fill:#785F22">Local Input</text>
-    <line x1="188" y1="150" x2="214" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light)" style="stroke:#E3B341"/>
+    <rect x="80" y="126" width="108" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="134" y="155.1" text-anchor="middle" class="body" style="fill:#24242B">Local Input</text>
+    <line x1="188" y1="150" x2="214" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light--E3B341)" style="stroke:#E3B341"/>
 
-    <rect x="216" y="126" width="144" height="48" fill="#0f2f57" stroke="#D5D0EE" stroke-width="1.4" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="288" y="154" text-anchor="middle" class="body cyan" style="fill:#785F22">RollbackSession</text>
-    <line x1="360" y1="150" x2="386" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light)" style="stroke:#E3B341"/>
+    <rect x="216" y="126" width="144" height="48" fill="#0f2f57" stroke="#D5D0EE" stroke-width="1.4" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="288" y="155.1" text-anchor="middle" class="body cyan" style="fill:#24242B">RollbackSession</text>
+    <line x1="360" y1="150" x2="386" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light--E3B341)" style="stroke:#E3B341"/>
 
-    <rect x="388" y="126" width="136" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="456" y="154" text-anchor="middle" class="body" style="fill:#785F22">Emulator Core</text>
+    <rect x="388" y="126" width="136" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="456" y="155.1" text-anchor="middle" class="body" style="fill:#24242B">Emulator Core</text>
 
     <!-- PEER B -->
     <rect x="1060" y="90" width="476" height="102" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
-    <text x="1076" y="112" class="box-title" style="fill:#785F22">Peer B</text>
+    <text x="1076" y="112.94" class="box-title" style="fill:#785F22">Peer B</text>
     <!-- Peer B internal pipeline -->
-    <rect x="1076" y="126" width="108" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="1130" y="154" text-anchor="middle" class="body" style="fill:#785F22">Local Input</text>
-    <line x1="1184" y1="150" x2="1210" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light)" style="stroke:#E3B341"/>
+    <rect x="1076" y="126" width="108" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="1130" y="155.1" text-anchor="middle" class="body" style="fill:#24242B">Local Input</text>
+    <line x1="1184" y1="150" x2="1210" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light--E3B341)" style="stroke:#E3B341"/>
 
-    <rect x="1212" y="126" width="144" height="48" fill="#0f2f57" stroke="#D5D0EE" stroke-width="1.4" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="1284" y="154" text-anchor="middle" class="body cyan" style="fill:#785F22">RollbackSession</text>
-    <line x1="1356" y1="150" x2="1382" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light)" style="stroke:#E3B341"/>
+    <rect x="1212" y="126" width="144" height="48" fill="#0f2f57" stroke="#D5D0EE" stroke-width="1.4" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="1284" y="155.1" text-anchor="middle" class="body cyan" style="fill:#24242B">RollbackSession</text>
+    <line x1="1356" y1="150" x2="1382" y2="150" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light--E3B341)" style="stroke:#E3B341"/>
 
-    <rect x="1384" y="126" width="136" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="1452" y="154" text-anchor="middle" class="body" style="fill:#785F22">Emulator Core</text>
+    <rect x="1384" y="126" width="136" height="48" fill="#0f2f57" stroke="#D3D8E0" stroke-width="1.2" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="1452" y="155.1" text-anchor="middle" class="body" style="fill:#24242B">Emulator Core</text>
 
     <!-- Bidirectional input exchange between Peer A and Peer B -->
     <text x="800" y="102" text-anchor="middle" class="body">Peers send each other their inputs every frame</text>
@@ -139,7 +142,7 @@
 
     <!-- Bracket: confirmed (cells 0..3: x=82..390) -->
     <text x="236" y="250" text-anchor="middle" class="sub-title mint">Confirmed</text>
-    <path d="M 82 270 L 82 262 L 390 262 L 390 270" fill="none" stroke="#9ECDB3" stroke-width="1.4"/>
+    <path d="M 82 270 L 82 262 L 390 262 L 390 270" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
 
     <!-- Bracket: predicted (cells 5..10: x=472..936) -->
     <text x="704" y="250" text-anchor="middle" class="sub-title cyan">Predicted</text>
@@ -147,26 +150,26 @@
 
     <!-- 12 Frame Cells: pitch 78px (width 74px, gap 4px), x=82..1014, y=276..312 -->
     <!-- Confirmed frames (0..3) -->
-    <rect x="82"  y="276" width="74" height="36" fill="#144959" stroke="#9ECDB3" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="160" y="276" width="74" height="36" fill="#144959" stroke="#9ECDB3" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="238" y="276" width="74" height="36" fill="#144959" stroke="#9ECDB3" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="316" y="276" width="74" height="36" fill="#144959" stroke="#9ECDB3" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="82"  y="276" width="74" height="36" fill="#144959" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="160" y="276" width="74" height="36" fill="#144959" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="238" y="276" width="74" height="36" fill="#144959" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="316" y="276" width="74" height="36" fill="#144959" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
 
     <!-- Frame m (cell 4, x=394..468, center 431) -->
-    <rect x="394" y="276" width="74" height="36" fill="#163D6E" stroke="#FFFFFF" stroke-width="2.2" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="431" y="299" text-anchor="middle" class="small amber" font-weight="700" style="fill:#24242B">Frame m</text>
+    <rect x="394" y="276" width="74" height="36" fill="#163D6E" stroke="#FFFFFF" stroke-width="2.2" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="431" y="298.92" text-anchor="middle" class="small amber" font-weight="700" style="fill:#24242B">Frame m</text>
 
     <!-- Predicted frames (5..10) -->
-    <rect x="472" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="550" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="628" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="706" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="784" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="862" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="472" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="550" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="628" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="706" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="784" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="862" y="276" width="74" height="36" fill="#173d6c" stroke="#D5D0EE" stroke-width="1.4" stroke-dasharray="5,3" style="fill:#BFE3F7;fill-opacity:1"/>
 
     <!-- Present frame (cell 11, x=940..1014, center 977) -->
-    <rect x="940" y="276" width="74" height="36" fill="#1d4d82" stroke="#FFFFFF" stroke-width="2.2" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="977" y="299" text-anchor="middle" class="small" font-weight="700" style="fill:#24242B">Present</text>
+    <rect x="940" y="276" width="74" height="36" fill="#1d4d82" stroke="#FFFFFF" stroke-width="2.2" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="977" y="298.92" text-anchor="middle" class="small" font-weight="700" style="fill:#24242B">Present</text>
 
     <!-- Inner U-loop: Rollback from present back to frame m (no crossings) -->
     <path d="M 964 316 L 964 334 L 444 334 L 444 318" fill="none" stroke="#FFFFFF" stroke-width="2" marker-end="url(#arrow-amber)"/>
@@ -178,26 +181,26 @@
 
     <!-- Panel A mechanics summary box (right bottom of Panel A) -->
     <rect x="1060" y="210" width="476" height="190" fill="#113460" stroke="#D3D8E0" stroke-width="1.2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="1076" y="232" class="small"><tspan font-weight="700" fill="#D5D0EE">Prediction:</tspan> a remote input not yet received is predicted</text>
-    <text x="1076" y="258" class="small"><tspan font-weight="700" fill="#9ECDB3">Confirmation:</tspan> a frame is confirmed once every player's real</text>
-    <text x="1076" y="278" class="small muted">input for it is known; confirming re-runs nothing</text>
-    <text x="1076" y="306" class="small"><tspan font-weight="700" fill="#FFFFFF">Stall:</tspan> a peer too far ahead of the confirmed frame runs</text>
-    <text x="1076" y="326" class="small muted">no frame that tick</text>
-    <text x="1076" y="354" class="small"><tspan font-weight="700" fill="#FFFFFF">Rollback window:</tspan> 8 frames; each frame entry holds a full</text>
-    <text x="1076" y="374" class="small muted">core snapshot (about 256 KiB) and a gameplay digest</text>
+    <text x="1076" y="238.92" class="small"><tspan font-weight="700" fill="#D5D0EE">Prediction:</tspan> a remote input not yet received is predicted</text>
+    <text x="1076" y="264.92" class="small"><tspan font-weight="700" fill="#FFFFFF">Confirmation:</tspan> a frame is confirmed once every player's real</text>
+    <text x="1076" y="284.92" class="small muted">input for it is known; confirming re-runs nothing</text>
+    <text x="1076" y="312.92" class="small"><tspan font-weight="700" fill="#FFFFFF">Stall:</tspan> a peer too far ahead of the confirmed frame runs</text>
+    <text x="1076" y="332.92" class="small muted">no frame that tick</text>
+    <text x="1076" y="360.92" class="small"><tspan font-weight="700" fill="#FFFFFF">Rollback window:</tspan> 8 frames; each frame entry holds a full</text>
+    <text x="1076" y="380.92" class="small muted">core snapshot (about 256 KiB) and a gameplay digest</text>
   </g>
 
   <!-- ===================================================================== -->
   <!-- PANEL B: EDGE SPECTATING (v3.7.0, PROTOCOL 10)                        -->
   <!-- ===================================================================== -->
   <g id="panel-b">
-    <rect x="44" y="428" width="1512" height="274" fill="#0d294d" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E3B341;fill:#1A4475;fill-opacity:1"/>
-    <rect x="44" y="428" width="1512" height="32" fill="#153c6e" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="60" y="449" class="panel-title" style="fill:#E3B341">Panel B: Edge Spectating (v3.7.0, protocol 10)</text>
+    <rect x="44" y="428" width="1512" height="274" fill="#0d294d" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="44" y="428" width="1512" height="32" fill="#153c6e" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="60" y="450.2" class="panel-title">Panel B: Edge Spectating (v3.7.0, protocol 10)</text>
 
     <!-- Stage 1: Host EdgePublisher -->
-    <rect x="64" y="472" width="292" height="218" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="80" y="496" class="box-title" style="fill:#31255B">Host: EdgePublisher</text>
+    <rect x="64" y="472" width="292" height="218" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="80" y="496" class="box-title" style="fill:#231E39">Host: EdgePublisher</text>
     <text x="80" y="522" class="small mint" style="fill:#24242B">Confirmed inputs only:</text>
     <text x="80" y="542" class="small muted" style="fill:#24242B">never a frame, a sample or a state</text>
     <line x1="80" y1="558" x2="340" y2="558" stroke="#456e9e" stroke-width="1"/>
@@ -208,37 +211,37 @@
     <text x="80" y="668" class="small muted" style="fill:#24242B">in batches of 8 frames</text>
 
     <!-- Stream Arrow: Host -> Relay -->
-    <text x="488" y="520" text-anchor="middle" class="small" style="fill:#E3B341">First: Sync (89 bytes)</text>
+    <text x="488" y="520" text-anchor="middle" class="small">First: Sync (89 bytes)</text>
     <text x="488" y="542" text-anchor="middle" class="small mint" font-weight="700">ConfirmedInputs (Tag 10)</text>
     <text x="488" y="562" text-anchor="middle" class="small muted">batches of 8 frames</text>
-    <line x1="360" y1="580" x2="614" y2="580" stroke="#9ECDB3" stroke-width="2.2" marker-end="url(#arrow-mint)"/>
+    <line x1="360" y1="580" x2="614" y2="580" stroke="#E3B341" stroke-width="2.2" marker-end="url(#arrow-mint)"/>
     <text x="488" y="604" text-anchor="middle" class="small muted" style="fill:#E3B341">relay accepts up to</text>
     <text x="488" y="624" text-anchor="middle" class="small muted">64 frames per batch</text>
 
     <!-- Stage 2: Edge Relay (/spectate/<match>) -->
-    <rect x="620" y="472" width="336" height="218" fill="#113460" stroke="#D5D0EE" stroke-width="1.8" style="stroke:#E3B341;fill:#2B5D96;fill-opacity:1"/>
-    <text x="636" y="496" class="box-title cyan" style="fill:#E3B341">The relay: /spectate/&lt;match&gt;</text>
-    <text x="636" y="524" class="small muted">Hosted service route /spectate/&lt;match&gt;</text>
-    <text x="636" y="544" class="small">One Durable Object per match</text>
+    <rect x="620" y="472" width="336" height="218" fill="#113460" stroke="#D5D0EE" stroke-width="1.8" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="636" y="494.94" class="box-title cyan" style="fill:#785F22">The relay: /spectate/&lt;match&gt;</text>
+    <text x="636" y="522.93" class="small muted" style="fill:#24242B">Hosted service route /spectate/&lt;match&gt;</text>
+    <text x="636" y="542.93" class="small" style="fill:#24242B">One Durable Object per match</text>
     <!-- Visual append-only log blocks -->
-    <g fill="#144959" stroke="#9ECDB3" stroke-width="1.2">
-      <rect x="636" y="562" width="38" height="22" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-      <rect x="680" y="562" width="38" height="22" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-      <rect x="724" y="562" width="38" height="22" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-      <rect x="768" y="562" width="38" height="22" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-      <rect x="812" y="562" width="38" height="22" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-      <rect x="856" y="562" width="38" height="22" fill="#173d6c" stroke="#D5D0EE" stroke-dasharray="3,2" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
+    <g fill="#144959" stroke="#E3B341" stroke-width="1.2">
+      <rect x="636" y="562" width="38" height="22" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+      <rect x="680" y="562" width="38" height="22" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+      <rect x="724" y="562" width="38" height="22" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+      <rect x="768" y="562" width="38" height="22" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+      <rect x="812" y="562" width="38" height="22" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+      <rect x="856" y="562" width="38" height="22" fill="#173d6c" stroke="#D5D0EE" stroke-dasharray="3,2" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
     </g>
-    <text x="636" y="612" class="small">Keeps the log and appends a batch</text>
-    <text x="636" y="632" class="small muted">only if it continues the log</text>
-    <text x="636" y="666" class="sub-title amber">Up to 200 Viewers per Match</text>
+    <text x="636" y="612" class="small" style="fill:#24242B">Keeps the log and appends a batch</text>
+    <text x="636" y="632" class="small muted" style="fill:#24242B">only if it continues the log</text>
+    <text x="636" y="666" class="sub-title amber" style="fill:#24242B">Up to 200 Viewers per Match</text>
 
     <!-- Fan-out bus: Relay -> Viewers -->
-    <path d="M 956 580 L 986 580" fill="none" stroke="#9ECDB3" stroke-width="2" style="stroke:#E3B341"/>
-    <path d="M 986 502 L 986 658" fill="none" stroke="#9ECDB3" stroke-width="2"/>
-    <line x1="986" y1="502" x2="1142" y2="502" stroke="#9ECDB3" stroke-width="2" marker-end="url(#arrow-mint)"/>
-    <line x1="986" y1="580" x2="1142" y2="580" stroke="#9ECDB3" stroke-width="2" marker-end="url(#arrow-mint)"/>
-    <line x1="986" y1="658" x2="1142" y2="658" stroke="#9ECDB3" stroke-width="2" marker-end="url(#arrow-mint)"/>
+    <path d="M 956 580 L 986 580" fill="none" stroke="#E3B341" stroke-width="2" style="stroke:#E3B341"/>
+    <path d="M 986 502 L 986 658" fill="none" stroke="#E3B341" stroke-width="2"/>
+    <line x1="986" y1="502" x2="1142" y2="502" stroke="#E3B341" stroke-width="2" marker-end="url(#arrow-mint)"/>
+    <line x1="986" y1="580" x2="1142" y2="580" stroke="#E3B341" stroke-width="2" marker-end="url(#arrow-mint)"/>
+    <line x1="986" y1="658" x2="1142" y2="658" stroke="#E3B341" stroke-width="2" marker-end="url(#arrow-mint)"/>
 
     <!-- Fan-out stream labels cleanly placed between branches -->
     <text x="1066" y="524" text-anchor="middle" class="small">identity, then the</text>
@@ -249,29 +252,29 @@
     <text x="1066" y="636" text-anchor="middle" class="small muted">up to 200 viewers</text>
 
     <!-- Stage 3: Viewers (EdgeSpectator) -->
-    <rect x="1148" y="472" width="388" height="60" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1164" y="495" class="sub-title" style="fill:#24242B">EdgeSpectator</text>
-    <text x="1164" y="517" class="small muted" style="fill:#24242B">Runs its own core from power-on</text>
+    <rect x="1148" y="472" width="388" height="60" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="1164" y="496.1" class="sub-title" style="fill:#785F22">EdgeSpectator</text>
+    <text x="1164" y="518.1" class="small muted" style="fill:#24242B">Runs its own core from power-on</text>
 
-    <rect x="1148" y="550" width="388" height="60" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1164" y="573" class="sub-title" style="fill:#24242B">EdgeSpectator</text>
-    <text x="1164" y="595" class="small muted" style="fill:#24242B">Predicts nothing and never rolls back</text>
+    <rect x="1148" y="550" width="388" height="60" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="1164" y="574.1" class="sub-title" style="fill:#785F22">EdgeSpectator</text>
+    <text x="1164" y="596.1" class="small muted" style="fill:#24242B">Predicts nothing and never rolls back</text>
 
-    <rect x="1148" y="628" width="388" height="60" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1164" y="651" class="sub-title" style="fill:#24242B">EdgeSpectator</text>
-    <text x="1164" y="673" class="small muted" style="fill:#24242B">Seek and rewind using a keyframe every 300 frames</text>
+    <rect x="1148" y="628" width="388" height="60" fill="#113460" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="1164" y="652.1" class="sub-title" style="fill:#785F22">EdgeSpectator</text>
+    <text x="1164" y="674.1" class="small muted" style="fill:#24242B">Seek and rewind using a keyframe every 300 frames</text>
   </g>
 
   <!-- ===================================================================== -->
   <!-- BOTTOM LEFT: SESSION FACTS (crates/rustynes-netplay)                  -->
   <!-- ===================================================================== -->
   <g id="session-facts">
-    <rect x="44" y="716" width="1076" height="140" fill="#0d294d" fill-opacity="0.82" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E3B341;fill:#1A4475;fill-opacity:1"/>
-    <rect x="44" y="716" width="1076" height="28" fill="#153c6e" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="60" y="735" class="sub-title" style="fill:#E3B341">Session Facts (crates/rustynes-netplay)</text>
+    <rect x="44" y="716" width="1076" height="140" fill="#0d294d" fill-opacity="0.82" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="44" y="716" width="1076" height="28" fill="#153c6e" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="60" y="735.1" class="sub-title">Session Facts (crates/rustynes-netplay)</text>
 
     <!-- Column 1 -->
-    <text x="60" y="768" class="small" style="fill:#E3B341">Netplay protocol 10, Sync magic "RN10"</text>
+    <text x="60" y="768" class="small">Netplay protocol 10, Sync magic "RN10"</text>
     <text x="60" y="790" class="small">Emulation epoch 14: a peer of another epoch is refused with a reason</text>
     <text x="60" y="812" class="small">2 to 4 players (MAX_PLAYERS = 4)</text>
     <text x="60" y="834" class="small">Transport: UDP on desktop and mobile, WebRTC data channels in the browser</text>
@@ -290,25 +293,46 @@
   <!-- BOTTOM RIGHT: ENGINEERING TITLE BLOCK                                 -->
   <!-- ===================================================================== -->
   <g id="title-block">
-    <rect x="1136" y="716" width="420" height="140" fill="#0c2647" stroke="#FFFFFF" stroke-width="2" style="fill:#A9C6EA;fill-opacity:1"/>
+
     <!-- Horizontal dividers -->
-    <line x1="1136" y1="752" x2="1556" y2="752" stroke="#FFFFFF" stroke-width="1.2"/>
-    <line x1="1136" y1="792" x2="1556" y2="792" stroke="#FFFFFF" stroke-width="1.2"/>
-    <line x1="1136" y1="824" x2="1556" y2="824" stroke="#FFFFFF" stroke-width="1.2"/>
+
+
+
     <!-- Vertical dividers for rows 1 and 4 -->
-    <line x1="1340" y1="716" x2="1340" y2="752" stroke="#FFFFFF" stroke-width="1.2"/>
-    <line x1="1340" y1="824" x2="1340" y2="856" stroke="#FFFFFF" stroke-width="1.2"/>
 
-    <text x="1148" y="739" class="tb-text" style="fill:#24242B"><tspan font-weight="700" style="fill:#24242B">PROJECT:</tspan> RustyNES</text>
-    <text x="1352" y="739" class="tb-text" style="fill:#24242B"><tspan font-weight="700" style="fill:#24242B">DRAWING NO:</tspan> RNE-NET-001</text>
 
-    <text x="1148" y="777" class="tb-head" style="fill:#24242B">TITLE: Netplay: Rollback and Edge Spectating</text>
 
-    <text x="1148" y="813" class="tb-text" style="fill:#24242B"><tspan font-weight="700" style="fill:#24242B">VERSION:</tspan> v3.8.0 "Slipstream"</text>
 
-    <text x="1148" y="845" class="tb-text" style="fill:#24242B"><tspan font-weight="700" style="fill:#24242B">DATE:</tspan> 2026-12-20</text>
-    <text x="1352" y="845" class="tb-text" style="fill:#24242B"><tspan font-weight="700" style="fill:#24242B">LICENSE:</tspan> GPL-3.0-only</text>
+
+
+
+
+
+
+
+
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1407.8" y="54.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1424.8" y="64.0" fill="#D3D8E0">Frontend</text><rect x="1484.4" y="54.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1501.4" y="64.0" fill="#D3D8E0">Service</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1407.8" y="54.0" width="12" height="12" fill="#A092D3" stroke="#4F3C93" stroke-width="1"/><text x="1424.8" y="64.0" fill="#D3D8E0">Frontend</text><rect x="1484.4" y="54.0" width="12" height="12" fill="#EFD495" stroke="#E3B341" stroke-width="1"/><text x="1501.4" y="64.0" fill="#D3D8E0">Service</text></g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1136.0" y="716.0" width="420.0" height="140.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1136.0" y="716.0" width="420.0" height="24.0" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.2;stroke-dasharray:none"/>
+    <text x="1148.0" y="732.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:1px;fill:#FFFFFF;opacity:1">TITLE BLOCK</text>
+    <rect x="1136.0" y="740.0" width="292.0" height="65.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1147.0" y="757.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING</text>
+    <text x="1147.0" y="773.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES: Netplay: Rollback and</text>
+    <text x="1147.0" y="790.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">Edge Spectating</text>
+    <rect x="1428.0" y="740.0" width="128.0" height="65.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1439.0" y="757.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1439.0" y="775.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:16px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RNE-NET-001</text>
+    <rect x="1136.0" y="805.0" width="173.9" height="51.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1147.0" y="822.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1147.0" y="838.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1309.9" y="805.0" width="120.0" height="51.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1320.9" y="822.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1320.9" y="838.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1429.8" y="805.0" width="126.2" height="51.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1440.8" y="822.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1440.8" y="838.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
 </svg>

@@ -7,11 +7,11 @@
 
   <defs>
     <pattern id="minor-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.06"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
     </pattern>
     <pattern id="major-grid" width="100" height="100" patternUnits="userSpaceOnUse">
       <rect width="100" height="100" fill="url(#minor-grid)"/>
-      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.12"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
     </pattern>
     <style>
       text {
@@ -44,55 +44,59 @@
 
   <!-- Title block -->
   <g id="title-block">
-    <rect x="28" y="26" width="1544" height="44" class="frame" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="28" y="26" width="1544" height="44" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="350" y1="26" x2="350" y2="70" class="div"/>
     <line x1="1110" y1="26" x2="1110" y2="70" class="div"/>
-    <text x="42" y="54" class="title" style="fill:#24242B">Android app — RustyNES</text>
-    <text x="366" y="53" class="sub" style="fill:#24242B">EmulatorScreen · ScreenMode: Cover (&lt; 600 dp) / Inner (&gt;= 600 dp) / Cast</text>
-    <text x="1126" y="53" class="sub" style="fill:#24242B">Width-based adaptive layout: &lt; 840 dp | &gt;= 840 dp</text>
+    <text x="42" y="54" class="title">Android app — RustyNES</text>
+    <text x="366" y="53" class="sub">EmulatorScreen · ScreenMode: Cover (&lt; 600 dp) / Inner (&gt;= 600 dp) / Cast</text>
+    <text x="1126" y="53" class="sub">Width-based adaptive layout: &lt; 840 dp | &gt;= 840 dp</text>
   </g>
 
   <!-- COLUMN 1: Phone portrait frame, Picture overlays, Outside app window -->
   <g id="phone-portrait">
     <rect x="28" y="82" width="328" height="582" rx="22" ry="22" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="36" y="90" width="312" height="566" rx="16" ry="16" fill="none" stroke="#FFFFFF" stroke-width="0.7" stroke-opacity="0.4"/>
-    <text x="192" y="114" text-anchor="middle" class="hdr">EmulatorScreen (width &lt; 840 dp)</text>
+    <text x="52" y="112.21" class="hdr" style="text-anchor:start">EmulatorScreen (width &lt; 840 dp)</text>
 
     <!-- Game picture area (8:7 aspect, empty placeholder) -->
-    <rect x="44" y="126" width="296" height="259" class="box" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="192" y="261" text-anchor="middle" class="pic">game picture</text>
+    <rect data-role="game-area" x="44" y="126" width="296" height="259" class="box" style="fill-opacity:1;fill:none;stroke-dasharray:none"/>
+    <rect class="game-screen" x="44" y="126" width="296" height="259" fill="#24242B" stroke="#8E8D98" stroke-width="1"/>
+    <text x="192" y="260.5" text-anchor="middle" class="pic" style="fill:#D3D8E0">game picture</text>
 
     <!-- Control bar (horizontal scrolling row) -->
     <rect x="44" y="396" width="296" height="44" class="box-dash" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="52" y="404" width="62" height="28" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="83" y="423" text-anchor="middle" class="lbl" style="fill:#24242B">Close</text>
-    <rect x="122" y="404" width="64" height="28" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="154" y="423" text-anchor="middle" class="lbl" style="fill:#24242B">States</text>
-    <rect x="194" y="404" width="62" height="28" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="225" y="423" text-anchor="middle" class="lbl" style="fill:#24242B">Reset</text>
-    <rect x="264" y="404" width="68" height="28" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="298" y="423" text-anchor="middle" class="lbl" style="fill:#24242B">Pause</text>
+    <rect x="52" y="404" width="62" height="28" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="83" y="422.74" text-anchor="middle" class="lbl" style="fill:#24242B">Close</text>
+    <rect x="122" y="404" width="64" height="28" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="154" y="422.74" text-anchor="middle" class="lbl" style="fill:#24242B">States</text>
+    <rect x="194" y="404" width="62" height="28" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="225" y="422.74" text-anchor="middle" class="lbl" style="fill:#24242B">Reset</text>
+    <rect x="264" y="404" width="68" height="28" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="298" y="422.74" text-anchor="middle" class="lbl" style="fill:#24242B">Pause</text>
 
-    <!-- On-screen NES controller (123:53 aspect) -->
-    <rect x="44" y="452" width="296" height="128" rx="6" ry="6" class="box" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-    <!-- D-pad cross (left) -->
-    <path d="M 84 498 L 100 498 L 100 516 L 118 516 L 118 532 L 100 532 L 100 550 L 84 550 L 84 532 L 66 532 L 66 516 L 84 516 Z" class="box-thin" style="fill:#34333A;fill-opacity:1;stroke:#34333A"/>
-    <circle cx="92" cy="524" r="5" class="box-thin"/>
-    <!-- Wordmark, SELECT, START -->
-    <text x="178" y="486" text-anchor="middle" class="lbl-b" style="fill:#24242B">RustyNES</text>
-    <text x="150" y="526" text-anchor="middle" class="lbl" style="fill:#24242B">SELECT</text>
-    <text x="204" y="526" text-anchor="middle" class="lbl" style="fill:#24242B">START</text>
-    <rect x="136" y="538" width="28" height="10" rx="5" ry="5" class="box-thin" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <rect x="190" y="538" width="28" height="10" rx="5" ry="5" class="box-thin" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <!-- M E N U pill (top-right) -->
-    <rect x="242" y="464" width="86" height="26" rx="13" ry="13" class="box" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <text x="285" y="482" text-anchor="middle" class="lbl-b" style="fill:#FFFFFF">M E N U</text>
-    <!-- B and A round buttons (right) -->
-    <circle cx="256" cy="542" r="18" class="box" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
-    <text x="256" y="547" text-anchor="middle" class="btn-a" style="fill:#FFFFFF">B</text>
-    <circle cx="304" cy="542" r="18" class="box" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
-    <text x="304" y="547" text-anchor="middle" class="btn-a" style="fill:#FFFFFF">A</text>
-
+    <!-- NES pad, 2.32 : 1 (docs/images/STYLE.md, Wireframes) -->
+    <g class="nes-pad">
+      <rect x="44" y="452" width="296" height="128" rx="7.2" fill="#D0CFD4" stroke="#8E8D98" stroke-width="1.2"/>
+      <rect x="51.2" y="478.6" width="281.5" height="94.2" rx="3.6" fill="#34333A"/>
+      <path d="M 77.8 496.7 H 97.1 V 516 H 116.5 V 535.3 H 97.1 V 554.6 H 77.8 V 535.3 H 58.5 V 516 H 77.8 Z" fill="#24242B" stroke="#58575E" stroke-width="1"/>
+      <rect x="231.7" y="498" width="43.3" height="43.3" rx="4" fill="#D0CFD4"/>
+      <circle cx="253.4" cy="519.6" r="16.6" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+      <text x="253.4" y="557" text-anchor="middle" class="btn-a" style="fill:#FFFFFF">B</text>
+      <rect x="282.2" y="498" width="43.3" height="43.3" rx="4" fill="#D0CFD4"/>
+      <circle cx="303.9" cy="519.6" r="16.6" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+      <text x="303.9" y="557" text-anchor="middle" class="btn-a" style="fill:#FFFFFF">A</text>
+      <rect x="122.5" y="484.6" width="103.2" height="3" fill="#8E8D98"/>
+      <rect x="122.5" y="490.6" width="103.2" height="3" fill="#8E8D98"/>
+      <rect x="122.5" y="496.7" width="103.2" height="3" fill="#8E8D98"/>
+      <rect x="122.5" y="505.1" width="103.2" height="60.4" rx="3.6" fill="#B0AFB7"/>
+      <rect x="129.8" y="545" width="41.1" height="12.1" rx="6" fill="#58575E"/>
+      <text x="126.1" y="538.9" text-anchor="start" class="lbl" style="fill:#24242B">SELECT</text>
+      <rect x="177.3" y="545" width="41.1" height="12.1" rx="6" fill="#58575E"/>
+      <text x="222.1" y="538.9" text-anchor="end" class="lbl" style="fill:#24242B">START</text>
+      <text x="168.3" y="471.3" text-anchor="middle" class="lbl-b" style="fill:#24242B">RustyNES</text>
+      <rect x="242" y="464" width="86" height="26" rx="13" ry="13" class="box" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
+      <text x="285" y="482" text-anchor="middle" class="lbl-b" style="fill:#FFFFFF">M E N U</text>
+    </g>
     <!-- Portrait mode notes -->
     <text x="46" y="604" class="lbl">Idle (width &lt; 840 dp): Library screen</text>
     <text x="46" y="624" class="lbl">Picture-in-Picture: game picture only</text>
@@ -100,24 +104,24 @@
   </g>
 
   <g id="picture-overlays">
-    <rect x="28" y="676" width="328" height="174" class="panel" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="40" y="698" class="hdr" style="fill:#24242B">Game screen overlays</text>
+    <rect x="28" y="676" width="328" height="174" class="panel" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="44" y="698" class="hdr">Game screen overlays</text>
     <line x1="28" y1="708" x2="356" y2="708" class="div"/>
-    <text x="40" y="728" class="lbl" style="fill:#24242B">Top-left: Lua script log</text>
-    <text x="40" y="749" class="lbl" style="fill:#24242B">Top-centre: Casting to %1$s</text>
-    <text x="40" y="770" class="lbl" style="fill:#24242B">Top-right: RetroAchievements toast</text>
-    <text x="40" y="791" class="lbl" style="fill:#24242B">Bottom-left: Netplay: connecting… / synced</text>
-    <text x="40" y="812" class="lbl" style="fill:#24242B">Bottom-centre: Importing %1$d of %2$d…</text>
-    <text x="40" y="833" class="lbl" style="fill:#24242B">Idle: Open a .nes ROM to start / No ROM loaded</text>
+    <text x="44" y="728" class="lbl">Top-left: Lua script log</text>
+    <text x="44" y="749" class="lbl">Top-centre: Casting to %1$s</text>
+    <text x="44" y="770" class="lbl">Top-right: RetroAchievements toast</text>
+    <text x="44" y="791" class="lbl">Bottom-left: Netplay: connecting… / synced</text>
+    <text x="44" y="812" class="lbl">Bottom-centre: Importing %1$d of %2$d…</text>
+    <text x="44" y="833" class="lbl">Idle: Open a .nes ROM to start / No ROM loaded</text>
   </g>
 
   <g id="outside-window">
-    <rect x="28" y="862" width="328" height="110" class="panel" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="40" y="884" class="hdr" style="fill:#31255B">Outside the app window</text>
+    <rect x="28" y="862" width="328" height="110" class="panel" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="44" y="884" class="hdr" style="fill:#231E39">Outside the app window</text>
     <line x1="28" y1="894" x2="356" y2="894" class="div" style="stroke:#B5ADD2"/>
-    <text x="40" y="915" class="lbl" style="fill:#24242B">Tile: Resume RustyNES / No recent game</text>
-    <text x="40" y="937" class="lbl" style="fill:#24242B">Shortcuts: Resume · Open ROM · Library</text>
-    <text x="40" y="959" class="lbl" style="fill:#24242B">Widget: Resume / RustyNES — open a game</text>
+    <text x="44" y="915" class="lbl" style="fill:#24242B">Tile: Resume RustyNES / No recent game</text>
+    <text x="44" y="937" class="lbl" style="fill:#24242B">Shortcuts: Resume · Open ROM · Library</text>
+    <text x="44" y="959" class="lbl" style="fill:#24242B">Widget: Resume / RustyNES — open a game</text>
   </g>
 
   <!-- COLUMN 2: Expanded frame, Control bar list, Save states / Cheats / Controllers -->
@@ -128,190 +132,191 @@
 
     <!-- Left pane: Library rail (340 dp) -->
     <rect x="382" y="122" width="292" height="352" class="box" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="392" y="149" class="hdr">Library</text>
-    <rect x="456" y="129" width="82" height="28" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="497" y="147" text-anchor="middle" class="lbl" style="fill:#24242B">Open ROM</text>
-    <rect x="546" y="129" width="118" height="28" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="605" y="147" text-anchor="middle" class="lbl" style="fill:#24242B">Import folder…</text>
+    <text x="398" y="144.21" class="hdr">Library</text>
+    <rect x="456" y="129" width="82" height="28" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="497" y="147.74" text-anchor="middle" class="lbl" style="fill:#24242B">Open ROM</text>
+    <rect x="546" y="129" width="118" height="28" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="605" y="147.74" text-anchor="middle" class="lbl" style="fill:#24242B">Import folder…</text>
 
     <!-- Search field -->
-    <rect x="392" y="166" width="272" height="26" rx="4" ry="4" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="402" y="184" class="lbl" style="fill:#24242B">Search</text>
+    <rect x="392" y="166" width="272" height="26" rx="4" ry="4" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="408" y="183.74" class="lbl" style="fill:#24242B">Search</text>
 
     <!-- Filter chips -->
-    <rect x="392" y="200" width="42" height="26" rx="13" ry="13" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="413" y="218" text-anchor="middle" class="lbl" style="fill:#24242B">All</text>
-    <rect x="442" y="200" width="82" height="26" rx="13" ry="13" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="483" y="218" text-anchor="middle" class="lbl" style="fill:#24242B">Favorites</text>
-    <rect x="532" y="200" width="104" height="26" rx="13" ry="13" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="584" y="218" text-anchor="middle" class="lbl" style="fill:#24242B">Folder name</text>
+    <rect x="392" y="200" width="42" height="26" rx="13" ry="13" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="413" y="217.74" text-anchor="middle" class="lbl" style="fill:#24242B">All</text>
+    <rect x="442" y="200" width="82" height="26" rx="13" ry="13" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="483" y="217.74" text-anchor="middle" class="lbl" style="fill:#24242B">Favorites</text>
+    <rect x="532" y="200" width="104" height="26" rx="13" ry="13" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="584" y="217.74" text-anchor="middle" class="lbl" style="fill:#24242B">Folder name</text>
 
     <!-- Sort row -->
     <text x="392" y="252" class="lbl">Sort:</text>
-    <rect x="434" y="234" width="66" height="26" rx="13" ry="13" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="467" y="252" text-anchor="middle" class="lbl" style="fill:#24242B">Recent</text>
-    <rect x="508" y="234" width="58" height="26" rx="13" ry="13" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="537" y="252" text-anchor="middle" class="lbl" style="fill:#24242B">Name</text>
-    <rect x="574" y="234" width="74" height="26" rx="13" ry="13" class="box-thin" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="611" y="252" text-anchor="middle" class="lbl" style="fill:#24242B">Favorite</text>
+    <rect x="434" y="234" width="66" height="26" rx="13" ry="13" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="467" y="251.74" text-anchor="middle" class="lbl" style="fill:#24242B">Recent</text>
+    <rect x="508" y="234" width="58" height="26" rx="13" ry="13" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="537" y="251.74" text-anchor="middle" class="lbl" style="fill:#24242B">Name</text>
+    <rect x="574" y="234" width="74" height="26" rx="13" ry="13" class="box-thin" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="611" y="251.74" text-anchor="middle" class="lbl" style="fill:#24242B">Favorite</text>
 
     <!-- Adaptive grid tiles -->
     <rect x="392" y="270" width="130" height="84" rx="4" ry="4" class="box-thin" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="400" y="278" width="114" height="46" class="box-dash" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="457" y="306" text-anchor="middle" class="lbl" style="fill:#24242B">Box art</text>
+    <rect x="400" y="278" width="114" height="46" class="box-dash" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="457" y="305.74" text-anchor="middle" class="lbl" style="fill:#24242B">Box art</text>
     <text x="457" y="344" text-anchor="middle" class="lbl">Favorite</text>
 
     <rect x="534" y="270" width="130" height="84" rx="4" ry="4" class="box-thin" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="542" y="278" width="114" height="46" class="box-dash" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="599" y="306" text-anchor="middle" class="lbl" style="fill:#24242B">Box art</text>
+    <rect x="542" y="278" width="114" height="46" class="box-dash" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="599" y="305.74" text-anchor="middle" class="lbl" style="fill:#24242B">Box art</text>
     <text x="599" y="344" text-anchor="middle" class="lbl">Favorite</text>
 
     <!-- Long-press menu -->
-    <rect x="392" y="364" width="272" height="100" class="box-dash" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="402" y="383" class="lbl-b" style="fill:#24242B">Long-press menu</text>
-    <text x="402" y="403" class="lbl" style="fill:#24242B">Favorite / Remove favorite</text>
-    <text x="402" y="423" class="lbl" style="fill:#24242B">Set box art… · Move to folder…</text>
-    <text x="402" y="443" class="lbl" style="fill:#24242B">Remove from library</text>
+    <rect x="392" y="364" width="272" height="100" class="box-dash" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="408" y="388.74" class="lbl-b" style="fill:#24242B">Long-press menu</text>
+    <text x="408" y="408.74" class="lbl" style="fill:#24242B">Favorite / Remove favorite</text>
+    <text x="408" y="428.74" class="lbl" style="fill:#24242B">Set box art… · Move to folder…</text>
+    <text x="408" y="448.74" class="lbl" style="fill:#24242B">Remove from library</text>
 
     <!-- Right pane: Player area -->
-    <rect x="706" y="126" width="256" height="224" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="834" y="244" text-anchor="middle" class="pic" style="fill:#24242B">game picture</text>
+    <rect data-role="game-area" x="706" y="126" width="256" height="224" class="box" style="fill-opacity:1;fill:none;stroke-dasharray:none"/>
+    <rect class="game-screen" x="706" y="126" width="256" height="224" fill="#24242B" stroke="#8E8D98" stroke-width="1"/>
+    <text x="834" y="243" text-anchor="middle" class="pic" style="fill:#D3D8E0">game picture</text>
 
-    <rect x="694" y="362" width="280" height="34" class="box-dash" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="834" y="384" text-anchor="middle" class="lbl" style="fill:#24242B">Control bar (toggled by M E N U)</text>
+    <rect x="694" y="362" width="280" height="34" class="box-dash" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="834" y="383.74" text-anchor="middle" class="lbl" style="fill:#24242B">Control bar (toggled by M E N U)</text>
 
-    <rect x="714" y="408" width="240" height="62" rx="6" ry="6" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="834" y="444" text-anchor="middle" class="lbl" style="fill:#24242B">On-screen NES controller</text>
+    <rect x="714" y="408" width="240" height="62" rx="6" ry="6" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="834" y="443.74" text-anchor="middle" class="lbl" style="fill:#24242B">On-screen NES controller</text>
   </g>
 
   <!-- Control bar full list -->
   <g id="control-bar-panel">
     <rect x="370" y="498" width="306" height="474" class="panel" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="382" y="520" class="hdr">Control bar (1–17)</text>
+    <text x="386" y="520" class="hdr">Control bar (1–17)</text>
     <line x1="370" y1="530" x2="676" y2="530" class="div"/>
-    <text x="382" y="552" class="lbl">1. Open / Close</text>
-    <text x="382" y="576" class="lbl">2. States</text>
-    <text x="382" y="600" class="lbl">3. Reset</text>
-    <text x="382" y="624" class="lbl">4. Disk %1$s</text>
-    <text x="382" y="648" class="lbl">5. &lt; · Track %1$d/%2$d &gt;</text>
-    <text x="382" y="672" class="lbl">6. Screen: left / Screen: right</text>
-    <text x="382" y="696" class="lbl">7. Coin</text>
-    <text x="382" y="720" class="lbl">8. Pause / Resume</text>
-    <text x="382" y="744" class="lbl">9. &gt;&gt; / &gt;&gt; On</text>
-    <text x="382" y="768" class="lbl">10. Screenshot · Record / Stop</text>
-    <text x="382" y="792" class="lbl">11. PiP</text>
-    <text x="382" y="816" class="lbl">12. Settings</text>
-    <text x="382" y="840" class="lbl">13. Controllers</text>
-    <text x="382" y="864" class="lbl">14. Netplay / Netplay*</text>
-    <text x="382" y="888" class="lbl">15. About</text>
-    <text x="382" y="912" class="lbl">16. Cast to TV / Stop Cast</text>
-    <text x="382" y="936" class="lbl">17. Cast to TV (spectator ~20-30fps):</text>
-    <text x="398" y="958" class="lbl">Casting…</text>
+    <text x="386" y="552" class="lbl">1. Open / Close</text>
+    <text x="386" y="576" class="lbl">2. States</text>
+    <text x="386" y="600" class="lbl">3. Reset</text>
+    <text x="386" y="624" class="lbl">4. Disk %1$s</text>
+    <text x="386" y="648" class="lbl">5. &lt; · Track %1$d/%2$d &gt;</text>
+    <text x="386" y="672" class="lbl">6. Screen: left / Screen: right</text>
+    <text x="386" y="696" class="lbl">7. Coin</text>
+    <text x="386" y="720" class="lbl">8. Pause / Resume</text>
+    <text x="386" y="744" class="lbl">9. &gt;&gt; / &gt;&gt; On</text>
+    <text x="386" y="768" class="lbl">10. Screenshot · Record / Stop</text>
+    <text x="386" y="792" class="lbl">11. PiP</text>
+    <text x="386" y="816" class="lbl">12. Settings</text>
+    <text x="386" y="840" class="lbl">13. Controllers</text>
+    <text x="386" y="864" class="lbl">14. Netplay / Netplay*</text>
+    <text x="386" y="888" class="lbl">15. About</text>
+    <text x="386" y="912" class="lbl">16. Cast to TV / Stop Cast</text>
+    <text x="386" y="936" class="lbl">17. Cast to TV (spectator ~20-30fps):</text>
+    <text x="402" y="958" class="lbl">Casting…</text>
   </g>
 
   <!-- Save states sheet -->
   <g id="save-states-panel">
-    <rect x="688" y="498" width="306" height="114" class="panel" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="700" y="520" class="hdr" style="fill:#24242B">Save states (ModalBottomSheet)</text>
+    <rect x="688" y="498" width="306" height="114" class="panel" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="704" y="520" class="hdr" style="fill:#24242B">Save states (ModalBottomSheet)</text>
     <line x1="688" y1="530" x2="994" y2="530" class="div"/>
-    <text x="700" y="552" class="lbl" style="fill:#24242B">Slot 1 · Slot 2 · Slot 3 · Slot 4 · Empty</text>
-    <text x="700" y="574" class="lbl" style="fill:#24242B">Save · Load · Delete</text>
-    <text x="700" y="596" class="lbl" style="fill:#24242B">Load a ROM to use save states.</text>
+    <text x="704" y="552" class="lbl" style="fill:#24242B">Slot 1 · Slot 2 · Slot 3 · Slot 4 · Empty</text>
+    <text x="704" y="574" class="lbl" style="fill:#24242B">Save · Load · Delete</text>
+    <text x="704" y="596" class="lbl" style="fill:#24242B">Load a ROM to use save states.</text>
   </g>
 
   <!-- Cheats sheet -->
   <g id="cheats-panel">
-    <rect x="688" y="624" width="306" height="116" class="panel" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="700" y="646" class="hdr" style="fill:#24242B">Game Genie codes (ModalBottomSheet)</text>
+    <rect x="688" y="624" width="306" height="116" class="panel" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="699.35" y="646" class="hdr" style="fill:#24242B">Game Genie codes (ModalBottomSheet)</text>
     <line x1="688" y1="656" x2="994" y2="656" class="div"/>
-    <text x="700" y="678" class="lbl" style="fill:#24242B">Code (6 or 8 letters) · Add</text>
-    <text x="700" y="700" class="lbl" style="fill:#24242B">From the code database: %1$s</text>
-    <text x="700" y="722" class="lbl" style="fill:#24242B">Load a game to use cheats.</text>
+    <text x="699.35" y="678" class="lbl" style="fill:#24242B">Code (6 or 8 letters) · Add</text>
+    <text x="699.35" y="700" class="lbl" style="fill:#24242B">From the code database: %1$s</text>
+    <text x="699.35" y="722" class="lbl" style="fill:#24242B">Load a game to use cheats.</text>
   </g>
 
   <!-- Controllers sheet -->
   <g id="controllers-panel">
-    <rect x="688" y="752" width="306" height="220" class="panel" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="700" y="774" class="hdr" style="fill:#24242B">Controllers (ModalBottomSheet)</text>
+    <rect x="688" y="752" width="306" height="220" class="panel" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="704" y="774" class="hdr">Controllers (ModalBottomSheet)</text>
     <line x1="688" y1="784" x2="994" y2="784" class="div"/>
-    <text x="700" y="804" class="lbl" style="fill:#24242B">Autofire A / B</text>
-    <text x="700" y="824" class="lbl" style="fill:#24242B">No controllers connected.</text>
-    <text x="700" y="844" class="lbl" style="fill:#24242B">&lt;pad name&gt; (P&lt;n&gt;) · Port: P1 P2 P3 P4</text>
-    <text x="700" y="864" class="lbl" style="fill:#24242B">Up, Down, Left, Right, A, B, Select, Start</text>
-    <text x="700" y="884" class="lbl" style="fill:#24242B">Turbo A, Turbo B · Rebind</text>
-    <text x="700" y="904" class="lbl" style="fill:#24242B">Reset to default · Done</text>
-    <text x="700" y="924" class="lbl" style="fill:#24242B">Rebind &lt;button&gt; · Cancel</text>
-    <text x="700" y="948" class="lbl" style="fill:#24242B">Four Score turns on automatically</text>
+    <text x="704" y="804" class="lbl">Autofire A / B</text>
+    <text x="704" y="824" class="lbl">No controllers connected.</text>
+    <text x="704" y="844" class="lbl">&lt;pad name&gt; (P&lt;n&gt;) · Port: P1 P2 P3 P4</text>
+    <text x="704" y="864" class="lbl">Up, Down, Left, Right, A, B, Select, Start</text>
+    <text x="704" y="884" class="lbl">Turbo A, Turbo B · Rebind</text>
+    <text x="704" y="904" class="lbl">Reset to default · Done</text>
+    <text x="704" y="924" class="lbl">Rebind &lt;button&gt; · Cancel</text>
+    <text x="704" y="948" class="lbl">Four Score turns on automatically</text>
   </g>
 
   <!-- COLUMN 3: Settings sheet, Netplay sheet, Dialogs -->
   <g id="settings-panel">
     <rect x="1008" y="82" width="564" height="580" class="panel" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="1020" y="104" class="hdr">Settings (ModalBottomSheet)</text>
+    <text x="1024" y="104" class="hdr">Settings (ModalBottomSheet)</text>
     <line x1="1008" y1="114" x2="1572" y2="114" class="div"/>
-    <text x="1020" y="134" class="lbl">Theme — System | Light | Dark</text>
-    <text x="1020" y="154" class="lbl">Material You (dynamic color)</text>
-    <text x="1020" y="174" class="lbl">Accessibility theme — Default | High contrast | Deuteranopia</text>
-    <text x="1036" y="194" class="lbl">Protanopia | Tritanopia</text>
-    <text x="1020" y="214" class="lbl">Language — System default | English | Español</text>
-    <text x="1020" y="234" class="lbl">Video filter — None | Scanlines | CRT | NTSC | Bisqwit NTSC</text>
-    <text x="1036" y="254" class="lbl">Scanline intensity · Scanline count · Aperture mask</text>
-    <text x="1036" y="274" class="lbl">Saturation · Sharpness · Tint · Phase</text>
-    <text x="1020" y="294" class="lbl">Custom palette — Load .pal… | Reset</text>
-    <text x="1020" y="314" class="lbl">Per-game picture corrections</text>
-    <text x="1020" y="334" class="lbl">Cheats — Game Genie codes</text>
-    <text x="1020" y="354" class="lbl">Equalizer (20-band) — &lt;band&gt; (dB) · Flat (off)</text>
-    <text x="1020" y="374" class="lbl">TAS movie (.rnm) — Record | Stop &amp; save… / Play… | Stop</text>
-    <text x="1020" y="394" class="lbl">HD-pack — Load .zip… | Unload</text>
-    <text x="1020" y="414" class="lbl">Lua script — Load .lua… | Unload</text>
-    <text x="1020" y="434" class="lbl">RetroAchievements — Enable RetroAchievements · Hardcore mode</text>
-    <text x="1036" y="454" class="lbl">Username · Password · Log in / Log out · Signed in as %1$s</text>
-    <text x="1020" y="474" class="lbl">Play Games — Cloud saves (Play Games) / Sign in to Play Games</text>
-    <text x="1020" y="494" class="lbl">Diagnostics — Send crash reports</text>
-    <text x="1020" y="514" class="lbl">Netplay (online) — Signaling URL (wss://…) · TURN URL / username / secret</text>
-    <text x="1020" y="534" class="lbl">Box-art sources — TheGamesDB API key (optional)</text>
-    <text x="1036" y="554" class="lbl">ScreenScraper user (coming soon) · ScreenScraper password (coming soon)</text>
-    <text x="1020" y="574" class="lbl">Mute audio · GPU renderer (restart to apply)</text>
-    <text x="1020" y="594" class="lbl">Haptics — Off | Low | Medium | High</text>
-    <text x="1020" y="614" class="lbl">Hide on-screen pad with a controller · Cancel opposite directions</text>
-    <text x="1020" y="634" class="lbl">Controller — %1$s screen · Controller size / opacity (&lt;mode&gt;)</text>
+    <text x="1024" y="134" class="lbl">Theme — System | Light | Dark</text>
+    <text x="1024" y="154" class="lbl">Material You (dynamic color)</text>
+    <text x="1024" y="174" class="lbl">Accessibility theme — Default | High contrast | Deuteranopia</text>
+    <text x="1040" y="194" class="lbl">Protanopia | Tritanopia</text>
+    <text x="1024" y="214" class="lbl">Language — System default | English | Español</text>
+    <text x="1024" y="234" class="lbl">Video filter — None | Scanlines | CRT | NTSC | Bisqwit NTSC</text>
+    <text x="1040" y="254" class="lbl">Scanline intensity · Scanline count · Aperture mask</text>
+    <text x="1040" y="274" class="lbl">Saturation · Sharpness · Tint · Phase</text>
+    <text x="1024" y="294" class="lbl">Custom palette — Load .pal… | Reset</text>
+    <text x="1024" y="314" class="lbl">Per-game picture corrections</text>
+    <text x="1024" y="334" class="lbl">Cheats — Game Genie codes</text>
+    <text x="1024" y="354" class="lbl">Equalizer (20-band) — &lt;band&gt; (dB) · Flat (off)</text>
+    <text x="1024" y="374" class="lbl">TAS movie (.rnm) — Record | Stop &amp; save… / Play… | Stop</text>
+    <text x="1024" y="394" class="lbl">HD-pack — Load .zip… | Unload</text>
+    <text x="1024" y="414" class="lbl">Lua script — Load .lua… | Unload</text>
+    <text x="1024" y="434" class="lbl">RetroAchievements — Enable RetroAchievements · Hardcore mode</text>
+    <text x="1040" y="454" class="lbl">Username · Password · Log in / Log out · Signed in as %1$s</text>
+    <text x="1024" y="474" class="lbl">Play Games — Cloud saves (Play Games) / Sign in to Play Games</text>
+    <text x="1024" y="494" class="lbl">Diagnostics — Send crash reports</text>
+    <text x="1024" y="514" class="lbl">Netplay (online) — Signaling URL (wss://…) · TURN URL / username / secret</text>
+    <text x="1024" y="534" class="lbl">Box-art sources — TheGamesDB API key (optional)</text>
+    <text x="1040" y="554" class="lbl">ScreenScraper user (coming soon) · ScreenScraper password (coming soon)</text>
+    <text x="1024" y="574" class="lbl">Mute audio · GPU renderer (restart to apply)</text>
+    <text x="1024" y="594" class="lbl">Haptics — Off | Low | Medium | High</text>
+    <text x="1024" y="614" class="lbl">Hide on-screen pad with a controller · Cancel opposite directions</text>
+    <text x="1024" y="634" class="lbl">Controller — %1$s screen · Controller size / opacity (&lt;mode&gt;)</text>
   </g>
 
   <!-- Netplay sheet -->
   <g id="netplay-panel">
-    <rect x="1008" y="674" width="284" height="298" class="panel" style="stroke:#E3B341;fill:#1A4475;fill-opacity:1"/>
-    <text x="1020" y="696" class="hdr" style="fill:#E3B341">Netplay (ModalBottomSheet)</text>
-    <line x1="1008" y1="706" x2="1292" y2="706" class="div" style="stroke:#E3B341"/>
-    <text x="1020" y="726" class="lbl">LAN | Online (room code)</text>
-    <text x="1020" y="747" class="lbl">Host | Join</text>
-    <text x="1020" y="768" class="lbl">LAN Host: Players: 2</text>
-    <text x="1032" y="789" class="lbl">Port (empty = auto) · Start hosting</text>
-    <text x="1020" y="810" class="lbl">LAN Join: Host address (ip:port) · Join</text>
-    <text x="1020" y="831" class="lbl">Online Host: Players: 2 · Host online</text>
-    <text x="1032" y="852" class="lbl">Room code · Share code</text>
-    <text x="1020" y="873" class="lbl">Online Join: Room code · Join online</text>
-    <text x="1020" y="894" class="lbl">Idle / Connecting / In game / Error</text>
-    <text x="1020" y="915" class="lbl">Host / Joiner · via relay · Ping: N ms</text>
-    <text x="1020" y="936" class="lbl">Frame N · confirmed M · stalling</text>
-    <text x="1020" y="957" class="lbl">Leave</text>
+    <rect x="1008" y="674" width="284" height="298" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="1024" y="696" class="hdr" style="fill:#FFFFFF">Netplay (ModalBottomSheet)</text>
+    <line x1="1008" y1="706" x2="1292" y2="706" class="div"/>
+    <text x="1024" y="726" class="lbl">LAN | Online (room code)</text>
+    <text x="1024" y="747" class="lbl">Host | Join</text>
+    <text x="1024" y="768" class="lbl">LAN Host: Players: 2</text>
+    <text x="1036" y="789" class="lbl">Port (empty = auto) · Start hosting</text>
+    <text x="1024" y="810" class="lbl">LAN Join: Host address (ip:port) · Join</text>
+    <text x="1024" y="831" class="lbl">Online Host: Players: 2 · Host online</text>
+    <text x="1036" y="852" class="lbl">Room code · Share code</text>
+    <text x="1024" y="873" class="lbl">Online Join: Room code · Join online</text>
+    <text x="1024" y="894" class="lbl">Idle / Connecting / In game / Error</text>
+    <text x="1024" y="915" class="lbl">Host / Joiner · via relay · Ping: N ms</text>
+    <text x="1024" y="936" class="lbl">Frame N · confirmed M · stalling</text>
+    <text x="1024" y="957" class="lbl">Leave</text>
   </g>
 
   <!-- Dialogs panel -->
   <g id="dialogs-panel">
     <rect x="1304" y="674" width="268" height="298" class="panel" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="1316" y="696" class="hdr">Dialogs (AlertDialog)</text>
+    <text x="1320" y="696" class="hdr">Dialogs (AlertDialog)</text>
     <line x1="1304" y1="706" x2="1572" y2="706" class="div"/>
-    <text x="1316" y="726" class="lbl-b">RustyNES</text>
-    <text x="1328" y="747" class="lbl">github.com/doublegate/RustyNES</text>
-    <text x="1328" y="768" class="lbl">Privacy policy · Open-source licenses</text>
-    <text x="1328" y="789" class="lbl">License (GPL-3.0-only) · Close</text>
-    <text x="1328" y="810" class="lbl">Third-party notices</text>
-    <text x="1316" y="831" class="lbl">Welcome to RustyNES · Continue…</text>
-    <text x="1316" y="852" class="lbl">Play responsibly · Do not show again</text>
-    <text x="1316" y="873" class="lbl">Update downloaded: Restart · Close</text>
-    <text x="1316" y="894" class="lbl">Cloud save conflict:</text>
-    <text x="1328" y="915" class="lbl">Keep this device · Keep cloud</text>
-    <text x="1316" y="936" class="lbl">Move to folder…: Move · Close</text>
-    <text x="1316" y="957" class="lbl">Box art: Apply · Pick image… · Close</text>
+    <text x="1320" y="726" class="lbl-b">RustyNES</text>
+    <text x="1332" y="747" class="lbl">github.com/doublegate/RustyNES</text>
+    <text x="1332" y="768" class="lbl">Privacy policy · Open-source licenses</text>
+    <text x="1332" y="789" class="lbl">License (GPL-3.0-only) · Close</text>
+    <text x="1332" y="810" class="lbl">Third-party notices</text>
+    <text x="1320" y="831" class="lbl">Welcome to RustyNES · Continue…</text>
+    <text x="1320" y="852" class="lbl">Play responsibly · Do not show again</text>
+    <text x="1320" y="873" class="lbl">Update downloaded: Restart · Close</text>
+    <text x="1320" y="894" class="lbl">Cloud save conflict:</text>
+    <text x="1332" y="915" class="lbl">Keep this device · Keep cloud</text>
+    <text x="1320" y="936" class="lbl">Move to folder…: Move · Close</text>
+    <text x="1320" y="957" class="lbl">Box art: Apply · Pick image… · Close</text>
   </g>
 </svg>

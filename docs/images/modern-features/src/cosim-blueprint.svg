@@ -7,11 +7,11 @@
 
   <defs>
     <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-opacity="0.06" stroke-width="0.6"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
     </pattern>
     <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
       <rect width="100" height="100" fill="url(#grid-minor)"/>
-      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-opacity="0.14" stroke-width="0.9"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#FFFFFF"/>
@@ -103,22 +103,12 @@
   <rect x="20" y="20" width="1560" height="860" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>
   <rect x="26" y="26" width="1548" height="848" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="0.8"/>
 
-  <!-- Subtle corner registration ticks on outer border -->
-  <g stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1">
-    <line x1="20" y1="36" x2="26" y2="36"/>
-    <line x1="36" y1="20" x2="36" y2="26"/>
-    <line x1="1574" y1="36" x2="1580" y2="36"/>
-    <line x1="1564" y1="20" x2="1564" y2="26"/>
-    <line x1="20" y1="864" x2="26" y2="864"/>
-    <line x1="36" y1="874" x2="36" y2="880"/>
-    <line x1="1574" y1="864" x2="1580" y2="864"/>
-    <line x1="1564" y1="874" x2="1564" y2="880"/>
-  </g>
+
 
   <!-- ==================== TITLE BLOCK ==================== -->
   <g id="title-block">
     <rect x="44" y="42" width="1512" height="92" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
-    <rect x="44" y="42" width="10" height="92" fill="#FFFFFF" fill-opacity="0.85" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="44" y="42" width="10" height="92" fill="#FFFFFF" fill-opacity="0.85" style="fill:#BFE3F7;fill-opacity:1"/>
     <line x1="54" y1="90" x2="1556" y2="90" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="0.9"/>
     <text x="72" y="76" class="title">THE MISTER CORE, CHECKED AGAINST THE EMULATOR</text>
     <text x="72" y="118" class="subtitle">a new NES in SystemVerilog, verified cycle by cycle (since v2.4.1)</text>
@@ -129,18 +119,18 @@
     <rect x="44" y="152" width="506" height="242" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="45" y="153" width="504" height="35" class="panel-header-bg" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="44" y1="188" x2="550" y2="188" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="64" y="176" class="panel-heading">Oracle Side (This Repository)</text>
+    <text x="61" y="176.33" class="panel-heading">Oracle Side (This Repository)</text>
 
     <!-- Box 1A -->
-    <rect x="64" y="208" width="466" height="62" class="box-bg" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="297" y="244" text-anchor="middle" class="box-label" style="fill:#24242B">A Pinned RustyNES Commit (tb/ORACLE_COMMIT)</text>
+    <rect x="64" y="208" width="466" height="62" class="box-bg" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="297" y="244.1" text-anchor="middle" class="box-label" style="fill:#24242B">A Pinned RustyNES Commit (tb/ORACLE_COMMIT)</text>
 
     <!-- Arrow 1A -> 1B -->
     <line x1="297" y1="270" x2="297" y2="306" class="flow-arrow"/>
 
     <!-- Box 1B -->
-    <rect x="64" y="308" width="466" height="62" class="box-bg" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="297" y="344" text-anchor="middle" class="box-label" style="fill:#24242B">nes_golden_export writes golden traces</text>
+    <rect x="64" y="308" width="466" height="62" class="box-bg" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="297" y="344.1" text-anchor="middle" class="box-label" style="fill:#24242B">nes_golden_export writes golden traces</text>
   </g>
 
   <!-- ==================== PANEL 2: DEVICE UNDER TEST ==================== -->
@@ -148,18 +138,18 @@
     <rect x="44" y="418" width="506" height="242" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="45" y="419" width="504" height="35" class="panel-header-bg" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="44" y1="454" x2="550" y2="454" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="64" y="442" class="panel-heading">Device Under Test (The Sibling Repository)</text>
+    <text x="61" y="442.33" class="panel-heading">Device Under Test (The Sibling Repository)</text>
 
     <!-- Box 2A -->
-    <rect x="64" y="474" width="466" height="62" class="box-bg" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
-    <text x="297" y="510" text-anchor="middle" class="box-label" style="fill:#58131D">SystemVerilog Core, Written from Public Documentation</text>
+    <rect x="64" y="474" width="466" height="62" class="box-bg" style="fill:#A3334A;fill-opacity:1;stroke:#D0A1A8;stroke-width:1.5"/>
+    <text x="297" y="510.1" text-anchor="middle" class="box-label" style="fill:#FFFFFF">SystemVerilog Core, Written from Public Documentation</text>
 
     <!-- Arrow 2A -> 2B -->
     <line x1="297" y1="536" x2="297" y2="572" class="flow-arrow" style="stroke:#D0A1A8"/>
 
     <!-- Box 2B -->
-    <rect x="64" y="574" width="466" height="62" class="box-bg" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
-    <text x="297" y="610" text-anchor="middle" class="box-label" style="fill:#58131D">Verilator testbench writes the same formats from the RTL</text>
+    <rect x="64" y="574" width="466" height="62" class="box-bg" style="fill:#A3334A;fill-opacity:1;stroke:#D0A1A8;stroke-width:1.5"/>
+    <text x="297" y="610.1" text-anchor="middle" class="box-label" style="fill:#FFFFFF">Verilator testbench writes the same formats from the RTL</text>
   </g>
 
   <!-- ==================== PANEL 3: COMPARED, BYTE FOR BYTE ==================== -->
@@ -167,7 +157,7 @@
     <rect x="622" y="152" width="368" height="508" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="623" y="153" width="366" height="35" class="panel-header-bg" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="622" y1="188" x2="990" y2="188" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="642" y="176" class="panel-heading">Compared, Byte for Byte</text>
+    <text x="639" y="176.33" class="panel-heading">Compared, Byte for Byte</text>
 
     <!-- Internal distribution manifold -->
     <line x1="638" y1="252" x2="638" y2="596" class="flow-line"/>
@@ -178,24 +168,24 @@
     <line x1="638" y1="596" x2="656" y2="596" class="flow-arrow"/>
 
     <!-- Item 1 -->
-    <rect x="658" y="221" width="310" height="62" class="box-bg" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
-    <text x="813" y="257" text-anchor="middle" class="box-label" style="fill:#851826">CPU Bus per Cycle</text>
+    <rect x="658" y="221" width="310" height="62" class="box-bg" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
+    <text x="813" y="257.1" text-anchor="middle" class="box-label" style="fill:#471922">CPU Bus per Cycle</text>
 
     <!-- Item 2 -->
-    <rect x="658" y="307" width="310" height="62" class="box-bg" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="813" y="343" text-anchor="middle" class="box-label" style="fill:#1C3B7A">PPU Fetch Addresses per Dot</text>
+    <rect x="658" y="307" width="310" height="62" class="box-bg" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+    <text x="813" y="343.1" text-anchor="middle" class="box-label" style="fill:#1A2845">PPU Fetch Addresses per Dot</text>
 
     <!-- Item 3 -->
-    <rect x="658" y="393" width="310" height="62" class="box-bg" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="813" y="429" text-anchor="middle" class="box-label" style="fill:#1C3B7A">Pre-Palette Index Framebuffer</text>
+    <rect x="658" y="393" width="310" height="62" class="box-bg" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+    <text x="813" y="429.1" text-anchor="middle" class="box-label" style="fill:#1A2845">Pre-Palette Index Framebuffer</text>
 
     <!-- Item 4 -->
-    <rect x="658" y="479" width="310" height="62" class="box-bg" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
-    <text x="813" y="515" text-anchor="middle" class="box-label" style="fill:#0E542E">APU Channel Levels</text>
+    <rect x="658" y="479" width="310" height="62" class="box-bg" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="813" y="515.1" text-anchor="middle" class="box-label" style="fill:#153226">APU Channel Levels</text>
 
     <!-- Item 5 -->
-    <rect x="658" y="565" width="310" height="62" class="box-bg" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="813" y="601" text-anchor="middle" class="box-label" style="fill:#24242B">AccuracyCoin Result Vector</text>
+    <rect x="658" y="565" width="310" height="62" class="box-bg" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="813" y="601.1" text-anchor="middle" class="box-label" style="fill:#24242B">AccuracyCoin Result Vector</text>
   </g>
 
   <!-- ==================== ROUTING BUS: ORACLE + DUT -> COMPARED ==================== -->
@@ -216,22 +206,22 @@
     <rect x="44" y="678" width="946" height="178" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="45" y="679" width="944" height="33" class="panel-header-bg" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="44" y1="712" x2="990" y2="712" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="64" y="700" class="panel-heading">Rules</text>
+    <text x="61" y="701.33" class="panel-heading">Rules</text>
 
     <!-- Rule 1 -->
     <rect x="62" y="724" width="910" height="34" class="box-bg" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="74" y="737" width="8" height="8" fill="#FFFFFF" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="94" y="746" class="rule-label">Every gate is first shown by mutation to fail (caught / not caught)</text>
+    <rect x="78" y="737.47" width="8" height="8" fill="#FFFFFF" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="98" y="746.47" class="rule-label">Every gate is first shown by mutation to fail (caught / not caught)</text>
 
     <!-- Rule 2 -->
     <rect x="62" y="768" width="910" height="34" class="box-bg" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="74" y="781" width="8" height="8" fill="#FFFFFF" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="94" y="790" class="rule-label">VERIFY=1 regenerates the goldens elsewhere and must match byte for byte</text>
+    <rect x="78" y="781.47" width="8" height="8" fill="#FFFFFF" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="98" y="790.47" class="rule-label">VERIFY=1 regenerates the goldens elsewhere and must match byte for byte</text>
 
     <!-- Rule 3 -->
     <rect x="62" y="812" width="910" height="34" class="box-bg" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="74" y="825" width="8" height="8" fill="#FFFFFF" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="94" y="834" class="rule-label">No hardware has run any bitstream; each release attaches a release-candidate pair</text>
+    <rect x="78" y="825.47" width="8" height="8" fill="#FFFFFF" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="98" y="834.47" class="rule-label">No hardware has run any bitstream; each release attaches a release-candidate pair</text>
   </g>
 
   <!-- ==================== PANEL 5: THE LADDER ==================== -->
@@ -239,8 +229,8 @@
     <rect x="1014" y="152" width="542" height="704" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="1015" y="153" width="540" height="63" class="panel-header-bg" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="1014" y1="216" x2="1556" y2="216" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="1034" y="178" class="panel-heading">Ladder</text>
-    <text x="1034" y="202" class="panel-subheading">(each rung only after the one below is green)</text>
+    <text x="1031" y="178.33" class="panel-heading">Ladder</text>
+    <text x="1031" y="202.33" class="panel-subheading">(each rung only after the one below is green)</text>
 
     <!-- Vertical dashed ladder rails connecting rung outer edges -->
     <line x1="1066" y1="254" x2="1066" y2="818" class="rail-line" style="stroke:#F2B21C"/>
@@ -251,74 +241,92 @@
     <line x1="1285" y1="698" x2="1285" y2="672" class="flow-arrow" style="stroke:#E36777"/>
     <line x1="1285" y1="624" x2="1285" y2="598" class="flow-arrow" style="stroke:#E36777"/>
     <line x1="1285" y1="550" x2="1285" y2="524" class="flow-arrow" style="stroke:#6C8FD6"/>
-    <line x1="1285" y1="476" x2="1285" y2="450" class="flow-arrow"/>
-    <line x1="1285" y1="402" x2="1285" y2="376" class="flow-arrow" style="stroke:#D0A1A8"/>
+    <line x1="1285" y1="476" x2="1285" y2="450" class="flow-arrow" style="stroke:#5DAB80"/>
+    <line x1="1285" y1="402" x2="1285" y2="376" class="flow-arrow" style="stroke:#F2B21C"/>
     <line x1="1285" y1="328" x2="1285" y2="302" class="flow-arrow" style="stroke:#D0A1A8"/>
 
     <!-- Rung 7 (top) -->
     <g id="rung-7">
-      <rect x="1066" y="254" width="438" height="46" class="box-bg" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+      <rect x="1066" y="254" width="438" height="46" class="box-bg" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
       <line x1="1116" y1="254" x2="1116" y2="300" stroke="#FFFFFF" stroke-width="1" style="stroke:#F2B21C"/>
-      <text x="1091" y="283" text-anchor="middle" class="rung-num" style="fill:#24242B">7</text>
-      <text x="1134" y="282" class="rung-label" style="fill:#7E5D0F">Mappers + SDRAM</text>
+      <text x="1087.01" y="282.97" text-anchor="middle" class="rung-num" style="fill:#24242B">7</text>
+      <text x="1134" y="282" class="rung-label" style="fill:#24242B">Mappers + SDRAM</text>
     </g>
 
     <!-- Rung 6 -->
     <g id="rung-6">
-      <rect x="1066" y="328" width="438" height="46" class="box-bg" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+      <rect x="1066" y="328" width="438" height="46" class="box-bg" style="fill:#A3334A;fill-opacity:1;stroke:#D0A1A8;stroke-width:1.5"/>
       <line x1="1116" y1="328" x2="1116" y2="374" stroke="#FFFFFF" stroke-width="1" style="stroke:#D0A1A8"/>
-      <text x="1091" y="357" text-anchor="middle" class="rung-num" style="fill:#24242B">6</text>
-      <text x="1134" y="356" class="rung-label" style="fill:#58131D">MiSTer Integration</text>
+      <text x="1087.01" y="356.97" text-anchor="middle" class="rung-num" style="fill:#FFFFFF">6</text>
+      <text x="1134" y="356" class="rung-label" style="fill:#FFFFFF">MiSTer Integration</text>
     </g>
 
     <!-- Rung 5 -->
     <g id="rung-5">
-      <rect x="1066" y="402" width="438" height="46" class="box-bg" style="fill:#A9C6EA;fill-opacity:1"/>
-      <line x1="1116" y1="402" x2="1116" y2="448" stroke="#FFFFFF" stroke-width="1"/>
-      <text x="1091" y="431" text-anchor="middle" class="rung-num" style="fill:#24242B">5</text>
+      <rect x="1066" y="402" width="438" height="46" class="box-bg" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
+      <line x1="1116" y1="402" x2="1116" y2="448" stroke="#FFFFFF" stroke-width="1" style="stroke:#F2B21C"/>
+      <text x="1087.01" y="430.97" text-anchor="middle" class="rung-num" style="fill:#24242B">5</text>
       <text x="1134" y="430" class="rung-label" style="fill:#24242B">NROM + AccuracyCoin</text>
     </g>
 
     <!-- Rung 4 -->
     <g id="rung-4">
-      <rect x="1066" y="476" width="438" height="46" class="box-bg" style="fill:#A9C6EA;fill-opacity:1"/>
-      <line x1="1116" y1="476" x2="1116" y2="522" stroke="#FFFFFF" stroke-width="1"/>
-      <text x="1091" y="505" text-anchor="middle" class="rung-num" style="fill:#24242B">4</text>
-      <text x="1134" y="504" class="rung-label" style="fill:#24242B">2A03</text>
+      <rect x="1066" y="476" width="438" height="46" class="box-bg" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+      <line x1="1116" y1="476" x2="1116" y2="522" stroke="#FFFFFF" stroke-width="1" style="stroke:#5DAB80"/>
+      <text x="1087.01" y="504.97" text-anchor="middle" class="rung-num" style="fill:#24242B">4</text>
+      <text x="1134" y="504" class="rung-label" style="fill:#153226">2A03</text>
     </g>
 
     <!-- Rung 3 -->
     <g id="rung-3">
-      <rect x="1066" y="550" width="438" height="46" class="box-bg" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+      <rect x="1066" y="550" width="438" height="46" class="box-bg" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
       <line x1="1116" y1="550" x2="1116" y2="596" stroke="#FFFFFF" stroke-width="1" style="stroke:#6C8FD6"/>
-      <text x="1091" y="579" text-anchor="middle" class="rung-num" style="fill:#24242B">3</text>
-      <text x="1134" y="578" class="rung-label" style="fill:#1C3B7A">2C02</text>
+      <text x="1087.01" y="578.97" text-anchor="middle" class="rung-num" style="fill:#24242B">3</text>
+      <text x="1134" y="578" class="rung-label" style="fill:#1A2845">2C02</text>
     </g>
 
     <!-- Rung 2 -->
     <g id="rung-2">
-      <rect x="1066" y="624" width="438" height="46" class="box-bg" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+      <rect x="1066" y="624" width="438" height="46" class="box-bg" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
       <line x1="1116" y1="624" x2="1116" y2="670" stroke="#FFFFFF" stroke-width="1" style="stroke:#E36777"/>
-      <text x="1091" y="653" text-anchor="middle" class="rung-num" style="fill:#24242B">2</text>
-      <text x="1134" y="652" class="rung-label" style="fill:#851826">6502 Cycle-Exact</text>
+      <text x="1087.01" y="652.97" text-anchor="middle" class="rung-num" style="fill:#24242B">2</text>
+      <text x="1134" y="652" class="rung-label" style="fill:#471922">6502 Cycle-Exact</text>
     </g>
 
     <!-- Rung 1 -->
     <g id="rung-1">
-      <rect x="1066" y="698" width="438" height="46" class="box-bg" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+      <rect x="1066" y="698" width="438" height="46" class="box-bg" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
       <line x1="1116" y1="698" x2="1116" y2="744" stroke="#FFFFFF" stroke-width="1" style="stroke:#E36777"/>
-      <text x="1091" y="727" text-anchor="middle" class="rung-num" style="fill:#24242B">1</text>
-      <text x="1134" y="726" class="rung-label" style="fill:#851826">6502 Functional</text>
+      <text x="1087.01" y="726.97" text-anchor="middle" class="rung-num" style="fill:#24242B">1</text>
+      <text x="1134" y="726" class="rung-label" style="fill:#471922">6502 Functional</text>
     </g>
 
     <!-- Rung 0 (bottom) -->
     <g id="rung-0">
-      <rect x="1066" y="772" width="438" height="46" class="box-bg" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="1066" y="772" width="438" height="46" class="box-bg" style="fill:#BFE3F7;fill-opacity:1"/>
       <line x1="1116" y1="772" x2="1116" y2="818" stroke="#FFFFFF" stroke-width="1"/>
-      <text x="1091" y="801" text-anchor="middle" class="rung-num" style="fill:#24242B">0</text>
+      <text x="1087.01" y="800.97" text-anchor="middle" class="rung-num" style="fill:#24242B">0</text>
       <text x="1134" y="800" class="rung-label" style="fill:#24242B">harness</text>
     </g>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1251.4" y="82.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1268.4" y="92.0" fill="#D3D8E0">CPU</text><rect x="1304.5" y="82.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1321.5" y="92.0" fill="#D3D8E0">PPU</text><rect x="1356.7" y="82.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1373.7" y="92.0" fill="#D3D8E0">APU</text><rect x="1409.7" y="82.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1426.7" y="92.0" fill="#D3D8E0">Cartridge</text><rect x="1489.1" y="82.0" width="12" height="12" fill="#D0A1A8" stroke="#8E1F2F" stroke-width="1.5"/><text x="1506.1" y="92.0" fill="#D3D8E0">MiSTer</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="699.9" y="108.0" width="12" height="12" fill="#E98592" stroke="#D7263D" stroke-width="1"/><text x="716.9" y="118.0" fill="#D3D8E0">CPU</text><rect x="753.0" y="108.0" width="12" height="12" fill="#89A5DE" stroke="#2D5FC4" stroke-width="1"/><text x="770.0" y="118.0" fill="#D3D8E0">PPU</text><rect x="805.2" y="108.0" width="12" height="12" fill="#7DBC9A" stroke="#17874A" stroke-width="1"/><text x="822.2" y="118.0" fill="#D3D8E0">APU</text><rect x="858.2" y="108.0" width="12" height="12" fill="#F6C960" stroke="#F2B21C" stroke-width="1"/><text x="875.2" y="118.0" fill="#D3D8E0">Cartridge</text><rect x="937.6" y="108.0" width="12" height="12" fill="#A3334A" stroke="#D0A1A8" stroke-width="1"/><text x="954.6" y="118.0" fill="#D3D8E0">MiSTer</text></g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1007.9" y="60.0" width="540.1" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1007.9" y="60.0" width="79.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1016.9" y="83.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="1016.9" y="102.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <rect x="1087.2" y="60.0" width="122.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1096.2" y="83.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1096.2" y="102.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RNE-COSIM-001</text>
+    <rect x="1209.5" y="60.0" width="141.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1218.5" y="83.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1218.5" y="102.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1350.9" y="60.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1359.9" y="83.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1359.9" y="102.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1449.2" y="60.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1458.2" y="83.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1458.2" y="102.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
 </svg>

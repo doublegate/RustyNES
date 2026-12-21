@@ -7,11 +7,11 @@
 
   <defs>
     <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.08"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
     </pattern>
     <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
       <rect width="100" height="100" fill="url(#grid-minor)"/>
-      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.16"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#FFFFFF"/>
@@ -28,7 +28,7 @@
     .panel-title { font-size: 15px; font-weight: 700; }
     .sec-head { font-size: 13px; font-weight: 700; }
     .lbl { font-size: 13px; font-weight: 400; }
-    .lbl-muted { font-size: 13px; font-weight: 400; opacity: 0.85; }
+    .lbl-muted { font-size: 13px; font-weight: 400; fill: #D3D8E0; }
     .lbl-bold { font-size: 13px; font-weight: 700; }
     .frame { fill: #0f2f57; stroke: #FFFFFF; stroke-width: 1.5; }
     .phone { fill: #0f2f57; stroke: #FFFFFF; stroke-width: 2; }
@@ -50,10 +50,10 @@
 
   <!-- Title Block -->
   <rect x="16" y="16" width="1568" height="58" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.6" style="fill:#1A4475;fill-opacity:1"/>
-  <text x="34" y="52" class="title">RustyNES — iOS app (SwiftUI)</text>
+  <text x="32" y="49.74" class="title">RustyNES — iOS app (SwiftUI)</text>
   <line x1="1082" y1="16" x2="1082" y2="74" stroke="#FFFFFF" stroke-width="1.2"/>
-  <text x="1100" y="42" class="sec-head">UI WIREFRAME</text>
-  <text x="1100" y="62" class="lbl-muted">Portrait / landscape · MultiTouchControlPad · Sheets</text>
+  <text x="1098" y="39.74" class="sec-head">UI WIREFRAME</text>
+  <text x="1098" y="59.74" class="lbl-muted">Portrait / landscape · MultiTouchControlPad · Sheets</text>
 
   <!-- ===================================================================== -->
   <!-- TOP-LEFT: LIBRARY SCREEN (PORTRAIT PHONE)                             -->
@@ -64,41 +64,41 @@
     <line x1="32" y1="126" x2="316" y2="126" class="div"/>
 
     <!-- Navigation bar -->
-    <rect x="44" y="134" width="66" height="28" rx="6" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="77" y="153" text-anchor="middle" class="lbl" style="fill:#24242B">Settings</text>
+    <rect x="44" y="134" width="66" height="28" rx="6" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="77" y="152.74" text-anchor="middle" class="lbl" style="fill:#24242B">Settings</text>
     <text x="174" y="153" text-anchor="middle" class="panel-title">RustyNES</text>
-    <rect x="268" y="134" width="36" height="28" rx="6" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="286" y="153" text-anchor="middle" class="panel-title" style="fill:#24242B">+</text>
+    <rect x="268" y="134" width="36" height="28" rx="6" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="286" y="153.47" text-anchor="middle" class="panel-title" style="fill:#24242B">+</text>
     <line x1="44" y1="170" x2="304" y2="170" class="div-soft"/>
 
     <!-- Adaptive Grid: 2 Tiles -->
     <rect x="40" y="180" width="130" height="148" rx="8" class="box" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="50" y="190" width="110" height="78" rx="4" class="box-dash" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="50" y="190" width="110" height="78" rx="4" class="box-dash" style="fill:#BFE3F7;fill-opacity:1"/>
     <!-- Star placeholder top-right (Favorite) -->
     <polygon points="148,196 150,201 156,201 151,204 153,209 148,206 143,209 145,204 140,201 146,201" fill="none" stroke="#FFFFFF" stroke-width="1"/>
     <text x="105" y="290" text-anchor="middle" class="lbl-bold">Favorite</text>
     <text x="105" y="314" text-anchor="middle" class="lbl-muted">Mapper &lt;n&gt; - NTSC</text>
 
     <rect x="178" y="180" width="130" height="148" rx="8" class="box" style="fill:#FDF4DF;fill-opacity:1;stroke:#F2B21C"/>
-    <rect x="188" y="190" width="110" height="78" rx="4" class="box-dash" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+    <rect x="188" y="190" width="110" height="78" rx="4" class="box-dash" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
     <text x="243" y="290" text-anchor="middle" class="lbl-muted" style="fill:#7E5D0F">Mapper &lt;n&gt;</text>
     <text x="243" y="314" text-anchor="middle" class="lbl-muted" style="fill:#24242B">PAL / Dendy</text>
 
     <!-- Tile Long-Press Context Menu -->
-    <rect x="44" y="340" width="260" height="106" rx="8" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="56" y="362" class="sec-head" style="fill:#24242B">Context menu</text>
+    <rect x="44" y="340" width="260" height="106" rx="8" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="60" y="362" class="sec-head" style="fill:#24242B">Context menu</text>
     <line x1="44" y1="370" x2="304" y2="370" class="div-soft"/>
-    <text x="56" y="390" class="lbl" style="fill:#24242B">Favorite / Unfavorite</text>
-    <text x="56" y="412" class="lbl" style="fill:#24242B">Find box art</text>
-    <text x="56" y="434" class="lbl" style="fill:#24242B">Remove</text>
+    <text x="60" y="390" class="lbl" style="fill:#24242B">Favorite / Unfavorite</text>
+    <text x="60" y="412" class="lbl" style="fill:#24242B">Find box art</text>
+    <text x="60" y="434" class="lbl" style="fill:#24242B">Remove</text>
 
     <!-- Empty State -->
     <rect x="44" y="458" width="260" height="164" rx="8" class="box-dash" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="174" y="484" text-anchor="middle" class="sec-head">No games yet</text>
     <text x="174" y="512" text-anchor="middle" class="lbl-muted">Import a .nes ROM you own</text>
     <text x="174" y="534" text-anchor="middle" class="lbl-muted">from Files to start playing.</text>
-    <rect x="94" y="562" width="160" height="36" rx="8" class="btn-prom" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="174" y="585" text-anchor="middle" class="lbl-bold" style="fill:#24242B">Import ROM</text>
+    <rect x="94" y="562" width="160" height="36" rx="8" class="btn-prom" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="174" y="584.74" text-anchor="middle" class="lbl-bold" style="fill:#24242B">Import ROM</text>
   </g>
 
   <!-- ===================================================================== -->
@@ -111,64 +111,65 @@
 
     <!-- Top bar (when menuVisible) -->
     <rect x="350" y="134" width="332" height="34" rx="6" class="box" style="fill:#2B5D96;fill-opacity:1"/>
-    <path d="M 368 145 L 361 151 L 368 157" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="382" y="156" class="panel-title">RustyNES</text>
+    <path d="M 373 145.468 L 366 151.468 L 373 157.468" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+    <text x="387" y="156.47" class="panel-title">RustyNES</text>
     <!-- Right toolbar icon placeholders: Reset, Save states, Mute -->
-    <rect x="572" y="140" width="28" height="22" rx="4" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="572" y="140" width="28" height="22" rx="4" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
     <path d="M 591 151 A 5 5 0 1 1 586 146" fill="none" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="608" y="140" width="28" height="22" rx="4" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="608" y="140" width="28" height="22" rx="4" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
     <rect x="615" y="146" width="14" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.1"/>
-    <rect x="644" y="140" width="28" height="22" rx="4" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="644" y="140" width="28" height="22" rx="4" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
     <polygon points="651,149 655,149 660,145 660,157 655,153 651,153" fill="none" stroke="#FFFFFF" stroke-width="1.1"/>
 
     <!-- Overlays: Controller count chip (top-right) & RetroAchievements toast -->
-    <rect x="480" y="176" width="202" height="28" rx="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="581" y="195" text-anchor="middle" class="lbl" style="fill:#24242B">&lt;n&gt; controllers connected</text>
+    <rect x="480" y="176" width="202" height="28" rx="14" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="581" y="194.74" text-anchor="middle" class="lbl" style="fill:#24242B">&lt;n&gt; controllers connected</text>
 
-    <rect x="350" y="212" width="176" height="28" rx="14" class="box-dash" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="438" y="231" text-anchor="middle" class="lbl" style="fill:#24242B">RetroAchievements</text>
+    <rect x="350" y="212" width="176" height="28" rx="14" class="box-dash" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="438" y="230.74" text-anchor="middle" class="lbl" style="fill:#24242B">RetroAchievements</text>
 
     <!-- Game Picture Placeholder Box (EMPTY, labelled ONLY "game picture") -->
-    <rect x="350" y="250" width="290" height="178" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="495" y="344" text-anchor="middle" class="panel-title" style="fill:#24242B">game picture</text>
+    <rect data-role="game-area" x="350" y="250" width="290" height="178" class="box" style="fill-opacity:1;fill:none;stroke-dasharray:none"/>
+    <rect class="game-screen" x="400" y="250" width="190" height="178" fill="#24242B" stroke="#8E8D98" stroke-width="1"/>
+    <text x="495" y="344.47" text-anchor="middle" class="panel-title" style="fill:#D3D8E0">game picture</text>
 
     <!-- Trailing Pill Menu Capsule -->
     <rect x="652" y="220" width="30" height="208" rx="15" class="box-fill" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="660" y="234" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="660" y="260" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="660" y="286" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="660" y="312" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="660" y="338" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="660" y="364" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="660" y="390" width="14" height="14" rx="3" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="660" y="234" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="660" y="260" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="660" y="286" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="660" y="312" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="660" y="338" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="660" y="364" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="660" y="390" width="14" height="14" rx="3" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
 
     <!-- Netplay status chip (bottom-left above pad) -->
-    <rect x="350" y="438" width="154" height="28" rx="14" class="box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="427" y="457" text-anchor="middle" class="lbl" style="fill:#785F22">Netplay  &lt;ping&gt;ms</text>
+    <rect x="350" y="438" width="154" height="28" rx="14" class="box" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="427" y="456.74" text-anchor="middle" class="lbl" style="fill:#24242B">Netplay  &lt;ping&gt;ms</text>
 
-    <!-- MultiTouchControlPad (bottom-anchored, 123:53 aspect: 332 x 143) -->
-    <rect x="350" y="478" width="332" height="143" rx="10" class="box-fill" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-
-    <!-- MENU pill top-right -->
-    <rect x="590" y="486" width="82" height="26" rx="13" class="btn-prom" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <text x="631" y="504" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">M E N U</text>
-
-    <!-- D-pad cross (left) -->
-    <path d="M 391 524 H 419 V 546 H 441 V 574 H 419 V 596 H 391 V 574 H 369 V 546 H 391 Z" fill="none" stroke="#FFFFFF" stroke-width="1.3" style="fill:#34333A;fill-opacity:1;stroke:#34333A"/>
-
-    <!-- Center stripe: RustyNES, SELECT, START -->
-    <rect x="454" y="508" width="126" height="98" rx="6" class="box-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-    <text x="517" y="528" text-anchor="middle" class="lbl-bold" style="fill:#24242B">RustyNES</text>
-    <text x="486" y="558" text-anchor="middle" class="lbl" style="fill:#24242B">SELECT</text>
-    <text x="548" y="558" text-anchor="middle" class="lbl" style="fill:#24242B">START</text>
-    <rect x="462" y="570" width="48" height="18" rx="9" class="btn" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <rect x="524" y="570" width="48" height="18" rx="9" class="btn" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-
-    <!-- B and A buttons (right) -->
-    <circle cx="612" cy="554" r="18" class="btn" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
-    <circle cx="656" cy="554" r="18" class="btn" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
-    <text x="612" y="596" text-anchor="middle" class="lbl-bold" style="fill:#24242B">B</text>
-    <text x="656" y="596" text-anchor="middle" class="lbl-bold" style="fill:#24242B">A</text>
+    <!-- NES pad, 2.32 : 1 (docs/images/STYLE.md, Wireframes) -->
+    <g class="nes-pad">
+      <rect x="350" y="478" width="332" height="143" rx="8.1" fill="#D0CFD4" stroke="#8E8D98" stroke-width="1.2"/>
+      <rect x="358.1" y="507.7" width="315.8" height="105.2" rx="4" fill="#34333A"/>
+      <path d="M 387.8 527.9 H 409.4 V 549.5 H 430.9 V 571.1 H 409.4 V 592.7 H 387.8 V 571.1 H 366.2 V 549.5 H 387.8 Z" fill="#24242B" stroke="#58575E" stroke-width="1"/>
+      <rect x="561" y="529.4" width="48.3" height="48.3" rx="4" fill="#D0CFD4"/>
+      <circle cx="585.2" cy="553.5" r="18.6" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+      <text x="585.2" y="595.3" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">B</text>
+      <rect x="617.5" y="529.4" width="48.3" height="48.3" rx="4" fill="#D0CFD4"/>
+      <circle cx="641.6" cy="553.5" r="18.6" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+      <text x="641.6" y="595.3" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">A</text>
+      <rect x="437.7" y="514.4" width="116.6" height="3.4" fill="#8E8D98"/>
+      <rect x="437.7" y="521.2" width="116.6" height="3.4" fill="#8E8D98"/>
+      <rect x="437.7" y="527.9" width="116.6" height="3.4" fill="#8E8D98"/>
+      <rect x="437.7" y="537.4" width="116.6" height="67.5" rx="4" fill="#B0AFB7"/>
+      <rect x="446.2" y="581.9" width="45.9" height="13.5" rx="6.7" fill="#58575E"/>
+      <text x="441.7" y="575.1" text-anchor="start" class="lbl" style="fill:#24242B">SELECT</text>
+      <rect x="499.9" y="581.9" width="45.9" height="13.5" rx="6.7" fill="#58575E"/>
+      <text x="550.3" y="575.1" text-anchor="end" class="lbl" style="fill:#24242B">START</text>
+      <text x="489.4" y="499.6" text-anchor="middle" class="lbl-bold" style="fill:#24242B">RustyNES</text>
+      <rect x="590" y="486" width="82" height="26" rx="13" class="btn-prom" style="fill:#D7263D;fill-opacity:1;stroke:#851826"/>
+      <text x="631" y="504" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">M E N U</text>
+    </g>
   </g>
 
   <!-- Connector arrow from Portrait Pill Menu to Expanded Pill Menu Panel -->
@@ -216,43 +217,43 @@
     <rect x="32" y="656" width="380" height="284" rx="24" ry="24" class="phone" style="fill:#1A4475;fill-opacity:1"/>
 
     <!-- Top bar inside landscape frame -->
-    <rect x="46" y="668" width="352" height="30" rx="6" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="46" y="668" width="352" height="30" rx="6" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
     <path d="M 62 677 L 55 683 L 62 689" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
-    <text x="74" y="688" class="lbl-bold" style="fill:#24242B">RustyNES — Game screen (Landscape)</text>
+    <text x="222" y="687.74" class="lbl-bold" style="fill:#24242B;text-anchor:middle">RustyNES — Game screen (Landscape)</text>
 
     <!-- Game picture placeholder box (pillarboxed, EMPTY, labelled ONLY "game picture") -->
-    <rect x="96" y="706" width="252" height="148" class="box" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-    <text x="222" y="746" text-anchor="middle" class="panel-title" style="fill:#24242B">game picture</text>
+    <rect data-role="game-area" x="96" y="706" width="252" height="148" class="box" style="fill-opacity:1;stroke:#8E8D98;fill:none;stroke-dasharray:none"/>
+    <rect class="game-screen" x="143" y="706" width="158" height="148" fill="#24242B" stroke="#8E8D98" stroke-width="1"/>
+    <text x="222" y="746" text-anchor="middle" class="panel-title" style="fill:#D3D8E0">game picture</text>
 
     <!-- Trailing Pill menu capsule (above pad in ZStack) -->
     <rect x="366" y="708" width="24" height="60" rx="12" class="box-fill" style="fill:#2B5D96;fill-opacity:1"/>
-    <rect x="372" y="718" width="12" height="12" rx="2" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <rect x="372" y="742" width="12" height="12" rx="2" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="372" y="718" width="12" height="12" rx="2" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="372" y="742" width="12" height="12" rx="2" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
 
-    <!-- MultiTouchControlPad (bottom-anchored, 123:53 aspect: 352 x 152, overlays lower picture) -->
-    <rect x="46" y="776" width="352" height="152" rx="10" class="box-fill" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-
-    <!-- MENU pill top-right -->
-    <rect x="304" y="784" width="82" height="26" rx="13" class="btn-prom" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <text x="345" y="802" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">M E N U</text>
-
-    <!-- D-pad cross (left) -->
-    <path d="M 88 824 H 116 V 846 H 138 V 874 H 116 V 896 H 88 V 874 H 66 V 846 H 88 Z" fill="none" stroke="#FFFFFF" stroke-width="1.3" style="fill:#34333A;fill-opacity:1;stroke:#34333A"/>
-
-    <!-- Center stripe -->
-    <rect x="156" y="810" width="132" height="102" rx="6" class="box-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-    <text x="222" y="830" text-anchor="middle" class="lbl-bold" style="fill:#24242B">RustyNES</text>
-    <text x="190" y="860" text-anchor="middle" class="lbl" style="fill:#24242B">SELECT</text>
-    <text x="254" y="860" text-anchor="middle" class="lbl" style="fill:#24242B">START</text>
-    <rect x="166" y="872" width="48" height="18" rx="9" class="btn" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-    <rect x="230" y="872" width="48" height="18" rx="9" class="btn" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
-
-    <!-- B and A buttons (right) -->
-    <circle cx="324" cy="856" r="18" class="btn" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
-    <circle cx="368" cy="856" r="18" class="btn" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
-    <text x="324" y="898" text-anchor="middle" class="lbl-bold" style="fill:#24242B">B</text>
-    <text x="368" y="898" text-anchor="middle" class="lbl-bold" style="fill:#24242B">A</text>
-
+    <!-- NES pad, 2.32 : 1 (docs/images/STYLE.md, Wireframes) -->
+    <g class="nes-pad">
+      <rect x="46" y="776" width="352" height="152" rx="8.6" fill="#D0CFD4" stroke="#8E8D98" stroke-width="1.2"/>
+      <rect x="54.6" y="807.5" width="334.8" height="111.8" rx="4.3" fill="#34333A"/>
+      <path d="M 86.2 829.1 H 109.1 V 852 H 132 V 874.9 H 109.1 V 897.9 H 86.2 V 874.9 H 63.2 V 852 H 86.2 Z" fill="#24242B" stroke="#58575E" stroke-width="1"/>
+      <rect x="269.4" y="830.6" width="51.4" height="51.4" rx="4" fill="#D0CFD4"/>
+      <circle cx="295.1" cy="856.3" r="19.8" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+      <text x="295.1" y="900.6" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">B</text>
+      <rect x="329.4" y="830.6" width="51.4" height="51.4" rx="4" fill="#D0CFD4"/>
+      <circle cx="355.1" cy="856.3" r="19.8" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+      <text x="355.1" y="900.6" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">A</text>
+      <rect x="139.2" y="814.7" width="123.1" height="3.6" fill="#8E8D98"/>
+      <rect x="139.2" y="821.9" width="123.1" height="3.6" fill="#8E8D98"/>
+      <rect x="139.2" y="829.1" width="123.1" height="3.6" fill="#8E8D98"/>
+      <rect x="139.2" y="839.1" width="123.1" height="71.7" rx="4.3" fill="#B0AFB7"/>
+      <rect x="148.1" y="886.4" width="48.8" height="14.3" rx="7.2" fill="#58575E"/>
+      <text x="143.5" y="879.2" text-anchor="start" class="lbl" style="fill:#24242B">SELECT</text>
+      <rect x="204.7" y="886.4" width="48.8" height="14.3" rx="7.2" fill="#58575E"/>
+      <text x="258" y="879.2" text-anchor="end" class="lbl" style="fill:#24242B">START</text>
+      <text x="193.8" y="798.9" text-anchor="middle" class="lbl-bold" style="fill:#24242B">RustyNES</text>
+      <rect x="304" y="784" width="82" height="26" rx="13" class="btn-prom" style="fill:#D7263D;fill-opacity:1;stroke:#851826"/>
+      <text x="345" y="802" text-anchor="middle" class="lbl-bold" style="fill:#FFFFFF">M E N U</text>
+    </g>
     <!-- Caption below landscape frame -->
     <text x="222" y="962" text-anchor="middle" class="lbl-muted">MultiTouchControlPad (123:53) overlays lower picture</text>
   </g>
@@ -267,19 +268,19 @@
     <line x1="432" y1="690" x2="752" y2="690" class="div"/>
 
     <!-- Control bar row 1 -->
-    <rect x="444" y="700" width="72" height="28" rx="6" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="480" y="719" text-anchor="middle" class="lbl" style="fill:#24242B">Add 30</text>
-    <rect x="524" y="700" width="60" height="28" rx="6" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="554" y="719" text-anchor="middle" class="lbl" style="fill:#24242B">Clear</text>
+    <rect x="444" y="700" width="72" height="28" rx="6" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="480" y="718.74" text-anchor="middle" class="lbl" style="fill:#24242B">Add 30</text>
+    <rect x="524" y="700" width="60" height="28" rx="6" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="554" y="718.74" text-anchor="middle" class="lbl" style="fill:#24242B">Clear</text>
     <text x="738" y="719" text-anchor="end" class="lbl-muted">&lt;n&gt; frames</text>
 
     <!-- Control bar row 2 -->
-    <rect x="444" y="736" width="58" height="28" rx="6" class="btn-prom" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="473" y="755" text-anchor="middle" class="lbl-bold" style="fill:#24242B">Play</text>
-    <rect x="510" y="736" width="58" height="28" rx="6" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="539" y="755" text-anchor="middle" class="lbl" style="fill:#24242B">Stop</text>
-    <rect x="646" y="736" width="94" height="28" rx="6" class="btn" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="693" y="755" text-anchor="middle" class="lbl" style="fill:#24242B">Save .rnm</text>
+    <rect x="444" y="736" width="58" height="28" rx="6" class="btn-prom" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="473" y="754.74" text-anchor="middle" class="lbl-bold" style="fill:#24242B">Play</text>
+    <rect x="510" y="736" width="58" height="28" rx="6" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="539" y="754.74" text-anchor="middle" class="lbl" style="fill:#24242B">Stop</text>
+    <rect x="646" y="736" width="94" height="28" rx="6" class="btn" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="693" y="754.74" text-anchor="middle" class="lbl" style="fill:#24242B">Save .rnm</text>
 
     <!-- Caption -->
     <text x="444" y="783" class="lbl-muted">Saving restarts the game to record</text>
@@ -287,7 +288,7 @@
     <line x1="432" y1="812" x2="752" y2="812" class="div"/>
 
     <!-- Piano Roll Grid -->
-    <rect x="444" y="822" width="296" height="112" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="444" y="822" width="296" height="112" class="box" style="fill:#BFE3F7;fill-opacity:1"/>
     <!-- Horizontal rows (header + 3 frames, 28px each) -->
     <line x1="444" y1="850" x2="740" y2="850" class="div"/>
     <line x1="444" y1="878" x2="740" y2="878" class="div-soft"/>
@@ -303,7 +304,7 @@
     <line x1="710" y1="822" x2="710" y2="934" class="div-soft"/>
 
     <!-- Column headers -->
-    <text x="472" y="841" text-anchor="middle" class="sec-head" style="fill:#24242B">Frame</text>
+    <text x="480.47" y="841" text-anchor="middle" class="sec-head" style="fill:#24242B">Frame</text>
     <text x="515" y="841" text-anchor="middle" class="sec-head" style="fill:#24242B">A</text>
     <text x="545" y="841" text-anchor="middle" class="sec-head" style="fill:#24242B">B</text>
     <text x="575" y="841" text-anchor="middle" class="sec-head" style="fill:#24242B">Se</text>
@@ -314,14 +315,14 @@
     <text x="725" y="841" text-anchor="middle" class="sec-head" style="fill:#24242B">→</text>
 
     <!-- Sample rows -->
-    <text x="472" y="869" text-anchor="middle" class="lbl" style="fill:#24242B">0</text>
+    <text x="480.47" y="869" text-anchor="middle" class="lbl" style="fill:#24242B">0</text>
     <text x="515" y="869" text-anchor="middle" class="lbl-bold" style="fill:#24242B">A</text>
     <text x="725" y="869" text-anchor="middle" class="lbl-bold" style="fill:#24242B">→</text>
 
-    <text x="472" y="897" text-anchor="middle" class="lbl" style="fill:#24242B">1</text>
+    <text x="480.47" y="897" text-anchor="middle" class="lbl" style="fill:#24242B">1</text>
     <text x="725" y="897" text-anchor="middle" class="lbl-bold" style="fill:#24242B">→</text>
 
-    <text x="472" y="925" text-anchor="middle" class="lbl" style="fill:#24242B">2</text>
+    <text x="480.47" y="925" text-anchor="middle" class="lbl" style="fill:#24242B">2</text>
 
     <text x="444" y="958" class="lbl-muted">30 empty frames · P1 only</text>
   </g>
@@ -337,10 +338,10 @@
     <line x1="772" y1="690" x2="1062" y2="690" class="div" style="stroke:#E3B341"/>
 
     <!-- Segmented Mode Picker -->
-    <rect x="784" y="698" width="266" height="28" rx="6" class="box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
+    <rect x="784" y="698" width="266" height="28" rx="6" class="box" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
     <line x1="917" y1="698" x2="917" y2="726" class="div" style="stroke:#E3B341"/>
-    <text x="850" y="717" text-anchor="middle" class="lbl-bold" style="fill:#785F22">Same Wi-Fi</text>
-    <text x="984" y="717" text-anchor="middle" class="lbl" style="fill:#24242B">Room code</text>
+    <text x="837.13" y="716.74" text-anchor="middle" class="lbl-bold" style="fill:#24242B">Same Wi-Fi</text>
+    <text x="984" y="716.74" text-anchor="middle" class="lbl" style="fill:#24242B">Room code</text>
 
     <text x="784" y="748" class="lbl" style="fill:#24242B">Host: Host a session / Host a room</text>
     <text x="784" y="770" class="lbl" style="fill:#24242B">Join: Join session / Join room</text>
@@ -348,15 +349,15 @@
     <text x="784" y="814" class="lbl-muted" style="fill:#24242B">Connected via relay (TURN)</text>
 
     <!-- Save States & Navigation Shell -->
-    <rect x="772" y="844" width="290" height="124" rx="8" class="frame" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="784" y="868" class="panel-title" style="fill:#24242B">Save States</text>
+    <rect x="772" y="844" width="290" height="124" rx="8" class="frame" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="785.72" y="868" class="panel-title" style="fill:#24242B">Save States</text>
     <text x="1048" y="868" text-anchor="end" class="lbl" style="fill:#24242B">Done</text>
     <line x1="772" y1="878" x2="1062" y2="878" class="div"/>
 
-    <text x="784" y="900" class="lbl" style="fill:#24242B">Slot 1 .. Slot 4:  Save · Load · delete</text>
+    <text x="785.72" y="900" class="lbl" style="fill:#24242B">Slot 1 .. Slot 4:  Save · Load · delete</text>
     <line x1="784" y1="912" x2="1050" y2="912" class="div-soft"/>
-    <text x="784" y="934" class="lbl-muted" style="fill:#24242B">LibraryScreen / GameView / OnboardingView</text>
-    <text x="784" y="956" class="lbl-muted" style="fill:#24242B">.zip .nes .fds .nsf .nsfe · FDS BIOS</text>
+    <text x="785.72" y="934" class="lbl-muted" style="fill:#24242B">LibraryScreen / GameView / OnboardingView</text>
+    <text x="785.72" y="956" class="lbl-muted" style="fill:#24242B">.zip .nes .fds .nsf .nsfe · FDS BIOS</text>
   </g>
 
   <!-- ===================================================================== -->

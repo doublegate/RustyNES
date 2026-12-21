@@ -8,16 +8,19 @@
   <defs>
     <!-- Blueprint grid patterns -->
     <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.07"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
     </pattern>
     <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
       <rect width="100" height="100" fill="url(#grid-minor)"/>
-      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.15"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
     </pattern>
 
     <!-- Arrowhead markers -->
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrow--F2B21C" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#F2B21C"/>
     </marker>
     <marker id="arrow-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1.5 1.5 L 9 5 L 1.5 8.5" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linejoin="round"/>
@@ -136,17 +139,7 @@
   <rect x="20" y="20" width="1560" height="860" class="frame-outer"/>
   <rect x="26" y="26" width="1548" height="848" class="frame-inner"/>
 
-  <!-- Corner registration marks -->
-  <g stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.6">
-    <line x1="20" y1="44" x2="26" y2="44"/>
-    <line x1="44" y1="20" x2="44" y2="26"/>
-    <line x1="1574" y1="44" x2="1580" y2="44"/>
-    <line x1="1556" y1="20" x2="1556" y2="26"/>
-    <line x1="20" y1="856" x2="26" y2="856"/>
-    <line x1="44" y1="874" x2="44" y2="880"/>
-    <line x1="1574" y1="856" x2="1580" y2="856"/>
-    <line x1="1556" y1="874" x2="1556" y2="880"/>
-  </g>
+
 
   <!-- ================================================================== -->
   <!-- TITLE BLOCK                                                        -->
@@ -155,7 +148,7 @@
     <rect x="40" y="38" width="1520" height="76" class="band-box" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="40" y1="42" x2="1560" y2="42" stroke="#FFFFFF" stroke-width="0.6" stroke-opacity="0.45"/>
     <text x="64" y="74" class="bp-text title-main">RUSTYNES: ONE CORE, EVERY PLATFORM</text>
-    <text x="64" y="100" class="bp-text title-sub">v3.8.0 "Slipstream" - the layers, from the chips to the platforms</text>
+    <text x="64" y="100" class="bp-text title-sub">v3.8.0 <tspan style="font-weight:700">"Slipstream"</tspan> - the layers, from the chips to the platforms</text>
   </g>
 
   <!-- ================================================================== -->
@@ -163,43 +156,43 @@
   <!-- ================================================================== -->
   <g id="layer-5">
     <rect x="40" y="132" width="1196" height="112" class="band-box" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="56" y="154" class="bp-text band-hdr">Layer 5: Platforms</text>
+    <text x="56" y="154.21" class="bp-text band-hdr">Layer 5: Platforms</text>
 
     <!-- Windows, macOS, Linux (desktop app) -->
-    <rect x="56" y="166" width="240" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="176" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">Windows, macOS, Linux</text>
-    <text x="176" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(desktop app)</text>
+    <rect x="56" y="166" width="240" height="64" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="176" y="192.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#231E39">Windows, macOS, Linux</text>
+    <text x="176" y="214.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(desktop app)</text>
 
     <!-- Web browser (WebAssembly) -->
-    <rect x="310" y="166" width="204" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="412" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">Web Browser</text>
-    <text x="412" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(WebAssembly)</text>
+    <rect x="310" y="166" width="204" height="64" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="412" y="192.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#231E39">Web Browser</text>
+    <text x="412" y="214.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(WebAssembly)</text>
 
     <!-- RetroArch (libretro core) -->
-    <rect x="532" y="166" width="212" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="638" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">RetroArch</text>
-    <text x="638" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(libretro core)</text>
+    <rect x="532" y="166" width="212" height="64" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="638" y="192.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#231E39">RetroArch</text>
+    <text x="638" y="214.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(libretro core)</text>
 
     <!-- Android (Jetpack Compose app) -->
-    <rect x="762" y="166" width="222" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="873" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">Android</text>
-    <text x="873" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(Jetpack Compose app)</text>
+    <rect x="762" y="166" width="222" height="64" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="873" y="192.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#231E39">Android</text>
+    <text x="873" y="214.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(Jetpack Compose app)</text>
 
     <!-- iOS / iPadOS (SwiftUI app) -->
-    <rect x="998" y="166" width="222" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="1109" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">iOS / iPadOS</text>
-    <text x="1109" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(SwiftUI app)</text>
+    <rect x="998" y="166" width="222" height="64" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="1109" y="192.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#231E39">iOS / iPadOS</text>
+    <text x="1109" y="214.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(SwiftUI app)</text>
   </g>
 
   <!-- Arrows: Layer 4 -> Layer 5 (strictly inside y=244..272 gap) -->
   <g id="arrows-4-to-5" class="conn">
     <!-- rustynes-frontend -> desktop & web -->
-    <path d="M 285 272 L 285 258 L 176 258 L 176 246" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
+    <path d="M 285 272 L 285 258 L 176 258 L 176 246" marker-end="url(#arrow)"/>
     <path d="M 285 258 L 412 258 L 412 246" marker-end="url(#arrow)"/>
     <!-- rustynes-libretro -> RetroArch -->
-    <line x1="638" y1="272" x2="638" y2="246" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
+    <line x1="638" y1="272" x2="638" y2="246" marker-end="url(#arrow)"/>
     <!-- rustynes-mobile -> Android & iOS / iPadOS -->
-    <path d="M 991 272 L 991 258 L 873 258 L 873 246" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
+    <path d="M 991 272 L 991 258 L 873 258 L 873 246" marker-end="url(#arrow)"/>
     <path d="M 991 258 L 1109 258 L 1109 246" marker-end="url(#arrow)"/>
   </g>
 
@@ -207,31 +200,31 @@
   <!-- LAYER 4: HOSTS                                                     -->
   <!-- ================================================================== -->
   <g id="layer-4">
-    <rect x="40" y="272" width="1196" height="130" class="band-box" style="stroke:#B5ADD2;fill:#1A4475;fill-opacity:1"/>
-    <text x="56" y="294" class="bp-text band-hdr" style="fill:#B5ADD2">Layer 4: Hosts</text>
+    <rect x="40" y="272" width="1196" height="130" class="band-box" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="56" y="294.21" class="bp-text band-hdr" style="fill:#B5ADD2">Layer 4: Hosts</text>
 
     <!-- rustynes-frontend -->
-    <rect x="56" y="308" width="458" height="80" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="285" y="340" text-anchor="middle" class="bp-text box-title" style="fill:#31255B">rustynes-frontend</text>
-    <text x="285" y="366" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">desktop app and browser build (winit, wgpu, cpal, egui)</text>
+    <rect x="56" y="308" width="458" height="80" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="72" y="340.47" class="bp-text box-title" style="fill:#231E39;text-anchor:start">rustynes-frontend</text>
+    <text x="72" y="366.47" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">desktop app and browser build (winit, wgpu, cpal, egui)</text>
 
     <!-- rustynes-libretro -->
-    <rect x="532" y="308" width="212" height="80" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="638" y="340" text-anchor="middle" class="bp-text box-title" style="fill:#31255B">rustynes-libretro</text>
-    <text x="638" y="366" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the RetroArch core</text>
+    <rect x="532" y="308" width="212" height="80" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="548" y="340.47" class="bp-text box-title" style="fill:#231E39;text-anchor:start">rustynes-libretro</text>
+    <text x="548" y="366.47" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">the RetroArch core</text>
 
     <!-- rustynes-mobile -->
-    <rect x="762" y="308" width="458" height="80" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
-    <text x="991" y="330" text-anchor="middle" class="bp-text box-title" style="fill:#31255B">rustynes-mobile</text>
-    <text x="991" y="353" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the UniFFI bridge, with rustynes-android (JNI)</text>
-    <text x="991" y="374" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">and rustynes-ios (C ABI)</text>
+    <rect x="762" y="308" width="458" height="80" class="inner-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="778" y="331.47" class="bp-text box-title" style="fill:#231E39;text-anchor:start">rustynes-mobile</text>
+    <text x="778" y="354.47" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">the UniFFI bridge, with rustynes-android (JNI)</text>
+    <text x="778" y="375.47" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">and rustynes-ios (C ABI)</text>
   </g>
 
   <!-- Arrows: Layer 3 -> Layer 4 (strictly inside y=402..424 gap) -->
   <g id="arrows-3-to-4" class="conn">
-    <line x1="285" y1="424" x2="285" y2="404" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
-    <line x1="638" y1="424" x2="638" y2="404" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
-    <line x1="991" y1="424" x2="991" y2="404" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
+    <line x1="285" y1="424" x2="285" y2="404" marker-end="url(#arrow)"/>
+    <line x1="638" y1="424" x2="638" y2="404" marker-end="url(#arrow)"/>
+    <line x1="991" y1="424" x2="991" y2="404" marker-end="url(#arrow)"/>
   </g>
 
   <!-- ================================================================== -->
@@ -239,35 +232,35 @@
   <!-- ================================================================== -->
   <g id="layer-3">
     <rect x="40" y="424" width="1196" height="114" class="band-box" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="56" y="446" class="bp-text band-hdr">Layer 3: Tools over the Headless Core</text>
+    <text x="56" y="446.21" class="bp-text band-hdr">Layer 3: Tools over the Headless Core</text>
 
     <!-- rustynes-script -->
-    <rect x="56" y="460" width="172" height="64" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="142" y="486" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-script</text>
-    <text x="142" y="508" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(Lua 5.4)</text>
+    <rect x="56" y="460" width="172" height="64" class="inner-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="142" y="486.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-script</text>
+    <text x="142" y="508.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(Lua 5.4)</text>
 
     <!-- rustynes-netplay -->
-    <rect x="242" y="460" width="176" height="64" class="inner-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="330" y="486" text-anchor="middle" class="bp-text box-title-sm" style="fill:#785F22">rustynes-netplay</text>
-    <text x="330" y="508" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(rollback)</text>
+    <rect x="242" y="460" width="176" height="64" class="inner-box" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <text x="330" y="486.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-netplay</text>
+    <text x="330" y="508.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(rollback)</text>
 
     <!-- rustynes-probe -->
-    <rect x="432" y="460" width="160" height="64" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="512" y="497" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-probe</text>
+    <rect x="432" y="460" width="160" height="64" class="inner-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="512" y="497.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-probe</text>
 
     <!-- rustynes-gamedb -->
-    <rect x="606" y="460" width="164" height="64" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="688" y="497" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-gamedb</text>
+    <rect x="606" y="460" width="164" height="64" class="inner-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="688" y="497.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-gamedb</text>
 
     <!-- rustynes-mcp -->
-    <rect x="784" y="460" width="172" height="64" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="870" y="486" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-mcp</text>
-    <text x="870" y="508" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(MCP server)</text>
+    <rect x="784" y="460" width="172" height="64" class="inner-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="870" y="486.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-mcp</text>
+    <text x="870" y="508.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(MCP server)</text>
 
     <!-- rustynes-dap -->
-    <rect x="970" y="460" width="250" height="64" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1095" y="486" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-dap</text>
-    <text x="1095" y="508" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(DAP debugger, GDB stub)</text>
+    <rect x="970" y="460" width="250" height="64" class="inner-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1095" y="486.1" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">rustynes-dap</text>
+    <text x="1095" y="508.1" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(DAP debugger, GDB stub)</text>
   </g>
 
   <!-- Arrows: Layer 2 -> Layer 3 (strictly inside y=538..560 gap) -->
@@ -285,12 +278,12 @@
   <!-- ================================================================== -->
   <g id="layer-2">
     <rect x="40" y="560" width="1196" height="104" class="band-box" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="56" y="582" class="bp-text band-hdr">Layer 2: The Core (no_std + alloc)</text>
+    <text x="56" y="582.21" class="bp-text band-hdr">Layer 2: The Core (no_std + alloc)</text>
 
-    <rect x="56" y="596" width="1164" height="54" class="inner-box" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="82" y="629" class="bp-text core-title" style="fill:#24242B">rustynes-core</text>
+    <rect x="56" y="596" width="1164" height="54" class="inner-box" style="fill:#BAB1E2;fill-opacity:1;stroke:#9C8FD6;stroke-width:1.5"/>
+    <text x="72" y="628.83" class="bp-text core-title" style="fill:#24242B">rustynes-core</text>
     <line x1="226" y1="606" x2="226" y2="640" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.55"/>
-    <text x="250" y="628" class="bp-text core-detail" style="fill:#5C547E">NES, the SystemBus, the scheduler, save states, movies, rewind</text>
+    <text x="250" y="627.83" class="bp-text core-detail" style="fill:#37344A">NES, the SystemBus, the scheduler, save states, movies, rewind</text>
   </g>
 
   <!-- Arrows: Layer 1 -> Layer 2 (strictly inside y=664..688 gap) -->
@@ -306,7 +299,7 @@
   <!-- ================================================================== -->
   <g id="layer-1">
     <rect x="40" y="688" width="1196" height="168" class="band-box" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="56" y="710" class="bp-text band-hdr">Layer 1: The Chip Crates (no_std + alloc)</text>
+    <text x="56" y="710.21" class="bp-text band-hdr">Layer 1: The Chip Crates (no_std + alloc)</text>
 
     <!-- Chip 1: rustynes-cpu (x=56..296, w=240) -->
     <g id="chip-cpu">
@@ -328,10 +321,10 @@
         <line x1="266" y1="832" x2="266" y2="844" style="stroke:#E36777"/>
       </g>
       <rect x="56" y="736" width="240" height="96" class="chip-body" style="fill:#F9E1E4;fill-opacity:1;stroke:#D7263D"/>
-      <rect x="64" y="744" width="224" height="80" class="chip-die" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+      <rect x="64" y="744" width="224" height="80" class="chip-die" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
       <circle cx="74" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="176" y="776" text-anchor="middle" class="bp-text box-title" style="fill:#851826">rustynes-cpu</text>
-      <text x="176" y="802" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the 6502 core of the 2A03</text>
+      <text x="80" y="776.47" class="bp-text box-title" style="fill:#471922;text-anchor:start">rustynes-cpu</text>
+      <text x="80" y="802.47" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">the 6502 core of the 2A03</text>
     </g>
 
     <!-- Chip 2: rustynes-ppu (x=316..556, w=240) -->
@@ -353,10 +346,10 @@
         <line x1="526" y1="832" x2="526" y2="844" style="stroke:#6C8FD6"/>
       </g>
       <rect x="316" y="736" width="240" height="96" class="chip-body" style="fill:#E2E9F7;fill-opacity:1;stroke:#2D5FC4"/>
-      <rect x="324" y="744" width="224" height="80" class="chip-die" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+      <rect x="324" y="744" width="224" height="80" class="chip-die" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
       <circle cx="334" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="436" y="776" text-anchor="middle" class="bp-text box-title" style="fill:#1C3B7A">rustynes-ppu</text>
-      <text x="436" y="802" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the 2C02 and the RGB PPUs</text>
+      <text x="340" y="776.47" class="bp-text box-title" style="fill:#1A2845;text-anchor:start">rustynes-ppu</text>
+      <text x="340" y="802.47" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">the 2C02 and the RGB PPUs</text>
     </g>
 
     <!-- Chip 3: rustynes-apu (x=576..886, w=310) -->
@@ -382,15 +375,15 @@
         <line x1="862" y1="832" x2="862" y2="844" style="stroke:#5DAB80"/>
       </g>
       <rect x="576" y="736" width="310" height="96" class="chip-body" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A"/>
-      <rect x="584" y="744" width="294" height="80" class="chip-die" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
+      <rect x="584" y="744" width="294" height="80" class="chip-die" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
       <circle cx="594" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="731" y="766" text-anchor="middle" class="bp-text box-title" style="fill:#0E542E">rustynes-apu</text>
-      <text x="731" y="790" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the five channels, the mixer,</text>
-      <text x="731" y="811" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the VRC7 and EPSM synthesis</text>
+      <text x="600" y="766.97" class="bp-text box-title" style="fill:#153226;text-anchor:start">rustynes-apu</text>
+      <text x="600" y="790.97" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">the five channels, the mixer,</text>
+      <text x="600" y="811.97" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">the VRC7 and EPSM synthesis</text>
     </g>
 
     <!-- Arrow: rustynes-mappers -> rustynes-apu (in 44px gap x=886..930) -->
-    <line x1="930" y1="784" x2="888" y2="784" class="conn" marker-end="url(#arrow)" style="stroke:#F2B21C"/>
+    <line x1="930" y1="784" x2="888" y2="784" class="conn" marker-end="url(#arrow--F2B21C)" style="stroke:#F2B21C"/>
 
     <!-- Chip 4: rustynes-mappers (x=930..1220, w=290) -->
     <g id="chip-mappers">
@@ -413,11 +406,11 @@
         <line x1="1184" y1="832" x2="1184" y2="844" style="stroke:#F2B21C"/>
       </g>
       <rect x="930" y="736" width="290" height="96" class="chip-body" style="fill:#FDF4DF;fill-opacity:1;stroke:#F2B21C"/>
-      <rect x="938" y="744" width="274" height="80" class="chip-die" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+      <rect x="938" y="744" width="274" height="80" class="chip-die" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
       <circle cx="948" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="1075" y="766" text-anchor="middle" class="bp-text box-title" style="fill:#7E5D0F">rustynes-mappers</text>
-      <text x="1075" y="790" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">265 mapper families</text>
-      <text x="1075" y="811" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(uses the APU's sound chips)</text>
+      <text x="954" y="766.97" class="bp-text box-title" style="fill:#24242B;text-anchor:start">rustynes-mappers</text>
+      <text x="954" y="790.97" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">265 mapper families</text>
+      <text x="954" y="811.97" class="bp-text box-detail" style="fill:#24242B;text-anchor:start">(uses the APU's sound chips)</text>
     </g>
   </g>
 
@@ -426,7 +419,7 @@
   <!-- ================================================================== -->
   <g id="beside-the-stack">
     <rect x="1264" y="132" width="296" height="724" class="panel-dashed" style="fill:#1A4475;fill-opacity:1"/>
-    <text x="1284" y="158" class="bp-text band-hdr">Beside the Stack</text>
+    <text x="1280" y="158" class="bp-text band-hdr">Beside the Stack</text>
     <line x1="1280" y1="172" x2="1544" y2="172" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.5"/>
 
     <!-- MiSTer FPGA QFP chip outline with pins on all 4 sides -->
@@ -470,12 +463,12 @@
       </g>
 
       <rect x="1304" y="230" width="216" height="200" class="chip-body" style="fill:#EFE0E2;fill-opacity:1;stroke:#8E1F2F"/>
-      <rect x="1316" y="242" width="192" height="176" class="chip-die" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+      <rect x="1316" y="242" width="192" height="176" class="chip-die" style="fill:#A3334A;fill-opacity:1;stroke:#D0A1A8;stroke-width:1.5"/>
       <circle cx="1328" cy="254" r="3.5" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
 
-      <text x="1412" y="314" text-anchor="middle" class="bp-text core-title" style="fill:#58131D">MiSTer FPGA Core</text>
-      <text x="1412" y="346" text-anchor="middle" class="bp-text core-detail" style="fill:#24242B">a separate</text>
-      <text x="1412" y="368" text-anchor="middle" class="bp-text core-detail" style="fill:#24242B">SystemVerilog core</text>
+      <text x="1332" y="308.83" class="bp-text core-title" style="fill:#FFFFFF;text-anchor:start">MiSTer FPGA Core</text>
+      <text x="1332" y="340.83" class="bp-text core-detail" style="fill:#FFFFFF;text-anchor:start">a separate</text>
+      <text x="1332" y="362.83" class="bp-text core-detail" style="fill:#FFFFFF;text-anchor:start">SystemVerilog core</text>
     </g>
 
     <!-- Trace-check gate (chamfered polygon, aligned with Layer 2) -->
@@ -489,10 +482,28 @@
     <line x1="1412" y1="556" x2="1412" y2="446" class="conn-dashed" marker-end="url(#arrow-open)"/>
 
     <!-- Separation note box (aligned with Layer 1) -->
-    <rect x="1284" y="744" width="256" height="80" class="gate-box" style="fill:#A9C6EA;fill-opacity:1"/>
-    <text x="1412" y="778" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">Not built from</text>
-    <text x="1412" y="800" text-anchor="middle" class="bp-text box-title-sm" style="fill:#24242B">the Rust Code</text>
+    <rect x="1284" y="744" width="256" height="80" class="gate-box" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="1412" y="778.1" text-anchor="middle" class="bp-text box-title-sm">Not built from</text>
+    <text x="1412" y="800.1" text-anchor="middle" class="bp-text box-title-sm">the Rust Code</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1058.0" y="70.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1075.0" y="80.0" fill="#D3D8E0">CPU</text><rect x="1111.2" y="70.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1128.2" y="80.0" fill="#D3D8E0">PPU</text><rect x="1163.3" y="70.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1180.3" y="80.0" fill="#D3D8E0">APU</text><rect x="1216.3" y="70.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1233.3" y="80.0" fill="#D3D8E0">Cartridge</text><rect x="1295.7" y="70.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1312.7" y="80.0" fill="#D3D8E0">Bus</text><rect x="1346.9" y="70.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1363.9" y="80.0" fill="#D3D8E0">Frontend</text><rect x="1423.5" y="70.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1440.5" y="80.0" fill="#D3D8E0">Service</text><rect x="1493.1" y="70.0" width="12" height="12" fill="#D0A1A8" stroke="#8E1F2F" stroke-width="1.5"/><text x="1510.1" y="80.0" fill="#D3D8E0">MiSTer</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="514.6" y="90.0" width="12" height="12" fill="#E98592" stroke="#D7263D" stroke-width="1"/><text x="531.6" y="100.0" fill="#D3D8E0">CPU</text><rect x="567.8" y="90.0" width="12" height="12" fill="#89A5DE" stroke="#2D5FC4" stroke-width="1"/><text x="584.8" y="100.0" fill="#D3D8E0">PPU</text><rect x="619.9" y="90.0" width="12" height="12" fill="#7DBC9A" stroke="#17874A" stroke-width="1"/><text x="636.9" y="100.0" fill="#D3D8E0">APU</text><rect x="672.9" y="90.0" width="12" height="12" fill="#F6C960" stroke="#F2B21C" stroke-width="1"/><text x="689.9" y="100.0" fill="#D3D8E0">Cartridge</text><rect x="752.3" y="90.0" width="12" height="12" fill="#BAB1E2" stroke="#9C8FD6" stroke-width="1"/><text x="769.3" y="100.0" fill="#D3D8E0">Bus</text><rect x="803.5" y="90.0" width="12" height="12" fill="#A092D3" stroke="#4F3C93" stroke-width="1"/><text x="820.5" y="100.0" fill="#D3D8E0">Frontend</text><rect x="880.1" y="90.0" width="12" height="12" fill="#EFD495" stroke="#E3B341" stroke-width="1"/><text x="897.1" y="100.0" fill="#D3D8E0">Service</text><rect x="949.7" y="90.0" width="12" height="12" fill="#A3334A" stroke="#D0A1A8" stroke-width="1"/><text x="966.7" y="100.0" fill="#D3D8E0">MiSTer</text></g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1019.9" y="48.0" width="532.1" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1019.9" y="48.0" width="79.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1028.9" y="71.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="1028.9" y="90.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <rect x="1099.2" y="48.0" width="114.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1108.2" y="71.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1108.2" y="90.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RNE-ARCH-004</text>
+    <rect x="1213.5" y="48.0" width="141.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1222.5" y="71.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1222.5" y="90.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1354.9" y="48.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1363.9" y="71.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1363.9" y="90.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1453.2" y="48.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1462.2" y="71.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1462.2" y="90.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
 </svg>
