@@ -52,8 +52,9 @@ concurrency:
 
 jobs:
   delete-closed-pr-caches:
-    # A manual dispatch from another branch would run that branch's copy of
-    # this file; only `main`'s copy is the reviewed one.
+    # Keeps an accidental dispatch from another branch from running that
+    # branch's copy. It is not a security boundary: anyone who can push a
+    # branch can also edit this line on it.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -93,16 +94,23 @@ jobs:
           open=0
           errors=0
           for pr in $prs; do
-            # `state` is `open` or `closed` (a merged PR is `closed`). A PR
-            # number that does not resolve (a PR GitHub removed, say) is an
-            # error, but the loop goes on, so one bad lookup cannot keep the
-            # other PRs' caches (Antigravity on #808); the step fails at the end.
-            # stdout only: some `gh` versions print hints on stderr, which
-            # must not become part of the state compared below.
+            # `state` is `open` or `closed` (a merged PR is `closed`). A 404
+            # means GitHub removed the PR (a deleted spam account, say): no run
+            # can restore its caches either, so it is treated as closed rather
+            # than failing every daily run until LRU eviction. Any other lookup
+            # failure is an error, but the loop goes on, so one bad lookup
+            # cannot keep the other PRs' caches (Antigravity on #808); the step
+            # fails at the end. stdout only: some `gh` versions print hints on
+            # stderr, which must not become part of the state compared below.
             if ! state=$(gh api "repos/$GH_REPO/pulls/$pr" --jq '.state' 2>"$RUNNER_TEMP/lookup.err"); then
-              echo "::error::looking up PR #$pr failed: $(cat "$RUNNER_TEMP/lookup.err")"
-              errors=$((errors + 1))
-              continue
+              if grep -q "HTTP 404" "$RUNNER_TEMP/lookup.err"; then
+                echo "PR #$pr no longer exists (HTTP 404); its caches are deleted as a closed PR's"
+                state=closed
+              else
+                echo "::error::looking up PR #$pr failed: $(tr '\n' ' ' < "$RUNNER_TEMP/lookup.err")"
+                errors=$((errors + 1))
+                continue
+              fi
             fi
             # Only the two documented states are trusted; anything else (an
             # empty or unexpected payload) is an error, not an open PR.

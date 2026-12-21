@@ -80,16 +80,27 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// `git -C <dir>`, without the variables a git hook exports: inherited, they
-/// would point the command at the calling repository, or at its temporary
-/// index, rather than at `dir` (Antigravity on #808).
-fn git_in(dir: &Path) -> Command {
+/// `git -C <dir>`. For a scratch repository (`isolated`), without the
+/// variables a git hook exports: inherited, they would point the command at
+/// the calling repository rather than at `dir`. The workspace audit keeps
+/// them, so run from a `pre-commit` hook during a partial commit it reads the
+/// hook's own index, which is what that commit will carry (Antigravity on
+/// #808, both rounds).
+fn git_in(dir: &Path, isolated: bool) -> Command {
     let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE");
+    cmd.arg("-C").arg(dir);
+    if isolated {
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        ] {
+            cmd.env_remove(var);
+        }
+    }
     cmd
 }
 
@@ -136,9 +147,9 @@ fn is_exempt(rel: &str) -> bool {
 /// form it came from, skipping binary and non-UTF-8 blobs as the disk walk
 /// does. Empty in a clean tree. The `HEAD` pass is skipped on a repository with
 /// no commit yet.
-fn other_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
+fn other_forms_of_changed_files(root: &Path, isolated: bool) -> Vec<(String, String)> {
     let git = |args: &[&str]| {
-        git_in(root)
+        git_in(root, isolated)
             .args(args)
             .output()
             .expect("`git` must be available: this audit reads the tracked file list")
@@ -146,7 +157,14 @@ fn other_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
     // Paths with unmerged index entries (mid-merge or mid-rebase) have no
     // stage-0 blob for `:0:` to read; their committed form is still read, and
     // the conflicted text on disk is read by the walk (Antigravity on #808).
-    let unmerged: Vec<String> = git(&["ls-files", "-u", "-z"])
+    let listed_unmerged = git(&["ls-files", "-u", "-z"]);
+    assert!(
+        listed_unmerged.status.success(),
+        "`git ls-files -u` failed in {}: {}",
+        root.display(),
+        String::from_utf8_lossy(&listed_unmerged.stderr)
+    );
+    let unmerged: Vec<String> = listed_unmerged
         .stdout
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
@@ -250,7 +268,7 @@ fn findings(line: &str) -> Vec<String> {
 #[test]
 fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
     let root = workspace_root();
-    let listed = git_in(&root)
+    let listed = git_in(&root, false)
         .args(["ls-files", "-z"])
         .output()
         .expect("`git` must be available: this audit reads the tracked file list");
@@ -287,7 +305,7 @@ fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
 
     // The committed and staged forms of every file whose disk form differs
     // (see the module docs): what CI reads, whatever this working tree holds.
-    for (label, text) in &other_forms_of_changed_files(&root) {
+    for (label, text) in &other_forms_of_changed_files(&root, false) {
         scan(label, text);
     }
 
@@ -315,7 +333,7 @@ fn the_committed_and_staged_forms_of_a_changed_file_are_read() {
     let _ = std::fs::remove_dir_all(&repo);
     std::fs::create_dir_all(&repo).expect("scratch repository");
     let git = |args: &[&str]| {
-        let out = git_in(&repo)
+        let out = git_in(&repo, true)
             .args([
                 "-c",
                 "core.hooksPath=/dev/null",
@@ -355,7 +373,7 @@ fn the_committed_and_staged_forms_of_a_changed_file_are_read() {
     git(&["add", "staged.txt"]);
     write("staged.txt", "clean\n");
 
-    let mut labels: Vec<String> = other_forms_of_changed_files(&repo)
+    let mut labels: Vec<String> = other_forms_of_changed_files(&repo, true)
         .into_iter()
         .filter(|(_, text)| !findings(text).is_empty())
         .map(|(label, _)| label)
@@ -383,7 +401,7 @@ fn an_unmerged_path_does_not_stop_the_audit() {
     let _ = std::fs::remove_dir_all(&repo);
     std::fs::create_dir_all(&repo).expect("scratch repository");
     let git = |args: &[&str]| {
-        git_in(&repo)
+        git_in(&repo, true)
             .args([
                 "-c",
                 "core.hooksPath=/dev/null",
@@ -430,7 +448,7 @@ fn an_unmerged_path_does_not_stop_the_audit() {
     ok(&["add", "other.txt"]);
     write("other.txt", "clean\n");
 
-    let labels: Vec<String> = other_forms_of_changed_files(&repo)
+    let labels: Vec<String> = other_forms_of_changed_files(&repo, true)
         .into_iter()
         .map(|(label, _)| label)
         .collect();

@@ -322,7 +322,9 @@ local function build_record(state, secondary_oam_bytes, oam_hash)
     -- Schema v4: the CPU cycle, so a record can be located. See the
     -- header note: the key is not verified against Mesen2.
     local cyc = state["cpu.cycleCount"]
-    if type(cyc) ~= "number" then cyc = 0 end
+    -- A missing, non-numeric or negative value is written as 0: packed
+    -- as `<I8`, a negative number would wrap to a huge cycle.
+    if type(cyc) ~= "number" or cyc < 0 then cyc = 0 end
     parts[#parts + 1] = string.pack("<I8", math.tointeger(cyc) or 0) -- cpu_cycle
 
     return table.concat(parts)

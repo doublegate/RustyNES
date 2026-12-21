@@ -28,6 +28,9 @@ trap 'rm -rf "${scratch}"' EXIT
 # A git hook exports these; inherited, they would point every `git` below,
 # and the script under test, at the calling repository (Antigravity on #808).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+# And no caller's own gate settings: every run below sets what it needs.
+unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
+    BENCH_MEASUREMENT_TIME
 repo="${scratch}/repo"
 mkdir -p "${repo}/scripts"
 cp "${script}" "${repo}/scripts/bench_relative_check.sh"
