@@ -28,7 +28,7 @@ list=docs/images/blueprints.txt
 want=" $* "
 # A named target that is not in the list is an error, not a silent no-op.
 for target in "$@"; do
-  if ! awk -v t="$target" '$1 !~ /^#/ && $2 == t { found = 1 } END { exit !found }' "$list"; then
+  if ! T="$target" awk 'NF >= 2 && $1 !~ /^#/ && $2 == ENVIRON["T"] { found = 1 } END { exit !found }' "$list"; then
     echo "not in $list: $target" >&2
     exit 2
   fi

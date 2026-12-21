@@ -154,7 +154,7 @@ def workload_label(workload: str) -> str:
     number = m.group(1) + ("" if m.group(2) == "0" else f".{m.group(2)}") + m.group(3)
     # A board name only for submapper 0: a submapper can be another board
     # (mapper 4.1 is the MMC6), so it gets the number alone.
-    name = BOARD_NAMES.get(int(m.group(1))) if m.group(2) == "0" else None
+    name = BOARD_NAMES.get(int(m.group(1))) if m.group(2) == "0" and not m.group(3) else None
     return f"{name} (mapper {number})" if name else f"mapper {number}"
 
 

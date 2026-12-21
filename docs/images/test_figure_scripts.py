@@ -3,7 +3,7 @@
 """Tests for the figure toolchain's guard rails (v3.8.1, T-FIG-SCRIPT-ROBUSTNESS).
 
 Standard library only, no network, no matplotlib: run with
-``python3 -I docs/images/test_figure_scripts.py`` (CI does, in the `ci` job).
+``python3 -IB docs/images/test_figure_scripts.py`` (CI does, in the `ci` job).
 Each test pins one review finding from #800 that the scripts used to get wrong:
 
 - ``palette._shade700`` looped for ever when no shade cleared its checks;
@@ -148,8 +148,8 @@ class DarkGround(unittest.TestCase):
 class TitleCaseCsv(unittest.TestCase):
     def test_csv_without_a_file_name_exits_2(self) -> None:
         tc = _load("check_title_case", HERE / "check_title_case.py")
-        for argv in (["--csv"], ["--csv", "--other"]):
-            with self.assertRaises(SystemExit) as cm:
+        for argv in (["--csv"], ["--csv", "--other"], ["--csv", ""]):
+            with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr"):
                 tc.csv_arg(argv)
             self.assertEqual(cm.exception.code, 2)
         self.assertEqual(tc.csv_arg(["--csv", "out.csv"]), "out.csv")
@@ -167,7 +167,7 @@ class FontFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             font = Path(d) / "Probe.ttf"
             font.write_bytes(b"")
-            fake = mock.Mock(stdout=f"{font}\n/elsewhere/Other.ttf\n")
+            fake = mock.Mock(stdout=f"{font}\n/elsewhere/Other.ttf\n", returncode=0)
             env = {k: v for k, v in os.environ.items() if k != "RUSTYNES_FONT_DIR"}
             with (
                 mock.patch.dict(os.environ, env, clear=True),

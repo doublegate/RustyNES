@@ -59,9 +59,7 @@ def _outside_code_spans(line: str) -> str:
     def token(m: re.Match[str]) -> str:
         if m.group("code") is not None:
             return m.group(0)
-        pic = _PICTURE.fullmatch(m.group("pic"))
-        assert pic is not None
-        return _images(pic)
+        return _images(m)  # _TOKEN embeds _PICTURE's named groups
 
     return _TOKEN.sub(token, line)
 

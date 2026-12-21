@@ -349,10 +349,12 @@ def _fc_files() -> tuple[str, ...]:
             text=True,
             errors="surrogateescape",  # a font path need not be UTF-8; keep its bytes
             check=False,
-        ).stdout
+        )
     except OSError:  # an fc-list that cannot run: fall back to the folders
         return ()
-    return tuple(out.splitlines())
+    if out.returncode != 0:  # a failed listing is not cached as the font set
+        return ()
+    return tuple(out.stdout.splitlines())
 
 
 def font_file(name: str) -> str:
@@ -599,7 +601,10 @@ def write_dark(light_path, dark_path=None) -> set[str]:  # noqa: ANN001
     if dark.resolve() == light.resolve():
         raise ValueError(f"{light}: the dark twin would overwrite the light figure")
     text, unknown = to_dark(light.read_text(encoding="utf-8"))
-    dark.write_text(text, encoding="utf-8")
+    # A figure with a color outside the palette gets no twin: the caller
+    # refuses it, and a half-mapped -dark.svg must not be left behind.
+    if not unknown:
+        dark.write_text(text, encoding="utf-8")
     return unknown
 
 
@@ -621,12 +626,9 @@ def save_light_dark(fig, stem, **kwargs) -> None:  # noqa: ANN001
     # strip it here, so a re-run reproduces the committed pair byte for byte.
     text = light.read_text(encoding="utf-8")
     light.write_text("\n".join(line.rstrip() for line in text.split("\n")), encoding="utf-8")
-    # Checked before the dark twin is written, so a refused figure leaves no
-    # half-mapped -dark.svg behind.
-    _, unknown = to_dark(light.read_text(encoding="utf-8"))
+    unknown = write_dark(light)  # writes no twin when a color is refused
     if unknown:
         raise SystemExit(f"{light}: colors outside the palette: {sorted(unknown)}")
-    write_dark(light)
 
 
 def dark_checked_pairs() -> list[tuple[str, str, str, str, float]]:
