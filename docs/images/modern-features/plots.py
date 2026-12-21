@@ -72,7 +72,7 @@ MAPPERS = [
 # crates/rustynes-test-harness/tests/accuracycoin.rs and docs/STATUS.md.
 ACCURACYCOIN = [
     ("v1.0.0", 139),
-    ("v2.3.0", 141),
+    ("v2.0.3", 141),  # first shipped 141/141 (STATUS "v2.0.3 Harbor"; v2.0.1-v2.0.2: 139/141)
     ("v2.6.18", 144),
     ("v3.1.0", 146),
     ("v3.6.2", 147),
@@ -80,8 +80,12 @@ ACCURACYCOIN = [
 ]
 
 # Counts the older ROM overstated: its "Misaligned OAM behavior" fail path fell
-# through to a pass, which the v3.1.0 re-sync showed (docs/STATUS.md).
-MASKED = {"v2.3.0", "v2.6.18"}
+# through to a pass, which the v3.1.0 re-sync showed (docs/STATUS.md, "Accuracy
+# residuals"; CHANGELOG [3.1.0]: "every release that reported 144/144 (and
+# 141/141 before it)"). v1.0.0's 139/139 ran the same older ROM, whose 139 tests
+# already held "Misaligned OAM behavior" (v2.0.1 added only "ALE + Read" and
+# "Hybrid Addresses"), so it is marked too. v3.1.0 is the first unmasked 100 %.
+MASKED = {"v1.0.0", "v2.0.3", "v2.6.18"}
 
 # Ghost race frame cost: docs/ghost-racing.md, "What it costs"
 # (release build, Core i9-10850K, other work running).

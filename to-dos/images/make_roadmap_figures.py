@@ -132,11 +132,11 @@ def timeline(rel) -> None:
         lines.setdefault((r[1], r[2]), []).append(r)
     keys = list(lines)
     ypos = {k: i for i, k in enumerate(keys)}
-    major_color = {
-        1: palette.RAMP["blue"][500],
-        2: palette.RAMP["green"][500],
-        3: palette.RAMP["red"][500],
-    }
+    # One color per major line, in release order; a later major (v4, v5, ...)
+    # takes the next hue rather than raising a KeyError.
+    hues = ("blue", "green", "red", "purple", "lavender", "gold")
+    majors = sorted({r[1] for r in rel})
+    major_color = {m: palette.RAMP[hues[i % len(hues)]][500] for i, m in enumerate(majors)}
     palette.apply_matplotlib_style("rustynes-roadmap-timeline")
     fig, (ax, axp) = plt.subplots(
         1,
@@ -212,7 +212,11 @@ def timeline(rel) -> None:
         AnnotationBbox(
             entry,
             (cur[4], ypos[(cur[1], cur[2])]),
-            xybox=(float(mdates.date2num(dt.date(2026, 12, 16))), ypos[(cur[1], cur[2])] - 3.4),
+            # Four days left of the current release's point, from its own date.
+            xybox=(
+                float(mdates.date2num(cur[4] - dt.timedelta(days=4))),
+                ypos[(cur[1], cur[2])] - 3.4,
+            ),
             xycoords="data",
             boxcoords="data",
             box_alignment=(1.0, 0.5),
@@ -227,7 +231,7 @@ def timeline(rel) -> None:
     )
     handles = [
         Line2D([], [], marker="o", ls="", color=major_color[m], label=f"v{m}.x Release")
-        for m in (1, 2, 3)
+        for m in majors
     ]
     ax.legend(
         handles=handles,
@@ -239,6 +243,7 @@ def timeline(rel) -> None:
     )
 
     planned = [
+        ("v3.8.1", "the remediation release:\nMiSTer RTL fixes,\nfigures, documents"),
         ("v3.9.x", "the RTL freeze,\ndistribution, v4.0.0\npreparation"),
         ("HW", "the hardware release\n(the last v3.9.x)"),
         ("v4.0.0", "the API major,\nMiSTer parity"),

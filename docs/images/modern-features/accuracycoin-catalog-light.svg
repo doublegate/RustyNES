@@ -59,7 +59,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_2">
-      <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="161.589201" y="175.317891" transform="rotate(-0 161.589201 175.317891)">v2.3.0</text>
+      <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="161.589201" y="175.317891" transform="rotate(-0 161.589201 175.317891)">v2.0.3</text>
      </g>
     </g>
     <g id="xtick_3">
@@ -212,7 +212,7 @@ L 508.68 161.48
 " style="fill: none; stroke: #55545e; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
    <g id="text_13">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="79.920778" y="99.208037" transform="rotate(-0 79.920778 99.208037)">139/139</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="79.920778" y="99.208037" transform="rotate(-0 79.920778 99.208037)">139/139*</text>
    </g>
    <g id="text_14">
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="161.589201" y="86.703156" transform="rotate(-0 161.589201 86.703156)">141/141*</text>

@@ -1695,82 +1695,98 @@ z
   </g>
   <g id="axes_2">
    <g id="patch_8">
-    <path d="M 562.496169 57.323026
-L 680.19566 57.323026
-L 680.19566 126.921549
-L 562.496169 126.921549
+    <path d="M 562.496169 53.030897
+L 680.19566 53.030897
+L 680.19566 111.403852
+L 562.496169 111.403852
 z
 " clip-path="url(#p94d2714ed9)" style="fill: #2E333D; stroke-dasharray: 4,2; stroke-dashoffset: 0; stroke: #8E8D98; stroke-linejoin: miter"/>
    </g>
    <g id="patch_9">
-    <path d="M 562.496169 159.673795
-L 680.19566 159.673795
-L 680.19566 229.272318
-L 562.496169 229.272318
+    <path d="M 562.496169 138.873478
+L 680.19566 138.873478
+L 680.19566 197.246433
+L 562.496169 197.246433
 z
 " clip-path="url(#p94d2714ed9)" style="fill: #2E333D; stroke-dasharray: 4,2; stroke-dashoffset: 0; stroke: #8E8D98; stroke-linejoin: miter"/>
    </g>
    <g id="patch_10">
-    <path d="M 562.496169 262.024565
-L 680.19566 262.024565
-L 680.19566 331.623088
-L 562.496169 331.623088
+    <path d="M 562.496169 224.716058
+L 680.19566 224.716058
+L 680.19566 283.089013
+L 562.496169 283.089013
 z
 " clip-path="url(#p94d2714ed9)" style="fill: #2E333D; stroke-dasharray: 4,2; stroke-dashoffset: 0; stroke: #8E8D98; stroke-linejoin: miter"/>
    </g>
    <g id="patch_11">
-    <path d="M 562.496169 364.375334
-L 680.19566 364.375334
-L 680.19566 433.973857
-L 562.496169 433.973857
+    <path d="M 562.496169 310.558639
+L 680.19566 310.558639
+L 680.19566 368.931594
+L 562.496169 368.931594
 z
 " clip-path="url(#p94d2714ed9)" style="fill: #2E333D; stroke-dasharray: 4,2; stroke-dashoffset: 0; stroke: #8E8D98; stroke-linejoin: miter"/>
    </g>
    <g id="patch_12">
-    <path d="M 562.496169 466.726103
-L 680.19566 466.726103
-L 680.19566 536.324626
-L 562.496169 536.324626
+    <path d="M 562.496169 396.40122
+L 680.19566 396.40122
+L 680.19566 454.774175
+L 562.496169 454.774175
+z
+" clip-path="url(#p94d2714ed9)" style="fill: #2E333D; stroke-dasharray: 4,2; stroke-dashoffset: 0; stroke: #8E8D98; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_13">
+    <path d="M 562.496169 482.2438
+L 680.19566 482.2438
+L 680.19566 540.616755
+L 562.496169 540.616755
 z
 " clip-path="url(#p94d2714ed9)" style="fill: #2E333D; stroke-dasharray: 4,2; stroke-dashoffset: 0; stroke: #8E8D98; stroke-linejoin: miter"/>
    </g>
    <g id="text_78">
-    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="77.954172" transform="rotate(-0 621.345914 77.954172)">v3.9.x</text>
+    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="70.690569" transform="rotate(-0 621.345914 70.690569)">v3.8.1</text>
    </g>
    <g id="text_79">
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(597.732235 98.479427)">the RTL freeze,</text>
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(591.513938 106.04115)">distribution, v4.0.0</text>
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(602.993227 113.602872)">preparation</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(582.617157 86.593531)">the remediation release:</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(595.158586 94.155254)">MiSTer RTL fixes,</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(591.024704 101.716976)">figures, documents</text>
    </g>
    <g id="text_80">
-    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="180.304942" transform="rotate(-0 621.345914 180.304942)">HW</text>
+    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="156.53315" transform="rotate(-0 621.345914 156.53315)">v3.9.x</text>
    </g>
    <g id="text_81">
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(587.851079 204.611057)">the hardware release</text>
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(596.295539 212.17278)">(the last v3.9.x)</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(597.732235 172.436112)">the RTL freeze,</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(591.513938 179.997834)">distribution, v4.0.0</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(602.993227 187.559557)">preparation</text>
    </g>
    <g id="text_82">
-    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="282.655711" transform="rotate(-0 621.345914 282.655711)">v4.0.0</text>
+    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="242.375731" transform="rotate(-0 621.345914 242.375731)">HW</text>
    </g>
    <g id="text_83">
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(599.093625 306.961827)">the API major,</text>
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(600.930469 314.523549)">MiSTer parity</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(587.851079 262.059554)">the hardware release</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(596.295539 269.621276)">(the last v3.9.x)</text>
    </g>
    <g id="text_84">
-    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="385.00648" transform="rotate(-0 621.345914 385.00648)">v4.1-v4.5</text>
+    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="328.218311" transform="rotate(-0 621.345914 328.218311)">v4.0.0</text>
    </g>
    <g id="text_85">
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(590.94743 409.312842)">the power-user line</text>
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(612.454055 416.874072)">(D33)</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(599.093625 347.902134)">the API major,</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(600.930469 355.463857)">MiSTer parity</text>
    </g>
    <g id="text_86">
-    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="487.357249" transform="rotate(-0 621.345914 487.357249)">v4.6-v4.9</text>
+    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="414.060892" transform="rotate(-0 621.345914 414.060892)">v4.1-v4.5</text>
    </g>
    <g id="text_87">
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(588.118829 511.663365)">the agents-and-scale</text>
-    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(605.76818 519.225088)">line (D34)</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(590.94743 433.744961)">the power-user line</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(612.454055 441.306192)">(D33)</text>
    </g>
    <g id="text_88">
+    <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E6EDF3" x="621.345914" y="499.903473" transform="rotate(-0 621.345914 499.903473)">v4.6-v4.9</text>
+   </g>
+   <g id="text_89">
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(588.118829 519.587296)">the agents-and-scale</text>
+    <text style="font-size: 6.3px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #9DA7B3" transform="translate(605.76818 527.149018)">line (D34)</text>
+   </g>
+   <g id="text_90">
     <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #E6EDF3" transform="translate(578.493297 14.509502)">Planned, Undated</text>
     <text style="font-weight: 700; font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #E6EDF3" transform="translate(586.227633 24.711826)">(to-dos/plans/)</text>
    </g>

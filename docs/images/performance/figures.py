@@ -12,6 +12,7 @@ plot is deliberately not drawn: the document has one full like-for-like table
 """
 
 import csv
+import re
 
 import matplotlib
 
@@ -139,6 +140,22 @@ def lock_waits():
     save(fig, "lock-waits-799")
 
 
+# Board names the sweep's extreme points may carry in their label; any other
+# mapper is labelled by its number alone. The label itself comes from the data
+# (the CSV's workload column), so a re-measured sweep labels its own extremes.
+BOARD_NAMES = {1: "MMC1", 4: "MMC3", 5: "MMC5", 9: "MMC2", 10: "MMC4", 85: "VRC7"}
+
+
+def workload_label(workload: str) -> str:
+    """'m1.0' -> 'MMC1 (mapper 1)', 'm107.0' -> 'mapper 107', 'm4.1' -> 'MMC3 (mapper 4.1)'."""
+    m = re.fullmatch(r"m(\d+)\.(\d+)(.*)", workload)
+    if not m:
+        return workload
+    number = m.group(1) + ("" if m.group(2) == "0" else f".{m.group(2)}") + m.group(3)
+    name = BOARD_NAMES.get(int(m.group(1)))
+    return f"{name} (mapper {number})" if name else f"mapper {number}"
+
+
 def mapper_sweep():
     """One dot per board workload, sorted: the v3.8.0 release tree's instruction change."""
     data = rows("mapper-sweep-v380.csv")
@@ -183,7 +200,7 @@ def mapper_sweep():
     ax.axhline(0, color=P.INK_SOFT, linewidth=0.6, zorder=1)
     lo, hi = pts[0], pts[-1]
     ax.annotate(
-        f"mapper 107 {lo[0]:+.2f}%",
+        f"{workload_label(lo[2])} {lo[0]:+.2f}%",
         (0, lo[0]),
         xytext=(14, lo[0] + 0.02),
         fontsize=8,
@@ -198,7 +215,7 @@ def mapper_sweep():
         },
     )
     ax.annotate(
-        f"MMC1 (mapper 1) {hi[0]:+.2f}%",
+        f"{workload_label(hi[2])} {hi[0]:+.2f}%",
         (len(pts) - 1, hi[0]),
         xytext=(len(pts) - 62, hi[0] + 0.05),
         fontsize=8,
