@@ -26,7 +26,7 @@
 > cartridge whose header lacks the mark (`T-MIRRORING-SETTING-HOSTS`); the app
 > runs the stock behaviour. Ghost racing is desktop-only.
 >
-> **Release replan (maintainer, 2026-06-23): the Google Play *production* launch is
+> **History, the release replan (maintainer, 2026-06-23; retired, see the first paragraph): the Google Play *production* launch is
 > deferred to v2.1.0.** The v1.8.x line keeps shipping as **GitHub-sideload** builds,
 > but the Play production launch is held until after **v2.0.0 "Timebase"** — the
 > Android app is finalized across **v2.0.1–v2.0.4** on the v2.0.0 core and launched
@@ -51,7 +51,8 @@
 > than a blocker. See the release train in
 > [`to-dos/plans/v1.8.0-android-plan.md`](../to-dos/plans/v1.8.0-android-plan.md).
 > Per the locked MVP, netplay / RetroAchievements / Lua remain deferred to a
-> follow-up mobile point release.
+> follow-up mobile point release. *(Since landed: RetroAchievements and Lua in
+> v1.8.6, room-code netplay in v1.8.7; see below.)*
 
 ## Architecture
 

@@ -84,7 +84,7 @@ A Lua scripting interface is a candidate post-1.0 feature; if added it would pro
 
 RustyNES depends on external crates that may have their own vulnerabilities:
 
-- **FFI bindings**: rcheevos (RetroAchievements) uses unsafe FFI
+- **FFI bindings**: rcheevos (RetroAchievements) uses unsafe FFI; so do the libretro, Android, iOS and co-simulation boundaries
 - **Dependency audits**: Run `cargo audit` regularly
 - **WASM security**: WebAssembly builds must not expose local filesystem
 
@@ -249,7 +249,7 @@ RustyNES has not yet undergone a formal security audit. Community security revie
 ### Current Security Posture
 
 - **Language**: Rust provides memory safety by default; the chip stack is `#![no_std]` + `alloc`.
-- **Unsafe Code**: Minimized to FFI boundaries (rcheevos in `rustynes-cheevos`), one native priority hook, and one block in `rustynes-script` behind the opt-in `lua-debug` feature that loads Lua's `debug` library for the DAP debugger (ADR 0052; the library is removed from the script-visible globals before any script runs), each guarded by a `// SAFETY:` comment.
+- **Unsafe Code**: Minimized to OS and foreign-language boundaries: rcheevos in `rustynes-cheevos`, the libretro C API in `rustynes-libretro`, JNI in `rustynes-android`, the C ABI and Metal in `rustynes-ios`, the testbench C ABI in `rustynes-cosim` (outside the workspace), OS shared memory, thread priority and the process environment in `rustynes-frontend`, and one block in `rustynes-script` behind the opt-in `lua-debug` feature that loads Lua's `debug` library for the DAP debugger (ADR 0052; the library is removed from the script-visible globals before any script runs), each guarded by a `// SAFETY:` comment.
 - **Fuzzing**: cargo-fuzz harnesses exist for cartridge / CPU / mapper-write parsing.
 - **Dependency Scanning**: Planned for CI integration.
 - **Security Testing**: Ad-hoc, not formalized.
