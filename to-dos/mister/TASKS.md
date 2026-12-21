@@ -561,8 +561,9 @@ something as blocked, check the blocker applies to the WHOLE item.**
 ## v3.8.0 — the oracle cut 2026-12-20; the sibling's release follows
 
 The plan is the oracle's `to-dos/plans/v3.8.0-plan.md`, and each ticket's row in
-`to-dos/ROADMAP.md` has the evidence. "Built" means on a sibling branch with its
-gates passing: not merged, not released, and run on no hardware.
+`to-dos/ROADMAP.md` has the evidence. "Built" meant on a sibling branch with its
+gates passing; everything below marked released shipped in the sibling's v3.8.0
+(2026-12-21). None has run on hardware.
 
 - [x] **E1**, room in the FPGA (sibling #93, merged): the nametable RAM in
       M10K, a Fitter seed pin per build, and a seed study that closes both
