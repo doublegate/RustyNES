@@ -644,7 +644,7 @@ dependencies {
     // Linked but DORMANT: no token is requested until behind the default-off
     // BuildConfig.PLAY_INTEGRITY_ENABLED flag (see Integrity.kt). Verdict decryption
     // needs the maintainer's linked Cloud project + server endpoint.
-    "playImplementation"("com.google.android.play:integrity:1.6.0")
+    "playImplementation"("com.google.android.play:integrity:1.7.0")
     // v1.8.8 "Atlas" (Workstream L): in-app updates (flexible) + in-app review. 2.1.0
     // is the in-app-update floor for targeting Android 14+; review 2.0.2 is current.
     // These need NO Cloud project — they no-op gracefully on a sideloaded (non-Play)
