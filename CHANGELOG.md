@@ -396,6 +396,22 @@ Each release section opens with a theme in its heading, and the longest ones wit
   maintainer on 2026-12-20).
 - **Carried:** the EPSM items of v3.7.5, and the PPU type of one Vs. game
   (`T-PROV-VSDB-PENDING`).
+- **MiSTer, headline build, Disk System: three one-cycle races** in the drive can
+  stall a disk read or write a stray byte into a disk save. Found by reading the
+  RTL, not by running games; keep a copy of disk saves you care about. The Lite
+  build and cartridge games are not affected (`T-MISTER-FDS-SAME-CYCLE-RACES`).
+- **MiSTer, headline build: loading the FDS BIOS during an NSF tune** starts the
+  tune's file as if it were a cartridge game (`T-MISTER-NSF-BIOS-LOAD`).
+- **MiSTer, band-limited sound option** (off by default): two resets or state loads
+  a few milliseconds apart can give a full-scale click
+  (`T-MISTER-BL-OFFSET-WIDTH`). Both this and the item above were found by reading
+  the RTL after the bitstreams were built.
+- **The DAP debugger** can lose the caller of a function that uses 240 or more of
+  the 256 stack bytes (`T-DAP-STACK-DEPTH`).
+- **The mobile apps do not yet report a refused disk save** (`T-FDS-REFUSAL-REPORT`).
+- The three MiSTer items above are planned for v3.8.1; the DAP and mobile items
+  are in its plan as best effort (`to-dos/plans/v3.8.1-plan.md`). The carried
+  items stay open.
 
 ### Pull requests
 
