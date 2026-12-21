@@ -58,7 +58,11 @@ with open(sys.argv[1], "rb") as f:
     f.read(16)
     print(*struct.unpack(">II", f.read(8)))' "$png")
     quantized=0
-    if grep -q colormap <<<"$(file "$png")"; then quantized=1; fi
+    # Captured first so `set -e` stops on a failing `file` (a here-string of
+    # "$(file ...)" would drop its status), and `-b` so a path that contains
+    # "colormap" cannot match. A pipe into `grep -q` races under pipefail (SC2337).
+    png_type=$(file -b "$png")
+    if grep -q colormap <<<"$png_type"; then quantized=1; fi
     rsvg-convert -w "$w" -h "$h" "$built" -o "$png"
     if [[ $quantized == 1 ]]; then
       pngquant --quality=80-100 --speed 1 --force --output "$png" -- "$png"

@@ -165,8 +165,8 @@ reviews:
         Docs are the spec here, not a changelog. Flag documentation that
         drifts from the code it describes rather than just prose nits.
         This repo's markdownlint gate is pinned to v0.50.1 via pre-commit
-        (`.pre-commit-config.yaml`), with MD013 and MD060 off in
-        `.markdownlint.json` (MD060 pending T-DOCS-MD060-TABLES) — don't
+        (`.pre-commit-config.yaml`), with MD013, MD033, MD041 and MD060
+        off in `.markdownlint.json` (MD060 pending T-DOCS-MD060-TABLES) — don't
         flag rules that version or config doesn't enforce.
 
   tools:

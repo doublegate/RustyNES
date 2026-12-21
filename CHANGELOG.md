@@ -74,7 +74,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Dependencies refreshed (2026-12-21)**, one change in place of Dependabot's
   #802-#806. Rust crates: `rmcp` 3.16.0, `libc` 0.2.192, egui / egui-wgpu /
   egui-winit 0.38.1, `tokio` 1.55.0, `zip` 9.10.0, `cc` 1.15.0, `jni` 0.22.5,
-  `android-activity` 0.6.2 and 18 smaller lockfile moves. Android: AndroidX Core
+  `android-activity` 0.6.2 and 17 smaller lockfile moves. Android: AndroidX Core
   1.20.0, Activity Compose 1.13.1 and Play Integrity 1.7.0. The hosted service:
   wrangler 4.176.1, TypeScript 7.1.2 and Cloudflare's test plugin 1.13.1. CI:
   `taiki-e/install-action` 2.91.5; ruff 0.17.8 and shellcheck 0.12.0.1 in
