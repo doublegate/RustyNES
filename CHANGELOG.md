@@ -124,6 +124,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - The input module's documentation says what the backtick key does since v1.7.0:
   it switches the RetroAchievements read-out, not the debugger
   (`T-FRONTEND-INPUT-DOC`).
+
 ## [3.8.0] - 2026-12-20 - "Slipstream" (race a recorded run as a ghost, same-seed and daily challenges, 43 more mapper families for 265, the VRC7's FM sound, four-screen cartridges, the web version keeps your save, GPL version 3 only, and emulation epoch 14)
 
 **In brief.** A feature release. Ghost racing comes first: a recorded run plays beside yours on a second console, with personal bests, same-seed challenges as files, and daily challenges and shared races through the hosted service. 43 mapper families arrive (265 in all), four-screen boards get their other two nametables, the VRC7 plays its FM sound and the 5B and the Disk System sit at NESdev's levels, the NSF player follows its format page, and the power-on frame, Reset and the Vs. System follow theirs. The browser keeps the player's save and shows the current version, the window answers during fast-forward, homebrew authors get `rustynes hazards` and `rustynes test-rom`, TAStudio branches become a tree, and the whole is licensed GPL-3.0-only. The emulation epoch rises to 14.
