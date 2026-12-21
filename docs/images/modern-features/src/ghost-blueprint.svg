@@ -14,12 +14,12 @@
       <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.14"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#e8eef6"/>
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#FFFFFF"/>
     </marker>
     <style>
       text {
         font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .title { font-size: 30px; font-weight: 700; letter-spacing: 2.5px; }
       .subtitle { font-size: 16px; font-weight: 400; fill-opacity: 0.92; }
@@ -40,13 +40,13 @@
   <rect x="0" y="0" width="1600" height="900" fill="url(#grid-major)"/>
 
   <!-- Outer engineering sheet border -->
-  <rect x="24" y="24" width="1552" height="852" fill="none" stroke="#e8eef6" stroke-width="1.5"/>
-  <rect x="30" y="30" width="1540" height="840" fill="none" stroke="#e8eef6" stroke-width="0.75" stroke-opacity="0.7"/>
+  <rect x="24" y="24" width="1552" height="852" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+  <rect x="30" y="30" width="1540" height="840" fill="none" stroke="#FFFFFF" stroke-width="0.75" stroke-opacity="0.7"/>
 
   <!-- ================= TITLE BLOCK ================= -->
   <g id="title-block">
-    <rect x="46" y="46" width="1508" height="80" fill="#0b2444" fill-opacity="0.65" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="1280" y1="46" x2="1280" y2="126" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="46" y="46" width="1508" height="80" fill="#0b2444" fill-opacity="0.65" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="1280" y1="46" x2="1280" y2="126" stroke="#FFFFFF" stroke-width="1.2"/>
 
     <text x="68" y="82" class="title">GHOST RACING</text>
     <text x="68" y="109" class="subtitle">v3.8.0 "Slipstream" - race a recorded run on a second console</text>
@@ -55,57 +55,57 @@
 
   <!-- ================= PANEL 1: TWO CONSOLES, ONE FRAME STEP ================= -->
   <g id="panel-two-consoles">
-    <rect x="46" y="146" width="1508" height="350" fill="#0b2444" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="46" y1="186" x2="1554" y2="186" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="46" y="146" width="1508" height="350" fill="#0b2444" fill-opacity="0.45" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="46" y1="186" x2="1554" y2="186" stroke="#FFFFFF" stroke-width="1"/>
     <text x="66" y="172" class="panel-hdr">Two consoles, one frame step</text>
 
     <!-- Lane 1: Your console -->
-    <rect x="66" y="202" width="990" height="106" fill="none" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="6 4"/>
+    <rect x="66" y="202" width="990" height="106" fill="none" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="6 4"/>
     <text x="82" y="224" class="lane-hdr">Your console</text>
 
-    <rect x="82" y="236" width="196" height="56" fill="#123866" stroke="#e8eef6" stroke-width="1.2"/>
-    <text x="180" y="269" text-anchor="middle" class="box-text">controller input</text>
+    <rect x="82" y="236" width="196" height="56" fill="#123866" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="180" y="269" text-anchor="middle" class="box-text">Controller input</text>
 
-    <line x1="278" y1="264" x2="346" y2="264" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <line x1="278" y1="264" x2="346" y2="264" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-    <rect x="350" y="236" width="304" height="56" fill="#154175" stroke="#e8eef6" stroke-width="1.5"/>
-    <text x="502" y="269" text-anchor="middle" class="box-title">Nes (main)</text>
+    <rect x="350" y="236" width="304" height="56" fill="#154175" stroke="#FFFFFF" stroke-width="1.5"/>
+    <text x="502" y="269" text-anchor="middle" class="box-title">NES (main)</text>
 
-    <line x1="654" y1="264" x2="722" y2="264" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <line x1="654" y1="264" x2="722" y2="264" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-    <rect x="726" y="236" width="314" height="56" fill="#123866" stroke="#e8eef6" stroke-width="1.2"/>
-    <text x="883" y="269" text-anchor="middle" class="box-text">your frame</text>
+    <rect x="726" y="236" width="314" height="56" fill="#123866" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="883" y="269" text-anchor="middle" class="box-text">Your frame</text>
 
     <!-- Isolation boundary note -->
-    <rect x="66" y="318" width="990" height="34" fill="#091f3b" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.75" stroke-dasharray="3 3"/>
+    <rect x="66" y="318" width="990" height="34" fill="#091f3b" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.75" stroke-dasharray="3 3"/>
     <text x="561" y="340" text-anchor="middle" class="note-text">Your console never reads the ghost's state: your run is unchanged by it</text>
 
     <!-- Lane 2: Ghost console -->
-    <rect x="66" y="362" width="990" height="116" fill="none" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="6 4"/>
+    <rect x="66" y="362" width="990" height="116" fill="none" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="6 4"/>
     <text x="82" y="384" class="lane-hdr">Ghost console</text>
 
-    <rect x="82" y="396" width="196" height="66" fill="#123866" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="82" y="396" width="196" height="66" fill="#123866" stroke="#FFFFFF" stroke-width="1.2"/>
     <text x="180" y="434" text-anchor="middle" class="box-text">.rnm recording</text>
 
-    <line x1="278" y1="429" x2="346" y2="429" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <line x1="278" y1="429" x2="346" y2="429" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-    <rect x="350" y="396" width="304" height="66" fill="#154175" stroke="#e8eef6" stroke-width="1.5"/>
-    <text x="502" y="422" text-anchor="middle" class="box-title">Nes (ghost)</text>
+    <rect x="350" y="396" width="304" height="66" fill="#154175" stroke="#FFFFFF" stroke-width="1.5"/>
+    <text x="502" y="422" text-anchor="middle" class="box-title">NES (ghost)</text>
     <text x="502" y="446" text-anchor="middle" class="box-sub">stepped once for each of your frames</text>
 
-    <line x1="654" y1="429" x2="722" y2="429" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <line x1="654" y1="429" x2="722" y2="429" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-    <rect x="726" y="396" width="314" height="66" fill="#123866" stroke="#e8eef6" stroke-width="1.2"/>
-    <text x="883" y="422" text-anchor="middle" class="box-text">the ghost's player sprites</text>
-    <text x="883" y="446" text-anchor="middle" class="box-sub">drawn translucently</text>
+    <rect x="726" y="396" width="314" height="66" fill="#123866" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="883" y="422" text-anchor="middle" class="box-text" style="fill:#1C3B7A">Ghost's player sprites</text>
+    <text x="883" y="446" text-anchor="middle" class="box-sub" style="fill:#24242B">drawn translucently</text>
 
     <!-- Arrows from both tracks into Composite -->
-    <path d="M 1040 264 L 1090 264 L 1090 314 L 1132 314" fill="none" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
-    <path d="M 1040 429 L 1090 429 L 1090 366 L 1132 366" fill="none" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <path d="M 1040 264 L 1090 264 L 1090 314 L 1132 314" fill="none" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <path d="M 1040 429 L 1090 429 L 1090 366 L 1132 366" fill="none" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)" style="stroke:#6C8FD6"/>
 
     <!-- Composite box -->
-    <rect x="1136" y="260" width="396" height="156" fill="#154175" stroke="#e8eef6" stroke-width="1.6"/>
-    <line x1="1136" y1="298" x2="1532" y2="298" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="1136" y="260" width="396" height="156" fill="#154175" stroke="#FFFFFF" stroke-width="1.6"/>
+    <line x1="1136" y1="298" x2="1532" y2="298" stroke="#FFFFFF" stroke-width="1"/>
     <text x="1334" y="285" text-anchor="middle" class="panel-hdr">Composite</text>
     <text x="1334" y="326" text-anchor="middle" class="box-text">your frame</text>
     <text x="1334" y="350" text-anchor="middle" class="box-title">+</text>
@@ -115,52 +115,52 @@
 
   <!-- ================= PANEL 2: GHOST MAP ================= -->
   <g id="panel-ghost-map">
-    <rect x="46" y="516" width="470" height="338" fill="#0b2444" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="46" y1="556" x2="516" y2="556" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="46" y="516" width="470" height="338" fill="#0b2444" fill-opacity="0.45" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="46" y1="556" x2="516" y2="556" stroke="#FFFFFF" stroke-width="1"/>
     <text x="64" y="542" class="panel-hdr">Ghost map (a small TOML file per game)</text>
 
-    <rect x="66" y="574" width="430" height="48" fill="#123866" stroke="#e8eef6" stroke-width="1.1"/>
-    <rect x="82" y="595" width="6" height="6" fill="#e8eef6"/>
-    <text x="100" y="603" class="box-text">which sprites are the player</text>
+    <rect x="66" y="574" width="430" height="48" fill="#123866" stroke="#FFFFFF" stroke-width="1.1" style="fill:#E2E9F7;fill-opacity:1;stroke:#2D5FC4"/>
+    <rect x="82" y="595" width="6" height="6" fill="#FFFFFF" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="100" y="603" class="box-text" style="fill:#1C3B7A">Which sprites are the player</text>
 
-    <rect x="66" y="636" width="430" height="48" fill="#123866" stroke="#e8eef6" stroke-width="1.1"/>
-    <rect x="82" y="657" width="6" height="6" fill="#e8eef6"/>
-    <text x="100" y="665" class="box-text">where the camera is</text>
+    <rect x="66" y="636" width="430" height="48" fill="#123866" stroke="#FFFFFF" stroke-width="1.1"/>
+    <rect x="82" y="657" width="6" height="6" fill="#FFFFFF"/>
+    <text x="100" y="665" class="box-text">Where the camera is</text>
 
-    <rect x="66" y="698" width="430" height="48" fill="#123866" stroke="#e8eef6" stroke-width="1.1"/>
-    <rect x="82" y="719" width="6" height="6" fill="#e8eef6"/>
-    <text x="100" y="727" class="box-text">where the finish is (the goal)</text>
+    <rect x="66" y="698" width="430" height="48" fill="#123866" stroke="#FFFFFF" stroke-width="1.1"/>
+    <rect x="82" y="719" width="6" height="6" fill="#FFFFFF"/>
+    <text x="100" y="727" class="box-text">Where the finish is (the goal)</text>
 
-    <rect x="66" y="766" width="430" height="68" fill="#091f3b" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.75" stroke-dasharray="5 4"/>
-    <text x="281" y="795" text-anchor="middle" class="box-text">without a ghost map,</text>
-    <text x="281" y="819" text-anchor="middle" class="box-text">every sprite of the ghost is drawn</text>
+    <rect x="66" y="766" width="430" height="68" fill="#091f3b" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.75" stroke-dasharray="5 4" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="281" y="795" text-anchor="middle" class="box-text" style="fill:#1C3B7A">Without a ghost map,</text>
+    <text x="281" y="819" text-anchor="middle" class="box-text" style="fill:#24242B">every sprite of the ghost is drawn</text>
   </g>
 
   <!-- ================= PANEL 3: CHECKED, NOT REFUSED ================= -->
   <g id="panel-checked">
-    <rect x="536" y="516" width="508" height="338" fill="#0b2444" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="536" y1="556" x2="1044" y2="556" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="536" y="516" width="508" height="338" fill="#0b2444" fill-opacity="0.45" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="536" y1="556" x2="1044" y2="556" stroke="#FFFFFF" stroke-width="1"/>
     <text x="554" y="542" class="panel-hdr">Checked, not refused</text>
 
     <!-- Run record box -->
-    <rect x="556" y="574" width="468" height="74" fill="#154175" stroke="#e8eef6" stroke-width="1.3"/>
-    <text x="790" y="602" text-anchor="middle" class="box-title">a run record (.race.toml):</text>
+    <rect x="556" y="574" width="468" height="74" fill="#154175" stroke="#FFFFFF" stroke-width="1.3"/>
+    <text x="790" y="602" text-anchor="middle" class="box-title">A run record (.race.toml):</text>
     <text x="790" y="629" text-anchor="middle" class="note-text">time, version, a hash of the game's RAM every 30 frames</text>
 
     <!-- Branching arrows -->
-    <line x1="790" y1="648" x2="790" y2="670" stroke="#e8eef6" stroke-width="1.4"/>
-    <path d="M 790 670 L 668 670 L 668 690" fill="none" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
-    <path d="M 790 670 L 912 670 L 912 690" fill="none" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <line x1="790" y1="648" x2="790" y2="670" stroke="#FFFFFF" stroke-width="1.4"/>
+    <path d="M 790 670 L 668 670 L 668 690" fill="none" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <path d="M 790 670 L 912 670 L 912 690" fill="none" stroke="#FFFFFF" stroke-width="1.4" marker-end="url(#arrow)"/>
 
     <!-- Left outcome box -->
-    <rect x="556" y="694" width="224" height="140" fill="#123866" stroke="#e8eef6" stroke-width="1.2"/>
-    <text x="668" y="742" text-anchor="middle" class="box-title">the ghost is drawn</text>
+    <rect x="556" y="694" width="224" height="140" fill="#123866" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="668" y="742" text-anchor="middle" class="box-title">The ghost is drawn</text>
     <text x="668" y="768" text-anchor="middle" class="box-text">only while</text>
     <text x="668" y="794" text-anchor="middle" class="box-text">the hashes match</text>
 
     <!-- Right outcome box -->
-    <rect x="800" y="694" width="224" height="140" fill="#123866" stroke="#e8eef6" stroke-width="1.2" stroke-dasharray="6 3"/>
-    <text x="912" y="730" text-anchor="middle" class="box-title">if one does not match,</text>
+    <rect x="800" y="694" width="224" height="140" fill="#123866" stroke="#FFFFFF" stroke-width="1.2" stroke-dasharray="6 3"/>
+    <text x="912" y="730" text-anchor="middle" class="box-title">If one does not match,</text>
     <text x="912" y="756" text-anchor="middle" class="box-text">the ghost stops</text>
     <text x="912" y="782" text-anchor="middle" class="box-text">before a wrong frame</text>
     <text x="912" y="808" text-anchor="middle" class="box-text">is shown</text>
@@ -168,40 +168,40 @@
 
   <!-- ================= PANEL 4: PERSONAL BESTS ================= -->
   <g id="panel-personal-bests">
-    <rect x="1064" y="516" width="490" height="114" fill="#0b2444" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="1064" y1="556" x2="1554" y2="556" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="1064" y="516" width="490" height="114" fill="#0b2444" fill-opacity="0.45" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="1064" y1="556" x2="1554" y2="556" stroke="#FFFFFF" stroke-width="1"/>
     <text x="1082" y="542" class="panel-hdr">Personal bests</text>
 
-    <rect x="1082" y="576" width="6" height="6" fill="#e8eef6"/>
+    <rect x="1082" y="576" width="6" height="6" fill="#FFFFFF"/>
     <text x="1098" y="584" class="box-text">kept per game, start, goal and emulation epoch</text>
 
-    <rect x="1082" y="604" width="6" height="6" fill="#e8eef6"/>
+    <rect x="1082" y="604" width="6" height="6" fill="#FFFFFF"/>
     <text x="1098" y="612" class="box-text">the five fastest for each</text>
   </g>
 
   <!-- ================= PANEL 5: COST (TO-SCALE BAR CHART) ================= -->
   <g id="panel-cost">
-    <rect x="1064" y="646" width="490" height="208" fill="#0b2444" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="1064" y1="686" x2="1554" y2="686" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="1064" y="646" width="490" height="208" fill="#0b2444" fill-opacity="0.45" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="1064" y1="686" x2="1554" y2="686" stroke="#FFFFFF" stroke-width="1"/>
     <text x="1082" y="672" class="panel-hdr">Cost</text>
 
     <!-- Chart axes (scale: 13.0 px per ms; 4.4 -> 57.2, 9.2 -> 119.6, 16.6 -> 215.8) -->
-    <line x1="1236" y1="702" x2="1236" y2="838" stroke="#e8eef6" stroke-width="1.2"/>
-    <line x1="1236" y1="838" x2="1452" y2="838" stroke="#e8eef6" stroke-width="1.2"/>
+    <line x1="1236" y1="702" x2="1236" y2="838" stroke="#FFFFFF" stroke-width="1.2"/>
+    <line x1="1236" y1="838" x2="1452" y2="838" stroke="#FFFFFF" stroke-width="1.2"/>
 
     <!-- Bar 1: plain play (4.4 ms -> 57.2 px) -->
     <text x="1226" y="727" text-anchor="end" class="chart-lbl">plain play</text>
-    <rect x="1236" y="708" width="57.2" height="28" fill="#e8eef6" fill-opacity="0.28" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="1236" y="708" width="57.2" height="28" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1.2"/>
     <text x="1306" y="727" class="chart-val">about 4.4 ms a frame</text>
 
     <!-- Bar 2: a race with a ghost (9.2 ms -> 119.6 px) -->
     <text x="1226" y="773" text-anchor="end" class="chart-lbl">a race with a ghost</text>
-    <rect x="1236" y="754" width="119.6" height="28" fill="#e8eef6" fill-opacity="0.50" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="1236" y="754" width="119.6" height="28" fill="#FFFFFF" fill-opacity="0.50" stroke="#FFFFFF" stroke-width="1.2"/>
     <text x="1368" y="773" class="chart-val">about 9.2 ms a frame</text>
 
     <!-- Bar 3: one NTSC frame (16.6 ms -> 215.8 px) -->
     <text x="1226" y="819" text-anchor="end" class="chart-lbl">one NTSC frame</text>
-    <rect x="1236" y="800" width="215.8" height="28" fill="#e8eef6" fill-opacity="0.12" stroke="#e8eef6" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <rect x="1236" y="800" width="215.8" height="28" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-width="1.2" stroke-dasharray="5 3"/>
     <text x="1464" y="819" class="chart-val">16.6 ms</text>
   </g>
 </svg>

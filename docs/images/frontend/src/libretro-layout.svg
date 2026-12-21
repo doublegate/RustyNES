@@ -14,12 +14,12 @@
       <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.16"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#e8eef6"/>
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FFFFFF"/>
     </marker>
     <style>
       text {
         font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .title-main { font-size: 21px; font-weight: 700; }
       .panel-title { font-size: 15px; font-weight: 700; }
@@ -27,13 +27,13 @@
       .body { font-size: 13px; font-weight: 400; }
       .muted { font-size: 13px; font-weight: 400; fill-opacity: 0.82; }
       .key-text { font-size: 13px; font-weight: 400; fill-opacity: 0.78; }
-      .frame-outer { fill: none; stroke: #e8eef6; stroke-width: 1.5; }
-      .panel { fill: #0f2f57; fill-opacity: 0.72; stroke: #e8eef6; stroke-width: 1.2; }
-      .header-bar { fill: #e8eef6; fill-opacity: 0.08; stroke: #e8eef6; stroke-width: 1; }
-      .row-box { fill: #e8eef6; fill-opacity: 0.03; stroke: #e8eef6; stroke-width: 0.85; stroke-opacity: 0.75; }
-      .note-box { fill: none; stroke: #e8eef6; stroke-width: 0.85; stroke-dasharray: 4 3; stroke-opacity: 0.75; }
-      .divider { stroke: #e8eef6; stroke-width: 0.8; stroke-opacity: 0.55; }
-      .connector { fill: none; stroke: #e8eef6; stroke-width: 1.25; }
+      .frame-outer { fill: none; stroke: #FFFFFF; stroke-width: 1.5; }
+      .panel { fill: #0f2f57; fill-opacity: 0.72; stroke: #FFFFFF; stroke-width: 1.2; }
+      .header-bar { fill: #FFFFFF; fill-opacity: 0.08; stroke: #FFFFFF; stroke-width: 1; }
+      .row-box { fill: #FFFFFF; fill-opacity: 0.03; stroke: #FFFFFF; stroke-width: 0.85; stroke-opacity: 0.75; }
+      .note-box { fill: none; stroke: #FFFFFF; stroke-width: 0.85; stroke-dasharray: 4 3; stroke-opacity: 0.75; }
+      .divider { stroke: #FFFFFF; stroke-width: 0.8; stroke-opacity: 0.55; }
+      .connector { fill: none; stroke: #FFFFFF; stroke-width: 1.25; }
     </style>
   </defs>
 
@@ -184,16 +184,16 @@
     <text x="456" y="372" class="muted">a netplay peer and a replay run with the setting it was made with.</text>
 
     <!-- Option 1: CPU Overclock -->
-    <rect x="456" y="386" width="608" height="72" class="row-box"/>
-    <text x="468" y="410" class="item-title">CPU Overclock</text>
-    <text x="1052" y="410" text-anchor="end" class="key-text">rustynes_cpu_overclock</text>
-    <text x="468" y="438" class="body">x1 (stock)* [1], x2 [2], x3 [3], x4 [4]</text>
+    <rect x="456" y="386" width="608" height="72" class="row-box" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+    <text x="468" y="410" class="item-title" style="fill:#851826">CPU Overclock</text>
+    <text x="1052" y="410" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_cpu_overclock</text>
+    <text x="468" y="438" class="body" style="fill:#24242B">x1 (stock)* [1], x2 [2], x3 [3], x4 [4]</text>
 
     <!-- Option 2: Remove Sprite Limit -->
-    <rect x="456" y="468" width="608" height="72" class="row-box"/>
-    <text x="468" y="492" class="item-title">Remove Sprite Limit</text>
-    <text x="1052" y="492" text-anchor="end" class="key-text">rustynes_remove_sprite_limit</text>
-    <text x="468" y="520" class="body">Off (8 per line)* [disabled], On [enabled]</text>
+    <rect x="456" y="468" width="608" height="72" class="row-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="468" y="492" class="item-title" style="fill:#1C3B7A">Remove Sprite Limit</text>
+    <text x="1052" y="492" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_remove_sprite_limit</text>
+    <text x="468" y="520" class="body" style="fill:#24242B">Off (8 per line)* [disabled], On [enabled]</text>
 
     <!-- Option 3: Per-Game Picture Corrections -->
     <rect x="456" y="550" width="608" height="72" class="row-box"/>
@@ -202,24 +202,24 @@
     <text x="468" y="602" class="body">On* [enabled], Off (as the console) [disabled]</text>
 
     <!-- Option 4: PPU Open-Bus Decay -->
-    <rect x="456" y="632" width="608" height="118" class="row-box"/>
-    <text x="468" y="656" class="item-title">PPU Open-Bus Decay</text>
-    <text x="1052" y="656" text-anchor="end" class="key-text">rustynes_open_bus_decay</text>
-    <text x="468" y="684" class="body">21 ms (cold 2C02G, default)* [21], 4 ms (warm console) [4],</text>
-    <text x="468" y="706" class="body">8 ms (warm console) [8], 12 ms (warm console) [12],</text>
-    <text x="468" y="728" class="body">30 ms (the wiki's upper bound) [30], 559 ms (v3.7.3 and earlier) [559]</text>
+    <rect x="456" y="632" width="608" height="118" class="row-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="468" y="656" class="item-title" style="fill:#1C3B7A">PPU Open-Bus Decay</text>
+    <text x="1052" y="656" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_open_bus_decay</text>
+    <text x="468" y="684" class="body" style="fill:#24242B">21 ms (cold 2C02G, default)* [21], 4 ms (warm console) [4],</text>
+    <text x="468" y="706" class="body" style="fill:#24242B">8 ms (warm console) [8], 12 ms (warm console) [12],</text>
+    <text x="468" y="728" class="body" style="fill:#24242B">30 ms (the wiki's upper bound) [30], 559 ms (v3.7.3 and earlier) [559]</text>
 
     <!-- Option 5: Late 2A03: Repeated Sample Fetch -->
-    <rect x="456" y="760" width="608" height="72" class="row-box"/>
-    <text x="468" y="784" class="item-title">Late 2A03: Repeated Sample Fetch</text>
-    <text x="1052" y="784" text-anchor="end" class="key-text">rustynes_dmc_unexpected_reload</text>
-    <text x="468" y="812" class="body">Off* [disabled], On [enabled]</text>
+    <rect x="456" y="760" width="608" height="72" class="row-box" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
+    <text x="468" y="784" class="item-title" style="fill:#0E542E">Late 2A03: Repeated Sample Fetch</text>
+    <text x="1052" y="784" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_dmc_unexpected_reload</text>
+    <text x="468" y="812" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
 
     <!-- Option 6: MMC5A (Mapper 5) -->
-    <rect x="456" y="842" width="608" height="72" class="row-box"/>
-    <text x="468" y="866" class="item-title">MMC5A (Mapper 5)</text>
-    <text x="1052" y="866" text-anchor="end" class="key-text">rustynes_mmc5a</text>
-    <text x="468" y="894" class="body">Off* [disabled], On [enabled]</text>
+    <rect x="456" y="842" width="608" height="72" class="row-box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+    <text x="468" y="866" class="item-title" style="fill:#7E5D0F">MMC5A (Mapper 5)</text>
+    <text x="1052" y="866" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_mmc5a</text>
+    <text x="468" y="894" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
 
     <text x="456" y="938" class="muted">Each option has a one-sentence-or-more sublabel.</text>
   </g>

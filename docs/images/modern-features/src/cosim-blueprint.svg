@@ -14,14 +14,14 @@
       <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-opacity="0.14" stroke-width="0.9"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#e8eef6"/>
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#FFFFFF"/>
     </marker>
   </defs>
 
   <style>
     text {
       font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
-      fill: #e8eef6;
+      fill: #FFFFFF;
     }
     .title {
       font-size: 28px;
@@ -62,7 +62,7 @@
     .panel-bg {
       fill: #0c2648;
       fill-opacity: 0.72;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.25;
     }
     .panel-header-bg {
@@ -72,23 +72,23 @@
     .box-bg {
       fill: #133968;
       fill-opacity: 0.9;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.1;
     }
     .flow-line {
       fill: none;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.5;
     }
     .flow-arrow {
       fill: none;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.5;
       marker-end: url(#arrow);
     }
     .rail-line {
       fill: none;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-opacity: 0.55;
       stroke-width: 1.25;
       stroke-dasharray: 4 3;
@@ -100,11 +100,11 @@
   <rect x="0" y="0" width="1600" height="900" fill="url(#grid-major)"/>
 
   <!-- Double blueprint drawing border -->
-  <rect x="20" y="20" width="1560" height="860" fill="none" stroke="#e8eef6" stroke-width="1.6"/>
-  <rect x="26" y="26" width="1548" height="848" fill="none" stroke="#e8eef6" stroke-opacity="0.55" stroke-width="0.8"/>
+  <rect x="20" y="20" width="1560" height="860" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>
+  <rect x="26" y="26" width="1548" height="848" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="0.8"/>
 
   <!-- Subtle corner registration ticks on outer border -->
-  <g stroke="#e8eef6" stroke-opacity="0.7" stroke-width="1">
+  <g stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1">
     <line x1="20" y1="36" x2="26" y2="36"/>
     <line x1="36" y1="20" x2="36" y2="26"/>
     <line x1="1574" y1="36" x2="1580" y2="36"/>
@@ -118,8 +118,8 @@
   <!-- ==================== TITLE BLOCK ==================== -->
   <g id="title-block">
     <rect x="44" y="42" width="1512" height="92" class="panel-bg"/>
-    <rect x="44" y="42" width="10" height="92" fill="#e8eef6" fill-opacity="0.85"/>
-    <line x1="54" y1="90" x2="1556" y2="90" stroke="#e8eef6" stroke-opacity="0.35" stroke-width="0.9"/>
+    <rect x="44" y="42" width="10" height="92" fill="#FFFFFF" fill-opacity="0.85"/>
+    <line x1="54" y1="90" x2="1556" y2="90" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="0.9"/>
     <text x="72" y="76" class="title">THE MISTER CORE, CHECKED AGAINST THE EMULATOR</text>
     <text x="72" y="118" class="subtitle">a new NES in SystemVerilog, verified cycle by cycle (since v2.4.1)</text>
   </g>
@@ -128,12 +128,12 @@
   <g id="panel-oracle">
     <rect x="44" y="152" width="506" height="242" class="panel-bg"/>
     <rect x="45" y="153" width="504" height="35" class="panel-header-bg"/>
-    <line x1="44" y1="188" x2="550" y2="188" stroke="#e8eef6" stroke-width="1"/>
+    <line x1="44" y1="188" x2="550" y2="188" stroke="#FFFFFF" stroke-width="1"/>
     <text x="64" y="176" class="panel-heading">Oracle side (this repository)</text>
 
     <!-- Box 1A -->
     <rect x="64" y="208" width="466" height="62" class="box-bg"/>
-    <text x="297" y="244" text-anchor="middle" class="box-label">a pinned RustyNES commit (tb/ORACLE_COMMIT)</text>
+    <text x="297" y="244" text-anchor="middle" class="box-label">A pinned RustyNES commit (tb/ORACLE_COMMIT)</text>
 
     <!-- Arrow 1A -> 1B -->
     <line x1="297" y1="270" x2="297" y2="306" class="flow-arrow"/>
@@ -147,55 +147,55 @@
   <g id="panel-dut">
     <rect x="44" y="418" width="506" height="242" class="panel-bg"/>
     <rect x="45" y="419" width="504" height="35" class="panel-header-bg"/>
-    <line x1="44" y1="454" x2="550" y2="454" stroke="#e8eef6" stroke-width="1"/>
+    <line x1="44" y1="454" x2="550" y2="454" stroke="#FFFFFF" stroke-width="1"/>
     <text x="64" y="442" class="panel-heading">Device under test (the sibling repository)</text>
 
     <!-- Box 2A -->
-    <rect x="64" y="474" width="466" height="62" class="box-bg"/>
-    <text x="297" y="510" text-anchor="middle" class="box-label">SystemVerilog core, written from public documentation</text>
+    <rect x="64" y="474" width="466" height="62" class="box-bg" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+    <text x="297" y="510" text-anchor="middle" class="box-label" style="fill:#58131D">SystemVerilog core, written from public documentation</text>
 
     <!-- Arrow 2A -> 2B -->
-    <line x1="297" y1="536" x2="297" y2="572" class="flow-arrow"/>
+    <line x1="297" y1="536" x2="297" y2="572" class="flow-arrow" style="stroke:#D0A1A8"/>
 
     <!-- Box 2B -->
-    <rect x="64" y="574" width="466" height="62" class="box-bg"/>
-    <text x="297" y="610" text-anchor="middle" class="box-label">Verilator testbench writes the same formats from the RTL</text>
+    <rect x="64" y="574" width="466" height="62" class="box-bg" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+    <text x="297" y="610" text-anchor="middle" class="box-label" style="fill:#58131D">Verilator testbench writes the same formats from the RTL</text>
   </g>
 
   <!-- ==================== PANEL 3: COMPARED, BYTE FOR BYTE ==================== -->
   <g id="panel-compared">
     <rect x="622" y="152" width="368" height="508" class="panel-bg"/>
     <rect x="623" y="153" width="366" height="35" class="panel-header-bg"/>
-    <line x1="622" y1="188" x2="990" y2="188" stroke="#e8eef6" stroke-width="1"/>
+    <line x1="622" y1="188" x2="990" y2="188" stroke="#FFFFFF" stroke-width="1"/>
     <text x="642" y="176" class="panel-heading">Compared, byte for byte</text>
 
     <!-- Internal distribution manifold -->
     <line x1="638" y1="252" x2="638" y2="596" class="flow-line"/>
-    <line x1="638" y1="252" x2="656" y2="252" class="flow-arrow"/>
-    <line x1="638" y1="338" x2="656" y2="338" class="flow-arrow"/>
-    <line x1="638" y1="424" x2="656" y2="424" class="flow-arrow"/>
-    <line x1="638" y1="510" x2="656" y2="510" class="flow-arrow"/>
+    <line x1="638" y1="252" x2="656" y2="252" class="flow-arrow" style="stroke:#E36777"/>
+    <line x1="638" y1="338" x2="656" y2="338" class="flow-arrow" style="stroke:#6C8FD6"/>
+    <line x1="638" y1="424" x2="656" y2="424" class="flow-arrow" style="stroke:#6C8FD6"/>
+    <line x1="638" y1="510" x2="656" y2="510" class="flow-arrow" style="stroke:#5DAB80"/>
     <line x1="638" y1="596" x2="656" y2="596" class="flow-arrow"/>
 
     <!-- Item 1 -->
-    <rect x="658" y="221" width="310" height="62" class="box-bg"/>
-    <text x="813" y="257" text-anchor="middle" class="box-label">CPU bus per cycle</text>
+    <rect x="658" y="221" width="310" height="62" class="box-bg" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+    <text x="813" y="257" text-anchor="middle" class="box-label" style="fill:#851826">CPU bus per cycle</text>
 
     <!-- Item 2 -->
-    <rect x="658" y="307" width="310" height="62" class="box-bg"/>
-    <text x="813" y="343" text-anchor="middle" class="box-label">PPU fetch addresses per dot</text>
+    <rect x="658" y="307" width="310" height="62" class="box-bg" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="813" y="343" text-anchor="middle" class="box-label" style="fill:#1C3B7A">PPU fetch addresses per dot</text>
 
     <!-- Item 3 -->
-    <rect x="658" y="393" width="310" height="62" class="box-bg"/>
-    <text x="813" y="429" text-anchor="middle" class="box-label">the pre-palette index framebuffer</text>
+    <rect x="658" y="393" width="310" height="62" class="box-bg" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="813" y="429" text-anchor="middle" class="box-label" style="fill:#1C3B7A">Pre-palette index framebuffer</text>
 
     <!-- Item 4 -->
-    <rect x="658" y="479" width="310" height="62" class="box-bg"/>
-    <text x="813" y="515" text-anchor="middle" class="box-label">APU channel levels</text>
+    <rect x="658" y="479" width="310" height="62" class="box-bg" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
+    <text x="813" y="515" text-anchor="middle" class="box-label" style="fill:#0E542E">APU channel levels</text>
 
     <!-- Item 5 -->
     <rect x="658" y="565" width="310" height="62" class="box-bg"/>
-    <text x="813" y="601" text-anchor="middle" class="box-label">the AccuracyCoin result vector</text>
+    <text x="813" y="601" text-anchor="middle" class="box-label">AccuracyCoin result vector</text>
   </g>
 
   <!-- ==================== ROUTING BUS: ORACLE + DUT -> COMPARED ==================== -->
@@ -203,10 +203,10 @@
     <!-- From Oracle Box 1B right edge (530, 339) to junction (584, 424) -->
     <polyline points="530,339 584,339 584,424" class="flow-line"/>
     <!-- From DUT Box 2B right edge (530, 605) to junction (584, 424) -->
-    <polyline points="530,605 584,605 584,424" class="flow-line"/>
+    <polyline points="530,605 584,605 584,424" class="flow-line" style="stroke:#D0A1A8"/>
     <!-- Junction node -->
-    <circle cx="584" cy="424" r="6" fill="#0f2f57" stroke="#e8eef6" stroke-width="1.2"/>
-    <circle cx="584" cy="424" r="2.8" fill="#e8eef6"/>
+    <circle cx="584" cy="424" r="6" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="584" cy="424" r="2.8" fill="#FFFFFF"/>
     <!-- Trunk line from junction into Compared panel manifold (638, 424) -->
     <line x1="590" y1="424" x2="638" y2="424" class="flow-line"/>
   </g>
@@ -215,66 +215,66 @@
   <g id="panel-rules">
     <rect x="44" y="678" width="946" height="178" class="panel-bg"/>
     <rect x="45" y="679" width="944" height="33" class="panel-header-bg"/>
-    <line x1="44" y1="712" x2="990" y2="712" stroke="#e8eef6" stroke-width="1"/>
+    <line x1="44" y1="712" x2="990" y2="712" stroke="#FFFFFF" stroke-width="1"/>
     <text x="64" y="700" class="panel-heading">Rules</text>
 
     <!-- Rule 1 -->
     <rect x="62" y="724" width="910" height="34" class="box-bg"/>
-    <rect x="74" y="737" width="8" height="8" fill="#e8eef6"/>
-    <text x="94" y="746" class="rule-label">every gate is first shown by mutation to fail (caught / not caught)</text>
+    <rect x="74" y="737" width="8" height="8" fill="#FFFFFF"/>
+    <text x="94" y="746" class="rule-label">Every gate is first shown by mutation to fail (caught / not caught)</text>
 
     <!-- Rule 2 -->
     <rect x="62" y="768" width="910" height="34" class="box-bg"/>
-    <rect x="74" y="781" width="8" height="8" fill="#e8eef6"/>
+    <rect x="74" y="781" width="8" height="8" fill="#FFFFFF"/>
     <text x="94" y="790" class="rule-label">VERIFY=1 regenerates the goldens elsewhere and must match byte for byte</text>
 
     <!-- Rule 3 -->
     <rect x="62" y="812" width="910" height="34" class="box-bg"/>
-    <rect x="74" y="825" width="8" height="8" fill="#e8eef6"/>
-    <text x="94" y="834" class="rule-label">no hardware has run any bitstream; each release attaches a release-candidate pair</text>
+    <rect x="74" y="825" width="8" height="8" fill="#FFFFFF"/>
+    <text x="94" y="834" class="rule-label">No hardware has run any bitstream; each release attaches a release-candidate pair</text>
   </g>
 
   <!-- ==================== PANEL 5: THE LADDER ==================== -->
   <g id="panel-ladder">
     <rect x="1014" y="152" width="542" height="704" class="panel-bg"/>
     <rect x="1015" y="153" width="540" height="63" class="panel-header-bg"/>
-    <line x1="1014" y1="216" x2="1556" y2="216" stroke="#e8eef6" stroke-width="1"/>
-    <text x="1034" y="178" class="panel-heading">The ladder</text>
+    <line x1="1014" y1="216" x2="1556" y2="216" stroke="#FFFFFF" stroke-width="1"/>
+    <text x="1034" y="178" class="panel-heading">Ladder</text>
     <text x="1034" y="202" class="panel-subheading">(each rung only after the one below is green)</text>
 
     <!-- Vertical dashed ladder rails connecting rung outer edges -->
-    <line x1="1066" y1="254" x2="1066" y2="818" class="rail-line"/>
-    <line x1="1504" y1="254" x2="1504" y2="818" class="rail-line"/>
+    <line x1="1066" y1="254" x2="1066" y2="818" class="rail-line" style="stroke:#F2B21C"/>
+    <line x1="1504" y1="254" x2="1504" y2="818" class="rail-line" style="stroke:#F2B21C"/>
 
     <!-- Upward progression arrows between rungs (bottom to top) -->
-    <line x1="1285" y1="772" x2="1285" y2="746" class="flow-arrow"/>
-    <line x1="1285" y1="698" x2="1285" y2="672" class="flow-arrow"/>
-    <line x1="1285" y1="624" x2="1285" y2="598" class="flow-arrow"/>
-    <line x1="1285" y1="550" x2="1285" y2="524" class="flow-arrow"/>
+    <line x1="1285" y1="772" x2="1285" y2="746" class="flow-arrow" style="stroke:#E36777"/>
+    <line x1="1285" y1="698" x2="1285" y2="672" class="flow-arrow" style="stroke:#E36777"/>
+    <line x1="1285" y1="624" x2="1285" y2="598" class="flow-arrow" style="stroke:#E36777"/>
+    <line x1="1285" y1="550" x2="1285" y2="524" class="flow-arrow" style="stroke:#6C8FD6"/>
     <line x1="1285" y1="476" x2="1285" y2="450" class="flow-arrow"/>
-    <line x1="1285" y1="402" x2="1285" y2="376" class="flow-arrow"/>
-    <line x1="1285" y1="328" x2="1285" y2="302" class="flow-arrow"/>
+    <line x1="1285" y1="402" x2="1285" y2="376" class="flow-arrow" style="stroke:#D0A1A8"/>
+    <line x1="1285" y1="328" x2="1285" y2="302" class="flow-arrow" style="stroke:#D0A1A8"/>
 
     <!-- Rung 7 (top) -->
     <g id="rung-7">
-      <rect x="1066" y="254" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="254" x2="1116" y2="300" stroke="#e8eef6" stroke-width="1"/>
-      <text x="1091" y="283" text-anchor="middle" class="rung-num">7</text>
-      <text x="1134" y="282" class="rung-label">mappers + SDRAM</text>
+      <rect x="1066" y="254" width="438" height="46" class="box-bg" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+      <line x1="1116" y1="254" x2="1116" y2="300" stroke="#FFFFFF" stroke-width="1" style="stroke:#F2B21C"/>
+      <text x="1091" y="283" text-anchor="middle" class="rung-num" style="fill:#24242B">7</text>
+      <text x="1134" y="282" class="rung-label" style="fill:#7E5D0F">Mappers + SDRAM</text>
     </g>
 
     <!-- Rung 6 -->
     <g id="rung-6">
-      <rect x="1066" y="328" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="328" x2="1116" y2="374" stroke="#e8eef6" stroke-width="1"/>
-      <text x="1091" y="357" text-anchor="middle" class="rung-num">6</text>
-      <text x="1134" y="356" class="rung-label">MiSTer integration</text>
+      <rect x="1066" y="328" width="438" height="46" class="box-bg" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+      <line x1="1116" y1="328" x2="1116" y2="374" stroke="#FFFFFF" stroke-width="1" style="stroke:#D0A1A8"/>
+      <text x="1091" y="357" text-anchor="middle" class="rung-num" style="fill:#24242B">6</text>
+      <text x="1134" y="356" class="rung-label" style="fill:#58131D">MiSTer integration</text>
     </g>
 
     <!-- Rung 5 -->
     <g id="rung-5">
       <rect x="1066" y="402" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="402" x2="1116" y2="448" stroke="#e8eef6" stroke-width="1"/>
+      <line x1="1116" y1="402" x2="1116" y2="448" stroke="#FFFFFF" stroke-width="1"/>
       <text x="1091" y="431" text-anchor="middle" class="rung-num">5</text>
       <text x="1134" y="430" class="rung-label">NROM + AccuracyCoin</text>
     </g>
@@ -282,41 +282,43 @@
     <!-- Rung 4 -->
     <g id="rung-4">
       <rect x="1066" y="476" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="476" x2="1116" y2="522" stroke="#e8eef6" stroke-width="1"/>
+      <line x1="1116" y1="476" x2="1116" y2="522" stroke="#FFFFFF" stroke-width="1"/>
       <text x="1091" y="505" text-anchor="middle" class="rung-num">4</text>
       <text x="1134" y="504" class="rung-label">2A03</text>
     </g>
 
     <!-- Rung 3 -->
     <g id="rung-3">
-      <rect x="1066" y="550" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="550" x2="1116" y2="596" stroke="#e8eef6" stroke-width="1"/>
-      <text x="1091" y="579" text-anchor="middle" class="rung-num">3</text>
-      <text x="1134" y="578" class="rung-label">2C02</text>
+      <rect x="1066" y="550" width="438" height="46" class="box-bg" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+      <line x1="1116" y1="550" x2="1116" y2="596" stroke="#FFFFFF" stroke-width="1" style="stroke:#6C8FD6"/>
+      <text x="1091" y="579" text-anchor="middle" class="rung-num" style="fill:#24242B">3</text>
+      <text x="1134" y="578" class="rung-label" style="fill:#1C3B7A">2C02</text>
     </g>
 
     <!-- Rung 2 -->
     <g id="rung-2">
-      <rect x="1066" y="624" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="624" x2="1116" y2="670" stroke="#e8eef6" stroke-width="1"/>
-      <text x="1091" y="653" text-anchor="middle" class="rung-num">2</text>
-      <text x="1134" y="652" class="rung-label">6502 cycle-exact</text>
+      <rect x="1066" y="624" width="438" height="46" class="box-bg" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+      <line x1="1116" y1="624" x2="1116" y2="670" stroke="#FFFFFF" stroke-width="1" style="stroke:#E36777"/>
+      <text x="1091" y="653" text-anchor="middle" class="rung-num" style="fill:#24242B">2</text>
+      <text x="1134" y="652" class="rung-label" style="fill:#851826">6502 cycle-exact</text>
     </g>
 
     <!-- Rung 1 -->
     <g id="rung-1">
-      <rect x="1066" y="698" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="698" x2="1116" y2="744" stroke="#e8eef6" stroke-width="1"/>
-      <text x="1091" y="727" text-anchor="middle" class="rung-num">1</text>
-      <text x="1134" y="726" class="rung-label">6502 functional</text>
+      <rect x="1066" y="698" width="438" height="46" class="box-bg" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+      <line x1="1116" y1="698" x2="1116" y2="744" stroke="#FFFFFF" stroke-width="1" style="stroke:#E36777"/>
+      <text x="1091" y="727" text-anchor="middle" class="rung-num" style="fill:#24242B">1</text>
+      <text x="1134" y="726" class="rung-label" style="fill:#851826">6502 functional</text>
     </g>
 
     <!-- Rung 0 (bottom) -->
     <g id="rung-0">
       <rect x="1066" y="772" width="438" height="46" class="box-bg"/>
-      <line x1="1116" y1="772" x2="1116" y2="818" stroke="#e8eef6" stroke-width="1"/>
+      <line x1="1116" y1="772" x2="1116" y2="818" stroke="#FFFFFF" stroke-width="1"/>
       <text x="1091" y="801" text-anchor="middle" class="rung-num">0</text>
       <text x="1134" y="800" class="rung-label">harness</text>
     </g>
   </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1257.0" y="82.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1274.0" y="92.0" fill="#D3D8E0">cpu</text><rect x="1308.0" y="82.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1325.0" y="92.0" fill="#D3D8E0">ppu</text><rect x="1359.9" y="82.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1376.9" y="92.0" fill="#D3D8E0">apu</text><rect x="1411.5" y="82.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1428.5" y="92.0" fill="#D3D8E0">cartridge</text><rect x="1489.4" y="82.0" width="12" height="12" fill="#D0A1A8" stroke="#8E1F2F" stroke-width="1.5"/><text x="1506.4" y="92.0" fill="#D3D8E0">mister</text></g>
 </svg>
