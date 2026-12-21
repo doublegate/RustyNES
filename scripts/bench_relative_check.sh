@@ -138,6 +138,12 @@ require_number() {
 require_number BENCH_MAX_NOISE_CV_PCT "${MAX_NOISE_CV_PCT}"
 require_number BENCH_MAX_REGRESSION_PCT "${MAX_REGRESSION_PCT}"
 MEASUREMENT_TIME="${BENCH_MEASUREMENT_TIME:-3}"
+# Checked here, before the base commit is resolved or a worktree made.
+RETRY="${BENCH_RETRY:-1}"
+case "${RETRY}" in
+    0|1) ;;
+    *) echo "bench_relative_check: BENCH_RETRY must be 0 or 1, got '${RETRY}'" >&2; exit 2 ;;
+esac
 # The SHIPPED configuration: the `*_fast` pair runs the fast dot path, which is
 # the PPU default and what every user runs. Until 2026-09-23 this named the stock
 # pair, which silently measured the same fast path (the default changed in
@@ -191,12 +197,12 @@ git worktree add --detach "${work_dir}/base" "${base_sha}" >/dev/null
 # same-runner AND lets criterion see the saved baseline from the other
 # checkout (it stores under $CARGO_TARGET_DIR/criterion). It also shares
 # compiled dependencies, so the base build is far cheaper than a cold one.
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
-RETRY="${BENCH_RETRY:-1}"
-case "${RETRY}" in
-    0|1) ;;
-    *) echo "bench_relative_check: BENCH_RETRY must be 0 or 1, got '${RETRY}'" >&2; exit 2 ;;
-esac
+# A relative value is taken from the repository root: the base bench runs in
+# the throwaway worktree, where a relative path would name another directory
+# and its baseline would read MISSING (Antigravity on #808).
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
+[[ "${CARGO_TARGET_DIR}" == /* ]] || CARGO_TARGET_DIR="${repo_root}/${CARGO_TARGET_DIR}"
+export CARGO_TARGET_DIR
 # The one indirection the selftest needs: `cargo` itself, or its stub.
 cargo_bench() {
     if [[ -n "${BENCH_STUB_CARGO:-}" ]]; then
@@ -400,7 +406,7 @@ if (( rc != 0 )); then
 ==> Relative frame-time gate FAILED.
 
 A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
-not runner noise$( (( retried )) && echo ', and it held on a second A/B of both commits' ).
+not runner noise$( (( retried && ! missing )) && echo ', and it held on a second A/B of both commits' )$( (( retried && missing )) && echo '; on the rerun, criterion estimates were missing' ).
 Reproduce locally:
 
     cargo bench -p rustynes-core --bench full_frame -- --save-baseline base

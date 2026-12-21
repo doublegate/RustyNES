@@ -25,6 +25,9 @@ script="${here}/bench_relative_check.sh"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 
+# A git hook exports these; inherited, they would point every `git` below,
+# and the script under test, at the calling repository (Antigravity on #808).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 repo="${scratch}/repo"
 mkdir -p "${repo}/scripts"
 cp "${script}" "${repo}/scripts/bench_relative_check.sh"
@@ -32,12 +35,12 @@ git -C "${repo}" init -q
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false add -A
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
-    -c commit.gpgsign=false commit -q -m base
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m base
 echo change > "${repo}/file.txt"
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false add -A
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
-    -c commit.gpgsign=false commit -q -m head
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m head
 
 stub="${scratch}/cargo-stub"
 cat > "${stub}" <<'STUB'
@@ -145,17 +148,39 @@ check failing_benches_are_comma_separated 0 4500000 4000000 4 \
     "nes_run_frame_nestest_fast +12.50%, nes_run_frame_flowing_palette_fast +12.50%"
 
 # A BENCH_RETRY that is neither 0 nor 1 is refused before anything runs.
+: > "${scratch}/badretry.runs"
 set +e
 CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" BENCH_RETRY=yes \
-    STUB_LOG=/dev/null STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+    STUB_LOG="${scratch}/badretry.runs" STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
     bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/badretry.out" 2>&1
 badrc=$?
 set -e
-if [[ "${badrc}" == "2" ]] && grep -qF "BENCH_RETRY must be 0 or 1" "${scratch}/badretry.out"; then
-    echo "ok   invalid_retry_value_is_refused (exit 2)"
+if [[ "${badrc}" == "2" ]] && grep -qF "BENCH_RETRY must be 0 or 1" "${scratch}/badretry.out" \
+    && [[ ! -s "${scratch}/badretry.runs" ]] \
+    && ! grep -qF "Preparing worktree" "${scratch}/badretry.out"; then
+    echo "ok   invalid_retry_value_is_refused (exit 2, no worktree, no bench run)"
     pass=$((pass + 1))
 else
     echo "FAIL invalid_retry_value_is_refused: exit ${badrc} (want 2)"
+    fail=$((fail + 1))
+fi
+
+# A relative CARGO_TARGET_DIR is taken from the repository root, so the base
+# bench (run in the throwaway worktree) lands beside the head's.
+set +e
+( cd "${repo}" && CARGO_TARGET_DIR=tgt-rel BENCH_STUB_CARGO="${stub}" \
+    BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 \
+    STUB_LOG=/dev/null STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+    bash scripts/bench_relative_check.sh HEAD~1 > "${scratch}/relative.out" 2>&1 )
+relrc=$?
+set -e
+if [[ "${relrc}" == "0" ]] \
+    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base/estimates.json" ]]; then
+    echo "ok   relative_target_dir_is_taken_from_the_repository_root"
+    pass=$((pass + 1))
+else
+    echo "FAIL relative_target_dir_is_taken_from_the_repository_root: exit ${relrc}"
+    sed 's/^/     | /' "${scratch}/relative.out"
     fail=$((fail + 1))
 fi
 

@@ -80,6 +80,19 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// `git -C <dir>`, without the variables a git hook exports: inherited, they
+/// would point the command at the calling repository, or at its temporary
+/// index, rather than at `dir` (Antigravity on #808).
+fn git_in(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+    cmd
+}
+
 /// Trees this audit does not read, each for the reason in the module docs.
 const EXEMPT_PREFIXES: &[&str] = &[
     "ref-docs/",
@@ -125,18 +138,31 @@ fn is_exempt(rel: &str) -> bool {
 /// no commit yet.
 fn other_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
     let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
+        git_in(root)
             .args(args)
             .output()
             .expect("`git` must be available: this audit reads the tracked file list")
     };
+    // Paths with unmerged index entries (mid-merge or mid-rebase) have no
+    // stage-0 blob for `:0:` to read; their committed form is still read, and
+    // the conflicted text on disk is read by the walk (Antigravity on #808).
+    let unmerged: Vec<String> = git(&["ls-files", "-u", "-z"])
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .filter_map(|entry| {
+            // `<mode> <sha> <stage>\t<path>`
+            let entry = String::from_utf8_lossy(entry);
+            entry.split_once('\t').map(|(_, path)| path.to_owned())
+        })
+        .collect();
     let has_head = git(&["rev-parse", "--verify", "--quiet", "HEAD"])
         .status
         .success();
-    // (the revision `git show` reads, the extra `git diff` argument, the label)
-    let mut forms = vec![(":", None, "as staged")];
+    // (the revision `git show` reads, the extra `git diff` argument, the label).
+    // `:0:` names stage 0 explicitly, so a path that itself begins with a digit
+    // and a colon is not read as a stage number.
+    let mut forms = vec![(":0:", None, "as staged")];
     if has_head {
         forms.insert(0, ("HEAD:", Some("HEAD"), "as committed in HEAD"));
     }
@@ -165,7 +191,7 @@ fn other_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
         );
         for rel in changed.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
             let rel = String::from_utf8_lossy(rel).into_owned();
-            if is_exempt(&rel) {
+            if is_exempt(&rel) || (against.is_none() && unmerged.contains(&rel)) {
                 continue;
             }
             let blob = git(&["show", &format!("{rev}{rel}")]);
@@ -224,9 +250,7 @@ fn findings(line: &str) -> Vec<String> {
 #[test]
 fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
     let root = workspace_root();
-    let listed = Command::new("git")
-        .arg("-C")
-        .arg(&root)
+    let listed = git_in(&root)
         .args(["ls-files", "-z"])
         .output()
         .expect("`git` must be available: this audit reads the tracked file list");
@@ -291,10 +315,10 @@ fn the_committed_and_staged_forms_of_a_changed_file_are_read() {
     let _ = std::fs::remove_dir_all(&repo);
     std::fs::create_dir_all(&repo).expect("scratch repository");
     let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&repo)
+        let out = git_in(&repo)
             .args([
+                "-c",
+                "core.hooksPath=/dev/null",
                 "-c",
                 "user.name=audit-test",
                 "-c",
@@ -346,6 +370,81 @@ fn the_committed_and_staged_forms_of_a_changed_file_are_read() {
             "deleted.txt (as staged)",
             "staged.txt (as staged)",
         ]
+    );
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// A path with unmerged index entries (a merge stopped on a conflict) has no
+/// stage-0 blob; the audit must still finish, read its committed form, and
+/// read the other files.
+#[test]
+fn an_unmerged_path_does_not_stop_the_audit() {
+    let repo = Path::new(env!("CARGO_TARGET_TMPDIR")).join("personal-path-unmerged");
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).expect("scratch repository");
+    let git = |args: &[&str]| {
+        git_in(&repo)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=audit-test",
+                "-c",
+                "user.email=audit-test@invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .expect("`git` must be available")
+    };
+    let ok = |args: &[&str]| {
+        let out = git(args);
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let write = |name: &str, text: &str| std::fs::write(repo.join(name), text).expect("write");
+    let marked = format!("see /{}/{}/Code\n", "home", "bob");
+
+    ok(&["init", "-q", "-b", "main"]);
+    write("conflict.txt", &marked);
+    write("other.txt", "clean\n");
+    ok(&["add", "-A"]);
+    ok(&["commit", "-q", "-m", "base"]);
+    ok(&["checkout", "-q", "-b", "side"]);
+    write("conflict.txt", "side\n");
+    ok(&["commit", "-q", "-am", "side"]);
+    ok(&["checkout", "-q", "main"]);
+    write("conflict.txt", "main\n");
+    ok(&["commit", "-q", "-am", "main"]);
+    let merge = git(&["merge", "-q", "side"]);
+    assert!(
+        !merge.status.success(),
+        "the fixture merge must stop on a conflict"
+    );
+    // And a second, ordinary change beside it, whose staged form is read.
+    write("other.txt", &marked);
+    ok(&["add", "other.txt"]);
+    write("other.txt", "clean\n");
+
+    let labels: Vec<String> = other_forms_of_changed_files(&repo)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert!(
+        labels.contains(&"conflict.txt (as committed in HEAD)".to_owned()),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|l| l == "conflict.txt (as staged)"),
+        "{labels:?}"
+    );
+    assert!(
+        labels.contains(&"other.txt (as staged)".to_owned()),
+        "{labels:?}"
     );
     let _ = std::fs::remove_dir_all(&repo);
 }

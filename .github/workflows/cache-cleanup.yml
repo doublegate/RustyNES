@@ -80,7 +80,7 @@ jobs:
           # listing is taken once, so a cache a PR run saves while this job
           # runs waits for the next run.
           all=$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
-            --jq '.actions_caches[] | "\(.id) \(.size_in_bytes) \(.ref)"')
+            --jq '.actions_caches[] | "\(.id) \(.size_in_bytes // 0) \(.ref)"')
 
           # The distinct PR numbers that own at least one cache.
           prs=$(awk '$3 ~ /^refs\/pull\/[0-9]+\/merge$/ { split($3, p, "/"); print p[3] }' \
@@ -104,11 +104,22 @@ jobs:
               errors=$((errors + 1))
               continue
             fi
-            if [ "$state" != "closed" ]; then
-              open=$((open + 1))
-              continue
-            fi
-            closed=$((closed + 1))
+            # Only the two documented states are trusted; anything else (an
+            # empty or unexpected payload) is an error, not an open PR.
+            case "$state" in
+              open)
+                open=$((open + 1))
+                continue
+                ;;
+              closed)
+                closed=$((closed + 1))
+                ;;
+              *)
+                echo "::error::PR #$pr has an unexpected state '$state'"
+                errors=$((errors + 1))
+                continue
+                ;;
+            esac
             ref="refs/pull/$pr/merge"
             while read -r id size cref; do
               [ -n "$id" ] || continue

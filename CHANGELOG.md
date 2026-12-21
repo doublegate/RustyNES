@@ -90,9 +90,10 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **The frame-time gate benches both commits once more before it fails**
   (`T-CI-FRAMETIME-RETRY`). A single slow run on `main` had failed it with no
   code change; a pass on the rerun is reported as a warning.
-- **The personal-path audit reads what was committed as well as what is on
-  disk** (`T-CI-PERSONAL-PATH-PARITY`), so a path that was committed and then
-  edited away locally fails locally as it fails on CI.
+- **The personal-path audit reads what was committed and what is staged as
+  well as what is on disk** (`T-CI-PERSONAL-PATH-PARITY`), so a path that was
+  committed or staged and then edited away locally fails locally as it would
+  on CI.
 - **`ppu_trace_diff` compares the OAM copy buffer and the `$2007` read buffer**,
   which its comparator had skipped since the trace format added them, and
   `scripts/mesen2_ppu_trace.lua` writes the trace format the tool reads
