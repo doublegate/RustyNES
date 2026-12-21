@@ -337,10 +337,15 @@ impl ServerHandler for McpServer {
 ///
 /// A transport or initialisation failure.
 pub async fn serve_stdio(host: Host) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let service = McpServer::new(host.clone())
+    // One chain, no binding: `waiting` takes the running service by value, so it
+    // is consumed here either way. Binding it first made rmcp 3.16's
+    // `RunningService` trip `clippy::significant_drop_tightening` (a false
+    // positive: the value is moved into `waiting`, never dropped at scope end).
+    McpServer::new(host.clone())
         .serve(rmcp::transport::stdio())
+        .await?
+        .waiting()
         .await?;
-    service.waiting().await?;
     // The client is gone: stop a real-time run rather than leave it going.
     let _ = host.call("pause", None);
     Ok(())

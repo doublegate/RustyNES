@@ -69,6 +69,36 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependencies refreshed (2026-12-21)**, one change in place of Dependabot's
+  #802-#806. Rust crates: `rmcp` 3.16.0, `libc` 0.2.192, egui / egui-wgpu /
+  egui-winit 0.38.1, `tokio` 1.55.0, `zip` 9.10.0, `cc` 1.15.0, `jni` 0.22.5,
+  `android-activity` 0.6.2 and 18 smaller lockfile moves. Android: AndroidX Core
+  1.20.0, Activity Compose 1.13.1 and Play Integrity 1.7.0. The hosted service:
+  wrangler 4.176.1, TypeScript 7.1.2 and Cloudflare's test plugin 1.13.1. CI:
+  `taiki-e/install-action` 2.91.5; ruff 0.17.8 and shellcheck 0.12.0.1 in
+  pre-commit. Still held: wgpu / naga 31, because egui-wgpu 0.38.1 still requires
+  wgpu 30 (`docs/agents/dependencies.md`).
+
+### Fixed
+
+- **Two shell checks could misreport under `pipefail`** (found by shellcheck
+  0.12's SC2337). `check-platform-filter.sh`'s build-script rule and the
+  blueprint builder's palette test piped into `grep -q`, which exits on its first
+  match. The writer upstream can then die of SIGPIPE, and the pipeline reports
+  failure even though the match was found. Both now give `grep` its input without
+  a pipe.
+- **The markdownlint table rule (MD060) had never run.** `.markdownlint.json` set
+  it to style `leading_and_trailing`, which is an MD055 value; markdownlint 0.41.1
+  treats an unknown MD060 style as allowing nothing to be checked, so the rule
+  passed every table. The "zero findings" recorded for it since v2.6.3 measured a
+  dead rule. With a valid style it reports 3,438 findings in 149 files, nearly all
+  `|---|` delimiter rows. MD060 is now off by name (`"MD060": false`) until the
+  tables are normalised (`T-DOCS-MD060-TABLES`), and `docs/agents/conventions.md`
+  and `.coderabbit.yaml` say so. Found by the review of the MiSTer core's
+  dependency-sweep change, which had copied this file.
+
 ## [3.8.0] - 2026-12-20 - "Slipstream" (race a recorded run as a ghost, same-seed and daily challenges, 43 more mapper families for 265, the VRC7's FM sound, four-screen cartridges, the web version keeps your save, GPL version 3 only, and emulation epoch 14)
 
 **In brief.** A feature release. Ghost racing comes first: a recorded run plays beside yours on a second console, with personal bests, same-seed challenges as files, and daily challenges and shared races through the hosted service. 43 mapper families arrive (265 in all), four-screen boards get their other two nametables, the VRC7 plays its FM sound and the 5B and the Disk System sit at NESdev's levels, the NSF player follows its format page, and the power-on frame, Reset and the Vs. System follow theirs. The browser keeps the player's save and shows the current version, the window answers during fast-forward, homebrew authors get `rustynes hazards` and `rustynes test-rom`, TAStudio branches become a tree, and the whole is licensed GPL-3.0-only. The emulation epoch rises to 14.

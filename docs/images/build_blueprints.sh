@@ -58,7 +58,7 @@ with open(sys.argv[1], "rb") as f:
     f.read(16)
     print(*struct.unpack(">II", f.read(8)))' "$png")
     quantized=0
-    if file "$png" | grep -q colormap; then quantized=1; fi
+    if grep -q colormap <<<"$(file "$png")"; then quantized=1; fi
     rsvg-convert -w "$w" -h "$h" "$built" -o "$png"
     if [[ $quantized == 1 ]]; then
       pngquant --quality=80-100 --speed 1 --force --output "$png" -- "$png"

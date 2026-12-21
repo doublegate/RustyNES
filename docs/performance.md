@@ -1358,7 +1358,7 @@ starting only when the one-minute load was under 1.5. Candidates are either
 CORRECT (adoptable code) or a CEILING (deliberately incorrect, deleting the work
 outright to bound what a correct version could save). The driver, `campaign.py`,
 applies each by unique anchors and restores the files by copy afterwards. It is
-in `salvaged/tmp-scratch/` (gitignored).
+in `salvaged/evidence/v2.9.8-perf-campaign/` (gitignored).
 
 Change in mean frame time, run 1 / run 2. An asterisk means p >= 0.05. The
 last column is the largest order-bias control drift across the two runs.
