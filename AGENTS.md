@@ -33,7 +33,7 @@
 - **NO OVER-ATTRIBUTION.** Do not tag a genuine oracle *comparison* ("matches Mesen2's behavior," "cross-checked against ares") as "derived from." Attribute real ports; leave genuinely-independent code independent.
 - **DO NOT SELF-CERTIFY.** Never assert "no third-party code is incorporated" / "license-clean" as a finished claim. Surface provenance status for human + expert review; state uncertainty. AI self-attestation of license compliance is not trustworthy — an outside NESdev reviewer, not the tooling, is what caught this.
 
-- **THE FIREWALL IS PER-REGION, NOT PER-REPO.** A `// Provenance:` header marks GPL-derived regions that are black boxes for HDL / sibling work even though the file is ours; list them with `grep -rln "^// Provenance:" crates` (the command is the authority). Read the escalation ladder in `docs/agents/provenance-firewall.md` before reading oracle source for other work.
+- **THE FIREWALL IS PER-REGION, NOT PER-REPO.** A `// Provenance:` header marks regions derived from a third-party GPL emulator, even though the file is ours; list them with `grep -rln "^// Provenance:" crates` (the command is the authority). The MiSTer sibling may read oracle source at any time (maintainer, 2026-12-21); porting a `// Provenance:` region into RTL carries its source's licence and attribution (`docs/agents/provenance-firewall.md`).
 
 Enforcement lives alongside the prose: `/ref-proj/` is gitignored/`.dockerignore`d/`.markdownlintignore`d and excluded from CodeRabbit; `deny.toml` gates dependency licenses; every derived file carries an SPDX + provenance header. A rule the tooling enforces beats a rule you are merely asked to follow.
 

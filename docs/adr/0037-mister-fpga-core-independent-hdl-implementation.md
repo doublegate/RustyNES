@@ -180,3 +180,26 @@ board will run the core.
 **Decision (the maintainer, 2026-11-15).** Build the grep rather than amend the claim away. The sibling's `tb/check_hdl_firewall.py` (v3.7.1), run with its self-test in its CI, fails when a black-boxed core's name, repository path or author's handle appears in `rtl/`, `tb/` or the Quartus build inputs (`*.qsf`, `*.qip`, `*.sdc`, `*.tcl`). Documentation is out of scope, since it names `NES_MiSTer` legitimately (the stock core for hardware A/B tests, the firewall statement itself).
 
 **What it does not do.** It is a tripwire for references, not evidence that nothing was copied. It cannot search for those cores' module, signal or constant names, because building that list would mean reading their source, which this ADR forbids. Logic transcribed with every name changed passes it. The rule itself, the escalation ladder, and human and outside review remain what independence rests on; a green run of this check is never to be cited as showing the RTL is independent. Its failure message says not to reword or delete a matching line: an attribution means derived code, which goes to the maintainer.
+
+## Amendment (2026-12-21): the sibling may read the oracle's source at any time
+
+**Decision (the maintainer, 2026-12-21).** Both repositories are ours, so the
+MiSTer sibling may read RustyNES's own source at any time, for any family, with
+no rung order and no per-family amendment before the read. This replaces, for
+reads of the oracle, D15's "Rung 4 ... needs a dated amendment to this ADR
+naming the maintainer as the authoriser, one per family, before anything is
+read" and the 2026-11-06 amendment's "D15 still requires the amendment BEFORE a
+derived region is read". The reads of `crates/rustynes-mappers/src/nsf.rs`
+during the MiSTer NSF design (v3.8.0) were closed on this basis with no further
+note (v3.8.1 plan, row S0.5).
+
+**What does not change.** A region under a `// Provenance:` header is derived
+from a third-party emulator, so porting it into the RTL is a derivation of that
+source: it carries the source's licence (check the file's SPDX line; a
+GPL-3.0-only file carries GPL-3.0-only, ADR 0054) and its attribution in the
+sibling, a site comment, the sibling's provenance document and `NOTICE`, in the
+same change, and the port is flagged for review rather than made silently.
+Third-party HDL (`NES_MiSTer`, `fpganes`, any other NES `rtl/`) and third-party
+emulator source stay black boxes exactly as above; the TriCNES exception and its
+ladder are unchanged. The current statement of both rules is
+`docs/agents/provenance-firewall.md`.

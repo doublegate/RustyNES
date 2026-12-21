@@ -289,10 +289,13 @@ further terms bind HDL work:
 
 - **The firewall is per-region, not per-repo.** Files in this repository carrying
   a `// Provenance:` header disclose a region derived from a GPL reference
-  emulator, and those regions are black boxes for HDL work even though the file
-  is ours: writing SystemVerilog from them would launder the original expression
-  into the DUT through this repository. List them with
-  `grep -rln "^// Provenance:" crates`; the command is the authority.
+  emulator. The sibling may read them, like the rest of this repository, at any
+  time (maintainer, 2026-12-21; ADR 0037's amendment of that date), but porting
+  one into SystemVerilog is a derivation of the third-party source: it carries
+  that source's licence and attribution into the sibling (a site comment, its
+  `docs/provenance.md` and `NOTICE`), and is flagged for review, never done
+  silently. List them with `grep -rln "^// Provenance:" crates`; the command is
+  the authority.
 - **The TriCNES exception does not lift the HDL rule.** TriCNES may be consulted
   under the terms in `agents/provenance-firewall.md`, and only for this
   emulator; it opens no HDL source.
