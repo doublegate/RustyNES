@@ -310,6 +310,10 @@ SPDX-FileComment = "Derived from Mesen2 (GPL-3.0-or-later), as the file's Proven
 
 [[annotations]]
 path = [
+  "crates/rustynes-apu/src/envelope.rs",
+  "crates/rustynes-apu/src/noise.rs",
+  "crates/rustynes-apu/src/pulse.rs",
+  "crates/rustynes-apu/src/triangle.rs",
   "crates/rustynes-test-harness/tests/fast_dotloop_diff.rs",
   "crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs",
   "crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs",
