@@ -422,15 +422,15 @@ The branch tree, in the numbers a script uses (timeline 0 is the working one):
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart TB
-  W["Timeline 0: the working timeline<br/>(the one you edit)"]
+  W["Timeline 0: The Working Timeline<br/>(The One You Edit)"]
   A["addbranch: a fork at the cursor<br/>that keeps its input, markers,<br/>cursor and state; a child<br/>of the current branch"]
   W --> A --> B1
   subgraph Tree[" "]
     direction TB
-    B1["Branch 1 (a root)"]
-    B2["Branch 2, child of 1"]
-    B3["Branch 3, child of 1"]
-    B4["Branch 4, child of 3"]
+    B1["Branch 1 (A Root)"]
+    B2["Branch 2, Child of 1"]
+    B3["Branch 3, Child of 1"]
+    B4["Branch 4, Child of 3"]
     B1 --> B2
     B1 --> B3
     B3 --> B4

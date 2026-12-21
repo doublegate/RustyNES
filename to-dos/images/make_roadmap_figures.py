@@ -167,7 +167,7 @@ def timeline(rel) -> None:
     ax.invert_yaxis()
     ax.xaxis.set_major_locator(mdates.MonthLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
-    ax.set_xlabel("Release date (CHANGELOG heading)")
+    ax.set_xlabel("Release Date (CHANGELOG Heading)")
     ax.set_ylabel("Release line (major.minor); the number is the releases in it")
     ax.grid(axis="x", color=palette.RAMP["gray"][50], lw=0.8)
     ax.set_axisbelow(True)
@@ -248,7 +248,7 @@ def timeline(rel) -> None:
         axp.text(
             0.5, i + 0.12, what, ha="center", va="center", fontsize=6.3, color=palette.INK_SOFT
         )
-    axp.set_title("Planned, undated\n(to-dos/plans/)", fontsize=8.5, color=palette.INK)
+    axp.set_title("Planned, Undated\n(to-dos/plans/)", fontsize=8.5, color=palette.INK)
     axp.axis("off")
     save_svg(fig, OUT / "release-timeline.svg")
     plt.close(fig)
@@ -275,7 +275,7 @@ def slots(rows) -> None:
     xs = range(len(order))
     d = [v[0] for v in order.values()]
     o = [v[1] for v in order.values()]
-    ax.bar(xs, d, color=palette.RAMP["green"][500], label="done, fixed or closed (the row says so)")
+    ax.bar(xs, d, color=palette.RAMP["green"][500], label="Done, Fixed or Closed (the row says so)")
     ax.bar(
         xs,
         o,
@@ -284,7 +284,7 @@ def slots(rows) -> None:
         edgecolor=palette.RAMP["gray"][700],
         hatch="///",
         lw=0.6,
-        label="open, built or planned",
+        label="Open, Built or Planned",
     )
     for x, (a, b) in zip(xs, order.values()):
         ax.text(

@@ -79,11 +79,11 @@ The two front ends, and the threads they run on:
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart TB
-  ED["Editor (a DAP client)"] -- "requests on stdin" --> RD["thread dap-reader"]
+  ED["Editor (A DAP Client)"] -- "requests on stdin" --> RD["Thread dap-reader"]
   RD -- "by channel" --> SE["thread dap-session:<br/>owns the Engine and its<br/>own Nes; looks for requests<br/>every frame and at each hook"]
   SE -- "replies and events,<br/>channel bounded at 1,024" --> WR["calling thread:<br/>numbers and writes<br/>each message"]
-  WR -- "on stdout" --> ED2["The same editor"]
-  GC["GDB client"] -- "remote protocol,<br/>loopback TCP only" --> GR["thread gdb-reader"]
+  WR -- "on stdout" --> ED2["The Same Editor"]
+  GC["GDB Client"] -- "remote protocol,<br/>loopback TCP only" --> GR["Thread gdb-reader"]
   GR -- "by channel" --> ST["GDB stub on the<br/>calling thread: owns the<br/>Engine and its own Nes"]
   SE --> RUN["Both change only the<br/>run state: run, pause,<br/>step, breakpoints"]
   ST --> RUN

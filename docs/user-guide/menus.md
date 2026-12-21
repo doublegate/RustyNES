@@ -23,7 +23,7 @@ flowchart LR
   end
   subgraph Emulation
     direction TB
-    E1["Run-Ahead"] ~~~ E2["Speed"] ~~~ E3["Famicom Disk System,<br/>Multicart (for games<br/>that use them)"] ~~~ E4["Data Recorder"]
+    E1["Run-Ahead"] ~~~ E2["Speed"] ~~~ E3["Famicom Disk System,<br/>Multicart (For Games<br/>That Use Them)"] ~~~ E4["Data Recorder"]
   end
   subgraph View
     direction TB

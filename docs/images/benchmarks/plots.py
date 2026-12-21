@@ -99,7 +99,7 @@ def landings() -> None:
             )
     ax.set_xticks(list(xs))
     ax.set_xticklabels(LANDINGS, color=INK)
-    ax.set_ylabel("ms per frame (lower is faster)", color=INK)
+    ax.set_ylabel("ms per Frame (lower is faster)", color=INK)
     ax.set_ylim(0, 4.6)
     ax.tick_params(colors=INK)
     ax.set_title(

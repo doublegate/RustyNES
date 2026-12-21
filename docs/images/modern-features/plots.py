@@ -110,9 +110,9 @@ def mapper_families():
             color=INK,
         )
     ax.set_xticks(range(len(labels)), labels, rotation=45, ha="right")
-    ax.set_ylabel("mapper families")
+    ax.set_ylabel("Mapper Families")
     ax.set_ylim(0, 300)
-    ax.set_title("Mapper families supported, by release", color=INK)
+    ax.set_title("Mapper Families Supported, by Release", color=INK)
     save(fig, "mapper-families.svg")
 
 
@@ -135,7 +135,7 @@ def accuracycoin():
         )
     ax.set_xticks(range(len(labels)), labels)
     ax.set_ylim(130, 152)
-    ax.set_ylabel("scored tests\n(all reported passing)")
+    ax.set_ylabel("Scored Tests\n(All Reported Passing)")
     ax.set_title("AccuracyCoin: scored tests passing as the catalog grew", color=INK)
     ax.text(
         0.99,
@@ -168,7 +168,7 @@ def race_cost():
     for i, m in enumerate(ms):
         ax.text(m + 0.2, i, f"{m} ms", va="center", fontsize=8, color=INK)
     ax.set_xlim(0, 18)
-    ax.set_xlabel("processor time per frame (ms)")
+    ax.set_xlabel("Processor Time per Frame (ms)")
     ax.set_title("A ghost is a second console: processor time per frame", color=INK, pad=8)
     save(fig, "race-frame-cost.svg")
 

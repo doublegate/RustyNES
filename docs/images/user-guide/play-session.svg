@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- v3.8.0. Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet src/FACTS-session.txt and the style sheets in src/, nothing else; every label checked against the fact sheet, corrections by hand. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="860" viewBox="0 0 1400 860" font-family="DejaVu Sans, Verdana, Bitstream Vera Sans, sans-serif">
-  <title>A session with RustyNES</title>
+  <title>A Session with RustyNES</title>
   <desc>A friendly six-step workflow illustration of a play session in RustyNES v3.8.0: opening a game, playing with keyboard or gamepad, saving and loading states, rewinding and fast-forwarding, racing yourself with Ghost Race, and reading the status bar notice.</desc>
 
   <defs>
@@ -18,7 +18,7 @@
   <rect x="0" y="0" width="1400" height="860" fill="#F8F9FB"/>
 
   <!-- Header -->
-  <text x="60" y="56" font-size="28" font-weight="700" fill="#24242B">A session with RustyNES</text>
+  <text x="60" y="56" font-size="28" font-weight="700" fill="#24242B">A Session with RustyNES</text>
   <text x="60" y="84" font-size="15" font-weight="400" fill="#55545E">Play session workflow for players · RustyNES v3.8.0</text>
   <line x1="60" y1="104" x2="1340" y2="104" stroke="#D0CFD4" stroke-width="1.5"/>
 
@@ -41,7 +41,7 @@
     <rect x="60" y="130" width="392" height="320" rx="14" fill="#E2E9F7" stroke="#6C8FD6" stroke-width="1.8"/>
     <circle cx="98" cy="168" r="18" fill="#2D5FC4"/>
     <text x="98" y="174" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
-    <text x="128" y="175" font-size="19" font-weight="700" fill="#24242B">Open a game</text>
+    <text x="128" y="175" font-size="19" font-weight="700" fill="#24242B">Open a Game</text>
 
     <!-- Illustration stage -->
     <rect x="80" y="202" width="352" height="104" rx="10" fill="#ffffff" stroke="#D0CFD4" stroke-width="1.4"/>
@@ -59,7 +59,7 @@
 
     <!-- Plain placeholder screen (no game art) -->
     <rect x="252" y="218" width="168" height="72" rx="8" fill="#EFEFF1" stroke="#58575E" stroke-width="1.8"/>
-    <text x="336" y="259" font-size="13" font-weight="500" fill="#55545E" text-anchor="middle">The game window</text>
+    <text x="336" y="259" font-size="13" font-weight="500" fill="#55545E" text-anchor="middle">Game Window</text>
 
     <!-- Body text -->
     <text x="82" y="334" font-size="14" font-weight="600" fill="#24242B">File &gt; Open ROM..., or press F12.</text>
@@ -117,7 +117,7 @@
     <rect x="948" y="130" width="392" height="320" rx="14" fill="#F9E1E4" stroke="#D7263D" stroke-width="1.8"/>
     <circle cx="986" cy="168" r="18" fill="#851826"/>
     <text x="986" y="174" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
-    <text x="1016" y="175" font-size="19" font-weight="700" fill="#24242B">Save a state</text>
+    <text x="1016" y="175" font-size="19" font-weight="700" fill="#24242B">Save a State</text>
 
     <!-- Illustration stage -->
     <rect x="968" y="202" width="352" height="104" rx="10" fill="#ffffff" stroke="#EEA4AE" stroke-width="1.4"/>
@@ -156,7 +156,7 @@
     <rect x="60" y="514" width="392" height="320" rx="14" fill="#E2E9F7" stroke="#6C8FD6" stroke-width="1.8"/>
     <circle cx="98" cy="552" r="18" fill="#2D5FC4"/>
     <text x="98" y="558" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
-    <text x="128" y="559" font-size="19" font-weight="700" fill="#24242B">Rewind and fast-forward</text>
+    <text x="128" y="559" font-size="19" font-weight="700" fill="#24242B">Rewind and Fast-Forward</text>
 
     <!-- Illustration stage -->
     <rect x="80" y="586" width="352" height="104" rx="10" fill="#ffffff" stroke="#D0CFD4" stroke-width="1.4"/>
@@ -198,7 +198,7 @@
     <rect x="504" y="514" width="392" height="320" rx="14" fill="#E6E4F0" stroke="#8476B3" stroke-width="1.8"/>
     <circle cx="542" cy="552" r="18" fill="#4F3C93"/>
     <text x="542" y="558" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
-    <text x="572" y="559" font-size="19" font-weight="700" fill="#24242B">Race yourself</text>
+    <text x="572" y="559" font-size="19" font-weight="700" fill="#24242B">Race Yourself</text>
 
     <!-- Illustration stage -->
     <rect x="524" y="586" width="352" height="104" rx="10" fill="#ffffff" stroke="#B5ADD2" stroke-width="1.4"/>
@@ -240,7 +240,7 @@
     <rect x="948" y="514" width="392" height="320" rx="14" fill="#F9E1E4" stroke="#D7263D" stroke-width="1.8"/>
     <circle cx="986" cy="552" r="18" fill="#851826"/>
     <text x="986" y="558" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
-    <text x="1016" y="559" font-size="19" font-weight="700" fill="#24242B">Status bar note</text>
+    <text x="1016" y="559" font-size="19" font-weight="700" fill="#24242B">Status Bar Note</text>
 
     <!-- Illustration stage -->
     <rect x="968" y="586" width="352" height="104" rx="10" fill="#ffffff" stroke="#EEA4AE" stroke-width="1.4"/>

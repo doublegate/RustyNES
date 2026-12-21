@@ -16,6 +16,8 @@ them:
 | [`recolor_blueprint.py`](recolor_blueprint.py) | moves an agy blueprint, illustration or wireframe onto the palette: subject colors, the color key, controller colors and box-title wording; text other than titles is never touched |
 | [`apply_mermaid_style.py`](apply_mermaid_style.py) | gives every Mermaid diagram in the given Markdown files the init directive and the subject classes |
 | [`check_subject_colors.py`](check_subject_colors.py) | lists, per SVG, each box that names a subject with its fill and stroke, and flags any drawn in another subject's colors |
+| [`title_case.py`](title_case.py) | the title-case rule below, as code |
+| [`check_title_case.py`](check_title_case.py) | lists every text of every figure (blueprints, plots, Graphviz, Mermaid) with its role and fails on any title-role text not in title case (`--csv` writes the inventory) |
 
 The palette is meant to feel like Nintendo hardware: the Super Famicom controller's A, B, X and Y
 buttons (red, yellow, blue, green), the North American SNES controller's dark purple A/B and lavender
@@ -70,13 +72,30 @@ olive or mud there. 700 is a text color (titles on a tint, labels on paper); 900
 | Name | Hex | Use |
 |---|---|---|
 | BLUEPRINT | `#0F2F57` | the blueprint ground: the agy blueprints' own blue, kept |
-| BLUEPRINT_PANEL | `#163D6E` | the lightest navy panel or header fill on a blueprint (for contrast checks) |
+| BLUEPRINT_PANEL | `#163D6E` | a navy panel fill as the agy drawings drew it (for contrast checks) |
 | grid | `#E8EEF6` at 7 % and 14 % opacity | blueprint grid lines (kept as drawn) |
 | WHITE | `#FFFFFF` | primary text and lines on a blueprint |
 | LIGHT_SOFT | `#D3D8E0` | secondary text on a blueprint (a shade of white) |
 | PAPER | `#F8F9FB` | background of plots and Graphviz graphs, Mermaid edge labels (a cool white) |
 | INK | `#24242B` | text on light backgrounds and on tints |
 | INK_SOFT | `#55545E` | secondary text and axes on light backgrounds |
+
+### The blueprint blue ramp
+
+A box that carries no subject color is not the same blue as the ground: it gets lighter with its
+nesting depth, so ground, panel, box and leaf read at a glance. Subject-colored boxes keep their tints.
+
+| Step | Hex | Used for | Text on it |
+|---|---|---|---|
+| 0 | `#0F2F57` | the ground (unchanged, with its grid) | WHITE, LIGHT_SOFT |
+| 1 | `#1A4475` | a panel on the ground, a header bar on the ground | WHITE, LIGHT_SOFT |
+| 2 | `#2B5D96` | a box inside a panel, a panel's header bar | WHITE, LIGHT_SOFT |
+| 3 | `#A9C6EA` | a small leaf box (up to 4.5 % of the drawing): light baby blue | INK only |
+| 4 | `#D8E6F7` | a leaf inside a leaf | INK only |
+
+Text color on a step is picked by contrast (`palette.blue_text`): white on 0 to 2, INK on 3 and 4.
+INK_SOFT is not used on step 3 (4.2:1). A darkened subject fill an earlier drawing carried (a 700 or
+900 step) becomes step 1 or 2.
 
 ## Subjects
 
@@ -123,7 +142,7 @@ NES pad; labels printed on the body are INK.
 | Background | PAPER (opaque) | BLUEPRINT with its grid (kept) |
 | A box drawn as the subject (a chip, a tile, a crate, a leaf box up to 4.5 % of the drawing) | fill 200 (Graphviz 50), border `LIGHT_LINE`, text the 700 shade (Mermaid) or INK | fill 200, border 500, **title in the 700 shade**, body text INK |
 | A small group of such boxes (a chip with its parts) | cluster border `LIGHT_LINE` | fill 50, border 500, title 700, body INK |
-| A large panel | cluster border `LIGHT_LINE` | its blue kept, border `DARK_LINE`, header text `BLUE_TEXT` |
+| A large panel | cluster border `LIGHT_LINE` | its blue-ramp step (1, or 2 inside a panel), border `DARK_LINE`, header text `BLUE_TEXT` |
 | Lines, pins and arrows from a subject's box | 500, or 700 where 500 is under 3:1 (`LIGHT_LINE`) | `DARK_LINE`: 500, else 300, else 200, the first that reaches 3:1 on both blues |
 | Colored text on the ground | 700 | `BLUE_TEXT`: 500, else 300, else 200, the first that reaches 4.5:1 on both blues |
 | Body text | INK | WHITE |
@@ -169,19 +188,36 @@ case, spacing and color are what the roles fix.
 |---|---|---|---|---|
 | Figure title | sans | bold | UPPERCASE, letter-spacing 1-2 px | WHITE / INK |
 | Figure subtitle (version, codename) | sans | regular | as written | LIGHT_SOFT / INK_SOFT |
-| Section or panel header | sans | bold | sentence case | WHITE, or `BLUE_TEXT` of its subject / INK |
-| Box title (a chip, a thread, a crate) | sans | bold | a capital first letter; no leading "the" on a short name ("PPU", not "the PPU"); CPU and NES in capitals; RustyNES spelled so | the subject's 700 on its tint / INK |
+| Section or panel header | sans | bold | **title case** | WHITE, or `BLUE_TEXT` of its subject / INK |
+| Box title (a chip, a thread, a crate), table header, legend entry | sans | bold | **title case**; no leading "the" on a short name ("PPU", not "the PPU"); CPU and NES in capitals; RustyNES spelled so | the subject's 700 on its tint / INK |
+| Plot title, axis title, legend label; Graphviz cluster and node names; Mermaid node names and subgraph titles | sans | as the tool draws them | **title case** | INK |
 | Body label | sans | regular | as written | INK on a tint, WHITE on the blue / INK |
 | Numbers in running text and on axes | sans, tabular figures | regular | as written | as body |
 | Addresses, hex, register and bit names, code, crate names | mono where it fits | regular (bold only as a box title) | as written, never re-cased (`rustynes-cpu`, `Cpu::step`, `tb/regress.sh`) | as body or title |
 | Notes, asides, "not to scale", sources | sans | italic | as written | LIGHT_SOFT / INK_SOFT |
-| Color key | sans | regular, swatch then name | lowercase subject names | LIGHT_SOFT / INK_SOFT |
+| Color key | sans | regular, swatch then name | title case ("CPU", "Cartridge", "MiSTer") | LIGHT_SOFT, or INK on a light step / INK_SOFT |
 | Title block (drawing number, revision, date) | sans names, mono identifiers | names bold, values regular | UPPERCASE names | LIGHT_SOFT names, WHITE values |
 | Refused or failed label | sans | bold | as written | vermilion `BLUE_TEXT` / vermilion 700 |
 
-Box-title wording is applied by `recolor_blueprint.py` (every change is printed); code, crate names,
-UI strings in wireframes, sentences and "name: value" labels keep their wording. Plots follow the same
-roles: the axes title is bold, axis and tick labels regular INK, the legend regular INK, notes INK_SOFT.
+**Title case** is Chicago style: every major word capitalized; articles, coordinating conjunctions and
+prepositions (a, an, the, and, or, nor, but, of, to, in, on, at, by, for, per, vs, as, via, from, into,
+onto, over, with) lowercase unless first, last or first after a colon; both parts of a hyphenated word
+capitalized ("Open-Bus Latch", "Power-On") unless the second is an article, a conjunction or of, to,
+by, per, vs. Untouched: acronyms and names as written (NES, PPU, CHR, OAM, DMC, IRQ, NMI, RAM, ROM,
+MMC3, VRC7, FDS, EPSM, MiSTer, RustyNES, iOS, macOS, wgpu, egui, cpal, libretro), code and identifiers
+(`Cpu::step`, `SystemBus::cycle`, `rustynes-core`, `$2000`, `.rnm`), numbers and units (2 KiB, 21.477272
+MHz, ms), file names, quoted text and wireframe UI strings, which match the apps' real text. A slot
+that holds a sentence (a verb, a comma, a full stop, or more than seven words) keeps sentence case, and
+so does a parenthetical that reads as one. Examples: "Cycle Counter", "Open-Bus Latch", "DMA Engine",
+"2 KiB Work RAM", "Frame Counter (NTSC CPU Cycles)". Body text in boxes, notes and captions keep
+sentence case. The documents' own Markdown headings are not changed (their anchors depend on them).
+
+`recolor_blueprint.py` applies the wording to box titles, bold texts, legend entries and the figure
+title (an ALL CAPS title keeps its style), printing every change; `apply_mermaid_style.py` to node names
+and subgraph titles (`--titles-only` for blocks styled by hand); the plot scripts and `.dot` files
+carry the title-cased strings. `check_title_case.py` reports 0 failures over every figure. Plots
+follow the same roles: the axes title is bold, axis and tick labels regular INK, the legend regular INK,
+notes INK_SOFT.
 
 ### Sources
 
@@ -433,6 +469,16 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | blue: INK on gray-200 fill (`#24242B` on `#D0CFD4`) | 9.95 | 4.5 | pass |
 | blue: gray-700 title on gray-200 fill (`#58575E` on `#D0CFD4`) | 4.61 | 4.5 | pass |
 | blue: gray-700 title on gray-50 group fill (`#58575E` on `#EFEFF1`) | 6.22 | 4.5 | pass |
+| blue ramp: WHITE on step 0 (`#FFFFFF` on `#0F2F57`) | 13.42 | 4.5 | pass |
+| blue ramp: secondary text on step 0 (`#D3D8E0` on `#0F2F57`) | 9.38 | 4.5 | pass |
+| blue ramp: WHITE on step 1 (`#FFFFFF` on `#1A4475`) | 9.87 | 4.5 | pass |
+| blue ramp: secondary text on step 1 (`#D3D8E0` on `#1A4475`) | 6.89 | 4.5 | pass |
+| blue ramp: WHITE on step 2 (`#FFFFFF` on `#2B5D96`) | 6.75 | 4.5 | pass |
+| blue ramp: secondary text on step 2 (`#D3D8E0` on `#2B5D96`) | 4.72 | 4.5 | pass |
+| blue ramp: INK on step 3 (`#24242B` on `#A9C6EA`) | 8.77 | 4.5 | pass |
+| blue ramp: secondary text on step 3 (`#24242B` on `#A9C6EA`) | 8.77 | 4.5 | pass |
+| blue ramp: INK on step 4 (`#24242B` on `#D8E6F7`) | 12.17 | 4.5 | pass |
+| blue ramp: secondary text on step 4 (`#24242B` on `#D8E6F7`) | 12.17 | 4.5 | pass |
 | light: INK on PAPER (`#24242B` on `#F8F9FB`) | 14.63 | 4.5 | pass |
 | light: INK_SOFT on PAPER (`#55545E` on `#F8F9FB`) | 7.08 | 4.5 | pass |
 | light: INK on GitHub light (`#24242B` on `#FFFFFF`) | 15.42 | 4.5 | pass |

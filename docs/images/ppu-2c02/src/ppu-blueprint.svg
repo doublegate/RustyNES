@@ -35,18 +35,18 @@
   <!-- PANEL 1: CPU-facing registers                                       -->
   <!-- =================================================================== -->
   <g id="panel-registers">
-    <rect x="40" y="92" width="740" height="464" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#6C8FD6"/>
+    <rect x="40" y="92" width="740" height="464" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#6C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="40" y="92" width="740" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="56" y="119" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">CPU-facing registers</text>
+    <text x="56" y="119" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">CPU-Facing Registers</text>
 
     <!-- Table frame and column headers -->
-    <rect x="56" y="140" width="708" height="402" fill="#0b2444" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="56" y="140" width="708" height="28" fill="#123663" stroke="#1a4a82" stroke-width="1.2"/>
+    <rect x="56" y="140" width="708" height="402" fill="#0b2444" stroke="#1a4a82" stroke-width="1.2" style="fill:#2B5D96;fill-opacity:1"/>
+    <rect x="56" y="140" width="708" height="28" fill="#123663" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
 
-    <text x="66" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">Addr</text>
-    <text x="136" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">Name</text>
-    <text x="244" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">Access</text>
-    <text x="344" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">Function</text>
+    <text x="66" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Addr</text>
+    <text x="136" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Name</text>
+    <text x="244" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Access</text>
+    <text x="344" y="159" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Function</text>
 
     <!-- Vertical column dividers -->
     <line x1="126" y1="140" x2="126" y2="542" stroke="#1a4a82" stroke-width="1"/>
@@ -120,27 +120,27 @@
   <!-- PANEL 2: PPU address space                                          -->
   <!-- =================================================================== -->
   <g id="panel-address-space">
-    <rect x="800" y="92" width="760" height="464" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#6C8FD6"/>
+    <rect x="800" y="92" width="760" height="464" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#6C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="800" y="92" width="760" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="816" y="119" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">PPU address space</text>
+    <text x="816" y="119" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">PPU Address Space</text>
 
     <!-- Vertical memory map (top = $0000) -->
     <!-- $0000-$0FFF -->
     <text x="916" y="182" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF">$0000-$0FFF</text>
     <rect x="926" y="148" width="358" height="56" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="938" y="170" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#7E5D0F">Pattern table 0</text>
+    <text x="938" y="170" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#7E5D0F">Pattern Table 0</text>
     <text x="938" y="191" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Cartridge CHR-ROM or CHR-RAM, mapper-banked</text>
 
     <!-- $1000-$1FFF -->
     <text x="916" y="238" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#A7BCE6">$1000-$1FFF</text>
     <rect x="926" y="204" width="358" height="56" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="938" y="226" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#7E5D0F">Pattern table 1</text>
+    <text x="938" y="226" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#7E5D0F">Pattern Table 1</text>
     <text x="938" y="247" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Cartridge CHR-ROM or CHR-RAM, mapper-banked</text>
 
     <!-- $2000-$2FFF -->
     <text x="916" y="324" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#A7BCE6">$2000-$2FFF</text>
     <rect x="926" y="260" width="358" height="122" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="938" y="282" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">Four nametables of 1 KiB each</text>
+    <text x="938" y="282" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">Four Nametables of 1 KiB Each</text>
     <text x="938" y="302" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">$2000, $2400, $2800, $2C00</text>
     <text x="938" y="324" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Backed by the console's 2 KiB CIRAM through</text>
     <text x="938" y="343" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">the cartridge's mirroring, or by cartridge RAM</text>
@@ -148,19 +148,19 @@
 
     <!-- $3000-$3EFF -->
     <text x="916" y="408" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">$3000-$3EFF</text>
-    <rect x="926" y="382" width="358" height="44" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" stroke-dasharray="6,4"/>
-    <text x="938" y="409" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Mirror of $2000-$2EFF</text>
+    <rect x="926" y="382" width="358" height="44" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" stroke-dasharray="6,4" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="938" y="409" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Mirror of $2000-$2EFF</text>
 
     <!-- $3F00-$3F1F -->
     <text x="916" y="460" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#A7BCE6">$3F00-$3F1F</text>
     <rect x="926" y="426" width="358" height="58" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="938" y="449" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">Palette RAM, 32 bytes</text>
+    <text x="938" y="449" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">Palette RAM, 32 Bytes</text>
     <text x="938" y="470" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Inside the PPU</text>
 
     <!-- $3F20-$3FFF -->
     <text x="916" y="511" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">$3F20-$3FFF</text>
     <rect x="926" y="484" width="358" height="44" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" stroke-dasharray="6,4" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="938" y="511" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#1C3B7A">Mirrors of the palette</text>
+    <text x="938" y="511" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#1C3B7A">Mirrors of the Palette</text>
 
     <!-- Beside the map: OAM and Secondary OAM -->
     <rect x="1304" y="148" width="238" height="100" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
@@ -180,37 +180,37 @@
   <!-- PANEL 3: Frame timing (NTSC)                                        -->
   <!-- =================================================================== -->
   <g id="panel-frame-timing">
-    <rect x="40" y="572" width="1080" height="396" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#9C8FD6"/>
+    <rect x="40" y="572" width="1080" height="396" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#9C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="40" y="572" width="1080" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="56" y="599" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Frame timing (NTSC)</text>
-    <text x="1104" y="597" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0" style="fill:#BAB1E2">262 scanlines of 341 dots</text>
+    <text x="56" y="599" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Frame Timing (NTSC)</text>
+    <text x="1104" y="597" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0" style="fill:#BAB1E2">262 Scanlines of 341 Dots</text>
 
     <!-- Frame scanline regions -->
     <text x="60" y="632" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#D3D8E0" style="fill:#BAB1E2">Scanlines</text>
 
-    <rect x="60" y="642" width="530" height="54" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="325" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Lines 0-239</text>
-    <text x="325" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">visible</text>
+    <rect x="60" y="642" width="530" height="54" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="325" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Lines 0-239</text>
+    <text x="325" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">visible</text>
 
-    <rect x="590" y="642" width="130" height="54" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="655" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Line 240</text>
-    <text x="655" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">post-render</text>
+    <rect x="590" y="642" width="130" height="54" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="655" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Line 240</text>
+    <text x="655" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">post-render</text>
 
-    <rect x="720" y="642" width="230" height="54" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="835" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Lines 241-260</text>
-    <text x="835" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">vertical blank</text>
+    <rect x="720" y="642" width="230" height="54" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="835" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Lines 241-260</text>
+    <text x="835" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">vertical blank</text>
 
-    <rect x="950" y="642" width="150" height="54" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="1025" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Line 261</text>
-    <text x="1025" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">pre-render</text>
+    <rect x="950" y="642" width="150" height="54" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1025" y="665" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Line 261</text>
+    <text x="1025" y="685" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">pre-render</text>
 
     <!-- Vblank flag callout box + arrow to start of line 241 -->
-    <rect x="736" y="706" width="256" height="28" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="864" y="725" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#BAB1E2">Vblank flag set at line 241 dot 1</text>
+    <rect x="736" y="706" width="256" height="28" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="864" y="725" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">Vblank flag set at line 241 dot 1</text>
     <polyline points="736,720 720,720 720,699" fill="none" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-up)"/>
 
     <!-- Visible line dot breakdown -->
-    <text x="60" y="741" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#D3D8E0">Visible line</text>
+    <text x="60" y="741" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#D3D8E0">Visible Line</text>
 
     <!-- Row 1: background & fetches -->
     <rect x="60" y="750" width="520" height="64" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
@@ -222,10 +222,10 @@
     <text x="678" y="789" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">sprite fetches</text>
     <text x="678" y="806" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">for the next line</text>
 
-    <rect x="776" y="750" width="168" height="64" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="860" y="770" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#BAB1E2">Dots 321-336</text>
-    <text x="860" y="789" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">the next line's</text>
-    <text x="860" y="806" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">first two tiles</text>
+    <rect x="776" y="750" width="168" height="64" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="860" y="770" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Dots 321-336</text>
+    <text x="860" y="789" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">the next line's</text>
+    <text x="860" y="806" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">first two tiles</text>
 
     <rect x="944" y="750" width="156" height="64" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
     <text x="1022" y="770" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">Dots 337-340</text>
@@ -252,28 +252,28 @@
   <!-- INTERNAL REGISTERS NOTE                                             -->
   <!-- =================================================================== -->
   <g id="internal-registers">
-    <rect x="1140" y="572" width="420" height="256" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#6C8FD6"/>
+    <rect x="1140" y="572" width="420" height="256" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#6C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="1140" y="572" width="420" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="1156" y="599" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">Internal registers</text>
+    <text x="1156" y="599" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">Internal Registers</text>
 
     <!-- v and t (15 bits) -->
     <text x="1160" y="636" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">v and t (15 bits)</text>
 
     <rect x="1160" y="648" width="92" height="68" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
     <text x="1206" y="672" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#1C3B7A">Bits 14-12</text>
-    <text x="1206" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">fine Y</text>
+    <text x="1206" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Fine Y</text>
 
     <rect x="1252" y="648" width="100" height="68" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
     <text x="1302" y="672" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#1C3B7A">Bits 11-10</text>
-    <text x="1302" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">nametable</text>
+    <text x="1302" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Nametable</text>
 
     <rect x="1352" y="648" width="94" height="68" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
     <text x="1399" y="672" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#1C3B7A">Bits 9-5</text>
-    <text x="1399" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">coarse Y</text>
+    <text x="1399" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Coarse Y</text>
 
     <rect x="1446" y="648" width="94" height="68" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
     <text x="1493" y="672" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#1C3B7A">Bits 4-0</text>
-    <text x="1493" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">coarse X</text>
+    <text x="1493" y="698" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Coarse X</text>
 
     <!-- x and w -->
     <rect x="1160" y="740" width="182" height="66" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
@@ -292,8 +292,8 @@
     <rect x="1140" y="844" width="420" height="124" fill="#123663" stroke="#FFFFFF" stroke-width="2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
 
     <!-- Row 1: Drawing title -->
-    <text x="1156" y="868" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">2C02 PPU: registers, address space</text>
-    <text x="1156" y="888" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">and frame timing</text>
+    <text x="1156" y="868" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">2C02 PPU: Registers, Address Space</text>
+    <text x="1156" y="888" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">and Frame Timing</text>
     <line x1="1140" y1="898" x2="1560" y2="898" stroke="#FFFFFF" stroke-width="1.2" style="stroke:#6C8FD6"/>
 
     <!-- Row 2: Project and drawing number -->
@@ -306,5 +306,5 @@
     <text x="1156" y="956" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Not to scale</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="950.0" y="46.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="967.0" y="56.0" fill="#D3D8E0">ppu</text><rect x="1001.8" y="46.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1018.8" y="56.0" fill="#D3D8E0">cartridge</text><rect x="1079.8" y="46.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1096.8" y="56.0" fill="#D3D8E0">bus</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="950.0" y="46.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="967.0" y="56.0" fill="#D3D8E0">PPU</text><rect x="1002.2" y="46.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1019.2" y="56.0" fill="#D3D8E0">Cartridge</text><rect x="1081.6" y="46.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1098.6" y="56.0" fill="#D3D8E0">Bus</text></g>
 </svg>

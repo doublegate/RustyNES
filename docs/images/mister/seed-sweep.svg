@@ -227,7 +227,7 @@ L 0 3.5
      </g>
     </g>
     <g id="text_8">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="274.581181" y="247.317891" transform="rotate(-0 274.581181 247.317891)">worst setup slack, four corners (ns)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="274.581181" y="247.317891" transform="rotate(-0 274.581181 247.317891)">Worst Setup Slack, Four Corners (ns)</text>
     </g>
    </g>
    <g id="matplotlib.axis_2">
@@ -327,7 +327,7 @@ L -3.5 0
      </g>
     </g>
     <g id="text_18">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="16.558594" y="122.202805" transform="rotate(-90 16.558594 122.202805)">worst hold slack (ns)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="16.558594" y="122.202805" transform="rotate(-90 16.558594 122.202805)">Worst Hold Slack (ns)</text>
     </g>
    </g>
    <g id="line2d_17">
@@ -461,7 +461,7 @@ z
 " style="fill: none; stroke: #b0afb7"/>
     </g>
     <g id="text_26">
-     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="153.478598" transform="rotate(-0 75.659766 153.478598)">earlier study, on-die (RTL 3be4462)</text>
+     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="153.478598" transform="rotate(-0 75.659766 153.478598)">Earlier Study, On-Die (RTL 3be4462)</text>
     </g>
     <g id="PathCollection_11">
      <path d="M 60.510256 164.691154
@@ -473,7 +473,7 @@ z
 " style="fill: none; stroke: #b0afb7"/>
     </g>
     <g id="text_27">
-     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="163.979145" transform="rotate(-0 75.659766 163.979145)">earlier study, off-die</text>
+     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="163.979145" transform="rotate(-0 75.659766 163.979145)">Earlier Study, Off-Die</text>
     </g>
     <g id="PathCollection_12">
      <defs>
@@ -494,7 +494,7 @@ z
      </g>
     </g>
     <g id="text_28">
-     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="174.479692" transform="rotate(-0 75.659766 174.479692)">v3.8.0 sweep, on-die</text>
+     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="174.479692" transform="rotate(-0 75.659766 174.479692)">v3.8.0 Sweep, On-Die</text>
     </g>
     <g id="PathCollection_13">
      <defs>
@@ -510,7 +510,7 @@ z
      </g>
     </g>
     <g id="text_29">
-     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="184.980238" transform="rotate(-0 75.659766 184.980238)">v3.8.0 sweep, off-die</text>
+     <text style="font-size: 7px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="75.659766" y="184.980238" transform="rotate(-0 75.659766 184.980238)">v3.8.0 Sweep, Off-Die</text>
     </g>
    </g>
   </g>

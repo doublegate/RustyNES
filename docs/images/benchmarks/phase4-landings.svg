@@ -207,7 +207,7 @@ L -3.5 0
      </g>
     </g>
     <g id="text_10">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="16.558594" y="109.810797" transform="rotate(-90 16.558594 109.810797)">ms per frame (lower is faster)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="16.558594" y="109.810797" transform="rotate(-90 16.558594 109.810797)">ms per Frame (lower is faster)</text>
     </g>
    </g>
    <g id="patch_11">

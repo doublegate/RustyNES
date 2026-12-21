@@ -155,7 +155,7 @@ L 0 3.5
      </g>
     </g>
     <g id="text_9">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="297.621022" y="175.317891" transform="rotate(-0 297.621022 175.317891)">master clocks per frame</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="297.621022" y="175.317891" transform="rotate(-0 297.621022 175.317891)">Master Clocks per Frame</text>
     </g>
    </g>
    <g id="matplotlib.axis_2">
@@ -229,7 +229,7 @@ L 484.632356 148.479297
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="375.35868" y="136.124898" transform="rotate(-0 375.35868 136.124898)">531,960 mc = 35,464 CPU cycles</text>
    </g>
    <g id="text_18">
-    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="297.621022" y="17.926312" transform="rotate(-0 297.621022 17.926312)">A frame's length per region and parity</text>
+    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="297.621022" y="17.926312" transform="rotate(-0 297.621022 17.926312)">A Frame's Length per Region and Parity</text>
    </g>
   </g>
  </g>

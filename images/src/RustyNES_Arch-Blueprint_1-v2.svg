@@ -121,7 +121,7 @@
 
   <!-- ==================== TOP TITLE STRIP ==================== -->
   <g id="title-strip">
-    <rect x="24" y="24" width="1551" height="48" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.4"/>
+    <rect x="24" y="24" width="1551" height="48" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.4" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="380" y1="24" x2="380" y2="72" stroke="#FFFFFF" stroke-width="1.1"/>
     <line x1="800" y1="24" x2="800" y2="72" stroke="#FFFFFF" stroke-width="1.1"/>
     <line x1="1130" y1="24" x2="1130" y2="72" stroke="#FFFFFF" stroke-width="1.1"/>
@@ -134,7 +134,7 @@
     <text x="394" y="62" font-size="18" font-weight="700">v3.8.0 "Slipstream"</text>
 
     <text x="814" y="39" class="lbl-sm" letter-spacing="1">STATUS</text>
-    <text x="814" y="62" font-size="17" font-weight="700">Current release</text>
+    <text x="814" y="62" font-size="17" font-weight="700">Current Release</text>
 
     <text x="1144" y="39" class="lbl-sm" letter-spacing="1">LICENSE</text>
     <text x="1144" y="62" font-size="16" font-weight="700">GPL-3.0-only</text>
@@ -145,16 +145,16 @@
 
   <!-- ==================== SUB-STRIP ==================== -->
   <g id="sub-strip">
-    <rect x="24" y="72" width="1551" height="26" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="36" y="89" font-size="12" font-weight="700" letter-spacing="1.5">ENGINEERING BLUEPRINT / DRAWING NO: RNE-ARCH-001</text>
-    <text x="1563" y="89" text-anchor="end" font-size="11" fill="#D3D8E0">Cycle-accurate NES emulation in Rust.</text>
+    <rect x="24" y="72" width="1551" height="26" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="36" y="89" font-size="12" font-weight="700" letter-spacing="1.5" style="fill:#24242B">ENGINEERING BLUEPRINT / DRAWING NO: RNE-ARCH-001</text>
+    <text x="1563" y="89" text-anchor="end" font-size="11" fill="#D3D8E0" style="fill:#24242B">Cycle-accurate NES emulation in Rust.</text>
   </g>
 
   <!-- ==================== LEFT COLUMN ==================== -->
   <!-- Panel 1: SYSTEM SPECIFICATIONS -->
   <g id="system-specifications">
-    <rect x="24" y="108" width="420" height="224" class="panel-bg"/>
-    <rect x="24" y="108" width="420" height="24" class="panel-hdr"/>
+    <rect x="24" y="108" width="420" height="224" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="24" y="108" width="420" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="34" y="124" class="hdr-txt">SYSTEM SPECIFICATIONS</text>
 
     <g class="body-txt">
@@ -174,76 +174,76 @@
 
   <!-- Panel 2: FEATURE SET -->
   <g id="feature-set">
-    <rect x="24" y="342" width="420" height="340" class="panel-bg"/>
-    <rect x="24" y="342" width="420" height="24" class="panel-hdr"/>
+    <rect x="24" y="342" width="420" height="340" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="24" y="342" width="420" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="34" y="358" class="hdr-txt">FEATURE SET (v3.8.0)</text>
 
     <g class="body-txt">
       <!-- Item 1 -->
-      <rect x="34" y="374" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="374" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 378.5 L 38 381 L 41.5 375.5" class="chk-mark"/>
       <text x="49" y="383">Cycle-accurate CPU, PPU and APU on one master clock</text>
 
       <!-- Item 2 -->
-      <rect x="34" y="393" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="393" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 397.5 L 38 400 L 41.5 394.5" class="chk-mark"/>
       <text x="49" y="402">265 mapper families; Famicom Disk System; Vs. System,</text>
       <text x="49" y="416">PlayChoice-10; Vs. DualSystem on two screens</text>
 
       <!-- Item 3 -->
-      <rect x="34" y="426" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="426" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 430.5 L 38 433 L 41.5 427.5" class="chk-mark"/>
       <text x="49" y="435">Expansion audio: VRC6, VRC7 (FM), FDS, MMC5,</text>
       <text x="49" y="449">Namco 163, Sunsoft 5B, EPSM (YM2608)</text>
 
       <!-- Item 4 -->
-      <rect x="34" y="459" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="459" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 463.5 L 38 466 L 41.5 460.5" class="chk-mark"/>
       <text x="49" y="468">Rollback netplay (GGPO-style) over UDP or browser WebRTC,</text>
       <text x="49" y="482">up to 4 players, spectators</text>
 
       <!-- Item 5 -->
-      <rect x="34" y="492" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="492" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 496.5 L 38 499 L 41.5 493.5" class="chk-mark"/>
       <text x="49" y="501">Ghost racing, same-seed and daily challenges (new in v3.8.0)</text>
 
       <!-- Item 6 -->
-      <rect x="34" y="511" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="511" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 515.5 L 38 518 L 41.5 512.5" class="chk-mark"/>
       <text x="49" y="520">TAStudio piano roll with a branch tree, diff and merge</text>
 
       <!-- Item 7 -->
-      <rect x="34" y="530" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="530" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 534.5 L 38 537 L 41.5 531.5" class="chk-mark"/>
       <text x="49" y="539">Lua 5.4 scripting</text>
 
       <!-- Item 8 -->
-      <rect x="34" y="549" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="549" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 553.5 L 38 556 L 41.5 550.5" class="chk-mark"/>
       <text x="49" y="558">Debugger, MCP server for AI agents, DAP and GDB debugging</text>
 
       <!-- Item 9 -->
-      <rect x="34" y="568" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="568" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 572.5 L 38 575 L 41.5 569.5" class="chk-mark"/>
       <text x="49" y="577">Power-on hazard finder; test-rom and GitHub Action for homebrew</text>
 
       <!-- Item 10 -->
-      <rect x="34" y="587" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="587" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 591.5 L 38 594 L 41.5 588.5" class="chk-mark"/>
       <text x="49" y="596">RetroAchievements (hardcore natively; casual in the browser)</text>
 
       <!-- Item 11 -->
-      <rect x="34" y="606" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="606" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 610.5 L 38 613 L 41.5 607.5" class="chk-mark"/>
       <text x="49" y="615">Save states, rewind, run-ahead</text>
 
       <!-- Item 12 -->
-      <rect x="34" y="625" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="625" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 629.5 L 38 632 L 41.5 626.5" class="chk-mark"/>
       <text x="49" y="634">NTSC composite filter, CRT shader stack, HD packs</text>
 
       <!-- Item 13 -->
-      <rect x="34" y="644" width="9" height="9" class="chk-box"/>
+      <rect x="34" y="644" width="9" height="9" class="chk-box" style="fill:#A9C6EA;fill-opacity:1"/>
       <path d="M 35.5 648.5 L 38 651 L 41.5 645.5" class="chk-mark"/>
       <text x="49" y="653">MiSTer FPGA core verified against the emulator</text>
       <text x="49" y="667">(release candidate; not yet run on hardware)</text>
@@ -252,33 +252,33 @@
 
   <!-- Panel 3: TECHNOLOGY STACK -->
   <g id="technology-stack">
-    <rect x="24" y="692" width="420" height="92" class="panel-bg"/>
-    <rect x="24" y="692" width="420" height="24" class="panel-hdr"/>
+    <rect x="24" y="692" width="420" height="92" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="24" y="692" width="420" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="34" y="708" class="hdr-txt">TECHNOLOGY STACK</text>
 
-    <rect x="36" y="724" width="124" height="24" class="tile-box"/>
-    <text x="98" y="740" text-anchor="middle" font-size="12" font-weight="700">Rust</text>
+    <rect x="36" y="724" width="124" height="24" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="98" y="740" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">Rust</text>
 
-    <rect x="172" y="724" width="124" height="24" class="tile-box"/>
-    <text x="234" y="740" text-anchor="middle" font-size="12" font-weight="700">wgpu</text>
+    <rect x="172" y="724" width="124" height="24" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="234" y="740" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">wgpu</text>
 
-    <rect x="308" y="724" width="124" height="24" class="tile-box"/>
-    <text x="370" y="740" text-anchor="middle" font-size="12" font-weight="700">Lua 5.4</text>
+    <rect x="308" y="724" width="124" height="24" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="370" y="740" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">Lua 5.4</text>
 
-    <rect x="36" y="754" width="124" height="24" class="tile-box"/>
-    <text x="98" y="770" text-anchor="middle" font-size="12" font-weight="700">Kotlin</text>
+    <rect x="36" y="754" width="124" height="24" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="98" y="770" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">Kotlin</text>
 
-    <rect x="172" y="754" width="124" height="24" class="tile-box"/>
-    <text x="234" y="770" text-anchor="middle" font-size="12" font-weight="700">Swift</text>
+    <rect x="172" y="754" width="124" height="24" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="234" y="770" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">Swift</text>
 
-    <rect x="308" y="754" width="124" height="24" class="tile-box"/>
-    <text x="370" y="770" text-anchor="middle" font-size="12" font-weight="700">TypeScript</text>
+    <rect x="308" y="754" width="124" height="24" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="370" y="770" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">TypeScript</text>
   </g>
 
   <!-- ==================== CENTRE COLUMN ==================== -->
   <!-- Main Hardware & System Bus Architecture Diagram -->
   <g id="architecture-diagram">
-    <rect x="456" y="108" width="674" height="574" class="panel-bg" style="stroke:#9C8FD6"/>
+    <rect x="456" y="108" width="674" height="574" class="panel-bg" style="stroke:#9C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="456" y="108" width="674" height="24" class="panel-hdr"/>
     <text x="466" y="124" class="hdr-txt" style="fill:#BAB1E2">ARCHITECTURE (SYSTEM BUS &amp; CHIPS)</text>
 
@@ -368,16 +368,16 @@
       <line x1="832" y1="284" x2="1092" y2="284" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.6"/>
 
       <rect x="836" y="292" width="252" height="23" class="sub-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-      <text x="962" y="308" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#1C3B7A">OAM (256 bytes)</text>
+      <text x="962" y="308" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#1C3B7A">OAM (256 Bytes)</text>
 
       <rect x="836" y="320" width="252" height="23" class="sub-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-      <text x="962" y="336" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#1C3B7A">Palette RAM (32 bytes)</text>
+      <text x="962" y="336" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#1C3B7A">Palette RAM (32 Bytes)</text>
 
       <rect x="836" y="348" width="252" height="23" class="sub-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-      <text x="962" y="364" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#1C3B7A">2 KiB nametable VRAM</text>
+      <text x="962" y="364" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#1C3B7A">2 KiB Nametable VRAM</text>
 
       <rect x="836" y="376" width="252" height="23" class="sub-box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-      <text x="962" y="392" text-anchor="middle" font-size="11" style="fill:#7E5D0F">Pattern fetches from the cartridge</text>
+      <text x="962" y="392" text-anchor="middle" font-size="11" style="fill:#7E5D0F">Pattern Fetches from the Cartridge</text>
     </g>
 
     <!-- SYSTEM BUS -->
@@ -390,7 +390,7 @@
 
       <!-- Bus interconnects -->
       <line x1="624" y1="411" x2="624" y2="443" class="wire" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" style="stroke:#E36777"/>
-      <text x="634" y="431" class="lbl-sm" style="fill:#BAB1E2">Borrows bus</text>
+      <text x="634" y="431" class="lbl-sm" style="fill:#BAB1E2">borrows bus</text>
 
       <line x1="962" y1="411" x2="962" y2="443" class="wire" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" style="stroke:#6C8FD6"/>
       <text x="972" y="431" class="lbl-sm">owned</text>
@@ -413,7 +413,7 @@
         <line x1="766" y1="634" x2="775" y2="634" style="stroke:#5DAB80"/><line x1="766" y1="654" x2="775" y2="654" style="stroke:#5DAB80"/>
       </g>
       <rect x="482" y="536" width="284" height="132" class="chip-box" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A"/>
-      <text x="624" y="558" text-anchor="middle" font-size="14" font-weight="700" style="fill:#0E542E">APU (2A03 audio)</text>
+      <text x="624" y="558" text-anchor="middle" font-size="14" font-weight="700" style="fill:#0E542E">APU (2A03 Audio)</text>
       <line x1="494" y1="566" x2="754" y2="566" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.6"/>
 
       <!-- 5 Audio Channels -->
@@ -463,20 +463,20 @@
 
   <!-- ACCURACY STRIP (under centre) -->
   <g id="accuracy-strip">
-    <rect x="456" y="692" width="674" height="92" class="panel-bg"/>
-    <rect x="456" y="692" width="674" height="24" class="panel-hdr"/>
+    <rect x="456" y="692" width="674" height="92" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="456" y="692" width="674" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="466" y="708" class="hdr-txt">ACCURACY</text>
 
-    <rect x="468" y="724" width="154" height="52" class="tile-box"/>
-    <text x="545" y="745" text-anchor="middle" font-size="12" font-weight="700">AccuracyCoin</text>
-    <text x="545" y="764" text-anchor="middle" font-size="13" font-weight="700">147/147</text>
+    <rect x="468" y="724" width="154" height="52" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="545" y="745" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">AccuracyCoin</text>
+    <text x="545" y="764" text-anchor="middle" font-size="13" font-weight="700" style="fill:#24242B">147/147</text>
 
-    <rect x="633" y="724" width="154" height="52" class="tile-box"/>
-    <text x="710" y="745" text-anchor="middle" font-size="12" font-weight="700">nestest 0-diff</text>
-    <text x="710" y="764" text-anchor="middle" class="lbl-sm">blargg CPU, APU, PAL</text>
+    <rect x="633" y="724" width="154" height="52" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="710" y="745" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">nestest 0-diff</text>
+    <text x="710" y="764" text-anchor="middle" class="lbl-sm" style="fill:#24242B">blargg CPU, APU, PAL</text>
 
     <rect x="798" y="724" width="154" height="52" class="tile-box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="875" y="745" text-anchor="middle" font-size="12" font-weight="700" style="fill:#7E5D0F">265 mapper families</text>
+    <text x="875" y="745" text-anchor="middle" font-size="12" font-weight="700" style="fill:#7E5D0F">265 Mapper Families</text>
     <text x="875" y="764" text-anchor="middle" class="lbl-sm" style="fill:#24242B">Core / Curated / BestEffort</text>
 
     <rect x="963" y="724" width="155" height="52" class="tile-box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
@@ -487,7 +487,7 @@
   <!-- ==================== RIGHT COLUMN ==================== -->
   <!-- CPU MEMORY MAP -->
   <g id="cpu-memory-map">
-    <rect x="1142" y="108" width="211" height="574" class="panel-bg" style="stroke:#E36777"/>
+    <rect x="1142" y="108" width="211" height="574" class="panel-bg" style="stroke:#E36777;fill:#1A4475;fill-opacity:1"/>
     <rect x="1142" y="108" width="211" height="24" class="panel-hdr"/>
     <text x="1152" y="124" class="hdr-txt" style="fill:#EEA4AE">CPU MEMORY MAP</text>
     <text x="1247" y="147" text-anchor="middle" class="lbl-sm" style="fill:#EEA4AE">$0000-$FFFF</text>
@@ -531,7 +531,7 @@
 
   <!-- PPU MEMORY MAP -->
   <g id="ppu-memory-map">
-    <rect x="1364" y="108" width="211" height="574" class="panel-bg" style="stroke:#6C8FD6"/>
+    <rect x="1364" y="108" width="211" height="574" class="panel-bg" style="stroke:#6C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="1364" y="108" width="211" height="24" class="panel-hdr"/>
     <text x="1374" y="124" class="hdr-txt" style="fill:#A7BCE6">PPU MEMORY MAP</text>
     <text x="1469" y="147" text-anchor="middle" class="lbl-sm" style="fill:#A7BCE6">$0000-$3FFF</text>
@@ -557,8 +557,8 @@
 
   <!-- PLATFORMS (right lower) -->
   <g id="platforms">
-    <rect x="1142" y="692" width="433" height="92" class="panel-bg"/>
-    <rect x="1142" y="692" width="433" height="24" class="panel-hdr"/>
+    <rect x="1142" y="692" width="433" height="92" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1142" y="692" width="433" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="1152" y="708" class="hdr-txt">PLATFORMS</text>
 
     <!-- Row 1 -->
@@ -587,8 +587,8 @@
 
   <!-- ==================== BOTTOM: IMPLEMENTATION ROADMAP ==================== -->
   <g id="implementation-roadmap">
-    <rect x="24" y="794" width="1551" height="126" class="panel-bg"/>
-    <rect x="24" y="794" width="1551" height="24" class="panel-hdr"/>
+    <rect x="24" y="794" width="1551" height="126" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="24" y="794" width="1551" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="34" y="810" class="hdr-txt">IMPLEMENTATION ROADMAP</text>
 
     <!-- Connectors between milestone boxes -->
@@ -605,75 +605,75 @@
     </g>
 
     <!-- 1. v1.0.0 -->
-    <rect x="40" y="828" width="142" height="82" class="tile-box"/>
-    <text x="111" y="844" text-anchor="middle" font-size="12" font-weight="700">v1.0.0</text>
-    <text x="111" y="859" text-anchor="middle" font-size="11" font-weight="700">"Cycle-Accurate"</text>
-    <text x="111" y="873" text-anchor="middle" class="lbl-sm">2026-06-13</text>
-    <text x="111" y="891" text-anchor="middle" class="body-txt">production release</text>
+    <rect x="40" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="111" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v1.0.0</text>
+    <text x="111" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Cycle-Accurate"</text>
+    <text x="111" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-06-13</text>
+    <text x="111" y="891" text-anchor="middle" class="body-txt" style="fill:#24242B">production release</text>
 
     <!-- 2. v1.6.0 -->
-    <rect x="193" y="828" width="142" height="82" class="tile-box"/>
-    <text x="264" y="844" text-anchor="middle" font-size="12" font-weight="700">v1.6.0</text>
-    <text x="264" y="859" text-anchor="middle" font-size="11" font-weight="700">"Studio"</text>
-    <text x="264" y="873" text-anchor="middle" class="lbl-sm">2026-06-18</text>
-    <text x="264" y="891" text-anchor="middle" class="body-txt">TAStudio</text>
+    <rect x="193" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="264" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v1.6.0</text>
+    <text x="264" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Studio"</text>
+    <text x="264" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-06-18</text>
+    <text x="264" y="891" text-anchor="middle" class="body-txt" style="fill:#24242B">TAStudio</text>
 
     <!-- 3. v2.0.0 -->
-    <rect x="346" y="828" width="142" height="82" class="tile-box"/>
-    <text x="417" y="844" text-anchor="middle" font-size="12" font-weight="700">v2.0.0</text>
-    <text x="417" y="859" text-anchor="middle" font-size="11" font-weight="700">"Timebase"</text>
-    <text x="417" y="873" text-anchor="middle" class="lbl-sm">2026-07-03</text>
-    <text x="417" y="889" text-anchor="middle" class="body-txt">one master clock,</text>
-    <text x="417" y="902" text-anchor="middle" class="body-txt">Vs. DualSystem</text>
+    <rect x="346" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="417" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v2.0.0</text>
+    <text x="417" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Timebase"</text>
+    <text x="417" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-07-03</text>
+    <text x="417" y="889" text-anchor="middle" class="body-txt" style="fill:#24242B">one master clock,</text>
+    <text x="417" y="902" text-anchor="middle" class="body-txt" style="fill:#24242B">Vs. DualSystem</text>
 
     <!-- 4. v2.4.1 -->
-    <rect x="499" y="828" width="142" height="82" class="tile-box"/>
-    <text x="570" y="844" text-anchor="middle" font-size="12" font-weight="700">v2.4.1</text>
-    <text x="570" y="859" text-anchor="middle" font-size="11" font-weight="700">"Fabric"</text>
-    <text x="570" y="873" text-anchor="middle" class="lbl-sm">2026-08-20</text>
-    <text x="570" y="889" text-anchor="middle" class="body-txt">emulator as oracle</text>
-    <text x="570" y="902" text-anchor="middle" class="body-txt">for MiSTer core</text>
+    <rect x="499" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="570" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v2.4.1</text>
+    <text x="570" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Fabric"</text>
+    <text x="570" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-08-20</text>
+    <text x="570" y="889" text-anchor="middle" class="body-txt" style="fill:#24242B">emulator as oracle</text>
+    <text x="570" y="902" text-anchor="middle" class="body-txt" style="fill:#24242B">for MiSTer core</text>
 
     <!-- 5. v3.0.0 -->
-    <rect x="652" y="828" width="142" height="82" class="tile-box"/>
-    <text x="723" y="844" text-anchor="middle" font-size="12" font-weight="700">v3.0.0</text>
-    <text x="723" y="859" text-anchor="middle" font-size="11" font-weight="700">"Cornerstone"</text>
-    <text x="723" y="873" text-anchor="middle" class="lbl-sm">2026-10-06</text>
-    <text x="723" y="889" text-anchor="middle" class="body-txt">API major,</text>
-    <text x="723" y="902" text-anchor="middle" class="body-txt">emulation epoch</text>
+    <rect x="652" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="723" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v3.0.0</text>
+    <text x="723" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Cornerstone"</text>
+    <text x="723" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-10-06</text>
+    <text x="723" y="889" text-anchor="middle" class="body-txt" style="fill:#24242B">API major,</text>
+    <text x="723" y="902" text-anchor="middle" class="body-txt" style="fill:#24242B">emulation epoch</text>
 
     <!-- 6. v3.4.0 -->
-    <rect x="805" y="828" width="142" height="82" class="tile-box"/>
-    <text x="876" y="844" text-anchor="middle" font-size="12" font-weight="700">v3.4.0</text>
-    <text x="876" y="859" text-anchor="middle" font-size="11" font-weight="700">"Waypoint"</text>
-    <text x="876" y="873" text-anchor="middle" class="lbl-sm">2026-10-18</text>
-    <text x="876" y="889" text-anchor="middle" class="body-txt">authenticated netplay,</text>
-    <text x="876" y="902" text-anchor="middle" class="body-txt">hosted service</text>
+    <rect x="805" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="876" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v3.4.0</text>
+    <text x="876" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Waypoint"</text>
+    <text x="876" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-10-18</text>
+    <text x="876" y="889" text-anchor="middle" class="body-txt" style="fill:#24242B">authenticated netplay,</text>
+    <text x="876" y="902" text-anchor="middle" class="body-txt" style="fill:#24242B">hosted service</text>
 
     <!-- 7. v3.5.0 -->
-    <rect x="958" y="828" width="142" height="82" class="tile-box"/>
-    <text x="1029" y="844" text-anchor="middle" font-size="12" font-weight="700">v3.5.0</text>
-    <text x="1029" y="859" text-anchor="middle" font-size="11" font-weight="700">"Chorus"</text>
-    <text x="1029" y="873" text-anchor="middle" class="lbl-sm">2026-10-22</text>
-    <text x="1029" y="889" text-anchor="middle" class="body-txt">creator tools,</text>
-    <text x="1029" y="902" text-anchor="middle" class="body-txt">MCP server</text>
+    <rect x="958" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1029" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v3.5.0</text>
+    <text x="1029" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Chorus"</text>
+    <text x="1029" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-10-22</text>
+    <text x="1029" y="889" text-anchor="middle" class="body-txt" style="fill:#24242B">creator tools,</text>
+    <text x="1029" y="902" text-anchor="middle" class="body-txt" style="fill:#24242B">MCP server</text>
 
     <!-- 8. v3.6.0 -->
-    <rect x="1111" y="828" width="142" height="82" class="tile-box"/>
-    <text x="1182" y="844" text-anchor="middle" font-size="12" font-weight="700">v3.6.0</text>
-    <text x="1182" y="859" text-anchor="middle" font-size="11" font-weight="700">"Octave"</text>
-    <text x="1182" y="873" text-anchor="middle" class="lbl-sm">2026-10-28</text>
-    <text x="1182" y="891" text-anchor="middle" class="body-txt">DAP debugger</text>
+    <rect x="1111" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1182" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v3.6.0</text>
+    <text x="1182" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Octave"</text>
+    <text x="1182" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-10-28</text>
+    <text x="1182" y="891" text-anchor="middle" class="body-txt" style="fill:#24242B">DAP debugger</text>
 
     <!-- 9. v3.7.5 -->
-    <rect x="1264" y="828" width="142" height="82" class="tile-box"/>
-    <text x="1335" y="844" text-anchor="middle" font-size="12" font-weight="700">v3.7.5</text>
-    <text x="1335" y="859" text-anchor="middle" font-size="11" font-weight="700">"Sideband"</text>
-    <text x="1335" y="873" text-anchor="middle" class="lbl-sm">2026-12-18</text>
-    <text x="1335" y="891" text-anchor="middle" class="body-txt">EPSM</text>
+    <rect x="1264" y="828" width="142" height="82" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1335" y="844" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">v3.7.5</text>
+    <text x="1335" y="859" text-anchor="middle" font-size="11" font-weight="700" style="fill:#24242B">"Sideband"</text>
+    <text x="1335" y="873" text-anchor="middle" class="lbl-sm" style="fill:#24242B">2026-12-18</text>
+    <text x="1335" y="891" text-anchor="middle" class="body-txt" style="fill:#24242B">EPSM</text>
 
     <!-- 10. v3.8.0 (CURRENT) -->
-    <rect x="1417" y="828" width="142" height="82" fill="#1a4a82" stroke="#FFFFFF" stroke-width="2"/>
+    <rect x="1417" y="828" width="142" height="82" fill="#1a4a82" stroke="#FFFFFF" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="1454" y="844" text-anchor="middle" font-size="12" font-weight="700">v3.8.0</text>
     <rect x="1490" y="832" width="63" height="15" fill="#FFFFFF" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
     <text x="1521.5" y="843" text-anchor="middle" font-size="11" font-weight="700" class="badge-txt" style="fill:#785F22">CURRENT</text>
@@ -685,9 +685,9 @@
 
   <!-- ==================== FOOTER ==================== -->
   <g id="footer">
-    <rect x="24" y="928" width="1551" height="32" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="799.5" y="949" text-anchor="middle" font-size="14" font-weight="700" letter-spacing="2">RUSTYNES: CYCLE-ACCURATE NES EMULATION IN RUST</text>
+    <rect x="24" y="928" width="1551" height="32" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="799.5" y="949" text-anchor="middle" font-size="14" font-weight="700" letter-spacing="2" style="fill:#24242B">RUSTYNES: CYCLE-ACCURATE NES EMULATION IN RUST</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="40.0" y="937.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="57.0" y="947.0" fill="#D3D8E0">cpu</text><rect x="91.0" y="937.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="108.0" y="947.0" fill="#D3D8E0">ppu</text><rect x="142.8" y="937.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="159.8" y="947.0" fill="#D3D8E0">apu</text><rect x="194.5" y="937.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="211.5" y="947.0" fill="#D3D8E0">cartridge</text><rect x="272.4" y="937.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="289.4" y="947.0" fill="#D3D8E0">bus</text><rect x="323.1" y="937.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="340.1" y="947.0" fill="#D3D8E0">frontend</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="40.0" y="937.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="57.0" y="947.0" fill="#24242B">CPU</text><rect x="93.1" y="937.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="110.1" y="947.0" fill="#24242B">PPU</text><rect x="145.3" y="937.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="162.3" y="947.0" fill="#24242B">APU</text><rect x="198.3" y="937.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="215.3" y="947.0" fill="#24242B">Cartridge</text><rect x="277.7" y="937.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="294.7" y="947.0" fill="#24242B">Bus</text><rect x="328.9" y="937.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="345.9" y="947.0" fill="#24242B">Frontend</text></g>
 </svg>

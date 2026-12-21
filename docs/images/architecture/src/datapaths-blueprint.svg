@@ -76,7 +76,7 @@
 
   <!-- ==================== TITLE BLOCK ==================== -->
   <g id="title-block">
-    <rect x="44" y="40" width="1512" height="76" class="panel-top"/>
+    <rect x="44" y="40" width="1512" height="76" class="panel-top" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="1260" y1="40" x2="1260" y2="116" stroke="#FFFFFF" stroke-width="1.2"/>
 
     <text x="64" y="73" class="title-main">STATES, MOVIES, NETPLAY AND THE EPOCH</text>
@@ -88,10 +88,10 @@
 
   <!-- ==================== PANEL 0: THE EMULATION EPOCH ==================== -->
   <g id="panel-epoch">
-    <rect x="44" y="130" width="1512" height="82" class="panel-bg"/>
-    <rect x="44" y="130" width="246" height="82" class="panel-top"/>
+    <rect x="44" y="130" width="1512" height="82" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="44" y="130" width="246" height="82" class="panel-top" style="fill:#A9C6EA;fill-opacity:1"/>
 
-    <text x="167" y="176" text-anchor="middle" class="panel-hdr">Emulation epoch</text>
+    <text x="167" y="176" text-anchor="middle" class="panel-hdr" style="fill:#24242B">Emulation Epoch</text>
 
     <!-- Hardware-like register chip for EMULATION_EPOCH -->
     <g id="epoch-chip">
@@ -116,35 +116,35 @@
       <line x1="602" y1="196" x2="602" y2="202" class="chip-pin"/>
       <line x1="638" y1="196" x2="638" y2="202" class="chip-pin"/>
 
-      <rect x="316" y="146" width="350" height="50" rx="2" class="chip-box"/>
-      <rect x="321" y="151" width="340" height="40" rx="1" class="gate-inner"/>
-      <text x="491" y="176" text-anchor="middle" class="box-bold">EMULATION_EPOCH = 14 in v3.8.0</text>
+      <rect x="316" y="146" width="350" height="50" rx="2" class="chip-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="321" y="151" width="340" height="40" rx="1" class="gate-inner" style="fill:#A9C6EA;fill-opacity:1"/>
+      <text x="491" y="176" text-anchor="middle" class="box-bold" style="fill:#24242B">EMULATION_EPOCH = 14 in v3.8.0</text>
     </g>
 
     <!-- Dashed connector to epoch rule box -->
     <line x1="666" y1="171" x2="722" y2="171" class="callout-ln"/>
 
-    <rect x="722" y="146" width="810" height="50" rx="2" class="node-box"/>
-    <text x="1127" y="176" text-anchor="middle" class="box-text">It rises in the same change as anything that moves a frame, a sample or a bus cycle</text>
+    <rect x="722" y="146" width="810" height="50" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1127" y="176" text-anchor="middle" class="box-text" style="fill:#24242B">It rises in the same change as anything that moves a frame, a sample or a bus cycle</text>
   </g>
 
   <!-- ==================== PANEL 1: SAVE STATE ==================== -->
   <g id="panel-save-state">
-    <rect x="104" y="226" width="1452" height="146" class="panel-bg"/>
-    <rect x="104" y="226" width="1452" height="32" class="panel-top"/>
-    <text x="122" y="247" class="panel-hdr">Save state</text>
+    <rect x="104" y="226" width="1452" height="146" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="104" y="226" width="1452" height="32" class="panel-top" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="122" y="247" class="panel-hdr">Save State</text>
 
     <!-- Box 1: Nes::snapshot -->
-    <rect x="130" y="281" width="170" height="68" rx="2" class="node-box"/>
-    <text x="215" y="320" text-anchor="middle" class="box-bold">Nes::snapshot</text>
+    <rect x="130" y="281" width="170" height="68" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="215" y="320" text-anchor="middle" class="box-bold" style="fill:#24242B">Nes::snapshot</text>
 
     <!-- Arrow 1 -> 2 -->
     <line x1="300" y1="315" x2="348" y2="315" class="flow-line" marker-end="url(#arrow)"/>
 
     <!-- Box 2: snapshot format -->
-    <rect x="350" y="275" width="360" height="80" rx="2" class="node-box"/>
-    <text x="530" y="308" text-anchor="middle" class="box-text">Tagged sections per chip</text>
-    <text x="530" y="332" text-anchor="middle" class="box-text">a header with the format version (3)</text>
+    <rect x="350" y="275" width="360" height="80" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="530" y="308" text-anchor="middle" class="box-text" style="fill:#24242B">Tagged Sections per Chip</text>
+    <text x="530" y="332" text-anchor="middle" class="box-text" style="fill:#24242B">a header with the format version (3)</text>
 
     <!-- Arrow 2 -> Gate -->
     <line x1="710" y1="315" x2="752" y2="315" class="flow-line" marker-end="url(#arrow)"/>
@@ -158,34 +158,34 @@
     <line x1="930" y1="315" x2="974" y2="315" class="flow-line" marker-end="url(#arrow)" style="stroke:#F26B2D"/>
 
     <!-- Box 4: refusal outcome -->
-    <rect x="976" y="275" width="294" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;stroke-dasharray:6 3"/>
+    <rect x="976" y="275" width="294" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:#2B5D96;fill-opacity:1;stroke-dasharray:6 3"/>
     <text x="1123" y="308" text-anchor="middle" class="box-text" style="fill:#F6976C">A state that cannot be read</text>
-    <text x="1123" y="332" text-anchor="middle" class="box-text-b">is refused with a reason</text>
+    <text x="1123" y="332" text-anchor="middle" class="box-text-b">Is refused with a reason</text>
 
     <!-- Box 5: epoch independence note (detached) -->
-    <rect x="1298" y="275" width="234" height="80" rx="2" class="node-dash"/>
-    <text x="1415" y="308" text-anchor="middle" class="box-text">Save states are not</text>
-    <text x="1415" y="332" text-anchor="middle" class="box-text">tied to the epoch</text>
+    <rect x="1298" y="275" width="234" height="80" rx="2" class="node-dash" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1415" y="308" text-anchor="middle" class="box-text" style="fill:#24242B">Save states are not</text>
+    <text x="1415" y="332" text-anchor="middle" class="box-text" style="fill:#24242B">tied to the epoch</text>
   </g>
 
   <!-- ==================== PANEL 2: MOVIE (.rnm, format 10) ==================== -->
   <g id="panel-movie">
-    <rect x="104" y="387" width="1452" height="146" class="panel-bg"/>
-    <rect x="104" y="387" width="1452" height="32" class="panel-top"/>
+    <rect x="104" y="387" width="1452" height="146" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="104" y="387" width="1452" height="32" class="panel-top" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="122" y="408" class="panel-hdr">Movie (.rnm, format 10)</text>
 
     <!-- Container: records: -->
-    <rect x="130" y="428" width="730" height="96" rx="2" class="node-dash"/>
+    <rect x="130" y="428" width="730" height="96" rx="2" class="node-dash" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="146" y="449" class="box-text-b">Records:</text>
 
-    <rect x="146" y="460" width="210" height="50" rx="2" class="node-box"/>
-    <text x="251" y="490" text-anchor="middle" class="box-text">Emulation epoch</text>
+    <rect x="146" y="460" width="210" height="50" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="251" y="490" text-anchor="middle" class="box-text" style="fill:#24242B">Emulation Epoch</text>
 
-    <rect x="372" y="460" width="216" height="50" rx="2" class="node-box"/>
-    <text x="480" y="490" text-anchor="middle" class="box-text">Hardware options</text>
+    <rect x="372" y="460" width="216" height="50" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="480" y="490" text-anchor="middle" class="box-text" style="fill:#24242B">Hardware Options</text>
 
-    <rect x="604" y="460" width="240" height="50" rx="2" class="node-box"/>
-    <text x="724" y="490" text-anchor="middle" class="box-text">The input of every frame</text>
+    <rect x="604" y="460" width="240" height="50" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="724" y="490" text-anchor="middle" class="box-text" style="fill:#24242B">The Input of Every Frame</text>
 
     <!-- Arrow records -> playback gate -->
     <line x1="860" y1="476" x2="922" y2="476" class="flow-line" marker-end="url(#arrow)"/>
@@ -199,14 +199,14 @@
     <line x1="1130" y1="476" x2="1192" y2="476" class="flow-line" marker-end="url(#arrow)" style="stroke:#F26B2D"/>
 
     <!-- Refusal box -->
-    <rect x="1194" y="436" width="338" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;stroke-dasharray:6 3"/>
+    <rect x="1194" y="436" width="338" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:#2B5D96;fill-opacity:1;stroke-dasharray:6 3"/>
     <text x="1363" y="469" text-anchor="middle" class="box-text-b" style="fill:#F6976C">Refuses another epoch,</text>
     <text x="1363" y="493" text-anchor="middle" class="box-text">with the reason</text>
   </g>
 
   <!-- ==================== PANEL 3: NETPLAY (protocol 10, "RN10") ==================== -->
   <g id="panel-netplay">
-    <rect x="104" y="548" width="1452" height="146" class="panel-bg" style="stroke:#E3B341"/>
+    <rect x="104" y="548" width="1452" height="146" class="panel-bg" style="stroke:#E3B341;fill:#1A4475;fill-opacity:1"/>
     <rect x="104" y="548" width="1452" height="32" class="panel-top"/>
     <text x="122" y="569" class="panel-hdr" style="fill:#E3B341">Netplay (protocol 10, "RN10")</text>
 
@@ -222,25 +222,25 @@
 
     <!-- Upper branch: refusal -->
     <polyline points="620,637 620,610 662,610" class="flow-line" marker-end="url(#arrow)" style="stroke:#F26B2D"/>
-    <rect x="664" y="588" width="868" height="44" rx="2" class="refuse-box" style="stroke:#F26B2D;stroke-dasharray:6 3"/>
+    <rect x="664" y="588" width="868" height="44" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:#2B5D96;fill-opacity:1;stroke-dasharray:6 3"/>
     <text x="1098" y="615" text-anchor="middle" class="box-text" style="fill:#F6976C">A peer of another epoch, or with other options, is refused with the reason</text>
 
     <!-- Lower branch: rollback -->
     <polyline points="620,637 620,665 662,665" class="flow-line" marker-end="url(#arrow)" style="stroke:#E3B341"/>
     <rect x="664" y="644" width="420" height="42" rx="2" class="node-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="874" y="670" text-anchor="middle" class="box-text-b" style="fill:#785F22">Then: rollback on confirmed inputs</text>
+    <text x="874" y="670" text-anchor="middle" class="box-text-b" style="fill:#785F22">Then: Rollback on Confirmed Inputs</text>
   </g>
 
   <!-- ==================== PANEL 4: GHOST RACE ==================== -->
   <g id="panel-ghost-race">
-    <rect x="104" y="709" width="1452" height="146" class="panel-bg"/>
-    <rect x="104" y="709" width="1452" height="32" class="panel-top"/>
-    <text x="122" y="730" class="panel-hdr">Ghost race</text>
+    <rect x="104" y="709" width="1452" height="146" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="104" y="709" width="1452" height="32" class="panel-top" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="122" y="730" class="panel-hdr">Ghost Race</text>
 
     <!-- Box 1: policy -->
-    <rect x="130" y="756" width="424" height="84" rx="2" class="node-box"/>
-    <text x="342" y="790" text-anchor="middle" class="box-text">A recording of another epoch is not refused:</text>
-    <text x="342" y="814" text-anchor="middle" class="box-text-b">it is raced and checked</text>
+    <rect x="130" y="756" width="424" height="84" rx="2" class="node-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="342" y="790" text-anchor="middle" class="box-text" style="fill:#24242B">A recording of another epoch is not refused:</text>
+    <text x="342" y="814" text-anchor="middle" class="box-text-b" style="fill:#24242B">It is raced and checked</text>
 
     <!-- Arrow 1 -> Gate -->
     <line x1="554" y1="798" x2="614" y2="798" class="flow-line" marker-end="url(#arrow)"/>
@@ -248,15 +248,15 @@
     <!-- Gate: RAM hash check every 30 frames (chamfered octagon) -->
     <polygon points="632,756 1020,756 1036,772 1036,824 1020,840 632,840 616,824 616,772" class="gate-outer"/>
     <polygon points="635,761 1017,761 1031,775 1031,821 1017,835 635,835 621,821 621,775" class="gate-inner"/>
-    <text x="826" y="790" text-anchor="middle" class="box-bold">A hash of the game's RAM</text>
+    <text x="826" y="790" text-anchor="middle" class="box-bold">A Hash of the Game's RAM</text>
     <text x="826" y="814" text-anchor="middle" class="box-text">every 30 frames</text>
 
     <!-- Arrow Gate -> Stop outcome -->
     <line x1="1036" y1="798" x2="1096" y2="798" class="flow-line" marker-end="url(#arrow)"/>
 
     <!-- Box 3: stop on mismatch -->
-    <rect x="1098" y="756" width="434" height="84" rx="2" class="refuse-box"/>
-    <text x="1315" y="803" text-anchor="middle" class="box-bold">The ghost stops at the first mismatch</text>
+    <rect x="1098" y="756" width="434" height="84" rx="2" class="refuse-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1315" y="803" text-anchor="middle" class="box-bold" style="fill:#24242B">The ghost stops at the first mismatch</text>
   </g>
 
   <!-- ==================== EPOCH GUARD VERTICAL BUS RAIL ==================== -->
@@ -278,5 +278,5 @@
     <line x1="72" y1="798" x2="128" y2="798" class="flow-line" marker-end="url(#arrow)"/>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1090.0" y="86.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1107.0" y="96.0" fill="#D3D8E0">service</text><rect x="1158.4" y="86.0" width="12" height="12" fill="#FAC1A7" stroke="#F26B2D" stroke-width="1.5" stroke-dasharray="3 2"/><text x="1175.4" y="96.0" fill="#D3D8E0">refused</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1090.0" y="86.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1107.0" y="96.0" fill="#D3D8E0">Service</text><rect x="1159.6" y="86.0" width="12" height="12" fill="#FAC1A7" stroke="#F26B2D" stroke-width="1.5" stroke-dasharray="3 2"/><text x="1176.6" y="96.0" fill="#D3D8E0">Refused</text></g>
 </svg>

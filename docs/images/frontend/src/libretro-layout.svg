@@ -46,7 +46,7 @@
 
   <!-- Title Block -->
   <g id="title-block">
-    <rect x="36" y="34" width="1528" height="66" class="panel"/>
+    <rect x="36" y="34" width="1528" height="66" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="1120" y1="34" x2="1120" y2="100" class="divider"/>
     <text x="52" y="61" class="title-main">libretro core options (RetroArch Quick Menu &gt; Core Options)</text>
     <text x="52" y="85" class="muted">15 options, 3 categories. Default = first value in each list. * = default. Display name -&gt; values (label shown; stored value in brackets).</text>
@@ -66,42 +66,42 @@
 
   <!-- LEFT COLUMN TOP: Core Options (SET_CORE_OPTIONS_V2) menu panel -->
   <g id="panel-core-options">
-    <rect x="36" y="116" width="380" height="330" class="panel"/>
-    <rect x="36" y="116" width="380" height="32" class="header-bar"/>
+    <rect x="36" y="116" width="380" height="330" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="36" y="116" width="380" height="32" class="header-bar" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="48" y="137" class="panel-title">Core Options</text>
     <text x="404" y="137" text-anchor="end" class="key-text">SET_CORE_OPTIONS_V2</text>
 
     <!-- Category 1: Input -->
-    <rect x="48" y="160" width="356" height="70" class="row-box"/>
-    <text x="60" y="181" class="item-title">Input</text>
-    <text x="378" y="181" text-anchor="end" class="key-text">key input</text>
-    <text x="394" y="181" text-anchor="end" class="item-title">&gt;</text>
-    <text x="60" y="201" class="muted">Controllers and adapters plugged into the</text>
-    <text x="60" y="218" class="muted">console.</text>
+    <rect x="48" y="160" width="356" height="70" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="60" y="181" class="item-title" style="fill:#24242B">Input</text>
+    <text x="378" y="181" text-anchor="end" class="key-text" style="fill:#24242B">key input</text>
+    <text x="394" y="181" text-anchor="end" class="item-title" style="fill:#24242B">&gt;</text>
+    <text x="60" y="201" class="muted" style="fill:#24242B">Controllers and adapters plugged into the</text>
+    <text x="60" y="218" class="muted" style="fill:#24242B">console.</text>
 
     <!-- Category 2: Emulation -->
-    <rect x="48" y="238" width="356" height="114" class="row-box"/>
-    <text x="60" y="259" class="item-title">Emulation</text>
-    <text x="378" y="259" text-anchor="end" class="key-text">key emulation</text>
-    <text x="394" y="259" text-anchor="end" class="item-title">&gt;</text>
-    <text x="60" y="280" class="muted">Changes to what the console does. A save state</text>
-    <text x="60" y="298" class="muted">records them, so a loaded state, a netplay peer</text>
-    <text x="60" y="316" class="muted">and a replay run with the setting it was</text>
-    <text x="60" y="334" class="muted">made with.</text>
+    <rect x="48" y="238" width="356" height="114" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="60" y="259" class="item-title" style="fill:#24242B">Emulation</text>
+    <text x="378" y="259" text-anchor="end" class="key-text" style="fill:#24242B">key emulation</text>
+    <text x="394" y="259" text-anchor="end" class="item-title" style="fill:#24242B">&gt;</text>
+    <text x="60" y="280" class="muted" style="fill:#24242B">Changes to what the console does. A save state</text>
+    <text x="60" y="298" class="muted" style="fill:#24242B">records them, so a loaded state, a netplay peer</text>
+    <text x="60" y="316" class="muted" style="fill:#24242B">and a replay run with the setting it was</text>
+    <text x="60" y="334" class="muted" style="fill:#24242B">made with.</text>
 
     <!-- Category 3: Vs. System -->
-    <rect x="48" y="360" width="356" height="74" class="row-box"/>
-    <text x="60" y="381" class="item-title">Vs. System</text>
-    <text x="378" y="381" text-anchor="end" class="key-text">key vs_system</text>
-    <text x="394" y="381" text-anchor="end" class="item-title">&gt;</text>
-    <text x="60" y="402" class="muted">The arcade cabinet's DIP switches.</text>
-    <text x="60" y="420" class="muted">Only Vs. System games read them.</text>
+    <rect x="48" y="360" width="356" height="74" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="60" y="381" class="item-title" style="fill:#24242B">Vs. System</text>
+    <text x="378" y="381" text-anchor="end" class="key-text" style="fill:#24242B">key vs_system</text>
+    <text x="394" y="381" text-anchor="end" class="item-title" style="fill:#24242B">&gt;</text>
+    <text x="60" y="402" class="muted" style="fill:#24242B">The arcade cabinet's DIP switches.</text>
+    <text x="60" y="420" class="muted" style="fill:#24242B">Only Vs. System games read them.</text>
   </g>
 
   <!-- LEFT COLUMN BOTTOM: v0/v1 flat list panel -->
   <g id="panel-v0-v1">
-    <rect x="36" y="462" width="380" height="490" class="panel"/>
-    <rect x="36" y="462" width="380" height="32" class="header-bar"/>
+    <rect x="36" y="462" width="380" height="490" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="36" y="462" width="380" height="32" class="header-bar" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="48" y="483" class="panel-title">v0/v1 (flat list without categories)</text>
 
     <text x="48" y="514" class="muted">Shows stored values rather than labels:</text>
@@ -159,24 +159,24 @@
 
   <!-- MIDDLE COLUMN TOP: Category "Input" -->
   <g id="panel-input">
-    <rect x="444" y="116" width="632" height="170" class="panel"/>
-    <rect x="444" y="116" width="632" height="32" class="header-bar"/>
+    <rect x="444" y="116" width="632" height="170" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="444" y="116" width="632" height="32" class="header-bar" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="456" y="137" class="panel-title">Category "Input"</text>
     <text x="1064" y="137" text-anchor="end" class="key-text">key input</text>
 
-    <rect x="456" y="158" width="608" height="116" class="row-box"/>
-    <text x="468" y="180" class="item-title">Four Score (players 3 and 4)</text>
-    <text x="1052" y="180" text-anchor="end" class="key-text">rustynes_four_score</text>
-    <text x="468" y="202" class="body">Off* [disabled], On [enabled]</text>
-    <text x="468" y="224" class="muted">Plugs in the Four Score adapter, so controllers 3 and 4 reach the game. Off by</text>
-    <text x="468" y="242" class="muted">default, as on the console: a game that does not expect the adapter can read</text>
-    <text x="468" y="260" class="muted">its signature.</text>
+    <rect x="456" y="158" width="608" height="116" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="468" y="180" class="item-title" style="fill:#24242B">Four Score (players 3 and 4)</text>
+    <text x="1052" y="180" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_four_score</text>
+    <text x="468" y="202" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
+    <text x="468" y="224" class="muted" style="fill:#24242B">Plugs in the Four Score adapter, so controllers 3 and 4 reach the game. Off by</text>
+    <text x="468" y="242" class="muted" style="fill:#24242B">default, as on the console: a game that does not expect the adapter can read</text>
+    <text x="468" y="260" class="muted" style="fill:#24242B">its signature.</text>
   </g>
 
   <!-- MIDDLE COLUMN BOTTOM: Category "Emulation" -->
   <g id="panel-emulation">
-    <rect x="444" y="302" width="632" height="650" class="panel"/>
-    <rect x="444" y="302" width="632" height="32" class="header-bar"/>
+    <rect x="444" y="302" width="632" height="650" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="444" y="302" width="632" height="32" class="header-bar" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="456" y="323" class="panel-title">Category "Emulation"</text>
     <text x="1064" y="323" text-anchor="end" class="key-text">key emulation</text>
 
@@ -196,10 +196,10 @@
     <text x="468" y="520" class="body" style="fill:#24242B">Off (8 per line)* [disabled], On [enabled]</text>
 
     <!-- Option 3: Per-Game Picture Corrections -->
-    <rect x="456" y="550" width="608" height="72" class="row-box"/>
-    <text x="468" y="574" class="item-title">Per-Game Picture Corrections</text>
-    <text x="1052" y="574" text-anchor="end" class="key-text">rustynes_game_corrections</text>
-    <text x="468" y="602" class="body">On* [enabled], Off (as the console) [disabled]</text>
+    <rect x="456" y="550" width="608" height="72" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="468" y="574" class="item-title" style="fill:#24242B">Per-Game Picture Corrections</text>
+    <text x="1052" y="574" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_game_corrections</text>
+    <text x="468" y="602" class="body" style="fill:#24242B">On* [enabled], Off (as the console) [disabled]</text>
 
     <!-- Option 4: PPU Open-Bus Decay -->
     <rect x="456" y="632" width="608" height="118" class="row-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
@@ -226,72 +226,72 @@
 
   <!-- RIGHT COLUMN: Category "Vs. System" -->
   <g id="panel-vs-system">
-    <rect x="1096" y="116" width="468" height="836" class="panel"/>
-    <rect x="1096" y="116" width="468" height="32" class="header-bar"/>
+    <rect x="1096" y="116" width="468" height="836" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1096" y="116" width="468" height="32" class="header-bar" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="1108" y="137" class="panel-title">Category "Vs. System"</text>
     <text x="1552" y="137" text-anchor="end" class="key-text">key vs_system</text>
 
     <text x="1108" y="170" class="muted">The arcade cabinet's DIP switches. Only Vs. System games read them.</text>
 
     <!-- DIP Switch 1 -->
-    <rect x="1108" y="186" width="444" height="62" class="row-box"/>
-    <text x="1120" y="209" class="item-title">DIP Switch 1</text>
-    <text x="1540" y="209" text-anchor="end" class="key-text">rustynes_vs_dip_1</text>
-    <text x="1120" y="233" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="186" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="209" class="item-title" style="fill:#24242B">DIP Switch 1</text>
+    <text x="1540" y="209" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_1</text>
+    <text x="1120" y="233" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 2 -->
-    <rect x="1108" y="256" width="444" height="62" class="row-box"/>
-    <text x="1120" y="279" class="item-title">DIP Switch 2</text>
-    <text x="1540" y="279" text-anchor="end" class="key-text">rustynes_vs_dip_2</text>
-    <text x="1120" y="303" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="256" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="279" class="item-title" style="fill:#24242B">DIP Switch 2</text>
+    <text x="1540" y="279" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_2</text>
+    <text x="1120" y="303" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 3 -->
-    <rect x="1108" y="326" width="444" height="62" class="row-box"/>
-    <text x="1120" y="349" class="item-title">DIP Switch 3</text>
-    <text x="1540" y="349" text-anchor="end" class="key-text">rustynes_vs_dip_3</text>
-    <text x="1120" y="373" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="326" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="349" class="item-title" style="fill:#24242B">DIP Switch 3</text>
+    <text x="1540" y="349" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_3</text>
+    <text x="1120" y="373" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 4 -->
-    <rect x="1108" y="396" width="444" height="62" class="row-box"/>
-    <text x="1120" y="419" class="item-title">DIP Switch 4</text>
-    <text x="1540" y="419" text-anchor="end" class="key-text">rustynes_vs_dip_4</text>
-    <text x="1120" y="443" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="396" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="419" class="item-title" style="fill:#24242B">DIP Switch 4</text>
+    <text x="1540" y="419" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_4</text>
+    <text x="1120" y="443" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 5 -->
-    <rect x="1108" y="466" width="444" height="62" class="row-box"/>
-    <text x="1120" y="489" class="item-title">DIP Switch 5</text>
-    <text x="1540" y="489" text-anchor="end" class="key-text">rustynes_vs_dip_5</text>
-    <text x="1120" y="513" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="466" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="489" class="item-title" style="fill:#24242B">DIP Switch 5</text>
+    <text x="1540" y="489" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_5</text>
+    <text x="1120" y="513" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 6 -->
-    <rect x="1108" y="536" width="444" height="62" class="row-box"/>
-    <text x="1120" y="559" class="item-title">DIP Switch 6</text>
-    <text x="1540" y="559" text-anchor="end" class="key-text">rustynes_vs_dip_6</text>
-    <text x="1120" y="583" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="536" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="559" class="item-title" style="fill:#24242B">DIP Switch 6</text>
+    <text x="1540" y="559" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_6</text>
+    <text x="1120" y="583" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 7 -->
-    <rect x="1108" y="606" width="444" height="62" class="row-box"/>
-    <text x="1120" y="629" class="item-title">DIP Switch 7</text>
-    <text x="1540" y="629" text-anchor="end" class="key-text">rustynes_vs_dip_7</text>
-    <text x="1120" y="653" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="606" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="629" class="item-title" style="fill:#24242B">DIP Switch 7</text>
+    <text x="1540" y="629" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_7</text>
+    <text x="1120" y="653" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- DIP Switch 8 -->
-    <rect x="1108" y="676" width="444" height="62" class="row-box"/>
-    <text x="1120" y="699" class="item-title">DIP Switch 8</text>
-    <text x="1540" y="699" text-anchor="end" class="key-text">rustynes_vs_dip_8</text>
-    <text x="1120" y="723" class="body">Game default* [database], Off [off], On [on]</text>
+    <rect x="1108" y="676" width="444" height="62" class="row-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="699" class="item-title" style="fill:#24242B">DIP Switch 8</text>
+    <text x="1540" y="699" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_vs_dip_8</text>
+    <text x="1120" y="723" class="body" style="fill:#24242B">Game default* [database], Off [off], On [on]</text>
 
     <!-- Shared Sublabel -->
-    <rect x="1108" y="752" width="444" height="116" class="note-box"/>
-    <text x="1120" y="774" class="item-title">Sublabel (all eight)</text>
-    <text x="1120" y="796" class="muted">What each switch does depends on the game (its manual</text>
-    <text x="1120" y="815" class="muted">or operator card lists them). A game may read the</text>
-    <text x="1120" y="834" class="muted">switches only when it starts, so restart it after a</text>
-    <text x="1120" y="853" class="muted">change.</text>
+    <rect x="1108" y="752" width="444" height="116" class="note-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="774" class="item-title" style="fill:#24242B">Sublabel (all eight)</text>
+    <text x="1120" y="796" class="muted" style="fill:#24242B">What each switch does depends on the game (its manual</text>
+    <text x="1120" y="815" class="muted" style="fill:#24242B">or operator card lists them). A game may read the</text>
+    <text x="1120" y="834" class="muted" style="fill:#24242B">switches only when it starts, so restart it after a</text>
+    <text x="1120" y="853" class="muted" style="fill:#24242B">change.</text>
 
     <!-- Flat vs Categorized Names Note -->
-    <rect x="1108" y="878" width="444" height="62" class="note-box"/>
-    <text x="1120" y="902" class="muted">Inside categories (desc_categorized): "DIP Switch 1" ... "DIP Switch 8"</text>
-    <text x="1120" y="924" class="muted">Flat / uncategorized (desc): "Vs. DIP Switch 1" ... "Vs. DIP Switch 8"</text>
+    <rect x="1108" y="878" width="444" height="62" class="note-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1120" y="902" class="muted" style="fill:#24242B">Inside categories (desc_categorized): "DIP Switch 1" ... "DIP Switch 8"</text>
+    <text x="1120" y="924" class="muted" style="fill:#24242B">Flat / uncategorized (desc): "Vs. DIP Switch 1" ... "Vs. DIP Switch 8"</text>
   </g>
 </svg>

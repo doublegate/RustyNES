@@ -119,14 +119,14 @@ def levels():
         )
     ax.axhline(0, color=INK, lw=0.8)
     ax.set_xticks(range(n), [n_ for n_, _, _ in LEVELS], fontsize=8)
-    ax.set_ylabel("dB against the 2A03 square\n(one channel, full volume)")
+    ax.set_ylabel("dB Against the 2A03 Square\n(one channel, full volume)")
     ax.set_ylim(-4, 24)
     handles = [
-        Rectangle((0, 0), 1, 1, color=BLUE, label="left bar: NESdev NSFe page, default"),
-        Rectangle((0, 0), 1, 1, color=ACCENT, label="right bar: RustyNES v3.8.0, asserted"),
+        Rectangle((0, 0), 1, 1, color=BLUE, label="Left Bar: NESdev NSFe Page, Default"),
+        Rectangle((0, 0), 1, 1, color=ACCENT, label="Right Bar: RustyNES v3.8.0, Asserted"),
     ]
     ax.legend(handles=handles, loc="upper left", frameon=False, fontsize=8)
-    ax.set_title("Expansion-chip loudness: the documented level and ours", color=INK, fontsize=9)
+    ax.set_title("Expansion-Chip Loudness: The Documented Level and Ours", color=INK, fontsize=9)
     save(fig, "levels.svg")
 
 

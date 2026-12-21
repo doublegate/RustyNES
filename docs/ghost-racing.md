@@ -54,14 +54,14 @@ A run, from recording to racing it:
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart LR
-  R["Record a Run<br/>(from power-on)"]
+  R["Record a Run<br/>(From Power-On)"]
   R -- "goal reached" --> K1["Kept if among the<br/>five fastest"]
   R -- "End Run" --> K2["Kept if you press<br/>Keep last run"]
   K1 --> F[("races/&lt;ROM hash&gt;/<br/>run + record")]
   K2 --> F
   F --> P["Race Personal Best"]
   M["Race a Movie File...<br/>(.rnm, v3.7.4 on)"] --> G
-  P --> G["Ghost drawn<br/>beside your run"]
+  P --> G["Ghost Drawn<br/>Beside Your Run"]
   G -- "RAM hash checked<br/>every 30 frames" --> C["Match: the race goes on"]
   G -- "after an update,<br/>no match" --> S["Ghost stops before a wrong<br/>frame; its time stays listed"]
   %% style: subject classes (docs/images/STYLE.md)

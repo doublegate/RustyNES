@@ -50,21 +50,21 @@ How one report is formed:
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart TB
-  ROM["ROM and its input<br/>(frames, or a movie)"]
-  subgraph RAM["Uninitialised RAM (one thread)"]
+  ROM["ROM and Its Input<br/>(frames, or a movie)"]
+  subgraph RAM["Uninitialised RAM (One Thread)"]
     direction LR
-    R1["Reference run:<br/>RAM zeroed"] --- R2["Same run with RAM filled:<br/>$FF, then seeded noise<br/>(--seeds patterns in all,<br/>default 4)"]
+    R1["Reference Run:<br/>RAM Zeroed"] --- R2["Same run with RAM filled:<br/>$FF, then seeded noise<br/>(--seeds patterns in all,<br/>default 4)"]
     R2 --> R3["Runs part: narrow down<br/>to the bytes that matter"]
   end
-  subgraph OB["Open bus (one thread)"]
+  subgraph OB["Open Bus (One Thread)"]
     direction LR
-    O1["Reference run"] --- O2["Open-bus value flipped:<br/>$FF, $55, $AA"]
+    O1["Reference Run"] --- O2["Open-Bus Value Flipped:<br/>$FF, $55, $AA"]
     O2 --> O3["Runs part: flip only near<br/>the end to find the read"]
   end
-  subgraph AL["Clock alignment (calling thread)"]
+  subgraph AL["Clock Alignment (Calling Thread)"]
     direction LR
-    A1["Reference: PPU offset 0,<br/>APU phase 0"] --- A2["Every other PPU offset<br/>and APU phase (7 on NTSC)"]
-    A2 --> A3["Write streams compared<br/>frame by frame"]
+    A1["Reference: PPU offset 0,<br/>APU phase 0"] --- A2["Every Other PPU Offset<br/>and APU Phase (7 on NTSC)"]
+    A2 --> A3["Write Streams Compared<br/>Frame by Frame"]
   end
   ROM --> RAM & OB & AL
   RAM & OB & AL --> REP["Report per cause:<br/>HAZARD, with a read at fault:<br/>address, PC, frame, cycle;<br/>or no dependence found"]

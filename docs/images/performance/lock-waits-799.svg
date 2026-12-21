@@ -435,7 +435,7 @@ L 0 2
      </g>
     </g>
     <g id="text_7">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="361.986875" y="196.917891" transform="rotate(-0 361.986875 196.917891)">longest wait for one emulator lock (log scale)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="361.986875" y="196.917891" transform="rotate(-0 361.986875 196.917891)">Longest Wait for One Emulator Lock (Log Scale)</text>
     </g>
    </g>
    <g id="matplotlib.axis_2">
@@ -521,7 +521,7 @@ L 508.68 170.079297
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="286.505289" y="157.483721" transform="rotate(-0 286.505289 157.483721)">3.87 to 15.5 ms</text>
    </g>
    <g id="text_18">
-    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="361.986875" y="17.926313" transform="rotate(-0 361.986875 17.926313)">The window's wait for the emulator lock (#799)</text>
+    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="361.986875" y="17.926313" transform="rotate(-0 361.986875 17.926313)">The Window's Wait for the Emulator Lock (#799)</text>
    </g>
   </g>
  </g>

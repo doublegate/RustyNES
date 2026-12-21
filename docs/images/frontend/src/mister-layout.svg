@@ -48,15 +48,15 @@
 
   <!-- Title block -->
   <g id="title-block">
-    <rect x="36" y="32" width="1528" height="54" class="frame-hdr"/>
+    <rect x="36" y="32" width="1528" height="54" class="frame-hdr" style="fill:#1A4475;fill-opacity:1"/>
     <text x="52" y="66" class="title-main">MiSTer core OSD (RustyNES_MiSTer)</text>
     <text x="1548" y="64" text-anchor="end" class="title-sub">Core name: RustyNES  |  Builds: headline (off-die), Lite (on-die)</text>
   </g>
 
   <!-- COLUMN 1: Main page menu panel (x=36..560, w=524, y=104..964) -->
   <g id="main-page">
-    <rect x="36" y="104" width="524" height="860" class="frame"/>
-    <rect x="36" y="104" width="524" height="34" class="frame-hdr"/>
+    <rect x="36" y="104" width="524" height="860" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="36" y="104" width="524" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="52" y="126" class="hdr">Main page</text>
     <text x="546" y="126" text-anchor="end" class="hdr-sub">RustyNES</text>
 
@@ -109,18 +109,18 @@
 
   <!-- Screen Output with EMPTY game picture placeholder box (y=104..470) -->
   <g id="screen-output">
-    <rect x="584" y="104" width="446" height="366" class="frame"/>
-    <rect x="584" y="104" width="446" height="34" class="frame-hdr"/>
+    <rect x="584" y="104" width="446" height="366" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="584" y="104" width="446" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="600" y="126" class="hdr">Screen Output</text>
 
-    <rect x="617" y="156" width="380" height="296" class="game-box"/>
+    <rect x="617" y="156" width="380" height="296" class="game-box" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="807" y="309" text-anchor="middle" class="placeholder">game picture</text>
   </g>
 
   <!-- Screen States & Indicators (y=490..666) -->
   <g id="screen-states">
-    <rect x="584" y="490" width="446" height="176" class="frame"/>
-    <rect x="584" y="490" width="446" height="34" class="frame-hdr"/>
+    <rect x="584" y="490" width="446" height="176" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="584" y="490" width="446" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="600" y="512" class="hdr">Screen States &amp; Indicators</text>
 
     <text x="600" y="548" class="item">NSF: screen of title, artist and track</text>
@@ -133,7 +133,7 @@
   <!-- Define Buttons (y=686..846) -->
   <g id="define-buttons">
     <rect x="584" y="686" width="446" height="160" class="frame" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
-    <rect x="584" y="686" width="446" height="34" class="frame-hdr" style="stroke:#8E8D98"/>
+    <rect x="584" y="686" width="446" height="34" class="frame-hdr" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
     <text x="600" y="708" class="hdr" style="fill:#24242B">Define Buttons</text>
     <text x="1014" y="708" text-anchor="end" class="hdr-sub" style="fill:#24242B">pad button names, in order</text>
 
@@ -151,13 +151,13 @@
     <text x="791" y="759" text-anchor="middle" class="item" style="fill:#FFFFFF">Start</text>
 
     <!-- Unmapped by default (dashed) -->
-    <rect x="828" y="738" width="44" height="32" rx="3" class="btn-dash" style="stroke:#8E8D98"/>
+    <rect x="828" y="738" width="44" height="32" rx="3" class="btn-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
     <text x="850" y="759" text-anchor="middle" class="dim" style="fill:#24242B">Mic</text>
 
-    <rect x="882" y="738" width="50" height="32" rx="3" class="btn-dash" style="stroke:#8E8D98"/>
+    <rect x="882" y="738" width="50" height="32" rx="3" class="btn-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
     <text x="907" y="759" text-anchor="middle" class="dim" style="fill:#24242B">Coin</text>
 
-    <rect x="942" y="738" width="72" height="32" rx="3" class="btn-dash" style="stroke:#8E8D98"/>
+    <rect x="942" y="738" width="72" height="32" rx="3" class="btn-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
     <text x="978" y="759" text-anchor="middle" class="dim" style="fill:#24242B">Service</text>
 
     <text x="600" y="802" class="item" style="fill:#24242B">Default mapping: A, B, Select, Start</text>
@@ -166,21 +166,21 @@
 
   <!-- Keyboard Shortcuts (y=866..964) -->
   <g id="keyboard-shortcuts">
-    <rect x="584" y="866" width="446" height="98" class="frame"/>
-    <rect x="584" y="866" width="446" height="34" class="frame-hdr"/>
-    <text x="600" y="888" class="hdr">Keyboard Shortcuts</text>
+    <rect x="584" y="866" width="446" height="98" class="frame" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="584" y="866" width="446" height="34" class="frame-hdr" style="fill:#D8E6F7;fill-opacity:1"/>
+    <text x="600" y="888" class="hdr" style="fill:#24242B">Keyboard Shortcuts</text>
 
-    <text x="600" y="924" class="item">Alt+F1-F4 : Save state</text>
-    <text x="818" y="924" class="item">F1-F4 : Load state</text>
-    <text x="600" y="948" class="item">Backspace : Rewind</text>
+    <text x="600" y="924" class="item" style="fill:#24242B">Alt+F1-F4 : Save state</text>
+    <text x="818" y="924" class="item" style="fill:#24242B">F1-F4 : Load state</text>
+    <text x="600" y="948" class="item" style="fill:#24242B">Backspace : Rewind</text>
   </g>
 
   <!-- COLUMN 3 (x=1054..1564, w=510) -->
 
   <!-- Vs. System sub-page (y=104..470) -->
   <g id="vs-system">
-    <rect x="1054" y="104" width="510" height="366" class="frame"/>
-    <rect x="1054" y="104" width="510" height="34" class="frame-hdr"/>
+    <rect x="1054" y="104" width="510" height="366" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1054" y="104" width="510" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="1070" y="126" class="hdr">Vs. System (sub-page)</text>
 
     <text x="1070" y="160" class="dim">(all entries greyed out unless a Vs. game is loaded)</text>
@@ -203,8 +203,8 @@
 
   <!-- OSD Info Messages (y=490..846) -->
   <g id="osd-info-messages">
-    <rect x="1054" y="490" width="510" height="356" class="frame"/>
-    <rect x="1054" y="490" width="510" height="34" class="frame-hdr"/>
+    <rect x="1054" y="490" width="510" height="356" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1054" y="490" width="510" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="1070" y="512" class="hdr">OSD Info Messages</text>
     <text x="1548" y="512" text-anchor="end" class="hdr-sub">popped up on load</text>
 
@@ -223,12 +223,12 @@
 
   <!-- Legend (y=866..964) -->
   <g id="legend">
-    <rect x="1054" y="866" width="510" height="98" class="frame"/>
-    <rect x="1054" y="866" width="510" height="34" class="frame-hdr"/>
-    <text x="1070" y="888" class="hdr">Legend</text>
+    <rect x="1054" y="866" width="510" height="98" class="frame" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1054" y="866" width="510" height="34" class="frame-hdr" style="fill:#D8E6F7;fill-opacity:1"/>
+    <text x="1070" y="888" class="hdr" style="fill:#24242B">Legend</text>
 
-    <text x="1070" y="924" class="item">[headline only] = headline (off-die) build (needs SDRAM)</text>
-    <text x="1070" y="948" class="item">First choice = default  |  Dimmed = greyed out conditionally</text>
+    <text x="1070" y="924" class="item" style="fill:#24242B">[headline only] = headline (off-die) build (needs SDRAM)</text>
+    <text x="1070" y="948" class="item" style="fill:#24242B">First choice = default  |  Dimmed = greyed out conditionally</text>
   </g>
 
   <!-- Orthogonal connector from Main page #18 (Vs. System) to Vs. System sub-page -->

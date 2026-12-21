@@ -110,7 +110,7 @@ def frame_counter():
     ax.set_yticks([])
     ax.set_xlim(-200, 44500)
     ax.set_xticks([0, 7457, 14913, 22371, 29830, 37282], ["0", "", "", "", "", ""])
-    ax.set_xlabel("CPU cycles after the sequencer resets (NTSC and Dendy)")
+    ax.set_xlabel("CPU Cycles After the Sequencer Resets (NTSC and Dendy)")
     handles = [
         Line2D(
             [],
@@ -119,7 +119,7 @@ def frame_counter():
             ls="",
             color=BLUE,
             ms=7,
-            label="quarter frame: envelopes, triangle linear counter",
+            label="Quarter Frame: Envelopes, Triangle Linear Counter",
         ),
         Line2D(
             [],
@@ -128,7 +128,7 @@ def frame_counter():
             ls="",
             color=ACCENT,
             ms=9,
-            label="half frame: quarter + length counters, sweeps",
+            label="Half Frame: Quarter + Length Counters, Sweeps",
         ),
         Line2D(
             [],
@@ -137,7 +137,7 @@ def frame_counter():
             ls="",
             color=AMBER,
             ms=6,
-            label="frame IRQ flag set (unless $4017 bit 6 inhibits it)".replace("$", "\\$"),
+            label="Frame IRQ Flag Set (unless $4017 bit 6 inhibits it)".replace("$", "\\$"),
         ),
     ]
     ax.legend(

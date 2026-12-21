@@ -31,7 +31,7 @@
 
   <!-- PANEL 4: Tiers at v3.8.0 -->
   <g id="panel-tiers">
-    <rect x="40" y="40" width="740" height="160" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#F2B21C"/>
+    <rect x="40" y="40" width="740" height="160" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#F2B21C;fill:#1A4475;fill-opacity:1"/>
     <text x="60" y="72" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">Tiers at v3.8.0</text>
     <text x="262" y="71" font-size="14" fill="#D3D8E0" style="fill:#F2B21C">265 mapper families: 51 Core, 130 Curated, 84 BestEffort</text>
 
@@ -47,27 +47,27 @@
 
     <!-- Accuracy-gated summary -->
     <rect x="60" y="150" width="210" height="32" fill="#123663" stroke="#1a4a82" stroke-width="1.5" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="165" y="171" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle" style="fill:#7E5D0F">181 accuracy-gated</text>
+    <text x="165" y="171" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle" style="fill:#7E5D0F">181 Accuracy-Gated</text>
     <text x="288" y="171" font-size="13" fill="#D3D8E0">265 mapper families total</text>
   </g>
 
   <!-- PANEL 5: Bus conflicts -->
   <g id="panel-bus-conflicts">
-    <rect x="800" y="40" width="760" height="160" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#9C8FD6"/>
-    <text x="820" y="72" font-size="22" font-weight="bold" fill="#FFFFFF">Bus conflicts</text>
+    <rect x="800" y="40" width="760" height="160" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#9C8FD6;fill:#1A4475;fill-opacity:1"/>
+    <text x="820" y="72" font-size="22" font-weight="bold" fill="#FFFFFF">Bus Conflicts</text>
 
     <!-- Logic flow boxes -->
     <rect x="820" y="90" width="156" height="36" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="898" y="113" font-size="13" fill="#FFFFFF" text-anchor="middle" style="fill:#5C547E">Register write</text>
+    <text x="898" y="113" font-size="13" fill="#FFFFFF" text-anchor="middle" style="fill:#5C547E">Register Write</text>
 
     <rect x="820" y="144" width="156" height="36" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="898" y="167" font-size="13" fill="#FFFFFF" text-anchor="middle" style="fill:#5C547E">Program-ROM byte</text>
+    <text x="898" y="167" font-size="13" fill="#FFFFFF" text-anchor="middle" style="fill:#5C547E">Program-ROM Byte</text>
 
     <rect x="1032" y="116" width="76" height="38" fill="#1a4a82" stroke="#FFFFFF" stroke-width="1.5" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
     <text x="1070" y="140" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#5C547E">AND</text>
 
     <rect x="1156" y="116" width="108" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="1210" y="140" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle" style="fill:#7E5D0F">Board sees</text>
+    <text x="1210" y="140" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle" style="fill:#7E5D0F">Board Sees</text>
 
     <!-- Logic flow arrows -->
     <polyline points="976,108 1004,108 1004,127 1032,127" fill="none" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-end)" style="stroke:#9C8FD6"/>
@@ -84,8 +84,8 @@
 
   <!-- PANEL 1: What a mapper decides (center) -->
   <g id="panel-mapper-decides">
-    <rect x="40" y="218" width="1520" height="454" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#F2B21C"/>
-    <text x="60" y="252" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">What a mapper decides</text>
+    <rect x="40" y="218" width="1520" height="454" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#F2B21C;fill:#1A4475;fill-opacity:1"/>
+    <text x="60" y="252" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">What a Mapper Decides</text>
     <text x="358" y="251" font-size="14" fill="#D3D8E0" style="fill:#F2B21C">The cartridge board is one Rust object, <tspan font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF">Box&lt;dyn Mapper&gt;</tspan>, owned by the system bus.</text>
 
     <!-- Left side: CPU box -->
@@ -102,24 +102,24 @@
     <!-- Left side: APU mix box -->
     <rect x="68" y="540" width="290" height="84" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
     <line x1="68" y1="574" x2="358" y2="574" stroke="#1a4a82" stroke-width="1.5" style="stroke:#5DAB80"/>
-    <text x="84" y="563" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#0E542E">APU mix</text>
+    <text x="84" y="563" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#0E542E">APU Mix</text>
     <text x="84" y="603" font-size="13" fill="#D3D8E0" style="fill:#24242B">Receives <tspan font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" style="fill:#24242B">mix_audio</tspan> output</text>
 
     <!-- Center: System bus owning Box<dyn Mapper> -->
-    <rect x="586" y="282" width="428" height="372" fill="#0b2444" stroke="#1a4a82" stroke-width="1.5" stroke-dasharray="6,4" style="stroke:#9C8FD6"/>
-    <text x="800" y="305" font-size="14" font-weight="bold" fill="#D3D8E0" text-anchor="middle" style="fill:#BAB1E2">System bus</text>
+    <rect x="586" y="282" width="428" height="372" fill="#0b2444" stroke="#1a4a82" stroke-width="1.5" stroke-dasharray="6,4" style="stroke:#9C8FD6;fill:#2B5D96;fill-opacity:1"/>
+    <text x="800" y="305" font-size="14" font-weight="bold" fill="#D3D8E0" text-anchor="middle" style="fill:#BAB1E2">System Bus</text>
 
-    <rect x="612" y="318" width="376" height="320" fill="#123663" stroke="#FFFFFF" stroke-width="2" style="stroke:#F2B21C"/>
+    <rect x="612" y="318" width="376" height="320" fill="#123663" stroke="#FFFFFF" stroke-width="2" style="stroke:#F2B21C;fill:#2B5D96;fill-opacity:1"/>
     <text x="800" y="348" font-size="17" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#F2B21C">Box&lt;dyn Mapper&gt;</text>
     <text x="800" y="370" font-size="13" fill="#D3D8E0" text-anchor="middle">Cartridge board (one Rust object)</text>
     <line x1="628" y1="384" x2="972" y2="384" stroke="#1a4a82" stroke-width="1.5"/>
 
-    <text x="632" y="406" font-size="13" font-weight="bold" fill="#D3D8E0">CPU side</text>
+    <text x="632" y="406" font-size="13" font-weight="bold" fill="#D3D8E0">CPU Side</text>
     <text x="646" y="426" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" style="fill:#F2B21C">cpu_read / cpu_write</text>
     <text x="646" y="446" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" style="fill:#F2B21C">notify_cpu_cycle</text>
     <line x1="628" y1="460" x2="972" y2="460" stroke="#1a4a82" stroke-width="1.5"/>
 
-    <text x="632" y="482" font-size="13" font-weight="bold" fill="#D3D8E0">PPU side</text>
+    <text x="632" y="482" font-size="13" font-weight="bold" fill="#D3D8E0">PPU Side</text>
     <text x="646" y="502" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" style="fill:#F2B21C">ppu_read / ppu_write</text>
     <text x="646" y="522" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" style="fill:#F2B21C">nametable_fetch / nametable_write</text>
     <text x="646" y="542" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" style="fill:#F2B21C">mirroring</text>
@@ -141,12 +141,12 @@
     <text x="1258" y="464" font-size="13" fill="#D3D8E0" style="fill:#24242B">nametables itself</text>
 
     <!-- Right side: Console CIRAM box -->
-    <rect x="1242" y="526" width="290" height="112" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
+    <rect x="1242" y="526" width="290" height="112" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
     <line x1="1242" y1="560" x2="1532" y2="560" stroke="#1a4a82" stroke-width="1.5"/>
-    <text x="1258" y="549" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">Console CIRAM (2 KiB)</text>
-    <text x="1258" y="584" font-size="13" fill="#D3D8E0">Otherwise, reported mirroring</text>
-    <text x="1258" y="604" font-size="13" fill="#D3D8E0">picks a 1 KiB page of the</text>
-    <text x="1258" y="624" font-size="13" fill="#D3D8E0">console's 2 KiB CIRAM</text>
+    <text x="1258" y="549" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Console CIRAM (2 KiB)</text>
+    <text x="1258" y="584" font-size="13" fill="#D3D8E0" style="fill:#24242B">Otherwise, reported mirroring</text>
+    <text x="1258" y="604" font-size="13" fill="#D3D8E0" style="fill:#24242B">picks a 1 KiB page of the</text>
+    <text x="1258" y="624" font-size="13" fill="#D3D8E0" style="fill:#24242B">console's 2 KiB CIRAM</text>
 
     <!-- Left corridor arrows: CPU / APU <-> Box<dyn Mapper> -->
     <line x1="358" y1="346" x2="612" y2="346" stroke="#FFFFFF" stroke-width="1.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" style="stroke:#E36777"/>
@@ -182,64 +182,64 @@
 
   <!-- PANEL 2: Mirroring -->
   <g id="panel-mirroring">
-    <rect x="40" y="690" width="610" height="270" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5"/>
+    <rect x="40" y="690" width="610" height="270" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
     <text x="60" y="724" font-size="22" font-weight="bold" fill="#FFFFFF">Mirroring</text>
-    <text x="192" y="722" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#D3D8E0">Logical tables: $2000 $2400 / $2800 $2C00</text>
+    <text x="192" y="722" font-size="13" font-family="DejaVu Sans Mono, monospace" fill="#D3D8E0">Logical Tables: $2000 $2400 / $2800 $2C00</text>
 
     <!-- Grid 1: Horizontal (A A / B B) -->
     <text x="106" y="762" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Horizontal</text>
-    <rect x="68" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="106" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="68" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="106" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="87" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="125" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="87" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
-    <text x="125" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
+    <rect x="68" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="106" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="68" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="106" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="87" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="125" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="87" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
+    <text x="125" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
 
     <!-- Grid 2: Vertical (A B / A B) -->
     <text x="224" y="762" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Vertical</text>
-    <rect x="186" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="224" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="186" y="814" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="224" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="205" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="243" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
-    <text x="205" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="243" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
+    <rect x="186" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="224" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="186" y="814" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="224" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="205" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="243" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
+    <text x="205" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="243" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
 
     <!-- Grid 3: Single-screen A (all A) -->
     <text x="345" y="762" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Single A</text>
-    <rect x="307" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="345" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="307" y="814" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="345" y="814" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="326" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="364" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="326" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="364" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
+    <rect x="307" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="345" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="307" y="814" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="345" y="814" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="326" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="364" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="326" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="364" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
 
     <!-- Grid 4: Single-screen B (all B) -->
     <text x="467" y="762" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Single B</text>
-    <rect x="429" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="467" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="429" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="467" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="448" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
-    <text x="486" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
-    <text x="448" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
-    <text x="486" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
+    <rect x="429" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="467" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="429" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="467" y="814" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="448" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
+    <text x="486" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
+    <text x="448" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
+    <text x="486" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
 
     <!-- Grid 5: Four screens (A B / C D) -->
-    <text x="584" y="762" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Four screens</text>
-    <rect x="546" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="584" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="546" y="814" width="38" height="38" fill="#1a4a82" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="584" y="814" width="38" height="38" fill="#1a4a82" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="565" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">A</text>
-    <text x="603" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">B</text>
-    <text x="565" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">C</text>
-    <text x="603" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle">D</text>
+    <text x="584" y="762" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Four Screens</text>
+    <rect x="546" y="776" width="38" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="584" y="776" width="38" height="38" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="546" y="814" width="38" height="38" fill="#1a4a82" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="584" y="814" width="38" height="38" fill="#1a4a82" stroke="#FFFFFF" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="565" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">A</text>
+    <text x="603" y="800" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">B</text>
+    <text x="565" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">C</text>
+    <text x="603" y="838" font-size="15" font-weight="bold" font-family="DejaVu Sans Mono, monospace" fill="#FFFFFF" text-anchor="middle" style="fill:#24242B">D</text>
 
     <!-- Mirroring notes -->
     <text x="60" y="882" font-size="13" fill="#D3D8E0">Cells: top-left $2000, top-right $2400 / bottom-left $2800, bottom-right $2C00</text>
@@ -249,8 +249,8 @@
 
   <!-- PANEL 3: IRQ counter families -->
   <g id="panel-irq-families">
-    <rect x="668" y="690" width="474" height="270" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#F2B21C"/>
-    <text x="688" y="724" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">IRQ counter families</text>
+    <rect x="668" y="690" width="474" height="270" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="stroke:#F2B21C;fill:#1A4475;fill-opacity:1"/>
+    <text x="688" y="724" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">IRQ Counter Families</text>
 
     <text x="688" y="754" font-size="13" fill="#FFFFFF" style="fill:#F2B21C"><tspan font-weight="bold">(1) none:</tspan> <tspan fill="#D3D8E0">NROM, UxROM, AxROM, MMC1, CNROM and others.</tspan></text>
 
@@ -267,23 +267,23 @@
 
   <!-- Arrow Legend -->
   <g id="arrow-legend">
-    <rect x="1160" y="690" width="400" height="64" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5"/>
+    <rect x="1160" y="690" width="400" height="64" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
     <line x1="1180" y1="710" x2="1236" y2="710" stroke="#FFFFFF" stroke-width="1.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)"/>
-    <text x="1250" y="715" font-size="13" fill="#D3D8E0">Read / write path</text>
+    <text x="1250" y="715" font-size="13" fill="#D3D8E0" style="fill:#24242B">Read / Write Path</text>
     <line x1="1180" y1="734" x2="1236" y2="734" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-end)"/>
-    <text x="1250" y="739" font-size="13" fill="#D3D8E0">Cycle, mirroring or output signal</text>
+    <text x="1250" y="739" font-size="13" fill="#D3D8E0" style="fill:#24242B">Cycle, mirroring or output signal</text>
   </g>
 
   <!-- Engineering Title Block (bottom-right) -->
   <g id="title-block">
-    <rect x="1160" y="768" width="400" height="192" fill="#123663" stroke="#FFFFFF" stroke-width="2"/>
+    <rect x="1160" y="768" width="400" height="192" fill="#123663" stroke="#FFFFFF" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="1160" y1="856" x2="1560" y2="856" stroke="#FFFFFF" stroke-width="1.5"/>
     <line x1="1160" y1="910" x2="1560" y2="910" stroke="#FFFFFF" stroke-width="1.5"/>
     <line x1="1376" y1="856" x2="1376" y2="910" stroke="#FFFFFF" stroke-width="1.5"/>
 
     <text x="1174" y="788" font-size="13" fill="#D3D8E0">TITLE</text>
-    <text x="1174" y="818" font-size="19" font-weight="bold" fill="#FFFFFF">Mappers: banking, nametables</text>
-    <text x="1174" y="844" font-size="19" font-weight="bold" fill="#FFFFFF">and IRQ paths</text>
+    <text x="1174" y="818" font-size="19" font-weight="bold" fill="#FFFFFF">Mappers: Banking, Nametables</text>
+    <text x="1174" y="844" font-size="19" font-weight="bold" fill="#FFFFFF">and IRQ Paths</text>
 
     <text x="1174" y="876" font-size="13" fill="#D3D8E0">PROJECT</text>
     <text x="1174" y="899" font-size="15" font-weight="bold" fill="#FFFFFF">RustyNES v3.8.0</text>
@@ -295,5 +295,5 @@
     <text x="1174" y="950" font-size="14" fill="#FFFFFF">Not to scale</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="70.0" y="645.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="87.0" y="655.0" fill="#D3D8E0">cpu</text><rect x="121.0" y="645.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="138.0" y="655.0" fill="#D3D8E0">ppu</text><rect x="172.8" y="645.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="189.8" y="655.0" fill="#D3D8E0">apu</text><rect x="224.5" y="645.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="241.5" y="655.0" fill="#D3D8E0">cartridge</text><rect x="302.4" y="645.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="319.4" y="655.0" fill="#D3D8E0">bus</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="70.0" y="645.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="87.0" y="655.0" fill="#D3D8E0">CPU</text><rect x="123.1" y="645.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="140.1" y="655.0" fill="#D3D8E0">PPU</text><rect x="175.3" y="645.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="192.3" y="655.0" fill="#D3D8E0">APU</text><rect x="228.3" y="645.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="245.3" y="655.0" fill="#D3D8E0">Cartridge</text><rect x="307.7" y="645.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="324.7" y="655.0" fill="#D3D8E0">Bus</text></g>
 </svg>

@@ -130,54 +130,54 @@
 
   <!-- ==================== TITLE BLOCK ==================== -->
   <g id="title-block">
-    <rect x="26" y="26" width="1548" height="44" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.4"/>
+    <rect x="26" y="26" width="1548" height="44" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.4" style="fill:#A9C6EA;fill-opacity:1"/>
     <line x1="1290" y1="26" x2="1290" y2="70" stroke="#FFFFFF" stroke-width="1.1"/>
 
-    <text x="40" y="55" font-size="20" font-weight="700" letter-spacing="0.8">RustyNES v3.8.0 - one core, two phone apps</text>
+    <text x="40" y="55" font-size="20" font-weight="700" letter-spacing="0.8" style="fill:#24242B">RustyNES v3.8.0 - one core, two phone apps</text>
 
-    <text x="1306" y="42" class="lbl-sm" letter-spacing="1">DRAWING NO.</text>
-    <text x="1306" y="61" font-size="16" font-weight="700" letter-spacing="1">RNE-MOB-001</text>
+    <text x="1306" y="42" class="lbl-sm" letter-spacing="1" style="fill:#24242B">DRAWING NO.</text>
+    <text x="1306" y="61" font-size="16" font-weight="700" letter-spacing="1" style="fill:#24242B">RNE-MOB-001</text>
 
-    <rect x="26" y="70" width="1548" height="26" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="40" y="87" font-size="12" font-weight="700" letter-spacing="0.6">Shared-core architecture of the Android and iOS apps</text>
-    <text x="1560" y="87" text-anchor="end" class="lbl-sm">Arrow: part -&gt; dependency (the part it uses)</text>
+    <rect x="26" y="70" width="1548" height="26" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="40" y="87" font-size="12" font-weight="700" letter-spacing="0.6" style="fill:#24242B">Shared-core architecture of the Android and iOS apps</text>
+    <text x="1560" y="87" text-anchor="end" class="lbl-sm" style="fill:#24242B">Arrow: part -&gt; dependency (the part it uses)</text>
   </g>
 
   <!-- ==================== FIVE-LAYER BACKDROP BANDS ==================== -->
   <g id="layer-bands">
     <!-- Layer 1 Band -->
-    <rect x="26" y="106" width="160" height="114" class="layer-rail"/>
-    <rect x="186" y="106" width="1388" height="114" class="layer-band" style="stroke:#B5ADD2"/>
-    <text x="106" y="148" text-anchor="middle" class="hdr-txt">LAYER 1 (TOP)</text>
-    <text x="106" y="166" text-anchor="middle" class="body-txt">the two apps</text>
-    <text x="106" y="183" text-anchor="middle" class="lbl-sm">(they are not Rust crates)</text>
+    <rect x="26" y="106" width="160" height="114" class="layer-rail" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="186" y="106" width="1388" height="114" class="layer-band" style="stroke:#B5ADD2;fill:#1A4475;fill-opacity:1"/>
+    <text x="106" y="148" text-anchor="middle" class="hdr-txt" style="fill:#24242B">LAYER 1 (TOP)</text>
+    <text x="106" y="166" text-anchor="middle" class="body-txt" style="fill:#24242B">the two apps</text>
+    <text x="106" y="183" text-anchor="middle" class="lbl-sm" style="fill:#24242B">(they are not Rust crates)</text>
 
     <!-- Layer 2 Band -->
-    <rect x="26" y="220" width="160" height="76" class="layer-rail"/>
-    <rect x="186" y="220" width="1388" height="76" class="layer-band"/>
-    <text x="106" y="247" text-anchor="middle" class="hdr-txt">LAYER 2</text>
-    <text x="106" y="264" text-anchor="middle" class="body-txt">how each app</text>
-    <text x="106" y="280" text-anchor="middle" class="body-txt">reaches the Rust</text>
+    <rect x="26" y="220" width="160" height="76" class="layer-rail" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="186" y="220" width="1388" height="76" class="layer-band" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="106" y="247" text-anchor="middle" class="hdr-txt" style="fill:#24242B">LAYER 2</text>
+    <text x="106" y="264" text-anchor="middle" class="body-txt" style="fill:#24242B">how each app</text>
+    <text x="106" y="280" text-anchor="middle" class="body-txt" style="fill:#24242B">reaches the Rust</text>
 
     <!-- Layer 3 Band -->
-    <rect x="26" y="296" width="160" height="122" class="layer-rail"/>
-    <rect x="186" y="296" width="1388" height="122" class="layer-band"/>
-    <text x="106" y="335" text-anchor="middle" class="hdr-txt">LAYER 3</text>
-    <text x="106" y="353" text-anchor="middle" class="body-txt">platform crates</text>
-    <text x="106" y="370" text-anchor="middle" class="lbl-sm">(only the glue the</text>
-    <text x="106" y="385" text-anchor="middle" class="lbl-sm">bindings cannot carry)</text>
+    <rect x="26" y="296" width="160" height="122" class="layer-rail" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="186" y="296" width="1388" height="122" class="layer-band" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="106" y="335" text-anchor="middle" class="hdr-txt" style="fill:#24242B">LAYER 3</text>
+    <text x="106" y="353" text-anchor="middle" class="body-txt" style="fill:#24242B">platform crates</text>
+    <text x="106" y="370" text-anchor="middle" class="lbl-sm" style="fill:#24242B">(only the glue the</text>
+    <text x="106" y="385" text-anchor="middle" class="lbl-sm" style="fill:#24242B">bindings cannot carry)</text>
 
     <!-- Layer 4 Band -->
-    <rect x="26" y="418" width="160" height="324" class="layer-rail"/>
-    <rect x="186" y="418" width="1388" height="324" class="layer-band"/>
-    <text x="106" y="572" text-anchor="middle" class="hdr-txt">LAYER 4</text>
-    <text x="106" y="590" text-anchor="middle" class="body-txt">the shared bridge</text>
+    <rect x="26" y="418" width="160" height="324" class="layer-rail" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="186" y="418" width="1388" height="324" class="layer-band" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="106" y="572" text-anchor="middle" class="hdr-txt" style="fill:#24242B">LAYER 4</text>
+    <text x="106" y="590" text-anchor="middle" class="body-txt" style="fill:#24242B">the shared bridge</text>
 
     <!-- Layer 5 Band -->
-    <rect x="26" y="742" width="160" height="138" class="layer-rail"/>
-    <rect x="186" y="742" width="1388" height="138" class="layer-band" style="stroke:#9C8FD6"/>
-    <text x="106" y="803" text-anchor="middle" class="hdr-txt">LAYER 5 (BOTTOM)</text>
-    <text x="106" y="821" text-anchor="middle" class="body-txt">the core</text>
+    <rect x="26" y="742" width="160" height="138" class="layer-rail" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="186" y="742" width="1388" height="138" class="layer-band" style="stroke:#9C8FD6;fill:#1A4475;fill-opacity:1"/>
+    <text x="106" y="803" text-anchor="middle" class="hdr-txt" style="fill:#24242B">LAYER 5 (BOTTOM)</text>
+    <text x="106" y="821" text-anchor="middle" class="body-txt" style="fill:#24242B">the core</text>
   </g>
 
   <!-- ==================== LAYER 1: THE TWO APPS ==================== -->
@@ -203,23 +203,23 @@
   <g id="layer-2-bindings">
     <!-- Android -> rustynes-mobile (UniFFI-generated Kotlin) -->
     <path d="M 246 210 L 246 284 L 208 284 L 208 498 L 567 498" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
-    <rect x="260" y="242" width="268" height="26" class="pill-box"/>
-    <text x="394" y="259" text-anchor="middle" font-size="11.5" font-weight="700">UniFFI-generated Kotlin (NesController)</text>
+    <rect x="260" y="242" width="268" height="26" class="pill-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="394" y="259" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">UniFFI-Generated Kotlin (NesController)</text>
 
     <!-- Android -> rustynes-android (JNI) -->
     <line x1="550" y1="210" x2="550" y2="305" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
-    <rect x="564" y="242" width="48" height="26" class="pill-box"/>
-    <text x="588" y="259" text-anchor="middle" font-size="11.5" font-weight="700">JNI</text>
+    <rect x="564" y="242" width="48" height="26" class="pill-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="588" y="259" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">JNI</text>
 
     <!-- iOS -> rustynes-ios (C ABI: rustynes_ios.h) -->
     <line x1="1214" y1="210" x2="1214" y2="305" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
-    <rect x="1048" y="242" width="152" height="26" class="pill-box"/>
-    <text x="1124" y="259" text-anchor="middle" font-size="11.5" font-weight="700">C ABI: rustynes_ios.h</text>
+    <rect x="1048" y="242" width="152" height="26" class="pill-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1124" y="259" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">C ABI: rustynes_ios.h</text>
 
     <!-- iOS -> rustynes-mobile (UniFFI-generated Swift) -->
     <path d="M 1518 210 L 1518 284 L 1554 284 L 1554 498 L 1203 498" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
-    <rect x="1238" y="242" width="266" height="26" class="pill-box"/>
-    <text x="1371" y="259" text-anchor="middle" font-size="11.5" font-weight="700">UniFFI-generated Swift (NesController)</text>
+    <rect x="1238" y="242" width="266" height="26" class="pill-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1371" y="259" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">UniFFI-Generated Swift (NesController)</text>
   </g>
 
   <!-- ==================== LAYER 3: PLATFORM CRATES ==================== -->
@@ -260,7 +260,7 @@
     <rect x="570" y="446" width="630" height="110" class="bridge-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
     <text x="885" y="468" text-anchor="middle" font-size="14" font-weight="700" style="fill:#31255B">rustynes-mobile - the shared bridge</text>
     <line x1="588" y1="476" x2="1182" y2="476" class="divider"/>
-    <text x="885" y="494" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">class NesController, #[uniffi::export]</text>
+    <text x="885" y="494" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">Class NesController, #[uniffi::export]</text>
     <text x="885" y="512" text-anchor="middle" font-size="11" style="fill:#24242B">methods: load_rom, run_frame, drain_audio, set_buttons, save_state, load_state, rom_identity</text>
     <text x="885" y="530" text-anchor="middle" class="lbl-sm" style="fill:#24242B">ROM buffers capped at 16 MiB</text>
     <text x="885" y="546" text-anchor="middle" class="lbl-sm" style="fill:#24242B">profile release-mobile: panic = unwind</text>
@@ -276,17 +276,17 @@
     <path d="M 1058 574 L 1358 574 L 1358 591" class="wire" marker-end="url(#arrow-end)" style="stroke:#6C8FD6"/>
 
     <!-- 5 Driven Crates Row -->
-    <rect x="220" y="594" width="228" height="54" class="tile-box"/>
-    <text x="334" y="617" text-anchor="middle" class="crate-title">rustynes-gamedb</text>
-    <text x="334" y="636" text-anchor="middle" class="lbl-sm">load-time corrections</text>
+    <rect x="220" y="594" width="228" height="54" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="334" y="617" text-anchor="middle" class="crate-title" style="fill:#24242B">rustynes-gamedb</text>
+    <text x="334" y="636" text-anchor="middle" class="lbl-sm" style="fill:#24242B">load-time corrections</text>
 
     <rect x="468" y="594" width="212" height="54" class="tile-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
     <text x="574" y="617" text-anchor="middle" class="crate-title" style="fill:#785F22">rustynes-netplay</text>
     <text x="574" y="636" text-anchor="middle" class="lbl-sm" style="fill:#24242B">rollback netplay</text>
 
-    <rect x="700" y="594" width="166" height="54" class="tile-box"/>
-    <text x="783" y="617" text-anchor="middle" class="crate-title">rustynes-script</text>
-    <text x="783" y="636" text-anchor="middle" class="lbl-sm">Lua</text>
+    <rect x="700" y="594" width="166" height="54" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="783" y="617" text-anchor="middle" class="crate-title" style="fill:#24242B">rustynes-script</text>
+    <text x="783" y="636" text-anchor="middle" class="lbl-sm" style="fill:#24242B">Lua</text>
 
     <rect x="926" y="594" width="264" height="54" class="tile-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
     <text x="1058" y="617" text-anchor="middle" class="crate-title" style="fill:#785F22">rustynes-ra</text>
@@ -317,40 +317,40 @@
 
   <!-- ==================== LAYER 5: THE CORE ==================== -->
   <g id="layer-5-core">
-    <rect x="220" y="760" width="1310" height="106" class="core-box" style="stroke:#9C8FD6"/>
+    <rect x="220" y="760" width="1310" height="106" class="core-box" style="stroke:#9C8FD6;fill:#2B5D96;fill-opacity:1"/>
     <text x="875" y="786" text-anchor="middle" font-size="14" font-weight="700" style="fill:#BAB1E2">rustynes-core - #![no_std] + alloc</text>
     <line x1="244" y1="796" x2="1506" y2="796" class="divider"/>
     <text x="875" y="821" text-anchor="middle" font-size="12">deterministic: same seed + ROM + input = bit-identical picture and sound</text>
-    <text x="875" y="846" text-anchor="middle" font-size="12" font-weight="700">uses rustynes-cpu, rustynes-ppu, rustynes-apu, rustynes-mappers</text>
+    <text x="875" y="846" text-anchor="middle" font-size="12" font-weight="700">Uses rustynes-cpu, rustynes-ppu, rustynes-apu, rustynes-mappers</text>
   </g>
 
   <!-- ==================== FACTS STRIP ==================== -->
   <g id="facts-strip">
-    <rect x="26" y="892" width="1548" height="82" class="panel-bg"/>
-    <rect x="26" y="892" width="1548" height="22" class="panel-hdr"/>
+    <rect x="26" y="892" width="1548" height="82" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="26" y="892" width="1548" height="22" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="38" y="907" class="hdr-txt">FACTS</text>
 
     <!-- Fact 1 -->
     <rect x="38" y="922" width="174" height="44" class="tile-box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="125" y="948" text-anchor="middle" font-size="12" font-weight="700" style="fill:#7E5D0F">265 mapper families</text>
+    <text x="125" y="948" text-anchor="middle" font-size="12" font-weight="700" style="fill:#7E5D0F">265 Mapper Families</text>
 
     <!-- Fact 2 -->
-    <rect x="224" y="922" width="174" height="44" class="tile-box"/>
-    <text x="311" y="948" text-anchor="middle" font-size="12" font-weight="700">AccuracyCoin 147/147</text>
+    <rect x="224" y="922" width="174" height="44" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="311" y="948" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">AccuracyCoin 147/147</text>
 
     <!-- Fact 3 -->
-    <rect x="410" y="922" width="160" height="44" class="tile-box"/>
-    <text x="490" y="948" text-anchor="middle" font-size="12" font-weight="700">Emulation epoch 14</text>
+    <rect x="410" y="922" width="160" height="44" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="490" y="948" text-anchor="middle" font-size="12" font-weight="700" style="fill:#24242B">Emulation Epoch 14</text>
 
     <!-- Fact 4 -->
     <rect x="582" y="922" width="388" height="44" class="tile-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
     <text x="776" y="948" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#31255B">.rns save states load on desktop, Android and iOS</text>
 
     <!-- Fact 5 -->
-    <rect x="982" y="922" width="580" height="44" class="tile-box"/>
-    <text x="1272" y="940" text-anchor="middle" font-size="11.5">Not on the phones at v3.8.0: ghost racing,</text>
-    <text x="1272" y="957" text-anchor="middle" font-size="11.5">the two v3.8.0 emulation switches, a hand-set FourScreen</text>
+    <rect x="982" y="922" width="580" height="44" class="tile-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1272" y="940" text-anchor="middle" font-size="11.5" style="fill:#24242B">Not on the phones at v3.8.0: ghost racing,</text>
+    <text x="1272" y="957" text-anchor="middle" font-size="11.5" style="fill:#24242B">the two v3.8.0 emulation switches, a hand-set FourScreen</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1200.0" y="896.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1217.0" y="906.0" fill="#D3D8E0">ppu</text><rect x="1251.8" y="896.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1268.8" y="906.0" fill="#D3D8E0">cartridge</text><rect x="1329.8" y="896.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1346.8" y="906.0" fill="#D3D8E0">bus</text><rect x="1380.5" y="896.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1397.5" y="906.0" fill="#D3D8E0">frontend</text><rect x="1455.6" y="896.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1472.6" y="906.0" fill="#D3D8E0">service</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1200.0" y="896.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1217.0" y="906.0" fill="#D3D8E0">PPU</text><rect x="1252.2" y="896.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1269.2" y="906.0" fill="#D3D8E0">Cartridge</text><rect x="1331.6" y="896.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1348.6" y="906.0" fill="#D3D8E0">Bus</text><rect x="1382.8" y="896.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1399.8" y="906.0" fill="#D3D8E0">Frontend</text><rect x="1459.4" y="896.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1476.4" y="906.0" fill="#D3D8E0">Service</text></g>
 </svg>

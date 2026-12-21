@@ -40,6 +40,15 @@ BASE = {
 # Neutrals.
 BLUEPRINT = "#0F2F57"  # blueprint ground: the agy blueprints' own blue, kept
 BLUEPRINT_PANEL = "#163D6E"  # the lightest navy panel or header fill on a blueprint
+# The blueprint blue ramp: boxes that carry no subject get lighter with nesting
+# depth (ground, panel, box, leaf), so the structure reads at a glance.
+BLUE_RAMP = {
+    0: "#0F2F57",  # the ground (BLUEPRINT), unchanged
+    1: "#1A4475",  # a panel on the ground
+    2: "#2B5D96",  # a box inside a panel
+    3: "#A9C6EA",  # a small leaf box: light baby blue
+    4: "#D8E6F7",  # a leaf inside a leaf, the palest
+}
 BLUEPRINT_GRID = "#E8EEF6"  # blueprint grid lines, drawn at 7 % and 14 % opacity (kept)
 PAPER = "#F8F9FB"  # light figure background (a cool white)
 WHITE = "#FFFFFF"  # primary text and lines on BLUEPRINT
@@ -177,6 +186,12 @@ LINE_EXCEPTIONS: set[tuple[str, str]] = set()
 BLUE_TEXT = {n: _first_step(n, 4.5) for n in BASE}
 
 
+def blue_text(step: int) -> str:
+    """Text on a blue-ramp fill: WHITE on the dark steps, INK on the light ones."""
+    fill = BLUE_RAMP[step]
+    return WHITE if contrast(WHITE, fill) >= contrast(INK, fill) else INK
+
+
 def checked_pairs() -> list[tuple[str, str, str, str, float]]:
     """Every text/background and line/background pair the style allows.
 
@@ -217,6 +232,13 @@ def checked_pairs() -> list[tuple[str, str, str, str, float]]:
         pairs.append(
             (f"blue: {name}-700 title on {name}-50 group fill", f"{name}-700", r[700], r[50], 4.5)
         )
+    for step, fill in BLUE_RAMP.items():
+        t = blue_text(step)
+        name = "WHITE" if t == WHITE else "INK"
+        pairs.append((f"blue ramp: {name} on step {step}", name, t, fill, 4.5))
+        # On the light steps every text is INK (INK_SOFT is 4.2:1 on step 3).
+        soft = LIGHT_SOFT if t == WHITE else INK
+        pairs.append((f"blue ramp: secondary text on step {step}", "soft", soft, fill, 4.5))
     pairs += [
         ("light: INK on PAPER", "INK", INK, PAPER, 4.5),
         ("light: INK_SOFT on PAPER", "INK_SOFT", INK_SOFT, PAPER, 4.5),

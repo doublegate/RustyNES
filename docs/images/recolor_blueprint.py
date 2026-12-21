@@ -66,6 +66,21 @@ def _load_palette():
 
 P = _load_palette()
 
+
+def _load_title_case():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "title_case", Path(__file__).resolve().parent / "title_case.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+TC = _load_title_case()
+
 R = P.RAMP
 # "current" marks the current release (STYLE.md, "Status marks"): gold, no key entry.
 SUBJ = {**P.SUBJECT, "current": "gold"}
@@ -265,6 +280,9 @@ def _f(v: str | None) -> float | None:
 def classify(title: str, overrides: dict[str, str | None], limit: int = 45) -> str | None:
     if title in overrides:
         return overrides[title]
+    low = {k.lower(): v for k, v in overrides.items()}
+    if title.lower() in low:  # the same title after the title-case pass
+        return low[title.lower()]
     first = title.split()[0].strip(":,") if title.split() else ""
     if first.startswith("rustynes-") and first in overrides:
         return overrides[first]  # a crate keeps its subject whatever follows its name
@@ -352,7 +370,8 @@ def _filled_parent(b: Box, boxes: list[Box], canvas: float, wireframe: bool) -> 
         p is not None
         and p.subject == b.subject
         and p.subject != "refused"
-        and _small(p, boxes, canvas)
+        and not p.outline
+        and p.area < 0.045 * canvas  # a tinted leaf or a tinted small group
     )
 
 
@@ -395,8 +414,39 @@ _KEEP_LOWER = {
 }
 
 
-def fix_wording(text: str, title: bool) -> str:
-    """Box-title wording: drop a leading "the", capitalize, CPU/NES in capitals."""
+# Darkened palette steps (700, 900): never a fill on the blueprint blue.
+DARK_STEPS = {ramp[st].upper() for ramp in R.values() for st in (700, 900)}
+
+# (file, role, before, after) for every text the last process() call saw.
+ROLES: list[tuple[str, str, str, str]] = []
+
+
+def _role(text: str, title: bool) -> str:
+    t = html.unescape(text).strip()
+    if not t:
+        return "empty"
+    if re.fullmatch(r"[-+\d.,:%/ x$#A-F]+|[\d.]+\s*[a-zA-Z%]{1,4}", t):
+        return "number"
+    first = t.split()[0]
+    if re.search(
+        r"[_/$#<>\[\]=*`]|::|\(\)|\.(rs|sh|toml|nes|rnm|php|ts|dbg)$", first
+    ) or first.startswith("rustynes"):
+        return "code"
+    if t.lower() in TC.MINOR:
+        return "body"  # a lone "or" between two drawings
+    if title:
+        return "title" if TC.is_title(t) else "title-sentence"
+    return "body"
+
+
+def fix_wording(text: str, title: bool, first: bool = True) -> str:
+    """Box-title wording: drop a leading "the", capitalize, CPU/NES in capitals.
+
+    ``first`` is False for the second line of a title that wraps onto two
+    texts ("2A03 CPU: registers, memory map" / "and the bus cycle"): its
+    leading "the" stays and a leading minor word stays lowercase.
+    """
+    first_line = first
     lead = text[: len(text) - len(text.lstrip())]
     trail = text[len(text.rstrip()) :]
     s = text.strip()
@@ -408,7 +458,7 @@ def fix_wording(text: str, title: bool) -> str:
     if title:
         # "the" goes only from a short name ("the PPU", "the DMA engine"),
         # never from a sentence or a "name: value" label.
-        rest = re.sub(r"^(the|The)\s+(?=\S)", "", s)
+        rest = re.sub(r"^(the|The)\s+(?=\S)", "", s) if first else s
         if (
             rest != s
             and len(re.sub(r"\(.*?\)", "", rest).split()) <= 3
@@ -422,8 +472,16 @@ def fix_wording(text: str, title: bool) -> str:
             or first.lower().rstrip(":") in _KEEP_LOWER
             or re.search(r"[A-Z]", first[1:])  # macOS, iOS: written as their makers write them
         )
-        if s and s[0].islower() and not code and not first.startswith("rustynes"):
+        cont = not first_line and s.split()[0].lower() in TC.MINOR if s.split() else False
+        if s and s[0].islower() and not code and not first.startswith("rustynes") and not cont:
             s = s[0].upper() + s[1:]
+        # Title case (STYLE.md, "Roles"): names and headings, not sentences.
+        # (title_case itself leaves macOS, iOS, code and acronyms as written.)
+        plain_code = (
+            re.search(r"[_/.$#<>\[\]=*`]|::", first) or first.lower().rstrip(":") in _KEEP_LOWER
+        )
+        if not plain_code and not first.startswith("rustynes") and TC.is_title(s):
+            s = TC.title_case(s, not cont)
     return lead + s + trail
 
 
@@ -560,7 +618,7 @@ def controller_marks(
             # Outlines drawn on the body (a dashed stripe) take the gray edge.
             for c in boxes:
                 if c.parent is b and c.idx not in shapes:
-                    shapes[c.idx] = {"stroke": G[500]}
+                    shapes[c.idx] = {"fill": G[200], "fill-opacity": "1", "stroke": G[500]}
     return shapes, labels
 
 
@@ -578,6 +636,15 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
     buf: list[str] = []
     in_defs = 0
     anchors: dict[int, tuple[str, float]] = {}
+    bold_texts: set[int] = set()
+    # Classes the drawing's CSS sets in bold: their texts are titles and labels.
+    bold_classes = {
+        c
+        for css in re.findall(r"<style\b.*?</style>", src, re.S)
+        for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", css)
+        if re.search(r"font-weight\s*:\s*(bold|[6-9]00)", body)
+        for c in re.findall(r"\.([\w-]+)", sel)
+    }
     lines: list[tuple[int, float, float, float, float]] = []
     for i, p in enumerate(parts):
         if i % 2 == 0:
@@ -610,6 +677,10 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
         elif tag == "text" and not closing:
             open_text = (_f(attrs.get("x")) or 0.0, _f(attrs.get("y")) or 0.0, i)
             anchors[i] = (attrs.get("text-anchor", "?"), _f(attrs.get("font-size")) or 14.0)
+            weight = attrs.get("font-weight", "")
+            classes = set(attrs.get("class", "").split())
+            if weight in ("bold", "600", "700", "800", "900") or classes & bold_classes:
+                bold_texts.add(i)
             buf = []
         elif tag in ("line", "polyline", "path") and not closing:
             pts = _endpoints(tag, attrs)
@@ -766,6 +837,35 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             if len(found) == 1:
                 label_subject[t[3]] = found.pop()
     ctrl_shape, ctrl_text = controller_marks(parts, texts, boxes) if wireframe else ({}, {})
+    # The blueprint blue ramp (STYLE.md): a box with no subject gets lighter
+    # with nesting depth, ground (0), panel (1), box (2), small leaf (3, 4).
+    blue_step: dict[int, int] = {}
+
+    def is_neutral(b: Box) -> bool:
+        return (not b.subject or b.area >= big) and not b.outline
+
+    for b in sorted(boxes, key=lambda o: -o.area):
+        if b.area >= big or not is_neutral(b):
+            continue
+        p = b.parent
+        while p is not None and p.outline:
+            p = p.parent
+        if p is None or p.area >= big:
+            up = 0
+        elif p.idx in blue_step:
+            up = blue_step[p.idx]
+        elif p.subject and _small(p, boxes, canvas):
+            continue  # inside a tinted subject box: leave it to the subject
+        else:
+            up = 1  # a subject panel that keeps its blue
+        leaf = not any(c.parent is b and not c.header and not c.outline for c in boxes)
+        if b.header:
+            step = min(up + 1, 4) if up else 1
+        elif leaf and b.area < 0.045 * canvas:
+            step = 4 if up >= 3 else 3
+        else:
+            step = min(up + 1, 2)
+        blue_step[b.idx] = step
     by_idx = {b.idx: b for b in boxes}
     accents = {R["lavender"][200].lower(), WHITE.lower()}
     unknown: set[str] = set()
@@ -793,6 +893,9 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
                 props = _fill_props(ramp)  # the header bar of a tinted box is tinted too
             elif b.header:
                 props = {}  # the header keeps its blue; its text and rule carry the color
+                fm = re.search(r'fill="(#[0-9A-Fa-f]{6})"|fill:\s*(#[0-9A-Fa-f]{6})', q)
+                if fm and (fm.group(1) or fm.group(2)).upper() in DARK_STEPS:
+                    props = {"fill": P.BLUE_RAMP[2], "fill-opacity": "1"}
             elif (
                 _small(b, boxes, canvas)
                 and b.subject != "refused"  # a refusal stays an outline: dashed, never filled
@@ -809,7 +912,16 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
                 props = {"fill": R[ramp][50], "fill-opacity": "1", "stroke": R[ramp][500]}
                 tinted_groups.add(b.idx)
             else:
-                props = {"stroke": P.DARK_LINE[ramp]}  # blue fill kept, colored border
+                props = {"stroke": P.DARK_LINE[ramp]}  # colored border on a blue-ramp fill
+                if not b.outline:
+                    pp = b.parent
+                    inner = pp is not None and pp.area < big
+                    props["fill"] = P.BLUE_RAMP[2 if inner else 1]
+                    props["fill-opacity"] = "1"
+                fm = re.search(r'fill="(#[0-9A-Fa-f]{6})"|fill:\s*(#[0-9A-Fa-f]{6})', q)
+                fc = (fm.group(1) or fm.group(2)).upper() if fm else ""
+                if fc in DARK_STEPS:
+                    props["fill"] = P.BLUE_RAMP[1]  # never a darkened hue as a fill on the blue
             if b.subject == "refused":
                 props["stroke-dasharray"] = "6 3"
             if re.search(r'fill="none"|fill:\s*none', q):
@@ -817,6 +929,8 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
                 props.pop("fill-opacity", None)
             if props:
                 q = set_style(q, props)
+        elif b is not None and b.idx in blue_step:
+            q = set_style(q, {"fill": P.BLUE_RAMP[blue_step[b.idx]], "fill-opacity": "1"})
         if i in line_subject and not re.match(r"<text\b", q):
             lr = SUBJ[line_subject[i]]
             q = set_style(q, {"stroke": P.DARK_LINE[lr]})
@@ -845,7 +959,11 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             forced_text = None
             out.append(q)
             continue
-        if i in title_texts:
+        light = holder is not None and blue_step.get(holder.idx, 0) >= 3
+        if light and re.match(r"<text\b", p):
+            forced_text = P.blue_text(blue_step[holder.idx])  # type: ignore[union-attr]
+            q = set_style(q, {"fill": forced_text})
+        elif i in title_texts:
             pass  # the drawing's title and title block keep white and soft text
         elif (
             hs
@@ -903,17 +1021,67 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
     # project. Only whole, simple text elements change; each change is logged.
     edits: list[str] = []
     if not wireframe:
-        titles = {_title_idx(b) for b in boxes if b.texts and not b.title_block and b.area < big}
+        # A box with a header bar is titled by the header; its body's first
+        # line is body text (the first item of a list), not a title.
+        headed = {c.parent.idx for c in boxes if c.header and c.texts and c.parent is not None}
+        titles = {
+            _title_idx(b)
+            for b in boxes
+            if b.texts and not b.title_block and b.area < big and b.idx not in headed
+        }
+        # Bold texts (headers, box titles, table headers) are title-role too, and
+        # every entry of a legend box.
+        titles |= bold_texts
+        for b in boxes:
+            if b.texts and re.match(r"(?i)legend\b", min(b.texts, key=lambda t: (t[1], t[0]))[2]):
+                titles |= {t[3] for t in b.texts}
+        # The drawing's own title too, unless it is set in capitals (its style).
+        if top is not None and not top[2].isupper():
+            titles.add(top[3])
         for i, p in enumerate(parts):
             if i % 2 == 0 or not re.match(r"<text\b", p) or i + 2 >= len(parts):
                 continue
-            if not parts[i + 2].startswith("</text") or "<" in parts[i + 1]:
-                continue
-            old = parts[i + 1]
-            new = fix_wording(old, i in titles)
-            if new != old:
-                out[i + 1] = new
-                edits.append(f"    wording: {old.strip()!r} -> {new.strip()!r}")
+            # The character data of this text, across any <tspan>s.
+            j = i + 1
+            segs: list[int] = []
+            while j < len(parts) and not parts[j].startswith("</text"):
+                if j % 2 == 0:
+                    segs.append(j)
+                j += 1
+            old_join = "".join(out[k] for k in segs)
+            role = _role(old_join, i in titles)
+            if len(segs) == 1:
+                # A title line right under another title line of the same box
+                # continues it.
+                own = owner.get(i)
+                ty = next((t[1] for t in texts if t[3] == i), 0.0)
+                cont_line = own is not None and any(
+                    t[3] in titles and t[3] != i and 0 < ty - t[1] <= 32 for t in own.texts
+                )
+                new = fix_wording(out[segs[0]], i in titles, not cont_line)
+                if new != out[segs[0]]:
+                    edits.append(f"    wording: {out[segs[0]].strip()!r} -> {new.strip()!r}")
+                    out[segs[0]] = new
+            elif i in titles and TC.is_title(html.unescape(old_join).strip()):
+                # Spans: change letter case only, so each span keeps its length.
+                cased = TC.title_case(old_join)
+                if cased != old_join:
+                    k0 = 0
+                    for k in segs:
+                        n = len(out[k])
+                        out[k] = cased[k0 : k0 + n]
+                        k0 += n
+                    edits.append(f"    wording: {old_join.strip()!r} -> {cased.strip()!r}")
+            new_join = "".join(out[k] for k in segs)
+            ROLES.append(
+                (str(path), role, html.unescape(old_join).strip(), html.unescape(new_join).strip())
+            )
+    elif wireframe:
+        for i, p in enumerate(parts):
+            if i % 2 == 1 and re.match(r"<text\b", p) and i + 1 < len(parts):
+                t = html.unescape(re.sub(r"<[^>]+>", "", parts[i + 1])).strip()
+                if t:
+                    ROLES.append((str(path), "ui", t, t))
     res = "".join(out)
     allowed = {k for k in range(0, len(parts), 2) if out[k] != parts[k]}
     a_nodes = [t for k, t in enumerate(TOKEN_RE.split(res)[::2]) if 2 * k not in allowed]
@@ -927,7 +1095,7 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             title = min(b.texts, key=lambda t: (t[1], t[0]))[2]
             notes.append(f"    {'hdr' if b.header else 'box'} {b.subject or '-':9} {title[:80]}")
     if key and len([u for u in used if u not in ("neutral", "current")]) >= 2 and not wireframe:
-        res, where = add_key(res, boxes, texts, used, path, anchors)
+        res, where = add_key(res, boxes, texts, used, path, anchors, blue_step)
         notes.append(f"    key: {where}")
     if write and res != src:
         path.write_text(res)
@@ -935,16 +1103,16 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
 
 
 KEY_LABEL = {
-    "cpu": "cpu",
-    "ppu": "ppu",
-    "apu": "apu",
-    "cartridge": "cartridge",
-    "bus": "bus",
-    "frontend": "frontend",
-    "service": "service",
-    "mister": "mister",
-    "refused": "refused",
-    "neutral": "structure",
+    "cpu": "CPU",
+    "ppu": "PPU",
+    "apu": "APU",
+    "cartridge": "Cartridge",
+    "bus": "Bus",
+    "frontend": "Frontend",
+    "service": "Service",
+    "mister": "MiSTer",
+    "refused": "Refused",
+    "neutral": "Structure",
 }
 KEY_ORDER = list(P.SUBJECT)
 
@@ -956,6 +1124,7 @@ def add_key(
     used: list[str],
     path: Path,
     anchors: dict[int, tuple[str, float]],
+    blue_step: dict[int, int] | None = None,
 ) -> tuple[str, str]:
     """Append a color key (STYLE.md) in the title block, right-aligned, if it fits."""
     if "color-key" in src:
@@ -981,6 +1150,9 @@ def add_key(
                 return src, f"NO ROOM in title block at x {x0:.0f} (text '{tt[:30]}')"
     else:
         x0, y0 = pos
+    under = _smallest([b for b in boxes if b.contains(x0 + 4, y0 + 6)])
+    step = (blue_step or {}).get(under.idx, 0) if under is not None else 0
+    label_fill = P.INK if step >= 3 else LIGHT_SOFT  # the key's labels read on what is under them
     parts = [f'<g id="color-key" font-family="{P.FONT_SANS_CONDENSED}" font-size="{size:g}">']
     x = x0
     for u, w in zip(items, widths):
@@ -991,7 +1163,7 @@ def add_key(
             f'stroke="{R[ramp][500]}" stroke-width="1.5"{dash}/>'
         )
         parts.append(
-            f'<text x="{x + 17:.1f}" y="{y0 + 10:.1f}" fill="{LIGHT_SOFT}">{KEY_LABEL[u]}</text>'
+            f'<text x="{x + 17:.1f}" y="{y0 + 10:.1f}" fill="{label_fill}">{KEY_LABEL[u]}</text>'
         )
         x += w
     parts.append("</g>")

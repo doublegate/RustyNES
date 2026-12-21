@@ -285,13 +285,13 @@ not reentrant, deadlock as soon as a panel called a helper that locks.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  EV["Window thread:<br/>input events, gamepad pump"] --> SI["SharedInput<br/>(lock-free)"]
-  SI --> LATCH["Emulation thread:<br/>late input latch"]
-  PACE["Emulation thread:<br/>pacer"] --> LATCH
+  EV["Window Thread:<br/>Input Events, Gamepad Pump"] --> SI["SharedInput<br/>(Lock-Free)"]
+  SI --> LATCH["Emulation Thread:<br/>Late Input Latch"]
+  PACE["Emulation Thread:<br/>Pacer"] --> LATCH
   LATCH --> RUN["Nes::run_frame (+ run-ahead),<br/>under the EmuHandle lock"]
-  RUN --> RING["Sample ring (SPSC)"]
-  RING --> CB["cpal callback"]
-  RUN -- "EmuFrame event" --> COPY["Window thread:<br/>short lock, copy the framebuffer"]
+  RUN --> RING["Sample Ring (SPSC)"]
+  RING --> CB["cpal Callback"]
+  RUN -- "EmuFrame event" --> COPY["Window Thread:<br/>Short Lock, Copy the Framebuffer"]
   COPY --> SH["Shader passes,<br/>egui shell on the copy"]
   SH --> PRES["Present"]
   %% style: subject classes (docs/images/STYLE.md)
@@ -399,8 +399,8 @@ is `request_redraw()` → `RedrawRequested` on rAF.)
 flowchart TB
   APU["APU: band-limited samples"] --> DR["Nes::drain_audio, once per frame<br/>(with run-ahead: the shown frame's audio)"]
   DR --> RS["Hermite resampler; ratio nudged<br/>by the queue's fill (±1%)"]
-  RS --> Q["Lock-free SPSC ring"]
-  Q --> CB["cpal callback<br/>(start-gate, resync)"]
+  RS --> Q["Lock-Free SPSC Ring"]
+  Q --> CB["cpal Callback<br/>(start-gate, resync)"]
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
   classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A

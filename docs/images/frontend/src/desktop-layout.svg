@@ -44,7 +44,7 @@
 
   <!-- Title block -->
   <g id="title-block">
-    <rect x="20" y="20" width="1560" height="52" class="frame"/>
+    <rect x="20" y="20" width="1560" height="52" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <text x="38" y="46" dominant-baseline="central" class="title-main">Desktop app (egui shell)</text>
     <line x1="1260" y1="20" x2="1260" y2="72" class="rule-solid"/>
     <text x="1280" y="46" dominant-baseline="central" class="title-sub">v3.8.0 release build</text>
@@ -54,7 +54,7 @@
   <!-- TOP-LEFT: MAIN DESKTOP WINDOW                                         -->
   <!-- ===================================================================== -->
   <g id="main-window">
-    <rect x="36" y="88" width="724" height="488" class="frame" style="stroke:#B5ADD2"/>
+    <rect x="36" y="88" width="724" height="488" class="frame" style="stroke:#B5ADD2;fill:#1A4475;fill-opacity:1"/>
 
     <!-- Window title bar -->
     <line x1="36" y1="120" x2="760" y2="120" class="rule-solid" style="stroke:#B5ADD2"/>
@@ -70,7 +70,7 @@
     <text x="384" y="135" dominant-baseline="central">Help</text>
 
     <!-- Centre: empty game picture placeholder -->
-    <rect x="56" y="170" width="684" height="346" class="box-dash"/>
+    <rect x="56" y="170" width="684" height="346" class="box-dash" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="398" y="343" text-anchor="middle" dominant-baseline="central" class="game-lbl">game picture</text>
 
     <!-- Bottom status bar -->
@@ -97,7 +97,7 @@
   <!-- TOP-RIGHT: MENU BAR SIDE PANEL (ALL 6 MENUS AS LISTS)                 -->
   <!-- ===================================================================== -->
   <g id="menu-bar-panel">
-    <rect x="776" y="88" width="788" height="488" class="frame"/>
+    <rect x="776" y="88" width="788" height="488" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="776" y1="120" x2="1564" y2="120" class="rule-solid"/>
     <text x="790" y="104" dominant-baseline="central" class="win-title">Menu bar</text>
 
@@ -187,7 +187,7 @@
 
   <!-- 1. Settings window -->
   <g id="settings-window">
-    <rect x="36" y="592" width="372" height="372" class="frame"/>
+    <rect x="36" y="592" width="372" height="372" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="36" y1="622" x2="408" y2="622" class="rule-solid"/>
     <text x="48" y="607" dominant-baseline="central" class="win-title">Settings</text>
 
@@ -206,17 +206,17 @@
     <!-- Display section -->
     <text x="48" y="670" dominant-baseline="central" class="sec-head">Display</text>
     <text x="48" y="696" dominant-baseline="central">Theme:</text>
-    <rect x="108" y="683" width="102" height="26" class="box"/>
-    <text x="159" y="696" text-anchor="middle" dominant-baseline="central">Dark</text>
+    <rect x="108" y="683" width="102" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="159" y="696" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Dark</text>
     <text x="222" y="696" dominant-baseline="central">Language:</text>
-    <rect x="298" y="683" width="98" height="26" class="box"/>
-    <text x="347" y="696" text-anchor="middle" dominant-baseline="central">English</text>
+    <rect x="298" y="683" width="98" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="347" y="696" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">English</text>
 
-    <rect x="48" y="720" width="14" height="14" class="box"/>
+    <rect x="48" y="720" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="72" y="727" dominant-baseline="central">8:7 Pixel Aspect Ratio (NES native)</text>
-    <rect x="48" y="742" width="14" height="14" class="box"/>
+    <rect x="48" y="742" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="72" y="749" dominant-baseline="central">Show FPS in status bar</text>
-    <rect x="48" y="764" width="14" height="14" class="box"/>
+    <rect x="48" y="764" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="72" y="771" dominant-baseline="central">Show lag-frame counter in status bar</text>
 
     <line x1="48" y1="788" x2="396" y2="788" class="rule"/>
@@ -225,9 +225,9 @@
     <text x="48" y="805" dominant-baseline="central" class="sec-head">Accessibility</text>
     <text x="48" y="831" dominant-baseline="central">UI scale:</text>
     <line x1="122" y1="831" x2="300" y2="831" class="rule-solid"/>
-    <rect x="188" y="823" width="10" height="16" class="frame"/>
-    <rect x="316" y="818" width="80" height="26" class="box"/>
-    <text x="356" y="831" text-anchor="middle" dominant-baseline="central">Reset</text>
+    <rect x="188" y="823" width="10" height="16" class="frame" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="316" y="818" width="80" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="356" y="831" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Reset</text>
 
     <line x1="48" y1="854" x2="396" y2="854" class="rule"/>
 
@@ -244,7 +244,7 @@
 
   <!-- 2. TAStudio window -->
   <g id="tastudio-window">
-    <rect x="424" y="592" width="372" height="372" class="frame"/>
+    <rect x="424" y="592" width="372" height="372" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="424" y1="622" x2="796" y2="622" class="rule-solid"/>
     <text x="436" y="607" dominant-baseline="central" class="win-title">TAStudio</text>
 
@@ -252,22 +252,22 @@
     <text x="436" y="639" dominant-baseline="central">Frame:</text>
     <text x="590" y="639" dominant-baseline="central">Lag:</text>
 
-    <rect x="436" y="654" width="68" height="26" class="box"/>
-    <text x="470" y="667" text-anchor="middle" dominant-baseline="central">Branch</text>
-    <rect x="512" y="654" width="76" height="26" class="box"/>
-    <text x="550" y="667" text-anchor="middle" dominant-baseline="central">+ Frame</text>
-    <rect x="596" y="654" width="74" height="26" class="box"/>
-    <text x="633" y="667" text-anchor="middle" dominant-baseline="central">- Frame</text>
-    <rect x="678" y="654" width="50" height="26" class="box"/>
-    <text x="703" y="667" text-anchor="middle" dominant-baseline="central">Save</text>
-    <rect x="736" y="654" width="50" height="26" class="box"/>
-    <text x="761" y="667" text-anchor="middle" dominant-baseline="central">Load</text>
+    <rect x="436" y="654" width="68" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="470" y="667" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Branch</text>
+    <rect x="512" y="654" width="76" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="550" y="667" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">+ Frame</text>
+    <rect x="596" y="654" width="74" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="633" y="667" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">- Frame</text>
+    <rect x="678" y="654" width="50" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="703" y="667" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Save</text>
+    <rect x="736" y="654" width="50" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="761" y="667" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Load</text>
 
-    <rect x="436" y="693" width="14" height="14" class="box"/>
+    <rect x="436" y="693" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="458" y="700" dominant-baseline="central">Show P2</text>
-    <rect x="532" y="693" width="14" height="14" class="box"/>
+    <rect x="532" y="693" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="554" y="700" dominant-baseline="central">Follow cursor</text>
-    <rect x="664" y="693" width="14" height="14" class="box"/>
+    <rect x="664" y="693" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="686" y="700" dominant-baseline="central">Force GZ</text>
 
     <line x1="436" y1="718" x2="784" y2="718" class="rule"/>
@@ -275,26 +275,26 @@
     <!-- Branches list -->
     <text x="436" y="735" dominant-baseline="central" class="sec-head">Branches ({n})</text>
     <text x="436" y="763" dominant-baseline="central">#{n} @ frame {f}</text>
-    <rect x="612" y="750" width="52" height="26" class="box"/>
-    <text x="638" y="763" text-anchor="middle" dominant-baseline="central">Load</text>
-    <rect x="672" y="750" width="52" height="26" class="box"/>
-    <text x="698" y="763" text-anchor="middle" dominant-baseline="central">Save</text>
-    <rect x="732" y="750" width="52" height="26" class="box"/>
-    <text x="758" y="763" text-anchor="middle" dominant-baseline="central">Diff</text>
+    <rect x="612" y="750" width="52" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="638" y="763" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Load</text>
+    <rect x="672" y="750" width="52" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="698" y="763" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Save</text>
+    <rect x="732" y="750" width="52" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="758" y="763" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Diff</text>
 
     <line x1="436" y1="788" x2="784" y2="788" class="rule"/>
 
     <!-- Macros -->
     <text x="436" y="812" dominant-baseline="central" class="sec-head">Macros</text>
-    <rect x="510" y="799" width="68" height="26" class="box"/>
-    <text x="544" y="812" text-anchor="middle" dominant-baseline="central">Record</text>
-    <rect x="588" y="799" width="68" height="26" class="box"/>
-    <text x="622" y="812" text-anchor="middle" dominant-baseline="central">Stamp</text>
+    <rect x="510" y="799" width="68" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="544" y="812" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Record</text>
+    <rect x="588" y="799" width="68" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="622" y="812" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Stamp</text>
 
     <line x1="436" y1="836" x2="784" y2="836" class="rule"/>
 
     <!-- Piano roll grid -->
-    <rect x="436" y="848" width="348" height="104" class="box"/>
+    <rect x="436" y="848" width="348" height="104" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <line x1="436" y1="874" x2="784" y2="874" class="rule-solid"/>
     <line x1="436" y1="900" x2="784" y2="900" class="rule"/>
     <line x1="436" y1="926" x2="784" y2="926" class="rule"/>
@@ -308,47 +308,47 @@
     <line x1="716" y1="848" x2="716" y2="952" class="rule"/>
     <line x1="750" y1="848" x2="750" y2="952" class="rule"/>
 
-    <text x="474" y="861" text-anchor="middle" dominant-baseline="central">Frame:</text>
-    <text x="529" y="861" text-anchor="middle" dominant-baseline="central">A</text>
-    <text x="563" y="861" text-anchor="middle" dominant-baseline="central">B</text>
-    <text x="597" y="861" text-anchor="middle" dominant-baseline="central">s</text>
-    <text x="631" y="861" text-anchor="middle" dominant-baseline="central">S</text>
-    <text x="665" y="861" text-anchor="middle" dominant-baseline="central">U</text>
-    <text x="699" y="861" text-anchor="middle" dominant-baseline="central">D</text>
-    <text x="733" y="861" text-anchor="middle" dominant-baseline="central">L</text>
-    <text x="767" y="861" text-anchor="middle" dominant-baseline="central">R</text>
+    <text x="474" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Frame:</text>
+    <text x="529" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">A</text>
+    <text x="563" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">B</text>
+    <text x="597" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">s</text>
+    <text x="631" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">S</text>
+    <text x="665" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">U</text>
+    <text x="699" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">D</text>
+    <text x="733" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">L</text>
+    <text x="767" y="861" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">R</text>
   </g>
 
   <!-- 3. Ghost Race window -->
   <g id="ghost-race-window">
-    <rect x="812" y="592" width="388" height="372" class="frame"/>
+    <rect x="812" y="592" width="388" height="372" class="frame" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="812" y1="622" x2="1200" y2="622" class="rule-solid"/>
     <text x="824" y="607" dominant-baseline="central" class="win-title">Ghost Race</text>
 
     <text x="824" y="638" dominant-baseline="central">Racing: {time}</text>
 
     <!-- Buttons row 1 -->
-    <rect x="824" y="652" width="98" height="26" class="box"/>
-    <text x="873" y="665" text-anchor="middle" dominant-baseline="central">Record a run</text>
-    <rect x="928" y="652" width="142" height="26" class="box"/>
-    <text x="999" y="665" text-anchor="middle" dominant-baseline="central">Race personal best</text>
-    <rect x="1076" y="652" width="112" height="26" class="box"/>
-    <text x="1132" y="665" text-anchor="middle" dominant-baseline="central">Race a file...</text>
+    <rect x="824" y="652" width="98" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="873" y="665" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Record a run</text>
+    <rect x="928" y="652" width="142" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="999" y="665" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Race personal best</text>
+    <rect x="1076" y="652" width="112" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1132" y="665" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Race a file...</text>
 
     <!-- Buttons row 2 -->
-    <rect x="824" y="684" width="64" height="26" class="box"/>
-    <text x="856" y="697" text-anchor="middle" dominant-baseline="central">Restart</text>
+    <rect x="824" y="684" width="64" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="856" y="697" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Restart</text>
     <rect x="894" y="684" width="112" height="26" class="box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
     <text x="950" y="697" text-anchor="middle" dominant-baseline="central" style="fill:#785F22">Turn ghost off</text>
-    <rect x="1012" y="684" width="64" height="26" class="box"/>
-    <text x="1044" y="697" text-anchor="middle" dominant-baseline="central">End run</text>
-    <rect x="1082" y="684" width="106" height="26" class="box"/>
-    <text x="1135" y="697" text-anchor="middle" dominant-baseline="central">Keep last run</text>
+    <rect x="1012" y="684" width="64" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1044" y="697" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">End run</text>
+    <rect x="1082" y="684" width="106" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1135" y="697" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Keep last run</text>
 
     <!-- Ghost map & Kept runs -->
     <text x="824" y="729" dominant-baseline="central">Ghost map: {name}</text>
-    <rect x="1088" y="716" width="100" height="26" class="box"/>
-    <text x="1138" y="729" text-anchor="middle" dominant-baseline="central">Load map...</text>
+    <rect x="1088" y="716" width="100" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1138" y="729" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Load map...</text>
 
     <text x="824" y="758" dominant-baseline="central">Kept runs</text>
 
@@ -357,34 +357,34 @@
     <!-- Same-seed challenge -->
     <text x="824" y="789" dominant-baseline="central" class="sec-head">Same-seed challenge</text>
     <text x="824" y="815" dominant-baseline="central">Seed</text>
-    <rect x="864" y="802" width="122" height="26" class="box-soft"/>
-    <text x="874" y="815" dominant-baseline="central" class="muted">random</text>
+    <rect x="864" y="802" width="122" height="26" class="box-soft" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="874" y="815" dominant-baseline="central" class="muted" style="fill:#24242B">random</text>
     <text x="1002" y="815" dominant-baseline="central">Goal</text>
-    <rect x="1042" y="802" width="146" height="26" class="box-soft"/>
+    <rect x="1042" y="802" width="146" height="26" class="box-soft" style="fill:#A9C6EA;fill-opacity:1"/>
 
-    <rect x="824" y="834" width="132" height="26" class="box"/>
-    <text x="890" y="847" text-anchor="middle" dominant-baseline="central">Start from seed</text>
-    <rect x="966" y="834" width="132" height="26" class="box"/>
-    <text x="1032" y="847" text-anchor="middle" dominant-baseline="central">Start from here</text>
+    <rect x="824" y="834" width="132" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="890" y="847" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Start from seed</text>
+    <rect x="966" y="834" width="132" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1032" y="847" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Start from here</text>
 
     <line x1="824" y1="872" x2="1188" y2="872" class="rule"/>
 
     <!-- Online challenges -->
     <text x="824" y="889" dominant-baseline="central" class="sec-head">Online challenges</text>
-    <rect x="824" y="902" width="14" height="14" class="box"/>
+    <rect x="824" y="902" width="14" height="14" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="846" y="909" dominant-baseline="central">Use the online challenge service</text>
 
-    <rect x="824" y="926" width="134" height="26" class="box"/>
-    <text x="891" y="939" text-anchor="middle" dominant-baseline="central">Today's challenge</text>
-    <rect x="966" y="926" width="106" height="26" class="box"/>
-    <text x="1019" y="939" text-anchor="middle" dominant-baseline="central">Create a race</text>
-    <rect x="1080" y="926" width="108" height="26" class="box"/>
-    <text x="1134" y="939" text-anchor="middle" dominant-baseline="central">Show results</text>
+    <rect x="824" y="926" width="134" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="891" y="939" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Today's challenge</text>
+    <rect x="966" y="926" width="106" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1019" y="939" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Create a race</text>
+    <rect x="1080" y="926" width="108" height="26" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1134" y="939" text-anchor="middle" dominant-baseline="central" style="fill:#24242B">Show results</text>
   </g>
 
   <!-- 4. Netplay window -->
   <g id="netplay-window">
-    <rect x="1216" y="592" width="348" height="372" class="frame" style="stroke:#E3B341"/>
+    <rect x="1216" y="592" width="348" height="372" class="frame" style="stroke:#E3B341;fill:#1A4475;fill-opacity:1"/>
     <line x1="1216" y1="622" x2="1564" y2="622" class="rule-solid" style="stroke:#E3B341"/>
     <text x="1228" y="607" dominant-baseline="central" class="win-title" style="fill:#E3B341">Netplay</text>
 

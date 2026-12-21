@@ -135,7 +135,7 @@ L 0 3.5
      </g>
     </g>
     <g id="text_7">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="333.576" y="130.75192" transform="rotate(-0 333.576 130.75192)">scanline (NTSC: 262 lines of 341 dots; PAL and Dendy: 312)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="333.576" y="130.75192" transform="rotate(-0 333.576 130.75192)">Scanline (NTSC: 262 lines of 341 dots; PAL and Dendy: 312)</text>
     </g>
    </g>
    <g id="matplotlib.axis_2"/>
@@ -339,7 +339,7 @@ z
      </g>
     </g>
     <g id="text_21">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="333.576" y="374.758594" transform="rotate(-0 333.576 374.758594)">dot (PPU clock) within the line</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="333.576" y="374.758594" transform="rotate(-0 333.576 374.758594)">Dot (PPU Clock) Within the Line</text>
     </g>
    </g>
    <g id="matplotlib.axis_4">

@@ -19,7 +19,7 @@ digraph mobile_bridge {
   edge  [color="#8E8D98", arrowsize=0.6, fontname="DejaVu Sans", fontsize=9, fontcolor="#55545E"];
 
   subgraph cluster_apps {
-    label="apps (not crates)"; style="rounded,dashed"; color="#4F3C93"; fontcolor="#4F3C93";
+    label="Apps (not crates)"; style="rounded,dashed"; color="#4F3C93"; fontcolor="#4F3C93";
     compose [label="android/\nJetpack Compose app (Kotlin)", fillcolor="#E6E4F0", color="#4F3C93"];
     swiftui [label="ios/\nSwiftUI app (Swift)", fillcolor="#E6E4F0", color="#4F3C93"];
   }
@@ -37,7 +37,7 @@ digraph mobile_bridge {
 
   subgraph cluster_services {
     label=""; style="rounded,dashed"; color="#58575E";
-    t_services [shape=plaintext, style="", label="crates the\nbridge drives", fontcolor="#55545E", fontsize=11];
+    t_services [shape=plaintext, style="", label="Crates the\nBridge Drives", fontcolor="#55545E", fontsize=11];
     {rank=same; t_services; gamedb; netplay; script; ra; hdpack}
     gamedb [label="rustynes-gamedb\nload-time corrections"];
     netplay [label="rustynes-netplay\nrollback netplay", fillcolor="#FBF4E4", color="#7B6123"];

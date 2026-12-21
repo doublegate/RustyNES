@@ -595,10 +595,10 @@ files named in each box); `services/hosted/README.md` has every variable.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart TB
-  C["Clients with a<br/>hosted base set"] --> W["Worker: src/index.ts<br/>Origin: Pages site<br/>or localhost"]
+  C["Clients with a<br/>Hosted Base Set"] --> W["Worker: src/index.ts<br/>Origin: Pages site<br/>or localhost"]
   W --> L["/signal or /<br/>lobby.ts<br/>sockets: 8 per address,<br/>128 per /48,<br/>2,000 in all"]
   W --> T["POST<br/>/turn-credentials<br/>turn.ts<br/>6 per address an hour,<br/>500 a day"]
-  W --> R["POST<br/>/ra/dorequest.php<br/>ra.ts<br/>switched off<br/>(RA_ENABLED)"]
+  W --> R["POST<br/>/ra/dorequest.php<br/>ra.ts<br/>Switched Off<br/>(RA_ENABLED)"]
   W --> S["/spectate/(match)<br/>spectate.ts<br/>viewers: 8 per address,<br/>50 per /48,<br/>200 a match"]
   W --> CH["/challenge/...<br/>challenge.ts<br/>v3.8.0: daily seed,<br/>races, boards"]
   W --> H["GET /healthz"]

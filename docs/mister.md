@@ -45,11 +45,11 @@ the boundary between the two - the one part that lives in this repository.
 flowchart LR
   PIN["tb/ORACLE_COMMIT and<br/>tb/golden-recipes.tsv"] -->|"fetch-goldens.sh:<br/>clone the pin, export each row"| EXP["nes_golden_export<br/>(crates/rustynes-cosim)"]
   EXP -->|"writes"| G[("goldens/<br/>.ckpt .obs .fetch .apu<br/>.ext_audio .index_fb .ram")]
-  MUT["mutation tables<br/>(tb/mutate*.sh)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/<br/>(SystemVerilog)"]
-  RTL --> SIM["Verilator testbench<br/>(tb/)"]
-  G -->|"expected"| LAD{"the ladder<br/>tb/regress.sh"}
+  MUT["Mutation Tables<br/>(tb/mutate*.sh)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/<br/>(SystemVerilog)"]
+  RTL --> SIM["Verilator Testbench<br/>(tb/)"]
+  G -->|"expected"| LAD{"The Ladder<br/>tb/regress.sh"}
   SIM -->|"the DUT's traces"| LAD
-  LAD -->|"every stem: pass, fail<br/>or expected failure"| RES["the release's<br/>ladder figures"]
+  LAD -->|"every stem: pass, fail<br/>or expected failure"| RES["The Release's<br/>Ladder Figures"]
   LAD -.->|"a disagreement"| LED["ledger: the DUT, the oracle<br/>or the documentation?"]
   classDef oracle fill:#e8f1ec,stroke:#3b7a57,color:#1f2a22
   classDef sib fill:#e9eef6,stroke:#4a6fa5,color:#1f2633

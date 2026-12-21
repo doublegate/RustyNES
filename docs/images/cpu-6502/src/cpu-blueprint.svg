@@ -30,50 +30,50 @@
   <!-- PANEL 2: CPU ADDRESS SPACE (Left Column, Vertical Memory Map)         -->
   <!-- ===================================================================== -->
   <g id="panel-memory-map">
-    <rect x="42" y="42" width="550" height="916" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E36777"/>
+    <rect x="42" y="42" width="550" height="916" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E36777;fill:#1A4475;fill-opacity:1"/>
     <rect x="42" y="42" width="550" height="44" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="60" y="72" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">CPU address space</text>
+    <text x="60" y="72" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">CPU Address Space</text>
     <text x="574" y="70" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#EEA4AE">Top = $0000</text>
 
     <!-- $0000-$07FF -->
     <text x="168" y="140" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#EEA4AE">$0000-$07FF</text>
-    <rect x="180" y="104" width="392" height="60" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="196" y="139" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">2 KiB internal RAM</text>
+    <rect x="180" y="104" width="392" height="60" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="196" y="139" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">2 KiB Internal RAM</text>
 
     <!-- $0800-$1FFF -->
     <text x="168" y="206" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">$0800-$1FFF</text>
-    <rect x="180" y="170" width="392" height="60" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5"/>
-    <text x="196" y="205" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0">Mirrors of RAM</text>
+    <rect x="180" y="170" width="392" height="60" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="196" y="205" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0" style="fill:#24242B">Mirrors of RAM</text>
 
     <!-- $2000-$2007 -->
     <text x="168" y="272" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#EEA4AE">$2000-$2007</text>
     <rect x="180" y="236" width="392" height="60" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="196" y="271" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">PPU registers</text>
+    <text x="196" y="271" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#1C3B7A">PPU Registers</text>
 
     <!-- $2008-$3FFF -->
     <text x="168" y="340" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">$2008-$3FFF</text>
     <rect x="180" y="302" width="392" height="64" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="196" y="330" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0" style="fill:#1C3B7A">Mirrors of the PPU registers</text>
+    <text x="196" y="330" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0" style="fill:#1C3B7A">Mirrors of the PPU Registers</text>
     <text x="196" y="352" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#D3D8E0" style="fill:#24242B">every 8 bytes</text>
 
     <!-- $4000-$4017 -->
     <text x="168" y="424" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#EEA4AE">$4000-$4017</text>
     <rect x="180" y="372" width="392" height="94" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
-    <text x="196" y="400" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#0E542E">APU and I/O registers</text>
+    <text x="196" y="400" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#0E542E">APU and I/O Registers</text>
     <text x="196" y="426" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">$4014 OAM DMA</text>
     <text x="196" y="448" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">$4016/$4017 controllers</text>
 
     <!-- $4018-$401F -->
     <text x="168" y="522" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">$4018-$401F</text>
-    <rect x="180" y="472" width="392" height="90" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5"/>
-    <text x="196" y="500" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">Normally disabled</text>
-    <text x="196" y="524" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">$401C-$401F reach the EPSM</text>
-    <text x="196" y="545" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">when one is fitted</text>
+    <rect x="180" y="472" width="392" height="90" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="196" y="500" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Normally Disabled</text>
+    <text x="196" y="524" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">$401C-$401F reach the EPSM</text>
+    <text x="196" y="545" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">when one is fitted</text>
 
     <!-- $4020-$FFFF -->
     <text x="168" y="598" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#FFFFFF" style="fill:#EEA4AE">$4020-$FFFF</text>
-    <rect x="180" y="568" width="392" height="372" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="stroke:#F2B21C"/>
-    <text x="196" y="596" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">Cartridge space</text>
+    <rect x="180" y="568" width="392" height="372" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="stroke:#F2B21C;fill:#2B5D96;fill-opacity:1"/>
+    <text x="196" y="596" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#F2B21C">Cartridge Space</text>
 
     <!-- Usually $6000-$7FFF work RAM -->
     <rect x="196" y="612" width="360" height="68" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
@@ -101,44 +101,44 @@
   <!-- PANEL 1: REGISTERS (Top Right)                                        -->
   <!-- ===================================================================== -->
   <g id="panel-registers">
-    <rect x="612" y="42" width="946" height="232" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="612" y="42" width="946" height="44" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
+    <rect x="612" y="42" width="946" height="232" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="612" y="42" width="946" height="44" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="630" y="72" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF">Registers</text>
 
     <!-- Left Group: A, X, Y, PC, S, Power-on -->
     <!-- A -->
-    <rect x="630" y="98" width="124" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="646" y="123" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">A</text>
-    <text x="740" y="122" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">8 bits</text>
+    <rect x="630" y="98" width="124" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="646" y="123" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">A</text>
+    <text x="740" y="122" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">8 bits</text>
 
     <!-- X -->
-    <rect x="768" y="98" width="124" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="784" y="123" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">X</text>
-    <text x="878" y="122" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">8 bits</text>
+    <rect x="768" y="98" width="124" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="784" y="123" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">X</text>
+    <text x="878" y="122" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">8 bits</text>
 
     <!-- Y -->
-    <rect x="906" y="98" width="124" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="922" y="123" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">Y</text>
-    <text x="1016" y="122" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">8 bits</text>
+    <rect x="906" y="98" width="124" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="922" y="123" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Y</text>
+    <text x="1016" y="122" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">8 bits</text>
 
     <!-- PC -->
-    <rect x="630" y="148" width="136" height="50" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="646" y="170" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">PC</text>
-    <text x="646" y="189" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">16 bits</text>
+    <rect x="630" y="148" width="136" height="50" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="646" y="170" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">PC</text>
+    <text x="646" y="189" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">16 bits</text>
 
     <!-- S -->
-    <rect x="780" y="148" width="250" height="50" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="796" y="170" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">S</text>
-    <text x="820" y="170" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF">stack pointer (8 bits)</text>
-    <text x="796" y="189" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">stack at $0100-$01FF</text>
+    <rect x="780" y="148" width="250" height="50" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="796" y="170" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">S</text>
+    <text x="820" y="170" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">stack pointer (8 bits)</text>
+    <text x="796" y="189" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">stack at $0100-$01FF</text>
 
     <!-- Power-on -->
-    <rect x="630" y="210" width="400" height="50" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5"/>
-    <text x="646" y="231" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF">Power-on</text>
-    <text x="646" y="251" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">A = X = Y = 0,  S = $FD,  P = $24</text>
+    <rect x="630" y="210" width="400" height="50" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.5" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="646" y="231" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Power-On</text>
+    <text x="646" y="251" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">A = X = Y = 0,  S = $FD,  P = $24</text>
 
     <!-- Right Group: P Status Register -->
-    <text x="1060" y="111" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF">P status (NV1B DIZC)</text>
+    <text x="1060" y="111" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF">P Status (NV1B DIZC)</text>
 
     <!-- Bit numbers 7..0 -->
     <text x="1090" y="134" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">7</text>
@@ -151,23 +151,23 @@
     <text x="1510" y="134" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">0</text>
 
     <!-- 8 Bit Cells -->
-    <rect x="1060" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1120" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1180" y="142" width="60" height="38" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1240" y="142" width="60" height="38" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1300" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1360" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1420" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <rect x="1480" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
+    <rect x="1060" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1120" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1180" y="142" width="60" height="38" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1240" y="142" width="60" height="38" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1300" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1360" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1420" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1480" y="142" width="60" height="38" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
 
-    <text x="1090" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">N</text>
-    <text x="1150" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">V</text>
-    <text x="1210" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">1</text>
-    <text x="1270" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">B</text>
-    <text x="1330" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">D</text>
-    <text x="1390" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">I</text>
-    <text x="1450" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">Z</text>
-    <text x="1510" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF">C</text>
+    <text x="1090" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">N</text>
+    <text x="1150" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">V</text>
+    <text x="1210" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">1</text>
+    <text x="1270" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">B</text>
+    <text x="1330" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">D</text>
+    <text x="1390" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">I</text>
+    <text x="1450" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Z</text>
+    <text x="1510" y="167" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">C</text>
 
     <!-- Status flag notes -->
     <text x="1060" y="205" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Bit 5: always pushed as 1</text>
@@ -179,25 +179,25 @@
   <!-- PANEL 3: ONE CPU CYCLE (Middle Right)                                 -->
   <!-- ===================================================================== -->
   <g id="panel-bus-cycle">
-    <rect x="612" y="288" width="946" height="314" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E36777"/>
+    <rect x="612" y="288" width="946" height="314" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E36777;fill:#1A4475;fill-opacity:1"/>
     <rect x="612" y="288" width="946" height="44" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
-    <text x="630" y="318" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">One CPU cycle (NTSC: 12 master clocks)</text>
+    <text x="630" y="318" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">One CPU Cycle (NTSC: 12 Master Clocks)</text>
 
     <!-- Stage 1: Start of cycle -->
-    <rect x="630" y="346" width="282" height="148" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="646" y="370" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">Start of cycle</text>
+    <rect x="630" y="346" width="282" height="148" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="646" y="370" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Start of Cycle</text>
     <line x1="630" y1="382" x2="912" y2="382" stroke="#1a4a82" stroke-width="1.2"/>
-    <text x="646" y="405" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Master clock advances by</text>
-    <text x="646" y="424" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#EEA4AE">5 (a read) or 7 (a write)</text>
-    <text x="646" y="451" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">PPU is caught up to that point</text>
-    <text x="646" y="476" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Cycle's APU and mapper work runs</text>
+    <text x="646" y="405" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Master clock advances by</text>
+    <text x="646" y="424" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">5 (a read) or 7 (a write)</text>
+    <text x="646" y="451" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">PPU is caught up to that point</text>
+    <text x="646" y="476" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Cycle's APU and mapper work runs</text>
 
     <!-- Arrow 1 -> 2 -->
     <line x1="912" y1="420" x2="944" y2="420" stroke="#FFFFFF" stroke-width="1.8" marker-end="url(#arrow)" style="stroke:#9C8FD6"/>
 
     <!-- Stage 2: Bus access -->
     <rect x="944" y="346" width="282" height="148" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="960" y="370" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#5C547E">Bus access</text>
+    <text x="960" y="370" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#5C547E">Bus Access</text>
     <line x1="944" y1="382" x2="1226" y2="382" stroke="#1a4a82" stroke-width="1.2" style="stroke:#9C8FD6"/>
     <text x="960" y="405" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">A read or a write (every cycle</text>
     <text x="960" y="424" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">is one, including dummy reads)</text>
@@ -208,13 +208,13 @@
     <line x1="1226" y1="420" x2="1258" y2="420" stroke="#FFFFFF" stroke-width="1.8" marker-end="url(#arrow)" style="stroke:#9C8FD6"/>
 
     <!-- Stage 3: End of cycle -->
-    <rect x="1258" y="346" width="282" height="148" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="1274" y="370" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#EEA4AE">End of cycle</text>
+    <rect x="1258" y="346" width="282" height="148" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1274" y="370" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">End of Cycle</text>
     <line x1="1258" y1="382" x2="1540" y2="382" stroke="#1a4a82" stroke-width="1.2"/>
-    <text x="1274" y="405" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Master clock advances by the</text>
-    <text x="1274" y="424" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#EEA4AE">rest of the 12 (7 or 5)</text>
-    <text x="1274" y="451" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">PPU caught up again; DMC ticks</text>
-    <text x="1274" y="476" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">/NMI edge-detected; /IRQ sampled</text>
+    <text x="1274" y="405" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Master clock advances by the</text>
+    <text x="1274" y="424" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">rest of the 12 (7 or 5)</text>
+    <text x="1274" y="451" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">PPU caught up again; DMC ticks</text>
+    <text x="1274" y="476" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">/NMI edge-detected; /IRQ sampled</text>
 
     <!-- Master Clock & PPU Dot Alignment Bar -->
     <text x="630" y="531" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="fill:#A7BCE6">PPU (NTSC)</text>
@@ -222,48 +222,48 @@
 
     <!-- 3 PPU Dot Boxes (240 px each = 4 master clocks per dot) -->
     <rect x="820" y="510" width="240" height="34" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="940" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#1C3B7A">PPU dot (4 master clocks)</text>
+    <text x="940" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#1C3B7A">PPU Dot (4 Master Clocks)</text>
     <rect x="1060" y="510" width="240" height="34" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="1180" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#1C3B7A">PPU dot (4 master clocks)</text>
+    <text x="1180" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#1C3B7A">PPU Dot (4 Master Clocks)</text>
     <rect x="1300" y="510" width="240" height="34" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
-    <text x="1420" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#1C3B7A">PPU dot (4 master clocks)</text>
+    <text x="1420" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#1C3B7A">PPU Dot (4 Master Clocks)</text>
 
     <!-- 12 Master Clock Boxes (60 px each) -->
     <text x="630" y="576" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">12 master clocks</text>
 
-    <rect x="820" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="880" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="940" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1000" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1060" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1120" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1180" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1240" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1300" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1360" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1420" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
-    <rect x="1480" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2"/>
+    <rect x="820" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="880" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="940" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1000" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1060" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1120" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1180" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1240" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1300" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1360" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1420" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <rect x="1480" y="554" width="60" height="32" fill="#0f2f57" stroke="#1a4a82" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
 
-    <text x="850" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">1</text>
-    <text x="910" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">2</text>
-    <text x="970" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">3</text>
-    <text x="1030" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">4</text>
-    <text x="1090" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">5</text>
-    <text x="1150" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">6</text>
-    <text x="1210" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">7</text>
-    <text x="1270" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">8</text>
-    <text x="1330" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">9</text>
-    <text x="1390" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">10</text>
-    <text x="1450" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">11</text>
-    <text x="1510" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0">12</text>
+    <text x="850" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">1</text>
+    <text x="910" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">2</text>
+    <text x="970" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">3</text>
+    <text x="1030" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">4</text>
+    <text x="1090" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">5</text>
+    <text x="1150" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">6</text>
+    <text x="1210" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">7</text>
+    <text x="1270" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">8</text>
+    <text x="1330" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">9</text>
+    <text x="1390" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">10</text>
+    <text x="1450" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">11</text>
+    <text x="1510" y="575" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#D3D8E0" style="fill:#24242B">12</text>
   </g>
 
   <!-- ===================================================================== -->
   <!-- PANEL 4: INTERRUPTS (Lower Right, above Title Block)                  -->
   <!-- ===================================================================== -->
   <g id="panel-interrupts">
-    <rect x="612" y="616" width="946" height="228" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5"/>
-    <rect x="612" y="616" width="946" height="42" fill="#123663" stroke="#FFFFFF" stroke-width="1.5"/>
+    <rect x="612" y="616" width="946" height="228" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="612" y="616" width="946" height="42" fill="#123663" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="630" y="645" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF">Interrupts</text>
     <text x="1540" y="643" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Polled before the last cycle of an instruction</text>
 
@@ -297,30 +297,30 @@
     <text x="1204" y="794" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">I is clear</text>
 
     <!-- Reset Box -->
-    <rect x="1316" y="670" width="224" height="160" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
-    <text x="1332" y="698" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF">Reset</text>
+    <rect x="1316" y="670" width="224" height="160" fill="#123663" stroke="#FFFFFF" stroke-width="1.2" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1332" y="698" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">Reset</text>
     <line x1="1316" y1="710" x2="1540" y2="710" stroke="#1a4a82" stroke-width="1.2"/>
-    <text x="1332" y="736" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF">8-cycle sequence</text>
-    <text x="1332" y="761" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">Suppressed pushes</text>
-    <text x="1332" y="786" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">S decreases by 3</text>
-    <text x="1332" y="811" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">I set</text>
+    <text x="1332" y="736" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#FFFFFF" style="fill:#24242B">8-cycle sequence</text>
+    <text x="1332" y="761" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">Suppressed pushes</text>
+    <text x="1332" y="786" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">S decreases by 3</text>
+    <text x="1332" y="811" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">I set</text>
   </g>
 
   <!-- ===================================================================== -->
   <!-- ENGINEERING TITLE BLOCK (Bottom Right Corner)                         -->
   <!-- ===================================================================== -->
   <g id="title-block">
-    <rect x="994" y="860" width="580" height="114" fill="#0f2f57" stroke="#FFFFFF" stroke-width="2"/>
+    <rect x="994" y="860" width="580" height="114" fill="#0f2f57" stroke="#FFFFFF" stroke-width="2" style="fill:#A9C6EA;fill-opacity:1"/>
     <line x1="994" y1="932" x2="1574" y2="932" stroke="#FFFFFF" stroke-width="1.5"/>
     <line x1="1314" y1="932" x2="1314" y2="974" stroke="#FFFFFF" stroke-width="1.5"/>
 
-    <text x="1014" y="890" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF">2A03 CPU: registers, memory map</text>
-    <text x="1014" y="920" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF">and the bus cycle</text>
+    <text x="1014" y="890" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">2A03 CPU: Registers, Memory Map</text>
+    <text x="1014" y="920" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">and the Bus Cycle</text>
 
-    <text x="1014" y="958" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF">RustyNES v3.8.0</text>
-    <text x="1330" y="958" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0">DWG NO.</text>
-    <text x="1406" y="958" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="bold" fill="#FFFFFF">RNE-CPU-001</text>
+    <text x="1014" y="958" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">RustyNES v3.8.0</text>
+    <text x="1330" y="958" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" fill="#D3D8E0" style="fill:#24242B">DWG NO.</text>
+    <text x="1406" y="958" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="bold" fill="#FFFFFF" style="fill:#24242B">RNE-CPU-001</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1180.0" y="58.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1197.0" y="68.0" fill="#D3D8E0">cpu</text><rect x="1231.0" y="58.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1248.0" y="68.0" fill="#D3D8E0">ppu</text><rect x="1282.8" y="58.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1299.8" y="68.0" fill="#D3D8E0">apu</text><rect x="1334.5" y="58.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1351.5" y="68.0" fill="#D3D8E0">cartridge</text><rect x="1412.4" y="58.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1429.4" y="68.0" fill="#D3D8E0">bus</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1180.0" y="58.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1197.0" y="68.0" fill="#D3D8E0">CPU</text><rect x="1233.1" y="58.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1250.1" y="68.0" fill="#D3D8E0">PPU</text><rect x="1285.3" y="58.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1302.3" y="68.0" fill="#D3D8E0">APU</text><rect x="1338.3" y="58.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1355.3" y="68.0" fill="#D3D8E0">Cartridge</text><rect x="1417.7" y="58.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1434.7" y="68.0" fill="#D3D8E0">Bus</text></g>
 </svg>

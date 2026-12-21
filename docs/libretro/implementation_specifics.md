@@ -107,15 +107,15 @@ flowchart TD
   A["retro_run: input polled once,<br/>then on_run inside contained()"] --> C{"Vs. DualSystem?"}
   C -- "no" --> D["options, pads, Zapper,<br/>Vs. coin and service"]
   D --> F["Nes::run_frame()<br/>(FDS disk saved a second<br/>after a write)"]
-  F --> H["swap R and B,<br/>draw_frame 256x240"]
-  C -- "yes" --> P["options, coins,<br/>four pads"]
+  F --> H["Swap R and B,<br/>draw_frame 256x240"]
+  C -- "yes" --> P["Options, Coins,<br/>Four Pads"]
   P --> Q["VsDualSystem::run_frame()<br/>(both consoles)"]
   Q --> R["compose_dual,<br/>draw_frame 512x240"]
-  H --> S["drain the audio<br/>(main console only<br/>on a cabinet)"]
+  H --> S["Drain the Audio<br/>(Main Console Only<br/>on a Cabinet)"]
   R --> S
   S --> T{"fast-forward?"}
   T -- "no" --> U["send it: float callback<br/>if offered, else int16"]
-  T -- "yes" --> V["drop it"]
+  T -- "yes" --> V["Drop It"]
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
   classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A

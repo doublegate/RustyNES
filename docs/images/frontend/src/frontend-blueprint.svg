@@ -101,18 +101,18 @@
 
   <!-- ==================== TITLE BLOCK ==================== -->
   <g id="title-block">
-    <rect x="52" y="48" width="1496" height="84" class="panel-bg"/>
-    <rect x="66" y="64" width="4" height="52" fill="#FFFFFF"/>
+    <rect x="52" y="48" width="1496" height="84" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="66" y="64" width="4" height="52" fill="#FFFFFF" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="86" y="85" class="title">RUSTYNES FRONTEND: A FRAME'S PATH</text>
     <text x="86" y="113" class="subtitle">v3.8.0 &quot;Slipstream&quot; - from a button press to the screen and the speakers</text>
   </g>
 
   <!-- ==================== PANEL 1: VIDEO PATH ==================== -->
   <g id="video-panel">
-    <rect x="52" y="152" width="1496" height="320" class="panel-bg" style="stroke:#6C8FD6"/>
+    <rect x="52" y="152" width="1496" height="320" class="panel-bg" style="stroke:#6C8FD6;fill:#1A4475;fill-opacity:1"/>
     <rect x="52" y="152" width="1496" height="34" class="panel-header-bg"/>
     <line x1="52" y1="186" x2="1548" y2="186" stroke="#FFFFFF" stroke-width="1" style="stroke:#6C8FD6"/>
-    <text x="68" y="174" class="panel-header" style="fill:#A7BCE6">Video path, in order</text>
+    <text x="68" y="174" class="panel-header" style="fill:#A7BCE6">Video Path, in Order</text>
 
     <!-- Row 1: Steps 1 to 4 (y=206..304, height=98) -->
     <!-- Step 1 -->
@@ -121,35 +121,35 @@
       <rect x="76" y="206" width="36" height="98" class="num-strip" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
       <line x1="112" y1="206" x2="112" y2="304" stroke="#FFFFFF" stroke-width="0.9" style="stroke:#B5ADD2"/>
       <text x="94" y="261" class="step-num" style="fill:#31255B">1</text>
-      <text x="124" y="249" class="step-text" style="fill:#31255B">Window thread: input event</text>
+      <text x="124" y="249" class="step-text" style="fill:#31255B">Window Thread: Input Event</text>
       <text x="124" y="271" class="step-text" style="fill:#24242B">or gamepad pump</text>
     </g>
 
     <!-- Step 2 -->
     <g id="video-step-2">
-      <rect x="449" y="206" width="329" height="98" class="step-box"/>
-      <rect x="449" y="206" width="36" height="98" class="num-strip"/>
+      <rect x="449" y="206" width="329" height="98" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="449" y="206" width="36" height="98" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="485" y1="206" x2="485" y2="304" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="467" y="261" class="step-num">2</text>
-      <text x="497" y="260" class="step-text">SharedInput (lock-free)</text>
+      <text x="467" y="261" class="step-num" style="fill:#24242B">2</text>
+      <text x="497" y="260" class="step-text">SharedInput (Lock-Free)</text>
     </g>
 
     <!-- Step 3 -->
     <g id="video-step-3">
-      <rect x="822" y="206" width="329" height="98" class="step-box"/>
-      <rect x="822" y="206" width="36" height="98" class="num-strip"/>
+      <rect x="822" y="206" width="329" height="98" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="822" y="206" width="36" height="98" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="858" y1="206" x2="858" y2="304" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="840" y="261" class="step-num">3</text>
-      <text x="870" y="249" class="step-text">Emulation thread: the pacer</text>
+      <text x="840" y="261" class="step-num" style="fill:#24242B">3</text>
+      <text x="870" y="249" class="step-text">Emulation Thread: The Pacer</text>
       <text x="870" y="271" class="step-text">wakes it; late input latch</text>
     </g>
 
     <!-- Step 4 -->
     <g id="video-step-4">
-      <rect x="1195" y="206" width="329" height="98" class="step-box"/>
-      <rect x="1195" y="206" width="36" height="98" class="num-strip"/>
+      <rect x="1195" y="206" width="329" height="98" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="1195" y="206" width="36" height="98" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="1231" y1="206" x2="1231" y2="304" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="1213" y="261" class="step-num">4</text>
+      <text x="1213" y="261" class="step-num" style="fill:#24242B">4</text>
       <text x="1243" y="239" class="step-text">Nes::run_frame under the</text>
       <text x="1243" y="260" class="step-text">EmuHandle lock (plus</text>
       <text x="1243" y="281" class="step-text">run-ahead frames if on)</text>
@@ -167,11 +167,11 @@
     <!-- Row 2: Steps 5 to 8 (y=354..452, height=98) -->
     <!-- Step 5 -->
     <g id="video-step-5">
-      <rect x="76" y="354" width="329" height="98" class="step-box"/>
-      <rect x="76" y="354" width="36" height="98" class="num-strip"/>
+      <rect x="76" y="354" width="329" height="98" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="76" y="354" width="36" height="98" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="112" y1="354" x2="112" y2="452" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="94" y="409" class="step-num">5</text>
-      <text x="124" y="397" class="step-text">EmuFrame event to the</text>
+      <text x="94" y="409" class="step-num" style="fill:#24242B">5</text>
+      <text x="124" y="397" class="step-text">EmuFrame Event to the</text>
       <text x="124" y="419" class="step-text" style="fill:#B5ADD2">window thread</text>
     </g>
 
@@ -187,10 +187,10 @@
 
     <!-- Step 7 -->
     <g id="video-step-7">
-      <rect x="822" y="354" width="329" height="98" class="step-box"/>
-      <rect x="822" y="354" width="36" height="98" class="num-strip"/>
+      <rect x="822" y="354" width="329" height="98" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="822" y="354" width="36" height="98" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="858" y1="354" x2="858" y2="452" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="840" y="409" class="step-num">7</text>
+      <text x="840" y="409" class="step-num" style="fill:#24242B">7</text>
       <text x="870" y="387" class="step-text">Shader passes (NTSC, CRT,</text>
       <text x="870" y="408" class="step-text">shader stack) and the egui</text>
       <text x="870" y="429" class="step-text">shell, on the copy</text>
@@ -198,10 +198,10 @@
 
     <!-- Step 8 -->
     <g id="video-step-8">
-      <rect x="1195" y="354" width="329" height="98" class="step-box"/>
-      <rect x="1195" y="354" width="36" height="98" class="num-strip"/>
+      <rect x="1195" y="354" width="329" height="98" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="1195" y="354" width="36" height="98" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="1231" y1="354" x2="1231" y2="452" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="1213" y="409" class="step-num">8</text>
+      <text x="1213" y="409" class="step-num" style="fill:#24242B">8</text>
       <text x="1243" y="408" class="step-text">Present (wgpu)</text>
     </g>
 
@@ -213,10 +213,10 @@
 
   <!-- ==================== PANEL 2: AUDIO PATH ==================== -->
   <g id="audio-panel">
-    <rect x="52" y="492" width="1496" height="174" class="panel-bg" style="stroke:#5DAB80"/>
+    <rect x="52" y="492" width="1496" height="174" class="panel-bg" style="stroke:#5DAB80;fill:#1A4475;fill-opacity:1"/>
     <rect x="52" y="492" width="1496" height="34" class="panel-header-bg"/>
     <line x1="52" y1="526" x2="1548" y2="526" stroke="#FFFFFF" stroke-width="1" style="stroke:#5DAB80"/>
-    <text x="68" y="514" class="panel-header" style="fill:#9ECDB3">Audio path, in order</text>
+    <text x="68" y="514" class="panel-header" style="fill:#9ECDB3">Audio Path, in Order</text>
 
     <!-- Steps 1 to 5 (y=546..646, height=100, width=260 each, gap=37) -->
     <!-- Step 1 -->
@@ -225,26 +225,26 @@
       <rect x="76" y="546" width="34" height="100" class="num-strip" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
       <line x1="110" y1="546" x2="110" y2="646" stroke="#FFFFFF" stroke-width="0.9" style="stroke:#5DAB80"/>
       <text x="93" y="601" class="step-num" style="fill:#0E542E">1</text>
-      <text x="122" y="590" class="step-text" style="fill:#0E542E">APU: band-limited</text>
+      <text x="122" y="590" class="step-text" style="fill:#0E542E">APU: Band-Limited</text>
       <text x="122" y="612" class="step-text" style="fill:#24242B">samples</text>
     </g>
 
     <!-- Step 2 -->
     <g id="audio-step-2">
-      <rect x="373" y="546" width="260" height="100" class="step-box"/>
-      <rect x="373" y="546" width="34" height="100" class="num-strip"/>
+      <rect x="373" y="546" width="260" height="100" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="373" y="546" width="34" height="100" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="407" y1="546" x2="407" y2="646" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="390" y="601" class="step-num">2</text>
+      <text x="390" y="601" class="step-num" style="fill:#24242B">2</text>
       <text x="419" y="590" class="step-text">Nes::drain_audio,</text>
       <text x="419" y="612" class="step-text">once per frame</text>
     </g>
 
     <!-- Step 3 -->
     <g id="audio-step-3">
-      <rect x="670" y="546" width="260" height="100" class="step-box"/>
-      <rect x="670" y="546" width="34" height="100" class="num-strip"/>
+      <rect x="670" y="546" width="260" height="100" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="670" y="546" width="34" height="100" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="704" y1="546" x2="704" y2="646" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="687" y="601" class="step-num">3</text>
+      <text x="687" y="601" class="step-num" style="fill:#24242B">3</text>
       <text x="716" y="579" class="step-text">Hermite resampler; ratio</text>
       <text x="716" y="600" class="step-text">nudged by the queue's</text>
       <text x="716" y="621" class="step-text">fill (at most 1%)</text>
@@ -252,11 +252,11 @@
 
     <!-- Step 4 -->
     <g id="audio-step-4">
-      <rect x="967" y="546" width="260" height="100" class="step-box"/>
-      <rect x="967" y="546" width="34" height="100" class="num-strip"/>
+      <rect x="967" y="546" width="260" height="100" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="967" y="546" width="34" height="100" class="num-strip" style="fill:#A9C6EA;fill-opacity:1"/>
       <line x1="1001" y1="546" x2="1001" y2="646" stroke="#FFFFFF" stroke-width="0.9"/>
-      <text x="984" y="601" class="step-num">4</text>
-      <text x="1013" y="579" class="step-text">Lock-free ring (single</text>
+      <text x="984" y="601" class="step-num" style="fill:#24242B">4</text>
+      <text x="1013" y="579" class="step-text">Lock-Free Ring (Single</text>
       <text x="1013" y="600" class="step-text">producer, single</text>
       <text x="1013" y="621" class="step-text">consumer)</text>
     </g>
@@ -280,23 +280,23 @@
 
   <!-- ==================== PANEL 3: RULES ==================== -->
   <g id="rules-panel">
-    <rect x="52" y="686" width="1496" height="166" class="panel-bg"/>
-    <rect x="52" y="686" width="1496" height="34" class="panel-header-bg"/>
+    <rect x="52" y="686" width="1496" height="166" class="panel-bg" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="52" y="686" width="1496" height="34" class="panel-header-bg" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="52" y1="720" x2="1548" y2="720" stroke="#FFFFFF" stroke-width="1"/>
     <text x="68" y="708" class="panel-header">Rules</text>
 
     <!-- Rule 1 box -->
     <g id="rule-1">
-      <rect x="76" y="738" width="464" height="96" class="step-box"/>
-      <rect x="88" y="754" width="4" height="64" fill="#FFFFFF"/>
+      <rect x="76" y="738" width="464" height="96" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="88" y="754" width="4" height="64" fill="#FFFFFF" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="106" y="780" class="rule-text">Never hold the emulator lock</text>
       <text x="106" y="804" class="rule-text">inside the egui closure</text>
     </g>
 
     <!-- Rule 2 box + bar chart -->
     <g id="rule-2">
-      <rect x="564" y="738" width="960" height="96" class="step-box"/>
-      <rect x="576" y="754" width="4" height="64" fill="#FFFFFF"/>
+      <rect x="564" y="738" width="960" height="96" class="step-box" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="576" y="754" width="4" height="64" fill="#FFFFFF" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="594" y="768" class="rule-text">Since v3.8.0 the emulation thread lets a waiting</text>
       <text x="594" y="791" class="rule-text">window thread take the lock between frames</text>
       <text x="594" y="814" class="rule-text">(longest wait: 20.1 s in v3.7.6, one to four turns now)</text>
@@ -305,20 +305,20 @@
       <line x1="1070" y1="748" x2="1070" y2="824" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4 3"/>
 
       <!-- Labelled bar comparison for longest wait -->
-      <text x="1090" y="760" class="chart-title">Longest wait:</text>
+      <text x="1090" y="760" class="chart-title">Longest Wait:</text>
       <line x1="1152" y1="770" x2="1152" y2="824" stroke="#FFFFFF" stroke-width="1"/>
 
       <!-- Bar 1: v3.7.6 (20.1 s) -->
       <text x="1144" y="790" class="chart-label" text-anchor="end">v3.7.6</text>
-      <rect x="1152" y="776" width="260" height="18" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1"/>
+      <rect x="1152" y="776" width="260" height="18" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="1422" y="790" class="chart-label">20.1 s</text>
 
       <!-- Bar 2: v3.8.0 (one to four turns now) -->
       <text x="1144" y="816" class="chart-label" text-anchor="end">v3.8.0</text>
-      <rect x="1152" y="802" width="18" height="18" fill="#FFFFFF" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1"/>
+      <rect x="1152" y="802" width="18" height="18" fill="#FFFFFF" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="1180" y="816" class="chart-label">one to four turns now</text>
     </g>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1367.4" y="84.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1384.4" y="94.0" fill="#D3D8E0">ppu</text><rect x="1419.2" y="84.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1436.2" y="94.0" fill="#D3D8E0">apu</text><rect x="1470.8" y="84.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1487.8" y="94.0" fill="#D3D8E0">frontend</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1364.3" y="84.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1381.3" y="94.0" fill="#D3D8E0">PPU</text><rect x="1416.4" y="84.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1433.4" y="94.0" fill="#D3D8E0">APU</text><rect x="1469.4" y="84.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1486.4" y="94.0" fill="#D3D8E0">Frontend</text></g>
 </svg>

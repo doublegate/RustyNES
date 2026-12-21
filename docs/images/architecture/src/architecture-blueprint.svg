@@ -53,7 +53,7 @@
 
   <!-- Title block -->
   <g id="title-block">
-    <rect x="40" y="40" width="1520" height="72" class="panel"/>
+    <rect x="40" y="40" width="1520" height="72" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="40" y1="84" x2="1560" y2="84" stroke="#FFFFFF" stroke-width="0.6" stroke-opacity="0.35"/>
     <text x="64" y="70" class="title-main">RUSTYNES AT RUN TIME</text>
     <text x="64" y="102" class="title-sub">v3.8.0 "Slipstream" - threads, ownership and the outside world</text>
@@ -61,18 +61,18 @@
 
   <!-- Panel 1: Desktop process -->
   <g id="panel-desktop-process">
-    <rect x="40" y="128" width="1000" height="540" class="panel" style="stroke:#B5ADD2"/>
+    <rect x="40" y="128" width="1000" height="540" class="panel" style="stroke:#B5ADD2;fill:#1A4475;fill-opacity:1"/>
     <rect x="40" y="128" width="1000" height="32" class="panel-head"/>
     <line x1="40" y1="160" x2="1040" y2="160" class="divider" style="stroke:#B5ADD2"/>
-    <text x="56" y="149" class="panel-title" style="fill:#B5ADD2">Desktop process</text>
+    <text x="56" y="149" class="panel-title" style="fill:#B5ADD2">Desktop Process</text>
 
     <!-- Thread 1: Window thread (winit) -->
     <g id="box-window-thread">
       <rect x="64" y="184" width="260" height="168" class="box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
       <rect x="64" y="184" width="260" height="30" class="panel-head" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
       <line x1="64" y1="214" x2="324" y2="214" class="divider" style="stroke:#B5ADD2"/>
-      <text x="194" y="204" text-anchor="middle" class="box-title" style="fill:#31255B">Window thread (winit)</text>
-      <text x="80" y="238" class="body-text" style="fill:#31255B">Input events</text>
+      <text x="194" y="204" text-anchor="middle" class="box-title" style="fill:#31255B">Window Thread (winit)</text>
+      <text x="80" y="238" class="body-text" style="fill:#31255B">input events</text>
       <text x="80" y="262" class="body-text" style="fill:#24242B">egui shell</text>
       <text x="80" y="286" class="body-text" style="fill:#24242B">wgpu present</text>
       <text x="80" y="310" class="body-text" style="fill:#24242B">netplay</text>
@@ -81,43 +81,43 @@
 
     <!-- Thread 2: Emulation thread -->
     <g id="box-emulation-thread">
-      <rect x="414" y="184" width="240" height="168" class="box"/>
-      <rect x="414" y="184" width="240" height="30" class="panel-head"/>
+      <rect x="414" y="184" width="240" height="168" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+      <rect x="414" y="184" width="240" height="30" class="panel-head" style="fill:#D8E6F7;fill-opacity:1"/>
       <line x1="414" y1="214" x2="654" y2="214" class="divider"/>
-      <text x="534" y="204" text-anchor="middle" class="box-title">Emulation thread</text>
-      <text x="434" y="250" class="body-text">pacer</text>
-      <text x="434" y="282" class="body-text">run-ahead</text>
-      <text x="434" y="314" class="body-text">Nes::run_frame</text>
+      <text x="534" y="204" text-anchor="middle" class="box-title" style="fill:#24242B">Emulation Thread</text>
+      <text x="434" y="250" class="body-text" style="fill:#24242B">pacer</text>
+      <text x="434" y="282" class="body-text" style="fill:#24242B">run-ahead</text>
+      <text x="434" y="314" class="body-text" style="fill:#24242B">Nes::run_frame</text>
     </g>
 
     <!-- Thread 3: Audio callback thread (cpal) -->
     <g id="box-audio-thread">
       <rect x="744" y="184" width="272" height="64" class="box" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A"/>
       <rect x="744" y="184" width="272" height="64" class="panel-head" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
-      <text x="880" y="221" text-anchor="middle" class="box-title" style="fill:#0E542E">Audio callback thread (cpal)</text>
+      <text x="880" y="221" text-anchor="middle" class="box-title" style="fill:#0E542E">Audio Callback Thread (cpal)</text>
     </g>
 
     <!-- Channel 1: SharedInput (lock-free) -->
     <g id="box-shared-input">
-      <rect x="124" y="392" width="350" height="86" class="box-nested"/>
-      <text x="299" y="416" text-anchor="middle" class="box-title">SharedInput (lock-free)</text>
-      <text x="299" y="439" text-anchor="middle" class="note-text">from the window thread</text>
-      <text x="299" y="459" text-anchor="middle" class="note-text">to the emulation thread</text>
+      <rect x="124" y="392" width="350" height="86" class="box-nested" style="fill:#A9C6EA;fill-opacity:1"/>
+      <text x="299" y="416" text-anchor="middle" class="box-title" style="fill:#24242B">SharedInput (Lock-Free)</text>
+      <text x="299" y="439" text-anchor="middle" class="note-text" style="fill:#24242B">from the window thread</text>
+      <text x="299" y="459" text-anchor="middle" class="note-text" style="fill:#24242B">to the emulation thread</text>
     </g>
 
     <!-- Channel 2: Lock-free sample ring -->
     <g id="box-sample-ring">
       <rect x="534" y="392" width="482" height="86" class="box-nested" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
-      <text x="775" y="416" text-anchor="middle" class="box-title" style="fill:#0E542E">Lock-free sample ring</text>
+      <text x="775" y="416" text-anchor="middle" class="box-title" style="fill:#0E542E">Lock-Free Sample Ring</text>
       <text x="775" y="439" text-anchor="middle" class="note-text" style="fill:#24242B">(single producer, single consumer)</text>
       <text x="775" y="459" text-anchor="middle" class="note-text" style="fill:#24242B">from the emulation thread to the audio callback</text>
     </g>
 
     <!-- Shared mutex: EmuHandle -->
     <g id="box-emu-handle">
-      <rect x="64" y="520" width="952" height="124" class="box" style="stroke:#B5ADD2"/>
-      <rect x="70" y="526" width="940" height="112" class="box-dashed" style="stroke:#B5ADD2"/>
-      <text x="86" y="553" class="box-title-lg">EmuHandle: one mutex around the emulator</text>
+      <rect x="64" y="520" width="952" height="124" class="box" style="stroke:#B5ADD2;fill:#2B5D96;fill-opacity:1"/>
+      <rect x="70" y="526" width="940" height="112" class="box-dashed" style="stroke:#B5ADD2;fill:#2B5D96;fill-opacity:1"/>
+      <text x="86" y="553" class="box-title-lg">EmuHandle: One Mutex Around the Emulator</text>
       <text x="86" y="584" class="body-text">the emulation thread locks it for each frame</text>
       <text x="86" y="612" class="body-text">the window thread takes it briefly (input, commands, framebuffer copy)</text>
     </g>
@@ -139,13 +139,13 @@
 
   <!-- Panel 2: Inside the emulator -->
   <g id="panel-inside-emulator">
-    <rect x="1060" y="128" width="500" height="300" class="panel"/>
-    <rect x="1060" y="128" width="500" height="32" class="panel-head"/>
+    <rect x="1060" y="128" width="500" height="300" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1060" y="128" width="500" height="32" class="panel-head" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="1060" y1="160" x2="1560" y2="160" class="divider"/>
-    <text x="1076" y="149" class="panel-title">Inside the emulator</text>
+    <text x="1076" y="149" class="panel-title">Inside the Emulator</text>
 
     <!-- Nes ownership container -->
-    <rect x="1080" y="176" width="460" height="236" class="box"/>
+    <rect x="1080" y="176" width="460" height="236" class="box" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="1096" y="199" class="box-title-lg">NES</text>
     <text x="1132" y="199" class="note-text">owns the CPU and the SystemBus</text>
 
@@ -158,9 +158,9 @@
 
     <!-- SystemBus ownership container -->
     <rect x="1250" y="218" width="274" height="148" class="box-nested" style="fill:#F1EFF9;fill-opacity:1;stroke:#9C8FD6"/>
-    <rect x="1250" y="218" width="274" height="28" class="panel-head"/>
+    <rect x="1250" y="218" width="274" height="28" class="panel-head" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
     <line x1="1250" y1="246" x2="1524" y2="246" class="divider" style="stroke:#9C8FD6"/>
-    <text x="1264" y="237" class="box-title" style="fill:#BAB1E2">SystemBus owns</text>
+    <text x="1264" y="237" class="box-title" style="fill:#5C547E">SystemBus owns</text>
 
     <!-- SystemBus owned components -->
     <rect x="1262" y="256" width="120" height="28" class="box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
@@ -170,10 +170,10 @@
     <text x="1452" y="275" text-anchor="middle" class="note-text" style="fill:#0E542E">APU</text>
 
     <rect x="1262" y="292" width="250" height="28" class="box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
-    <text x="1387" y="311" text-anchor="middle" class="note-text" style="fill:#7E5D0F">Mapper (cartridge)</text>
+    <text x="1387" y="311" text-anchor="middle" class="note-text" style="fill:#7E5D0F">Mapper (Cartridge)</text>
 
     <rect x="1262" y="328" width="138" height="28" class="box" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
-    <text x="1331" y="347" text-anchor="middle" class="note-text" style="fill:#5C547E">2 KiB work RAM</text>
+    <text x="1331" y="347" text-anchor="middle" class="note-text" style="fill:#5C547E">2 KiB Work RAM</text>
 
     <rect x="1408" y="328" width="104" height="28" class="box" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
     <text x="1460" y="347" text-anchor="middle" class="note-text" style="fill:#5C547E">Controllers</text>
@@ -184,8 +184,8 @@
 
   <!-- Panel 3: Outside -->
   <g id="panel-outside">
-    <rect x="1060" y="444" width="500" height="224" class="panel"/>
-    <rect x="1060" y="444" width="500" height="32" class="panel-head"/>
+    <rect x="1060" y="444" width="500" height="224" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1060" y="444" width="500" height="32" class="panel-head" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="1060" y1="476" x2="1560" y2="476" class="divider"/>
     <text x="1076" y="465" class="panel-title">Outside</text>
 
@@ -196,21 +196,21 @@
 
     <!-- Hosted service (Cloudflare Worker) -->
     <rect x="1080" y="568" width="460" height="84" class="box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
-    <text x="1096" y="592" class="box-title" style="fill:#785F22">Hosted service (Cloudflare Worker)</text>
+    <text x="1096" y="592" class="box-title" style="fill:#785F22">Hosted Service (Cloudflare Worker)</text>
     <text x="1096" y="616" class="note-text" style="fill:#24242B">lobby, TURN, spectate relay</text>
     <text x="1096" y="636" class="note-text" style="fill:#24242B">challenges, RetroAchievements proxy</text>
   </g>
 
   <!-- Panel 4: Crates -->
   <g id="panel-crates">
-    <rect x="40" y="684" width="1520" height="176" class="panel"/>
-    <rect x="40" y="684" width="1520" height="32" class="panel-head"/>
+    <rect x="40" y="684" width="1520" height="176" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="40" y="684" width="1520" height="32" class="panel-head" style="fill:#2B5D96;fill-opacity:1"/>
     <line x1="40" y1="716" x2="1560" y2="716" class="divider"/>
     <text x="56" y="705" class="panel-title">Crates</text>
 
     <!-- Row 1: no_std chip stack -->
-    <rect x="60" y="728" width="180" height="34" class="box-category"/>
-    <text x="150" y="750" text-anchor="middle" class="box-title">no_std chip stack</text>
+    <rect x="60" y="728" width="180" height="34" class="box-category" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="150" y="750" text-anchor="middle" class="box-title" style="fill:#24242B">no_std chip stack</text>
     <line x1="240" y1="745" x2="262" y2="745" class="connector" marker-end="url(#arrow)" style="stroke:#E36777"/>
 
     <rect x="264" y="728" width="244" height="34" class="box" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
@@ -229,27 +229,27 @@
     <text x="1418" y="750" text-anchor="middle" class="body-text" style="fill:#5C547E">rustynes-core</text>
 
     <!-- Row 2: tools -->
-    <rect x="60" y="772" width="180" height="34" class="box-category"/>
-    <text x="150" y="794" text-anchor="middle" class="box-title">Tools</text>
+    <rect x="60" y="772" width="180" height="34" class="box-category" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="150" y="794" text-anchor="middle" class="box-title" style="fill:#24242B">Tools</text>
     <line x1="240" y1="789" x2="262" y2="789" class="connector" marker-end="url(#arrow)"/>
 
-    <rect x="264" y="772" width="201" height="34" class="box"/>
-    <text x="364.5" y="794" text-anchor="middle" class="body-text">script</text>
+    <rect x="264" y="772" width="201" height="34" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="364.5" y="794" text-anchor="middle" class="body-text" style="fill:#24242B">script</text>
 
-    <rect x="479" y="772" width="201" height="34" class="box"/>
-    <text x="579.5" y="794" text-anchor="middle" class="body-text">mcp</text>
+    <rect x="479" y="772" width="201" height="34" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="579.5" y="794" text-anchor="middle" class="body-text" style="fill:#24242B">mcp</text>
 
-    <rect x="694" y="772" width="201" height="34" class="box"/>
-    <text x="794.5" y="794" text-anchor="middle" class="body-text">dap</text>
+    <rect x="694" y="772" width="201" height="34" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="794.5" y="794" text-anchor="middle" class="body-text" style="fill:#24242B">dap</text>
 
     <rect x="909" y="772" width="201" height="34" class="box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
     <text x="1009.5" y="794" text-anchor="middle" class="body-text" style="fill:#785F22">netplay</text>
 
-    <rect x="1124" y="772" width="201" height="34" class="box"/>
-    <text x="1224.5" y="794" text-anchor="middle" class="body-text">probe</text>
+    <rect x="1124" y="772" width="201" height="34" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1224.5" y="794" text-anchor="middle" class="body-text" style="fill:#24242B">probe</text>
 
-    <rect x="1339" y="772" width="201" height="34" class="box"/>
-    <text x="1439.5" y="794" text-anchor="middle" class="body-text">gamedb</text>
+    <rect x="1339" y="772" width="201" height="34" class="box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1439.5" y="794" text-anchor="middle" class="body-text" style="fill:#24242B">gamedb</text>
 
     <!-- Row 3: hosts -->
     <rect x="60" y="816" width="180" height="34" class="box-category" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
@@ -266,5 +266,5 @@
     <text x="1332" y="838" text-anchor="middle" class="body-text" style="fill:#31255B">mobile (Android, iOS)</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1131.3" y="70.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1148.3" y="80.0" fill="#D3D8E0">cpu</text><rect x="1182.3" y="70.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1199.3" y="80.0" fill="#D3D8E0">ppu</text><rect x="1234.1" y="70.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1251.1" y="80.0" fill="#D3D8E0">apu</text><rect x="1285.8" y="70.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1302.8" y="80.0" fill="#D3D8E0">cartridge</text><rect x="1363.7" y="70.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1380.7" y="80.0" fill="#D3D8E0">bus</text><rect x="1414.4" y="70.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1431.4" y="80.0" fill="#D3D8E0">frontend</text><rect x="1489.6" y="70.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1506.6" y="80.0" fill="#D3D8E0">service</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1122.9" y="70.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1139.9" y="80.0" fill="#D3D8E0">CPU</text><rect x="1176.1" y="70.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1193.1" y="80.0" fill="#D3D8E0">PPU</text><rect x="1228.2" y="70.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1245.2" y="80.0" fill="#D3D8E0">APU</text><rect x="1281.2" y="70.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1298.2" y="80.0" fill="#D3D8E0">Cartridge</text><rect x="1360.6" y="70.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1377.6" y="80.0" fill="#D3D8E0">Bus</text><rect x="1411.8" y="70.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1428.8" y="80.0" fill="#D3D8E0">Frontend</text><rect x="1488.4" y="70.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1505.4" y="80.0" fill="#D3D8E0">Service</text></g>
 </svg>

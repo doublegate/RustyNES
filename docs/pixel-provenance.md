@@ -30,22 +30,22 @@ Where the answer comes from:
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart TB
-  subgraph CPU["CPU side"]
+  subgraph CPU["CPU Side"]
     direction LR
     P1["Each instruction: its PC<br/>and cycle become the<br/>write context"]
     P2["$4014 freezes the<br/>context for the OAM DMA"]
   end
-  subgraph PPU["PPU side"]
+  subgraph PPU["PPU Side"]
     direction LR
     W["Each store is stamped with<br/>who wrote it: nametable and<br/>attribute RAM, palette, OAM"]
     F["Background fetches carry<br/>their tile and attribute<br/>addresses"]
-    X["Each dot emitted: a<br/>provenance record (when<br/>the frame is armed)"]
+    X["Each Dot Emitted: A<br/>Provenance Record (When<br/>the Frame Is Armed)"]
     W --> X
     F --> X
   end
   P1 --> W
   P2 --> W
-  X --> FR[("The frame's<br/>provenance records")]
+  X --> FR[("The Frame's<br/>Provenance Records")]
   FR --> PAN["Pixel Provenance panel:<br/>click a pixel, or type<br/>its coordinates"]
   PAN --> OUT["Tile, palette entry, and<br/>the CPU writes behind them"]
   %% style: subject classes (docs/images/STYLE.md)

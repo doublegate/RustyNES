@@ -88,7 +88,7 @@ L 0 3.5
      </g>
     </g>
     <g id="text_2">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="348.336" y="169.686594" transform="rotate(-0 348.336 169.686594)">CPU cycles after the sequencer resets (NTSC and Dendy)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="348.336" y="169.686594" transform="rotate(-0 348.336 169.686594)">CPU Cycles After the Sequencer Resets (NTSC and Dendy)</text>
     </g>
    </g>
    <g id="matplotlib.axis_2"/>
@@ -274,11 +274,11 @@ z
    <g id="legend_1">
     <g id="line2d_22">
      <g>
-      <use xlink:href="#m678b8be228" x="120.55747" y="189.544468" style="fill: #0e542e; stroke: #0e542e"/>
+      <use xlink:href="#m678b8be228" x="115.659619" y="189.544468" style="fill: #0e542e; stroke: #0e542e"/>
      </g>
     </g>
     <g id="text_16">
-     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="134.05747" y="192.169468" transform="rotate(-0 134.05747 192.169468)">quarter frame: envelopes, triangle linear counter</text>
+     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="129.159619" y="192.169468" transform="rotate(-0 129.159619 192.169468)">Quarter Frame: Envelopes, Triangle Linear Counter</text>
     </g>
     <g id="line2d_23">
      <defs>
@@ -290,19 +290,19 @@ z
 " style="stroke: #17874a; stroke-linejoin: miter"/>
      </defs>
      <g>
-      <use xlink:href="#md590c1d54f" x="120.55747" y="200.795054" style="fill: #17874a; stroke: #17874a; stroke-linejoin: miter"/>
+      <use xlink:href="#md590c1d54f" x="115.659619" y="200.795054" style="fill: #17874a; stroke: #17874a; stroke-linejoin: miter"/>
      </g>
     </g>
     <g id="text_17">
-     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="134.05747" y="203.420054" transform="rotate(-0 134.05747 203.420054)">half frame: quarter + length counters, sweeps</text>
+     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="129.159619" y="203.420054" transform="rotate(-0 129.159619 203.420054)">Half Frame: Quarter + Length Counters, Sweeps</text>
     </g>
     <g id="line2d_24">
      <g>
-      <use xlink:href="#m792fa0951b" x="340.823095" y="189.544468" style="fill: #5c547e; stroke: #5c547e; stroke-linejoin: miter"/>
+      <use xlink:href="#m792fa0951b" x="342.065869" y="189.544468" style="fill: #5c547e; stroke: #5c547e; stroke-linejoin: miter"/>
      </g>
     </g>
     <g id="text_18">
-     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="354.323095" y="192.169468" transform="rotate(-0 354.323095 192.169468)">frame IRQ flag set (unless $4017 bit 6 inhibits it)</text>
+     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="355.565869" y="192.169468" transform="rotate(-0 355.565869 192.169468)">Frame IRQ Flag Set (unless $4017 bit 6 inhibits it)</text>
     </g>
    </g>
   </g>

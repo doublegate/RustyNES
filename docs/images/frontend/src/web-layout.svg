@@ -30,7 +30,7 @@
     <!-- =================================================================== -->
     <g id="browser-window">
       <!-- Outer browser window frame -->
-      <rect x="36" y="30" width="944" height="930" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#B5ADD2"/>
+      <rect x="36" y="30" width="944" height="930" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#B5ADD2;fill:#1A4475;fill-opacity:1"/>
 
       <!-- Browser window title bar -->
       <line x1="36" y1="62" x2="980" y2="62" stroke="#FFFFFF" stroke-width="1" style="stroke:#B5ADD2"/>
@@ -54,7 +54,7 @@
 
       <!-- 3. Emulator canvas (egui shell inside) -->
       <g id="emulator-canvas">
-        <rect x="52" y="156" width="912" height="314" fill="#0c2647" stroke="#FFFFFF" stroke-width="1.5"/>
+        <rect x="52" y="156" width="912" height="314" fill="#0c2647" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
 
         <!-- egui menu bar -->
         <line x1="52" y1="186" x2="964" y2="186" stroke="#FFFFFF" stroke-width="1"/>
@@ -200,7 +200,7 @@
     <!-- RIGHT COLUMN TOP: NETPLAY (BROWSER) EGUI WINDOW                     -->
     <!-- =================================================================== -->
     <g id="netplay-window">
-      <rect x="1004" y="30" width="560" height="366" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E3B341"/>
+      <rect x="1004" y="30" width="560" height="366" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#E3B341;fill:#1A4475;fill-opacity:1"/>
       <line x1="1004" y1="62" x2="1564" y2="62" stroke="#FFFFFF" stroke-width="1" style="stroke:#E3B341"/>
       <text x="1018" y="50" font-size="14" font-weight="bold" style="fill:#E3B341">Netplay (browser)</text>
 
@@ -249,7 +249,7 @@
     <!-- RIGHT COLUMN MIDDLE: EGUI SHELL MENU & PANEL DIFFERENCES            -->
     <!-- =================================================================== -->
     <g id="egui-shell-panel">
-      <rect x="1004" y="408" width="560" height="430" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#B5ADD2"/>
+      <rect x="1004" y="408" width="560" height="430" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="stroke:#B5ADD2;fill:#1A4475;fill-opacity:1"/>
       <line x1="1004" y1="438" x2="1564" y2="438" stroke="#FFFFFF" stroke-width="1" style="stroke:#B5ADD2"/>
       <text x="1018" y="427" font-size="14" font-weight="bold" style="fill:#B5ADD2">egui shell inside the canvas</text>
 

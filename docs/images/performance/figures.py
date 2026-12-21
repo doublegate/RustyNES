@@ -79,7 +79,7 @@ def breakdown():
         ax.text(p + 0.8, i, f"{p:g}%", va="center", fontsize=8, color=INK)
     ax.invert_yaxis()
     ax.set_xlim(0, 60)
-    ax.set_xlabel("share of a frame (%), by source file")
+    ax.set_xlabel("Share of a Frame (%), by Source File")
     ax.set_title("Where a frame goes (v2.3.1, nestest, 1500 frames)", color=INK)
     save(fig, "frame-breakdown.svg")
 
@@ -100,8 +100,8 @@ def counters():
     ax.set_yticks(list(y), names)
     ax.invert_yaxis()
     ax.set_xlim(0, 60)
-    ax.set_xlabel("user-mode instructions per frame (millions)")
-    ax.set_title("v3.8.0 against v3.7.6: instructions per frame", color=INK)
+    ax.set_xlabel("User-Mode Instructions per Frame (Millions)")
+    ax.set_title("v3.8.0 Against v3.7.6: Instructions per Frame", color=INK)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=2, frameon=False, fontsize=8)
     save(fig, "counters-v380.svg")
 
@@ -125,8 +125,8 @@ def lock_waits():
     ax.invert_yaxis()
     ax.set_xlim(0.001, 200)
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g} s"))
-    ax.set_xlabel("longest wait for one emulator lock (log scale)")
-    ax.set_title("The window's wait for the emulator lock (#799)", color=INK)
+    ax.set_xlabel("Longest Wait for One Emulator Lock (Log Scale)")
+    ax.set_title("The Window's Wait for the Emulator Lock (#799)", color=INK)
     save(fig, "lock-waits-799.svg")
 
 

@@ -43,6 +43,9 @@ def _load(name: str):
 
 
 P = _load("palette")
+TC = _load("title_case")
+CHANGES: list[str] = []  # title-case changes, printed for review
+TITLES_ONLY = "--titles-only" in sys.argv  # for blocks styled by hand
 RB = _load("recolor_blueprint")
 R = P.RAMP
 
@@ -150,6 +153,48 @@ def _front_matter_config(lines: list[str]) -> dict:
     return root.get("config", {})
 
 
+QUOTED_RE = re.compile(
+    r"(?<![\w-])([A-Za-z_]\w*)\s*(?:\[\[|\[\(|\(\[|\(\(|\[/|\[|\(|\{\{|\{|>)\"(.*?)\""
+)
+
+
+def _title_label(label: str) -> str:
+    """Title-case a node label that is a name (STYLE.md, "Roles"), line by line.
+
+    A label that reads as a sentence, or starts with code or a crate name,
+    keeps its case.
+    """
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", label)).strip()
+    if not plain:
+        return label
+    first = plain.split()[0]
+    if (
+        re.search(r"[_:/.$#<>\[\]=*`(){}]", first)
+        or first.startswith("rustynes")
+        or not TC.is_title(plain)
+    ):
+        return label
+    parts = label.split("<br/>")
+    new = "<br/>".join(TC.title_case(p, k == 0) if p.strip() else p for k, p in enumerate(parts))
+    if new != label:
+        CHANGES.append(f"{plain!r} -> {re.sub(r'<[^>]+>', ' ', new)!r}")
+    return new
+
+
+def _title_line(ln: str) -> str:
+    m = SUBGRAPH_RE.match(ln)
+    if m and m.group(2):
+        a, b = m.span(2)
+        return ln[:a] + _title_label(m.group(2)) + ln[b:]
+    out, k = [], 0
+    for m in QUOTED_RE.finditer(ln):
+        a, b = m.span(2)
+        out.append(ln[k:a] + _title_label(m.group(2)))
+        k = b
+    out.append(ln[k:])
+    return "".join(out)
+
+
 def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str, list[str]]]:
     # Undo a previous run: our marked lines and the sequence rect indentation.
     body: list[str] = []
@@ -191,6 +236,8 @@ def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str,
             found.setdefault(subj, []).append(ident)
 
     if kind in ("flowchart", "graph"):
+        body = [body[0]] + [_title_line(ln) for ln in body[1:]] if body else body
+        out = [head, *body]
         for ln in body[1:]:
             m = SUBGRAPH_RE.match(ln)
             if m:
@@ -234,7 +281,21 @@ def process(path: Path, write: bool) -> list[str]:
             j = i + 1
             while lines[j].strip() != "```":
                 j += 1
-            new, found = style_block(lines[i + 1 : j], path.name)
+            if TITLES_ONLY:
+                # Hand-styled blocks: only the node titles change.
+                block = lines[i + 1 : j]
+                kind = next(
+                    (
+                        x.split()[0]
+                        for x in block
+                        if x.strip() and not x.strip().startswith(("%%", "---"))
+                    ),
+                    "",
+                )
+                new = [_title_line(x) if kind in ("flowchart", "graph") else x for x in block]
+                found: dict[str, list[str]] = {}
+            else:
+                new, found = style_block(lines[i + 1 : j], path.name)
             out += new
             notes.append(f"{path}:{i + 1}: {dict(found) or '-'}")
             i = j
@@ -252,6 +313,8 @@ def main(argv: list[str]) -> int:
         if not a.startswith("--"):
             for n in process(Path(a), write):
                 print(n)
+    for c in CHANGES:
+        print("    title:", c)
     return 0
 
 

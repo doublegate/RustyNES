@@ -127,7 +127,7 @@
 
   <!-- TITLE BLOCK -->
   <g id="title-block">
-    <rect x="50" y="48" width="1500" height="92" class="panel"/>
+    <rect x="50" y="48" width="1500" height="92" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="58" y1="56" x2="58" y2="132" stroke="#FFFFFF" stroke-width="2.5"/>
     <text x="76" y="88" class="title">RUSTYNES PERFORMANCE: MEASURE, THEN DECIDE</text>
     <text x="76" y="120" class="subtitle">v3.8.0 "Slipstream" - frame cost and the measurement rules</text>
@@ -135,9 +135,9 @@
 
   <!-- PANEL 1: FRAME COST -->
   <g id="panel-frame-cost">
-    <rect x="50" y="160" width="840" height="330" class="panel"/>
+    <rect x="50" y="160" width="840" height="330" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="50" y1="198" x2="890" y2="198" class="panel-divider"/>
-    <text x="70" y="184" class="panel-heading">Frame cost (last full table: the v2.7.0 core, i9-10850K, 2026-09-23)</text>
+    <text x="70" y="184" class="panel-heading">Frame Cost (last full table: the v2.7.0 core, i9-10850K, 2026-09-23)</text>
 
     <!-- 10 ms ceiling reference line (x = 290 + 10 * 28.8479 = 578) -->
     <text x="578" y="226" text-anchor="middle" class="label-sm">absolute ceiling: 10 ms a frame</text>
@@ -148,33 +148,33 @@
 
     <!-- Row 1: nestest (fast dot path, shipped) 3.950 ms -> 114 px -->
     <text x="278" y="266" text-anchor="end" class="label-sm">nestest (fast dot path, shipped)</text>
-    <rect x="290" y="250" width="114" height="22" class="bar-emphasis"/>
+    <rect x="290" y="250" width="114" height="22" class="bar-emphasis" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="416" y="266" class="label-sm-strong">3.950 ms</text>
 
     <!-- Row 2: nestest (exact path) 4.458 ms -> 129 px -->
     <text x="278" y="308" text-anchor="end" class="label-sm">nestest (exact path)</text>
-    <rect x="290" y="292" width="129" height="22" class="bar"/>
+    <rect x="290" y="292" width="129" height="22" class="bar" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="431" y="308" class="label-sm">4.458 ms</text>
 
     <!-- Row 3: flowing_palette (fast) 2.654 ms -> 77 px -->
     <text x="278" y="350" text-anchor="end" class="label-sm">flowing_palette (fast)</text>
-    <rect x="290" y="334" width="77" height="22" class="bar-emphasis"/>
+    <rect x="290" y="334" width="77" height="22" class="bar-emphasis" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="379" y="350" class="label-sm-strong">2.654 ms</text>
 
     <!-- Row 4: flowing_palette (exact) 2.672 ms -> 77 px -->
     <text x="278" y="392" text-anchor="end" class="label-sm">flowing_palette (exact)</text>
-    <rect x="290" y="376" width="77" height="22" class="bar"/>
+    <rect x="290" y="376" width="77" height="22" class="bar" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="379" y="392" class="label-sm">2.672 ms</text>
 
     <!-- Row 5: One NTSC frame 16.639 ms -> 480 px -->
-    <text x="278" y="441" text-anchor="end" class="label-sm-strong">One NTSC frame</text>
-    <rect x="290" y="424" width="480" height="24" class="bar-budget"/>
+    <text x="278" y="441" text-anchor="end" class="label-sm-strong">One NTSC Frame</text>
+    <rect x="290" y="424" width="480" height="24" class="bar-budget" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="782" y="441" class="label-sm-strong">16.639 ms</text>
   </g>
 
   <!-- PANEL 2: WHERE A FRAME GOES -->
   <g id="panel-frame-breakdown">
-    <rect x="910" y="160" width="640" height="330" class="panel"/>
+    <rect x="910" y="160" width="640" height="330" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="910" y1="198" x2="1550" y2="198" class="panel-divider"/>
     <text x="930" y="184" class="panel-heading">Where a frame goes (v2.3.1, nestest)</text>
 
@@ -204,7 +204,7 @@
 
     <!-- std inlined 6.7% -> 47 px -->
     <text x="1058" y="400" text-anchor="end" class="label">std inlined</text>
-    <rect x="1070" y="384" width="47" height="22" class="bar"/>
+    <rect x="1070" y="384" width="47" height="22" class="bar" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="1129" y="400" class="label">6.7%</text>
 
     <!-- mappers 2.5% -> 18 px -->
@@ -215,15 +215,15 @@
 
   <!-- PANEL 3: THE RULES (ORDERED PATH) -->
   <g id="panel-rules">
-    <rect x="50" y="510" width="1500" height="180" class="panel"/>
+    <rect x="50" y="510" width="1500" height="180" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="50" y1="548" x2="1550" y2="548" class="panel-divider"/>
     <text x="70" y="534" class="panel-heading">Rules</text>
 
     <!-- Step 1 -->
-    <rect x="74" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="74" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="90" y="586" text-anchor="middle" class="label-strong">1</text>
-    <text x="88" y="614" class="label-sm-strong">Profile first</text>
+    <rect x="74" y="568" width="260" height="102" class="inner-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <rect x="74" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="90" y="586" text-anchor="middle" class="label-strong" style="fill:#24242B">1</text>
+    <text x="88" y="614" class="label-sm-strong">Profile First</text>
     <text x="88" y="634" class="label-sm">(frame_breakdown.sh,</text>
     <text x="88" y="654" class="label-sm">perf, counters)</text>
 
@@ -231,28 +231,28 @@
     <line x1="334" y1="619" x2="370" y2="619" class="connector" marker-end="url(#arrow)"/>
 
     <!-- Step 2 -->
-    <rect x="372" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="372" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="388" y="586" text-anchor="middle" class="label-strong">2</text>
-    <text x="386" y="632" class="label-sm-strong">One change at a time</text>
+    <rect x="372" y="568" width="260" height="102" class="inner-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <rect x="372" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="388" y="586" text-anchor="middle" class="label-strong" style="fill:#24242B">2</text>
+    <text x="386" y="632" class="label-sm-strong">One Change at a Time</text>
 
     <!-- Arrow 2 -> 3 -->
     <line x1="632" y1="619" x2="668" y2="619" class="connector" marker-end="url(#arrow)"/>
 
     <!-- Step 3 -->
-    <rect x="670" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="670" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="686" y="586" text-anchor="middle" class="label-strong">3</text>
-    <text x="684" y="622" class="label-sm-strong">Byte-identical output</text>
+    <rect x="670" y="568" width="260" height="102" class="inner-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <rect x="670" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="686" y="586" text-anchor="middle" class="label-strong" style="fill:#24242B">3</text>
+    <text x="684" y="622" class="label-sm-strong">Byte-Identical Output</text>
     <text x="684" y="644" class="label-sm">(test ROMs, goldens)</text>
 
     <!-- Arrow 3 -> 4 -->
     <line x1="930" y1="619" x2="966" y2="619" class="connector" marker-end="url(#arrow)"/>
 
     <!-- Step 4 -->
-    <rect x="968" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="968" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="984" y="586" text-anchor="middle" class="label-strong">4</text>
+    <rect x="968" y="568" width="260" height="102" class="inner-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <rect x="968" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="984" y="586" text-anchor="middle" class="label-strong" style="fill:#24242B">4</text>
     <text x="982" y="614" class="label-sm">ab_check.sh against the</text>
     <text x="982" y="634" class="label-sm">reference, with its</text>
     <text x="982" y="654" class="label-sm">self-control, twice</text>
@@ -261,43 +261,43 @@
     <line x1="1228" y1="619" x2="1264" y2="619" class="connector" marker-end="url(#arrow)"/>
 
     <!-- Step 5 -->
-    <rect x="1266" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="1266" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
-    <text x="1282" y="586" text-anchor="middle" class="label-strong">5</text>
-    <text x="1280" y="622" class="label-sm-strong">Adopt or reject, and</text>
-    <text x="1280" y="644" class="label-sm-strong">record the number</text>
+    <rect x="1266" y="568" width="260" height="102" class="inner-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <rect x="1266" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="1282" y="586" text-anchor="middle" class="label-strong" style="fill:#24242B">5</text>
+    <text x="1280" y="622" class="label-sm-strong">Adopt or Reject, and</text>
+    <text x="1280" y="644" class="label-sm-strong">Record the Number</text>
   </g>
 
   <!-- PANEL 4: v3.8.0 AGAINST v3.7.6 -->
   <g id="panel-comparison">
-    <rect x="50" y="710" width="740" height="140" class="panel"/>
+    <rect x="50" y="710" width="740" height="140" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="50" y1="748" x2="790" y2="748" class="panel-divider"/>
     <text x="70" y="734" class="panel-heading">v3.8.0 against v3.7.6</text>
 
-    <rect x="70" y="762" width="700" height="34" class="inner-box"/>
-    <text x="86" y="784" class="label-strong">Instructions per frame +0.30% to +0.78%</text>
+    <rect x="70" y="762" width="700" height="34" class="inner-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="86" y="784" class="label-strong">Instructions per Frame +0.30% to +0.78%</text>
     <!-- Visual scale strip: full width 240 px = 2%; +0.30% to +0.78% = x 546..604 -->
     <line x1="510" y1="779" x2="750" y2="779" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.45"/>
     <line x1="510" y1="772" x2="510" y2="786" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.7"/>
     <line x1="750" y1="772" x2="750" y2="786" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.7"/>
-    <rect x="546" y="773" width="58" height="12" class="bar-emphasis"/>
+    <rect x="546" y="773" width="58" height="12" class="bar-emphasis" style="fill:#A9C6EA;fill-opacity:1"/>
 
-    <rect x="70" y="804" width="700" height="34" class="inner-box"/>
-    <text x="86" y="826" class="label">No timing verdict; nothing slower than about 2% reproduces</text>
+    <rect x="70" y="804" width="700" height="34" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="86" y="826" class="label" style="fill:#24242B">No timing verdict; nothing slower than about 2% reproduces</text>
   </g>
 
   <!-- PANEL 5: CI GATES -->
   <g id="panel-ci-gates">
-    <rect x="810" y="710" width="740" height="140" class="panel"/>
+    <rect x="810" y="710" width="740" height="140" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="810" y1="748" x2="1550" y2="748" class="panel-divider"/>
-    <text x="830" y="734" class="panel-heading">CI gates</text>
+    <text x="830" y="734" class="panel-heading">CI Gates</text>
 
-    <rect x="830" y="762" width="700" height="34" class="inner-box"/>
-    <text x="846" y="784" class="label-strong">Absolute ceiling: 10 ms a frame</text>
+    <rect x="830" y="762" width="700" height="34" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="846" y="784" class="label-strong" style="fill:#24242B">Absolute Ceiling: 10 ms a Frame</text>
 
-    <rect x="830" y="804" width="700" height="34" class="inner-box"/>
-    <text x="846" y="826" class="label">Relative check: no more than 10% slower than the base commit</text>
+    <rect x="830" y="804" width="700" height="34" class="inner-box" style="fill:#A9C6EA;fill-opacity:1"/>
+    <text x="846" y="826" class="label" style="fill:#24242B">Relative check: no more than 10% slower than the base commit</text>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1264.9" y="88.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1281.9" y="98.0" fill="#D3D8E0">cpu</text><rect x="1315.9" y="88.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1332.9" y="98.0" fill="#D3D8E0">ppu</text><rect x="1367.7" y="88.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1384.7" y="98.0" fill="#D3D8E0">apu</text><rect x="1419.4" y="88.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1436.4" y="98.0" fill="#D3D8E0">cartridge</text><rect x="1497.3" y="88.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1514.3" y="98.0" fill="#D3D8E0">bus</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1259.1" y="88.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1276.1" y="98.0" fill="#D3D8E0">CPU</text><rect x="1312.2" y="88.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1329.2" y="98.0" fill="#D3D8E0">PPU</text><rect x="1364.4" y="88.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1381.4" y="98.0" fill="#D3D8E0">APU</text><rect x="1417.4" y="88.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1434.4" y="98.0" fill="#D3D8E0">Cartridge</text><rect x="1496.8" y="88.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1513.8" y="98.0" fill="#D3D8E0">Bus</text></g>
 </svg>

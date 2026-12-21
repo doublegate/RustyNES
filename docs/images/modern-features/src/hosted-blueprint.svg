@@ -87,16 +87,16 @@
 
   <!-- Title Block -->
   <g id="title-block">
-    <rect x="50" y="50" width="1500" height="92" fill="#0c2648" fill-opacity="0.6" stroke="#FFFFFF" stroke-width="1.25"/>
-    <rect x="50" y="50" width="6" height="92" fill="#FFFFFF" fill-opacity="0.85"/>
+    <rect x="50" y="50" width="1500" height="92" fill="#0c2648" fill-opacity="0.6" stroke="#FFFFFF" stroke-width="1.25" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="50" y="50" width="6" height="92" fill="#FFFFFF" fill-opacity="0.85" style="fill:#A9C6EA;fill-opacity:1"/>
     <text x="76" y="92" class="title">THE HOSTED SERVICE</text>
     <text x="76" y="124" class="subtitle">one Cloudflare Worker for the RustyNES clients (since v3.4.0)</text>
   </g>
 
   <!-- Panel 1: Clients -->
   <g id="clients-panel">
-    <rect x="50" y="164" width="230" height="460" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15"/>
-    <rect x="50" y="164" width="230" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15"/>
+    <rect x="50" y="164" width="230" height="460" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="50" y="164" width="230" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="68" y="188" class="panel-title">Clients</text>
 
     <!-- Client boxes -->
@@ -147,14 +147,14 @@
 
   <!-- Panel 2: Routes -->
   <g id="routes-panel">
-    <rect x="690" y="164" width="860" height="460" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15"/>
-    <rect x="690" y="164" width="860" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15"/>
+    <rect x="690" y="164" width="860" height="460" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="690" y="164" width="860" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="714" y="188" class="panel-title">Routes</text>
 
     <!-- Route 1: /signal -->
     <g>
-      <rect x="714" y="219" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1"/>
-      <rect x="714" y="219" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6"/>
+      <rect x="714" y="219" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="714" y="219" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="734" y="244" class="route-path">/signal</text>
       <text x="734" y="268" class="route-desc">the netplay lobby (a Durable Object, WebSocket)</text>
     </g>
@@ -169,8 +169,8 @@
 
     <!-- Route 3: /ra/dorequest.php -->
     <g>
-      <rect x="714" y="379" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1"/>
-      <rect x="714" y="379" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6"/>
+      <rect x="714" y="379" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="714" y="379" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="734" y="404" class="route-path">/ra/dorequest.php</text>
       <text x="734" y="428" class="route-desc">the RetroAchievements proxy (allowlisted; off until RetroAchievements answers)</text>
     </g>
@@ -185,8 +185,8 @@
 
     <!-- Route 5: /challenge/... -->
     <g>
-      <rect x="714" y="539" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1"/>
-      <rect x="714" y="539" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6"/>
+      <rect x="714" y="539" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="714" y="539" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="734" y="564" class="route-path">/challenge/...</text>
       <text x="734" y="588" class="route-desc">seeds, shared races, result boards (v3.8.0)</text>
     </g>
@@ -210,14 +210,14 @@
 
   <!-- Panel 3: Rules -->
   <g id="rules-panel">
-    <rect x="50" y="646" width="1500" height="204" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15"/>
-    <rect x="50" y="646" width="1500" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15"/>
+    <rect x="50" y="646" width="1500" height="204" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="50" y="646" width="1500" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15" style="fill:#2B5D96;fill-opacity:1"/>
     <text x="70" y="670" class="panel-title">Rules</text>
 
     <!-- Row 1 of Rules -->
     <g>
-      <rect x="70" y="698" width="460" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1"/>
-      <rect x="70" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6"/>
+      <rect x="70" y="698" width="460" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="70" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="90" y="734" class="rule-text">The service is public, so every route has limits</text>
     </g>
 
@@ -229,27 +229,27 @@
     </g>
 
     <g>
-      <rect x="1056" y="698" width="474" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1"/>
-      <rect x="1056" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6"/>
+      <rect x="1056" y="698" width="474" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="1056" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="1076" y="722" class="rule-text">Daily counts are deleted within an hour</text>
       <text x="1076" y="744" class="rule-text">after each UTC day ends</text>
     </g>
 
     <!-- Row 2 of Rules -->
     <g>
-      <rect x="70" y="773" width="950" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1"/>
-      <rect x="70" y="773" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6"/>
+      <rect x="70" y="773" width="950" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="70" y="773" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
       <text x="90" y="797" class="rule-text">The service holds no ROM and cannot replay a run:</text>
       <text x="90" y="819" class="rule-text">every listed time is unverified until the player's own copy replays it (Check)</text>
     </g>
 
     <g>
-      <rect x="1038" y="773" width="492" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1"/>
-      <rect x="1038" y="773" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6"/>
-      <text x="1058" y="797" class="rule-lead">Kill switches:</text>
+      <rect x="1038" y="773" width="492" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="1038" y="773" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A9C6EA;fill-opacity:1"/>
+      <text x="1058" y="797" class="rule-lead">Kill Switches:</text>
       <text x="1058" y="819" class="rule-text">TURN, the RetroAchievements proxy, challenges</text>
     </g>
   </g>
   <!-- Color key (docs/images/STYLE.md) -->
-  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1404.4" y="90.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1421.4" y="100.0" fill="#D3D8E0">frontend</text><rect x="1479.6" y="90.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1496.6" y="100.0" fill="#D3D8E0">service</text></g>
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1401.8" y="90.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1418.8" y="100.0" fill="#D3D8E0">Frontend</text><rect x="1478.4" y="90.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1495.4" y="100.0" fill="#D3D8E0">Service</text></g>
 </svg>

@@ -77,23 +77,23 @@ over your picture where your camera would see them.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  subgraph You["Your console"]
+  subgraph You["Your Console"]
     direction TB
-    P["Controller input"] --> N1["Nes (main)"]
+    P["Controller Input"] --> N1["Nes (Main)"]
     N1 --> F1["Framebuffer"]
   end
-  subgraph Ghost["Ghost console"]
+  subgraph Ghost["Ghost Console"]
     direction TB
-    M[".rnm input, frame N"] --> N2["Nes (ghost)"]
-    N2 --> H["RAM hash, every 30 frames"]
-    N2 --> O2["Ghost sprites"]
+    M[".rnm input, frame N"] --> N2["Nes (Ghost)"]
+    N2 --> H["RAM Hash, Every 30 Frames"]
+    N2 --> O2["Ghost Sprites"]
   end
   H --> C{"Matches the .race.toml record?"}
-  C -- no --> S["Stop the ghost, say why"]
-  C -- yes --> D["Draw ghost sprites"]
+  C -- no --> S["Stop the Ghost, Say Why"]
+  C -- yes --> D["Draw Ghost Sprites"]
   O2 --> D
-  G["Ghost map: player sprites, camera, goal"] --> D
-  F1 --> X["Your frame + translucent ghost"]
+  G["Ghost Map: Player Sprites, Camera, Goal"] --> D
+  F1 --> X["Your Frame + Translucent Ghost"]
   D --> X
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
@@ -203,7 +203,7 @@ spectate relay and the challenges.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  C["RustyNES clients"] --> W["Cloudflare Worker<br/>(limits on every route)"]
+  C["RustyNES Clients"] --> W["Cloudflare Worker<br/>(Limits on Every Route)"]
   W --> L["/signal<br/>netplay lobby"]
   W --> T["/turn-credentials<br/>TURN"]
   W --> RA["/ra/dorequest.php<br/>RA proxy"]
@@ -251,16 +251,16 @@ and protocol 10 adds desync forensics and spectating through the edge relay.
 flowchart TB
   subgraph PeerA["Peer A"]
     direction TB
-    IA["Local input"] --> RA1["RollbackSession<br/>(snapshot ring)"]
+    IA["Local Input"] --> RA1["RollbackSession<br/>(Snapshot Ring)"]
     RA1 --> EA["Nes"]
   end
   subgraph PeerB["Peer B"]
     direction TB
-    IB["Local input"] --> RB1["RollbackSession<br/>(snapshot ring)"]
+    IB["Local Input"] --> RB1["RollbackSession<br/>(Snapshot Ring)"]
     RB1 --> EB["Nes"]
   end
   RA1 <-- "UDP or WebRTC, authenticated" --> RB1
-  RA1 -- "confirmed inputs" --> REL["Edge spectate relay"]
+  RA1 -- "confirmed inputs" --> REL["Edge Spectate Relay"]
   REL -- "inputs only" --> V1["Viewer: replays locally"]
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
@@ -298,9 +298,9 @@ and `setbranchtext`, which now works). Projects are saved as `.rnmproj` version
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  R["Root: power-on"] --> A["Branch 1: any%"]
-  A --> B["Branch 2: skip attempt"]
-  A --> C["Branch 3: safe route"]
+  R["Root: power-on"] --> A["Branch 1: Any%"]
+  A --> B["Branch 2: Skip Attempt"]
+  A --> C["Branch 3: Safe Route"]
   B -. "diffbranches: first differing frame" .- C
   B -- "mergebranch: a range of frames" --> C
   %% style: subject classes (docs/images/STYLE.md)
@@ -344,15 +344,15 @@ program counter, frame and cycle, as text, JSON or both (exit 0 clean, 4 hazard,
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  ROM["ROM, optional movie"] --> REF["Reference run"]
-  ROM --> V1["RAM filled:<br/>$00, $FF, seeds"]
-  ROM --> V2["Open-bus bits<br/>flipped"]
-  ROM --> V3["Clock<br/>alignments"]
+  ROM["ROM, Optional Movie"] --> REF["Reference Run"]
+  ROM --> V1["RAM Filled:<br/>$00, $FF, Seeds"]
+  ROM --> V2["Open-Bus Bits<br/>Flipped"]
+  ROM --> V3["Clock<br/>Alignments"]
   REF --> CMP{"Do the runs part?"}
   V1 --> CMP
   V2 --> CMP
   V3 --> CMP
-  CMP -- no --> OK["No dependence found"]
+  CMP -- no --> OK["No Dependence Found"]
   CMP -- yes --> LOC["Locate: change one read, re-run"]
   LOC --> REP["Report: address, PC, frame, cycle"]
   %% style: subject classes (docs/images/STYLE.md)
@@ -421,12 +421,12 @@ from a snapshot with one thing changed.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  S["Snapshot at frame N"] --> A["Run A: as is"]
-  S --> B["Run B: one thing changed"]
+  S["Snapshot at Frame N"] --> A["Run A: as is"]
+  S --> B["Run B: One Thing Changed"]
   A --> H{"Frame hashes equal?"}
   B --> H
   H -- "differ at frame M" --> P["Lens: which pixel"]
-  P --> PP["Pixel provenance: which write"]
+  P --> PP["Pixel Provenance: Which Write"]
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
   classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
@@ -510,17 +510,17 @@ RTL; diff tools compare them.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  PIN["Pinned RustyNES commit"] --> EXP["nes_golden_export"]
+  PIN["Pinned RustyNES Commit"] --> EXP["nes_golden_export"]
   EXP --> G["Goldens: bus per cycle, PPU fetches, frames, APU levels"]
-  RTL["SystemVerilog core"] --> VER["Verilator testbench"]
-  VER --> T["Same formats from the RTL"]
+  RTL["SystemVerilog Core"] --> VER["Verilator Testbench"]
+  VER --> T["Same Formats from the RTL"]
   G --> D{"Byte-equal?"}
   T --> D
-  D -- yes --> NEXT["Next rung"]
-  D -- no --> FIX["Locate and fix"]
+  D -- yes --> NEXT["Next Rung"]
+  D -- no --> FIX["Locate and Fix"]
   MUT["Mutant RTL"] --> CHK{"Gate goes red?"}
-  CHK -- "caught" --> TRUST["Gate trusted"]
-  CHK -- "not caught" --> STIM["Gate or stimulus too weak"]
+  CHK -- "caught" --> TRUST["Gate Trusted"]
+  CHK -- "not caught" --> STIM["Gate or Stimulus Too Weak"]
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
   classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
@@ -604,12 +604,12 @@ Ghost racing is desktop-only in v3.8.0.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  PR["Pull request"] --> G1["fmt, clippy -D warnings per feature set"]
-  PR --> G2["Unit, integration and test-ROM battery"]
-  PR --> G3["rustdoc -D warnings, markdownlint"]
+  PR["Pull Request"] --> G1["Fmt, Clippy -D Warnings per Feature Set"]
+  PR --> G2["Unit, Integration and Test-ROM Battery"]
+  PR --> G3["Rustdoc -D Warnings, Markdownlint"]
   PR --> G4["no_std build for thumbv7em"]
-  PR --> G5["Provenance audits, REUSE, cargo-deny"]
-  PR --> G6["Bot reviews"]
+  PR --> G5["Provenance Audits, REUSE, Cargo-Deny"]
+  PR --> G6["Bot Reviews"]
   G1 & G2 & G3 & G4 & G5 & G6 --> M["Merge"]
   M --> TAG["Tag"]
   TAG --> REL["Release: binaries, docs site, web build"]

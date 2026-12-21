@@ -133,7 +133,7 @@ def seed_sweep():
         facecolors="none",
         edgecolors=MUTED,
         s=28,
-        label="earlier study, on-die (RTL 3be4462)",
+        label="Earlier Study, On-Die (RTL 3be4462)",
     )
     ax.scatter(
         [s for s, _ in STUDY_OFF],
@@ -142,7 +142,7 @@ def seed_sweep():
         facecolors="none",
         edgecolors=MUTED,
         s=26,
-        label="earlier study, off-die",
+        label="Earlier Study, Off-Die",
     )
     for build, seed, setup, hold in RELEASE_SWEEP:
         marker = "o" if build == "on-die" else "s"
@@ -191,15 +191,15 @@ def seed_sweep():
             fontweight="bold" if pinned else "normal",
         )
     # Legend proxies for the release sweep.
-    ax.scatter([], [], marker="o", color=ACCENT, s=36, label="v3.8.0 sweep, on-die")
-    ax.scatter([], [], marker="s", color=SECOND, s=36, label="v3.8.0 sweep, off-die")
+    ax.scatter([], [], marker="o", color=ACCENT, s=36, label="v3.8.0 Sweep, On-Die")
+    ax.scatter([], [], marker="s", color=SECOND, s=36, label="v3.8.0 Sweep, Off-Die")
     ax.text(
         0.215, 0.040, "release bar: setup +0.20 ns, hold +0.10 ns", fontsize=7, color=P.INK_SOFT
     )
     ax.set_xlim(-0.4, 0.9)
     ax.set_ylim(0.035, 0.125)
-    ax.set_xlabel("worst setup slack, four corners (ns)")
-    ax.set_ylabel("worst hold slack (ns)")
+    ax.set_xlabel("Worst Setup Slack, Four Corners (ns)")
+    ax.set_ylabel("Worst Hold Slack (ns)")
     ax.set_title("MiSTer core fitter seeds: timing slack per seed", color=INK)
     ax.legend(loc="lower left", bbox_to_anchor=(0.0, 0.14), fontsize=7, frameon=False)
     save(fig, "seed-sweep.svg")
@@ -253,7 +253,7 @@ def builds():
         ax.set_title(name, color=INK, fontsize=9)
     handles, labels = axes[0].get_legend_handles_labels()
     fig.suptitle(
-        "MiSTer core: the two builds' fitter resources", color=INK, fontsize=10, x=0.02, ha="left"
+        "MiSTer Core: The Two Builds' Fitter Resources", color=INK, fontsize=10, x=0.02, ha="left"
     )
     fig.legend(handles, labels, loc="upper right", ncol=2, fontsize=7.5, frameon=False)
     save(fig, "builds.svg")

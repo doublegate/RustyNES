@@ -260,7 +260,7 @@ L -3.5 0
      </g>
     </g>
     <g id="text_22">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="16.558594" y="98.441689" transform="rotate(-90 16.558594 98.441689)">mapper families</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="16.558594" y="98.441689" transform="rotate(-90 16.558594 98.441689)">Mapper Families</text>
     </g>
    </g>
    <g id="line2d_22">
@@ -377,7 +377,7 @@ L 508.68 172.957066
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="487.689975" y="35.313234" transform="rotate(-0 487.689975 35.313234)">265</text>
    </g>
    <g id="text_37">
-    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="277.789727" y="17.926313" transform="rotate(-0 277.789727 17.926313)">Mapper families supported, by release</text>
+    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="277.789727" y="17.926313" transform="rotate(-0 277.789727 17.926313)">Mapper Families Supported, by Release</text>
    </g>
   </g>
  </g>

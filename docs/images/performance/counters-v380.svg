@@ -193,7 +193,7 @@ L 0 3.5
      </g>
     </g>
     <g id="text_8">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="304.944453" y="178.127569" transform="rotate(-0 304.944453 178.127569)">user-mode instructions per frame (millions)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="304.944453" y="178.127569" transform="rotate(-0 304.944453 178.127569)">User-Mode Instructions per Frame (Millions)</text>
     </g>
    </g>
    <g id="matplotlib.axis_2">
@@ -279,7 +279,7 @@ L 502.95375 151.288975
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="430.003046" y="142.956248" transform="rotate(-0 430.003046 142.956248)">+0.34%</text>
    </g>
    <g id="text_19">
-    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="304.944453" y="17.926313" transform="rotate(-0 304.944453 17.926313)">v3.8.0 against v3.7.6: instructions per frame</text>
+    <text style="font-weight: 700; font-size: 10.8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="304.944453" y="17.926313" transform="rotate(-0 304.944453 17.926313)">v3.8.0 Against v3.7.6: Instructions per Frame</text>
    </g>
    <g id="legend_1">
     <g id="patch_15">

@@ -292,7 +292,7 @@ L -3.5 0
      </g>
     </g>
     <g id="text_13">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #24242b" transform="translate(17.459473 185.547266) rotate(-90)">dB against the 2A03 square</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #24242b" transform="translate(17.459473 186.380469) rotate(-90)">dB Against the 2A03 Square</text>
      <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; fill: #24242b" transform="translate(28.261934 181.937422) rotate(-90)">(one channel, full volume)</text>
     </g>
    </g>
@@ -355,7 +355,7 @@ L 609.48 223.275625
     <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #0e542e" x="570.689073" y="186.73199" transform="rotate(-0 570.689073 186.73199)">+0.5</text>
    </g>
    <g id="text_28">
-    <text style="font-weight: 700; font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="331.628711" y="16.558594" transform="rotate(-0 331.628711 16.558594)">Expansion-chip loudness: the documented level and ours</text>
+    <text style="font-weight: 700; font-size: 9px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #24242b" x="331.628711" y="16.558594" transform="rotate(-0 331.628711 16.558594)">Expansion-Chip Loudness: The Documented Level and Ours</text>
    </g>
    <g id="legend_1">
     <g id="patch_20">
@@ -367,7 +367,7 @@ z
 " style="fill: #f6c960; stroke: #f6c960; stroke-linejoin: miter"/>
     </g>
     <g id="text_29">
-     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="83.377422" y="35.837344" transform="rotate(-0 83.377422 35.837344)">left bar: NESdev NSFe page, default</text>
+     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="83.377422" y="35.837344" transform="rotate(-0 83.377422 35.837344)">Left Bar: NESdev NSFe Page, Default</text>
     </g>
     <g id="patch_21">
      <path d="M 60.977422 47.837969
@@ -378,7 +378,7 @@ z
 " style="fill: #17874a; stroke: #17874a; stroke-linejoin: miter"/>
     </g>
     <g id="text_30">
-     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="83.377422" y="47.837969" transform="rotate(-0 83.377422 47.837969)">right bar: RustyNES v3.8.0, asserted</text>
+     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="83.377422" y="47.837969" transform="rotate(-0 83.377422 47.837969)">Right Bar: RustyNES v3.8.0, Asserted</text>
     </g>
    </g>
   </g>

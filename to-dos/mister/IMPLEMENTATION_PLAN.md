@@ -18,8 +18,8 @@
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart LR
-    R0["Rung 0<br/>harness<br/>CLOSED"] --> R1["Rung 1<br/>6502 functional<br/>CLOSED by v2.5.0"]
-    R1 --> R2["Rung 2<br/>6502 cycle-exact<br/>CLOSED v2.5.1"]
+    R0["Rung 0<br/>Harness<br/>CLOSED"] --> R1["Rung 1<br/>6502 Functional<br/>CLOSED by v2.5.0"]
+    R1 --> R2["Rung 2<br/>6502 Cycle-Exact<br/>CLOSED v2.5.1"]
     R2 --> R3["Rung 3<br/>2C02<br/>CLOSED v2.5.8"]
     R3 --> R4["Rung 4<br/>2A03<br/>CLOSED v2.6.2"]
     R4 --> R5["Rung 5<br/>NROM +<br/>AccuracyCoin<br/>CLOSED v2.6.5"]

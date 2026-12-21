@@ -113,7 +113,7 @@ def frame_timing():
         )
     top.set_ylim(-1.25, 1.25)
     top.set_xticks([0, 60, 120, 180, 240, 261])
-    top.set_xlabel("scanline (NTSC: 262 lines of 341 dots; PAL and Dendy: 312)")
+    top.set_xlabel("Scanline (NTSC: 262 lines of 341 dots; PAL and Dendy: 312)")
     top.set_title(
         "A. One NTSC frame. The pre-render line drops dot 340 on every second frame"
         " with rendering on",
@@ -180,7 +180,7 @@ def frame_timing():
 
     bot.set_xticks([0, 64, 128, 192, 256, 320, 340])
     bot.tick_params(axis="x", labelsize=7)
-    bot.set_xlabel("dot (PPU clock) within the line")
+    bot.set_xlabel("Dot (PPU Clock) Within the Line")
     bot.set_title(
         "B. One rendered line: what the PPU does on each dot",
         color=INK,

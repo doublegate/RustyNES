@@ -26,13 +26,13 @@ Android, iOS and RetroArch, all on one bit-deterministic core.
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
-  CORE["One deterministic core<br/>(rustynes-core: CPU, PPU, APU, mappers)"]
-  CORE --> D["Desktop app<br/>Windows, macOS, Linux"]
+  CORE["One Deterministic Core<br/>(rustynes-core: CPU, PPU, APU, mappers)"]
+  CORE --> D["Desktop App<br/>Windows, macOS, Linux"]
   CORE --> W["Browser<br/>(WebAssembly)"]
-  CORE --> M["Android and iOS apps"]
-  CORE --> L["RetroArch core<br/>(libretro)"]
+  CORE --> M["Android and iOS Apps"]
+  CORE --> L["RetroArch Core<br/>(libretro)"]
   CORE --> T["Tools: MCP server, DAP debugger,<br/>hazard finder, test-rom"]
-  CORE -. "golden traces" .-> F["MiSTer FPGA core<br/>(checked cycle by cycle)"]
+  CORE -. "golden traces" .-> F["MiSTer FPGA Core<br/>(Checked Cycle by Cycle)"]
   %% style: subject classes (docs/images/STYLE.md)
   classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
   classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A

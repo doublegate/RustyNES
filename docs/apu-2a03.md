@@ -389,16 +389,16 @@ The whole path, as `Apu::tick_with_external` and `blip.rs` run it:
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-    P["pulse 1 + pulse 2<br/>(0-15 each)"]
+    P["Pulse 1 + Pulse 2<br/>(0-15 Each)"]
     T["3 x triangle + 2 x noise + DMC<br/>(DMC 0-127)"]
     PT["pulse_table[n] = 95.52 / (8128 / n + 100)"]
     TT["tnd_table[n] = 163.67 / (24329 / n + 100)"]
-    SUM["sum, once per CPU cycle"]
-    EXT["cartridge expansion audio<br/>Mapper::mix_audio, scaled per chip"]
+    SUM["Sum, Once per CPU Cycle"]
+    EXT["Cartridge Expansion Audio<br/>Mapper::mix_audio, Scaled per Chip"]
     BLEP["band-limited resampler<br/>blip.rs: 32 phases x 32 taps, to the host rate"]
     FILT["filter model<br/>NES: 90 Hz high-pass, 14 kHz low-pass<br/>Famicom: 37 Hz high-pass, 14 kHz low-pass<br/>Clean: 10 Hz DC block, 14 kHz low-pass"]
     EPSM["EPSM board input (BoardInput)<br/>own 10 Hz DC block, joins after the filters"]
-    OUT["host samples"]
+    OUT["Host Samples"]
     P --> PT --> SUM
     T --> TT --> SUM
     EXT --> SUM
