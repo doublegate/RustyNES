@@ -84,7 +84,7 @@ jobs:
             --jq '.actions_caches[] | "\(.id) \(.size_in_bytes // 0) \(.ref)"')
 
           # The distinct PR numbers that own at least one cache.
-          prs=$(awk '$3 ~ /^refs\/pull\/[0-9]+\/merge$/ { split($3, p, "/"); print p[3] }' \
+          prs=$(awk 'NF == 3 && $3 ~ /^refs\/pull\/[0-9]+\/merge$/ { split($3, p, "/"); print p[3] }' \
             <<< "$all" | sort -un)
 
           n=0

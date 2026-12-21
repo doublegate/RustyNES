@@ -103,8 +103,10 @@
 # then head, as before), and only that second A/B decides. A pass on the
 # rerun is reported, never silent: a NOTE in the log, a `::warning::`
 # annotation and a line in the step summary, naming the bench and its first
-# delta. The rerun is not a second chance for a noisy host either: the
-# second A/B goes through the same contention rules as the first.
+# delta. The rerun is not a second chance for a noisy host either: only a
+# QUIET rerun can clear a failure. A contended rerun cannot overturn the first
+# A/B, so its verdict stands and the gate fails; a missing estimate fails at
+# once, with no rerun.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

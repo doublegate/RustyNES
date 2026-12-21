@@ -324,16 +324,16 @@ local function build_record(state, secondary_oam_bytes, oam_hash)
     -- Schema v4: the CPU cycle, so a record can be located. See the
     -- header note: the key is not verified against Mesen2.
     local cyc = state["cpu.cycleCount"]
-    local usable = type(cyc) == "number" and cyc >= 0 and math.tointeger(cyc) ~= nil
-    if not usable and not warned_no_cycle then
+    -- One check, used for both the notice and the value: a missing,
+    -- non-numeric, negative or non-integer value is written as 0 (packed as
+    -- `<I8`, a negative number would wrap to a huge cycle).
+    local cyc_int = (type(cyc) == "number" and cyc >= 0) and math.tointeger(cyc) or nil
+    if cyc_int == nil and not warned_no_cycle then
         -- Once per run: a wrong key name would otherwise look like cycle 0.
         warned_no_cycle = true
         emu.log("[mesen2_ppu_trace] \"cpu.cycleCount\" is missing or not a non-negative integer; cpu_cycle is written as 0")
     end
-    -- A missing, non-numeric or negative value is written as 0: packed
-    -- as `<I8`, a negative number would wrap to a huge cycle.
-    if type(cyc) ~= "number" or cyc < 0 then cyc = 0 end
-    parts[#parts + 1] = string.pack("<I8", math.tointeger(cyc) or 0) -- cpu_cycle
+    parts[#parts + 1] = string.pack("<I8", cyc_int or 0) -- cpu_cycle
 
     return table.concat(parts)
 end

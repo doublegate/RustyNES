@@ -66,9 +66,10 @@
 //! seen; Antigravity on #808). A finding in any form is reported, labelled with
 //! the form. One consequence: while a path that is already committed is being
 //! removed, the audit fails on the `HEAD` form until the fix is committed, as
-//! the pushed commit would until then (it is not a commit hook here). Submodules are skipped (`--ignore-submodules=all`): a gitlink has
-//! no text, and this repository has none. A clean tree reads exactly the files
-//! and the bytes CI reads.
+//! the pushed commit would until then (it is not a commit hook here).
+//! Submodules are skipped (`--ignore-submodules=all`): a gitlink has no text,
+//! and this repository has none. A clean tree reads exactly the files and the
+//! bytes CI reads.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
