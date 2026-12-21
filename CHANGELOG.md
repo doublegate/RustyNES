@@ -71,6 +71,11 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Changed
 
+- **The README banner sits on GitHub's dark grey.** Its near-black background
+  (`#000313`) is now `#212830`, the counters inside the lettering included, and the
+  glows fade into the new ground without a dark ring. The logo is untouched: no
+  pixel of its colours, and none of the cartridge's enclosed dark areas, changed.
+  `scripts/branding/recolor_banner.py` reproduces it byte for byte.
 - **Dependencies refreshed (2026-12-21)**, one change in place of Dependabot's
   #802-#806. Rust crates: `rmcp` 3.16.0, `libc` 0.2.192, egui / egui-wgpu /
   egui-winit 0.38.1, `tokio` 1.55.0, `zip` 9.10.0, `cc` 1.15.0, `jni` 0.22.5,
