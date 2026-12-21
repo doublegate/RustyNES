@@ -182,6 +182,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
   the requested CSS size itself and its resize observer saw no change. Each
   web redraw now sizes the surface to the window when they differ; a test ROM
   runs at 58 frames per second in Chrome with its picture on screen.
+- **The web build no longer warns about unused dependencies**: `rfd` and
+  `pollster` moved to the frontend's native-only dependency table (Cargo's
+  `unused_dependencies` lint named both on every wasm32 build).
 - **The handbook's header logo is legible**: the icon pack's emblem, cropped
   to its bounding box, drawn about 42 px high (it was about 16 px wide)
   (`docs/stylesheets/extra.css`; maintainer, 2026-12-21).

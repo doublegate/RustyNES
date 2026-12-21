@@ -268,7 +268,6 @@ egui.workspace = true
 egui-wgpu.workspace = true
 egui-winit.workspace = true
 gilrs.workspace = true
-rfd.workspace = true
 directories.workspace = true
 thiserror.workspace = true
 
@@ -280,11 +279,8 @@ serde_json.workspace = true
 sha2.workspace = true
 
 # Frontend-only utilities. `bytemuck` matches the version already resolved
-# transitively (via wgpu), so declaring it direct is free. `pollster` is pinned
-# to 1.0 as an intentional direct dep for `block_on`. Until rfd 0.18 the lock also
-# carried the `pollster 0.4` that rfd 0.17 pulled transitively; rfd 0.18 dropped
-# it, so 1.0 is now the only pollster in the graph.
-pollster = "1.0"
+# transitively (via wgpu), so declaring it direct is free. (`pollster` moved to
+# the native-only table below in v3.8.1.)
 bytemuck = "1"
 web-time.workspace = true
 # v1.2.0 Workstream B — load ROMs directly from `.zip` archives, with
@@ -303,6 +299,16 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # wasm builds compile with netplay absent (the panel shows a native-only note).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rustynes-netplay.workspace = true
+
+# Native-only since v3.8.1: the wasm32 build never names either, and Cargo's
+# `unused_dependencies` lint warned on every web build ("unused dependency
+# `rfd`" / "`pollster`"). `rfd` is the native file dialog (the browser uses its
+# own picker); `pollster` is pinned to 1.0 as an intentional direct dep for
+# `block_on` in the native `Gfx::new` path (wasm32 awaits it instead). Until
+# rfd 0.18 the lock also carried the `pollster 0.4` that rfd 0.17 pulled
+# transitively; rfd 0.18 dropped it, so 1.0 is the only pollster in the graph.
+rfd.workspace = true
+pollster = "1.0"
 
 # v2.1.8 "Performance" (A2) — stable-Rust portable SIMD (`wide::u32x8`) for the
 # desktop software palette-index -> RGBA blitter (`src/gfx_blit.rs::blit_simd`).
