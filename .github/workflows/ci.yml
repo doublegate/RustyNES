@@ -509,6 +509,14 @@ jobs:
       # ~1 s; no network, no token. `bash` for the same fileMode reason.
       - name: pr-merge-ready selftest
         run: bash scripts/ci/pr-merge-ready-selftest.sh
+      # v3.8.1 (`T-CI-FRAMETIME-RETRY`): the relative frame-time gate now
+      # benches both commits once more before it fails. The selftest runs the
+      # gate in a scratch repository with a stub for `cargo bench`: a planted
+      # slowdown fails after one rerun, one slow first run passes and is
+      # reported, a clean run does not rerun, BENCH_RETRY=0 fails on the first.
+      # ~2 s; no network, no benchmark.
+      - name: relative frame-time gate selftest
+        run: bash scripts/bench_relative_check-selftest.sh
       # v3.8.0 (`T-HOMEBREW-HAZARDS`): the homebrew CI action's script, against
       # a stand-in for the emulator: which inputs it refuses, that a value
       # reaches the program as one argument and is never run, and what it
