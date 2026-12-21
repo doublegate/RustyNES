@@ -1,9 +1,14 @@
-# Material for MkDocs configuration for the RustyNES documentation site.
+# Zensical configuration for the RustyNES documentation site (Material for
+# MkDocs until v3.8.1, T-DOCS-ZENSICAL: Material reaches end of life on
+# 2027-05-05 and names Zensical as its successor, which reads this file as it
+# is). Build it with `python3 scripts/build_docs_site.py`, not `zensical build`
+# directly: that script applies the two rewrites below to a staged copy of
+# docs/ first.
 #
 # This builds the /docs/ section of the combined GitHub Pages deployment at
 # https://doublegate.github.io/RustyNES/ (the site root is the playable wasm
 # demo; /api/ is the workspace rustdoc; /docs/ — built here — is this
-# Material-themed handbook of the subsystem specs and user guide).
+# handbook of the subsystem specs and user guide).
 #
 # The nav is deliberately CURATED: only the genuinely useful subsystem specs
 # and user-facing guides are linked. Internal audit logs, ADRs, readiness
@@ -32,25 +37,29 @@ edit_uri: edit/main/docs/
 
 docs_dir: docs
 
-# Build-time rewrite of links that leave docs/ (to ../to-dos/**, ../crates/**)
-# into GitHub URLs: the sources keep the relative links GitHub resolves, and the
-# handbook gets working links instead of 13 dead ones and 13 build WARNINGs.
-# See the module docstring.
-hooks:
-  - scripts/mkdocs_repo_links.py
-  # A figure's <picture> pair (light and dark, for GitHub) becomes Material's
-  # #only-light / #only-dark images, so it follows the palette toggle.
-  - scripts/mkdocs_theme_images.py
+# Two build-time rewrites, run by scripts/build_docs_site.py on a staged copy
+# of docs/ (they were MkDocs `hooks:` until v3.8.1; Zensical runs no hooks):
+# - scripts/site_repo_links.py points links that leave docs/ (to ../to-dos/**,
+#   ../crates/**) or reach an excluded file at their GitHub URLs: the sources
+#   keep the relative links GitHub resolves, and the handbook gets working
+#   links instead of dead ones and strict-build warnings;
+# - scripts/site_theme_images.py turns a figure's <picture> pair (light and
+#   dark, for GitHub) into the theme's #only-light / #only-dark images, so it
+#   follows the palette toggle.
+# Neither file in the repository is changed. See each module's docstring.
 
 # GitHub project Pages serve this repo under /RustyNES/, and this handbook is
 # mounted at /RustyNES/docs/. The site_url above carries that subpath, so
-# Material emits correctly-prefixed canonical and sitemap URLs.
+# the theme emits correctly-prefixed canonical and sitemap URLs.
 
 theme:
   name: material
+  # `classic` keeps Material for MkDocs' appearance (Zensical's migration
+  # guide); `modern` is Zensical's own look with the same HTML structure.
+  variant: classic
   language: en
   # v3.7.1: the icon pack's art (`assets/RustyNES_Icon_Pack/`), copied into
-  # `docs/assets/branding/` because MkDocs serves only files under `docs_dir`.
+  # `docs/assets/branding/` because the site serves only files under `docs_dir`.
   logo: assets/branding/rustynes-icon.png
   favicon: assets/branding/favicon-32x32.png
   icon:
@@ -99,8 +108,9 @@ markdown_extensions:
   - toc:
       permalink: true
   - pymdownx.details
-  # The `mermaid` fence is Material's documented setup for diagrams
-  # (docs/modern-features.md); GitHub renders the same fences on its own.
+  # The `mermaid` fence is Zensical's documented setup for diagrams (as it was
+  # Material's; docs/modern-features.md); GitHub renders the same fences on its
+  # own. Zensical loads Mermaid only on pages that hold such a fence.
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -111,27 +121,41 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - pymdownx.tabbed:
       alternate_style: true
-  # Render Material's `:material-...:` icon shortcodes (used on the landing page's
-  # link cards) as inline SVGs instead of literal text. The `!!python/name:` tags
-  # are Material's documented setup; `mkdocs.yml` is therefore excluded from the
-  # `check-yaml` pre-commit hook (which uses safe_load and rejects those tags).
+  # Render the theme's `:material-...:` icon shortcodes (used on the landing
+  # page's link cards) as inline SVGs instead of literal text. The
+  # `!!python/name:` tags are Zensical's documented setup (its own
+  # `zensical.extensions.emoji` in place of Material's); `mkdocs.yml` is
+  # therefore excluded from the `check-yaml` pre-commit hook (which uses
+  # safe_load and rejects those tags).
   - pymdownx.emoji:
-      emoji_index: !!python/name:material.extensions.emoji.twemoji
-      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+      emoji_index: !!python/name:zensical.extensions.emoji.twemoji
+      emoji_generator: !!python/name:zensical.extensions.emoji.to_svg
 
 plugins:
   - search
   # Per-page social preview cards (the Open Graph / Twitter image rendered when
-  # a /docs/ link is shared on GitHub / Slack / Discord / X). Built into
-  # mkdocs-material, but it renders PNGs at build time via Cairo + Pillow, so
-  # web.yml installs the `mkdocs-material[imaging]` extra + the Cairo/Pango
-  # system libraries. Colors default from the theme palette (indigo/red).
+  # a /docs/ link is shared on GitHub / Slack / Discord / X). Zensical renders
+  # the PNGs natively, so neither the Cairo / Pango system libraries nor
+  # Pillow that Material's version needed are installed any more. Colors
+  # default from the theme palette (indigo/red).
   - social
   # Self-host the theme's external assets (the web-font files the social plugin
-  # and the theme would otherwise fetch from Google Fonts at render time),
-  # bundling them into the build for a network-free, GDPR-clean served site.
-  # Listed after `social` so it also localizes the assets social pulls in.
-  - privacy
+  # and the theme would otherwise fetch from Google Fonts at render time, and
+  # Mermaid), bundling them into the build for a network-free, GDPR-clean
+  # served site. Listed after `social` so it also localizes the assets social
+  # pulls in.
+  - privacy:
+      # Only the assets this site uses. Unrestricted, Zensical's privacy plugin
+      # also downloads every library its theme bundle can lazy-load (Pyodide,
+      # Ace, GLightbox, Plyr) and follows them into Vimeo's player and Google's
+      # IMA ad SDK, which reaches pagead2.googlesyndication.com (2026-12-21,
+      # Zensical 0.1.7): an ad script in a privacy build, and a strict-build
+      # failure wherever that host is blocked. Material for MkDocs fetched the
+      # fonts and Mermaid only, which these three patterns keep.
+      assets_include:
+        - fonts.googleapis.com/*
+        - fonts.gstatic.com/*
+        - unpkg.com/mermaid@*
 
 extra:
   social:
@@ -215,7 +239,7 @@ nav:
 # research digests (`digests/`) and the figures' working notes (`images/**/*.md`:
 # STYLE.md and the HOW-MADE / FACTS notes beside each drawing).
 # Links INTO any of these from a published page are rewritten to GitHub URLs
-# by `scripts/mkdocs_repo_links.py`, so they resolve instead of dying.
+# by `scripts/site_repo_links.py`, so they resolve instead of dying.
 exclude_docs: |
   adr/
   agents/

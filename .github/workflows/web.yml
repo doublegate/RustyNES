@@ -1,22 +1,22 @@
 name: Deploy Pages (demo + docs)
 
 # Builds the wasm32 frontend with trunk, the workspace rustdoc, AND the
-# Material for MkDocs documentation handbook, then publishes ALL THREE to
+# Zensical documentation handbook, then publishes ALL THREE to
 # GitHub Pages in a single deployment (https://doublegate.github.io/RustyNES/):
 #
 #   /        the playable wasm demo (the full winit + wgpu + egui build)
 #   /api/    the workspace API documentation (rustdoc)
-#   /docs/   the Material for MkDocs handbook (subsystem specs + user guide)
+#   /docs/   the Zensical handbook (subsystem specs + user guide)
 #   /privacy/ the privacy policy (PRIVACY.md rendered by scripts/render_privacy.py;
 #            v3.4.0, linked from the README and the apps)
 #
 # GitHub Pages allows only one deployment source per repo, so the demo, the
-# rustdoc, and the MkDocs handbook are assembled into one artifact and deployed
+# rustdoc, and the handbook are assembled into one artifact and deployed
 # together (the Pages source must be "GitHub Actions", build_type: workflow —
 # NOT a branch). This replaces the legacy gh-pages-branch docs deploy.
 #
 # Two jobs: `build` produces + size-gates the demo, builds the rustdoc + the
-# MkDocs handbook, assembles the combined `_site/`, and uploads it as a Pages
+# handbook, assembles the combined `_site/`, and uploads it as a Pages
 # artifact; `deploy` publishes it. The build also runs on pull requests (deploy
 # does NOT) so the size budget gates PRs without publishing a preview.
 #
@@ -38,6 +38,12 @@ on:
       - ".github/workflows/web.yml"
       - "docs/**"
       - "mkdocs.yml"
+      # The handbook's build step and its pinned environment (T-DOCS-ZENSICAL).
+      - "scripts/build_docs_site.py"
+      - "scripts/site_repo_links.py"
+      - "scripts/site_theme_images.py"
+      - "scripts/test_build_docs_site.py"
+      - "scripts/docs-site-requirements.txt"
       - "PRIVACY.md"
       - "scripts/render_privacy.py"
       - "LICENSE"
@@ -60,6 +66,12 @@ on:
       - ".github/workflows/web.yml"
       - "docs/**"
       - "mkdocs.yml"
+      # The handbook's build step and its pinned environment (T-DOCS-ZENSICAL).
+      - "scripts/build_docs_site.py"
+      - "scripts/site_repo_links.py"
+      - "scripts/site_theme_images.py"
+      - "scripts/test_build_docs_site.py"
+      - "scripts/docs-site-requirements.txt"
       - "PRIVACY.md"
       - "scripts/render_privacy.py"
       - "LICENSE"
@@ -130,7 +142,7 @@ jobs:
     # A PR build is a CHECK, not a publication: it proves the wasm demo builds
     # (the wasm-bindgen CLI pin in Trunk.toml must match Cargo.lock, which only
     # a real `trunk build` exercises), holds the size budget, and that the
-    # MkDocs handbook builds. Everything that only feeds the deploy -- rustdoc
+    # handbook builds. Everything that only feeds the deploy -- rustdoc
     # (already gated with `-D warnings` by ci.yml's lint job), the site
     # assembly, configure-pages and the artifact upload -- is skipped on a PR.
     env:
@@ -187,60 +199,49 @@ jobs:
         # HTML and must not fail the deploy on a doc nit.
         run: cargo doc --workspace --no-deps
 
-      # The MkDocs handbook needs Python + mkdocs-material. We pull the
-      # `[imaging]` extra (cairosvg + Pillow) because the `social` plugin renders
-      # per-page preview-card PNGs at build time; that in turn needs the Cairo +
-      # Pango system libraries, installed below. The `privacy` plugin self-hosts
-      # the theme/social web-fonts into the build (one build-time fetch, then a
-      # network-free served site). We build to a temp dir (`mkdocs-site`) rather
-      # than straight into `_site/docs`, because the assemble step below clears +
-      # recreates `_site`.
-      - name: Set up Python for MkDocs
-        # 3.15 from v3.4.1 (3.15.0 released 2026-10-09). Verified before the
-        # move: `mkdocs-material[imaging]` installs from wheels on 3.15.0
-        # (Pillow 13.0.0, cairosvg, MkDocs 1.6.1) and `mkdocs build --strict`
-        # completes with no warning.
+      # The handbook is built by Zensical (T-DOCS-ZENSICAL, v3.8.1; Material
+      # for MkDocs until then, which reaches end of life on 2027-05-05). Its
+      # social cards are rendered natively, so the Cairo / Pango system
+      # libraries Material's `[imaging]` extra needed are gone. The `privacy`
+      # plugin self-hosts the web fonts and Mermaid into the build (one
+      # build-time fetch, then a network-free served site). The output goes to
+      # a temp dir (`docs-site`) rather than straight into `_site/docs`,
+      # because the assemble step below clears + recreates `_site`.
+      - name: Set up Python for the handbook
+        # 3.15 from v3.4.1 (3.15.0 released 2026-10-09). Zensical 0.1.7 ships
+        # an abi3 wheel (cp311-abi3, manylinux_2_17), which installs on 3.15.
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
 
-      - name: Install the social-card image libraries (Cairo + Pango)
-        # Required by the mkdocs-material `social` plugin's PNG renderer.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libcairo2-dev libpango1.0-dev libfreetype6-dev \
-            libffi-dev libjpeg-dev libpng-dev
+      - name: Install Zensical (pinned)
+        # Every version is pinned in the requirements file, Zensical's
+        # included: an unpinned site generator adopts each new strict-mode
+        # check on the day it ships and reddens unchanged docs.
+        run: pip install -r scripts/docs-site-requirements.txt
 
-      - name: Install Material for MkDocs (with imaging extra)
-        # >=9.7.5 is load-bearing: that release caps MkDocs at `<2`. MkDocs 2.0
-        # removes the plugin system this site uses (social, privacy, the link
-        # hook) and has no migration path, per the Material team's 2026-02-18
-        # notice, so an uncapped install would break the handbook on the day it
-        # resolved. Moving off MkDocs 1.x (Zensical is the drop-in they name) is
-        # a decision for its own PR.
-        run: pip install "mkdocs-material[imaging]>=9.8.3,<10"
+      - name: Test the handbook's pre-build step
+        # The two rewrites that were MkDocs hooks (Zensical runs no hooks):
+        # links leaving docs/ point at GitHub, <picture> pairs follow the
+        # palette toggle. ~0.01 s.
+        run: python3 -B scripts/test_build_docs_site.py
 
-      - name: Build the MkDocs documentation handbook
-        # --strict (2026-09-23): any WARNING fails the build. It could not be
-        # strict before because the source specs carry relative links into
-        # sibling trees (../to-dos/**, ../crates/**) that GitHub resolves and the
-        # handbook cannot -- 13 warnings on every build, each a dead link on the
-        # published site. `scripts/mkdocs_repo_links.py` (a `hooks:` entry in
-        # mkdocs.yml) now rewrites exactly those links to GitHub URLs at build
-        # time, leaving the sources untouched, so the build is clean and a NEW
-        # broken link is an error rather than line 14 of a warning list.
-        # The MkDocs 2.0 notice Material prints on every build is answered by
-        # the >=9.7.5 pin above (which caps MkDocs <2); NO_MKDOCS_2_WARNING is
-        # the switch that notice itself documents for acknowledging it.
-        env:
-          NO_MKDOCS_2_WARNING: "1"
-        run: mkdocs build --strict --site-dir mkdocs-site
+      - name: Build the documentation handbook
+        # --strict (the script's default): any warning fails the build. The
+        # source specs carry relative links into sibling trees (../to-dos/**,
+        # ../crates/**) that GitHub resolves and the handbook cannot;
+        # `scripts/site_repo_links.py` rewrites exactly those links to GitHub
+        # URLs in a staged copy of docs/ (the sources stay untouched), so the
+        # build is clean and a NEW broken link is an error. Zensical's build
+        # takes only --config-file, --clean and --strict and writes to the
+        # config's site_dir; the script stages the copy, runs it, and moves
+        # the result to --site-dir.
+        run: python3 scripts/build_docs_site.py --site-dir docs-site
 
       - name: Render the privacy policy page
         # v3.4.0: PRIVACY.md -> /privacy/index.html. Runs on pull requests too,
         # so a policy that fails to render is caught before the deploy. Uses
-        # Python-Markdown, installed above as a dependency of MkDocs.
+        # Python-Markdown, pinned in scripts/docs-site-requirements.txt.
         run: python3 scripts/render_privacy.py PRIVACY.md privacy-site/privacy/index.html
 
       # Runs on PRs too, unlike the assembly below: a PR that touches LICENSE or
@@ -260,7 +261,7 @@ jobs:
           mkdir -p _site/api _site/docs
           cp -R crates/rustynes-frontend/web/dist/. _site/
           cp -R target/doc/. _site/api/
-          cp -R mkdocs-site/. _site/docs/
+          cp -R docs-site/. _site/docs/
           cp -R privacy-site/. _site/
           # The repository-root LICENSE (GPL-3.0 text) and NOTICE (third-party
           # attributions, including the MIT and ISC notices of the code the

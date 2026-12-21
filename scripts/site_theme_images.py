@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 DoubleGate
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""MkDocs hook: let a figure's light and dark versions follow the site's palette toggle.
+"""Handbook build step: let a figure's light and dark versions follow the site's palette toggle.
 
 Every figure that is not a blueprint ships twice, ``<name>-light.svg`` and
 ``<name>-dark.svg`` (docs/images/STYLE.md, "Light and dark versions"). The
@@ -9,13 +9,16 @@ sources embed the pair the way GitHub reads it:
     <picture><source media="(prefers-color-scheme: dark)" srcset="X-dark.svg"><img src="X-light.svg" alt="..."></picture>
 
 GitHub picks by the reader's system theme. The handbook has its own light and
-dark toggle, which a ``prefers-color-scheme`` media query cannot see, and MkDocs
-does not rewrite the relative paths inside raw HTML. So at build time each such
-<picture> becomes the two Markdown images Material for MkDocs switches with its
-toggle (the ``#only-light`` and ``#only-dark`` URL fragments), and MkDocs then
+dark toggle, which a ``prefers-color-scheme`` media query cannot see, and the
+site generator does not rewrite the relative paths inside raw HTML. So at build
+time each such <picture> becomes the two Markdown images the theme switches
+with its toggle (the ``#only-light`` and ``#only-dark`` URL fragments, which
+Zensical supports as Material for MkDocs did), and the strict build then
 resolves and checks both paths like any other image.
 
-Enabled by ``hooks:`` in ``mkdocs.yml``.
+Until v3.8.1 this was an MkDocs ``hooks:`` entry. Zensical runs no hooks
+(T-DOCS-ZENSICAL), so ``scripts/build_docs_site.py`` applies it to a staged
+copy of ``docs/`` before the build; the rewrite itself is unchanged.
 """
 
 from __future__ import annotations
@@ -64,15 +67,14 @@ def _outside_code_spans(line: str) -> str:
     return _TOKEN.sub(token, line)
 
 
-def on_page_markdown(markdown: str, **kwargs: object) -> str:
-    """Rewrite each light/dark <picture> into Material's #only-light / #only-dark pair.
+def rewrite(markdown: str) -> str:
+    """Rewrite each light/dark <picture> into the theme's #only-light / #only-dark pair.
 
     A <picture> shown as code (in a fenced block or an inline code span, as in
     docs/images/STYLE.md) is left as it is. The <picture> pattern is the
     one-line form STYLE.md prescribes, as it was before code was skipped, so
     working line by line loses no match.
     """
-    del kwargs  # MkDocs passes page, config and files by keyword; none is needed here
     lines = markdown.split("\n")
     fence: str | None = None
     for i, line in enumerate(lines):

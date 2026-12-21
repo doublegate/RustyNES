@@ -38,9 +38,10 @@ repos:
       - id: end-of-file-fixer
         exclude: *vendored_trees
       - id: check-yaml
-        # mkdocs.yml uses Material for MkDocs' documented `!!python/name:` YAML
-        # tags (pymdownx.emoji icon rendering), which check-yaml's safe_load
-        # rejects; the mkdocs build itself validates the file in CI.
+        # mkdocs.yml uses Zensical's documented `!!python/name:` YAML tags
+        # (pymdownx.emoji icon rendering), which check-yaml's safe_load
+        # rejects; the handbook build (web.yml, scripts/build_docs_site.py)
+        # validates the file in CI.
         #
         # .gitlab-ci.yml is handled by the `--unsafe` pass below rather than
         # excluded outright, so it still gets a real syntax check.

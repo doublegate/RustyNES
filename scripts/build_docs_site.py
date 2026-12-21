@@ -1,0 +1,186 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build the documentation handbook (the /docs/ part of the Pages site) with Zensical.
+
+Usage::
+
+    python3 scripts/build_docs_site.py [--site-dir DIR] [--stage-dir DIR] [--no-strict]
+
+The handbook is ``mkdocs.yml`` plus the repository's own ``docs/`` tree, read
+by Zensical (T-DOCS-ZENSICAL, v3.8.1; Material for MkDocs before that, which
+reaches end of life on 2027-05-05 and names Zensical as its successor).
+
+The sources are written for GitHub first, and two things in them are wrong for
+the handbook: relative links that leave ``docs/`` (or point at an excluded
+file such as an ADR), and the ``<picture>`` light/dark figure pairs, which
+follow the reader's system theme rather than the site's palette toggle. Under
+MkDocs two ``hooks:`` fixed them while the pages were read. Zensical runs no
+hooks and no third-party plugins, so this script does the same two rewrites on
+a STAGED COPY of ``docs/`` and then builds that copy:
+
+1. copy ``docs/`` and ``mkdocs.yml`` into ``--stage-dir`` (the tree in the
+   repository is never written);
+2. run ``site_repo_links.rewrite`` and then ``site_theme_images.rewrite`` (the
+   order the hooks ran in) over every Markdown page of the copy;
+3. run ``zensical build --strict`` on the staged config (the only flags
+   Zensical's build takes are ``--config-file``, ``--clean`` and ``--strict``;
+   the output goes to the config's ``site_dir``, ``site`` beside the staged
+   ``mkdocs.yml``);
+4. move the result to ``--site-dir``.
+
+The stage keeps its ``.cache/`` between runs (the social cards and the fonts
+the privacy plugin downloads), so a second local build is fast; CI starts
+clean. Exit status is Zensical's: with ``--strict`` (the default) any warning,
+such as a broken link or a missing image, is an error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pathspec
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Zensical's default exclusions, applied before the configured patterns:
+# dotfiles, files inside dot directories, and a top-level templates/.
+_DEFAULT_EXCLUDES = [".*", "/templates/"]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _ConfigLoader(yaml.SafeLoader):
+    """A safe loader that reads ``!!python/name:x`` tags as the string ``x``.
+
+    ``mkdocs.yml`` names the emoji index and generator that way (Zensical's
+    documented setup). Nothing here needs them, and constructing them would
+    import code, so they stay strings.
+    """
+
+
+def _python_name(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> str:
+    del loader, node
+    return suffix
+
+
+_ConfigLoader.add_multi_constructor("tag:yaml.org,2002:python/name:", _python_name)
+
+
+def read_config(path: Path) -> dict:
+    with path.open(encoding="utf-8") as f:
+        config = yaml.load(f, Loader=_ConfigLoader)  # noqa: S506 - SafeLoader subclass
+    if not isinstance(config, dict):
+        raise SystemExit(f"{path}: not a mapping")
+    return config
+
+
+def exclusion_check(docs_dir: Path, exclude_docs: str):
+    """Return ``excluded(rel)``: None if docs_dir/rel does not exist, else whether
+    the build excludes it. ``.gitignore`` semantics, as Zensical documents for
+    ``exclude_docs`` (and as MkDocs had)."""
+    spec = pathspec.GitIgnoreSpec.from_lines([*_DEFAULT_EXCLUDES, *exclude_docs.splitlines()])
+
+    def excluded(rel: str) -> bool | None:
+        if not (docs_dir / rel).is_file():
+            return None
+        return spec.match_file(rel)
+
+    return excluded
+
+
+def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
+    """Copy the config and docs into ``stage_dir`` and rewrite the copy's pages.
+
+    Returns the staged config path, the number of pages and the number changed.
+    """
+    links = _load("site_repo_links", ROOT / "scripts" / "site_repo_links.py")
+    images = _load("site_theme_images", ROOT / "scripts" / "site_theme_images.py")
+    config = read_config(config_path)
+    docs_name = config.get("docs_dir", "docs")
+    if Path(docs_name).is_absolute() or ".." in Path(docs_name).parts:
+        raise SystemExit(f"docs_dir must be a relative path inside the repository: {docs_name}")
+    if "site_dir" in config:
+        raise SystemExit("mkdocs.yml must not set site_dir: this script places the output")
+    src_docs = config_path.parent / docs_name
+    excluded = exclusion_check(src_docs, config.get("exclude_docs", "") or "")
+    repo_url = config.get("repo_url", "")
+
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    staged_docs = stage_dir / docs_name
+    for old in (staged_docs, stage_dir / "site"):
+        if old.exists():
+            shutil.rmtree(old)
+    shutil.copytree(src_docs, staged_docs)
+    staged_config = stage_dir / config_path.name
+    shutil.copyfile(config_path, staged_config)
+
+    pages = changed = 0
+    for page in sorted(staged_docs.rglob("*.md")):
+        rel = page.relative_to(staged_docs).as_posix()
+        if excluded(rel):
+            continue  # not built, so not rewritten
+        pages += 1
+        text = page.read_text(encoding="utf-8")
+        new = images.rewrite(links.rewrite(text, rel, repo_url, excluded))
+        if new != text:
+            page.write_text(new, encoding="utf-8")
+            changed += 1
+    return staged_config, pages, changed
+
+
+def _safe_output(site_dir: Path) -> Path:
+    site_dir = site_dir.resolve()
+    if (
+        site_dir == ROOT
+        or site_dir in ROOT.parents
+        or ROOT / "docs" in [site_dir, *site_dir.parents]
+    ):
+        raise SystemExit(f"refusing to replace {site_dir}: choose an output directory of its own")
+    return site_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--config", type=Path, default=ROOT / "mkdocs.yml")
+    ap.add_argument("--site-dir", type=Path, default=ROOT / "site")
+    ap.add_argument("--stage-dir", type=Path, default=ROOT / ".cache" / "docs-site")
+    ap.add_argument("--no-strict", action="store_true", help="report warnings without failing")
+    ap.add_argument("--zensical", default="zensical", help="the zensical executable")
+    args = ap.parse_args(argv)
+
+    site_dir = _safe_output(args.site_dir)
+    staged_config, pages, changed = stage(args.config.resolve(), args.stage_dir.resolve())
+    print(f"staged {pages} pages in {args.stage_dir} ({changed} rewritten)", flush=True)
+
+    cmd = [args.zensical, "build", "--config-file", str(staged_config)]
+    if not args.no_strict:
+        cmd.append("--strict")
+    env = dict(os.environ, NO_COLOR="1")
+    status = subprocess.run(cmd, cwd=staged_config.parent, env=env, check=False).returncode
+    if status != 0:
+        return status
+
+    built = staged_config.parent / "site"
+    if site_dir.exists():
+        shutil.rmtree(site_dir)
+    site_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(built), site_dir)
+    print(f"handbook written to {site_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

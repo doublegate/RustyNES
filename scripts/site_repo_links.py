@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Handbook build step: point links that leave ``docs/`` at the repository instead.
+
+The documents under ``docs/`` are the project's specs, read in two places: on
+GitHub, where a relative link such as ``../to-dos/plans/x.md`` or
+``../crates/rustynes-core/src/save_state.rs`` resolves to the file beside the
+document, and in the handbook, where anything outside ``docs_dir`` does not
+exist. The site generator reports every such link as a warning (13 of them on
+2026-09-23 under MkDocs, 82 under Zensical's stricter checks on 2026-12-21),
+and on the published site each one would be a dead link.
+
+Rewriting the source would break the GitHub reading, which is the primary one.
+So the rewrite happens at build time instead, on the staged copy of ``docs/``
+that ``scripts/build_docs_site.py`` builds from: a relative link whose target
+resolves OUTSIDE ``docs_dir`` -- or to a docs file the build excludes, such as
+an ADR -- becomes ``<repo_url>/blob/main/<path>``, keeping any ``#fragment``.
+Links to published pages, links to files that do not exist, absolute URLs,
+anchors and mail links are untouched, so the strict build still validates and
+reports every one of them.
+
+Until v3.8.1 this was an MkDocs ``hooks:`` entry. Zensical runs no hooks
+(T-DOCS-ZENSICAL), so the same rewrite now runs before the build; the logic is
+unchanged, only the "is this file excluded" question is answered from the
+``exclude_docs`` patterns directly instead of from MkDocs' file collection.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from collections.abc import Callable
+
+# `[text](target)` and `[text](target "title")`, excluding images' leading `!`
+# only in the sense that images are rewritten too: an image outside docs/ is
+# equally absent from the site. Nested brackets in link text are not supported,
+# which matches the corpus.
+_LINK = re.compile(r"(\]\()(?P<target>[^)\s]+)(?P<rest>(?:\s+\"[^\"]*\")?\))")
+
+_SKIP_PREFIXES = ("http://", "https://", "mailto:", "#", "/")
+
+# Answers, for a path relative to docs_dir: None when no such file exists,
+# True when it exists but the build excludes it, False when it is published.
+Excluded = Callable[[str], "bool | None"]
+
+
+def _rewrite(target: str, page_dir: str, repo_url: str, excluded: Excluded) -> str | None:
+    """Return the repository URL for ``target``, or None to leave it alone."""
+    if target.startswith(_SKIP_PREFIXES) or "://" in target:
+        return None
+    path, sep, fragment = target.partition("#")
+    if not path:
+        return None
+    # `page_dir` is relative to docs_dir; resolve against the repository root,
+    # where docs_dir is `docs/`.
+    resolved = posixpath.normpath(posixpath.join("docs", page_dir, path))
+    if resolved.startswith(".."):
+        return None  # escapes the repository too; leave it for the build to report
+    if resolved.startswith("docs/"):
+        # Inside docs/: leave it for the build to validate UNLESS the target is
+        # a file the build excludes (`exclude_docs` keeps the ADRs, audit logs
+        # and archives out of the handbook), which is as absent from the site as
+        # a file outside docs/ -- 16 such links to ADRs on 2026-09-23.
+        # A target that does not exist at all is left alone too: rewriting it
+        # would turn a broken link the build reports into a dead GitHub URL
+        # that nothing reports.
+        if not excluded(resolved[len("docs/") :]):
+            return None
+    elif resolved == "docs":
+        return None
+    return f"{repo_url.rstrip('/')}/blob/main/{resolved}{sep}{fragment}"
+
+
+def rewrite(markdown: str, src_uri: str, repo_url: str, excluded: Excluded) -> str:
+    """Rewrite the out-of-site links of one page.
+
+    ``src_uri`` is the page's path relative to docs_dir (``libretro/x.md``).
+    """
+    if not repo_url:
+        return markdown
+    page_dir = posixpath.dirname(src_uri)
+
+    def sub(match: re.Match[str]) -> str:
+        new = _rewrite(match.group("target"), page_dir, repo_url, excluded)
+        if new is None:
+            return match.group(0)
+        return f"{match.group(1)}{new}{match.group('rest')}"
+
+    return _LINK.sub(sub, markdown)

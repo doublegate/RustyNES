@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The documentation handbook's build environment (web.yml; T-DOCS-ZENSICAL).
+# Pinned exactly: an unpinned site generator adopts every release, and a new
+# strict-mode check would redden unchanged docs with no commit to blame.
+# Move a pin in its own change, after `python3 scripts/build_docs_site.py`
+# passes locally on the new version.
+#
+# zensical: the site generator (replaced Material for MkDocs in v3.8.1).
+zensical==0.1.7
+# Imported directly by scripts/build_docs_site.py (exclude_docs matching and
+# reading mkdocs.yml) and by scripts/render_privacy.py (Python-Markdown); all
+# three are also Zensical's own dependencies, pinned here to the versions the
+# 2026-12-21 build was verified with.
+pathspec==1.1.1
+PyYAML==6.0.5
+Markdown==3.11.4

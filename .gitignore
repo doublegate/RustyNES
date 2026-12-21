@@ -221,8 +221,10 @@ flamegraph.svg
 
 # --- Documentation build output and local-only references ---
 /docs/_site/
-# MkDocs Material's social-card and privacy plugin cache (`mkdocs build`).
+# The handbook build's stage and the social-card and privacy plugin caches
+# (`scripts/build_docs_site.py`), and its default output directory.
 /.cache/
+/site/
 # Engine-development audit history, kept locally, not in the public repo.
 /docs/audit/
 # The local NESdev wiki mirror (~208 MB, reference only). No trailing slash, so

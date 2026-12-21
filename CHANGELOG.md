@@ -135,6 +135,21 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **The handbook's navigation** now includes the EPSM and input-device specs,
   and the digests and figure notes are excluded (`mkdocs build --strict`: no
   page outside the nav) (`T-DOCS-MKDOCS-NAV`).
+- **The documentation handbook is built with Zensical** (maintainer,
+  2026-12-21; `T-DOCS-ZENSICAL`), Material for MkDocs reaching end of life on
+  2027-05-05. Zensical runs no MkDocs hooks, so the two the site used (links
+  that leave `docs/` point at GitHub; light/dark figure pairs follow the palette
+  toggle) run as a pre-build step on a staged copy of `docs/`:
+  `python3 scripts/build_docs_site.py` builds the site, with Zensical 0.1.7
+  pinned in `scripts/docs-site-requirements.txt`. Compared page for page with
+  the last Material build: the same 69 pages and nav, the same figures,
+  Mermaid diagrams, GitHub links, search and social cards; the theme keeps
+  Material's look (`variant: classic`). The privacy plugin self-hosts only the
+  fonts and Mermaid, as before.
+- **The mapper-families plot's series is purple**, like the AccuracyCoin
+  plot's, so the cartridge yellow no longer sits next to the current release's
+  orange point; `docs/images/STYLE.md` states it as a rule for release-progress
+  series instead of an exception (S5.12).
 
 ### Fixed
 

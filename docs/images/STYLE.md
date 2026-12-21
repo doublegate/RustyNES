@@ -869,9 +869,10 @@ stays readable on both (see "Mermaid").
 - **Embed.** In Markdown:
   `<picture><source media="(prefers-color-scheme: dark)" srcset="x-dark.svg"><img src="x-light.svg" alt="..."></picture>`,
   on one line. GitHub picks by the reader's system theme. For the handbook,
-  `scripts/mkdocs_theme_images.py` (an MkDocs hook) turns each such `<picture>`
-  into Material for MkDocs' `#only-light` / `#only-dark` image pair, so the figure
-  follows the site's palette toggle.
+  `scripts/site_theme_images.py` (run by `scripts/build_docs_site.py` on a staged
+  copy of `docs/` before Zensical builds it) turns each such `<picture>` into the
+  theme's `#only-light` / `#only-dark` image pair, so the figure follows the site's
+  palette toggle.
 
 | Dark theme | Hex | Use |
 |---|---|---|
