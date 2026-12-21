@@ -15,7 +15,7 @@ section further down is the release-by-release record.
 %%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
 flowchart TB
     A["<b>v3.8.0</b> <b>Slipstream</b><br/>current, 2026-12-20"]:::release
-    B["MiSTer core v3.8.0:<br/>Phase F4c built, release next"]:::mister
+    B["MiSTer core v3.8.0:<br/>Phase F4c, shipped 2026-12-21"]:::mister
     V["v3.8.1: MiSTer FDS<br/>same-cycle races fixed"]:::mister
     C["v3.9.0: RTL freeze,<br/>parity measure, the RC pair"]:::mister
     D["v3.9.x: distribution, signed<br/>leaderboards, v4.0 prep"]:::frontend
@@ -75,15 +75,15 @@ The full open list is every row below whose slot is not marked done, and
 [`images/src/FACTS.md`](images/src/FACTS.md) (how it was made:
 [`images/README.md`](images/README.md)).*
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/release-timeline-dark.svg"><img src="images/release-timeline-light.svg" alt="Release timeline: each RustyNES version from v1.0.0 to v3.8.0 as a dot on its CHANGELOG date, one row per major.minor line with the count of versions in it; v1.x in blue, v2.x in green, v3.x in red; v3.8.0 &quot;Slipstream&quot; ringed in gold as current; a side panel lists the planned, undated steps v3.9.x, the hardware release, v4.0.0, v4.1-v4.5 and v4.6-v4.9."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/release-timeline-dark.svg"><img src="images/release-timeline-light.svg" alt="Release timeline: each RustyNES version from v1.0.0 to v3.8.0 as a dot on its CHANGELOG date, one row per major.minor line with the count of versions in it; v1.x in blue, v2.x in green, v3.x in red; v3.8.0 &quot;Slipstream&quot; ringed in orange as current; a side panel lists the planned, undated steps v3.8.1, v3.9.x, the hardware release, v4.0.0, v4.1-v4.5 and v4.6-v4.9."></picture>
 
 *Every version with a heading in `CHANGELOG.md`, by date. Made by
 [`images/make_roadmap_figures.py`](images/make_roadmap_figures.py); the data is
 [`images/release-timeline.csv`](images/release-timeline.csv).*
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 16 of 30, and 39 rows are unscheduled, 6 of them closed."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 52 of 89, and 41 rows are unscheduled, 8 of them closed."></picture>
 
-*The 259 ticket rows in this file's tables, by slot, counted by the same
+*The 321 ticket rows in this file's tables, by slot, counted by the same
 script ([`images/ticket-slots.csv`](images/ticket-slots.csv)). A row counts as
 done when it says so; the tickets kept as headed sections (`T-ORACLE-001` and
 the others above the tables) are not in the count.*

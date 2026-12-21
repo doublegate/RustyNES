@@ -150,8 +150,9 @@ Genuine remaining post-v1.8.8 items (see `ROADMAP.md` for detail):
   target releases and source plans/ADRs.
 - [`plans/`](./plans/README.md) — the plans for the release being cut and the
   releases ahead (v3.8.1, v3.9.x, the hardware release, v4.0.0, the line
-  plans). Every shipped plan, the engine-lineage plans and the research dives
-  are under `archive/plans/` since 2026-12-20.
+  plans). The shipped plans, the engine-lineage plans and the research dives
+  are under `archive/plans/` since 2026-12-20, except v3.8.0's, which is still in
+  `plans/` (frozen, marked CUT).
 - [`archive/`](./archive/README.md) — all delivered development history (the
   shipped release plans under `archive/plans/`, the old libretro task list
   under `archive/libretro/`, the engine-lineage `phase-N` plans, the shipped `v1.0.1`/`v1.1.0` plans, the

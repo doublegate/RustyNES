@@ -137,7 +137,10 @@ and only on these terms:
   change. MIT requires the copyright notice; this project requires the rest.
 - **It is not a precedent.** It rests on TriCNES being permissive and written by the author of the
   test suite. No GPL reference and no third-party HDL gains anything from it, and for the MiSTer
-  sibling the AGENTS.md per-region rung-4 declaration still applies.
+  sibling the AGENTS.md per-region rule applies: since 2026-12-21 (maintainer) the sibling may read
+  RustyNES's own source at any time, with no rung-4 declaration or ADR note, and porting a
+  `// Provenance:` region into the RTL carries that region's third-party licence and attribution
+  (`docs/agents/provenance-firewall.md`; ADR 0037's 2026-12-21 amendment).
 
 ---
 
