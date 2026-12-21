@@ -51,7 +51,7 @@ jobs:
           # for nothing: 612 s with the cache, 598 and 628 s without it
           # (T-CI-MAIN-CACHE-SIZE).
           cache: "false"
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-hack
       - name: Every combination to depth 2

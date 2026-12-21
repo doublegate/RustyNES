@@ -1389,7 +1389,7 @@ jobs:
           toolchain: nightly
           apt: "false"
           cache-key: fuzz
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-fuzz
       - name: Build and run every fuzz target
@@ -1456,7 +1456,7 @@ jobs:
         with:
           components: llvm-tools-preview
           cache-key: coverage
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.3
         with:
           tool: cargo-llvm-cov
       - run: bash scripts/ci/isolated-home.sh cargo llvm-cov --workspace --lib --summary-only --fail-under-lines 70
