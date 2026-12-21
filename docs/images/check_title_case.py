@@ -145,13 +145,14 @@ def mermaid_rows() -> list[tuple[str, str, str, str]]:
     return rows
 
 
-def csv_arg(argv: list[str]) -> str | None:
-    """The file named after ``--csv``, or None; SystemExit(2) when it names none."""
+def csv_arg(argv: list[str], prog: str = "check_title_case") -> str | None:
+    """The file named after ``--csv``, or None; SystemExit(2) when it names none
+    (missing, empty, or another flag)."""
     if "--csv" not in argv:
         return None
     i = argv.index("--csv")
-    if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-        print("check_title_case: --csv needs a file name", file=sys.stderr)
+    if i + 1 >= len(argv) or not argv[i + 1] or argv[i + 1].startswith("-"):
+        print(f"{prog}: --csv needs a file name", file=sys.stderr)
         raise SystemExit(2)
     return argv[i + 1]
 

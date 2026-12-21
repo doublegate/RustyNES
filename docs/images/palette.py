@@ -114,8 +114,9 @@ def _shade700(base: str) -> str:
         c = _mix(base, "#000000", step / 100)
         if contrast(WHITE, c) >= 4.7 and contrast(c, PAPER) >= 4.7 and contrast(c, light) >= 4.6:
             return c
-    # Black itself fails one of the three (a base too light for its own 200 tint
-    # to carry it): stop, rather than loop for ever on a color no mix can fix.
+    # Black clears WHITE and PAPER at once, so only the third can fail here: a
+    # base so dark that its own 200 tint cannot carry a title. Stop, rather
+    # than loop for ever on a color no mix can fix.
     raise ValueError(f"no step 700 for {base}: no shade of it clears 4.6:1 on its 200 tint")
 
 
