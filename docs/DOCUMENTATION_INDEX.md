@@ -88,6 +88,7 @@ RustyNES is distributed under **GPL version 3 (GPL-3.0-only)**, a derivative wor
 | [user-guide/](user-guide/) | End-user docs — getting started, controls, configuration, debugger, save states/rewind, display/audio, file locations, compatibility, troubleshooting. |
 | [archive/legacy-v0.8-docs/features/](archive/legacy-v0.8-docs/features/) | Legacy v0.8 design docs per feature (debugger, expansion audio, RetroAchievements, rewind, TAS, video filters, WASM) — historical; the shipped features are documented in the v1.0.0 docs above. |
 | [dev/](dev/) | Developer guides — build, contributing, debugging, testing, style guide, architecture decisions, glossary. |
+| [images/](images/STYLE.md) | Generated figures (blueprints, plots, graphs) and [`STYLE.md`](images/STYLE.md), the one color palette and type style every figure and Mermaid diagram follows. |
 | [testing/](testing/) | Test-ROM catalogs, nestest golden-log methodology, PPU/game-ROM testing strategy, baselines audit. |
 | [archive/legacy-v0.8-docs/](archive/legacy-v0.8-docs/) | The pre-synthesis documentation set (historical; superseded by the docs above). |
 
