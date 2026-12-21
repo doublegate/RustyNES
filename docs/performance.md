@@ -31,10 +31,16 @@ not in absolute time:
 | v3.7.4 | `ab_check.sh` against v3.7.3, twice | one reproduced ~2-3% slowdown on `flowing_palette` (general path), accepted | [v3.7.4 release cut](#v374-release-cut--ab_checksh-against-v373-twice-one-reproduced-2-3-regression-on-flowing_palette-general-path-accepted) |
 | v3.7.5 | counters and timings against v3.7.4 | instructions +0.17% to +0.22%; the aligned Linux release binary 0% to 2.3% faster; an EPSM game costs about 1.2 ms more a frame | [v3.7.5 release cut](#v375-release-cut--the-whole-release-against-v374-gate-g6) |
 | v3.8.0 | counters against v3.7.6, `ab_check.sh` four times | instructions +0.30% to +0.78% (four-screen RAM is most of it); no timing verdict, nothing slower than about 2% reproduces | [v3.8.0 release cut](#v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces) |
+| v3.8.0 | the release tree (`4439531c`): counters, 167 boards, cycles, `ab_check.sh` four times | the release cut's counts repeat (+0.30% to +0.78%; boards -0.61% to +1.20%, median +0.73%); no timing verdict, the host never got quiet | [v3.8.0 release tree](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet) |
 | v3.8.0 | the window's wait for the emulator lock (#799) | longest wait 20.1 s in v3.7.6 in fast-forward; one to four turns with the hand-over | [v3.8.0, #799](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) |
 
 So the core's frame cost is the v2.7.0 figure plus a few percent of growth: about
 4 ms a frame on that desktop, about a quarter of an NTSC frame.
+The v3.8.0 timings were all taken on a loaded host (load average 2.1 at
+best), so they bound the change to a few percent rather than measure it; the
+instruction counts are the load-free figure, and the per-crate criterion
+benches, the other platforms and the #799 hand-over were not re-run for the
+release ([what that section does not show](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet)).
 
 ![Grouped bar chart of user-mode instructions per frame, v3.7.6 against v3.8.0: nestest 49.38 to 49.53 million (+0.31%), flowing_palette 37.35 to 37.46 (+0.30%), nestest_fast 41.56 to 41.89 (+0.78%), flowing_palette_fast 37.27 to 37.40 (+0.34%), the EPSM notes ROM 48.38 to 48.55 (+0.34%)](images/performance/counters-v380.svg)
 
@@ -178,6 +184,7 @@ noted; its text is left as recorded.
 | v3.7.5 | [v3.7.5 D1 — the EPSM's FM unit: no added work for ordinary games](#v375-d1--the-epsms-fm-unit-no-added-work-for-ordinary-games) | measured | — |  |
 | v3.7.5 | [v3.7.5 D6 — mixing the EPSM: where the check goes](#v375-d6--mixing-the-epsm-where-the-check-goes) | measured | — |  |
 | v3.7.5 | [v3.7.5 release cut — the whole release against v3.7.4 (gate G6)](#v375-release-cut--the-whole-release-against-v374-gate-g6) | accepted | +0.17% to +0.22% instructions; EPSM games about 1.2 ms a frame |  |
+| v3.8.0 | [v3.8.0 release tree — the counters repeat the release cut; cycles and `ab_check.sh` give no verdict (the host never got quiet)](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet) | no verdict; accepted | +0.30% to +0.78% instructions; boards median +0.73% | repeats the release cut on `4439531c` |
 | v3.8.0 | [v3.8.0 release cut — counters against v3.7.6, and `ab_check.sh` four times (no verdict; nothing slower than about 2% reproduces)](#v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces) | no verdict; accepted | +0.30% to +0.78% instructions |  |
 | v3.8.0 | [v3.8.0 — the window waits for the emulator lock no longer (#799, decision: ADOPTED)](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) | adopted | longest wait 20.1 s -> 1 to 4 turns |  |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
@@ -1959,6 +1966,160 @@ when nothing changed (no input, no repaint requested, an identical
 redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
+
+### v3.8.0 release tree — the counters repeat the release cut; cycles and `ab_check.sh` give no verdict (the host never got quiet)
+
+Measured on 2026-12-20 and 21 (23:48 to 01:49 UTC) on `release/v3.8.0` at
+`4439531c`, against the v3.7.6 tag. That tree's `crates/` differ from `main` at
+`1bb43fc2` only in the version number and the epoch fingerprint's comment, and
+its emulation code is the code the [release cut](#v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces)
+below measured: from `8d3e82cb` to `1bb43fc2` the only crate changes are NSF
+state checks and the #799 frontend change, and no workload here runs either.
+This section repeats that one's method on the tree that ships.
+
+Host: Intel Core i9-10850K (10 cores, 20 threads), Linux 7.3.9-1-cachyos,
+`intel_pstate` with the `powersave` governor on all 20 CPUs and turbo on, rustc
+and cargo 1.100.1, perf 7.3.9. The machine was in use the whole time (a MiSTer
+simulation, documentation agents rendering figures, a local language model, a
+file synchroniser). Its one-minute load average was 15 to 29 during the counter
+runs and 2.5 to 10 during the timed runs, and its lowest reading in the whole
+window was 2.11.
+
+**Counters, which load does not move.** The release cut's driver
+(`Nes::run_frame` in a loop, then `drain_audio`; fat LTO, one codegen unit,
+`panic = "abort"`, `-C target-cpu=x86-64`), built against each tree's
+`rustynes-core`, counted with
+`perf stat -e instructions:u,branches:u,branch-misses:u,cycles:u` under
+`taskset -c 7`. Each workload ran once with no frames and once with 600 (2,000
+for snapshot and restore) after the same 60-frame warm-up; the difference is
+divided by the frame count. Five repetitions, alternating which build ran first.
+
+| Workload | Instructions per frame, v3.7.6 | v3.8.0 | Change | Branches | Spread over 5 reps | Final frame, v3.7.6 → v3.8.0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nestest` | 49,377,531 | 49,532,681 | +0.31% | +1.07% | 0.000% | same (`fc4f9732…`) |
+| `flowing_palette` | 37,351,919 | 37,464,515 | +0.30% | +0.83% | 0.000% | differs (`8774ba53…` → `8526f242…`) |
+| `nestest_fast` | 41,561,975 | 41,886,082 | +0.78% | +1.22% | 0.000% | same (`fc4f9732…`) |
+| `flowing_palette_fast` | 37,274,474 | 37,399,743 | +0.34% | +0.82% | 0.000% | differs, as the general path |
+| snapshot and restore (`nestest`) | 260,389 | 260,775 | +0.15% | +0.13% | 0.005% | snapshot 323,113 → 323,114 bytes |
+| EPSM notes ROM | 48,382,571 | 48,547,388 | +0.34% | +1.04% | 0.000% | same (`89ee4c47…`) |
+
+- **The release cut's numbers repeat.** The v3.8.0 counts for `nestest` and
+  `flowing_palette` equal that section's exactly; every other count is within 8
+  instructions a frame of it, the driver's start-up jitter divided by 600. The
+  tree that ships does the same work as the commits measured there, so that
+  section's by-commit attribution stands (#784's four-screen check is most of
+  the rise).
+- **Each build is deterministic.** In every workload all five repetitions end on
+  the same framebuffer hash and master-clock count, and in both builds the fast
+  and general dot loops draw the same picture.
+- **The two versions are not expected to draw the same picture.** v3.8.0 changed
+  power-on frame parity, Reset per console and the Vs. System pages, so the last
+  column records which pictures differ: the comparison is between the same
+  workloads, not between identical output. `flowing_palette` ends on a different
+  picture in v3.8.0 at the same master-clock count.
+- **Ten single-board workloads** (600 warm-up and 600 measured frames, fast dot
+  loop, five repetitions) moved +0.62% to +1.19% in instructions and +0.79% to
+  +2.06% in branches, every repetition spreading 0.000%.
+
+**One dump per board.** The same driver over one local dump for each mapper,
+submapper, console type and four-screen flag (300 warm-up frames, 200 measured,
+fast dot loop, one repetition). v3.7.6 runs 170 of the 212 keys; it refuses the
+other 42, whose boards are new in v3.8.0. Three halt at once in both versions
+(about 50 instructions a frame, where a percentage means nothing) and are left
+out. The other 167 moved -0.61% to +1.20%, median +0.73%: the highest are MMC1
+(+1.20%, +1.14%) and the Vs. and four-screen mapper 99 workloads (+1.07% to
++1.13%), the largest branch rise is a four-screen mapper 99 dump (+3.10%), and
+the one fall is mapper 107 (-0.61%), whose picture also differs. 14 of the 167
+end on a different picture, 153 on the same one. This is the release cut's sweep
+again: 170 workloads, -0.61% to +1.20%.
+
+![Dot plot of the change in user-mode instructions per frame, v3.8.0 against v3.7.6, for 167 board workloads sorted by change: from -0.61% (mapper 107, whose final picture differs) to +1.20% (MMC1, mapper 1), median +0.73%; 153 end on the same final picture in both versions and 14 on a different one, spread across the range](images/performance/mapper-sweep-v380.svg)
+
+*Drawn by [`figures.py`](images/performance/figures.py) from
+[`mapper-sweep-v380.csv`](images/performance/mapper-sweep-v380.csv); each dump
+is named only by a SHA-1 prefix.*
+
+**Cycles, which load does move: no result.** `cycles:u` was recorded with the
+counts above; at load 15 to 29 its spread over five repetitions was 4.9% to 73%.
+The v3.7.5 cut's shipped-settings comparison was then repeated: 2,000 frames,
+plain and with the release workflow's alignment options
+(`-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5`,
+which v3.7.6 and v3.8.0 both ship for Linux x86-64), rotating order,
+`taskset -c 7`, ten runs per binary from 01:28 to 01:49 UTC:
+
+| Workload | Instructions | Cycles, both plain | Cycles, both aligned (as shipped for Linux) | Spread within one binary | Load |
+| --- | --- | --- | --- | --- | --- |
+| `nestest` | +0.31% | -1.44% | -1.14% | 3.6% to 9.0% | 4.0 to 7.4 |
+| `flowing_palette` | +0.30% | -1.20% | +1.02% | 7.6% to 17.8% | 4.3 to 7.2 |
+| `nestest_fast` | +0.78% | +1.86% | +0.62% | 6.7% to 18.6% | 4.5 to 8.0 |
+| `flowing_palette_fast` | +0.33% | -3.02% | +0.06% | 6.5% to 7.8% | 4.3 to 8.1 |
+
+![Strip plot of user-mode cycles for 2,000 frames, ten runs per build, for nestest, flowing_palette, nestest_fast and flowing_palette_fast, each plain and aligned: every run is placed against the v3.7.6 median of its pair; the v3.7.6 runs and the v3.8.0 runs each spread over several percent (one v3.8.0 flowing_palette aligned run at +13.9%), the v3.8.0 medians sit between -3.0% and +1.9%, and the load-free instruction change sits at +0.3% to +0.8%](images/performance/cycles-runs-v380.svg)
+
+*Drawn by [`figures.py`](images/performance/figures.py) from
+[`cycles-runs-v380.csv`](images/performance/cycles-runs-v380.csv), one row per
+run.*
+
+Within any one binary the runs spread several times wider than any change in the
+table, so all it shows is that no median moved by more than about 3%. An earlier
+five-run pass at load 8 to 23 spread 24% to 48% and is recorded only as void.
+(The `flowing_palette_fast` row is from all ten runs; a summary written seconds
+before the last run finished, with nine, read -3.01% and -0.51%.)
+
+**`scripts/perf/quiet_ab.sh run … v3.7.6`** (it calls `ab_check.sh --base
+v3.7.6`), **four runs, 00:52 to 01:27 UTC.** Each run started once both the one-
+and five-minute load averages were below 6 and no counter sweep was running
+(`QUIET_LOAD=6`; the script's own default, 1.5, was never reached). The host's
+own cargo settings (`target-cpu=native`, mold) applied, the script pinned the
+runs with `taskset -c 2-5`, and `TMPDIR` was on disk. Change of v3.8.0 against
+v3.7.6, then the order-bias control (the reference against itself), for
+`nestest` / `flowing_palette` / `nestest_fast` / `flowing_palette_fast`; load is
+the one-minute average, sampled each minute during the run:
+
+| Run | Load | v3.8.0 | Control | |
+| --- | --- | --- | --- | --- |
+| 1 | 3.6 to 5.4 | +3.3 / -0.4 n.s. / +0.4 n.s. / +2.2% | +1.7 / -0.8 n.s. / +1.0 / +0.5% n.s. | control drifted on both `nestest` workloads |
+| 2 | 3.7 to 5.5 | +0.8 n.s. / +1.1 n.s. / +0.6 n.s. / +0.8% (p 0.02) | +1.1 n.s. / -0.2 n.s. / +2.2 / +5.7% | control drifted on both `_fast` workloads |
+| 3 | 4.9 to 8.8 | +1.5 n.s. / +5.1 / -4.0 / +0.4% n.s. | -0.8 n.s. / +1.8 (p 0.01) / -0.8 n.s. / -0.9% n.s. | mixed signs |
+| 4 | 5.9 to 9.8 | +1.3 n.s. / -1.1 n.s. / +1.5 n.s. / -5.0% n.s. | -3.1 / -6.4 / -2.9 / -5.1% n.s. | void: load rose to 9.8 |
+
+v3.8.0's criterion midpoints over the four runs: `nestest` 4.84 to 5.11 ms a
+frame, `flowing_palette` 2.86 to 3.06 ms, `nestest_fast` 4.10 to 4.39 ms,
+`flowing_palette_fast` 2.86 to 2.92 ms (`target-cpu=native`, loaded host).
+
+**No verdict, as at the release cut.** No run has a clean control on all four
+workloads; run 3's signs are mixed, which the script's rule reads as no result;
+no change outside the control's drift appears in two runs. The two largest
+readings (+3.3% `nestest` in run 1, +5.1% `flowing_palette` in run 3) appear in
+no other run, and the counters say the work rose by 0.3% to 0.8%. Accepted for
+the release, far inside CI's 10% bench gate.
+
+**What this does not show.**
+
+- **No wall-clock verdict.** The host never got quiet: its load average never
+  fell below 2.1 in the two hours measured, so every timing above is a reading
+  of a loaded machine.
+- **The shipped `x86-64` build was not timed by criterion.** Its cycles were
+  counted, only as noisily as the table shows.
+- **The per-crate criterion benches were not run** (`cargo bench -p
+  rustynes-cpu`, `-p rustynes-ppu`, `-p rustynes-mappers`, `-p rustynes-core`):
+  they need quiet time, and what there was went to `ab_check.sh`.
+- **Windows, macOS, wasm and the libretro core were not measured.**
+- **The #799 window-lock hand-over was not re-measured.** Its wait figures (the
+  [#799 section](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted))
+  come from a test a session script appended to `emu_thread.rs` outside the
+  tree, so there is no command in the tree to repeat them with.
+
+**Commands.** The drivers are built with a small script per tree (`mk.sh`, and
+`mk-align.sh` for the alignment flags), then `cnt.py 5` (16 workloads, five
+repetitions), `allm.py` (the one-dump-per-key sweep), `aligncyc.py 10` (plain
+and aligned cycles over 2,000 frames), and a waiter that starts
+`QUIET_LOAD=6 scripts/perf/quiet_ab.sh run ab-v380-runN v3.7.6` in the release
+worktree once the load allows, under a `nice -n 10`, memory-capped scope (which
+changes nothing on an idle host and lets other work go first on this one). The
+scripts, logs and per-step CSVs are kept outside the tree with the maintainer's
+other release evidence; the two CSVs the figures are drawn from are beside them
+in `images/performance/`.
 
 ### v3.8.0 release cut — counters against v3.7.6, and `ab_check.sh` four times (no verdict; nothing slower than about 2% reproduces)
 
