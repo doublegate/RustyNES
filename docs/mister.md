@@ -183,11 +183,9 @@ compares `palette.sv`'s output entry for entry).
 
 ### The v3.8.0 pair
 
-> **Publication.** These are the figures of the pair compiled for v3.8.0. The
-> bitstreams are attached to the GitHub release of both repositories when the
-> sibling's v3.8.0 release is cut; until then the newest published pair is
-> v3.7.5's, and the sibling's `README.md` says which is current. Neither pair
-> has run on a board (ADR 0043).
+> **Publication.** These are the figures of the pair released with v3.8.0. Both
+> bitstreams are attached to the v3.8.0 GitHub release of both repositories.
+> Neither has run on a board (ADR 0043).
 
 | Build | Fitter seed | `BUILD_DATE` | Setup / hold (ns, worst of four corners) | ALMs (of 41,910) | M10K (of 553) | DSP |
 |---|---|---|---|---|---|---|
@@ -224,6 +222,18 @@ finish, would write the old game's RAM into the next game's `.sav`, because the
 framework has switched the file by then, so it is not built
 (`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the maintainer on 2026-12-20). This
 comes from reading MiSTer's framework, not from a board.
+
+**Three more known limits, fixed in v3.8.1.** All were found by reading the RTL
+after the bitstreams were built, not by running games:
+
+- **Disk System, headline build only:** three one-cycle races in the drive can
+  stall a disk read or write a stray byte into a disk save; keep a copy of disk
+  saves you care about (`T-MISTER-FDS-SAME-CYCLE-RACES`).
+- **NSF, headline build only:** loading the FDS BIOS during a tune starts the
+  tune's file as if it were a cartridge game (`T-MISTER-NSF-BIOS-LOAD`).
+- **The band-limited sound option** (off by default): two resets or state loads
+  a few milliseconds apart can give a full-scale click
+  (`T-MISTER-BL-OFFSET-WIDTH`).
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/builds-dark.svg"><img src="images/mister/builds-light.svg" alt="Two groups of bars per resource, ALMs, M10K blocks and DSP blocks, for the off-die and the on-die (Lite) build, comparing v3.7.5 with v3.8.0. ALMs fall from 33,536 to 29,245 off the die and from 30,126 to 24,730 on it, against a device total of 41,910; M10K rises from 184 to 197 and from 470 to 476, of 553; DSP rises from 47 to 52 and from 35 to 37."></picture>
 

@@ -1906,7 +1906,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-FIG-CRATES-ORTHO` | `crates.svg` layout (optional) | S5.19 | v3.8.1 |
 | `T-DOCS-EPSM-CHIP-NAME` | "EPSM (YM2608)" where the project models the YMF288 | S5.20 | v3.8.1 |
 | `T-PROV-ADR0018-NOTE` | A dated firewall note in ADR 0018 (no rewording) | S5.21 | v3.8.1 |
-| `T-DOCS-CHANGELOG-380-KNOWN` | CHANGELOG `[3.8.0]` Known issues and the release body completed | S5.22 | v3.8.1 |
+| `T-DOCS-CHANGELOG-380-KNOWN` | CHANGELOG `[3.8.0]` Known issues, `docs/mister.md`'s known limits and the release body completed | S5.22 | done in #801 |
 | `T-DOCS-NEXT-IS-381` | "Next" is v3.8.1, not v3.9.0 | S5.23 | v3.8.1 |
 | `T-DOCS-RELNOTES-381` | Release-note wording and the notes files against the published bodies | S5.24 | v3.8.1 |
 | `T-DOCS-RELEASE-LINE-MISTER` | `release-line.md`'s v3.8.0 MiSTer clause and its stale link | S5.25 | v3.8.1 |
