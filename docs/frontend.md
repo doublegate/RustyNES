@@ -23,8 +23,8 @@ the hosted browser build with the default features only.
 | Feature | Desktop (release, `full`) | Browser (hosted build) | Android / iOS | libretro |
 | --- | --- | --- | --- | --- |
 | Ghost racing, same-seed and daily challenges | yes (online part: `race-online`, default) | no (`race` is native-only) | no | no |
-| Rollback netplay | yes: UDP, the hosted lobby, TURN | yes: WebRTC | the bridge has it (`np_host`, `np_join`); see [`android.md`](android.md), [`ios.md`](ios.md) | RetroArch's own netplay |
-| Watching a match (spectate relay) | yes ([Netplay and watching](#netplay-and-watching-from-the-players-side)) | not documented here | see the mobile docs | no |
+| Rollback netplay | yes: direct UDP by address and port, two to four players | yes: WebRTC through the hosted lobby, by room code | the bridge has it (`np_host`, `np_join`, room codes); see [`android.md`](android.md), [`ios.md`](ios.md) | RetroArch's own netplay |
+| Watching a match | yes: Spectate, directly or through the relay ([Netplay and watching](#netplay-and-watching-from-the-players-side)) | no | no | no |
 | TAStudio and its branch tree | yes | yes (not gated) | iOS has a TAStudio view; Android no | no |
 | Lua scripting | yes (`scripting`) | no (the `script-wasm` engine is off by default) | see the mobile docs | no |
 | RetroAchievements | yes, hardcore included (`retroachievements`) | no (`browser-cheevos`, casual-only, is off by default) | the bridge has it (`ra_*`); see the mobile docs | through RetroArch |
@@ -1322,6 +1322,11 @@ budget) and so cannot see a p99 excursion that is actively dropping frames.
 Treat a p99 approaching the budget, not the mean, as the limit.
 
 ## Desktop UX shell (always-on egui)
+
+![Wireframe of the desktop app, v3.8.0 release build: the window with its menu bar (File, Emulation, View, Tools, Debug, Help) and every menu's items, an empty game-picture area and the status bar fields; below, the Settings window's tabs (Video, Shaders, Audio, Input, Emulation), the TAStudio window (frame controls, the branches list with Load, Save and Diff, macros, the piano roll with columns A, B, s, S, U, D, L, R), the Ghost Race window and the Netplay window (host, join, spectate by address or relay match id)](images/frontend/desktop-layout.png)
+
+*Wireframe drawn as SVG by the agy CLI from a fact sheet of every label as the
+code has it (`images/frontend/src/`); the game area is an empty placeholder.*
 
 The production desktop experience is an **always-on egui shell** that frames
 the NES image independently of the (separately toggled) debugger overlay.
@@ -2876,11 +2881,14 @@ ghost-map format and what is checked are in [`ghost-racing.md`](ghost-racing.md)
 
 ### Netplay and watching, from the player's side
 
-Tools, Netplay: host or join by address, or through the hosted lobby by room code
-(TURN relays when a direct path fails); two to four players. The browser build
-joins the same lobby over WebRTC. A host can publish its matches to the spectate
-relay (`[netplay] edge_publish`), and anyone with the match id can watch: the
-viewer gets the inputs and runs its own emulator. A session refuses a peer of
+Desktop, Tools, Netplay: host or join by address and port over UDP, two to four
+players, or **Spectate (watch, read-only)**, directly or through the hosted relay by
+its match id. A host can publish its matches to the relay
+(`[netplay] edge_publish`), and anyone with the match id can watch: the viewer
+gets the inputs and runs its own emulator. The browser build has its own
+**Netplay (browser)** window that hosts or joins through the hosted lobby by
+room code, over WebRTC with TURN when a direct path fails; the Android and iOS
+apps join by room code too. A session refuses a peer of
 another emulation epoch or with other hardware options, with the reason. Design:
 [`netplay-webrtc.md`](netplay-webrtc.md), [`netplay-session.md`](netplay-session.md);
 settings: [`user-guide/configuration.md`](user-guide/configuration.md).
@@ -2948,9 +2956,28 @@ sequenceDiagram
   Note over W: kept ready for the next visit
 ```
 
+![Wireframe of the browser build: the page's ROM and FDS BIOS pickers around the canvas, which draws the same egui menu bar and status bar (with the amber "Saving is off: load the game again" notice), the touch controls and Power Pad, the Lua panel and the share link; beside it, the Netplay (browser) window with its signalling server, room code and roles, and the list of what the browser build has and leaves out](images/frontend/web-layout.png)
+
 The content-named `.js` and `.wasm` are served from the cache first; files whose
 names do not change (icons, manifest, handbook) are left to the browser. Details
 under [Web / wasm parity](#web--wasm-parity-v170-forge-workstream-h6).
+
+## The other frontends
+
+The same core runs under the Android and iOS apps and the libretro core, and the
+MiSTer core is checked against it. Each wireframe was drawn as SVG by the agy CLI
+from a fact sheet of the labels as the code has them (`images/frontend/src/`);
+the game area is an empty placeholder. Their own pages carry the detail:
+[`android.md`](android.md), [`ios.md`](ios.md), [`mister.md`](mister.md) and the
+[libretro core's docs](libretro/architecture.md).
+
+![Wireframe of the Android app: one emulator screen that switches layout on window width (below and above 840 dp), the library with search, filters and sort, the game area with the on-screen controller and the control bar's 17 entries, and the bottom sheets for settings, save states, Game Genie codes, controllers and netplay (LAN or online by room code)](images/frontend/android-layout.png)
+
+![Wireframe of the iOS app: the library screen, the game screen in portrait and landscape with the touch controller and the M E N U pill, the pill menu's entries, the settings sections, TAStudio's piano roll, netplay (same Wi-Fi or room code) and save states](images/frontend/ios-layout.png)
+
+![Wireframe of the MiSTer core's on-screen menu: the main page's 25 entries (file loaders, video, region, audio, controllers, cheats, the Vs. System sub-page, save states, rewind, reset, version), the Vs. System page's PPU and DIP switches, the button names, the keyboard shortcuts and the info messages; the game picture is an empty placeholder](images/frontend/mister-layout.png)
+
+![Wireframe of the libretro core's options as RetroArch shows them: 15 options in three categories (Input: Four Score; Emulation: CPU overclock, sprite limit, per-game corrections, open-bus decay, late 2A03 repeated sample fetch, MMC5A; Vs. System: DIP switches 1 to 8), with values, defaults and keys, and the flat list older frontends show](images/frontend/libretro-layout.png)
 
 ## Settings
 
