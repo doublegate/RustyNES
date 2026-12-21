@@ -98,8 +98,57 @@ Each release section opens with a theme in its heading, and the longest ones wit
   which its comparator had skipped since the trace format added them, and
   `scripts/mesen2_ppu_trace.lua` writes the trace format the tool reads
   (`T-PPU-TRACE-LUA-V4`; checked for its byte layout, not yet run in Mesen2).
+- **Dark figures sit on `#262C36`** (maintainer, 2026-12-21), so they blend into
+  GitHub's dark page: the 25 light/dark plot and graph pairs were re-rendered
+  from their scripts, with the panel and grid colours re-derived and the
+  contrast table in `docs/images/STYLE.md` recomputed (0 failing pairs). The
+  light figures are unchanged (`T-FIG-DARK-262C36`).
+- **The README's overview diagram moved** below the Architecture section's
+  crate table; the README, `to-dos/README.md` and the ROADMAP name v3.8.1 as
+  next (`T-DOCS-README-MERMAID-MOVE`, `T-DOCS-NEXT-IS-381`).
+- **The EPSM is named as the chip it models**, the board's Yamaha YMF288
+  (OPN3-L), with its drums from a user-supplied YM2608 rhythm ROM, in the
+  documents and README blueprints 1 and 2 (`T-DOCS-EPSM-CHIP-NAME`).
+- **Blueprint and figure fixes left from the v3.8.0 art pass**
+  (`T-FIG-REDRAW-381`): unfilled refused boxes, a release comparison in orange,
+  ghost-racing cost bars in the frontend's purple, step-2 oracle boxes in the
+  co-simulation drawing, one lock dash and a legend built from the real fills
+  in the tool-paths drawing, the MiSTer summary's LICENSE cell, one title-strip
+  field set; what would need content moved is listed in `STYLE.md` as an
+  exception. The roadmap figure lists v3.8.1, the AccuracyCoin plot shows
+  141/141 at v2.0.3, and plot labels come from the data
+  (`T-FIG-PLOT-LABELS`, `T-FIG-ACCURACYCOIN-PLOT`).
+- **The provenance firewall records that the MiSTer sibling may read the
+  oracle's source at any time** (maintainer, 2026-12-21); porting a
+  `// Provenance:` region still carries its source's licence and attribution
+  (`docs/agents/provenance-firewall.md`, an ADR 0037 amendment, `AGENTS.md`;
+  `T-PROV-SIBLING-READS`). ADR 0014 and ADR 0018 gain dated notes above their
+  passages that name Mesen2 source; nothing in them was reworded
+  (`T-PROV-ADR0018-NOTE`).
+- **v3.8.0's claims qualified:** a two-player netplay joiner from another
+  epoch ends at its handshake time-out rather than seeing the reason, and an
+  older ghost with no run record is raced unchecked after a notice; the v3.8.0
+  notes say "dated 2026-12-20 and tagged on 2026-12-21"; `release-line.md`
+  gains the v3.8.0 MiSTer clause, and the frozen v3.8.0 plan two dated notes
+  (`T-DOCS-800-QUALIFIERS`, `T-DOCS-RELNOTES-381`, `T-DOCS-RELEASE-LINE-MISTER`,
+  `T-DOCS-PLAN-KI1-ROW`).
+- **The handbook's navigation** now includes the EPSM and input-device specs,
+  and the digests and figure notes are excluded (`mkdocs build --strict`: no
+  page outside the nav) (`T-DOCS-MKDOCS-NAV`).
 
 ### Fixed
+
+- **The figure scripts write beside themselves from any folder** (they wrote
+  into the working directory), and their guard rails hold: `write_dark` will not
+  overwrite a light figure, `build_blueprints.sh` stops at the first failing
+  step, fonts are found through fontconfig on any distribution, the title-case
+  checker's `--csv` needs its file name, and the MkDocs picture hook leaves
+  code alone and escapes alt text; 15 tests in `docs/images/test_figure_scripts.py`
+  run in CI (`T-FIG-SCRIPT-PATHS`, `T-FIG-SCRIPT-ROBUSTNESS`).
+- **Live broken links:** two `SUPPORT.md` anchors, the links into the
+  gitignored `tests/roms/external/`, and README blueprint 1 on the handbook's
+  architecture page, which was a raw `<img>` MkDocs does not rewrite and
+  returned 404 on the site (`T-DOCS-LINKS-381`).
 
 - **Two shell checks could misreport under `pipefail`** (found by shellcheck
   0.12's SC2337). `check-platform-filter.sh`'s build-script rule and the
