@@ -94,11 +94,11 @@ _SOFT = "#c8dcf2 #9ec0e6 #a9c3e0 #9fb6d4 #c6d7eb #c3d4ec #b9d7f5 #cbd5e1 #9bb4d1
 EXPLICIT = {
     **dict.fromkeys(_PALE.split(), WHITE),
     **dict.fromkeys(_SOFT.split(), LIGHT_SOFT),
-    **dict.fromkeys("#7fc8ff #7ec8ff #8be0ff #8ab4f8".split(), R["lavender"][200]),
+    **dict.fromkeys(["#7fc8ff", "#7ec8ff", "#8be0ff", "#8ab4f8"], R["lavender"][200]),
     "#1d4ed8": R["blue"][500],
     # The drawings' generic amber highlight is not a subject: it becomes white
     # (yellow means the cartridge in every figure, STYLE.md).
-    **dict.fromkeys("#ffd27f #ffd166 #f0b84c #f0b45a #ffe8c2 #ebd1a7".split(), WHITE),
+    **dict.fromkeys(["#ffd27f", "#ffd166", "#f0b84c", "#f0b45a", "#ffe8c2", "#ebd1a7"], WHITE),
     "#fff7ed": R["yellow"][50],
     "#92400e": R["yellow"][700],
     "#543612": P.BLUEPRINT_PANEL,  # a brown fill: never a darkened yellow on the blue
@@ -171,8 +171,10 @@ KEYWORDS = [
     ),
     (
         "cartridge",
-        r"\b(mappers?|cartridge|cart|prg\w*|chr\w*|mmc\d\w*|boards?|ines|nes 2\.0|fds|vrc\d*\w*|epsm|ym2608|"
-        r"n163|sunsoft|fme-7|rustynes-mappers)\b",
+        (
+            r"\b(mappers?|cartridge|cart|prg\w*|chr\w*|mmc\d\w*|boards?|ines|nes 2\.0|fds|vrc\d*\w*|epsm|ym2608|"
+            r"n163|sunsoft|fme-7|rustynes-mappers)\b"
+        ),
     ),
     (
         "apu",
@@ -186,9 +188,11 @@ KEYWORDS = [
     ("bus", r"\b(bus|systembus|clock|scheduler|master clock|timing|lockstep|dma|nmi|irq)\b"),
     (
         "frontend",
-        r"\b(frontend|desktop|window|web|wasm|browser|libretro|retroarch|android|ios|ipados|windows|macos|linux|egui|"
-        r"winit|mobile|"
-        r"hosts?)\b",
+        (
+            r"\b(frontend|desktop|window|web|wasm|browser|libretro|retroarch|android|ios|ipados|windows|macos|linux|egui|"
+            r"winit|mobile|"
+            r"hosts?)\b"
+        ),
     ),
 ]
 
@@ -268,7 +272,7 @@ class Box:
         return self.w * self.h
 
 
-TOKEN_RE = re.compile(r"(<!--.*?-->|<style\b.*?</style>|<[^>]+>)", re.S)
+TOKEN_RE = re.compile(r"(<!--.*?-->|<style\b.*?</style>|<[^>]+>)", re.DOTALL)
 ATTR_RE = re.compile(r'([\w:-]+)\s*=\s*"([^"]*)"')
 
 
@@ -549,7 +553,7 @@ def controller_marks(
         if i % 2 == 0:
             continue
         if p.startswith("<!--"):
-            dpad_next = bool(re.search(r"d-?pad", p, re.I))
+            dpad_next = bool(re.search(r"d-?pad", p, re.IGNORECASE))
             continue
         m = re.match(r"<(circle|ellipse|rect|path)\b", p)
         if not m:
@@ -640,7 +644,7 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
     # Classes the drawing's CSS sets in bold: their texts are titles and labels.
     bold_classes = {
         c
-        for css in re.findall(r"<style\b.*?</style>", src, re.S)
+        for css in re.findall(r"<style\b.*?</style>", src, re.DOTALL)
         for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", css)
         if re.search(r"font-weight\s*:\s*(bold|[6-9]00)", body)
         for c in re.findall(r"\.([\w-]+)", sel)
@@ -724,7 +728,9 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
         if b.area < 0.25 * canvas
         and (
             (top and top in b.texts and b.w > 0.5 * max(o.w for o in boxes))
-            or any(re.search(r"DRAWING (NO|NUMBER|TITLE)|DWG NO", t[2], re.I) for t in b.texts)
+            or any(
+                re.search(r"DRAWING (NO|NUMBER|TITLE)|DWG NO", t[2], re.IGNORECASE) for t in b.texts
+            )
         )
     ]
     # A drawing-number cell's parent is the title block.

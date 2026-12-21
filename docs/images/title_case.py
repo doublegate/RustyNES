@@ -58,9 +58,14 @@ def _case_word(core: str, minor_ok: bool) -> str:
     parts = core.split("-")
     out = []
     for k, part in enumerate(parts):
-        if not part or CODE.search(part) or part.lower() in KEEP or any(c.isupper() for c in part):
-            out.append(part)
-        elif (part in MINOR and minor_ok and k == 0) or (k > 0 and part in HYPH_MINOR):
+        if (
+            not part
+            or CODE.search(part)
+            or part.lower() in KEEP
+            or any(c.isupper() for c in part)
+            or (part in MINOR and minor_ok and k == 0)
+            or (k > 0 and part in HYPH_MINOR)
+        ):
             out.append(part)
         else:
             out.append(_cap(part))
