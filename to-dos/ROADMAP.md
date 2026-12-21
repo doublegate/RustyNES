@@ -56,7 +56,7 @@ line plans; no plan gives dates, so none are drawn.*
 | `T-MISTER-NSF`, `T-MISTER-VS`, `T-MISTER-BAND-LIMITED`, `T-MISTER-VRC7-OPLL`, `T-MISTER-FOUR-SCREEN`, `T-MISTER-FDS-SAVE`, `T-MISTER-FDS-RAW-STREAM` | The MiSTer core's v3.8.0: built on sibling branches, gates passing, to be integrated against the released oracle and released | MiSTer v3.8.0 |
 | `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS`, `T-MISTER-APU-MUTANT-MISSES` | Stale or blind rows in the sibling's mutation tables; which close is recorded when the stale-row work merges | MiSTer v3.8.0 |
 | `T-FDS-REFUSAL-REPORT`, `T-FDS-WRITE-CORNERS`, `T-DEBUG-REVIEW-774`, `T-CI-FRAMETIME-RETRY` | Review follow-ups slotted "v3.8.0" or "v3.8.0 or later" that did not land in the cut; carried | v3.8.x / v3.9.x |
-| `T-MISTER-FDS-SAME-CYCLE-RACES` first; then `T-FRONTEND-INPUT-DOC`, `T-PPU-TRACE-LUA-V4`, `T-NSF-STATE-EXPANSION`, `T-FIG-SCRIPT-PATHS`, `T-FIG-ACCURACYCOIN-PLOT`, `T-GITIGNORE-RNCHALLENGE`, `T-PROV-ADR0018-NOTE`, `T-SAFETY-ATTR-NOTES`, `T-DOCS-EPSM-CHIP-NAME`, `T-DOCS-RELEASE-LINE-MISTER`, `T-DOCS-LINKS-381`, `T-DOCS-MERMAID-BROWSER-CHECK`, `T-DOCS-MKDOCS-NAV`, `T-DOCS-PLAN-KI1-ROW`, `T-FIG-REDRAW-381`, `T-FIG-TITLECASE-UNIFY`, `T-FIG-BUILD-DRIVER`, `T-FIG-AGY-ORIGINALS`, `T-REVIEW-800-REPLIES`, `T-AGY-SIBLING-GATE`, `T-SLIP-STRAYS`, `T-TOOLS-PUBLIC-HARNESSES` (minted 2026-12-21) | The remediation release on v3.8.0, both repositories: plan [`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md), which holds each ticket's evidence and gate (everything not blocking v3.8.0 moved there, maintainer, 2026-12-21). First, the MiSTer off-die build's Disk System races: a `$4025` write on the cycle the motor becomes ready can leave a read returning `$00`; a `$4023.D0` clear on a transfer's own strobe still lets that write through; a read paused at the mark and resumed moves 3 bytes, not 2. Found by review on sibling #94, recorded as known limits of v3.8.0 (maintainer, 2026-12-21); each pinned with a failing test first, then a new off-die compile. Then code fixes, documentation and figures, the review-bot replies, and the carried tickets that fit | v3.8.1 |
+| `T-MISTER-FDS-SAME-CYCLE-RACES` and the other MiSTer RTL fixes first (sprint S1), then the sibling test bench and `T-AGY-SIBLING-GATE` (S2), the re-pin and bitstreams (`T-MISTER-V381-REPIN`, S3), the oracle's code, CI and tooling including `T-CI-CACHE-CLEANUP-POLICY` (S4), and the figures and documents including `T-FIG-DARK-262C36` and `T-DOCS-README-MERMAID-MOVE` (S5); every ticket is listed under "Tickets for v3.8.1" below (minted 2026-12-21) | The remediation release on v3.8.0, both repositories: plan [`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md), which holds each ticket's evidence, source and acceptance criterion, and a Coverage appendix accounting for every open point of the v3.8.0 session (everything not blocking v3.8.0 moved there, maintainer, 2026-12-21). First the MiSTer off-die build's Disk System races (known limits of v3.8.0) and the RTL defects #95's review found, each pinned with a failing test, then new bitstreams under the seed rule; then the oracle's fixes, the dark background `#262C36` for every dark rendering, the README's Mermaid overview moved below the Architecture table, the review-bot replies and the carried tickets that fit | v3.8.1 |
 | `T-LEADERBOARD-SIGNED` | Re-simulated, signed leaderboards | v3.9.0 |
 | `T-MOBILE-DISTRIBUTION` | Android developer verification, iOS signing, the free store listings | v3.9.x |
 | `T-API-ENUMS` | The remaining public enums `#[non_exhaustive]` (a trial in v3.9.x, the break in v4.0.0) | v3.9.x, v4.0.0 |
@@ -162,7 +162,7 @@ v2.8.0 → v0.9.7; the synthesis itself = **v1.0.0**.
   - v3.0.1 "Mortar" (released 2026-10-07);
   - v3.1.0 "Bellwether" (2026-10-08): options, emphasis, the AccuracyCoin re-sync;
   - v3.2.0 to v3.8.0: oracle themes alongside MiSTer phases F1-F4, the MiSTer features verified in simulation;
-  - v3.8.1: the MiSTer core's Disk System same-cycle races (`T-MISTER-FDS-SAME-CYCLE-RACES`), known limits of v3.8.0, and everything else that did not block v3.8.0 ([`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md));
+  - v3.8.1: the MiSTer core's Disk System same-cycle races (`T-MISTER-FDS-SAME-CYCLE-RACES`) and the other RTL defects found by review, known limits of v3.8.0, with new bitstreams; and everything else that did not block v3.8.0, in six sprints (S0 scope and salvage to S5 figures and documents) and a release gate ([`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md); tickets under "Tickets for v3.8.1" below);
   - v3.9.0: the MiSTer RTL feature freeze and RC pair, mobile signing set up, and v4.0 preparation;
   - the hardware release, the last v3.9.x: the board session on that pair and the mobile device run, then the store listings; numbered after the session, no later than v4.0.0, with no feature RTL;
   - **v4.0.0**: the remaining public enums `#[non_exhaustive]`, plus MiSTer feature parity.
@@ -1843,6 +1843,79 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-MISTER-M180-NES2-COMMENT` | `rtl/cart/cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header must be used" sentence, while `m180_bank` checks only the bank count (an iNES 1.0 image past 128 KiB also gets the whole byte). Recorded in the sibling's `docs/rung7-mappers.md`, ledger 3.142 and CHANGELOG Known issues; amend the comment at the next `rtl/` edit, so the v3.7.4 seed-11 bitstreams stay built from the RTL in the tree | Antigravity on sibling #89 | the next sibling `rtl/` change |
 | `T-ANCHOR-AUDIT-QUOTED-VERSION` | `release_anchor_audit`'s codename check reads any `"` within 40 characters after the current version as an opening codename quote, so a quoted phrase that ends in the version (a section title such as "Resolved in" followed by the version) fails the cut once that version becomes current. The v3.7.4 cut reworded such a phrase in this file rather than fix the parser. Fix: accept a codename quote only where the shape `vX.Y.Z "Name"` (whitespace, then the quote) holds, with a red test on the v3.7.4 phrase and a mutant **DONE v3.7.6**: the quote must be separated from the version by whitespace | Antigravity on the v3.7.4 release PR | v3.7.6 |
 | `T-MISTER-KI1-WRITEBACK-FINISH` | **Closed, would do harm (maintainer, 2026-12-20):** by the time the next cartridge's mount reaches the core, the MiSTer framework has switched the host file to the next game, so a write-back allowed to finish would write the old game's RAM into the next game's `.sav`. Cut-both stays, as a known limit: a save is cut short only when a game is started before MiSTer's "Saving..." message has gone, and the CHANGELOG and README of both repositories say so. No RTL change. Was: v3.7.4 known issue KI-1: from the next cartridge's mount `save_ctl` stops a battery write-back already under way as well as a load (sibling #84), and does not retry it, where the plan's KI-1 row proposed letting the write-back finish and cancelling only the load. Whether a cut write-back can leave the outgoing game's `.sav` part old and part new is not established. Fix: let a write-back under way finish before the new mount is accepted and cancel only a load, with a `save_ctl` / `save-gate` claim that fails first on the v3.7.4 RTL, a mutant caught, both ladders, and a new seed sweep with the bitstreams. Whether `Main_MiSTer` switches the host file no earlier than the core accepts the mount stays the board question of `T-MISTER-SAVE-XFER-ACROSS-LOAD` | maintainer decision, 2026-12-14 (v3.7.4 cut) | the next sibling `rtl/` change |
+
+## Tickets for v3.8.1 (minted 2026-12-21)
+
+Minted for the remediation release on v3.8.0, in two passes on 2026-12-21: the
+first draft of the plan (from the release survey) and its Sprint 0 rewrite, which
+consolidated every open point of the v3.8.0 session. The plan,
+[`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md), holds each ticket's evidence,
+source and acceptance criterion; the Row column names its row there. The MiSTer
+tickets were first listed in the sibling's CHANGELOG `[Unreleased]` and are
+mirrored here. Tickets carried from earlier releases keep their own rows above.
+
+| Ticket | What | Row | Slot |
+| --- | --- | --- | --- |
+| `T-SLIP-STRAYS` | Stray ignored files in the main checkout (maintainer, by hand) | S0.2 | v3.8.1 |
+| `T-REVIEW-800-REPLIES` | Replies owed on oracle #800 (agy rounds 22:15, 22:26, 06:05, 06:20; CodeRabbit's findings) | S0.3 | v3.8.1 |
+| `T-REVIEW-95-ROUNDS` | Map sibling #94's and #95's open review items to their plan rows, on the PRs | S0.4 | v3.8.1 |
+| `T-PROV-MISTER-NSF-VRC7` | **Closed (maintainer, 2026-12-21):** the disclosed `nsf.rs` read needs no ADR note (the sibling may read the oracle); the OPLL envelope article is fine as disclosed | S0.5 | closed |
+| `T-SALVAGE-V380` | Salvage the v3.8.0 scratch tree with a manifest, then delete it once the maintainer confirms | S0.6 | v3.8.1 |
+| `T-FIG-BUILD-DRIVER` | **Done (v3.8.0, f48b379a):** the figure rebuild driver is in the tree; verify only | S0.7 | v3.8.0 (done) |
+| `T-MISTER-FDS-SAME-CYCLE-RACES` | The off-die build's three one-cycle FDS races, tests first, plus #94's comment, document and test-bench items | S1.1-S1.3, S1.13, S2.6, S3.3 | v3.8.1 |
+| `T-MISTER-BL-OFFSET-WIDTH` | The band-limited option's 29-bit remainder overflows on a second jump (ledger 3.157) | S1.4 | v3.8.1 |
+| `T-MISTER-NSF-BIOS-LOAD` | A BIOS load during an NSF tune boots the tune as NROM (ledger 3.158) | S1.5 | v3.8.1 |
+| `T-MISTER-NSF-MMC5-READS` | An MMC5 tune's reads of `$5010` and `$5015` see open bus | S1.6 | v3.8.1 |
+| `T-MISTER-NSF-BANKS-INDEX` | `nsf.sv` indexes `banks [6:15]` with 0..5 below `$6000` | S1.7 | v3.8.1 |
+| `T-MISTER-NSF-HEADER-BYTE0` | `nsf_header.sv` drops byte 0 when `start` and `wr` share a clock | S1.8 | v3.8.1 |
+| `T-MISTER-PPU-WARM-HOLD-SYNC` | The warm-reset hold puts the asynchronous `rst_n` in a synchronous enable | S1.9 | v3.8.1 |
+| `T-MISTER-ZAPPER-LINE0` | The light line's `0 - 1` at scanline 0, dot 0 | S1.10 | v3.8.1 |
+| `T-MISTER-OSD-VS-PAGE` | The Vs. System OSD page stays open on a refused ROM | S1.11 | v3.8.1 |
+| `T-MISTER-2C05-OPEN-BUS` | A 2C05 `$2002` read does not refresh open-bus bits 4:0 with the ID (measure the oracle first) | S1.12 | v3.8.1 |
+| `T-MISTER-VRC7-FM-COMMENT` | `[M]` citations for `vrc7_fm.sv`'s `quiet` threshold and tremolo constants | S1.14 | v3.8.1 |
+| `T-MISTER-V380-NITPICKS` | Small RTL and harness tidying from #95's review | S1.14 | v3.8.1 |
+| `T-MISTER-NSF-CALLS-GATE` | `check_nsf.py`'s call comparison can pass vacuously or crash | S2.1 | v3.8.1 |
+| `T-MISTER-NSF-MUT-N12-N13` | Mutation rows N12 and N13 test other than their names | S2.2 | v3.8.1 |
+| `T-MISTER-VRC7-PULSE-CHECK` | The mid-sample `$E000` check cannot see a pulse ignored; row S50's name | S2.3 | v3.8.1 |
+| `T-MISTER-CPU-MAIN-NSF` | `cpu_main.cpp` against the RTL: song 0 and clamping, `--nsf-chips`, `FM_LATE` | S2.4 | v3.8.1 |
+| `T-MISTER-RUN-MUTANTS-LOAD` | `run_mutants.py`'s `load()` error sentinel, `KeyError`, no self-test | S2.5 | v3.8.1 |
+| `T-AGY-SIBLING-GATE` | The sibling's agy check is green whatever it finds | S2.7 | v3.8.1 |
+| `T-MISTER-RENDER-GRAPHS-DEAD` | Remove the sibling's dead copy of `render_graphs.py` | S2.9 | v3.8.1 |
+| `T-MISTER-MDLINT-QUARTUS` | `quartus/README.md`'s five MD014 findings | S2.10 | v3.8.1 |
+| `T-MISTER-V381-REPIN` | Re-pin, VERIFY, ladders, mutants, the seed rule and the v3.8.1 bitstreams | S3.1-S3.4 | v3.8.1 |
+| `T-FRONTEND-INPUT-DOC` | `input.rs`'s backtick text | S4.1 | v3.8.1 |
+| `T-PPU-TRACE-LUA-V4` | `mesen2_ppu_trace.lua` writes schema v1; the diff tool needs v4 | S4.2 | v3.8.1 |
+| `T-NSF-STATE-EXPANSION` | NSF save states keep no expansion-chip registers | S4.3 | v3.8.1 |
+| `T-GITIGNORE-RNCHALLENGE` | `.gitignore` lacks `/*.rnchallenge` | S4.4 | v3.8.1 |
+| `T-CI-CACHE-CLEANUP-POLICY` | Replace the `pull_request_target` cache cleanup with a scheduled job on `main` (decided) | S4.5 | v3.8.1 |
+| `T-CI-PERSONAL-PATH-PARITY` | `personal_path_audit` passed locally and failed on CI: make both see the same files | S4.6 | v3.8.1 |
+| `T-SAFETY-ATTR-NOTES` | SAFETY coverage figures and `#[unsafe(no_mangle)]` notes (optional) | S4.8 | v3.8.1 |
+| `T-TOOLS-PUBLIC-HARNESSES` | The browser save harness, service-worker matrix and lock probe as public tests | S4.9 | ticket to write |
+| `T-MAPPERS-B-FOLLOWUPS` | #775/#781 review leftovers (314, 245, 262, 233, 254, buffers) | S4.13 | v3.8.1 |
+| `T-PERF-WALLCLOCK-380` | v3.8.0's wall-clock A/B against v3.7.6, never measured | S4.14 | v3.8.1 |
+| `T-FIG-DARK-262C36` | Every dark rendering on background `#262C36` (maintainer, 2026-12-21) | S5.1 | v3.8.1 |
+| `T-DOCS-README-MERMAID-MOVE` | Move the README's Mermaid overview below the Architecture table (maintainer, 2026-12-21) | S5.2 | v3.8.1 |
+| `T-FIG-SCRIPT-PATHS` | Figure scripts write to the working directory | S5.3 | v3.8.1 |
+| `T-FIG-SCRIPT-ROBUSTNESS` | Figure-script review items: font paths, `write_dark`, `build_blueprints.sh`, the mkdocs hook and others | S5.4 | v3.8.1 |
+| `T-FIG-PLOT-LABELS` | Plot labels and dates from data, not hand-typed | S5.5 | v3.8.1 |
+| `T-FIG-ACCURACYCOIN-PLOT` | The AccuracyCoin plot's points against `docs/STATUS.md` | S5.6 | v3.8.1 |
+| `T-FIG-REDRAW-381` | The redraw leftovers of the v3.8.0 figure pass, both repositories | S5.7-S5.15 | v3.8.1 |
+| `T-FIG-MERMAID-381` | Two Mermaid art-direction rows not confirmed applied | S5.16 | v3.8.1 |
+| `T-FIG-TITLECASE-UNIFY` | One title-case rule and checker in both repositories | S5.17 | v3.8.1 |
+| `T-FIG-AGY-ORIGINALS` | Tracked agy originals and the numbers they carry | S5.18 | v3.8.1 |
+| `T-FIG-CRATES-ORTHO` | `crates.svg` layout (optional) | S5.19 | v3.8.1 |
+| `T-DOCS-EPSM-CHIP-NAME` | "EPSM (YM2608)" where the project models the YMF288 | S5.20 | v3.8.1 |
+| `T-PROV-ADR0018-NOTE` | A dated firewall note in ADR 0018 (no rewording) | S5.21 | v3.8.1 |
+| `T-DOCS-CHANGELOG-380-KNOWN` | CHANGELOG `[3.8.0]` Known issues and the release body completed | S5.22 | v3.8.1 |
+| `T-DOCS-NEXT-IS-381` | "Next" is v3.8.1, not v3.9.0 | S5.23 | v3.8.1 |
+| `T-DOCS-RELNOTES-381` | Release-note wording and the notes files against the published bodies | S5.24 | v3.8.1 |
+| `T-DOCS-RELEASE-LINE-MISTER` | `release-line.md`'s v3.8.0 MiSTer clause and its stale link | S5.25 | v3.8.1 |
+| `T-DOCS-PLAN-KI1-ROW` | Dated annotations in the frozen v3.8.0 plan | S5.25 | v3.8.1 |
+| `T-DOCS-LINKS-381` | Live broken links in both repositories | S5.26 | v3.8.1 |
+| `T-DOCS-MKDOCS-NAV` | mkdocs pages outside the nav; the Material banner | S5.26 | v3.8.1 |
+| `T-DOCS-MERMAID-BROWSER-CHECK` | Mermaid on the mkdocs site in a networked browser | S5.26 | v3.8.1 |
+| `T-MISTER-DOCS-V380-CONTRADICTIONS` | Two sibling documents that contradict the code | S5.27 | v3.8.1 |
+| `T-DOCS-800-QUALIFIERS` | CodeRabbit's unanswered qualifiers on #800 | S5.28 | v3.8.1 |
 
 ## Open questions blocking planning
 
