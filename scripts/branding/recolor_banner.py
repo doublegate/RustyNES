@@ -15,7 +15,8 @@ The input is the ORIGINAL near-black banner, not this script's output (the backg
 read from the image's edge). The committed banner was made with
   git show 83992c09:assets/RustyNES_Icon_Pack/branding/rustynes-banner-1500x500.png > in.png
   python3 scripts/branding/recolor_banner.py in.png out.png mask.png '#212830'
-which reproduces it byte for byte. Verified on 2026-12-21: 0 pixels of the logo's colours and 0 of
+which reproduced it byte for byte with Pillow 13.0.0, NumPy 2.5.5 and SciPy 1.18.1 (PNG output
+depends on the Pillow/zlib build; the pixels do not). Verified on 2026-12-21: 0 pixels of the logo's colours and 0 of
 the cartridge's 19,955 enclosed dark pixels change; the 587,135 background pixels become exactly
 the target; 11,896 glow-edge pixels are lifted in proportion to their darkness.
 """
@@ -58,8 +59,10 @@ border_ids = set(
     np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
 ) - {0}
 
-# The cartridge icon's box: everything left of the lettering. Found from the image, not typed:
-# the first column (left of centre) after the icon where a long run of background columns starts.
+# The cartridge icon's box. The x range is a TYPED window (120-420 px, this banner's icon and its
+# circuit traces): logo columns inside it bound the box, and since traces reach both window
+# edges the box is the window itself here. The y range is found from the image: the rows with
+# logo pixels inside that x range. Another banner layout needs a new window.
 col_has_logo = (~dark).sum(axis=0) > 3
 xs = np.where(col_has_logo[: w // 2])[0]
 cart_x0, cart_x1 = 120, 420  # icon search window
