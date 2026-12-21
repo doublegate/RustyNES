@@ -585,8 +585,9 @@ audit fails the build when a save-state field and its schema disagree.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/mapper-families-dark.svg"><img src="images/modern-features/mapper-families-light.svg" alt="Step chart of mapper families by release: 51 at v1.0.0, then 87, 101, 113, 123, 150, 168, 172, 174, 191, 208, 217, 222, and 265 at v3.8.0"></picture>
 
-- **Expansion audio**, including the VRC7's FM sound and a pure-Rust EPSM (YM2608)
-  with rhythm drums from a user-supplied ROM (v3.7.5; drums BestEffort;
+- **Expansion audio**, including the VRC7's FM sound and a pure-Rust EPSM (the
+  board's Yamaha YMF288, OPN3-L) with rhythm drums from a user-supplied YM2608
+  rhythm ROM (v3.7.5; drums BestEffort;
   [`epsm.md`](epsm.md), [`expansion-audio.md`](expansion-audio.md)). The mixer is
   a lookup-table non-linear mix with band-limited synthesis.
 - **Picture:** an in-core generated NTSC palette, a composable shader stack and
