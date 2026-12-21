@@ -6,7 +6,8 @@ Background = near-black pixels connected to the image border, plus enclosed near
 regions inside the lettering (counters of R, e, S, a, ...). Enclosed near-black regions inside
 the cartridge icon are part of the logo and are left exactly as they are. Glow edges next to
 the background are blended by how close each pixel is to the background colour, so no dark
-ring is left around them. Pixels inside the cartridge's bounding box get no edge blending.
+ring is left around them; a glow pixel is blended only when it is nearer the filled background
+than any kept cartridge interior, so nothing inside the cartridge's outline is touched.
 
 usage: recolor_banner.py <in.png> <out.png> <mask.png> <#rrggbb>
 
@@ -18,13 +19,18 @@ which reproduces it byte for byte. Verified on 2026-12-21: 0 pixels of the logo'
 the cartridge's 19,955 enclosed dark pixels change; the 587,135 background pixels become exactly
 the target; 11,896 glow-edge pixels are lifted in proportion to their darkness.
 """
+import re
 import sys
 
 import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+if len(sys.argv) != 5:
+    sys.exit(__doc__)
 src, out, mask_out, hexcol = sys.argv[1:5]
+if not re.fullmatch(r"#[0-9A-Fa-f]{6}", hexcol):
+    sys.exit(f"colour must be #rrggbb, got {hexcol!r}")
 target = np.array([int(hexcol[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float64)
 
 img = np.asarray(Image.open(src).convert("RGB")).astype(np.float64)
@@ -55,6 +61,7 @@ icon_y0, icon_y1 = rows.min(), rows.max()
 
 objects = ndimage.find_objects(labels)
 fill = np.zeros((h, w), dtype=bool)
+kept = np.zeros((h, w), dtype=bool)  # the cartridge's enclosed dark regions
 kept_enclosed = 0
 for i, sl in enumerate(objects, start=1):
     if sl is None:
@@ -69,20 +76,10 @@ for i, sl in enumerate(objects, start=1):
     inside_icon = icon_x0 <= cx <= icon_x1 and icon_y0 <= cy <= icon_y1
     if inside_icon:
         kept_enclosed += 1                    # part of the cartridge: never touched
+        kept[sl] |= comp
         continue
     fill[sl] |= comp                          # a counter inside the lettering
 
-# Edge blending: a glow pixel (CORE < dist < EDGE) is lifted only if the filled background can
-# reach it without crossing the logo, i.e. it lies in a (dist < EDGE) component that touches the
-# filled background and touches none of the icon's kept enclosed regions (which the icon's bright
-# outline seals off). The lift falls from 1 (at CORE) to 0 (at EDGE), so a glow keeps its colour.
-kept = np.zeros((h, w), dtype=bool)
-for i, sl in enumerate(objects, start=1):
-    if sl is None or i in border_ids:
-        continue
-    ys, xs_ = sl
-    if icon_x0 <= (xs_.start + xs_.stop) / 2 <= icon_x1 and icon_y0 <= (ys.start + ys.stop) / 2 <= icon_y1:
-        kept[sl] |= labels[sl] == i
 # Distance rule: blend a glow pixel only when it is nearer the filled background than any kept
 # icon interior (a pixel inside the cartridge is nearer its interior; the glow outside the
 # outline is nearer the background), and at most 8 px from the background.
