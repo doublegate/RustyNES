@@ -154,7 +154,7 @@ A:
 
 **Q: Can I use RustyNES on [my platform]?**
 
-A: Check the [Platform Support](README.md#platform-support) section in the README. If your platform isn't listed, ask in Discussions about porting feasibility.
+A: Check the [Platform Support](README.md#platforms) section in the README. If your platform isn't listed, ask in Discussions about porting feasibility.
 
 ### Usage Questions
 
@@ -164,7 +164,7 @@ A: `cargo run --release -p rustynes-frontend -- path/to/rom.nes` (binary: `rusty
 
 **Q: What are the default controls?**
 
-A: See the [Controls Table](README.md#default-controls) in the README. Controls will be configurable in the settings.
+A: See the [Controls Table](README.md#controls) in the README. Controls will be configurable in the settings.
 
 **Q: Where are save files stored?**
 
