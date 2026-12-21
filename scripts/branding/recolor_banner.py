@@ -14,9 +14,11 @@ usage: recolor_banner.py <in.png> <out.png> <mask.png> <#rrggbb | card:#rrggbb |
 card:#rrggbb: the solid-colour version with rounded corners (radius CARD_RADIUS px, the
 corners transparent), for a light page where a transparent banner's glow reads as haze.
 
-transparent: the background gets alpha 0 and each glow-edge pixel the smallest alpha (colour
-to alpha) whose colour, composited over the original background, gives the original pixel
-back. The banner then sits on any page colour without a box.
+transparent: the background gets alpha 0. Each glow-edge pixel gets the colour-to-alpha value
+(the smallest alpha that does not clip), floored at the glow ramp so alpha reaches 1 smoothly
+at the glow's outer edge; its colour is solved so that, composited over the original
+background, it gives the original pixel back. The banner then sits on any dark page without
+a box.
 
 The input is the ORIGINAL near-black banner, not this script's output (the background colour is
 read from the image's edge). The committed banner was made with
@@ -27,7 +29,7 @@ and its light-mode twin (rustynes-banner-1500x500-light.png) with
 (Pillow 13.0.0, NumPy 2.5.5, SciPy 1.18.1; PNG bytes depend on the Pillow/zlib build, the
 pixels do not). Verified on 2026-12-21: the 587,135 background pixels get alpha 0; 10,033
 glow-edge pixels are partly transparent and recomposite over the original background to
-within 0.58 of a level (rounding); 152,832 pixels stay opaque, and none of them changed
+within 0.54 of a level (rounding); 152,832 pixels stay opaque, and none of them changed
 colour, the cartridge's enclosed dark areas included.
 """
 
@@ -56,7 +58,12 @@ target = (
     else np.array([int(hexcol[i : i + 2], 16) for i in (1, 3, 5)], dtype=np.float64)
 )
 
-img = np.asarray(Image.open(src).convert("RGB")).astype(np.float64)
+with Image.open(src) as im_src:
+    if im_src.mode in ("RGBA", "LA", "PA") and im_src.getextrema()[-1][0] < 255:
+        sys.exit(
+            "input has transparency: pass the ORIGINAL opaque banner, not this script's output"
+        )
+    img = np.asarray(im_src.convert("RGB")).astype(np.float64)
 h, w, _ = img.shape
 
 # The background's own colour: the median of the outer 10-pixel frame.
@@ -129,7 +136,10 @@ if transparent:
     # nothing clips and compositing over bg gives the original pixel back. Background a = 0.
     room = np.where(img >= bg, 255.0 - bg, bg)  # how far each channel can move from bg
     need = np.abs(img - bg) / np.where(room > 0, room, 1.0)
-    alpha = np.clip(need.max(axis=2), 0.0, 1.0)
+    # Never below the glow ramp (1 - weight), which reaches 1 at EDGE: without this floor a glow
+    # pixel just inside EDGE had a low alpha next to an opaque neighbour just outside, a visible
+    # step on any page lighter than the original. A larger alpha still solves exactly (no clip).
+    alpha = np.clip(np.maximum(need.max(axis=2), 1.0 - weight), 0.0, 1.0)
     alpha[weight == 0] = 1.0  # the logo itself: opaque and unchanged
     alpha[fill] = 0.0
     safe = np.where(alpha > 0, alpha, 1.0)[..., None]
@@ -151,7 +161,7 @@ else:
         ImageDraw.Draw(big).rounded_rectangle(
             [0, 0, w * ss - 1, h * ss - 1], radius=CARD_RADIUS * ss, fill=255
         )
-        corner = big.resize((w, h), Image.Resampling.LANCZOS)
+        corner = big.resize((w, h), Image.Resampling.BOX)  # exact area coverage, no ringing
         rgba = Image.fromarray(outimg).convert("RGBA")
         rgba.putalpha(corner)
         rgba.save(out, optimize=True)
