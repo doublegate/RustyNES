@@ -61,7 +61,7 @@ subdirectory for end-user smoke testing against commercial games.
 | **66 GxROM** | `holy_mapperel/M66_P64K_C16K_V.nes` | PRG (4×32 KiB) + CHR (4×8 KiB) in one register | `external/mapper-066-GxROM/` |
 | **69 FME-7 / Sunsoft 5B** | `holy_mapperel/M69_P128K_C64K_W8K.nes`, `M69_P128K_C64K_S8K.nes`; `audio-tests/db_5b.nes`, `clip_5b.nes`, `noise_5b.nes`, `sweep_5b.nes`, `envelope_5b.nes`, `phase_5b.nes` | FME-7 IRQ, PRG/CHR banking; 5B audio envelope / LFSR noise / sweep / phase / clipping | `external/mapper-069-FME7-Sunsoft5B/` |
 | **75 VRC1** | (no mapper-75-specific committed ROM yet — VRC family only) | iNES alias for Konami VRC1 PCB | `external/mapper-075-VRC1/` |
-| **85 VRC7** | `audio-tests/db_vrc7.nes`, `test_vrc7.nes`, `patch_vrc7.nes`, `clip_vrc7.nes`, `noise_vrc7.nes` | VRC7 OPLL FM register surface; PRG/CHR/IRQ smoke. (Our OPLL synth is deferred per ADR-0004; `mix_audio` returns 0.) | `external/mapper-085-VRC7/` |
+| **85 VRC7** | `audio-tests/db_vrc7.nes`, `test_vrc7.nes`, `patch_vrc7.nes`, `clip_vrc7.nes`, `noise_vrc7.nes` | VRC7 OPLL FM register surface; PRG/CHR/IRQ smoke. (The OPLL FM synthesis shipped in v3.8.0; these ROMs exercise the register surface, not the sound.) | `external/mapper-085-VRC7/` |
 
 Mappers not yet covered by a committed ROM (21, 23, 25, 75) have at
 least one commercial ROM available via `external/` — those rely on

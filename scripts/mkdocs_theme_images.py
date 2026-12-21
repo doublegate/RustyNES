@@ -33,8 +33,13 @@ _PICTURE = re.compile(
 # a backtick fence's info string holds no backtick (else the line is a code
 # span), and a closing fence is the fence run alone on its line.
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-# An inline code span: a run of backticks, then the same run again.
-_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+# An inline code span: a backtick run of exactly N, then the next run of
+# exactly N (CommonMark). Scanned left to right together with <picture>, so
+# whichever starts first is taken whole: a backtick pair inside a picture's
+# alt text does not split the picture, and a picture inside a span stays code.
+_TOKEN = re.compile(
+    r"(?P<code>(?<!`)(?P<run>`+)(?!`).*?(?<!`)(?P=run)(?!`))|(?P<pic>" + _PICTURE.pattern + ")"
+)
 
 
 def _alt(raw: str) -> str:
@@ -51,13 +56,14 @@ def _images(m: re.Match[str]) -> str:
 
 
 def _outside_code_spans(line: str) -> str:
-    out, at = [], 0
-    for span in _CODE_SPAN.finditer(line):
-        out.append(_PICTURE.sub(_images, line[at : span.start()]))
-        out.append(span.group(0))
-        at = span.end()
-    out.append(_PICTURE.sub(_images, line[at:]))
-    return "".join(out)
+    def token(m: re.Match[str]) -> str:
+        if m.group("code") is not None:
+            return m.group(0)
+        pic = _PICTURE.fullmatch(m.group("pic"))
+        assert pic is not None
+        return _images(pic)
+
+    return _TOKEN.sub(token, line)
 
 
 def on_page_markdown(markdown: str, **kwargs: object) -> str:

@@ -47,7 +47,8 @@ KEEP = "KEEP700-"  # a placeholder to_dark leaves alone (it is not a hex color)
 def convert(text: str) -> tuple[str, set[str]]:
     def keep_700(m: re.Match[str]) -> str:
         tag = m.group(0)
-        if re.match(r"<(text|tspan)\b", tag):
+        # Shapes only: a <g> or <text> fill colors text, which must turn light.
+        if not re.match(r"<(rect|circle|ellipse|polygon|path|polyline)\b", tag):
             return tag
         return re.sub(
             r'fill="#([0-9A-Fa-f]{6})"',

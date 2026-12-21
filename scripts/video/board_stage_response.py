@@ -164,10 +164,11 @@ def main():
     s.append("</svg>")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(s) + "\n", encoding="utf-8")
-    dark = out.with_name(out.name.replace("-light", "-dark"))
     wrote = [out]
-    if dark != out:
-        unknown = _palette().write_dark(out, dark)
+    if out.stem.endswith("-light"):
+        # write_dark names the twin (the last "-light" becomes "-dark").
+        dark = out.with_name(out.stem[: -len("-light")] + "-dark" + out.suffix)
+        unknown = _palette().write_dark(out)
         if unknown:
             raise SystemExit(f"{out}: colors outside the palette: {sorted(unknown)}")
         wrote.append(dark)

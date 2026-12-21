@@ -876,10 +876,10 @@ stays readable on both (see "Mermaid").
 | Dark theme | Hex | Use |
 |---|---|---|
 | `DARK_PAPER` | `#262C36` | the figure ground (maintainer, 2026-12-21: it blends into GitHub's dark page) |
-| `DARK_PANEL` | `#2E333D` | a lifted panel or card, 1.09:1 on the ground; light gray-50 maps here |
+| `DARK_PANEL` | `#2E333D` | a lifted panel or card, 1.11:1 on the ground (the v3.8.0 lift, 1.09:1, at least); light gray-50 maps here |
 | `DARK_INK` | `#E6EDF3` | text on the dark paper (light INK maps here) |
 | `DARK_INK_SOFT` | `#9DA7B3` | secondary text (light INK_SOFT maps here) |
-| `DARK_GRID` | `#444A52` | grid lines, 1.55:1 on the ground; light gray-200 maps here |
+| `DARK_GRID` | `#444A52` | grid lines, 1.57:1 on the ground (the v3.8.0 lift, 1.55:1, at least); light gray-200 maps here |
 | `INK_ON_TINT` | `#25252C` | text on a tint: unchanged in both versions |
 
 Each light step maps to the same step of the dark ramp below. 50 is a faint band

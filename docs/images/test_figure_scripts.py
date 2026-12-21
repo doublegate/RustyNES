@@ -86,6 +86,13 @@ class WriteDark(unittest.TestCase):
             P.write_dark(light)
             self.assertTrue((Path(d) / "a-lightning-dark.svg").exists())
 
+    def test_refuses_light_inside_a_word(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "foo-lightning.svg"
+            light.write_text("<svg/>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                P.write_dark(light)
+
     def test_refuses_dark_path_equal_to_light(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             light = Path(d) / "fig-light.svg"
@@ -177,7 +184,10 @@ class FontFile(unittest.TestCase):
                 self.assertEqual(P.font_file("Probe.ttf"), str(Path(d) / "Probe.ttf"))
 
     def test_missing_font_names_where_it_looked(self) -> None:
-        with mock.patch.dict(os.environ, {"RUSTYNES_FONT_DIR": "/nonexistent-font-dir"}):
+        with (
+            mock.patch.dict(os.environ, {"RUSTYNES_FONT_DIR": "/nonexistent-font-dir"}),
+            mock.patch("shutil.which", return_value=None),
+        ):
             with self.assertRaises(FileNotFoundError) as cm:
                 P.font_file("No-Such-Font-v381.ttf")
         self.assertIn("/nonexistent-font-dir", str(cm.exception))
@@ -203,6 +213,14 @@ class MkdocsHook(unittest.TestCase):
 
     def test_a_fence_with_an_info_string_does_not_close_one(self) -> None:
         md = f"````md\n```html\n{PICTURE.format(alt='d')}\n```\n````\n"
+        self.assertEqual(HOOK.on_page_markdown(md), md)
+
+    def test_backticks_in_the_alt_text_do_not_split_the_picture(self) -> None:
+        out = HOOK.on_page_markdown(PICTURE.format(alt="The `rustynes-core` crate"))
+        self.assertTrue(out.startswith("![The `rustynes-core` crate](x-light.svg#only-light)"))
+
+    def test_an_unequal_backtick_run_does_not_open_a_span(self) -> None:
+        md = "Use `` here, then `" + PICTURE.format(alt="e") + "` as code."
         self.assertEqual(HOOK.on_page_markdown(md), md)
 
     def test_rewrites_after_a_closed_fence(self) -> None:

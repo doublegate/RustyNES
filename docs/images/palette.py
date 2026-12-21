@@ -342,13 +342,16 @@ def _fc_files() -> tuple[str, ...]:
     script asks for a font per size and weight)."""
     import subprocess
 
-    out = subprocess.run(
-        ["fc-list", "--format", "%{file}\\n"],
-        capture_output=True,
-        text=True,
-        errors="replace",  # a font path need not be UTF-8
-        check=False,
-    ).stdout
+    try:
+        out = subprocess.run(
+            ["fc-list", "--format", "%{file}\\n"],
+            capture_output=True,
+            text=True,
+            errors="replace",  # a font path need not be UTF-8
+            check=False,
+        ).stdout
+    except OSError:  # an fc-list that cannot run: fall back to the folders
+        return ()
     return tuple(out.splitlines())
 
 
@@ -444,7 +447,8 @@ def apply_matplotlib_style(hashsalt: str) -> None:
 # The dark ground is #262C36 (maintainer, 2026-12-21), so a dark figure blends
 # into the GitHub dark page around it, where v3.8.0's figures sat on GitHub's
 # darkest page color. The panel and the grid keep the lift they had then: the
-# panel 1.09:1 against the ground, the grid 1.55:1, each found by mixing the
+# panel at least 1.09:1 against the ground, the grid at least 1.55:1 (they land
+# at 1.11:1 and 1.57:1 on the 0.5 % mixing step), each found by mixing the
 # ground toward white until it reaches that ratio.
 DARK_PAPER = "#262C36"  # the figure ground
 DARK_PANEL = "#2E333D"  # a lifted panel (legend, table cell, card)
@@ -583,14 +587,13 @@ def write_dark(light_path, dark_path=None) -> set[str]:  # noqa: ANN001
 
     light = Path(light_path)
     if dark_path is None:
-        if "-light" not in light.name:
+        if not light.stem.endswith("-light"):
             # Without "-light" there is no twin name, and the dark text would
             # overwrite the light figure it was made from.
             raise ValueError(
                 f"{light}: no '-light' in the name, so no dark twin name; pass dark_path"
             )
-        head, tail = light.name.rsplit("-light", 1)  # only the last "-light"
-        dark = light.with_name(f"{head}-dark{tail}")
+        dark = light.with_name(light.stem[: -len("-light")] + "-dark" + light.suffix)
     else:
         dark = Path(dark_path)
     if dark.resolve() == light.resolve():

@@ -566,8 +566,8 @@ frames; we found none paired with a software emulator as a cycle-level oracle
 Test ROMs are the specification. RustyNES passes every scored AccuracyCoin test
 and matches the Nintendulator `nestest` log with zero diff. The count is a CI
 gate, not a sentence: when the upstream catalog grows, the gate is re-blessed to
-the new total and nothing that passed may stop passing. The counts of v2.3.0 and
-v2.6.18 are as reported then: the v3.1.0 re-sync showed that the older ROM's
+the new total and nothing that passed may stop passing. The counts of v1.0.0,
+v2.0.3 and v2.6.18 are as reported then: the v3.1.0 re-sync showed that the older ROM's
 *Misaligned OAM behavior* test had passed by mistake ([`STATUS.md`](STATUS.md)).
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/accuracycoin-catalog-dark.svg"><img src="images/modern-features/accuracycoin-catalog-light.svg" alt="Step chart of scored AccuracyCoin tests reported passing, where the count is recorded: 139 at v1.0.0, 141 at v2.0.3, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0; the 139, 141 and 144 are starred, because the older ROM passed its failing Misaligned OAM behavior test by mistake"></picture>

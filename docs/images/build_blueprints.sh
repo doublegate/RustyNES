@@ -26,7 +26,6 @@ cd "$root"
 list=docs/images/blueprints.txt
 
 want=" $* "
-built_b1=0
 # A named target that is not in the list is an error, not a silent no-op.
 for target in "$@"; do
   if ! awk -v t="$target" '$1 !~ /^#/ && $2 == t { found = 1 } END { exit !found }' "$list"; then
@@ -81,12 +80,11 @@ with open(sys.argv[1], "rb") as f:
   else
     echo "built $built"
   fi
-  if [[ $built == images/src/RustyNES_Arch-Blueprint_1-v2.svg ]]; then built_b1=1; fi
+  # README blueprint 1 is shown twice; the docs/ copy must stay byte-identical.
+  # Copied as soon as it is rebuilt, so a later failing entry cannot leave the
+  # two copies apart.
+  if [[ $built == images/src/RustyNES_Arch-Blueprint_1-v2.svg ]]; then
+    cp images/RustyNES_Arch-Blueprint_1-v2.png docs/images/architecture/RustyNES_Arch-Blueprint_1-v2.png
+    echo "copied images/RustyNES_Arch-Blueprint_1-v2.png -> docs/images/architecture/"
+  fi
 done <"$list"
-
-# README blueprint 1 is shown twice; the docs/ copy must stay byte-identical.
-# Copied only when this run rebuilt it.
-if [[ $built_b1 == 1 ]]; then
-  cp images/RustyNES_Arch-Blueprint_1-v2.png docs/images/architecture/RustyNES_Arch-Blueprint_1-v2.png
-  echo "copied images/RustyNES_Arch-Blueprint_1-v2.png -> docs/images/architecture/"
-fi

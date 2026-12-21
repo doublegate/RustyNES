@@ -143,7 +143,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
   overwrite a light figure, `build_blueprints.sh` stops at the first failing
   step, fonts are found through fontconfig on any distribution, the title-case
   checker's `--csv` needs its file name, and the MkDocs picture hook leaves
-  code alone and escapes alt text; 15 tests in `docs/images/test_figure_scripts.py`
+  code alone and escapes alt text; the tests in `docs/images/test_figure_scripts.py`
   run in CI (`T-FIG-SCRIPT-PATHS`, `T-FIG-SCRIPT-ROBUSTNESS`).
 - **Live broken links:** two `SUPPORT.md` anchors, the links into the
   gitignored `tests/roms/external/`, and README blueprint 1 on the handbook's
