@@ -194,17 +194,17 @@
 
     <!-- Bar 1: plain play (4.4 ms -> 57.2 px) -->
     <text x="1226" y="727" text-anchor="end" class="chart-lbl">plain play</text>
-    <rect x="1236" y="708" width="57.2" height="28" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1.2" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="1236" y="708" width="57.2" height="28" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1.2" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93;stroke-width:1.2"/>
     <text x="1306" y="727" class="chart-val">About 4.4 ms a Frame</text>
 
     <!-- Bar 2: a race with a ghost (9.2 ms -> 119.6 px) -->
     <text x="1226" y="773" text-anchor="end" class="chart-lbl">a race with a ghost</text>
-    <rect x="1236" y="754" width="119.6" height="28" fill="#FFFFFF" fill-opacity="0.50" stroke="#FFFFFF" stroke-width="1.2" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="1236" y="754" width="119.6" height="28" fill="#FFFFFF" fill-opacity="0.50" stroke="#FFFFFF" stroke-width="1.2" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93;stroke-width:1.2"/>
     <text x="1368" y="773" class="chart-val">About 9.2 ms a Frame</text>
 
     <!-- Bar 3: one NTSC frame (16.6 ms -> 215.8 px) -->
     <text x="1226" y="819" text-anchor="end" class="chart-lbl">one NTSC frame</text>
-    <rect x="1236" y="800" width="215.8" height="28" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-width="1.2" stroke-dasharray="5 3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="1236" y="800" width="215.8" height="28" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-width="1.2" stroke-dasharray="5 3" style="fill:none;stroke:#FFFFFF;stroke-width:1.2;stroke-dasharray:5 4"/>
     <text x="1464" y="819" class="chart-val">16.6 ms</text>
   </g>
   <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">

@@ -319,6 +319,12 @@ notes INK_SOFT.
 the PNG at its committed size; a clean `git status` afterwards means every figure was reproduced byte
 for byte. Change a figure by changing its original or a script, never by editing the built SVG alone.
 
+**The originals are inputs, not the record.** An agy original keeps the numbers, versions and dates
+it was drawn with (v3.8.0 for most); the built SVG and its PNG, after the scripts, are what the
+documents show and what is kept current. A number in an original is current only as far as the
+built figure repeats it, so read figures from the built file, never from `src/*-agy.svg` (nor from
+`netplay-session/src/rollback-spectate.agy-original.svg`, an earlier draft kept beside the original).
+
 The agy blueprints, concept illustrations and wireframes **keep the blueprint blue** (`#0F2F57`, with
 its lighter blue grid). One file then reads the same in GitHub's light and dark modes: an opaque blue
 card, as the plots are opaque white cards, so no light/dark variants are needed. The palette sits on
@@ -362,6 +368,7 @@ appears only there. The reference is README blueprint 1's title strip and the bl
 | Values | bold WHITE below the label: the drawing title 14 px (wrapped, Title Case; a wrapped line does not re-capitalize its first word), the drawing number in DejaVu Sans Mono |
 | Fields | DRAWING (the title), PROJECT (RustyNES), DRAWING NO, VERSION (v3.8.0 "Slipstream"), DATE, LICENSE (GPL-3.0-only; the sibling's drawings GPL-3.0-or-later), STATUS and TYPE where the block has room |
 | Compact block | one row of cells (PROJECT, DRAWING NO, VERSION, DATE, LICENSE), the same colors |
+| Title strip | README blueprints 1 and 2 and the sibling's strips: one row of PROJECT, VERSION, STATUS, LICENSE, DATE, the drawing number on the line under it (v3.8.1: blueprint 1's APPROVED cell, which held the date, is DATE; one field set in both repositories) |
 
 Where a block is too small for every row, `chrome_fixes.py` drops STATUS first, then puts the drawing
 number beside the title, then uses 13 or 12 px values; never smaller.
@@ -395,6 +402,21 @@ number beside the title, then uses 13 or 12 px values; never smaller.
 | RNE-MISTER-001 | `mister/mister-blueprint.svg` (the oracle's MiSTer summary) |
 | RNE-MISTER-002 to -005 | the sibling repository's drawings (its own list) |
 | RNE-REL-001 | `to-dos/images/src/release-lines-blueprint.svg` |
+
+**Exceptions to the band and the block (v3.8.1, `T-FIG-REDRAW-381`).** Adding a title band or a
+title block to these would mean moving or shrinking the drawn content, which the recolor rule below
+forbids ("its layout stays as it is"); each keeps what it has until it is redrawn from a new original:
+
+| Figure | What it lacks | Why |
+|---|---|---|
+| cpu, apu, mapper, rollback-spectate, divergence-lens, hazard-finder | a title band (2.1) | content starts at the top edge; the title is in the title block |
+| mister-blueprint | a band title at the band's size | its band title is 12.5 px in the band's fill and position (ART-DIRECTION 1240-1241) |
+| scheduler | a title block (RNE-SCHED-001 reserved) | the band holds title, subtitle and key, the lower right is full, and "One Counter" has no room in the Clocks panel to give its place up |
+| android, ios, libretro, mister and web layouts | a title block | the lower right is full and the band is under 56 px or already holds content |
+| cpu, tool-paths, divergence-lens | 16 px between block and frame (2.3) | the drawings leave 8 px; the block is held 8 px inside a frame at 20 px |
+| mapper | the arrow legend merged into the band key | no band; the legend sits above the title block on step 1, where its WHITE arrows read |
+| divergence-lens | Desktop App as a leaf in the band | no band; it stays a purple box |
+| mister-layout | a maroon "MiSTer" swatch | wireframes carry no color key (see "Color key") |
 
 ### Lines, corners, spacing
 
@@ -455,6 +477,10 @@ and saves a light and a dark version (`save_light_dark`; see "Light and dark ver
   700 (dull); two pale tints with no 500 between them; yellow next to gold or orange; any 700 or 900
   as a fill larger than a marker (it reads brown, olive or mud); vermilion for anything but a failure
   or refusal (reference lines are gray 700, dashed).
+  *Exception (v3.8.1, for the maintainer to confirm):* a cartridge series (yellow, its subject color)
+  may end in the current release's point (orange 500 with an INK edge), as in `mapper-families`. Two
+  rules each require their color there; the pair rule is about areas and bars side by side, and here
+  the orange is one marker on the line's last point, held apart by its INK edge.
 - **Large areas** (a bar spanning most of the axis, a timeline band) use the 200 tint with INK text;
   the 500 is for accents: a marker, a short bar, an outline.
 - **Annotations** are INK_SOFT at 9-10 pt; a label that names a distant point gets a gray 500 leader.

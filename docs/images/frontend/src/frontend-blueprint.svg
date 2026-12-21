@@ -310,12 +310,12 @@
 
       <!-- Bar 1: v3.7.6 (20.1 s) -->
       <text x="1144" y="782.21" class="chart-label" text-anchor="end">v3.7.6</text>
-      <rect x="1152" y="776" width="260" height="18" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1" style="fill:#BFE3F7;fill-opacity:1"/>
+      <rect x="1152" y="776" width="260" height="18" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-width="1" style="fill:#FBCDA1;fill-opacity:1;stroke:#24242B;stroke-width:0.6"/>
       <text x="1422" y="790" class="chart-label">20.1 s</text>
 
       <!-- Bar 2: v3.8.0 (one to four turns now) -->
       <text x="1144" y="808.21" class="chart-label" text-anchor="end">v3.8.0</text>
-      <rect x="1152" y="802" width="18" height="18" fill="#FFFFFF" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1" style="fill:#BFE3F7;fill-opacity:1"/>
+      <rect x="1152" y="802" width="18" height="18" fill="#FFFFFF" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1" style="fill:#F5891F;fill-opacity:1;stroke:#24242B;stroke-width:0.6"/>
       <text x="1180" y="816" class="chart-label">one to four turns now</text>
     </g>
   </g>

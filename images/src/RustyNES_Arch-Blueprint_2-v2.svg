@@ -517,7 +517,7 @@
     <rect x="1189" y="458" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
     <path d="M 1191.6 463.9 L 1193.7 466.1 L 1197.6 461.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
     <text x="1206" y="467" class="body">Expansion audio: VRC6, VRC7 (FM), FDS, MMC5,</text>
-    <text x="1206" y="481" class="body-dim">Namco 163, Sunsoft 5B, EPSM (YM2608)</text>
+    <text x="1206" y="481" class="body-dim">Namco 163, Sunsoft 5B, EPSM (YMF288)</text>
 
     <!-- 4 -->
     <rect x="1189" y="492" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>

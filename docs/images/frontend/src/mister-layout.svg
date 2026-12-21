@@ -167,13 +167,13 @@
 
   <!-- Keyboard Shortcuts (y=866..964) -->
   <g id="keyboard-shortcuts">
-    <rect x="584" y="866" width="446" height="98" class="frame" style="fill:#BFE3F7;fill-opacity:1"/>
-    <rect x="584" y="866" width="446" height="34" class="frame-hdr" style="fill:#E8F5FC;fill-opacity:1"/>
-    <text x="600" y="888.47" class="hdr" style="fill:#24242B">Keyboard Shortcuts</text>
+    <rect x="584" y="866" width="446" height="98" class="frame" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF"/>
+    <rect x="584" y="866" width="446" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF"/>
+    <text x="600" y="888.47" class="hdr" style="fill:#FFFFFF">Keyboard Shortcuts</text>
 
-    <text x="600" y="924" class="item" style="fill:#24242B">Alt+F1-F4 : Save state</text>
-    <text x="818" y="924" class="item" style="fill:#24242B">F1-F4 : Load state</text>
-    <text x="600" y="948" class="item" style="fill:#24242B">Backspace : Rewind</text>
+    <text x="600" y="924" class="item" style="fill:#FFFFFF">Alt+F1-F4 : Save state</text>
+    <text x="818" y="924" class="item" style="fill:#FFFFFF">F1-F4 : Load state</text>
+    <text x="600" y="948" class="item" style="fill:#FFFFFF">Backspace : Rewind</text>
   </g>
 
   <!-- COLUMN 3 (x=1054..1564, w=510) -->
@@ -225,8 +225,8 @@
   <!-- Legend (y=866..964) -->
   <g id="legend">
     <rect x="1054" y="866" width="510" height="98" class="frame" style="fill:#1A4475;fill-opacity:1;stroke-dasharray:none"/>
-    <rect x="1054" y="866" width="510" height="34" class="frame-hdr" style="fill:#E8F5FC;fill-opacity:1"/>
-    <text x="1070" y="888.47" class="hdr" style="fill:#24242B">Legend</text>
+    <rect x="1054" y="866" width="510" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF"/>
+    <text x="1070" y="888.47" class="hdr" style="fill:#FFFFFF">Legend</text>
 
     <text x="1070" y="924" class="item">[headline only] = headline (off-die) build (needs SDRAM)</text>
     <text x="1070" y="948" class="item">First choice = default  |  Dimmed = greyed out conditionally</text>
