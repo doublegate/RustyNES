@@ -134,9 +134,8 @@ status="$(gh api "repos/${REPO}/commits/${head}/status?per_page=100" \
 st_state="$(jq -r '.state // ""' <<< "$status")"
 st_desc="$(jq -r '.description // ""' <<< "$status")"
 
-# The review comment: its body STARTS with the marker. Older rounds here were posted with the owner's
-# token (author `doublegate`), newer ones as `github-actions[bot]`; take the most recently edited,
-# which holds the final round. (Its own creation is excluded from maintainer activity above.)
+# The review comment: its body STARTS with the marker; take the most recently edited, which holds
+# the final round. (Its own creation is excluded from maintainer activity above.)
 # Only the reviewer's own comment: the identity agy-review.sh's SELECT_OURS_JQ pins. The marker
 # is an HTML comment that any bot quoting or summarizing the PR carries along, so "any Bot, or the
 # OWNER" let another app's (or a pasted) copy stand in for the newest round.
