@@ -2077,8 +2077,10 @@ RAM (no RAM), and 245 (below). Other images of those boards load as before.
   header. It stays out of the corpus. **Then (2026-12-21):** booted with the
   header's text ignored, it is not a mapper 254 board at all: it runs as plain
   MMC3 (mapper 4), title screen to play, with 15 CHR banks where its source game
-  has 16. The maintainer corrected the local copy's header to mapper 4. Mapper
-  254 itself stays unimplemented: the wiki page has no register description.
+  has 16. The maintainer corrected the local copy's header to mapper 4, and it is
+  now in the MMC3 coverage set as `MMC3 Hack 55245071 (Header Fixed).nes`, with its
+  own `external_coverage` snapshot. Mapper 254 itself stays unimplemented: the wiki
+  page has no register description.
 - f7640b0b (27) has the PRG-ROM of 90850682 and half its CHR-ROM, with the two
   digits of each bank number exchanged: a bad dump.
 - 09a00e46 (168) declares CHR-ROM, which the board does not have.
