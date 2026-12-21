@@ -55,7 +55,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | [live-patch-recorder.md](live-patch-recorder.md) | The live patch recorder: ROM edits made while the game runs, kept as a BPS patch (`rustynes patch-regress` replays one) |
 | [dump-check.md](dump-check.md) | `rustynes dump-check`: whether a ROM file is the dump it claims to be |
 | [ppu-trace-tooling.md](ppu-trace-tooling.md) | PPU state-trace diagnostic tooling |
-| [hd-pack-zelda-troubleshooting.md](hd-pack-zelda-troubleshooting.md) | A dated HD-pack troubleshooting record for one game (kept as a record) |
+| [archive/hd-pack-troubleshooting-2026-06.md](archive/hd-pack-troubleshooting-2026-06.md) | A dated HD-pack troubleshooting record for one game (archived; kept as a record) |
 | [ra-integration-request.md](ra-integration-request.md) | RetroAchievements allowlisting request template |
 | [cheevos-browser.md](cheevos-browser.md) | Casual-mode browser RetroAchievements scaffolding (the off-by-default `browser-cheevos` feature, ADR 0015) |
 

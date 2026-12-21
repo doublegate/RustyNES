@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Draw the to-dos/ roadmap figures from the repository's own files.
 

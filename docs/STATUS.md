@@ -1960,26 +1960,24 @@ No real YMF288 or EPSM has been compared. A v3.7.4 state loads, with
 the chip at power-on until the game sets it up; states older than v3.7.4 follow
 their own sections' rules, as before.
 
-### MiSTer core (sibling `RustyNES_MiSTer`), v3.7.4 and v3.7.5
+### MiSTer core (sibling `RustyNES_MiSTer`), v3.8.0
 
 The FPGA core is verified against this emulator in simulation; **no hardware has
-run any of its bitstreams** (ADR 0043). v3.7.5 is a version sync: no RTL
-change, no EPSM, and v3.7.4's bitstreams, whose RTL is `5a55660`. The sibling's
-README and `CHANGELOG.md` are the authority for MiSTer numbers. **Known defect:**
-from v3.7.0 to v3.7.5 a save in a Famicom Disk System game fails on the core and
-damages the game's `.sav`; the correction is built, not yet released
-(`T-MISTER-FDS-SAVE`).
+run any of its bitstreams** (ADR 0043). The sibling's README and `CHANGELOG.md`
+are the authority for MiSTer numbers. v3.8.0 adds NSF playback, the Vs. System,
+the VRC7's FM sound and a band-limited sound option, and fixes Disk System saves
+(the defect of v3.7.0 to v3.7.5, `T-MISTER-FDS-SAVE`). **Known limits:** KI-1 (a
+battery save cut short by starting another game while "Saving..." shows), and
+three same-cycle races in the headline build's Disk System, found by reading the
+RTL and fixed in v3.8.1 (`T-MISTER-FDS-SAME-CYCLE-RACES`).
 
-| Measure | v3.7.4 | v3.7.5 (current) |
+| Measure | v3.7.5 | v3.8.0 (current) |
 |---|---|---|
-| Co-simulation ladder, on-die (`RustyNES_Lite`) | **363 / 0 / 4** | v3.7.4's, carried: no RTL changed and no golden moved |
-| Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | **440 / 0 / 11** | v3.7.4's, carried |
-| Ladder run | pooled (`LADDER_JOBS=4`) against goldens re-exported at the pin; the two new mapper 180 stems' review stimuli re-run on their own afterwards | not re-run, for the same reason |
-| AccuracyCoin on the core | the AccuracyCoin battery and sub-test stems are inside both ladders above, which pass against goldens exported at `18c240cb` | v3.7.4's, carried |
-| What changed | AM-1 to AM-4 and KI-1 (sibling #84 to #87), the wave 4 integration (#88), mapper 180 past 128 KiB and the wave 5 integration (#89), the pre-release docs sweep (#90, documentation only); the mutation tables and their open gaps are in `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` | the oracle pin and the documentation. **No EPSM** (`T-MISTER-EPSM`) |
-| Oracle pin (`tb/ORACLE_COMMIT`) | `18c240cb` (oracle `main` with every v3.7.4 wave 5 PR merged; #744, merged after it, changes mapper 558 only (196, 199 and 222 were audited, with comments added and no code change) and moved no golden or snapshot; the MiSTer core does not implement mapper 558, checked in its `rtl/cart/cart.sv` on 2026-12-14), reached in two moves: `f2843b74` to the wave 4 pin `80d0862e` changed 71 artifacts in 36 stems (32 of them the 21 ms decay) and added 5 stems; `80d0862e` to `18c240cb` changed 3 artifacts in one stem (`mapper180nichibutsu202`, #729) and added 2 | the oracle's v3.7.5 release commit, set in the sibling's own release PR, which follows this one |
-| Golden reproduction at the pin (`VERIFY=1`) | **305 stems, 1,414 artifacts** at `18c240cb` | **305 stems, 1,414 artifacts**, all identical at oracle `f38abda0`, after the last v3.7.5 change that could reach a game without the EPSM; repeated at the pin in the sibling's release PR |
-| Bitstreams | seed 11 at BUILD_DATE 261213, uploaded to the release by hand after the merge (seeds 1-12 swept; 6 and 11 close both builds); off-die +0.106 / +0.117 ns, 33,536 ALMs (80%), md5 `54c80d09…`; lite +0.119 / +0.113 ns, 30,126 ALMs (72%), md5 `70539cc3…`; each byte-identical across two clean compiles | v3.7.4's, unchanged (the same bytes and md5 sums), attached again under v3.7.5 names |
+| Co-simulation ladder, on-die (`RustyNES_Lite`) | 363 / 0 / 4 (v3.7.4's, carried) | **398 / 0 / 4** |
+| Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | 440 / 0 / 11 (v3.7.4's, carried) | **496 / 0 / 9** (505 gates; one expected failure now passes and was made an ordinary gate) |
+| Mutants | v3.7.4's tables | **433, all caught** |
+| Golden reproduction (`VERIFY=1`) | 305 stems, 1,414 artifacts | **339 of 339 stems**, identical at the v3.8.0 release tree |
+| Bitstreams | v3.7.4's (seed 11, BUILD_DATE 261213) | BUILD_DATE 261220, each compiled twice to the same bytes: headline seed 8, +0.240 / +0.101 ns, 29,245 ALMs, 197 M10K, 52 DSP, md5 `d7489409…`; Lite seed 3, +0.400 / +0.108 ns, 24,730 ALMs, 476 M10K, 37 DSP, md5 `8304497e…` |
 
 Update this table at each sibling release from the sibling's README, not from
 memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.

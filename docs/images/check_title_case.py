@@ -52,6 +52,8 @@ def agy_svgs() -> list[Path]:
     for f in files:
         if any(s in f for s in SKIP) or f.startswith(("tests/", "crates/", "android/", "ios/")):
             continue
+        if f.endswith("-agy.svg"):  # build inputs (blueprints.txt), not published figures
+            continue
         head = Path(f).read_text(errors="replace")[:4000]
         if "agy" in head or "/src/" in f or f.startswith("images/src/"):
             out.append(Path(f))
@@ -145,7 +147,8 @@ def mermaid_rows() -> list[tuple[str, str, str, str]]:
 
 def main(argv: list[str]) -> int:
     rows = svg_rows() + plot_rows() + dot_rows() + mermaid_rows()
-    fails = [r for r in rows if r[1] == "title" and r[2] != r[3]]
+    # A drawing the recolor cannot parse is a failure too, never a silent pass.
+    fails = [r for r in rows if (r[1] == "title" and r[2] != r[3]) or r[1] == "error"]
     if "--csv" in argv:
         out = argv[argv.index("--csv") + 1]
         with open(out, "w", newline="") as fh:

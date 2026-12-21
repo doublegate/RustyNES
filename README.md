@@ -535,7 +535,7 @@ says.
 
 The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md) (shipped plans in
-[`to-dos/archive/plans/`](to-dos/archive/README.md)), indexed by the
+[`to-dos/archive/plans/`](to-dos/archive/plans/README.md)), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
 - **v3.9.0** (next): the MiSTer RTL feature freeze and its release-candidate pair.

@@ -67,8 +67,8 @@ flowchart TB
   style G fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
 ```
 
-*The co-simulation loop. Green is the one part in this repository, the golden
-exporter; blue is the sibling. The sibling names the oracle commit and the
+*The co-simulation loop. The golden exporter is the one part in this
+repository; the rest is the sibling. The sibling names the oracle commit and the
 recipes, the exporter writes the goldens from that commit, the ladder compares
 the simulated RTL's traces with them stem by stem, and every mutant of the RTL
 must make some gate fail. A disagreement is recorded before anything is changed

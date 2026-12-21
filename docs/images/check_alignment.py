@@ -52,7 +52,6 @@ from PIL import ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 FONT_DIR = Path("/usr/share/fonts/TTF")
-LIST = Path("/tmp/claude-1000/s/169307954513/scratchpad/dark.txt")
 DEFAULT_FILES = [
     "docs/images/android/shared-core.svg",
     "docs/images/apu-2a03/src/apu-blueprint.svg",
