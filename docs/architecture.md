@@ -6,11 +6,7 @@
 The as-built scheduler is in [`scheduler.md`](scheduler.md); the feature-level
 picture is in [`modern-features.md`](modern-features.md).
 
-<p align="center">
-
 ![RustyNES v3.8.0 architecture blueprint: one master clock (21.477272 MHz NTSC) divided by 12 for the 6502 CPU and by 4 for the 2C02 PPU; the system bus owns the PPU, the APU, the cartridge's mapper, the 2 KiB work RAM and the controllers, and the CPU borrows it for each instruction; the CPU and PPU memory maps; the accuracy figures and the release milestones up to v3.8.0](images/architecture/RustyNES_Arch-Blueprint_1-v2.png)
-
-</p>
 
 *The v3.8.0 blueprint of the chips, the system bus and the memory maps. Its source is
 `images/src/RustyNES_Arch-Blueprint_1-v2.svg`; this copy sits under `docs/` because the
