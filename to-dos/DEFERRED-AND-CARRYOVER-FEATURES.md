@@ -872,7 +872,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   m244/250 + some Vs.System multicart/menu titles). The m30/m80/m185 blank-boot
   fixes landed; remaining broken-boots + the multicart/Vs-menu `capture_override`
   boot-smoke polish are open. Source:
-  `docs/testing/v1.6.0-e-mapper-coverage-2026-06-18.md`; the blank-boot-fixes memory
+  `docs/archive/testing/v1.6.0-e-mapper-coverage-2026-06-18.md`; the blank-boot-fixes memory
   note; the coverage-harness reuse note. Target: **v1.7.x / follow-up**. Files:
   `crates/rustynes-test-harness/tests/external_coverage.rs`, `screenshots/`.
 

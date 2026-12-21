@@ -9,7 +9,25 @@ host: **one core-binding layer (`rustynes-mobile`), two platform shims
 the iOS side; it is the **spec**, not history — update it in the same PR as a
 code change. The authoritative per-release status lives in `docs/STATUS.md`.
 
+> **Current state (checked 2026-12-20, v3.8.0).** The channel is TestFlight,
+> but no build is published: the App Store Connect and fastlane match signing
+> secrets are not provisioned, so `ios.yml` builds the app for the Simulator
+> and skips the upload. Build it from source (`ios/README.md`). No store
+> listing exists (ADR 0035). The Swift is compiled by CI's Simulator build and
+> has not run on a device for the features the run-sheet rows below name. The
+> v3.8.0 core changes reach the app through the bridge with no app change: the
+> VRC7's FM sound, and four-screen cartridges whose header says so. Not on the
+> app: the desktop's two v3.8.0 emulation switches (the late 2A03's repeated
+> sample fetch, the MMC5A), a hand-set `FourScreen` for a cartridge whose
+> header lacks the mark (`T-MIRRORING-SETTING-HOSTS`), and ghost racing.
+
 ## Architecture — the determinism boundary holds
+
+![Blueprint drawing RNE-MOB-001, "RustyNES v3.8.0 - one core, two phone apps": the ios/ SwiftUI app reaches rustynes-mobile through UniFFI-generated Swift (NesController) and rustynes-ios through the C ABI header rustynes_ios.h; rustynes-ios draws with wgpu to Metal and plays through a CoreAudio sink (cpal) and is built as librustynes_ios.a; the Android Compose app does the same through UniFFI-generated Kotlin and JNI into rustynes-android; both platform crates use rustynes-gfx-shaders and depend on rustynes-mobile, the shared bridge, which drives rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra (with rustynes-cheevos) and rustynes-hdpack over rustynes-core, no_std plus alloc and deterministic](images/android/shared-core.svg)
+
+*Drawn by agy from a fact sheet checked against the code
+(`images/android/src/`); the full description is in
+[`android.md`](android.md#architecture).*
 
 ```text
 ┌──────────────────────── ios/ (SwiftUI app, native) ────────────────────────┐
@@ -26,7 +44,7 @@ code change. The authoritative per-release status lives in `docs/STATUS.md`.
 
 - **The chip stack + the emitted-frame/sample contract are never touched.** All
   iOS work is platform shell. The desktop / native / `no_std` / wasm builds stay
-  **byte-identical**, **AccuracyCoin 139/141** (the two newest upstream PPU tests are known gaps) holds on host CI, and the
+  **byte-identical**, **AccuracyCoin 147/147** (v3.8.0, `docs/STATUS.md`) holds on host CI, and the
   determinism contract (same seed+ROM+input => bit-identical framebuffer+audio on
   ARM) is preserved — so desktop <-> Android <-> iOS save portability (and, once
   it lands, netplay cross-play) stays valid. The iOS app consumes the same `Nes`
@@ -41,6 +59,11 @@ code change. The authoritative per-release status lives in `docs/STATUS.md`.
   small hand-written C ABI (`crates/rustynes-ios/include/rustynes_ios.h`): the
   Metal surface lifecycle (Workstream B) and the CoreAudio sink (Workstream C).
   It is the iOS analogue of the Android `jni_glue`.
+
+The crate graph behind that picture, shared with Android (an arrow points to
+what a part uses; drawn for [`android.md`](android.md), where its caption is):
+
+![Crate graph of the mobile apps at v3.8.0: the SwiftUI app uses rustynes-mobile through UniFFI-generated Swift and rustynes-ios through the rustynes_ios.h C header; the Compose app uses rustynes-mobile and rustynes-android; both platform crates depend on rustynes-mobile and rustynes-gfx-shaders; rustynes-mobile depends on rustynes-core, rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra and rustynes-hdpack](images/android/mobile-bridge.svg)
 
 ## `rustynes-ios` crate (`crates/rustynes-ios/`)
 
@@ -362,8 +385,8 @@ runs for a release, by hand, and on the TestFlight refresh cron described below
 means `release-auto.yml`, which calls `ios.yml` (`workflow_call`) for every
 release it cuts. Its `push: tags` trigger never fires for those, because the
 auto-release tag is pushed with `GITHUB_TOKEN`. So no release from v2.3.9 to
-v2.9.7 built the iOS host. The call is unreleased as of this writing: it was
-added after v2.9.7 and first runs on the next release. Manual dispatch remains
+v2.9.7 built the iOS host. The call was added after v2.9.7, so every release
+`release-auto.yml` cuts since then calls it. Manual dispatch remains
 for an on-demand run, for example on a release branch before it merges. Each run then **compiles the Swift app** for the generic iOS Simulator,
 unsigned. It is the only place CI builds the Swift target, and v2.9.7 shipped
 with 24 Swift compile errors because nothing did. The run also fails if the
@@ -447,7 +470,7 @@ documented maintainer / third-party-SDK option (the same posture as Android's Cr
 note), and the handler re-checks the live opt-in at crash time so opting out stops new logs
 at once. v2.0.6 also re-verifies the v1.9.x host features (Game Center, CloudKit save sync,
 MFi controllers, capture / PiP, accessibility) against the **unchanged v2.0.0 bridge
-surface** — recorded in `docs/ios-v2.0.6-readiness.md`.
+surface** — recorded in `docs/archive/ios/ios-v2.0.6-readiness.md`.
 
 **v2.0.7 "Trim" — polish + the App Store submission floor.** From **2026-04-28** Apple
 requires every App Store Connect upload to be built with the **iOS 26 SDK (Xcode 26)** —
@@ -460,7 +483,7 @@ deployment target `iOS 15.0 → 17.0`**: the shell already uses `NavigationStack
 `.xcprivacy` was **re-audited** against the v2.0.6 crash reporter and needs no change (no
 new data type / required-reason API — it is local-only, backup-excluded, off by default,
 and `UserDefaults` is already declared). On-device Metal/ProMotion profiling + the Xcode-26
-archive are the v2.0.9 carryover. See `docs/ios-v2.0.7-readiness.md`.
+archive are the v2.0.9 carryover. See `docs/archive/ios/ios-v2.0.7-readiness.md`.
 
 **v2.0.8 "Harborlight" — the iOS release candidate.** The final release of the iOS
 finalization window stages the App Store scaffolding for v2.1.0: version-controlled **App
@@ -471,7 +494,7 @@ mirroring the Android `fastlane/metadata/android/` tree but namespaced under `io
 lane** in `fastlane/Fastfile` that stages the build + listing and **does not submit**
 (`submit_for_review: false`, `automatic_release: false`) and is **not** wired into
 `ios.yml` — the interim channel stays **TestFlight** (the `beta` lane) until v2.1.0; and an
-**App-Review §4.7 self-audit** (`docs/ios-v2.0.8-readiness.md`). Screenshots + the app
+**App-Review §4.7 self-audit** (`docs/archive/ios/ios-v2.0.8-readiness.md`). Screenshots + the app
 preview, real-cert signing, the listing upload, and the App-Review submission are the
 maintainer / v2.0.9 / v2.1.0 closeout. This closes the v2.0.5→v2.0.8 iOS finalization
 window; **v2.0.9** is the joint (Android + iOS) on-device readiness pass, and **v2.1.0**
@@ -532,9 +555,10 @@ every platform"). Until v2.9.8 iOS, like Android, ran every image with its dump'
 header. The change is in the Rust bridge only (`build_console`), so no Swift
 changes; only the vendored table is read.
 
-**Still NOT on the iOS bridge.** The native desktop **20-band EQ** (the mobile
-audio-depth panel ships a 5-band EQ) and the debugger's **`.dbg` ca65/cc65 source
-maps** remain deferred to the post-v2.0.0 mobile re-port.
+**Still NOT on the iOS bridge.** The debugger's **`.dbg` ca65/cc65 source
+maps**. (The desktop's **20-band EQ**, listed here until v3.8.0, reached the
+bridge in v3.7.0; see "The mobile extras" above. The audio-depth panel's 5-band
+EQ runs after it in the sink.)
 
 **Maintainer-manual carryovers** (cannot be CI-self-certified, mirroring the
 Android line): an Apple Developer Program account + bundle ID; the signing secrets

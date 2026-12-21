@@ -1,10 +1,12 @@
 # RustyNES Documentation
 
 RustyNES is a cycle-accurate Nintendo Entertainment System emulator written in
-pure Rust. Its accuracy bar is Mesen2 / higan / ares: tight lockstep scheduling
-at PPU-dot resolution on a master-clock-precise timebase, sub-instruction PPU
-events visible to subsequent CPU code, and a lookup-table non-linear audio mixer
-with band-limited synthesis. The desktop frontend is pure Rust
+pure Rust. Its accuracy bar is Mesen2 / higan / ares: one master clock, every
+CPU cycle split into two halves with the PPU brought up to date at each,
+sub-instruction PPU events visible to subsequent CPU code, and a lookup-table
+non-linear audio mixer with band-limited synthesis. The current release is
+**v3.8.0 "Slipstream"**: 265 mapper families, AccuracyCoin 147/147, emulation
+epoch 14 (the figures and their sources are in [Project Status](STATUS.md)). The desktop frontend is pure Rust
 (`winit` + `wgpu` + `cpal` + `egui`), and the same deterministic `#![no_std]`
 chip stack drives the Android, iOS, WebAssembly, and Libretro builds.
 
@@ -36,12 +38,11 @@ are updated in the same change as the code they describe.
 
 New to the codebase or the emulator? These pages are the fastest way in:
 
-- **[Architecture](architecture.md)** — the load-bearing decisions: the PPU as
+- **[Architecture](architecture.md)** — the load-bearing decisions: the one
   master clock, the Bus that owns all mutable state, the one-directional
   workspace dependency graph, and the determinism contract.
-- **[Scheduler](scheduler.md)** — how the single canonical cycle counter drives
-  the CPU, PPU, and APU in lockstep so mid-instruction events land at the right
-  dot.
+- **[Scheduler](scheduler.md)** — how the master-clock counter drives the CPU,
+  PPU, and APU so mid-instruction events land at the right dot.
 - **[Project Status](STATUS.md)** — the single source of truth for per-suite
   pass counts, the mapper matrix, and version policy.
 - **[Getting Started](user-guide/getting-started.md)** — install, load a ROM,
@@ -56,12 +57,15 @@ New to the codebase or the emulator? These pages are the fastest way in:
 - **Frontend & Features** — the [egui shell](frontend.md), [Lua
   scripting](scripting.md), [WebRTC netplay](netplay-webrtc.md),
   [RetroAchievements](cheevos-browser.md), [compatibility](compatibility.md),
-  and [performance](performance.md).
+  and [performance](performance.md). New in v3.8.0: [ghost
+  racing](ghost-racing.md), the [power-on hazard finder](hazards.md), and
+  [testing homebrew in CI](homebrew-ci.md).
 - **Testing & Accuracy** — the [testing strategy](testing-strategy.md), the
   [accuracy ledger](accuracy-ledger.md), and the [hardware emulation
   checklist](nesdev-hardware-emulation-checklist.md) that defines what
   "cycle-accurate" means here.
 - **Platforms** — the native [Android](android.md) and [iOS / iPadOS](ios.md)
-  apps and the [Libretro core](libretro/architecture.md).
+  apps and the [Libretro core](libretro/architecture.md), and the [build and
+  tooling](build-and-tooling.md) they share.
 - **User Guide** — a task-oriented [manual](user-guide/README.md) covering
   controls, menus, save states, configuration, and troubleshooting.

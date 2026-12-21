@@ -96,6 +96,9 @@ developer-relevant ones:
 | Feature | Crate(s) | Default | Description |
 |---------|----------|---------|-------------|
 | `emu-thread` | `rustynes-frontend` | **Yes** (native) | Dedicated emulation thread. `--no-default-features` keeps the synchronous (winit-thread) path for A/B. |
+| `help-tui` | `rustynes-frontend` | **Yes** (native) | The interactive `rustynes help` browser on a terminal (`ratatui`); the styled `--help` and completions need no feature. |
+| `gpu-timing` | `rustynes-frontend` | **Yes** (native) | GPU pass timing for the Performance panel (`gpu_ms`), requested only when the adapter offers timestamp queries; presentation-only. |
+| `race-online` | `rustynes-frontend` | **Yes** (native) | v3.8.0: the online half of ghost racing (daily challenge, shared races, result boards). Inert until the player turns it on (`[race] online`). |
 | `mapper-audio` | `rustynes-mappers` | **Yes** | On-cart expansion audio (VRC6/VRC7-OPLL/Sunsoft-5B/Namco-163/MMC5). |
 | `std` | `rustynes-core` | **Yes** | Host build; off enables the `no_std + alloc` chip stack. |
 | `test-roms` | `rustynes-test-harness` | No | Gates the vendored test-ROM integration suite. |
@@ -106,9 +109,12 @@ developer-relevant ones:
 | `script-ipc` | `rustynes-frontend` | No | Host-mediated IPC/automation (`comm.*`/`client.*`/`userdata.*`; ADR 0016). |
 | `hd-pack` | `rustynes-frontend` + `rustynes-hdpack` | No | HD-pack tile-substitution loader/compositor + HD audio. |
 | `debug-hooks` | `rustynes-frontend` | No | Debugger visualization hooks (event viewer, trace, inspector). |
+| `guest-profiler` | `rustynes-frontend` | No | Guest 6502 profiler under the CPU panel (cycles per JSR target and interrupt handler); implies `debug-hooks`. |
 | `av-record` | `rustynes-frontend` | No | A/V recording. |
+| `memif` | `rustynes-frontend` | No | Publishes frame/clock counters and the speedrun timer into the `rustynes-memif` shared-memory block ([`../memory-export-interface.md`](../memory-export-interface.md)). |
 | `browser-cheevos` | `rustynes-frontend` | No | Casual-mode browser RetroAchievements scaffolding (ADR 0015; maintainer-manual carryover). |
-| `full` | `rustynes-frontend` | No | Aggregates every native feature (`retroachievements` + `scripting` + `script-ipc` + `hd-pack` + `debug-hooks` + `av-record`). Use `cargo full-run` / `cargo full-build` (aliases in `.cargo/config.toml`). |
+| `lua-debug` | `rustynes-script` (via `rustynes-dap`'s `lua`) | No | Loads Lua's `debug` library for the DAP debugger; the one `unsafe` block in `rustynes-script` (ADR 0052). |
+| `full` | `rustynes-frontend` | No | Aggregates every native feature (`retroachievements` + `scripting` + `script-ipc` + `hd-pack` + `debug-hooks` + `av-record` + `memif` + `guest-profiler`). Use `cargo full-run` / `cargo full-build` (aliases in `.cargo/config.toml`). |
 | `wasm-winit` / `wasm-canvas` | `rustynes-frontend` | (wasm only) | The two browser build flavours (mutually exclusive). |
 
 > **Note:** netplay and TAS movie (`.rnm`) support ship in the default frontend
@@ -231,9 +237,16 @@ CI deploys the `wasm-winit` build to GitHub Pages
 
 The Android app cross-compiles the `rustynes-mobile` UniFFI bridge +
 `rustynes-android` JNI glue via `cargo ndk`, then builds the Jetpack Compose
-shell with Gradle (AGP 9.2.1 / Gradle 9.4.1 / compileSdk 37 / targetSdk 36 /
-minSdk 26). See
+shell with Gradle (AGP 9.5.3 / Gradle 9.9.4 / compileSdk 37.1 / targetSdk 37 /
+minSdk 26, from `android/build.gradle.kts`, the Gradle wrapper and
+`android/app/build.gradle.kts`). See
 [`../android.md`](../android.md) for the full setup.
+
+## iOS Build
+
+The iOS app links the same `rustynes-mobile` bridge through the
+`rustynes-ios` static library into a SwiftUI shell (macOS and Xcode only). See
+[`../ios.md`](../ios.md) for the full setup.
 
 ---
 

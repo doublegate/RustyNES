@@ -1,0 +1,27 @@
+# Fact sheet: RustyNES performance at v3.8.0 (the only text for the drawing)
+
+Title: RUSTYNES PERFORMANCE: MEASURE, THEN DECIDE
+Subtitle: v3.8.0 "Slipstream" - frame cost and the measurement rules
+
+## Frame cost (last full table: the v2.7.0 core, i9-10850K, 2026-09-23)
+- nestest: 3.950 ms (fast dot path, shipped); 4.458 ms (exact path)
+- flowing_palette: 2.654 ms (fast); 2.672 ms (exact)
+- One NTSC frame: 16.639 ms
+
+## Where a frame goes (v2.3.1, nestest)
+- PPU 52.1%; APU 18.7%; CPU 10.1%; bus and scheduler 9.9%; std inlined 6.7%; mappers 2.5%
+
+## v3.8.0 against v3.7.6
+- instructions per frame +0.30% to +0.78%
+- no timing verdict; nothing slower than about 2% reproduces
+
+## The rules
+1. Profile first (frame_breakdown.sh, perf, counters)
+2. One change at a time
+3. Byte-identical output (test ROMs, goldens)
+4. ab_check.sh against the reference, with its self-control, twice
+5. Adopt or reject, and record the number
+
+## CI gates
+- absolute ceiling: 10 ms a frame
+- relative check: no more than 10% slower than the base commit

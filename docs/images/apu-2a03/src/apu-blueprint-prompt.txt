@@ -1,0 +1,18 @@
+SPDX-FileCopyrightText: 2026 DoubleGate
+SPDX-License-Identifier: GPL-3.0-or-later
+
+The prompt given to the agy CLI (print mode) for src/apu-blueprint.svg: a style block, then a fact sheet written from the code and docs.
+
+You are drawing ONE technical illustration as a single standalone SVG file. Output ONLY the SVG markup (starting with <svg and ending with </svg>), nothing before or after, no code fences, do not write any files, do not run any tools, do not read any files.
+
+Style (match exactly): a dark-blue engineering blueprint. Background #0b2444 with a faint square grid (minor 20 px lines #e8eef6 at opacity 0.07, major 100 px lines at opacity 0.14). Line work and text in #e8eef6, secondary text #c8dcf2, panel fills #123663 and #0f2f57, accent strokes #1a4a82. Font: font-family="DejaVu Sans, Arial, sans-serif"; monospace text font-family="DejaVu Sans Mono, monospace". All labels are real <text> elements (no paths for text). Title block in the bottom-right corner, engineering-drawing style, with the drawing title, "RustyNES v3.8.0", a drawing number given below, and "Not to scale" where stated.
+Size: width="1600" height="1000" viewBox="0 0 1600 1000". Minimum font size 13 px, titles 22-28 px.
+Hard rules: no text may be crossed, touched or covered by any line, arrow, box border or other text; leave at least 6 px clear around every label. Every arrow must start and end at the box it names. Do not invent any number, name or fact: use ONLY the facts below, word for word where a number is given; if something is not in the facts, leave it out. No logos, no game art, no company marks, no pictures of consoles or cartridges.
+Include <title> and <desc> elements.
+
+FACTS:
+Drawing title: "2A03 APU: channels, frame counter and mixer". Drawing number: RNE-APU-001.
+Panel 1 "Registers": $4000-$4003 pulse 1 (duty, envelope, sweep, timer, length). $4004-$4007 pulse 2 (same layout). $4008-$400B triangle (linear counter, timer, length). $400C-$400F noise (envelope, mode, period, length). $4010-$4013 DMC (IRQ enable, loop, rate; direct DAC load; sample address $C000 + A x 64; sample length L x 16 + 1). $4015 status: read = DMC IRQ, frame IRQ, DMC active, length counters > 0; write = channel enables. $4017 frame counter: bit 7 mode (0 = 4-step, 1 = 5-step), bit 6 IRQ inhibit.
+Panel 2 "Signal path" (left to right boxes with arrows): pulse 1 and pulse 2 -> pulse_table[p1 + p2]; triangle, noise, DMC -> tnd_table[3 x triangle + 2 x noise + DMC]; both tables and the cartridge expansion audio (Mapper::mix_audio) are summed once per CPU cycle -> band-limited resampler (32 phases x 32 taps) -> filter model (NES: 90 Hz high-pass then 14 kHz low-pass; Famicom: 37 Hz high-pass then 14 kHz low-pass; Clean: 10 Hz DC block) -> output samples. A separate input, "EPSM board audio", joins after the filters with its own 10 Hz DC block.
+Panel 3 "Frame counter (NTSC CPU cycles)": 4-step mode: quarter frame at 7457, quarter + half frame at 14913, quarter at 22371, quarter + half frame at 29829, frame IRQ flag at 29828, 29829 and 29830, wraps at 29830. 5-step mode: quarter at 7457, quarter + half at 14913, quarter at 22371, quarter + half at 37281, no IRQ, wraps at 37282. Quarter frame clocks envelopes and the triangle linear counter; half frame also clocks length counters and sweeps.
+Panel 4 "DMC DMA": when the sample buffer empties the DMC asks for a byte; the bus halts the CPU on its next read cycle (a write cannot be halted), spends a dummy cycle, may spend an alignment cycle, then reads the byte from $8000-$FFFF; the CPU loses 1 to 4 cycles.

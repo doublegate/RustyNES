@@ -101,6 +101,7 @@ docs/apu-2a03.md	higan/ares	comparison	loudness compared across emulators
 docs/apu-2a03.md	puNES	comparison	loudness compared across emulators
 docs/apu-2a03.md	rustico	comparison	loudness levels compared across emulators
 docs/architecture.md	Mesen	record	describes the two-half cycle, attributed in rustynes-cpu/src/bus.rs
+docs/architecture.md	TetaNES	record	names the per-game table vendored from TetaNES, attributed in NOTICE and section 1 (rustynes-gamedb)
 docs/archive/legacy-v0.8-docs/features/DEBUGGER_DESIGN.md	FCEUX	statement	a trace format of our own named after the emulator that reads it
 docs/archive/legacy-v0.8-docs/features/DEBUGGER_DESIGN.md	Mesen	comparison	a feature list of the v0.8 engine, which this code does not contain
 docs/audits/core-audit-report.md	FCEUX	record	an audit report: its method statement and its licence section
@@ -137,8 +138,8 @@ docs/compatibility.md	Mesen	record	why one corruption model was not used; the Tr
 docs/compatibility.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
 docs/compatibility.md	TriCNES	record	prose about code attributed where it lives: ppu.rs
 docs/cpu-6502.md	Mesen	comparison	names the counterpart of a documented dummy read
-docs/dev/ARCHITECTURE-DECISIONS.md	Mesen	record	an early planning document that calls the project a port; the ports are in section 1
-docs/dev/ARCHITECTURE-DECISIONS.md	puNES	record	an early planning document that calls the project a port; the ports are in section 1
+docs/archive/dev-architecture-decisions-2025-12-30.md	Mesen	record	an early planning document that calls the project a port; the ports are in section 1
+docs/archive/dev-architecture-decisions-2025-12-30.md	puNES	record	an early planning document that calls the project a port; the ports are in section 1
 docs/digests/analysis/SYNTHESIS-2026-12.md	Mesen	record	quotes a comment of mapper 185, whose history is in section 3
 docs/digests/analysis/SYNTHESIS-2026-12.md	TriCNES	statement	the list of what was not read
 docs/digests/analysis/findings-group-00-2026-07-08-to-08-27.md	Mesen	statement	says not to derive from it
@@ -152,7 +153,7 @@ docs/frontend.md	BizHawk	record	describes the state manager, attributed in zwind
 docs/frontend.md	GeraNES	record	describes the replay window, attributed in replay_panel.rs
 docs/frontend.md	Mesen	comparison	a feature named: settings kept per game
 docs/frontend.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
-docs/hd-pack-zelda-troubleshooting.md	Mesen	record	describes the HD-pack code, attributed in hdpack.rs
+docs/archive/hd-pack-troubleshooting-2026-06.md	Mesen	record	describes the HD-pack code, attributed in hdpack.rs
 docs/history/AGENTS-archive.md	Mesen	record	the old AGENTS.md text on which regions are derived
 docs/history/AGENTS-archive.md	TriCNES	record	the old AGENTS.md text on which regions are derived
 docs/libretro/advanced_features.md	unnamed	statement	RetroArch's save.c, a frontend
@@ -176,6 +177,7 @@ docs/release-notes/v2.0.0.md	Mesen	comparison	names the timebase family, as the 
 docs/release-notes/v2.0.0.md	TetaNES	comparison	names the timebase family, as the analogies classified in #737
 docs/release-notes/v2.0.0.md	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
 docs/release-notes/v2.7.0.md	MAME	record	prose about code attributed where it lives: vs_db.rs
+docs/scheduler.md	Mesen	record	describes the two-half cycle and PPU_OFFSET, as docs/architecture.md does; the CPU crate's Mesen2 attribution is in section 1 (rustynes-cpu/src/cpu.rs, rustynes-cpu/src/bus.rs)
 docs/scheduler.md	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
 docs/scripting.md	BizHawk	record	describes the script IPC, attributed in rustynes-script
 docs/scripting.md	FCEUX	comparison	a way to write a script, named for readers who know it

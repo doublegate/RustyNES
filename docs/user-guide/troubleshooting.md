@@ -2,12 +2,14 @@
 
 Pragmatic answers to common problems. The debugger and tool panels — opened
 directly from the Debug and Tools menus — are your friend here, and the status
-bar's `fps:` readout alone diagnoses about half of the issues on this page.
+bar's `FPS:` readout (View → Show FPS) alone diagnoses about half of the
+issues on this page.
 
-## "The ROM won't load — `UnsupportedMapper(N)`"
+## "The ROM won't load — mapper N is not yet implemented"
 
-The cartridge uses an iNES mapper number RustyNES doesn't implement.
-See [Compatibility](./compatibility.md) for the supported mappers (168
+The status bar says "Failed to load ROM: mapper N is not yet implemented":
+the cartridge uses an iNES mapper number RustyNES doesn't implement.
+See [Compatibility](./compatibility.md) for the supported mappers (265
 families covering well over 95% of the licensed library).
 
 If your ROM is a homebrew title that uses a less common mapper, please
@@ -76,7 +78,7 @@ the buffer fed — this is audible as crackles or a brief gap.
 Common causes:
 
 - **The emulator is briefly slow** — usually because the host system is
-  under load. Check the status bar's `fps:` readout (View -> Show FPS): drops below
+  under load. Check the status bar's `FPS:` readout (View -> Show FPS): drops below
   the target (60.1 NTSC / 50.0 PAL) cause crackles.
 - **Audio latency set too low for the system.** Raise `[audio] latency_ms`
   (default 60) to give the dynamic-rate-control loop more headroom on a
@@ -93,7 +95,7 @@ device's reported sample rate.
 
 ## "The game runs too fast / too slow"
 
-Open the debugger (`~`) and check the `fps:` readout in the top toolbar.
+Tick **View → Show FPS** and check the `FPS:` readout in the status bar.
 
 | You see | Likely cause | Fix |
 |---------|--------------|-----|
@@ -110,7 +112,8 @@ multiple-of-refresh speed-up, that would be a bug — please report it.
 ## "Save state load did nothing / corrupted state"
 
 `F4` loads the active slot (default slot 0) for the current ROM. Failures
-log to stderr; the running emulator state is unchanged. (That has held
+show on the status bar ("Load state failed: ..." or "State refused: ...")
+and log to stderr; the running emulator state is unchanged. (That has held
 since v2.7.4. Before it, a slot rejected at its CPU section left the game
 half-restored; reset or reload the ROM if an older build did that.)
 
@@ -157,7 +160,7 @@ Symptom: hold `F5`, nothing happens.
   emulator runs; if you press `F5` immediately on launch, there's
   nothing to rewind to. Play for a few seconds first.
 - **The rewind key may be remapped.** Check `[input.system] rewind` in
-  `config.toml`, or open the **Input** debugger panel.
+  `config.toml`, or the **Input** tab of **View → Settings…**.
 
 ## "Wrong colors / weird visual artifacts"
 
@@ -185,8 +188,8 @@ borderless fullscreen and `Esc` to leave it.
 Likely you (or an installer) wrote a malformed `config.toml`. On the
 next launch the emulator falls back to defaults and the malformed file
 is left untouched. Either fix the file by hand (it's plain TOML) or
-delete it and let the emulator regenerate one when you save settings
-from the in-app rebind modal.
+delete it and let the emulator write a fresh one: settings save
+themselves as soon as you change one in **View → Settings…**.
 
 See [File locations](./file-locations.md) for the path.
 
@@ -212,6 +215,10 @@ and a write that fails is kept and tried again rather than refusing the movie
 latest save may not be stored yet at the moment the movie starts: give it a
 moment before closing the tab.
 
+These browser fixes (keeping the save through netplay and movies, and the
+current version on the first visit) were tried in Chromium only, not yet in
+Firefox or Safari.
+
 ## "The web page shows the previous version"
 
 Until v3.8.0 the browser build showed its stored copy first and the new version
@@ -222,6 +229,16 @@ the next visit), and the first visit after v3.8.0 itself may still show the old
 one: load the page again, or force a reload (Ctrl+Shift+R, or
 Cmd+Shift+R on a Mac). Saves in the browser are no longer overwritten by netplay
 or movies (v3.8.0); one overwritten earlier is gone unless a save state holds it.
+
+## "The ghost does not show in a race"
+
+Ghost racing (**Tools → Ghost Race**, desktop only) draws the ghost into the
+picture you see. The composite NTSC filters and HD packs build the image
+from the console's own picture data, so the ghost does not appear under
+them: switch the filter off or unload the HD pack while racing. Without a ghost map for
+the game, every sprite of the ghost is drawn. FDS disks, NSF files and
+Vs. DualSystem cabinets cannot be raced. See
+[`docs/ghost-racing.md`](../ghost-racing.md).
 
 ## Filing a bug
 
@@ -241,5 +258,5 @@ Issues go to <https://github.com/doublegate/RustyNES/issues>.
 ## See also
 
 - [Compatibility](./compatibility.md) — what's known to work and what isn't
-- [Debugger](./debugger.md) — the overlay panels referenced throughout this page
+- [Debugger](./debugger.md) — the panels referenced throughout this page
 - [File locations](./file-locations.md) — paths to inspect when something looks wrong

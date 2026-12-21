@@ -37,7 +37,8 @@ missing from a manual can still exist. The pages read are in
 Every feature on this page sits on one emulator core. `rustynes-core` owns a
 single master clock and a bus that owns every mutable chip; each CPU cycle is a
 real bus access, and the PPU is caught up to each half of it
-([`architecture.md`](architecture.md), [`scheduler.md`](scheduler.md)). The chip
+([`architecture.md`](architecture.md); the cycle, the DMA engine and a frame are
+in [`scheduler.md`](scheduler.md#one-cpu-cycle), with timing diagrams). The chip
 crates are `#![no_std]` with `alloc`, and CI builds the core for a
 microcontroller target (`thumbv7em-none-eabihf`) to keep them so.
 
@@ -83,8 +84,8 @@ flowchart TB
   subgraph Ghost["Ghost console"]
     direction TB
     M[".rnm input, frame N"] --> N2["Nes (ghost)"]
-    N2 --> O2["Ghost sprites"]
     N2 --> H["RAM hash, every 30 frames"]
+    N2 --> O2["Ghost sprites"]
   end
   H --> C{"Matches the .race.toml record?"}
   C -- no --> S["Stop the ghost, say why"]
@@ -94,6 +95,8 @@ flowchart TB
   F1 --> X["Your frame + translucent ghost"]
   D --> X
 ```
+
+![Blueprint of ghost racing: your console (controller input, Nes main, your frame) and the ghost console (.rnm recording, Nes ghost stepped once for each of your frames, its player sprites) feeding a composite; the ghost map's three fields; the run record with a RAM hash every 30 frames that decides whether the ghost is drawn; personal bests; and the cost, about 4.4 ms a frame plain and 9.2 ms with a ghost against a 16.6 ms frame](images/modern-features/ghost-blueprint.png)
 
 How it is built:
 
@@ -176,6 +179,8 @@ What it keeps: [`PRIVACY.md`](https://github.com/doublegate/RustyNES/blob/main/P
 One Cloudflare Worker gives the clients what a static page cannot: the netplay
 lobby, short-lived TURN credentials, the browser RetroAchievements proxy, the
 spectate relay and the challenges.
+
+![Blueprint of the hosted service: desktop, browser, Android and iOS clients reach one Cloudflare Worker with five routes (/signal, /turn-credentials, /ra/dorequest.php, /spectate/(match), /challenge/...), and its rules: public with limits, IPv6 counted by network and /48, daily counts deleted within an hour, no ROM and no replay on the service, and the kill switches](images/modern-features/hosted-blueprint.png)
 
 ```mermaid
 flowchart TB
@@ -398,6 +403,8 @@ These are not in §4.
 hardware has run any bitstream
 ([ADR 0043](adr/0043-v3-is-the-api-major-and-a-release-candidate-core.md)).*
 
+![Blueprint of the MiSTer co-simulation: a pinned RustyNES commit and nes_golden_export on the oracle side, the SystemVerilog core and its Verilator testbench on the other, the five streams compared byte for byte, the ladder of rungs 0 to 7, and the rules (mutation-tested gates, VERIFY=1, no hardware has run any bitstream)](images/modern-features/cosim-blueprint.png)
+
 A sibling repository writes a new NES in SystemVerilog for the MiSTer, from
 public documentation only, and uses RustyNES as its verification oracle. Rust
 does not become a bitstream. `crates/rustynes-cosim` (outside the workspace)
@@ -512,3 +519,4 @@ All figures are in `docs/images/modern-features/`, each with its source beside i
 | `crates.svg` | Graphviz: `dot -Tsvg crates.dot -o crates.svg`; the edges come from `cargo metadata --no-deps` at v3.8.0 |
 | `mapper-families.svg`, `accuracycoin-catalog.svg`, `race-frame-cost.svg` | `python3 plots.py` (matplotlib); the numbers are copied from `STATUS.md`, the AccuracyCoin test and `ghost-racing.md`, and the script names each source |
 | `ghost-race-concept.svg` | Drawn as SVG by the `agy` CLI from a text description only: invented shapes, no game art, no logos. A concept, not a screenshot |
+| `ghost-blueprint.png`, `hosted-blueprint.png`, `cosim-blueprint.png` | Drawn as SVG by the `agy` CLI from a fact sheet written from the code and docs, every label checked against it; rendered to PNG here. Sources and fact sheets in `src/` |

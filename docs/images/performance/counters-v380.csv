@@ -1,0 +1,7 @@
+# docs/performance.md, "v3.8.0 release cut": user-mode instructions per frame, v3.7.6 tag vs v3.8.0 (main at 8d3e82cb)
+workload,v3.7.6,v3.8.0,change_percent
+nestest,49377533,49532681,0.31
+flowing_palette,37351918,37464515,0.30
+nestest_fast,41561971,41886078,0.78
+flowing_palette_fast,37274471,37399739,0.34
+EPSM notes ROM,48382564,48547382,0.34

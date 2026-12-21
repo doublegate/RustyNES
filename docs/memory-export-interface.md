@@ -55,7 +55,7 @@ time that no longer measures one run.
 
 ```text
 # RustyNES splits definition (comments and blank lines are ignored)
-game = Super Mario Bros.
+game = Example Game
 category = Any%
 start = 0xH0770=1_d0xH0770=0
 split = World 1 | 0xH075F=1_d0xH075F=0
@@ -133,8 +133,11 @@ sizes. The splits file's own `reset` covers what `R:` is mostly used for.
 `reset`, `discontinuity`) with its frame and master clock, then the result. Its
 exit code is 0 when the run finished, 5 when it did not (the start or a split
 never fired), and 1 on an error. 2 stays clap's usage error, 3 `verify`'s "no
-attestation" and 4 `dump-check`'s "a finding", so a script can tell every
-outcome apart.
+attestation", and 4 "a finding" for the commands that look for one
+(`dump-check`, `patch-regress`, and since v3.8.0 `hazards` and `test-rom`);
+v3.8.0's `hazards` and `test-rom` also use 6 for "this build is another
+emulation epoch than the one asked for". A script can therefore tell every
+outcome of one command apart.
 
 ### The result
 
@@ -145,7 +148,7 @@ outcome apart.
 {
   "format": "rustynes-splits-result",
   "version": 1,
-  "game": "Super Mario Bros.",
+  "game": "Example Game",
   "category": "Any%",
   "region": "NTSC",
   "master_clock_hz": {"numerator": 236250000, "denominator": 11},

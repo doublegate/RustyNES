@@ -1,0 +1,25 @@
+# Fact sheet: a frame's path in the RustyNES v3.8.0 desktop app (the only text for the drawing)
+
+Title: RUSTYNES FRONTEND: A FRAME'S PATH
+Subtitle: v3.8.0 "Slipstream" - from a button press to the screen and the speakers
+
+## Video path, in order
+1. Window thread: input event or gamepad pump
+2. SharedInput (lock-free)
+3. Emulation thread: the pacer wakes it; late input latch
+4. Nes::run_frame under the EmuHandle lock (plus run-ahead frames if on)
+5. EmuFrame event to the window thread
+6. Window thread: short lock, copy the framebuffer
+7. Shader passes (NTSC, CRT, shader stack) and the egui shell, on the copy
+8. Present (wgpu)
+
+## Audio path, in order
+1. APU: band-limited samples
+2. Nes::drain_audio, once per frame
+3. Hermite resampler; ratio nudged by the queue's fill (at most 1%)
+4. Lock-free ring (single producer, single consumer)
+5. cpal callback: start-gate and resync
+
+## Rules
+- Never hold the emulator lock inside the egui closure
+- Since v3.8.0 the emulation thread lets a waiting window thread take the lock between frames (longest wait: 20.1 s in v3.7.6, one to four turns now)

@@ -20,7 +20,7 @@ Region detection per NES 2.0 byte 12; iNES 1.0 fallback uses heuristics (file ex
 |---------|--------|-------|
 | Famicom (HVC-001) | Yes | Reference NTSC |
 | NES (NES-001) | Yes | Functionally identical CPU+PPU |
-| NES (NES-101 / "top loader") | Yes | Same internals |
+| NES (NES-101 / "top loader") | Yes | Same chips; its Reset button reaches only the CPU, as on a Famicom: choose "Famicom console" (v2.9.8; since v3.8.0 the default NES model also restarts the picture on Reset, `docs/ppu-2c02.md`) |
 | AV Famicom (HVC-101) | Yes | RGB output ignored; we emit composite-style anyway |
 | Famicom Disk System (FDS) | **Yes** | RAM adaptor (mapper 20) + user-supplied `disksys.rom` BIOS; see the FDS bullet below |
 | Vs. System (arcade) | **Game-verified** | RGB PPU (2C03/2C04/2C05) + 2C05 quirks + DIP/coin inputs; **mappers 99 + 151 game-verify in-game RGB** — Vs. Excitebike / Vs. Clu Clu Land + Vs. Castlevania / Vs. Pinball (clean-byte detection) boot through the 2C03 palette. See the Vs./PC10 bullet below |

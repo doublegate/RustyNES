@@ -1,0 +1,456 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" fill="#e8eef6">
+  <title>RustyNES_MiSTer Engineering Blueprint (RNE-MISTER-001)</title>
+  <desc>Engineering blueprint for RustyNES_MiSTer v3.8.0 "Slipstream": the two builds (RustyNES off-die and RustyNES_Lite on-die), the co-simulation loop, the verification ladder (rungs 0 to 7), and the title block.</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.07"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.14"/>
+    </pattern>
+    <marker id="arrow-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e8eef6"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8be0ff"/>
+    </marker>
+    <style>
+      text {
+        font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+        fill: #e8eef6;
+      }
+      .mono {
+        font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+      }
+      .panel-bg {
+        fill: #0c274a;
+        fill-opacity: 0.80;
+        stroke: #e8eef6;
+        stroke-width: 1.3;
+      }
+      .panel-hdr {
+        fill: #163d6e;
+        stroke: #e8eef6;
+        stroke-width: 1.2;
+      }
+      .hdr-txt {
+        font-size: 12.5px;
+        font-weight: 700;
+        letter-spacing: 1px;
+      }
+      .lbl-sm {
+        font-size: 11px;
+        fill: #b9d7f5;
+      }
+      .body-txt {
+        font-size: 11.5px;
+      }
+      .build-box {
+        fill: #0b2342;
+        stroke: #e8eef6;
+        stroke-width: 1.6;
+      }
+      .build-hdr {
+        fill: #174276;
+        stroke: #e8eef6;
+        stroke-width: 1.2;
+      }
+      .sub-box {
+        fill: #113561;
+        stroke: #b9d7f5;
+        stroke-width: 0.9;
+      }
+      .flow-box {
+        fill: #0b2342;
+        stroke: #e8eef6;
+        stroke-width: 1.4;
+      }
+      .flow-box-hi {
+        fill: #143c6d;
+        stroke: #8be0ff;
+        stroke-width: 1.6;
+      }
+      .note-box {
+        fill: #10325c;
+        stroke: #8be0ff;
+        stroke-width: 1.2;
+      }
+      .wire {
+        fill: none;
+        stroke: #e8eef6;
+        stroke-width: 1.5;
+      }
+      .wire-dashed {
+        fill: none;
+        stroke: #8be0ff;
+        stroke-width: 1.5;
+        stroke-dasharray: 6 4;
+      }
+      .rung-box {
+        fill: #10325c;
+        stroke: #c8dcf2;
+        stroke-width: 1;
+      }
+      .rung-open {
+        fill: #1a4d84;
+        stroke: #8be0ff;
+        stroke-width: 2;
+      }
+      .open-badge {
+        fill: #8be0ff;
+      }
+      .open-badge-txt {
+        fill: #0b2342;
+        font-weight: 700;
+        font-size: 11px;
+      }
+      .title-cell {
+        fill: #0b2444;
+        stroke: #e8eef6;
+        stroke-width: 1.2;
+      }
+    </style>
+  </defs>
+
+  <!-- Background and Blueprint Grid -->
+  <rect width="1600" height="1000" fill="#0f2f57"/>
+  <rect width="1600" height="1000" fill="url(#grid-major)"/>
+
+  <!-- Outer Blueprint Border and Corner Marks -->
+  <rect x="12" y="12" width="1576" height="976" fill="none" stroke="#e8eef6" stroke-width="2"/>
+  <rect x="18" y="18" width="1564" height="964" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.7"/>
+  <g stroke="#e8eef6" stroke-width="1.2" opacity="0.8">
+    <line x1="12" y1="36" x2="24" y2="36"/>
+    <line x1="36" y1="12" x2="36" y2="24"/>
+    <line x1="1588" y1="36" x2="1576" y2="36"/>
+    <line x1="1564" y1="12" x2="1564" y2="24"/>
+    <line x1="12" y1="964" x2="24" y2="964"/>
+    <line x1="36" y1="988" x2="36" y2="976"/>
+    <line x1="1588" y1="964" x2="1576" y2="964"/>
+    <line x1="1564" y1="988" x2="1564" y2="976"/>
+  </g>
+
+  <!-- ==================== TOP OVERVIEW STRIP (WHAT IT IS) ==================== -->
+  <g id="what-it-is">
+    <rect x="26" y="26" width="1548" height="78" class="panel-bg"/>
+    <rect x="26" y="26" width="1548" height="26" class="panel-hdr"/>
+    <text x="38" y="43" class="hdr-txt">RUSTYNES_MISTER  —  THE MISTER CORE: TWO BUILDS AND THE CO-SIMULATION LOOP</text>
+    <text x="1562" y="43" text-anchor="end" font-size="12" font-weight="700" class="mono">RNE-MISTER-001  |  v3.8.0 "Slipstream"</text>
+
+    <line x1="774" y1="52" x2="774" y2="104" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.65"/>
+
+    <text x="38" y="72" class="body-txt">A new NES implementation in SystemVerilog, written from public hardware documentation</text>
+    <text x="38" y="92" class="body-txt">RustyNES (Rust) is its verification oracle; Rust does not become a bitstream</text>
+
+    <text x="788" y="72" class="body-txt">Quartus 17.0.2 compiles it into a Cyclone V bitstream (.rbf)</text>
+    <text x="788" y="92" font-size="11">Boards: Terasic DE10-Nano (Cyclone V SE 5CSEBA6); Retro Remake SuperStation One (Cyclone V SoC, 128 MB SDRAM integrated)</text>
+  </g>
+
+  <!-- ==================== PANEL A (LEFT, TOP): THE TWO BUILDS ==================== -->
+  <g id="panel-a">
+    <rect x="26" y="114" width="744" height="454" class="panel-bg"/>
+    <rect x="26" y="114" width="744" height="26" class="panel-hdr"/>
+    <text x="38" y="131" class="hdr-txt">PANEL A: THE TWO BUILDS (ONE RTL TREE)</text>
+
+    <!-- Build 1: RustyNES (headline, off-die) -->
+    <g id="build-off-die">
+      <rect x="40" y="152" width="350" height="308" class="build-box"/>
+      <rect x="40" y="152" width="350" height="30" class="build-hdr"/>
+      <text x="215" y="172" text-anchor="middle" font-size="13.5" font-weight="700">RustyNES (headline, off-die)</text>
+
+      <!-- Memory -->
+      <rect x="52" y="192" width="326" height="48" class="sub-box"/>
+      <text x="62" y="211" font-size="11.5" font-weight="700">Cartridge memory in the SDRAM add-on</text>
+      <text x="62" y="229" class="lbl-sm">USE_SDRAM = 1; SDRAM add-on required on a DE10-Nano</text>
+
+      <!-- Mappers / Boards -->
+      <rect x="52" y="248" width="326" height="50" class="sub-box"/>
+      <text x="62" y="268" class="body-txt">all 37 mapper numbers, the Famicom Disk System,</text>
+      <text x="62" y="286" class="body-txt">the Vs. System's board (mapper 99)</text>
+
+      <!-- Expansion sound -->
+      <rect x="52" y="306" width="326" height="56" class="sub-box"/>
+      <text x="62" y="324" font-size="11" font-weight="700" fill="#8be0ff">expansion sound:</text>
+      <text x="62" y="341" class="body-txt">Sunsoft 5B, MMC5, VRC6, VRC7 (FM),</text>
+      <text x="62" y="356" class="body-txt">Namco 163, Disk System</text>
+
+      <!-- Seed / Slack / Resources -->
+      <rect x="52" y="370" width="326" height="78" class="sub-box"/>
+      <text x="215" y="391" text-anchor="middle" font-size="11" class="mono">seed 8 | setup +0.240 ns | hold +0.101 ns</text>
+      <line x1="64" y1="406" x2="366" y2="406" stroke="#b9d7f5" stroke-width="0.7" stroke-opacity="0.5"/>
+      <text x="215" y="431" text-anchor="middle" font-size="12" font-weight="700" class="mono">29,245 ALMs | 197 M10K | 52 DSP</text>
+    </g>
+
+    <!-- Build 2: RustyNES_Lite (on-die) -->
+    <g id="build-on-die">
+      <rect x="406" y="152" width="350" height="308" class="build-box"/>
+      <rect x="406" y="152" width="350" height="30" class="build-hdr"/>
+      <text x="581" y="172" text-anchor="middle" font-size="13.5" font-weight="700">RustyNES_Lite (on-die)</text>
+
+      <!-- Memory -->
+      <rect x="418" y="192" width="326" height="48" class="sub-box"/>
+      <text x="428" y="211" font-size="11.5" font-weight="700">Cartridge memory in M10K on the die</text>
+      <text x="428" y="229" class="lbl-sm">USE_SDRAM = 0; no SDRAM needed</text>
+
+      <!-- Mappers / Boards -->
+      <rect x="418" y="248" width="326" height="50" class="sub-box"/>
+      <text x="428" y="277" class="body-txt">28 mapper numbers; 256 KiB PRG / 128 KiB CHR</text>
+
+      <!-- Expansion sound -->
+      <rect x="418" y="306" width="326" height="56" class="sub-box"/>
+      <text x="428" y="324" font-size="11" font-weight="700" fill="#8be0ff">expansion sound:</text>
+      <text x="428" y="346" class="body-txt">Sunsoft 5B</text>
+
+      <!-- Seed / Slack / Resources -->
+      <rect x="418" y="370" width="326" height="78" class="sub-box"/>
+      <text x="581" y="391" text-anchor="middle" font-size="11" class="mono">seed 3 | setup +0.400 ns | hold +0.108 ns</text>
+      <line x1="430" y1="406" x2="732" y2="406" stroke="#b9d7f5" stroke-width="0.7" stroke-opacity="0.5"/>
+      <text x="581" y="431" text-anchor="middle" font-size="12" font-weight="700" class="mono">24,730 ALMs | 476 M10K | 37 DSP</text>
+    </g>
+
+    <!-- Device Totals & Build Date -->
+    <rect x="40" y="472" width="716" height="36" class="sub-box"/>
+    <text x="52" y="494" font-size="11.5" font-weight="700" class="mono">Device: 41,910 ALMs, 553 M10K blocks</text>
+    <text x="744" y="494" text-anchor="end" font-size="11">Build date 261220; each build compiled twice, byte-identical</text>
+
+    <!-- Both Builds Line -->
+    <rect x="40" y="516" width="716" height="40" class="sub-box"/>
+    <text x="52" y="540" font-size="11.5"><tspan font-weight="700">Both builds:</tspan> NSF player, Vs. System cabinet (mappers 1, 2, 206), band-limited sound option (off by default)</text>
+  </g>
+
+  <!-- ==================== PANEL B (RIGHT, TOP): THE CO-SIMULATION LOOP ==================== -->
+  <g id="panel-b">
+    <rect x="782" y="114" width="792" height="454" class="panel-bg"/>
+    <rect x="782" y="114" width="792" height="26" class="panel-hdr"/>
+    <text x="794" y="131" class="hdr-txt">PANEL B: THE CO-SIMULATION LOOP</text>
+
+    <!-- ROW 1: Sibling -> fetch-goldens.sh -> nes_golden_export (this repository) -->
+    <!-- Box B1: Sibling -->
+    <rect x="798" y="154" width="228" height="74" class="flow-box"/>
+    <text x="912" y="172" text-anchor="middle" font-size="12" font-weight="700">Sibling</text>
+    <text x="912" y="189" text-anchor="middle" font-size="11" class="mono">tb/ORACLE_COMMIT</text>
+    <text x="912" y="203" text-anchor="middle" class="lbl-sm">(the pinned oracle commit)</text>
+    <text x="912" y="218" text-anchor="middle" font-size="11" class="mono">tb/golden-recipes.tsv</text>
+
+    <!-- Arrow B1 -> B2 -->
+    <line x1="1026" y1="191" x2="1054" y2="191" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- Box B2: fetch-goldens.sh -->
+    <rect x="1058" y="154" width="224" height="74" class="flow-box"/>
+    <text x="1170" y="176" text-anchor="middle" font-size="12" font-weight="700" class="mono">fetch-goldens.sh</text>
+    <text x="1170" y="197" text-anchor="middle" class="body-txt">clones the pinned commit and</text>
+    <text x="1170" y="213" text-anchor="middle" class="body-txt">exports each recipe row</text>
+
+    <!-- Arrow B2 -> B3 -->
+    <line x1="1282" y1="191" x2="1310" y2="191" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- Box B3: nes_golden_export (This repository) -->
+    <rect x="1314" y="154" width="244" height="74" class="flow-box"/>
+    <text x="1436" y="175" text-anchor="middle" font-size="11.5" font-weight="700">This repository (RustyNES)</text>
+    <text x="1436" y="195" text-anchor="middle" font-size="11.5" font-weight="700" class="mono">nes_golden_export</text>
+    <text x="1436" y="213" text-anchor="middle" font-size="11" class="mono" fill="#b9d7f5">(crates/rustynes-cosim)</text>
+
+    <!-- Arrow B3 -> B4 (goldens/) -->
+    <line x1="1436" y1="228" x2="1436" y2="254" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- ROW 2: mutation tables -> rtl/  |  goldens/ -->
+    <!-- Box B5: mutation tables -->
+    <rect x="798" y="258" width="228" height="74" class="flow-box"/>
+    <text x="912" y="278" text-anchor="middle" font-size="11.5" font-weight="700">mutation tables (tb/mutate*.sh)</text>
+    <text x="912" y="298" text-anchor="middle" class="body-txt">one RTL edit at a time;</text>
+    <text x="912" y="315" text-anchor="middle" class="body-txt">the ladder must fail each mutant</text>
+
+    <!-- Arrow B5 -> B6 -->
+    <line x1="1026" y1="295" x2="1054" y2="295" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- Box B6: rtl/ -->
+    <rect x="1058" y="258" width="224" height="74" class="flow-box"/>
+    <text x="1170" y="291" text-anchor="middle" font-size="13" font-weight="700" class="mono">rtl/</text>
+    <text x="1170" y="310" text-anchor="middle" class="lbl-sm">(SystemVerilog)</text>
+
+    <!-- Box B4: goldens/ -->
+    <rect x="1314" y="258" width="244" height="74" class="flow-box"/>
+    <text x="1436" y="278" text-anchor="middle" font-size="12.5" font-weight="700" class="mono">goldens/</text>
+    <text x="1436" y="298" text-anchor="middle" font-size="11" class="mono">.ckpt  .obs  .fetch  .apu</text>
+    <text x="1436" y="315" text-anchor="middle" font-size="11" class="mono">.ext_audio  .index_fb  .ram</text>
+
+    <!-- Arrow B6 (rtl/) -> B7 (Verilator testbench) -->
+    <line x1="1170" y1="332" x2="1170" y2="358" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- Arrow B4 (goldens/) -> B8 (the ladder) -->
+    <line x1="1436" y1="332" x2="1436" y2="358" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- ROW 3: Verilator testbench -> the ladder -->
+    <!-- Box B7: Verilator testbench -->
+    <rect x="1058" y="362" width="224" height="74" class="flow-box"/>
+    <text x="1170" y="388" text-anchor="middle" font-size="12" font-weight="700">Verilator testbench (tb/)</text>
+    <text x="1170" y="410" text-anchor="middle" class="lbl-sm">the DUT's traces</text>
+
+    <!-- Arrow B7 -> B8 -->
+    <line x1="1282" y1="399" x2="1310" y2="399" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- Box B8: the ladder -->
+    <rect x="1314" y="362" width="244" height="74" class="flow-box-hi"/>
+    <text x="1436" y="383" text-anchor="middle" font-size="12.5" font-weight="700">the ladder (tb/regress.sh)</text>
+    <text x="1436" y="403" text-anchor="middle" class="body-txt">compares the DUT's traces with</text>
+    <text x="1436" y="419" text-anchor="middle" class="body-txt">the goldens, stem by stem</text>
+
+    <!-- Arrow B8 -> B9 (pass/fail/expected failure) -->
+    <path d="M 1364 436 L 1364 456 L 1170 456 L 1170 474" class="wire" marker-end="url(#arrow-end)"/>
+
+    <!-- Dashed Arrow B8 -> B10 (ledger) -->
+    <line x1="1436" y1="436" x2="1436" y2="474" class="wire-dashed" marker-end="url(#arrow-cyan)"/>
+
+    <!-- ROW 4: VERIFY=1 note | pass/fail | ledger -->
+    <!-- Box B11: VERIFY=1 note -->
+    <rect x="798" y="478" width="246" height="76" class="note-box"/>
+    <text x="921" y="499" text-anchor="middle" font-size="12" font-weight="700" class="mono" fill="#8be0ff">VERIFY=1</text>
+    <text x="921" y="519" text-anchor="middle" class="body-txt">re-export and compare byte for byte:</text>
+    <text x="921" y="538" text-anchor="middle" font-size="11.5" font-weight="700">339 of 339 stems identical</text>
+
+    <!-- Box B9: pass, fail or expected failure -->
+    <rect x="1058" y="478" width="224" height="76" class="flow-box"/>
+    <text x="1170" y="512" text-anchor="middle" font-size="12" font-weight="700">pass, fail or</text>
+    <text x="1170" y="530" text-anchor="middle" font-size="12" font-weight="700">expected failure</text>
+
+    <!-- Box B10: ledger (dashed target) -->
+    <rect x="1314" y="478" width="244" height="76" fill="#0b2342" stroke="#8be0ff" stroke-width="1.3" stroke-dasharray="6 4"/>
+    <text x="1436" y="499" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8be0ff">a disagreement goes to a ledger:</text>
+    <text x="1436" y="519" text-anchor="middle" class="body-txt">the DUT, the oracle or</text>
+    <text x="1436" y="536" text-anchor="middle" class="body-txt">the documentation?</text>
+  </g>
+
+  <!-- ==================== PANEL C (BOTTOM, LEFT): THE VERIFICATION LADDER ==================== -->
+  <g id="panel-c">
+    <rect x="26" y="578" width="970" height="396" class="panel-bg"/>
+    <rect x="26" y="578" width="970" height="26" class="panel-hdr"/>
+    <text x="38" y="595" class="hdr-txt">PANEL C: THE VERIFICATION LADDER (RUNGS, BOTTOM TO TOP)</text>
+
+    <!-- Literal Ladder Side Rails -->
+    <rect x="58" y="616" width="8" height="346" fill="#174276" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="134" y="616" width="8" height="346" fill="#174276" stroke="#e8eef6" stroke-width="1.3"/>
+
+    <!-- Rung 7 (top) -->
+    <line x1="66" y1="638" x2="84" y2="638" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="638" x2="134" y2="638" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="625" width="32" height="26" class="build-box"/>
+    <text x="100" y="643" text-anchor="middle" font-size="13" font-weight="700" class="mono">7</text>
+    <line x1="142" y1="638" x2="158" y2="638" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="621" width="676" height="34" class="rung-box"/>
+    <text x="170" y="642" class="body-txt"><tspan font-weight="700">mappers + SDRAM:</tspan> banking green; SDRAM unverified on hardware</text>
+
+    <!-- Rung 6 (OPEN - Highlighted) -->
+    <line x1="66" y1="680" x2="84" y2="680" stroke="#8be0ff" stroke-width="3"/>
+    <line x1="116" y1="680" x2="134" y2="680" stroke="#8be0ff" stroke-width="3"/>
+    <rect x="84" y="667" width="32" height="26" class="rung-open"/>
+    <text x="100" y="685" text-anchor="middle" font-size="13" font-weight="700" class="mono" fill="#8be0ff">6</text>
+    <line x1="142" y1="680" x2="158" y2="680" stroke="#8be0ff" stroke-width="2"/>
+    <rect x="158" y="663" width="676" height="34" class="rung-open"/>
+    <text x="170" y="684" font-size="11.5" font-weight="700">MiSTer integration: boots on hardware (OPEN: no board has run it)</text>
+    <rect x="768" y="670" width="56" height="20" class="open-badge"/>
+    <text x="796" y="684" text-anchor="middle" class="open-badge-txt">OPEN</text>
+
+    <!-- Rung 5 -->
+    <line x1="66" y1="722" x2="84" y2="722" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="722" x2="134" y2="722" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="709" width="32" height="26" class="build-box"/>
+    <text x="100" y="727" text-anchor="middle" font-size="13" font-weight="700" class="mono">5</text>
+    <line x1="142" y1="722" x2="158" y2="722" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="705" width="676" height="34" class="rung-box"/>
+    <text x="170" y="726" class="body-txt"><tspan font-weight="700">NROM + AccuracyCoin:</tspan> status vector entry for entry (closed)</text>
+
+    <!-- Rung 4 -->
+    <line x1="66" y1="764" x2="84" y2="764" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="764" x2="134" y2="764" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="751" width="32" height="26" class="build-box"/>
+    <text x="100" y="769" text-anchor="middle" font-size="13" font-weight="700" class="mono">4</text>
+    <line x1="142" y1="764" x2="158" y2="764" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="747" width="676" height="34" class="rung-box"/>
+    <text x="170" y="768" class="body-txt"><tspan font-weight="700">2A03:</tspan> integer channel levels (closed; independent oracle: blargg APU suites)</text>
+
+    <!-- Rung 3 -->
+    <line x1="66" y1="806" x2="84" y2="806" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="806" x2="134" y2="806" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="793" width="32" height="26" class="build-box"/>
+    <text x="100" y="811" text-anchor="middle" font-size="13" font-weight="700" class="mono">3</text>
+    <line x1="142" y1="806" x2="158" y2="806" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="789" width="676" height="34" class="rung-box"/>
+    <text x="170" y="810" class="body-txt"><tspan font-weight="700">2C02:</tspan> pre-palette index framebuffer (closed)</text>
+
+    <!-- Rung 2 -->
+    <line x1="66" y1="848" x2="84" y2="848" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="848" x2="134" y2="848" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="835" width="32" height="26" class="build-box"/>
+    <text x="100" y="853" text-anchor="middle" font-size="13" font-weight="700" class="mono">2</text>
+    <line x1="142" y1="848" x2="158" y2="848" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="831" width="676" height="34" class="rung-box"/>
+    <text x="170" y="852" class="body-txt"><tspan font-weight="700">6502 cycle-exact:</tspan> bus equality + interrupt injection (closed)</text>
+
+    <!-- Rung 1 -->
+    <line x1="66" y1="890" x2="84" y2="890" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="890" x2="134" y2="890" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="877" width="32" height="26" class="build-box"/>
+    <text x="100" y="895" text-anchor="middle" font-size="13" font-weight="700" class="mono">1</text>
+    <line x1="142" y1="890" x2="158" y2="890" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="873" width="676" height="34" class="rung-box"/>
+    <text x="170" y="894" class="body-txt"><tspan font-weight="700">6502 functional:</tspan> nestest, blargg instr_test-v5 (closed; independent oracle)</text>
+
+    <!-- Rung 0 (bottom) -->
+    <line x1="66" y1="932" x2="84" y2="932" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="116" y1="932" x2="134" y2="932" stroke="#e8eef6" stroke-width="2.5"/>
+    <rect x="84" y="919" width="32" height="26" class="build-box"/>
+    <text x="100" y="937" text-anchor="middle" font-size="13" font-weight="700" class="mono">0</text>
+    <line x1="142" y1="932" x2="158" y2="932" stroke="#e8eef6" stroke-width="1.3"/>
+    <rect x="158" y="915" width="676" height="34" class="rung-box"/>
+    <text x="170" y="936" class="body-txt"><tspan font-weight="700">harness:</tspan> null-DUT self-diff = 0 (closed)</text>
+
+    <!-- Bracket for Rungs 0-5 -->
+    <path d="M 842 708 L 852 708 L 852 946 L 842 946" fill="none" stroke="#8be0ff" stroke-width="1.5"/>
+    <line x1="852" y1="827" x2="864" y2="827" stroke="#8be0ff" stroke-width="1.5"/>
+    <rect x="864" y="796" width="118" height="62" class="note-box"/>
+    <text x="923" y="817" text-anchor="middle" font-size="11.5" font-weight="700">Rungs 0-5</text>
+    <text x="923" y="834" text-anchor="middle" class="body-txt">are pure</text>
+    <text x="923" y="850" text-anchor="middle" class="body-txt">simulation</text>
+  </g>
+
+  <!-- ==================== TITLE BLOCK (BOTTOM, RIGHT) ==================== -->
+  <g id="title-block">
+    <rect x="1008" y="578" width="566" height="396" fill="#0b2444" stroke="#e8eef6" stroke-width="2"/>
+    <rect x="1008" y="578" width="566" height="26" class="panel-hdr"/>
+    <text x="1020" y="595" class="hdr-txt">TITLE BLOCK</text>
+
+    <!-- PROJECT -->
+    <rect x="1008" y="604" width="566" height="70" class="title-cell"/>
+    <text x="1022" y="622" class="lbl-sm" letter-spacing="1">PROJECT</text>
+    <text x="1022" y="645" font-size="17" font-weight="700" letter-spacing="0.5">RustyNES_MiSTer</text>
+    <text x="1022" y="664" font-size="12" fill="#c8dcf2">(the MiSTer FPGA core of RustyNES)</text>
+
+    <!-- DRAWING -->
+    <rect x="1008" y="674" width="566" height="72" class="title-cell"/>
+    <text x="1022" y="692" class="lbl-sm" letter-spacing="1">DRAWING</text>
+    <text x="1022" y="715" font-size="14" font-weight="700">The MiSTer core: two builds</text>
+    <text x="1022" y="735" font-size="14" font-weight="700">and the co-simulation loop</text>
+
+    <!-- VERSION | DATE -->
+    <rect x="1008" y="746" width="290" height="62" class="title-cell"/>
+    <text x="1022" y="764" class="lbl-sm" letter-spacing="1">VERSION</text>
+    <text x="1022" y="791" font-size="15.5" font-weight="700">v3.8.0 "Slipstream"</text>
+
+    <rect x="1298" y="746" width="276" height="62" class="title-cell"/>
+    <text x="1312" y="764" class="lbl-sm" letter-spacing="1">DATE</text>
+    <text x="1312" y="791" font-size="15.5" font-weight="700" class="mono">2026-12-20</text>
+
+    <!-- DRAWING NO -->
+    <rect x="1008" y="808" width="566" height="58" class="title-cell"/>
+    <text x="1022" y="826" class="lbl-sm" letter-spacing="1">DRAWING NO</text>
+    <text x="1022" y="852" font-size="16" font-weight="700" class="mono" letter-spacing="1">RNE-MISTER-001</text>
+
+    <!-- STATUS -->
+    <rect x="1008" y="866" width="566" height="108" fill="#123663" stroke="#8be0ff" stroke-width="1.6"/>
+    <text x="1022" y="886" font-size="11" font-weight="700" letter-spacing="1" fill="#8be0ff">STATUS</text>
+    <text x="1022" y="913" font-size="14" font-weight="700">Release candidate.</text>
+    <text x="1022" y="936" font-size="13">No hardware has run any bitstream (ADR 0043).</text>
+  </g>
+</svg>

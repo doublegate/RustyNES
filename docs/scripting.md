@@ -163,16 +163,16 @@ closes it on the native backend:
 
 ## Loading a script
 
-Open the console: **Debug → Lua Script** (or the toolbar "Lua" checkbox in the
-debugger). Click **Load .lua…**, pick a file, and it runs immediately. The
+Open the console: **Debug → Execution → Lua Script**. Click **Load .lua…**, pick a file, and it runs immediately. The
 console shows `print` / `emu.log` output, the loaded path, the `onFrame`
 callback count, and any load / runtime error. **Reload** re-reads the file;
 **Stop** unloads it.
 
-Five examples live in [`examples/scripts/`](../examples/scripts): `hud.lua`
-(an on-screen frame/PC HUD), `ram_watch.lua` (a write tracer + RAM dump), and
-the v1.5.0 dev/TAS set — `memory_scanner.lua` (a Cheat-Engine-style RAM
-next-scan), `tas_frame_analysis.lua` (rolling in-memory checkpoints +
+Nine examples live in [`examples/scripts/`](../examples/scripts) (the full
+list is under [Example script library](#example-script-library)), among them
+`hud.lua` (an on-screen frame/PC HUD), `ram_watch.lua` (a write tracer + RAM
+dump), and the v1.5.0 dev/TAS set — `memory_scanner.lua` (a Cheat-Engine-style
+RAM next-scan), `tas_frame_analysis.lua` (rolling in-memory checkpoints +
 `pause_at_frame` + per-frame deltas), and `game_state_tracker.lua` (a
 symbol-aware HUD that resolves watched fields by name).
 
@@ -416,6 +416,31 @@ save-state and text, and the working timeline its log and markers. From v3.8.0 a
 `setmarker` or input edit that would pass it is refused and changes nothing; the
 terminal says so once per frame. There is no separate limit on the number of
 branches.
+
+The branch tree, in the numbers a script uses (timeline 0 is the working one):
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart TB
+  W["Timeline 0: the working timeline<br/>(the one you edit)"]
+  A["addbranch: a fork at the cursor<br/>that keeps its input, markers,<br/>cursor and state; a child<br/>of the current branch"]
+  W --> A --> B1
+  subgraph Tree[" "]
+    direction TB
+    B1["Branch 1 (a root)"]
+    B2["Branch 2, child of 1"]
+    B3["Branch 3, child of 1"]
+    B4["Branch 4, child of 3"]
+    B1 --> B2
+    B1 --> B3
+    B3 --> B4
+  end
+  B2 -.- D["diffbranches(2, 4):<br/>the runs of frames<br/>in which they differ"]
+  B4 -.- D
+  B4 ==> MG["mergebranch(4, 0, first, last):<br/>input frames first to last<br/>of branch 4 copied into<br/>timeline 0, which replays<br/>from the first changed frame"]
+```
+
+A branch is a snapshot taken when it was forked; `parent` in `getbranches` is the line drawn here. `diffbranches` only reads, and a merge into a branch leaves the working timeline alone (sources: `crates/rustynes-frontend/src/tastudio/mod.rs`, `Branch`; `tastudio/branches.rs`, `diff_timelines` and `merge_timelines`).
 
 Branches are numbered from 1 everywhere, in the order `getbranches` returns
 them. (Until v3.8.0 the host read `loadbranch`'s number from 0, so it loaded the
@@ -787,7 +812,7 @@ no debugger; the experimental wasm backend has none either.
 ## Example script library
 
 Well-commented example scripts live in `examples/scripts/`. Load one from
-Debug → Lua Script → Load .lua…. Every bundled example is compile-time embedded
+Debug → Execution → Lua Script → Load .lua…. Every bundled example is compile-time embedded
 and exercised by a `rustynes-script` test (`bundled_example_scripts_load_and_run`),
 so a doc-referenced example never bit-rots against the API.
 

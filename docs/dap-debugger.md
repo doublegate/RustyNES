@@ -39,6 +39,15 @@ no port, no listener) and sends a `launch` request with these arguments:
 | `stopOnEntry` | stop at the reset vector before running (default `false`) |
 | `script` | a Lua script to run beside the program and debug as thread 2 (v3.7.4; see [Lua scripts](#lua-scripts-thread-2)) |
 
+The adapter runs its own headless console; it does not attach to a running
+`rustynes` window. Three threads share the work: `dap-reader` parses the
+client's messages into a channel, `dap-session` owns the console (and a Lua
+script, if any) and polls that channel once per emulated frame and per hook, so
+`pause`, `setBreakpoints` and `disconnect` take effect within a frame, and the
+thread that started the adapter writes every reply through a bounded queue of
+1,024 messages. The GDB stub below runs the console on the thread that started it and reads
+packets on a `gdb-reader` thread.
+
 Editors that take an adapter command directly (Neovim's `nvim-dap`, Emacs
 `dape`, Helix, Zed) point it at the binary. VS Code needs a debugger
 contribution; a `package.json`-only extension is enough:
@@ -62,6 +71,26 @@ and a `launch.json` entry:
 
 The extension snippet above has not been exercised in a VS Code instance by
 the project; the protocol it relies on is what the tests drive.
+
+![Blueprint-style drawing of the three tool paths. MCP: an AI agent speaks JSON-RPC over stdio to rustynes-mcp, whose calls go through one Mutex around a session with its own headless console; read-only and machine-changing tools are listed. DAP: an editor talks over stdio to a dap-reader thread, a dap-session thread that owns the engine, and the calling thread that writes replies. GDB: a client over loopback TCP to a gdb-reader thread and the stub on the calling thread; memory and register writes answer E01. None of them reaches the desktop window's game.](images/tool-paths/tool-paths-blueprint.svg)
+
+The two front ends, and the threads they run on:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart TB
+  ED["Editor (a DAP client)"] -- "requests on stdin" --> RD["thread dap-reader"]
+  RD -- "by channel" --> SE["thread dap-session:<br/>owns the Engine and its<br/>own Nes; looks for requests<br/>every frame and at each hook"]
+  SE -- "replies and events,<br/>channel bounded at 1,024" --> WR["calling thread:<br/>numbers and writes<br/>each message"]
+  WR -- "on stdout" --> ED2["The same editor"]
+  GC["GDB client"] -- "remote protocol,<br/>loopback TCP only" --> GR["thread gdb-reader"]
+  GR -- "by channel" --> ST["GDB stub on the<br/>calling thread: owns the<br/>Engine and its own Nes"]
+  SE --> RUN["Both change only the<br/>run state: run, pause,<br/>step, breakpoints"]
+  ST --> RUN
+  ST --> RO["Memory and register<br/>writes (G, P, M, X)<br/>answer E01"]
+```
+
+Each owns its own console; neither reaches a `rustynes` window. Source: `crates/rustynes-dap/src/dap.rs` (`OUT_QUEUE`, the `dap-reader` and `dap-session` threads) and `gdb.rs` (the `gdb-reader` thread, the loopback check).
 
 ## What it does
 

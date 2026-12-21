@@ -1,5 +1,7 @@
 # Regression-Baseline Audit
 
+> **Dated record (2026-05-17).** The harness set and baselines have changed since (for example, `audio_tests.rs` no longer exists); the current layers are [`../testing-strategy.md`](../testing-strategy.md) and the current counts [`../STATUS.md`](../STATUS.md).
+
 **Audit date.** 2026-05-17.
 **Audit author.** Generated via the regression-detection infrastructure
 landing (post-FSM-recovery work).

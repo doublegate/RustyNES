@@ -1,0 +1,30 @@
+# Fact sheet: ghost racing in RustyNES v3.8.0 (the only text for the drawing)
+
+Title: GHOST RACING
+Subtitle: v3.8.0 "Slipstream" - race a recorded run on a second console
+
+## Two consoles, one frame step
+- Your console: controller input -> Nes (main) -> your frame
+- Ghost console: .rnm recording -> Nes (ghost), stepped once for each of your frames
+- Your console never reads the ghost's state: your run is unchanged by it
+- Composite: your frame + the ghost's player sprites, drawn translucently
+
+## Ghost map (a small TOML file per game)
+- which sprites are the player
+- where the camera is
+- where the finish is (the goal)
+- without a ghost map, every sprite of the ghost is drawn
+
+## Checked, not refused
+- a run record (.race.toml): time, version, a hash of the game's RAM every 30 frames
+- the ghost is drawn only while the hashes match
+- if one does not match, the ghost stops before a wrong frame is shown
+
+## Personal bests
+- kept per game, start, goal and emulation epoch
+- the five fastest for each
+
+## Cost
+- plain play: about 4.4 ms a frame
+- a race with a ghost: about 9.2 ms a frame
+- one NTSC frame: 16.6 ms

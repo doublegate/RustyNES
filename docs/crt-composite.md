@@ -120,7 +120,36 @@ Presentation filters run as GPU post-passes. Two selection surfaces coexist:
 **Precedence:** when the stack has any enabled pass it owns the post-process path
 and the legacy single-select is bypassed; otherwise the legacy filter applies.
 The fixed render order is: stack → CRT → Bisqwit → NTSC → direct blit
-(`Gfx::render_with_overlay`).
+(`Gfx::render_with_overlay`). It is an order of precedence, not a chain: the first
+of them that is set draws the frame and the rest are skipped (an `if` / `else if`
+chain in `crates/rustynes-frontend/src/gfx.rs`).
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart LR
+    FB["the PPU's frame"]
+    S{"shader stack<br/>with a pass on?"}
+    C{"no: CRT<br/>toggle on?"}
+    B{"no: NTSC filter<br/>composite-rt?"}
+    N{"no: NTSC filter<br/>composite, rgb?"}
+    RS["yes: the stack draws"]
+    RC["yes: the CRT pass draws"]
+    RB["yes: the Bisqwit pass draws"]
+    RN["yes: the NTSC pass draws"]
+    BL["no: direct blit"]
+    FB --> S
+    S --> RS
+    S --> C
+    C --> RC
+    C --> B
+    B --> RB
+    B --> N
+    N --> RN
+    N --> BL
+```
+
+Since v3.8.0 a race ghost (`docs/ghost-racing.md`) is not drawn while a composite
+NTSC filter is on.
 
 ### The three composite rungs
 

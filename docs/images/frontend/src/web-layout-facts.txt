@@ -1,0 +1,75 @@
+# Browser build — UI fact sheet
+
+Sources: crates/rustynes-frontend/web/index.html (HTML page), src/lib.rs:439-450
+(frontend selection), src/ui_shell.rs (egui shell drawn inside the canvas),
+src/wasm_lobby.rs (browser netplay window). Repo main @ 1bb43fc2.
+
+## Which frontend runs in the page (src/lib.rs:439-446, Cargo.toml:32)
+- Default web build = feature `wasm-winit` (in `default`): the SAME winit + wgpu + egui
+  app as desktop, drawn into the canvas. So the egui menu bar + status bar +
+  windows appear INSIDE the canvas.
+- Alternative `wasm-canvas` (opt-in, --no-default-features): lightweight canvas-2D
+  embed, no egui shell/debugger. Not the default; not described further here.
+
+## Page layout, top to bottom (index.html:191-325)
+1. Heading (:192): "RustyNES" + dimmed " — wasm32 (wgpu + egui)"
+2. div#controls (:194-197):
+   - label "Load ROM:" + file input (accept .nes,.fds,.unf,.unif,.zip)
+   - label "FDS BIOS:" + file input (accept .rom,.bin)
+3. canvas#nes-canvas (:200) — the emulator (egui shell inside, see below)
+4. div#touch-options (:211-222):
+   - [checkbox] "Touch controls"
+   - "Port:" select: "Player 1" / "Player 2" / "Player 3 (Four Score)" / "Player 4 (Four Score)"
+   - [checkbox] "Power Pad"
+5. div#touch-controls (:224-259), hidden until "Touch controls" is ticked:
+   - #tc-controller: D-pad buttons ▲ ◀ ▶ ▼ (:229-232); action buttons "B", "A" (:235-236);
+     system buttons "Select", "Start" (:240-241)
+   - #tc-powerpad (hidden unless "Power Pad"): 12 buttons "1" … "12" (:245-257)
+6. Three hint paragraphs (:261-282): keyboard help ("Keyboard: arrows = D-pad, Z = A,
+   X = B, Enter = Start, Right Shift = Select. ~ toggles the egui debugger overlay. ...");
+   "Touch controls:" help; "Famicom Disk System:" help (F9 cycles disk side)
+7. <details> "Lua scripting (experimental, browser piccolo backend)" (:293-306):
+   "Load a .lua file:" file input; textarea (placeholder "-- paste Lua here, e.g. ...");
+   buttons "Run", "Stop"; note "Output + errors print to the devtools console. ..."
+   (only functional with the opt-in `script-wasm` feature, per comment :284-292)
+8. div#share-controls (:311-314): button "Copy share link" + status span
+   (messages set by script: "link copied to clipboard", "could not build share link",
+   "share link unavailable (wasm not ready)", or the URL itself — index.html ~:566-582)
+9. Footer links (:316-324): github.com/doublegate/RustyNES · API documentation ·
+   License · Third-party notices
+
+## egui shell inside the canvas — differences from desktop (ui_shell.rs)
+All six menus exist: File, Emulation, View, Tools, Debug, Help.
+Items ABSENT on wasm32 (cfg(not(target_arch="wasm32"))):
+- File: Open ROM... (:650), New Multi-Disk Bundle… (:664), Open Recent (:676),
+  Take Screenshot + Copy Screenshot to Clipboard (:863). (ROMs come from the page's
+  "Load ROM:" input instead.) File keeps: Close ROM, Save States ▸, Quit.
+- Emulation: Data Recorder's Load Tape (WAV)... / Save Tape (WAV)... (:1194)
+- View: Fullscreen (:1261), Window Size (:1275)
+- Tools: Movies Import/Export/Export subtitles (:1412-1419), Record A/V (:1493),
+  Ghost Race (:1526), Virtual Pad (:1585), HD Pack (:1741, also needs feat hd-pack),
+  Netplay... (:1819), RetroAchievements... (:1853, also needs feat retroachievements)
+- Debug: Cartridge Info / Header Editor..., Symbols ▸ (:1943-1970)
+- Help: Documentation... (:1979)
+Items ONLY on wasm32: Tools > "Netplay (browser)..." (:1842-1846)
+Settings window: same tabs (Video | Shaders | Audio | Input | Emulation); some rows
+inside are native-only, e.g. Load .pal (shows "(native only)", settings_panel.rs:894),
+Graphic EQ, Export config..., Gamepad grid, RetroArch preset import.
+TAStudio: project Save/Load buttons hidden on wasm (tastudio_panel.rs:491).
+
+## "Saving is off: load the game again"
+- Status bar, immediately after "ROM: {name}", amber text, separated by a rule
+  (ui_shell.rs:2024-2030; i18n key ShellSavingOff).
+- Shown when frame.saving_is_off && !frame.netplay_active. The flag comes from
+  emu.saving_is_off() (app.rs:12216-12246). Not wasm-gated: the same status bar
+  is used by desktop and the default web build.
+
+## Netplay (browser) window (wasm_lobby.rs:132-262)
+Title "Netplay (browser)". Bold "Status": "Single-player (not connected)." /
+"Connecting (signaling + WebRTC handshake)..." / "In game ({0} players, joined as
+host|joiner)" / "Error: {0}" / "The game stands still: press Leave to go on".
+Bold "Signaling server": "URL:" [hint "wss://signal.example.com"];
+"room:" [hint "lobby code"]  <- the room code; "role:" Host (P1) | Join (P2);
+"players:" selector; Four Score note; button "Connect"; in session "Leave".
+Two weak notes at the bottom (same ROM / keep windows visible).
+No spectate option in the browser lobby.

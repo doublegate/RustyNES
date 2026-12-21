@@ -208,7 +208,8 @@ nothing about RetroArch.
 for a frontend, calling the exported `retro_*` functions with fake callbacks,
 and asserts on what the core hands back — loads with and without
 `GET_GAME_INFO_EXT`, save-state sizing, memory-map withdrawal, panic
-containment, logging, input polling, descriptors, the Four Score option.
+containment, logging, input polling, descriptors, and the core options with
+the save-state record that carries them (`implementation_specifics.md`).
 Because `rust-libretro` has one global instance, those tests share one core
 and serialize on a lock.
 

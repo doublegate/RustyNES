@@ -8,17 +8,20 @@ back to defaults — your save data is unaffected.
 ## Where the file lives
 
 See [File locations](./file-locations.md) for the per-OS path. On Linux
-it's typically `~/.config/RustyNES/config.toml`.
+it's typically `~/.config/rustynes/config.toml`.
 
-The file is **read** at startup and **written** whenever you change a UI
-setting (theme, 8:7 pixel aspect, FPS readout, run-ahead), open a ROM
-(updating the recent list), dismiss the first-run Welcome modal, or click
-"Save to disk" in the rebind panel (see [Controls](./controls.md)). You can
+The file is **read** at startup and **written** whenever you change a
+setting from inside the emulator (the Settings window, the View and Emulation
+menus, a rebind in the Input panel; see [Controls](./controls.md)), open a ROM
+(updating the recent list), or dismiss the first-run Welcome modal. You can
 also edit it by hand.
 
-## Full schema with defaults
+## Main keys with defaults
 
-The complete `config.toml`, with every key set to its default:
+The keys most people edit, each set to its default. More sections and keys
+(turbo, expansion devices, the shader stack, palettes, the equalizer, and the
+feature sections [below](#feature-sections-native-only)) take their defaults
+too until something is changed:
 
 ```toml
 [input]
@@ -42,7 +45,7 @@ left = "KeyA"
 right = "KeyD"
 a = "KeyQ"
 b = "KeyE"
-select = "KeyL"
+select = "KeyR"
 start = "KeyP"
 
 [input.gamepad1]
@@ -109,10 +112,21 @@ muted = false
 channel_mask = 63
 
 [ui]
-theme = "dark"                    # "light" | "dark" | "system"
+theme = "dark"                    # "light" | "dark" | "system" | "high-contrast" | "colorblind"
 pixel_aspect_correction = false   # 8:7 NES-native pixel aspect
 show_fps = true                   # FPS readout in the status bar
+show_lag_frames = false           # lag-frame counter beside the FPS readout
 pause_on_focus_loss = false       # auto-pause when the window loses focus
+zoom_factor = 1.0                 # UI scale (0.5..=3.0); the NES image is unaffected
+locale = "english"                # "english" | "spanish"
+
+[race]
+online = false     # use the hosted challenge service (ghost racing, v3.8.0)
+display_name = ""  # shown beside the results you send
+
+[emulation]
+dmc_unexpected_reload = false  # Late 2A03: repeated sample fetch (v3.8.0)
+mmc5a = false                  # run mapper 5 games on the MMC5A (v3.8.0)
 
 [recent_roms]
 paths = []        # most-recently-opened ROM paths, newest first
@@ -182,7 +196,7 @@ unchanged and fills the new ones in:
 | `rewind` | `F5` | Hold to walk backwards through the rewind ring |
 | `reset` | `F2` | Warm reset |
 | `power_cycle` | `F3` | Cold boot |
-| `debug_overlay` | `Backquote` | Toggle the debugger overlay |
+| `debug_overlay` | `Backquote` | Toggle the status-bar RetroAchievements read-out between its short and long form. The name is historical: the key toggled the debugger overlay until v1.7.0 |
 | `open_rom` | `F12` | Open the ROM file picker |
 | `movie_record` | `F6` | Toggle TAS movie recording |
 | `movie_play` | `F7` | Toggle TAS movie playback |
@@ -274,23 +288,29 @@ occupancy. With `drc = false` that stage is a bit-exact passthrough.
 
 ### `[ui]`
 
-The desktop UX shell settings, surfaced under **View → Settings… → Display**
-(and the View menu). All three apply live.
+The desktop UX shell settings, surfaced under **View → Settings… → Video**
+(and the View menu). All apply live.
 
 ```toml
 [ui]
 theme = "dark"
 pixel_aspect_correction = false
 show_fps = true
+show_lag_frames = false
 pause_on_focus_loss = false
+zoom_factor = 1.0
+locale = "english"
 ```
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `theme` | string | `"dark"` | `"light"`, `"dark"`, or `"system"` (follow the OS theme, falling back to dark) |
+| `theme` | string | `"dark"` | `"light"`, `"dark"`, `"system"` (follow the OS theme, falling back to dark), `"high-contrast"` or `"colorblind"` (a colorblind-safe dark theme) |
 | `pixel_aspect_correction` | bool | `false` | Apply 8:7 NES-native pixel-aspect correction. Off by default so the shipped image stays pixel-exact |
 | `show_fps` | bool | `true` | Show the FPS readout in the status bar |
+| `show_lag_frames` | bool | `false` | Show the lag-frame counter (frames in which the game did not read its controllers) beside the FPS readout |
 | `pause_on_focus_loss` | bool | `false` | Auto-pause emulation when the window loses focus, auto-resume on regaining it. Never overrides a manual pause and never auto-pauses during a netplay session |
+| `zoom_factor` | float | `1.0` | Scale of the menus, panels and text, `0.5`–`3.0`. The NES image is not affected |
+| `locale` | string | `"english"` | Language of the interface: `"english"` or `"spanish"` |
 
 ### `[recent_roms]`
 
@@ -324,16 +344,19 @@ absent until first written:
 | `[fds] bios_path` | Path to your user-supplied `disksys.rom` Famicom Disk System BIOS. Set once via the in-app prompt the first time you open a `.fds` image. RustyNES never ships a BIOS |
 | `[netplay]` | Defaults for the netplay lobby — listen port, signaling URL, STUN servers, and `hosted_base_url` (the hosted services: browser lobby, TURN, and since v3.7.0 the spectate relay). v3.7.0 adds `desync_forensics` (opt in to the desync report; off by default, because it sends parts of this machine's state to the peer), `edge_match` (the relay match id to watch or publish under; viewers need no key, so anyone with the id can watch: leave it empty when hosting and each match gets a new random, unguessable one, shown in the netplay panel and not saved, so a viewer of one match cannot follow you to the next), `edge_publish` (publish the matches you host to the relay; off by default) and `edge_publish_key` (minted on the first publish and kept, so you can re-host your own match id; keep it private). See [Compatibility](./compatibility.md) for the netplay overview |
 | `[retroachievements]` | Login state for the opt-in, native-only RetroAchievements integration (built only with the `retroachievements` feature). The issued token is persisted here after you log in once |
-| `[race]` | Ghost racing (v3.8.0): `online` (use the hosted challenge service; off by default. While it is off nothing new is sent; turning it off also ends what is under way, such as a run that is still being checked, but a request already sent is not called back) and `display_name` (shown beside results you send). See [Ghost racing](../ghost-racing.md) |
-| `[emulation]` | Accuracy options, set from Settings > Emulation; the full list is in [`docs/frontend.md`](../frontend.md). Most are off by default; three are not: `fast_dotloop` is on, `ppu_open_bus_decay_cycles` is 38,400 NTSC CPU cycles, and `mmc3_irq_revision` is `auto`. v3.8.0 adds `dmc_unexpected_reload` (the late 2A03's repeated sample fetch, RP2A03H and 1990-on RP2A03G) and `mmc5a` (run mapper 5 games on the MMC5A), both off by default. Each is recorded in a movie and must match for netplay |
+| `[race]` | Ghost racing (v3.8.0): `online` (default `false`: use the hosted challenge service for the daily challenge, shared races and results. While it is off nothing new is sent; turning it off also ends what is under way, such as a run that is still being checked, but a request already sent is not called back. It also needs `[netplay] hosted_base_url`) and `display_name` (default `""`, shown beside results you send; nothing is filled in from the system). Local racing and same-seed challenges need neither. See [Ghost racing](../ghost-racing.md) |
+| `[emulation]` | Accuracy options, set from Settings > Emulation; the full list is in [`docs/frontend.md`](../frontend.md). Most are off by default; three are not: `fast_dotloop` is on, `ppu_open_bus_decay_cycles` is 38,400 NTSC CPU cycles, and `mmc3_irq_revision` is `auto`. v3.8.0 adds `dmc_unexpected_reload` (the **Late 2A03: repeated sample fetch** switch: the RP2A03H and 1990-on RP2A03G, NTSC only) and `mmc5a` (the **MMC5A (mapper 5)** switch), both `false` by default. Each hardware option is recorded in a movie and must match for netplay |
 
 ## Reload behavior
 
 The config file is read **once** at startup, so hand-edits during a session
 take effect on the next launch. Changes you make from inside the running
-emulator are written back immediately and applied without a restart: the
-rebind panel ("Save to disk"), the `[ui]` toggles (theme, 8:7, FPS), the
-run-ahead picker, and the recent-ROMs list all persist as you change them.
+emulator are written back immediately and mostly applied without a restart:
+a rebind, the `[ui]` toggles (theme, 8:7, FPS), the run-ahead picker, the
+Settings window and the recent-ROMs list all persist as you change them. The
+Input panel's **Export config…** writes a copy to a file you choose.
+Before each save the previous file is kept as `config.toml.bak` (see
+[File locations](./file-locations.md#config-directory)).
 
 ## Backing up your config
 

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Draw the expansion-audio level chart in docs/expansion-audio.md as SVG.
+
+Run from this directory: python3 plots.py
+Needs matplotlib. Nothing is measured here. "Page" is the default of each
+device in nesdev_wiki/NSFe.xhtml, "mixe" chunk (millibels / 100). "RustyNES"
+is the target `crates/rustynes-test-harness/tests/audio_expansion.rs` asserts,
+as docs/apu-2a03.md tabulates it ("Expansion-audio levels", the Page / Here
+table): VRC6 and MMC5 a peak ratio of 1.0 (0 dB), Namco 163 a peak ratio of
+6.02 (+15.59 dB), the VRC7, the FDS and the Sunsoft 5B RMS decibels.
+The EPSM has no documented level and is not drawn.
+"""
+
+import matplotlib
+
+matplotlib.use("svg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
+
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "font.size": 9,
+        "svg.fonttype": "none",
+        "svg.hashsalt": "rustynes-expansion-audio",
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+    }
+)
+INK = "#2f3b47"
+ACCENT = "#3b7a57"
+MUTED = "#9aa6b2"
+BLUE = "#3d6fa8"
+
+# (device, page dB or (low, high) when the page gives two, RustyNES dB)
+LEVELS = [
+    ("VRC6", 0.0, 0.0),
+    ("MMC5", 0.0, 0.0),
+    ("Sunsoft 5B\n(volume 12)", -1.30, -1.30),
+    ("FDS", 7.00, 7.00),
+    ("VRC7", 11.00, 11.00),
+    ("Namco 163\n(1 channel)", (11.00, 19.00), 15.59),
+    ("APU triangle", -0.20, 0.48),
+]
+
+
+def save(fig, name):
+    fig.tight_layout()
+    fig.savefig(name, metadata={"Date": None})
+    plt.close(fig)
+    # Strip the trailing spaces matplotlib leaves, so the pre-commit hook passes.
+    with open(name, encoding="utf-8") as f:
+        lines = [line.rstrip() for line in f]
+    with open(name, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def levels():
+    fig, ax = plt.subplots(figsize=(8.6, 3.6))
+    n = len(LEVELS)
+    w = 0.36
+    for i, (name, page, here) in enumerate(LEVELS):
+        if isinstance(page, tuple):
+            lo, hi = page
+            ax.bar(i - w / 2, hi, w, color="white", edgecolor=BLUE, hatch="///", lw=1)
+            ax.bar(i - w / 2, lo, w, color=BLUE)
+            ax.text(
+                i - w / 2,
+                hi + 0.6,
+                "+11 or +19\nby game",
+                ha="center",
+                va="bottom",
+                fontsize=7,
+                color=BLUE,
+            )
+        else:
+            ax.bar(i - w / 2, page, w, color=BLUE)
+            ax.text(
+                i - w / 2,
+                page + (0.4 if page >= 0 else -0.4),
+                f"{page:+.1f}",
+                ha="center",
+                va="bottom" if page >= 0 else "top",
+                fontsize=6.5,
+                color=BLUE,
+            )
+        ax.bar(i + w / 2, here, w, color=ACCENT)
+        ax.text(
+            i + w / 2,
+            here + (0.4 if here >= 0 else -0.4),
+            f"{here:+.1f}",
+            ha="center",
+            va="bottom" if here >= 0 else "top",
+            fontsize=6.5,
+            color=ACCENT,
+        )
+    ax.axhline(0, color=INK, lw=0.8)
+    ax.set_xticks(range(n), [n_ for n_, _, _ in LEVELS], fontsize=8)
+    ax.set_ylabel("dB against the 2A03 square\n(one channel, full volume)")
+    ax.set_ylim(-4, 24)
+    handles = [
+        Rectangle((0, 0), 1, 1, color=BLUE, label="left bar: NESdev NSFe page, default"),
+        Rectangle((0, 0), 1, 1, color=ACCENT, label="right bar: RustyNES v3.8.0, asserted"),
+    ]
+    ax.legend(handles=handles, loc="upper left", frameon=False, fontsize=8)
+    ax.set_title("Expansion-chip loudness: the documented level and ours", color=INK, fontsize=9)
+    save(fig, "levels.svg")
+
+
+if __name__ == "__main__":
+    levels()

@@ -1,0 +1,28 @@
+# Fact sheet: the RustyNES v3.8.0 scheduler (the only text for the drawing)
+
+Title: RUSTYNES SCHEDULER: ONE MASTER CLOCK
+Subtitle: v3.8.0 "Slipstream" - every CPU cycle is a real bus access
+
+## Clocks
+- NTSC: master clock 21.477272 MHz; CPU = master / 12 = 1.789773 MHz; PPU = master / 4 = 5.369318 MHz; 3 PPU dots per CPU cycle
+- PAL: master clock 26.601712 MHz; CPU / 16; PPU / 5; 3.2 dots per CPU cycle
+- Dendy: master clock 26.601712 MHz; CPU / 15; PPU / 5; 3 dots per CPU cycle
+
+## One CPU cycle (NTSC, 12 master clocks)
+- Read cycle: 5 master clocks before the access, 7 after (read at 5)
+- Write cycle: 7 before, 5 after (write at 7)
+- PPU dots: one every 4 master clocks
+- Catch-up: the PPU is run to master_clock - 1 at both halves of the cycle (PPU_OFFSET = 1)
+- Order: start_cycle (add pre split) -> run_ppu_to(mc - 1) -> cpu_clock (cycle counter, hooks, APU) -> the access -> end_cycle (add post split) -> run_ppu_to(mc - 1) -> DMC byte timer -> sample /NMI and IRQ
+- PAL: read 7 / 9, write 9 / 7, PPU dot every 5 master clocks
+
+## A frame
+- 341 dots per line
+- NTSC: 262 lines; visible lines 0-239; post-render line 240; vblank set on line 241, dot 1 (NMI if enabled); pre-render line 261
+- PAL and Dendy: 312 lines; pre-render line 311; vblank set on line 241 (PAL) or 291 (Dendy)
+- NTSC 2C02 with rendering on: every odd frame skips the last dot of the pre-render line (dot 339 goes to the next frame)
+- The first whole frame after power-on is an even frame
+- A frame ends when the pre-render line wraps to line 0
+
+## One counter
+- SystemBus::cycle is the only CPU-cycle counter

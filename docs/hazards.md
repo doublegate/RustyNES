@@ -11,6 +11,9 @@ rustynes hazards <ROM> [--frames N] [--seeds K] [--movie M.rnm] [--json]
                  [--json-out FILE] [--epoch N]
 ```
 
+`--frames` defaults to 300 (five seconds) or, with `--movie`, the movie's
+length; `--seeds` to 4.
+
 An emulator starts every program from the same state. A console does not: its
 RAM holds whatever it holds, and its clocks can lie in several positions against
 each other. A program that leans on the emulator's state works there and fails
@@ -39,6 +42,36 @@ exist yet ([homebrew-ci.md](homebrew-ci.md#where-output-goes)).
 **A clean report is not a certificate.** It says that these runs, for these
 frames and this input, did not depend on these causes. Use `--movie` to reach
 more of the program, and a console to be sure.
+
+![Concept drawing of the hazard finder: one ROM and its input go to three causes checked at once on three threads (uninitialised RAM against a zeroed reference, open bus flipped to $FF, $55 and $AA, and the other PPU offsets and APU phases); reads that come to nothing are not reported; the report gives, per cause, a read at fault with its address, program counter, frame and cycle, or no dependence found.](images/hazards/hazard-finder-concept.svg)
+
+How one report is formed:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart TB
+  ROM["ROM and its input<br/>(frames, or a movie)"]
+  subgraph RAM["Uninitialised RAM (one thread)"]
+    direction LR
+    R1["Reference run:<br/>RAM zeroed"] --- R2["Same run with RAM filled:<br/>$FF, then seeded noise<br/>(--seeds patterns in all,<br/>default 4)"]
+    R2 --> R3["Runs part: narrow down<br/>to the bytes that matter"]
+  end
+  subgraph OB["Open bus (one thread)"]
+    direction LR
+    O1["Reference run"] --- O2["Open-bus value flipped:<br/>$FF, $55, $AA"]
+    O2 --> O3["Runs part: flip only near<br/>the end to find the read"]
+  end
+  subgraph AL["Clock alignment (calling thread)"]
+    direction LR
+    A1["Reference: PPU offset 0,<br/>APU phase 0"] --- A2["Every other PPU offset<br/>and APU phase (7 on NTSC)"]
+    A2 --> A3["Write streams compared<br/>frame by frame"]
+  end
+  ROM --> RAM & OB & AL
+  RAM & OB & AL --> REP["Report per cause:<br/>HAZARD, with a read at fault:<br/>address, PC, frame, cycle;<br/>or no dependence found"]
+  REP --> OUT["Text, JSON or both;<br/>exit code 0, 4, 6 or 1"]
+```
+
+The three causes run on three threads at once, each against its own reference run; a cause whose runs never part reports no dependence. The figure follows `crates/rustynes-frontend/src/hazards.rs` (`find`, `ram_patterns`, `OPEN_BUS_FLIPS`, `find_alignment`); "7 on NTSC" is four PPU clock offsets times two APU phases, less the reference.
 
 ## What a report guarantees
 
@@ -223,7 +256,9 @@ report leaves it out too.
 - `--frames` is at most 36,000 and `--seeds` at most 64.
 - Time: about 22 consoles run for the length given, and two more for each step of
   locating a fault, of which there are usually under 20. Three hundred frames
-  take seconds; a long movie with a fault near its end takes many minutes.
+  take seconds; a long movie with a fault near its end takes many minutes. The
+  three causes are compared side by side on three threads; each comparison is
+  deterministic alone, so this changes only how long it takes.
 
 The finder steps its own consoles through hooks the running game never uses:
 `Nes::power_cycle_aligned`, `set_open_bus_flip`, `undriven_read_bits`,

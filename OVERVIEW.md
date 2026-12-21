@@ -40,7 +40,7 @@ Same seed + ROM + input ⇒ bit-identical framebuffer and audio. No system time,
 
 ### 3. Safe Rust by default
 
-The chip stack is `#![no_std]` + `alloc` and free of `unsafe` except at FFI boundaries (RetroAchievements via the vendored rcheevos C library) and one native priority hook — each guarded by a `// SAFETY:` comment. The whole stack cross-compiles to `thumbv7em-none-eabihf` in CI.
+The chip stack is `#![no_std]` + `alloc` and free of `unsafe`. `unsafe` appears only at OS and foreign-language boundaries outside it (RetroAchievements via the vendored rcheevos C library, the libretro C API, the Android and iOS bridges, the co-simulation C ABI, OS shared memory and thread priority in the desktop frontend, one `lua-debug` block in the script engine), each site guarded by a `// SAFETY:` comment. The whole stack cross-compiles to `thumbv7em-none-eabihf` in CI.
 
 ### 4. Test ROMs are the spec
 

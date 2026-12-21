@@ -1,0 +1,26 @@
+# Fact sheet: RustyNES v3.8.0 at run time (the only text for the drawing)
+
+Title: RUSTYNES AT RUN TIME
+Subtitle: v3.8.0 "Slipstream" - threads, ownership and the outside world
+
+## Desktop process
+- Window thread (winit): input events, egui shell, wgpu present, netplay, RetroAchievements
+- Emulation thread: pacer, run-ahead, Nes::run_frame
+- Audio callback thread (cpal)
+- EmuHandle: one mutex around the emulator; the emulation thread locks it for each frame; the window thread takes it briefly (input, commands, framebuffer copy)
+- Lock-free sample ring (single producer, single consumer) from the emulation thread to the audio callback
+- SharedInput (lock-free) from the window thread to the emulation thread
+
+## Inside the emulator
+- Nes owns the Cpu and the SystemBus
+- SystemBus owns the PPU, the APU, the mapper (cartridge), 2 KiB work RAM and the controllers
+- The CPU borrows the bus for each instruction
+
+## Outside
+- Netplay peer: UDP or WebRTC, rollback
+- Hosted service (Cloudflare Worker): lobby, TURN, spectate relay, challenges, RetroAchievements proxy
+
+## Crates
+- no_std chip stack: rustynes-cpu, rustynes-ppu, rustynes-apu, rustynes-mappers, rustynes-core
+- tools: script, mcp, dap, netplay, probe, gamedb
+- hosts: frontend (desktop and web), libretro, mobile (Android, iOS)

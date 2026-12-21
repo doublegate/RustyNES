@@ -23,6 +23,17 @@ netplay, RetroAchievements, a TAStudio piano-roll editor, a Mesen2-class
 debugger, HD packs, a shader stack, and native apps for desktop, the browser,
 Android, iOS and RetroArch, all on one bit-deterministic core.
 
+```mermaid
+flowchart TB
+  CORE["One deterministic core<br/>(rustynes-core: CPU, PPU, APU, mappers)"]
+  CORE --> D["Desktop app<br/>Windows, macOS, Linux"]
+  CORE --> W["Browser<br/>(WebAssembly)"]
+  CORE --> M["Android and iOS apps"]
+  CORE --> L["RetroArch core<br/>(libretro)"]
+  CORE --> T["Tools: MCP server, DAP debugger,<br/>hazard finder, test-rom"]
+  CORE -. "golden traces" .-> F["MiSTer FPGA core<br/>(checked cycle by cycle)"]
+```
+
 **[Play it in your browser](https://doublegate.github.io/RustyNES/)**, no
 install required.
 
@@ -425,12 +436,14 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 [`docs/scheduler.md`](docs/scheduler.md):
 
 1. **One master clock.** Each CPU cycle runs in two halves around its bus access,
-   and the PPU, APU and DMA are caught up to each half.
+   and the PPU is caught up to each half; the APU, the mappers' counters and DMA
+   advance with the cycle.
 2. **The bus owns everything mutable.** It holds the PPU, APU, cartridge, work RAM
    and controllers, and the CPU borrows it one instruction at a time. That single
    choice avoids the borrow-checker fight of the alternative.
 3. **A one-directional dependency graph.** The chip crates are `no_std` and do not
-   depend on each other, so each can be fuzzed and benchmarked alone.
+   depend on each other (the mapper crate only uses the APU's sound chips), so
+   each can be fuzzed and benchmarked alone.
 
 <p align="center">
   <img src="images/RustyNES_Arch-Blueprint_2-v2.png" alt="RustyNES v3.8.0 architecture blueprint: one master clock (21.477272 MHz NTSC; CPU /12, PPU /4), the system bus that owns the PPU, APU, mapper, work RAM and controllers, the crate graph (hosts and tools depend on rustynes-core, which depends on the cpu, ppu, apu and mappers crates), the CPU and PPU memory maps, the v3.8.0 feature set and the release milestones from v1.0.0 to v3.8.0" width="800">

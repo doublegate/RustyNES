@@ -1,5 +1,10 @@
 # Testing RustyNES
 
+> **Authoritative references:** [`../testing-strategy.md`](../testing-strategy.md)
+> is the spec of the test layers, and [`../STATUS.md`](../STATUS.md) is the
+> single source of truth for per-suite pass counts and the mapper-coverage
+> matrix. This page is a quick developer-oriented summary.
+
 ## Table of Contents
 
 - [Overview](#overview)
@@ -15,40 +20,59 @@
 
 ## Overview
 
-RustyNES employs a comprehensive testing strategy combining unit tests, integration tests, and test ROM validation to ensure cycle-accurate emulation and compatibility.
+RustyNES employs a layered testing strategy combining unit tests, integration tests, and test ROM validation to ensure cycle-accurate emulation and compatibility. Test ROMs are the spec: when a document and a passing test ROM disagree, the ROM wins and the document is corrected.
 
 ### Testing Goals
 
 - **AccuracyCoin 147/147 (100.00%)**, on the catalog re-synced to upstream `a4807f1` in v3.7.3; first reached in v3.6.2, on `66e87112` (147 scored tests). It read 146/146 from v3.1.0, on `f5f41dc2` (146); the 144/144 reported from v2.6.18 to v3.0.1 was overstated, because the older ROM's `Misaligned OAM behavior` fail path fell through to a pass and hid a real failure. It read 144/144 from v2.6.18, on the catalog re-synced at v2.6.17 (144 assigned tests). It read 139/139 before the v2.0.1 re-sync grew it to 141, and 141/141 from v2.0.3
-- **Unit test coverage** for all components
+- **Unit test coverage** for all components (the CI floor is 70% of lines, lib tests only)
 - **Integration tests** for component interactions
 - **Regression tests** for mapper edge cases (265 mapper families)
 - **Game compatibility matrix** validation
+- **Determinism:** same seed + ROM + input sequence gives a bit-identical framebuffer and audio
 
-> `docs/STATUS.md` is the single source of truth for per-suite pass counts and
-> the mapper-coverage matrix.
+### The layers
+
+The layers, in the numbering of
+[`../testing-strategy.md`](../testing-strategy.md) (the spec); the counts are
+the v3.8.0 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
+
+| Layer | What it checks | Where |
+|-------|----------------|-------|
+| 1 | Unit tests, per crate | `src/` and `tests/` of each crate |
+| 2 | nestest golden log, CPU from `$C000` | `rustynes-test-harness/tests/nestest.rs` |
+| 3 | Test-ROM corpus: blargg, kevtris, AccuracyCoin (147/147), others | `rustynes-test-harness/tests/`, ROMs in `tests/roms/` |
+| 4 | Golden framebuffers and audio | `screenshots/`, `rustynes-test-harness/golden/` |
+| 4.5 | Commercial-ROM oracle over your own dumps (60/0, 169/0 and 10/0 at v3.8.0) | `external_real_games.rs` and siblings, `--features commercial-roms` |
+| 4.7 | Co-simulation: RustyNES as the oracle for the MiSTer core | `crates/rustynes-cosim` (outside the workspace) |
+| 5 | Fuzzing | `fuzz/fuzz_targets/` (cargo-fuzz, nightly) |
+| 6 | CI gating | `.github/workflows/ci.yml`, the `CI success` check |
+
+At v3.8.0, `cargo test --workspace --features test-roms,commercial-roms
+--no-fail-fast` reports **5,731 passed, 0 failed, 23 ignored** across 234 test
+binaries and doc-test runs.
 
 ---
 
 ## Test Suite Structure
 
 ```text
+crates/
+├── rustynes-cpu/         # src/ unit tests + tests/ (opcodes, ...)
+├── rustynes-ppu/         # src/ unit tests + tests/
+├── rustynes-apu/         # src/ unit tests + tests/
+├── rustynes-mappers/     # src/ unit tests (per-board bank tables, IRQs)
+├── rustynes-core/        # src/ unit tests (bus, scheduler, save states)
+└── rustynes-test-harness/
+    ├── src/              # runners: blargg protocol, AccuracyCoin, golden compare
+    ├── tests/            # one integration-test file per suite (nestest.rs,
+    │                     #   blargg_cpu.rs, accuracycoin.rs, external_real_games.rs, ...)
+    └── golden/           # committed reference logs and hashes
 tests/
-├── unit/                 # Component-level tests
-│   ├── cpu_tests.rs
-│   ├── ppu_tests.rs
-│   ├── apu_tests.rs
-│   └── mapper_tests.rs
-├── integration/          # Cross-component tests
-│   ├── bus_tests.rs
-│   └── system_tests.rs
-├── roms/                 # Test ROM files
-│   ├── nestest.nes
-│   ├── blargg/
-│   ├── ppu_tests/
-│   └── mapper_tests/
-└── accuracy/             # Accuracy validation
-    └── tas_suite.rs
+└── roms/                 # vendored third-party test ROMs (licences in REUSE.toml
+                          #   and tests/roms/LICENSES.md); external/ is gitignored
+screenshots/              # visual baseline corpus (committed)
+fuzz/fuzz_targets/        # cargo-fuzz harnesses (nightly, standalone crate)
 ```
 
 ---
@@ -58,34 +82,46 @@ tests/
 ### All Tests
 
 ```bash
-cargo test
+cargo test --workspace                                       # unit + integration
+cargo test --workspace --features test-roms                  # + the test-ROM suites
+cargo test --workspace --features test-roms,commercial-roms  # + the oracle over your own dumps
 ```
 
-### Specific Test Suite
+**Never** `--all-features`: the `scripting` (mlua) and `script-wasm` (piccolo)
+backends are mutually exclusive and cannot co-resolve.
+
+`cargo test --workspace` compiles the frontend, so on Linux it needs the
+winit / wgpu / cpal system libraries ([BUILD.md](BUILD.md#platform-specific-dependencies)).
+
+### Specific Crate or Test File
 
 ```bash
-cargo test --test cpu_tests
-cargo test --test ppu_tests
-cargo test --test mapper_tests
+cargo test -p rustynes-cpu
+cargo test -p rustynes-test-harness --features test-roms --test blargg_cpu
+cargo test -p rustynes-test-harness --features test-roms --test accuracycoin
 ```
 
 ### Specific Test
 
 ```bash
-cargo test test_adc_immediate
-cargo test test_ppu_vblank_timing
+cargo test -p rustynes-test-harness --features test-roms nestest   # name substring
 ```
 
-### Release Mode (Faster)
+### Expected-fail probes and flakes
 
 ```bash
-cargo test --release
+cargo test --workspace --features test-roms --no-fail-fast -- --ignored   # the #[ignore]'d probes
+cargo test --workspace -- --test-threads=1                                # serial, for flakes
 ```
+
+Every by-design `#[ignore]` has a `*_currently_fails` companion that runs in
+the normal suite, so a surprise pass fails loudly. The catalogue is
+[`../accuracy-ledger.md`](../accuracy-ledger.md).
 
 ### With Output
 
 ```bash
-cargo test -- --nocapture
+cargo test -p rustynes-cpu -- --nocapture
 ```
 
 ---
@@ -94,213 +130,119 @@ cargo test -- --nocapture
 
 ### Core Test ROMs
 
-**nestest.nes** (CPU validation):
+The corpus is vendored in `tests/roms/` and committed, so there is nothing to
+download. Commercial ROMs are never committed; the oracle reads your own dumps
+from the gitignored `tests/roms/external/`.
+
+**nestest** (CPU validation, golden-log compare from `$C000`):
 
 ```bash
-cargo test --test nestest
+cargo test -p rustynes-test-harness --features test-roms --test nestest
 ```
 
-**Expected Result**: All 8000+ instructions pass golden log comparison
+**blargg and kevtris suites** (CPU, PPU, APU, mappers): each has its own file
+in `crates/rustynes-test-harness/tests/`, for example `blargg_cpu.rs`,
+`blargg_ppu_2005.rs`, `blargg_apu_2005.rs`, `cpu_interrupts_v2.rs`,
+`apu_test.rs`. The per-suite counts are in [`../STATUS.md`](../STATUS.md).
 
-**blargg's Test Suite** (CPU, APU, PPU):
+**AccuracyCoin** (147 scored tests): `accuracycoin.rs`, with the run-ahead and
+mirror variants beside it.
 
-```bash
-cargo test --test blargg_suite
-```
+### Adding a Test ROM
 
-**Tests**:
-
-- cpu_exec_space
-- cpu_interrupts_v2
-- cpu_timing_test6
-- apu_test
-- ppu_vbl_nmi
-
-### Acquiring Test ROMs
-
-**Sources**:
-
-- [NesDev Test ROMs](https://www.nesdev.org/wiki/Emulator_tests)
-- [blargg's test suite](http://blargg.8bitalley.com/nes-tests/)
-- [TASVideos Accuracy Tests](https://tasvideos.org/EmulatorResources/NESAccuracyTests)
-
-**Installation**:
-
-```bash
-mkdir -p tests/roms
-cd tests/roms
-# Download test ROMs
-curl -O https://www.nesdev.org/nestest.nes
-```
+Add a ROM only if its licence allows redistribution, or its author stated
+none and the file is recorded as such, and record it in `REUSE.toml` and
+`tests/roms/LICENSES.md` (root [`CONTRIBUTING.md`](../../CONTRIBUTING.md),
+"Test ROM Legalities").
 
 ---
 
 ## Unit Testing
 
-### CPU Tests
+Unit tests sit beside the code (`#[cfg(test)] mod tests`) in each crate. For
+accuracy work, pin the failing expectation first, then implement until it
+passes. Prefer concrete asserted values over smoke checks, and keep a fixed
+bug's test as a regression gate.
 
-```rust
-#[test]
-fn test_adc_immediate() {
-    let mut cpu = Cpu::new();
-    let mut bus = MockBus::new();
+Real examples to copy from:
 
-    cpu.a = 0x50;
-    cpu.p.remove(Status::CARRY);
+- CPU: `crates/rustynes-cpu/tests/opcodes.rs`
+- APU frame counter: `crates/rustynes-apu/src/frame_counter.rs`
+- Mappers: the `tests` module at the bottom of each board in
+  `crates/rustynes-mappers/src/`
 
-    // ADC #$10
-    bus.write(0x0000, 0x69);  // ADC immediate
-    bus.write(0x0001, 0x10);
-
-    cpu.execute_instruction(&mut bus);
-
-    assert_eq!(cpu.a, 0x60);
-    assert!(!cpu.p.contains(Status::CARRY));
-    assert!(!cpu.p.contains(Status::ZERO));
-    assert!(!cpu.p.contains(Status::NEGATIVE));
-}
-```
-
-### PPU Tests
-
-```rust
-#[test]
-fn test_vblank_flag_set() {
-    let mut ppu = Ppu::new();
-
-    // Run to scanline 241 (VBlank start)
-    for _ in 0..241 {
-        for _ in 0..341 {
-            ppu.step();
-        }
-    }
-
-    assert!(ppu.status.contains(PpuStatus::VBLANK));
-}
-```
-
-### Mapper Tests
-
-```rust
-#[test]
-fn test_uxrom_bank_switching() {
-    let rom = create_test_rom(8, 0); // 8 PRG banks
-    let mut mapper = UxROM::new(rom, 0);
-
-    mapper.write_prg(0x8000, 0x05);
-    assert_eq!(mapper.prg_bank, 5);
-
-    let addr = mapper.map_prg_addr(0x8000);
-    assert_eq!(addr, 5 * 0x4000);
-}
-```
+Property tests use `proptest` where an invariant holds for all inputs.
 
 ---
 
 ## Integration Testing
 
-### System Integration
-
-```rust
-#[test]
-fn test_cpu_ppu_timing_sync() {
-    let mut console = Console::new(load_test_rom());
-
-    for _ in 0..10 {
-        console.step(); // Execute one CPU instruction
-    }
-
-    // Verify PPU ran 3x as many cycles
-    assert_eq!(console.ppu.cycles, console.cpu.cycles * 3);
-}
-```
-
-### NMI Timing
-
-```rust
-#[test]
-fn test_nmi_generation() {
-    let mut console = Console::new(load_test_rom());
-
-    // Run until VBlank
-    console.step_frame();
-
-    // NMI should be pending
-    assert!(console.cpu.nmi_pending);
-}
-```
+Integration suites go through `rustynes-core` (which re-exports the chip
+crates) and live in `crates/rustynes-test-harness/tests/`. ROM-driven suites
+start with `#![cfg(feature = "test-roms")]`. Save-state round trips
+(`save_state.rs`), movies (`movie.rs`, `tas_bk2_replay.rs`) and visual
+regression (`visual_regression.rs`) each have their own suite there; netplay's
+determinism suite is `crates/rustynes-netplay/tests/determinism.rs`.
 
 ---
 
 ## Accuracy Testing
 
-### TASVideos Test Suite
+### Test-ROM and commercial oracles
 
-**Automated validation**:
+The layered accuracy story (golden framebuffers, the commercial-ROM oracle,
+co-simulation, the TASVideos / extended emulator-test pass) is in
+[`../testing-strategy.md`](../testing-strategy.md); the per-suite results are
+in [`../STATUS.md`](../STATUS.md) and every open or by-design residual is in
+[`../accuracy-ledger.md`](../accuracy-ledger.md).
 
-```bash
-cargo test --test tas_accuracy_suite
-```
+### Emulation epoch
 
-**Categories**:
-
-- APU Tests (25)
-- CPU Tests (35)
-- PPU Tests (45)
-- Mapper Tests (51)
+A change that moves a frame, a sample or a bus cycle against the last release
+re-blesses a golden and must raise `EMULATION_EPOCH` in the same change (ADR
+0045); at v3.8.0 the epoch is 14, and `epoch_fingerprint.rs` guards it.
 
 ### Regression Testing
 
-**Add new regression test**:
-
-```rust
-#[test]
-fn test_regression_sprite_zero_hit_timing() {
-    // Specific case that previously failed
-    let mut console = Console::new(load_rom("sprite_hit_test.nes"));
-
-    console.step_frame();
-
-    assert!(console.ppu.sprite_zero_hit_occurred());
-}
-```
+Pin the failing case as a test first, then fix. For finding the commit that
+broke a ROM, `scripts/regression-bisect/` wraps `git bisect run` around a
+harness test.
 
 ---
 
 ## Continuous Integration
 
-### GitHub Actions Workflow
+The workflows live in `.github/workflows/`. `ci.yml` aggregates its jobs into
+the one required check, `CI success`:
 
-```yaml
-name: CI
+- **Lint:** `cargo fmt --all --check`; clippy `-D warnings` for the workspace
+  and every enumerated feature set (`scripting`, `scripting,hd-pack`,
+  `retroachievements`, `full`, both wasm flavours); `RUSTDOCFLAGS="-D warnings"
+  cargo doc --workspace --no-deps`.
+- **Tests:** `cargo test --workspace` (Linux, plus macOS and Windows on full
+  runs) and `cargo test --workspace --features test-roms` in release mode.
+- **Coverage:** `cargo llvm-cov --workspace --lib --fail-under-lines 70`.
+- **Also:** the `no_std` cross-build (`thumbv7em-none-eabihf`), the libretro
+  buildbot targets and the frame-time regression gate.
 
-on: [push, pull_request]
+Beside it: `web.yml` (wasm build, size budget, Pages), `android.yml`,
+`ios.yml`, `release.yml` / `release-auto.yml`, `security.yml` (cargo-audit,
+cargo-deny), `feature-powerset.yml`, `hosted.yml` and the weekly
+`toolchain-canary.yml`. Markdown is linted by `markdownlint-cli` v0.50.1,
+pinned in `.pre-commit-config.yaml`:
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Run tests
-        # NEVER --all-features: the `scripting` (mlua) and `script-wasm` (piccolo)
-        # backends are mutually exclusive. Use explicit feature sets.
-        run: cargo test --workspace
-      - name: Run test ROMs
-        run: cargo test --workspace --features test-roms
+```bash
+pre-commit run markdownlint --all-files
 ```
-
-> The real CI workflows live in `.github/workflows/` (`ci.yml`, `release.yml`,
-> `web.yml`, `android.yml`). CI runs the feature-combo clippy gates
-> (`scripting`, `hd-pack`, `retroachievements`, both wasm flavours), the `no_std`
-> cross-build, `RUSTDOCFLAGS=-D warnings cargo doc --workspace --no-deps`, and a
-> markdownlint v0.39.0 pinned gate.
 
 ---
 
 ## References
 
+- [testing-strategy.md](../testing-strategy.md) - the test layers (spec)
+- [STATUS.md](../STATUS.md) - per-suite counts
+- [accuracy-ledger.md](../accuracy-ledger.md) - ignored tests and residuals
 - [NesDev Wiki: Emulator Tests](https://www.nesdev.org/wiki/Emulator_tests)
-- [blargg's Test Suite](http://blargg.8bitalley.com/nes-tests/)
 - [TASVideos Accuracy Tests](https://tasvideos.org/EmulatorResources/NESAccuracyTests)
 
 ---

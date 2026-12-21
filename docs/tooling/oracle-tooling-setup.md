@@ -22,7 +22,19 @@
 The v2.0 accuracy push (toward a full pass) cross-diffs RustyNES's per-cycle bus stream against two
 reference emulators. `/tmp` is wiped on reboot (CachyOS) — this is the recipe to regenerate.
 
+> **Status (v3.8.0 docs pass).** This is a working recipe from the v2.0 accuracy push (2026-06),
+> kept for its history. AccuracyCoin has scored 147/147 since v3.6.2, and the committed golden
+> vectors and sub-test ROMs cover the cases below without a live emulator. Section 1 is a
+> pre-firewall procedure that must not be repeated (see its note); section 2a is the live path.
+
 ## 1. Mesen2 unified per-cycle oracle (artifact-free cell trace)
+
+> **Historical, do not repeat.** This recipe patched Mesen2's own C++ source, which means opening
+> it; the firewall forbids that. Mesen2 may still be run as a black box, from outside the repository,
+> with its output captured: for example through its Lua scripting interface with the
+> `scripts/mesen2_*.lua` trace scripts. The run script `scripts/mesen2-irq-oracle/run-irq-trace.sh`
+> named below is not in this repository. The text is kept as the record of how the 2026-06 traces
+> were made.
 
 Mesen2 working tree: an **out-of-tree** build outside the repo and the agent's allowed paths
 (historically `ref-proj/Mesen2`, now removed — build/run it elsewhere and capture output only).
@@ -53,13 +65,17 @@ oracle is sound).
 
 ## 2. TriCNES — the gold oracle (AccuracyCoin author's own emulator)
 
-TriCNES (Chris "100th_Coin" Siebert) passes the full 144-test battery → higher authority than Mesen
-for these exact tests. Windows binary run **out-of-tree** (historically `ref-proj/TriCNES/.../TriCNES.exe`,
+TriCNES (Chris "100th_Coin" Siebert) passes the full 144-test battery (the size of the battery when
+this was written; it has 147 scored tests since v3.6.2) → higher authority than Mesen for these exact
+tests. Its source is consulted only after rungs 1-3 of the escalation ladder in
+`docs/agents/provenance-firewall.md`, from outside the repository, and anything written after reading
+it is a port, attributed in the same change. Windows binary run **out-of-tree** (historically `ref-proj/TriCNES/.../TriCNES.exe`,
 now removed; obtain from `TriCNES_v1.0.1.zip`, upstream `github.com/100thCoin/TriCNES`) — run it
 outside the repo and capture its output only.
 
 Runs under `wine` (`/usr/bin/wine`) as a live ground-truth oracle for observable behavior
-(screen/result bytes). For the *model* (the "why"), use the reverse-engineered docs:
+(screen/result bytes). For the *model* (the "why"), use the reverse-engineered docs (neither file
+is in this repository or its history; the citations are kept as written):
 
 Cited by SYMBOL rather than line number on purpose: the 2026-09 re-sync moved `Emulator.cs` by
 +912/-576 lines, which silently invalidated the `Emulator.cs:920` / `:4225-4322` citations that
