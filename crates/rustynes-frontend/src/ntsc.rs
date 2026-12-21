@@ -84,7 +84,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 5; i = i + 1) {
         let uv = vec2<f32>(suv.x + offsets[i] * texel, suv.y);
-        let s = textureSample(nes_tex, nes_smp, uv).rgb;
+        let s = textureSampleLevel(nes_tex, nes_smp, uv, 0.0).rgb;
         acc = acc + s * weights[i];
     }
     // Scanline: dim every other line by 15% (in source-row space).
@@ -93,8 +93,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     acc = acc * dim;
     // Subtle chroma fringe: nudge red high / blue low along strong
     // horizontal gradients (cheap proxy for composite artifacting).
-    let left = textureSample(nes_tex, nes_smp, vec2<f32>(suv.x - texel, suv.y)).rgb;
-    let right = textureSample(nes_tex, nes_smp, vec2<f32>(suv.x + texel, suv.y)).rgb;
+    let left = textureSampleLevel(nes_tex, nes_smp, vec2<f32>(suv.x - texel, suv.y), 0.0).rgb;
+    let right = textureSampleLevel(nes_tex, nes_smp, vec2<f32>(suv.x + texel, suv.y), 0.0).rgb;
     let dluma = dot(right - left, vec3<f32>(0.299, 0.587, 0.114));
     let fringe = clamp(dluma * 0.20, -0.10, 0.10);
     acc.r = acc.r + fringe;
