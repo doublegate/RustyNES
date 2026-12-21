@@ -210,10 +210,11 @@
             box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
         }
         /* The canvas takes keyboard focus while a game runs; the browser's
-           default focus ring is white. Keep the panel border and mark focus
-           in the header's indigo instead. */
+           default focus ring is white. Mark focus in the handbook's light
+           indigo instead (#8C9EFF, 5.65:1 on the ground; the header's #3F51B5
+           is only 2.04:1 there and hard to see). */
         #nes-canvas:focus, #nes-canvas:focus-visible {
-            outline: 2px solid var(--primary);
+            outline: 2px solid var(--link);
             outline-offset: 0;
         }
         .hint { color: var(--muted); font-size: 14px; max-width: 560px; margin: 0; }

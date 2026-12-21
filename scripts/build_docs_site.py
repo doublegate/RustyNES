@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,8 +114,12 @@ def _check_stage(config_path: Path, docs_name: str, stage_dir: Path) -> Path:
         raise SystemExit(
             f"docs_dir must be a subdirectory of the config's directory: {docs_name!r}"
         )
-    src_docs = (config_path.parent / rel).resolve()
-    if _overlaps(stage_dir, src_docs) or stage_dir in (config_path.parent, ROOT):
+    # Every comparison on resolved paths: a symlink (macOS's /var ->
+    # /private/var temp dirs, a symlinked checkout) must not hide an overlap.
+    config_dir = config_path.resolve().parent
+    stage_dir = stage_dir.resolve()
+    src_docs = (config_dir / rel).resolve()
+    if _overlaps(stage_dir, src_docs) or stage_dir in (config_dir, ROOT):
         raise SystemExit(
             f"refusing --stage-dir {stage_dir}: it must not be, hold or sit inside "
             f"{src_docs} or the repository root"
@@ -129,6 +134,8 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
     """
     links = _load("site_repo_links", ROOT / "scripts" / "site_repo_links.py")
     images = _load("site_theme_images", ROOT / "scripts" / "site_theme_images.py")
+    config_path = config_path.resolve()
+    stage_dir = stage_dir.resolve()
     config = read_config(config_path)
     docs_name = config.get("docs_dir") or "docs"
     if "site_dir" in config:
@@ -155,7 +162,7 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
             continue  # not built, so not rewritten
         pages += 1
         text = page.read_text(encoding="utf-8")
-        new = images.rewrite(links.rewrite(text, rel, repo_url, excluded, docs_name))
+        new = images.rewrite(links.rewrite(text, rel, repo_url, excluded, docs_name, config_path.parent))
         if new != text:
             page.write_text(new, encoding="utf-8")
             changed += 1
@@ -163,21 +170,33 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
 
 
 def _tracked_files_under(path: Path) -> bool:
-    """True when git tracks any file at or under ``path`` (inside this repository)."""
+    """True when git tracks any file at or under ``path`` (inside this repository).
+
+    Fails closed: if git cannot answer (not installed, or refusing the
+    repository as "dubious ownership" in a container), the path counts as
+    tracked, so nothing inside the repository is removed on a guess.
+    """
+    path = path.resolve()
     if ROOT not in [path, *path.parents]:
         return False
-    out = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "--", str(path.relative_to(ROOT))],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "--", str(path.relative_to(ROOT))],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return True
+    if out.returncode != 0:
+        return True
     return bool(out.stdout.strip())
 
 
 def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
     """The output directory is replaced wholesale, so it must be one of its own."""
     site_dir = site_dir.resolve()
+    stage_dir = stage_dir.resolve()
     if (
         site_dir == ROOT
         or site_dir in ROOT.parents
@@ -192,12 +211,44 @@ def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
     return site_dir
 
 
+# An element that makes the browser fetch something: a script, an image, a
+# frame, a media source, or a stylesheet / preload / icon link.
+_ASSET_TAG = re.compile(
+    r'<(script|img|link|iframe|source)\b[^>]*?\b(?:src|href|srcset)="(?:https?:)?//([^/"]+)[^"]*"[^>]*>',
+    re.IGNORECASE,
+)
+_FETCHING_LINK = re.compile(r'\brel="(?:stylesheet|preload|modulepreload|icon)"', re.IGNORECASE)
+
+
+def third_party_assets(site: Path) -> list[str]:
+    """Every asset a built page would fetch from another host, as ``page: host``.
+
+    The privacy plugin self-hosts only what `assets_include` names (mkdocs.yml)
+    and passes anything else through silently, so the build checks the result:
+    no page may load a script, stylesheet, image or frame from another origin,
+    and the theme bundle's Mermaid must be the self-hosted copy. An ordinary
+    `<a href>` to another site is a link, not an asset, and is not reported.
+    """
+    found = []
+    for page in sorted(site.rglob("*.html")):
+        for m in _ASSET_TAG.finditer(page.read_text(encoding="utf-8", errors="replace")):
+            if m.group(1).lower() == "link" and not _FETCHING_LINK.search(m.group(0)):
+                continue
+            found.append(f"{page.relative_to(site).as_posix()}: {m.group(2)}")
+    for bundle in sorted((site / "assets" / "javascripts").glob("bundle.*.js")):
+        text = bundle.read_text(encoding="utf-8", errors="replace")
+        if "mermaid.min.js" in text and "assets/external/unpkg.com/mermaid" not in text:
+            found.append(f"{bundle.relative_to(site).as_posix()}: Mermaid not self-hosted")
+    return found
+
+
 def _zensical(name: str) -> str:
     """The zensical beside this interpreter (a venv run without PATH), else ``name``."""
     if name == "zensical":
-        beside = Path(sys.executable).with_name("zensical")
-        if beside.is_file():
-            return str(beside)
+        for exe in ("zensical", "zensical.exe"):  # a Windows venv has the .exe
+            beside = Path(sys.executable).with_name(exe)
+            if beside.is_file():
+                return str(beside)
     return name
 
 
@@ -234,6 +285,15 @@ def main(argv: list[str] | None = None) -> int:
     built = staged_config.parent / "site"
     if not built.is_dir():
         raise SystemExit(f"zensical reported success but wrote no {built}")
+    leaks = third_party_assets(built)
+    if leaks:
+        print(
+            "third-party assets in the built site (add their hosts to the privacy", file=sys.stderr
+        )
+        print("plugin's assets_include in mkdocs.yml, or remove them):", file=sys.stderr)
+        for leak in leaks:
+            print(f"  {leak}", file=sys.stderr)
+        return 1
     if site_dir.exists():
         shutil.rmtree(site_dir)
     site_dir.parent.mkdir(parents=True, exist_ok=True)

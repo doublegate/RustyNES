@@ -185,6 +185,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **The web build no longer warns about unused dependencies**: `rfd` and
   `pollster` moved to the frontend's native-only dependency table (Cargo's
   `unused_dependencies` lint named both on every wasm32 build).
+- **The handbook's "API documentation" card opens the API pages again**: the
+  link rewrite turned its relative `../api/` (the rustdoc published beside the
+  handbook) into a GitHub URL for a directory the repository does not have. A
+  target outside `docs/` is now pointed at GitHub only if it exists, and links
+  shown as code are left as written; the build also fails if a page would
+  fetch a script, stylesheet, image or frame from another host.
 - **The handbook's header logo is legible**: the icon pack's emblem, cropped
   to its bounding box, drawn about 42 px high (it was about 16 px wide)
   (`docs/stylesheets/extra.css`; maintainer, 2026-12-21).

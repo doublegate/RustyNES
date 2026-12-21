@@ -2499,19 +2499,13 @@ mod tests {
     /// drew ("'textureSample' must only be called from uniform control flow",
     /// then an invalid `nes-pipeline` on every frame). Every texture these
     /// shaders read has one mip level, so `textureSampleLevel(.., 0.0)` reads
-    /// exactly what `textureSample` did. The naga validation cannot catch a
-    /// regression here, so this test pins the rule on the source text.
+    /// exactly what `textureSample` did. naga's validator cannot catch a
+    /// regression here, so this test walks naga's parsed module instead: no
+    /// `ImageSample` with an implicit level (`Auto`, `Bias`) and no
+    /// `Derivative` anywhere, whatever the spelling or spacing in the source
+    /// (a comment naming `dpdx` is not a call and is not flagged).
     #[test]
     fn shaders_take_no_implicit_derivatives() {
-        // `dpdx` / `dpdy` / `fwidth` also match their Coarse and Fine forms.
-        const DERIVATIVE_BUILTINS: [&str; 6] = [
-            "textureSample(",
-            "textureSampleBias(",
-            "textureSampleCompare(",
-            "dpdx",
-            "dpdy",
-            "fwidth",
-        ];
         let mut shaders: Vec<(String, String)> = vec![
             ("gfx".into(), super::SHADER_SRC.into()),
             ("ntsc".into(), crate::ntsc::SHADER_SRC.into()),
@@ -2532,12 +2526,31 @@ mod tests {
             shaders.push((shader.display_name().into(), shader.wgsl().into()));
         }
         for (name, src) in &shaders {
-            for builtin in DERIVATIVE_BUILTINS {
-                assert!(
-                    !src.contains(builtin),
-                    "{name} WGSL calls `{builtin}`: browsers reject it in the non-uniform \
-                     letterbox branch; use textureSampleLevel(.., 0.0) or textureLoad"
-                );
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{name} WGSL must parse: {e:?}"));
+            let functions = module
+                .functions
+                .iter()
+                .map(|(_, f)| f)
+                .chain(module.entry_points.iter().map(|ep| &ep.function));
+            for function in functions {
+                for (_, expr) in function.expressions.iter() {
+                    let implicit = match expr {
+                        naga::Expression::ImageSample { level, .. } => {
+                            matches!(level, naga::SampleLevel::Auto | naga::SampleLevel::Bias(_))
+                        }
+                        naga::Expression::Derivative { .. } => true,
+                        _ => false,
+                    };
+                    assert!(
+                        !implicit,
+                        "{name} WGSL takes an implicit derivative (textureSample, \
+                         textureSampleBias, textureSampleCompare, dpdx/dpdy/fwidth) in \
+                         `{}`: browsers reject it in the non-uniform letterbox branch; \
+                         use textureSampleLevel(.., 0.0) or textureLoad",
+                        function.name.as_deref().unwrap_or("?")
+                    );
+                }
             }
         }
         assert_eq!(

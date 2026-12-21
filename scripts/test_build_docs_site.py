@@ -94,6 +94,35 @@ class RepoLinks(unittest.TestCase):
             f"[adr]({BLOB}/handbook/adr/0001-x.md)",
         )
 
+    def test_links_shown_as_code_are_left_alone(self) -> None:
+        md = (
+            "See `[p](../to-dos/x.md)` and:\n"
+            "```markdown\n[p](../to-dos/x.md)\n```\n"
+            "but [p](../to-dos/x.md) is a link."
+        )
+        out = self.rw(md)
+        self.assertEqual(out.count(f"{BLOB}/to-dos/x.md"), 1)
+        self.assertTrue(out.endswith(f"but [p]({BLOB}/to-dos/x.md) is a link."))
+        self.assertIn("`[p](../to-dos/x.md)`", out)
+        self.assertIn("```markdown\n[p](../to-dos/x.md)\n```", out)
+
+    def test_missing_target_outside_docs_is_left_for_the_build(self) -> None:
+        root = Path(self.tmp.name)
+        (root / "crates").mkdir()
+        (root / "crates" / "lib.rs").write_text("", encoding="utf-8")
+        ok = LINKS.rewrite("[c](../crates/lib.rs)", "a.md", REPO, self.excluded, "docs", root)
+        self.assertEqual(ok, f"[c]({BLOB}/crates/lib.rs)")
+        for md in ("[g](../crates/gone.rs)", "[api](../api/)"):
+            self.assertEqual(LINKS.rewrite(md, "a.md", REPO, self.excluded, "docs", root), md)
+
+    def test_docs_dir_spelled_with_a_slash_or_dot(self) -> None:
+        for name in ("docs/", "./docs"):
+            self.assertEqual(
+                LINKS.rewrite("[b](libretro/b.md)", "a.md", REPO, self.excluded, name),
+                "[b](libretro/b.md)",
+                name,
+            )
+
     def test_no_repo_url_changes_nothing(self) -> None:
         self.assertEqual(LINKS.rewrite("[p](../x.md)", "a.md", "", self.excluded), "[p](../x.md)")
 
@@ -129,6 +158,7 @@ class Stage(unittest.TestCase):
             root = Path(t)
             docs = root / "docs"
             _tree(docs, ["adr/0001.md"])
+            _tree(root, ["to-dos/x.md"])  # the link's target, outside docs/
             page = (
                 "[p](../to-dos/x.md)\n"
                 '<picture><source media="(prefers-color-scheme: dark)" srcset="f-dark.svg">'
@@ -191,6 +221,36 @@ class Stage(unittest.TestCase):
         self.assertEqual(
             BUILD._safe_output(BUILD.ROOT / "site", stage), (BUILD.ROOT / "site").resolve()
         )
+
+
+class ThirdPartyAssets(unittest.TestCase):
+    def test_reports_fetched_assets_not_links(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            site = Path(t)
+            (site / "assets" / "javascripts").mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<a href="https://example.com/">a link</a>'
+                '<link rel="canonical" href="https://example.com/x">'
+                '<img src="assets/x.png">',
+                encoding="utf-8",
+            )
+            self.assertEqual(BUILD.third_party_assets(site), [])
+            (site / "p.html").write_text(
+                '<script src="https://cdn.example.com/x.js"></script>'
+                '<link rel="stylesheet" href="//fonts.example.com/css">',
+                encoding="utf-8",
+            )
+            (site / "assets" / "javascripts" / "bundle.1.min.js").write_text(
+                'load("https://unpkg.com/mermaid@12/dist/mermaid.min.js")', encoding="utf-8"
+            )
+            self.assertEqual(
+                BUILD.third_party_assets(site),
+                [
+                    "p.html: cdn.example.com",
+                    "p.html: fonts.example.com",
+                    "assets/javascripts/bundle.1.min.js: Mermaid not self-hosted",
+                ],
+            )
 
 
 class Main(unittest.TestCase):
