@@ -1,3 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): lines of this file date
+// from commit 6ce5baa3 (2025-12-30), whose message says it ported the core from Mesen2
+// ("accuracy patterns") and puNES ("mapper implementations"). Whether these lines derive from
+// Mesen2 was not examined: the firewall forbids the comparison. The behaviour itself is the
+// NESdev "APU Triangle" page's (maintainer's decision, 2026-12-21, ADR 0055).
+// See docs/originality-and-provenance.md (Section 1) and NOTICE for the derivation record.
+
 //! Triangle channel: 32-step waveform + linear counter + length counter.
 //!
 //! Per `docs/apu-2a03.md` §Behavior and NESdev wiki "APU Triangle" page.

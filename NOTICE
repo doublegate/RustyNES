@@ -89,6 +89,10 @@ file-by-file table (source file, function, and line references).
   access counter and expressions (CallstackManager, MemoryAccessCounter,
   ExpressionEvaluator); the session timeline (HistoryViewer); and mapper 80's PRG
   and mirroring registers (TaitoX1005).
+  Recorded v3.8.1 (ADR 0055), attributed on uncertainty: the APU's pulse,
+  triangle and noise channels and the envelope (pulse.rs, triangle.rs, noise.rs,
+  envelope.rs), whose surviving lines date from commit 6ce5baa3 (2025-12-30),
+  which says it ported the core from Mesen2 and puNES. Not examined.
 
 * GeraNES -- Copyright (C) 2026 Geraldo Racioni Neto -- GPL-3.0-only
   https://github.com/gracioni/GeraNES

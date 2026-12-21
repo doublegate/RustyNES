@@ -150,6 +150,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
   architecture page, which was a raw `<img>` MkDocs does not rewrite and
   returned 404 on the site (`T-DOCS-LINKS-381`).
 
+- **Provenance: an earlier, disclosed port, now recorded.** Commit `6ce5baa3`
+  (2025-12-30) ported the chip crates from Mesen2 and puNES and said so; the
+  provenance post-mortem began five months later and never named it. It now has an
+  addendum. Of the 17 files still holding lines from that commit, four hold behaviour
+  and had no credit: the APU's `pulse.rs`, `triangle.rs`, `noise.rs` and
+  `envelope.rs`. They are now credited to Mesen2 on uncertainty, as ADR 0055 does
+  for `dmc.rs`. Five others hold only boilerplate from it and are not credited.
+
 - **Two shell checks could misreport under `pipefail`** (found by shellcheck
   0.12's SC2337). `check-platform-filter.sh`'s build-script rule and the
   blueprint builder's palette test piped into `grep -q`, which exits on its first

@@ -276,3 +276,38 @@ a reworded comment in a file that is already credited, as long as the credit sta
 **What is not known.** Who or what decided on the rewording cannot be told from the tree.
 
 The PDF of this document in `ref-docs/` was made before this addendum.
+
+## Addendum (2026-12-21): an earlier, disclosed port in this repository
+
+Section 2 begins on 2026-05-10 with the private `RustyNES_v2` engine and says this
+repository received that engine by transplant on 2026-06-13. That is incomplete. This
+repository's own history holds an earlier port, five months before.
+
+**What it was.** Commit `6ce5baa3` (2025-12-30, "feat(core): port NES emulation from
+Mesen2/puNES C++ to pure Rust") rewrote the chip crates: 69 files, 8,979 lines added and
+22,706 removed. Its message says the core was "based on reference implementations from
+Mesen2 (accuracy patterns) and puNES (mapper implementations)". Its design record is
+archived as `docs/archive/dev-architecture-decisions-2025-12-30.md`. Unlike the v2.2.5
+rewording in section 2, this commit disclosed what it did; it was simply left out of the
+account above.
+
+**What survives.** The 2026-06-13 transplant replaced most of that code. On 2026-12-21,
+`git blame` at `9be9b418` attributes 337 lines in 17 files to `6ce5baa3`. Eight of
+those files already carried a `// Provenance:` header from the later attribution work.
+Of the nine that did not, five hold only boilerplate from it, which no source could have
+supplied: blank lines, braces, `extern crate alloc;`, `pub use` re-exports and empty
+test-module scaffolding (`rustynes-core/src/lib.rs` 15 lines, `rustynes-apu/src/lib.rs` 16,
+`rustynes-cpu/src/lib.rs` 4, `rustynes-cpu/src/status.rs` 2, `rustynes-ppu/src/lib.rs` 2).
+They are not credited, since crediting them would be the over-attribution the guardrails
+forbid. The other four hold behaviour: `crates/rustynes-apu/src/pulse.rs` (15 lines),
+`triangle.rs` (18), `noise.rs` (16) and `envelope.rs` (12). They are now credited to Mesen2 on uncertainty, under ADR 0055, in
+their headers, section 1 of `docs/originality-and-provenance.md`, `NOTICE` and
+`REUSE.toml`. They were not examined against Mesen2's source, because that comparison is
+the one the firewall forbids, and the maintainer decided to credit rather than examine.
+
+**Why it was missed.** The account was written from the `RustyNES_v2` history and this
+repository's history after the transplant. Nobody searched this repository's history
+before 2026-06-13 for the words "port" or "Mesen2". The v3.8.0 documentation pass found
+the commit on 2026-12-20 (v3.8.1 plan row S4.15).
+
+The PDF of this document in `ref-docs/` was made before this addendum too.

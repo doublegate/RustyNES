@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-004-MMC3/MMC3 Hack 55245071 (Header Fixed).nes
+rom_sha256=2f57a4dcbf182be41eff98da850bbeed28048659dcbe771840d88d7c1d6d7ee8
+frames=1141
+fb_bytes=245760
+cycles=33949778
+audio_samples=836505
+audio_fnv1a64=65b3e7226a600b91
+checkpoint f900 fb_fnv1a64=e4cb604a836d073e
+checkpoint f1100 fb_fnv1a64=a3a7485cd2f5e18b
