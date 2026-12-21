@@ -281,8 +281,20 @@ fn run(args: &Args) -> Result<bool, String> {
     let a_recs = actual.records();
     let len = r_recs.len().min(a_recs.len());
     if len == 0 {
-        println!("Both traces empty (or one is). Nothing to compare.");
-        return Ok(true);
+        // Two empty traces agree. One empty trace against one with records is
+        // a comparison that did not happen, not a match: a reference script
+        // whose window no frame reached writes a header and nothing else, and
+        // exit 0 would read as equivalence (CodeRabbit on #808).
+        if r_recs.len() == a_recs.len() {
+            println!("Both traces are empty: nothing to compare.");
+            return Ok(true);
+        }
+        println!(
+            "Length mismatch: reference={} actual={}; one trace is empty, so nothing was compared.",
+            r_recs.len(),
+            a_recs.len()
+        );
+        return Ok(false);
     }
     let mut reports = 0usize;
     let mut any_diff = false;
@@ -369,5 +381,44 @@ mod tests {
 
         let skip = ["oam_bus_copybuffer".to_owned(), "data_buffer".to_owned()];
         assert_eq!(diff_record(&reference, &actual, &skip), Vec::new());
+    }
+
+    /// A trace file with `n` zeroed records, in the binary format.
+    fn trace_file(name: &str, n: usize) -> std::path::PathBuf {
+        use rustynes_core::rustynes_ppu::state_trace::{BINARY_MAGIC, PPU_TRACE_SCHEMA_VERSION};
+        let mut bytes = BINARY_MAGIC.to_vec();
+        bytes.extend_from_slice(&PPU_TRACE_SCHEMA_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        for _ in 0..n {
+            bytes.extend_from_slice(&zero_record().to_bytes());
+        }
+        let path = std::env::temp_dir().join(format!(
+            "rustynes-ppu-trace-diff-{}-{name}.bin",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).expect("write a trace");
+        path
+    }
+
+    /// An empty capture (a header and no record, which a reference script
+    /// writes when no frame reached its window) is not a match for a trace
+    /// that has records: nothing was compared (`CodeRabbit` on #808).
+    #[test]
+    fn an_empty_trace_against_a_full_one_is_not_a_match() {
+        let empty = trace_file("empty", 0);
+        let full = trace_file("full", 3);
+        let args = |reference: &std::path::Path, actual: &std::path::Path| super::Args {
+            reference: reference.to_path_buf(),
+            actual: actual.to_path_buf(),
+            mode: super::Mode::First,
+            max_reports: 20,
+            skip_fields: Vec::new(),
+        };
+        assert_eq!(super::run(&args(&empty, &full)), Ok(false));
+        assert_eq!(super::run(&args(&full, &empty)), Ok(false));
+        assert_eq!(super::run(&args(&full, &full)), Ok(true));
+        assert_eq!(super::run(&args(&empty, &empty)), Ok(true));
+        let _ = std::fs::remove_file(empty);
+        let _ = std::fs::remove_file(full);
     }
 }

@@ -262,7 +262,7 @@ per-frame:
 ./target/debug/ppu_trace_diff \
     --reference /tmp/mesen2_inc_4014.bin \
     --actual target/ppu_trace/accuracycoin_default.bin \
-    --skip-fields sprite_eval_n,sprite_eval_m,sprite_eval_found,sprite_eval_sec_idx,sprite_eval_copying,sprite_eval_overflow_search,sprite_eval_done,sprite_eval_read_latch,spr_shift_lo,spr_shift_hi,spr_attr,spr_x,spr_count,spr_zero_in_line,at_shift_lo,at_shift_hi,nt_latch,at_latch,bg_lo_latch,bg_hi_latch,secondary_oam \
+    --skip-fields sprite_eval_n,sprite_eval_m,sprite_eval_found,sprite_eval_sec_idx,sprite_eval_copying,sprite_eval_overflow_search,sprite_eval_done,sprite_eval_read_latch,spr_shift_lo,spr_shift_hi,spr_attr,spr_x,spr_count,spr_zero_in_line,at_shift_lo,at_shift_hi,nt_latch,at_latch,bg_lo_latch,bg_hi_latch,secondary_oam,oam_bus_copybuffer,data_buffer \
     --first-divergence
 ```
 
@@ -270,7 +270,11 @@ The skipped fields are the ones Mesen2's Lua API does NOT expose
 via `emu.getState()`; the script writes zeros into them. The
 remaining fields (frame, scanline, dot, ctrl, mask, status,
 oam_addr, v, t, fine_x, w_toggle, bg_shift_lo, bg_shift_hi,
-oam_fnv1a64, nmi_line) ARE compared.
+oam_fnv1a64, nmi_line) ARE compared. `oam_bus_copybuffer` and
+`data_buffer` (schema 2 and 3) are compared between two RustyNES traces and
+skipped here, because the script writes zeros for them; `cpu_cycle` is never
+compared. Since v3.8.1 a reference with no records against an actual with
+some exits 1 ("one trace is empty"), not 0.
 
 ### Approach B (fallback) — parse Mesen2's trace log
 
