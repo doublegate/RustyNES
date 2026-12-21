@@ -137,8 +137,11 @@ st_desc="$(jq -r '.description // ""' <<< "$status")"
 # The review comment: its body STARTS with the marker. Older rounds here were posted with the owner's
 # token (author `doublegate`), newer ones as `github-actions[bot]`; take the most recently edited,
 # which holds the final round. (Its own creation is excluded from maintainer activity above.)
+# Only the reviewer's own comment: the identity agy-review.sh's SELECT_OURS_JQ pins. The marker
+# is an HTML comment that any bot quoting or summarizing the PR carries along, so "any Bot, or the
+# OWNER" let another app's (or a pasted) copy stand in for the newest round.
 agy_comment="$(jq --arg m "$AGY_MARKER" '[.[] | select((.body // "") | startswith($m))
-                  | select(.user.type == "Bot" or .author_association == "OWNER")]
+                  | select(.user.type == "Bot" and .user.login == "github-actions[bot]")]
                   | sort_by(.updated_at) | last // {}' "$TMP/ic.json")"
 agy_body="$(jq -r '.body // ""' <<< "$agy_comment")"
 agy_posted="$(jq -r '.updated_at // ""' <<< "$agy_comment")"
