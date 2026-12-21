@@ -115,6 +115,41 @@
 >   `.WXN` re-staging + remaining-broken-boot snapshot re-bless (§7), the `merge_group`
 >   adoption decision (§11d) — listed under their themes below.
 
+## At a glance (v3.8.0, 2026-12-20)
+
+The catalogue is a closed-and-cited record: most entries are `[x]` with the
+release that closed them. What is still open, everywhere in the file, is listed
+here; the forward schedule for each is in [`ROADMAP.md`](ROADMAP.md) (ticket
+IDs) and [`plans/`](plans/README.md).
+
+| Entry | Section | Marker | Where it stands |
+|---|---|---|---|
+| Live RA-account allowlisting | §4 | `[ ]` | A request to the RetroAchievements team, not code; maintainer-manual |
+| Next reusable-ASIC BMC/pirate cores | §7 | `[~]` | Passed its count: 265 families at v3.8.0 (#775, #781); new boards only with a dump (maintainer rule) |
+| Zero-library mappers (29, 39, 81, 174, 179) | §7 | `[~]` | No committed coverage until a legal dump or homebrew exists |
+| Broken-boot residuals | §7 | `[ ]` | Remaining broken boots and multicart/Vs.-menu captures; see the entry |
+| Full ~300-mapper set + TASVideos compatibility | §7 | `[ ]` | The original v1.0.0 bar, pursued incrementally; 265 families at v3.8.0 |
+| Mobile egui debugger surface | §9 | `[~]` | iOS has a native read-only debugger; Android none |
+| `merge_group` | §11 | `[ ]` | Narrowed 2026-08-20: the light PR matrix shipped; the `merge_group` trigger itself is still open |
+
+Entry counts per section, computed from the markers in this file:
+
+| Section | `[ ]` open | `[~]` partial | `[x]` closed |
+|---|---|---|---|
+| §1 Creator / TAS tooling | 0 | 0 | 9 |
+| §2 Debugger / scripting depth | 0 | 0 | 2 |
+| §3 Netplay | 0 | 0 | 1 |
+| §4 RetroAchievements | 1 | 0 | 2 |
+| §5 Audio / Video | 0 | 0 | 2 |
+| §6 Accuracy → v2.0.0 "Timebase" | 0 | 0 | 17 |
+| §7 Mapper / coverage gaps | 2 | 2 | 5 |
+| §8 Reach / polish | 0 | 0 | 3 |
+| §9 Mobile | 0 | 1 | 7 |
+| §10 Maintainer-manual verifies | 0 | 0 | 0 |
+| §11 CI / tooling follow-ups | 1 | 0 | 7 |
+| §12 Misc / smaller deferrals | 0 | 0 | 5 |
+| **Total** | **4** | **3** | **60** |
+
 ## How to read this
 
 - Each item: **name** — what it is · why deferred · where tracked (plan / ADR /
@@ -1272,7 +1307,7 @@ until the epoch rises.)*
 
 ## Provenance
 
-Sources reconciled: all `to-dos/plans/*.md` per-version plans, `archive/plans/research/`,
+Sources reconciled: all per-version plans (now `to-dos/plans/` and `archive/plans/`), `archive/plans/research/`,
 and `archive/plans/engine-lineage/`; `CHANGELOG.md` `[Unreleased]`; `to-dos/ROADMAP.md`;
 `docs/STATUS.md`; `docs/adr/0002`, `0003`, `0012`, `0015`; `docs/netplay-webrtc.md`
 §4; `docs/cheevos-browser.md`; the RustyNES project memory bank

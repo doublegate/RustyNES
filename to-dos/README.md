@@ -4,6 +4,27 @@
 [`../docs/STATUS.md`](../docs/STATUS.md) (deliberately not repeated here: these
 lines named v1.8.8 until v2.7.6).
 
+## Summary (v3.8.0 "Slipstream", 2026-12-20)
+
+This directory is the project's planning board. The forward work, with a
+stable ticket ID per item, is in [`ROADMAP.md`](ROADMAP.md); the plan for each
+release still ahead is in [`plans/`](plans/README.md); the MiSTer core's board
+is [`mister/`](mister/TASKS.md); everything delivered is kept, frozen, under
+[`archive/`](archive/README.md). Next after v3.8.0: the v3.9.x line (the
+MiSTer RTL freeze, distribution, v4.0.0 preparation and the hardware release),
+then v4.0.0 (the remaining public enums `#[non_exhaustive]` and MiSTer feature
+parity), then the v4.x power-user and agents-and-scale lines.
+
+| Path | What it is | Kind |
+|---|---|---|
+| [`ROADMAP.md`](ROADMAP.md) | The planning entry point: status, every ticket (`T-...`) with its slot and evidence | Living |
+| [`DEFERRED-AND-CARRYOVER-FEATURES.md`](DEFERRED-AND-CARRYOVER-FEATURES.md) | Every deferred, carried-over and manual-verify item, closed entries kept and cited | Living |
+| [`plans/`](plans/README.md) | The plans for v3.8.0 (being cut), v3.9.x, the hardware release, v4.0.0 and the line plans | Frozen once written |
+| [`mister/`](mister/TASKS.md) | The MiSTer core's task board, sprint plan, implementation plan and contribution checklist | Living |
+| [`libretro/SPRINT_PLAN.md`](libretro/SPRINT_PLAN.md) | The libretro core's v3.x sprints | Living |
+| [`images/`](images/README.md) | The figures used on these pages, with the scripts and data that make them | Generated |
+| [`archive/`](archive/README.md) | Shipped plans (v1.0.0 to v3.7.5), engine-lineage and research, the phase history, the old libretro task list | Frozen |
+
 ---
 
 ## Overview
@@ -28,7 +49,8 @@ Android platform train), and from there through **`v2.0.0` "Timebase"** (the
 master-clock rewrite, ADR 0002), the v2.x accuracy, platform and audit lines,
 through **`v3.0.0` "Cornerstone"** (2026-10-06, the API major) and **`v3.1.0`
 "Bellwether"** (2026-10-08) and **`v3.2.0` "Confluence"** (2026-10-15), to the
-current release, **`v3.7.6` "Readback"** (2026-12-19).
+current release, **`v3.8.0` "Slipstream"** (2026-12-20), after
+**`v3.7.6` "Readback"** (2026-12-19).
 `to-dos/ROADMAP.md` and `docs/STATUS.md` carry the current state; this file's
 v1.8.x-era sections below are kept as history. Version markers in the
 phase bodies that read `v1.x`/`v2.x` are the inbound **engine's** prior lineage
@@ -125,13 +147,13 @@ Genuine remaining post-v1.8.8 items (see `ROADMAP.md` for detail):
   the consolidated catalogue of every deferred, carried-over, manual-verify, and
   not-yet-implemented feature (reconciled against `main`), grouped by theme with
   target releases and source plans/ADRs.
-- [`plans/`](./plans/README.md) — the per-version plan docs (v1.0.0 synthesis
-  through v1.7.0 "Forge", plus the staged-forward v1.8.0 Android / v1.9.0 iOS /
-  v2.0.0 master-clock / v2.0.x mobile-finalization plans), the
-  `archive/plans/engine-lineage/` history archive, and the `archive/plans/research/`
-  reference-mining archive.
+- [`plans/`](./plans/README.md) — the plans for the release being cut and the
+  releases ahead (v3.8.0, v3.9.x, the hardware release, v4.0.0, the line
+  plans). Every shipped plan, the engine-lineage plans and the research dives
+  are under `archive/plans/` since 2026-12-20.
 - [`archive/`](./archive/README.md) — all delivered development history (the
-  engine-lineage `phase-N` plans, the shipped `v1.0.1`/`v1.1.0` plans, the
+  shipped release plans under `archive/plans/`, the old libretro task list
+  under `archive/libretro/`, the engine-lineage `phase-N` plans, the shipped `v1.0.1`/`v1.1.0` plans, the
   legacy v0.8 tree, and the historical session reports). Phase overviews +
   sprint files (engine-lineage development history; phases 1-5 delivered, phases
   6-8 marked COMPLETE/SUPERSEDED in-file):
@@ -158,10 +180,17 @@ Genuine remaining post-v1.8.8 items (see `ROADMAP.md` for detail):
 
 ## Status Markers
 
-- Done — delivered in v1.0.0
-- In Progress — active development
-- Pending — not started
-- Optional — nice-to-have / out of core scope
+The living files use one set of markers:
+
+| Marker | Meaning |
+|---|---|
+| `[x]`, **done**, **Done in vX.Y.Z** | Shipped, with the release and the PR (`#NNN`) that closed it |
+| `[~]`, **built**, **partly** | Built or partly landed, not yet released or not complete; the entry says which |
+| `[ ]`, `—`, a release slot | Open; the slot names the planned release, or **unscheduled** |
+| **closed** (with a reason) | Will not be done; the reason and who decided stay with the entry |
+
+The phase history below used the older words Done / In Progress / Pending /
+Optional, kept as written.
 
 ---
 
