@@ -18,14 +18,23 @@ validation run that found the Mesen2 Lua API mismatches
 longer in the tree: both were removed in the pre-v1.0.0 documentation cleanup
 (commit `7aecf60e`) and are recoverable from git history.
 
-> **State at v3.8.0.** The RustyNES side (the recorder, the fixture and
+> **State at v3.8.1.** The RustyNES side (the recorder, the fixture and
 > `ppu_trace_diff`) works as described below, at schema version 4 with
-> 123-byte records. The Mesen2-side emitter `scripts/mesen2_ppu_trace.lua`
-> still writes **schema version 1 with 113-byte records**, so
-> `ppu_trace_diff` refuses its output with `schema mismatch: file is v1,
-> this build expects v4`. The cross-emulator presets below therefore need the
-> script brought up to schema 4 before they run; RustyNES-to-RustyNES diffs
-> are unaffected.
+> 123-byte records. Until v3.8.1 the Mesen2-side emitter
+> `scripts/mesen2_ppu_trace.lua` wrote schema version 1 with 113-byte records,
+> which `ppu_trace_diff` refuses (`schema mismatch: file is v1, this build
+> expects v4`). v3.8.1 (`T-PPU-TRACE-LUA-V4`) brought the script to schema 4:
+> it zero-fills `oam_bus_copybuffer` and `data_buffer` (not in Mesen2's flat
+> state table) and fills `cpu_cycle` from the key `cpu.cycleCount` when
+> present, else zero. What was checked is the byte layout only: the script run
+> under a plain Lua 5.4 with a stubbed `emu` table writes a 16 + 16 x 123 byte
+> file that `ppu_trace_diff` loads and compares field by field (a flipped
+> `data_buffer` byte is reported by name). The script has NOT been run in
+> Mesen2 since the change, so the `cpu.cycleCount` key is unconfirmed. The
+> same change made `ppu_trace_diff` compare `oam_bus_copybuffer` and
+> `data_buffer`, which schema 2 and 3 had added to the record but not to the
+> comparator; `cpu_cycle` stays uncompared because it locates a record rather
+> than describing PPU state.
 
 ## Important caveats from Session-11
 
@@ -89,7 +98,8 @@ sprite_eval_overflow_search,sprite_eval_done,\
 sprite_eval_read_latch,spr_shift_lo,spr_shift_hi,\
 spr_attr,spr_x,at_shift_lo,at_shift_hi,nt_latch,\
 at_latch,bg_lo_latch,bg_hi_latch,spr_count,\
-spr_zero_in_line,nmi_line,secondary_oam
+spr_zero_in_line,nmi_line,secondary_oam,\
+oam_bus_copybuffer,data_buffer
 ```
 
 ---

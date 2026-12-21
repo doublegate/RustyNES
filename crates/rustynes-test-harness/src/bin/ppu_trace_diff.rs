@@ -221,6 +221,14 @@ fn diff_record(
     cmp_array!("secondary_oam", secondary_oam);
     cmp_field!("oam_fnv1a64", oam_fnv1a64, "${:016X}");
     cmp_field!("nmi_line", nmi_line, "{}");
+    // Schema 2 and 3 added these two to the record but not to this
+    // comparator, so until v3.8.1 a difference in either was never
+    // reported (`T-PPU-TRACE-LUA-V4`). `cpu_cycle` (schema 4) stays out on
+    // purpose: it locates a record rather than describing PPU state, and two
+    // emulators need not count CPU cycles from the same origin, so a
+    // cross-emulator diff would report it on every record.
+    cmp_field!("oam_bus_copybuffer", oam_bus_copybuffer, "${:02X}");
+    cmp_field!("data_buffer", data_buffer, "${:02X}");
 
     diffs
 }
