@@ -76,7 +76,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
   egui-winit 0.38.1, `tokio` 1.55.0, `zip` 9.10.0, `cc` 1.15.0, `jni` 0.22.5,
   `android-activity` 0.6.2 and 17 smaller lockfile moves. Android: AndroidX Core
   1.20.0, Activity Compose 1.13.1 and Play Integrity 1.7.0. The hosted service:
-  wrangler 4.176.1, TypeScript 7.1.2 and Cloudflare's test plugin 1.13.1. CI:
+  wrangler 4.176.1, TypeScript 7.1.2, Cloudflare's test plugin 1.13.1 and its
+  Workers types 5.20261217.1. The cosim crate's lock and the `mkdocs-material`
+  floor (9.8.3) moved too. CI:
   `taiki-e/install-action` 2.91.5; ruff 0.17.8 and shellcheck 0.12.0.1 in
   pre-commit. Still held: wgpu / naga 31, because egui-wgpu 0.38.1 still requires
   wgpu 30 (`docs/agents/dependencies.md`).
