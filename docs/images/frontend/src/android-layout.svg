@@ -16,7 +16,7 @@
     <style>
       text {
         font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .title { font-size: 19px; font-weight: bold; }
       .sub { font-size: 14px; }
@@ -25,12 +25,12 @@
       .lbl-b { font-size: 13px; font-weight: bold; }
       .pic { font-size: 16px; }
       .btn-a { font-size: 14px; font-weight: bold; }
-      .frame { fill: #0f2f57; fill-opacity: 0.45; stroke: #e8eef6; stroke-width: 1.5; }
-      .panel { fill: #0f2f57; fill-opacity: 0.35; stroke: #e8eef6; stroke-width: 1.1; }
-      .box { fill: none; stroke: #e8eef6; stroke-width: 1.1; }
-      .box-thin { fill: none; stroke: #e8eef6; stroke-width: 0.85; stroke-opacity: 0.85; }
-      .box-dash { fill: none; stroke: #e8eef6; stroke-width: 0.9; stroke-dasharray: 4 3; stroke-opacity: 0.85; }
-      .div { stroke: #e8eef6; stroke-width: 0.8; stroke-opacity: 0.65; }
+      .frame { fill: #0f2f57; fill-opacity: 0.45; stroke: #FFFFFF; stroke-width: 1.5; }
+      .panel { fill: #0f2f57; fill-opacity: 0.35; stroke: #FFFFFF; stroke-width: 1.1; }
+      .box { fill: none; stroke: #FFFFFF; stroke-width: 1.1; }
+      .box-thin { fill: none; stroke: #FFFFFF; stroke-width: 0.85; stroke-opacity: 0.85; }
+      .box-dash { fill: none; stroke: #FFFFFF; stroke-width: 0.9; stroke-dasharray: 4 3; stroke-opacity: 0.85; }
+      .div { stroke: #FFFFFF; stroke-width: 0.8; stroke-opacity: 0.65; }
     </style>
   </defs>
 
@@ -39,8 +39,8 @@
   <rect x="0" y="0" width="1600" height="1000" fill="url(#major-grid)"/>
 
   <!-- Outer blueprint sheet frame -->
-  <rect x="14" y="14" width="1572" height="972" fill="none" stroke="#e8eef6" stroke-width="1.5" stroke-opacity="0.85"/>
-  <rect x="18" y="18" width="1564" height="964" fill="none" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.35"/>
+  <rect x="14" y="14" width="1572" height="972" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-opacity="0.85"/>
+  <rect x="18" y="18" width="1564" height="964" fill="none" stroke="#FFFFFF" stroke-width="0.6" stroke-opacity="0.35"/>
 
   <!-- Title block -->
   <g id="title-block">
@@ -55,7 +55,7 @@
   <!-- COLUMN 1: Phone portrait frame, Picture overlays, Outside app window -->
   <g id="phone-portrait">
     <rect x="28" y="82" width="328" height="582" rx="22" ry="22" class="frame"/>
-    <rect x="36" y="90" width="312" height="566" rx="16" ry="16" fill="none" stroke="#e8eef6" stroke-width="0.7" stroke-opacity="0.4"/>
+    <rect x="36" y="90" width="312" height="566" rx="16" ry="16" fill="none" stroke="#FFFFFF" stroke-width="0.7" stroke-opacity="0.4"/>
     <text x="192" y="114" text-anchor="middle" class="hdr">EmulatorScreen (width &lt; 840 dp)</text>
 
     <!-- Game picture area (8:7 aspect, empty placeholder) -->
@@ -74,24 +74,24 @@
     <text x="298" y="423" text-anchor="middle" class="lbl">Pause</text>
 
     <!-- On-screen NES controller (123:53 aspect) -->
-    <rect x="44" y="452" width="296" height="128" rx="6" ry="6" class="box"/>
+    <rect x="44" y="452" width="296" height="128" rx="6" ry="6" class="box" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
     <!-- D-pad cross (left) -->
-    <path d="M 84 498 L 100 498 L 100 516 L 118 516 L 118 532 L 100 532 L 100 550 L 84 550 L 84 532 L 66 532 L 66 516 L 84 516 Z" class="box-thin"/>
+    <path d="M 84 498 L 100 498 L 100 516 L 118 516 L 118 532 L 100 532 L 100 550 L 84 550 L 84 532 L 66 532 L 66 516 L 84 516 Z" class="box-thin" style="fill:#34333A;fill-opacity:1;stroke:#34333A"/>
     <circle cx="92" cy="524" r="5" class="box-thin"/>
     <!-- Wordmark, SELECT, START -->
-    <text x="178" y="486" text-anchor="middle" class="lbl-b">RustyNES</text>
-    <text x="150" y="526" text-anchor="middle" class="lbl">SELECT</text>
-    <text x="204" y="526" text-anchor="middle" class="lbl">START</text>
-    <rect x="136" y="538" width="28" height="10" rx="5" ry="5" class="box-thin"/>
-    <rect x="190" y="538" width="28" height="10" rx="5" ry="5" class="box-thin"/>
+    <text x="178" y="486" text-anchor="middle" class="lbl-b" style="fill:#24242B">RustyNES</text>
+    <text x="150" y="526" text-anchor="middle" class="lbl" style="fill:#24242B">SELECT</text>
+    <text x="204" y="526" text-anchor="middle" class="lbl" style="fill:#24242B">START</text>
+    <rect x="136" y="538" width="28" height="10" rx="5" ry="5" class="box-thin" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
+    <rect x="190" y="538" width="28" height="10" rx="5" ry="5" class="box-thin" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
     <!-- M E N U pill (top-right) -->
-    <rect x="242" y="464" width="86" height="26" rx="13" ry="13" class="box"/>
-    <text x="285" y="482" text-anchor="middle" class="lbl-b">M E N U</text>
+    <rect x="242" y="464" width="86" height="26" rx="13" ry="13" class="box" style="fill:#58575E;fill-opacity:1;stroke:#58575E"/>
+    <text x="285" y="482" text-anchor="middle" class="lbl-b" style="fill:#FFFFFF">M E N U</text>
     <!-- B and A round buttons (right) -->
-    <circle cx="256" cy="542" r="18" class="box"/>
-    <text x="256" y="547" text-anchor="middle" class="btn-a">B</text>
-    <circle cx="304" cy="542" r="18" class="box"/>
-    <text x="304" y="547" text-anchor="middle" class="btn-a">A</text>
+    <circle cx="256" cy="542" r="18" class="box" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
+    <text x="256" y="547" text-anchor="middle" class="btn-a" style="fill:#FFFFFF">B</text>
+    <circle cx="304" cy="542" r="18" class="box" style="fill:#D7263D;fill-opacity:1;stroke:#E36777"/>
+    <text x="304" y="547" text-anchor="middle" class="btn-a" style="fill:#FFFFFF">A</text>
 
     <!-- Portrait mode notes -->
     <text x="46" y="604" class="lbl">Idle (width &lt; 840 dp): Library screen</text>
@@ -112,12 +112,12 @@
   </g>
 
   <g id="outside-window">
-    <rect x="28" y="862" width="328" height="110" class="panel"/>
-    <text x="40" y="884" class="hdr">Outside the app window</text>
-    <line x1="28" y1="894" x2="356" y2="894" class="div"/>
-    <text x="40" y="915" class="lbl">Tile: Resume RustyNES / No recent game</text>
-    <text x="40" y="937" class="lbl">Shortcuts: Resume · Open ROM · Library</text>
-    <text x="40" y="959" class="lbl">Widget: Resume / RustyNES — open a game</text>
+    <rect x="28" y="862" width="328" height="110" class="panel" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="40" y="884" class="hdr" style="fill:#31255B">Outside the app window</text>
+    <line x1="28" y1="894" x2="356" y2="894" class="div" style="stroke:#B5ADD2"/>
+    <text x="40" y="915" class="lbl" style="fill:#24242B">Tile: Resume RustyNES / No recent game</text>
+    <text x="40" y="937" class="lbl" style="fill:#24242B">Shortcuts: Resume · Open ROM · Library</text>
+    <text x="40" y="959" class="lbl" style="fill:#24242B">Widget: Resume / RustyNES — open a game</text>
   </g>
 
   <!-- COLUMN 2: Expanded frame, Control bar list, Save states / Cheats / Controllers -->
@@ -279,9 +279,9 @@
 
   <!-- Netplay sheet -->
   <g id="netplay-panel">
-    <rect x="1008" y="674" width="284" height="298" class="panel"/>
-    <text x="1020" y="696" class="hdr">Netplay (ModalBottomSheet)</text>
-    <line x1="1008" y1="706" x2="1292" y2="706" class="div"/>
+    <rect x="1008" y="674" width="284" height="298" class="panel" style="stroke:#E3B341"/>
+    <text x="1020" y="696" class="hdr" style="fill:#E3B341">Netplay (ModalBottomSheet)</text>
+    <line x1="1008" y1="706" x2="1292" y2="706" class="div" style="stroke:#E3B341"/>
     <text x="1020" y="726" class="lbl">LAN | Online (room code)</text>
     <text x="1020" y="747" class="lbl">Host | Join</text>
     <text x="1020" y="768" class="lbl">LAN Host: Players: 2</text>

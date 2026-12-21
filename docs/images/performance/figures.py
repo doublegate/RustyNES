@@ -29,10 +29,30 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-BLUE = "#3a6ea5"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["gold"][500]  # the current release (STYLE.md, "Status marks")
+MUTED = R["gray"][300]
+BLUE = R["blue"][500]
 
 
 def rows(name):
@@ -51,7 +71,10 @@ def breakdown():
     names = [r["subsystem"] for r in data]
     pct = [float(r["percent_of_frame"]) for r in data]
     fig, ax = plt.subplots(figsize=(7.2, 2.8))
-    ax.barh(names, pct, color=ACCENT, height=0.55)
+    # Each row in its subject's color (STYLE.md); "std inlined" has none.
+    subject = {"PPU": "blue", "APU": "green", "CPU": "red", "Bus": "lavender", "Mappers": "yellow"}
+    colors = [R[subject.get(n.split()[0], "gray")][500] for n in names]
+    ax.barh(names, pct, color=colors, height=0.55)
     for i, p in enumerate(pct):
         ax.text(p + 0.8, i, f"{p:g}%", va="center", fontsize=8, color=INK)
     ax.invert_yaxis()

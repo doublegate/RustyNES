@@ -11,51 +11,51 @@
 // An arrow points from a part to the part it uses.
 // Render: dot -Tsvg mobile-bridge.dot -o mobile-bridge.svg
 digraph mobile_bridge {
-  graph [rankdir=TB, fontname="Helvetica", fontsize=12, nodesep=0.25, ranksep=0.65,
+  graph [rankdir=TB, fontname="DejaVu Sans", fontsize=12, fontcolor="#24242B", nodesep=0.25, ranksep=0.65,
          label="RustyNES v3.8.0 on phones: an arrow points to what a part uses", labelloc=t,
-         bgcolor="white", pad=0.2];
-  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10,
-         fillcolor="#eef2f7", color="#51606f", fontcolor="#2f3b47"];
-  edge  [color="#7a8794", arrowsize=0.6, fontname="Helvetica", fontsize=9, fontcolor="#51606f"];
+         bgcolor="#F8F9FB", pad=0.2];
+  node  [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=10,
+         fillcolor="#EFEFF1", color="#58575E", fontcolor="#24242B"];
+  edge  [color="#8E8D98", arrowsize=0.6, fontname="DejaVu Sans", fontsize=9, fontcolor="#55545E"];
 
   subgraph cluster_apps {
-    label="apps (not crates)"; style="rounded,dashed"; color="#8c5a3c"; fontcolor="#8c5a3c";
-    compose [label="android/\nJetpack Compose app (Kotlin)", fillcolor="#fbf1ea"];
-    swiftui [label="ios/\nSwiftUI app (Swift)", fillcolor="#fbf1ea"];
+    label="apps (not crates)"; style="rounded,dashed"; color="#4F3C93"; fontcolor="#4F3C93";
+    compose [label="android/\nJetpack Compose app (Kotlin)", fillcolor="#E6E4F0", color="#4F3C93"];
+    swiftui [label="ios/\nSwiftUI app (Swift)", fillcolor="#E6E4F0", color="#4F3C93"];
   }
 
   subgraph cluster_shims {
-    label=""; style="rounded,dashed"; color="#6a5a8c";
-    t_shims [shape=plaintext, style="", label="platform crates:\nthe glue the bindings cannot carry", fontcolor="#6a5a8c", fontsize=11];
+    label=""; style="rounded,dashed"; color="#4F3C93";
+    t_shims [shape=plaintext, style="", label="platform crates:\nthe glue the bindings cannot carry", fontcolor="#4F3C93", fontsize=11];
     {rank=same; t_shims; android; ios}
-    android [label="rustynes-android\nwgpu SurfaceView renderer (JNI)"];
-    ios [label="rustynes-ios\nwgpu to Metal, CoreAudio (C ABI)"];
+    android [label="rustynes-android\nwgpu SurfaceView renderer (JNI)", fillcolor="#E6E4F0", color="#4F3C93"];
+    ios [label="rustynes-ios\nwgpu to Metal, CoreAudio (C ABI)", fillcolor="#E6E4F0", color="#4F3C93"];
   }
 
-  shaders [label="rustynes-gfx-shaders\nshared WGSL shaders"];
-  mobile [label="rustynes-mobile\nthe shared bridge: NesController\n(#[uniffi::export])", fillcolor="#e3ecf7", penwidth=1.6];
+  shaders [label="rustynes-gfx-shaders\nshared WGSL shaders", fillcolor="#E2E9F7", color="#2D5FC4"];
+  mobile [label="rustynes-mobile\nthe shared bridge: NesController\n(#[uniffi::export])", fillcolor="#E6E4F0", color="#4F3C93", penwidth=1.6];
 
   subgraph cluster_services {
-    label=""; style="rounded,dashed"; color="#51606f";
-    t_services [shape=plaintext, style="", label="crates the\nbridge drives", fontcolor="#51606f", fontsize=11];
+    label=""; style="rounded,dashed"; color="#58575E";
+    t_services [shape=plaintext, style="", label="crates the\nbridge drives", fontcolor="#55545E", fontsize=11];
     {rank=same; t_services; gamedb; netplay; script; ra; hdpack}
     gamedb [label="rustynes-gamedb\nload-time corrections"];
-    netplay [label="rustynes-netplay\nrollback netplay"];
+    netplay [label="rustynes-netplay\nrollback netplay", fillcolor="#FBF4E4", color="#7B6123"];
     script [label="rustynes-script\nLua"];
-    ra [label="rustynes-ra\nRetroAchievements"];
-    hdpack [label="rustynes-hdpack\nHD packs"];
+    ra [label="rustynes-ra\nRetroAchievements", fillcolor="#FBF4E4", color="#7B6123"];
+    hdpack [label="rustynes-hdpack\nHD packs", fillcolor="#E2E9F7", color="#2D5FC4"];
   }
-  cheevos [label="rustynes-cheevos\nrcheevos (C)"];
+  cheevos [label="rustynes-cheevos\nrcheevos (C)", fillcolor="#FBF4E4", color="#7B6123"];
 
   subgraph cluster_chips {
-    label=""; style="rounded,dashed"; color="#3b7a57";
-    t_chips [shape=plaintext, style="", label="no_std\nchip stack", fontcolor="#3b7a57", fontsize=11];
+    label=""; style="rounded,dashed"; color="#24242B";
+    t_chips [shape=plaintext, style="", label="no_std\nchip stack", fontcolor="#24242B", fontsize=11];
     {rank=same; t_chips; core}
-    core [label="rustynes-core\n(also uses cpu, apu, mappers)", fillcolor="#d8eedd", penwidth=1.6];
-    ppu [label="rustynes-ppu"];
+    core [label="rustynes-core\n(also uses cpu, apu, mappers)", fillcolor="#F1EFF9", color="#615985", penwidth=1.6];
+    ppu [label="rustynes-ppu", fillcolor="#E2E9F7", color="#2D5FC4"];
   }
 
-  frontend [label="rustynes-frontend sources\neq.rs, genie_db.rs", style="rounded,dashed", fillcolor="#ffffff"];
+  frontend [label="rustynes-frontend sources\neq.rs, genie_db.rs", style="rounded,dashed", fillcolor="#E6E4F0", color="#4F3C93"];
 
   compose -> mobile [label=" UniFFI Kotlin"];
   swiftui -> mobile [label=" UniFFI Swift"];

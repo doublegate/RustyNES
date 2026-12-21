@@ -1,0 +1,1044 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Put an agy blueprint, illustration or wireframe onto STYLE.md's palette.
+
+Usage: python3 recolor_blueprint.py FILE.svg [FILE.svg ...]   (rewrites in place)
+       python3 recolor_blueprint.py --check FILE.svg ...        (report only)
+
+What it changes, and nothing else:
+
+1. Every color in a tag's attributes or in a <style> block is mapped to the
+   palette: the pale blue text and line colors to WHITE and LIGHT_SOFT, the
+   cyan accent to lavender 200, the yellow, green and purple accents to their
+   ramps. The navy ground, panels and the grid pattern stay as drawn: the
+   blueprints keep their own blue, so one file reads the same in GitHub's
+   light and dark modes.
+2. Boxes get their subject's color (STYLE.md, "Subjects", "Which step for
+   what"): a box whose own title (the top-most text inside it that no smaller
+   box holds) names a subject is drawn as that subject: up to 4.5 % of the
+   drawing, a leaf takes the 200 tint with a 500 border and a small group the
+   50 tint, the title in the 700 shade and body text INK; a larger panel keeps
+   its blue and takes the DARK_LINE border, its header text BLUE_TEXT. Lines
+   that start or end on a subject box (pins, arrows) take its line color;
+   short floating labels that name one subject take its BLUE_TEXT; boxes with
+   no subject of their own inherit a small group's. A refusal is dashed and
+   never filled. No 700 or 900 fill is used on the blue (darkened hues read
+   as brown). The overrides are inline ``style`` properties, which win over
+   the drawing's CSS classes.
+3. Per-file decisions in ``OVERRIDES`` (a box title matched to a subject, or
+   to None) take precedence over the keywords; crate names keep one subject.
+4. Wireframes (``*-layout.svg``) get the on-screen pad's colors
+   (``controller_marks``) and no key; other figures get a color key.
+5. Box titles get the wording rules (``fix_wording``): no leading "the" on a
+   short name, a capital first letter, CPU and NES in capitals, RustyNES
+   spelled so. Each change is printed. Code, crate names, wireframe UI
+   strings and sentences keep their wording.
+
+Apart from those titles, text content is never touched: the script refuses to
+write a file whose other text nodes differ from the input. Geometry is read
+from absolute x/y/width/height; the agy drawings use no transforms (the script
+refuses a file that does).
+"""
+
+from __future__ import annotations
+
+import html
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _load_palette():
+    """Load docs/images/palette.py from beside this file (no sys.path edits)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _load_palette()
+
+R = P.RAMP
+# "current" marks the current release (STYLE.md, "Status marks"): gold, no key entry.
+SUBJ = {**P.SUBJECT, "current": "gold"}
+WHITE, LIGHT_SOFT = P.WHITE, P.LIGHT_SOFT
+
+# ---------------------------------------------------------------------------
+# 1. Global color map.
+# ---------------------------------------------------------------------------
+_PALE = "#e8eef6 #f7f9fc #f1f5f9 #ffffff #e2e8f0 #dbe9ff #d4e2f4 #d0dff0 #d5dfec #d4e3f4"
+_SOFT = "#c8dcf2 #9ec0e6 #a9c3e0 #9fb6d4 #c6d7eb #c3d4ec #b9d7f5 #cbd5e1 #9bb4d1 #8fb0d6 #c6d8ee #c4d7ee #c2d6ee"
+EXPLICIT = {
+    **dict.fromkeys(_PALE.split(), WHITE),
+    **dict.fromkeys(_SOFT.split(), LIGHT_SOFT),
+    **dict.fromkeys("#7fc8ff #7ec8ff #8be0ff #8ab4f8".split(), R["lavender"][200]),
+    "#1d4ed8": R["blue"][500],
+    # The drawings' generic amber highlight is not a subject: it becomes white
+    # (yellow means the cartridge in every figure, STYLE.md).
+    **dict.fromkeys("#ffd27f #ffd166 #f0b84c #f0b45a #ffe8c2 #ebd1a7".split(), WHITE),
+    "#fff7ed": R["yellow"][50],
+    "#92400e": R["yellow"][700],
+    "#543612": P.BLUEPRINT_PANEL,  # a brown fill: never a darkened yellow on the blue
+    "#8be9a8": R["green"][200],
+    "#5b21b6": R["purple"][500],
+    "#a78bfa": R["purple"][200],
+    "#e6e0ff": R["lavender"][50],
+    "#cfc6f5": R["lavender"][200],
+    "#000080": P.BLUEPRINT,
+    "#1b2430": P.BLUEPRINT,
+}
+NAMED = {"white": "#ffffff", "black": "#000000", "navy": "#000080"}
+
+
+def _norm(c: str) -> str:
+    c = NAMED.get(c.lower(), c.lower())
+    if re.fullmatch(r"#[0-9a-f]{3}", c):
+        c = "#" + "".join(ch * 2 for ch in c[1:])
+    return c
+
+
+def map_color(c: str) -> str:
+    """Map one source color to the palette (unchanged if it is unknown)."""
+    n = _norm(c)
+    if n in EXPLICIT:
+        return EXPLICIT[n]
+    if not re.fullmatch(r"#[0-9a-f]{6}", n) or n == "#000000":
+        return c
+    # Navy and slate structure (the blueprint ground, panels, header bands)
+    # stays: the blueprints keep their own blue (STYLE.md).
+    return c
+
+
+def _navy(c: str) -> bool:
+    n = _norm(c)
+    if not re.fullmatch(r"#[0-9a-f]{6}", n):
+        return False
+    r, g, b = (int(n[i : i + 2], 16) for i in (1, 3, 5))
+    return b > r and b >= g and max(r, g, b) < 0x90
+
+
+COLOR_RE = re.compile(r"#[0-9A-Fa-f]{6}\b|#[0-9A-Fa-f]{3}\b|\b(?:white|[Nn]avy)\b")
+PALETTE_HEX = {v.lower() for ramp in R.values() for v in ramp.values()} | {
+    x.lower() for x in (P.WHITE, P.LIGHT_SOFT, P.BLUEPRINT, P.INK, P.INK_SOFT, P.PAPER)
+}
+
+
+def recolor_fragment(s: str, unknown: set[str]) -> str:
+    def sub(m: re.Match[str]) -> str:
+        out = map_color(m.group(0))
+        if out == m.group(0) and m.group(0).lower() not in PALETTE_HEX and not _navy(out):
+            unknown.add(out)
+        return out
+
+    return COLOR_RE.sub(sub, s)
+
+
+# ---------------------------------------------------------------------------
+# 2. Subjects.
+# ---------------------------------------------------------------------------
+KEYWORDS = [
+    ("refused", r"(?<!not )\b(refus\w*|reject\w*|fail\w*|errors?)\b"),
+    (
+        "mister",
+        r"\b(mister|fpga|rtl|verilog|systemverilog|quartus|bitstreams?|co-?sim\w*|de10\w*|rbf)\b",
+    ),
+    (
+        "service",
+        r"\b(worker|cloudflare|hosted|lobby|relay|turn|webrtc|udp|spectat\w*|netplay|peers?|network)\b",
+    ),
+    (
+        "cartridge",
+        r"\b(mappers?|cartridge|cart|prg\w*|chr\w*|mmc\d\w*|boards?|ines|nes 2\.0|fds|vrc\d*\w*|epsm|ym2608|"
+        r"n163|sunsoft|fme-7|rustynes-mappers)\b",
+    ),
+    (
+        "apu",
+        r"\b(apu|audio|mixer|dmc|pulse|triangle|noise|frame counter|cpal|samples?|sound|rustynes-apu)\b",
+    ),
+    (
+        "ppu",
+        r"\b(ppu|2c02|video|nametables?|oam|palettes?|sprites?|rustynes-ppu|pixels?|framebuffer|vram|loopy)\b",
+    ),
+    ("cpu", r"\b(cpu|6502|rustynes-cpu|opcodes?)\b"),
+    ("bus", r"\b(bus|systembus|clock|scheduler|master clock|timing|lockstep|dma|nmi|irq)\b"),
+    (
+        "frontend",
+        r"\b(frontend|desktop|window|web|wasm|browser|libretro|retroarch|android|ios|ipados|windows|macos|linux|egui|"
+        r"winit|mobile|"
+        r"hosts?)\b",
+    ),
+]
+
+# Per-file decisions: {file name: {box title (exact): subject or None}}.
+OVERRIDES: dict[str, dict[str, str | None]] = {
+    "*": {
+        "tools": None,
+        "CURRENT": "current",
+        # Crates keep one subject in every figure (as in modern-features/crates.dot).
+        "rustynes-core": "bus",
+        "rustynes-gfx-shaders": "ppu",
+        "rustynes-hdpack": "ppu",
+        "rustynes-ra": "service",
+        "rustynes-cheevos": "service",
+    },  # the tools layer is structure (gray), whatever it lists
+    # Not refusals: a mutation that makes a gate fail, a test outcome, a decision.
+    "cosim-blueprint.svg": {
+        "every gate is first shown by mutation to fail (caught / not caught)": None
+    },
+    "mister-blueprint.svg": {"pass, fail or": None},
+    "performance-blueprint.svg": {
+        "Adopt or reject, and": None,
+        "5": None,
+        "no timing verdict; nothing slower than about 2% reproduces": None,
+    },
+    "apu-blueprint.svg": {"Sum": "apu"},
+    "RustyNES_Arch-Blueprint_1-v2.svg": {
+        "$4020-$FFFF": "cartridge"
+    },  # the mixer's sum is the APU's, not the CPU's
+    "cpu-blueprint.svg": {"Registers": "cpu"},
+    # The PPU's own registers, as the CPU sees them, are the PPU's.
+    "ppu-blueprint.svg": {"CPU-facing registers": "ppu", "Internal registers": "ppu"},
+    "divergence-lens-concept.svg": {"FOR DIFFERS: RE-RUN & READ": "ppu"},
+    "mapper-blueprint.svg": {"IRQ counter families": "cartridge"},  # the counters live on the cart
+    "scheduler-blueprint.svg": {
+        "Clocks": "bus",
+        "One counter": "bus",
+        "NTSC: CPU = master / 12 = 1.789773 MHz; PPU = master / 4 = 5.369318 MHz": "bus",
+        "PAL: CPU / 16; PPU / 5; 3.2 dots per CPU cycle": "bus",
+        "Dendy: CPU / 15; PPU / 5; 3 dots per CPU cycle": "bus",
+    },
+}
+VERSION_RE = re.compile(r"v\d+\.\d+(\.\d+)?\b")
+
+
+@dataclass(eq=False)
+class Box:
+    idx: int  # index of the tag in the token list
+    x: float
+    y: float
+    w: float
+    h: float
+    texts: list[tuple[float, float, str, int]] = field(default_factory=list)
+    subject: str | None = None
+    parent: Box | None = None
+    header: bool = False
+    title_block: bool = False
+    inherited: bool = False  # took its subject from a group, so outline only
+    outline: bool = False  # drawn with fill="none"
+
+    def contains(self, x: float, y: float) -> bool:
+        return (
+            self.x - 0.5 <= x <= self.x + self.w + 0.5
+            and self.y - 0.5 <= y <= self.y + self.h + 0.5
+        )
+
+    def inside(self, o: Box) -> bool:
+        return (
+            o.x - 0.5 <= self.x
+            and o.y - 0.5 <= self.y
+            and self.x + self.w <= o.x + o.w + 0.5
+            and self.y + self.h <= o.y + o.h + 0.5
+        )
+
+    @property
+    def area(self) -> float:
+        return self.w * self.h
+
+
+TOKEN_RE = re.compile(r"(<!--.*?-->|<style\b.*?</style>|<[^>]+>)", re.S)
+ATTR_RE = re.compile(r'([\w:-]+)\s*=\s*"([^"]*)"')
+
+
+def _f(v: str | None) -> float | None:
+    m = re.match(r"-?[\d.]+", v) if v else None
+    return float(m.group(0)) if m else None
+
+
+def classify(title: str, overrides: dict[str, str | None], limit: int = 45) -> str | None:
+    if title in overrides:
+        return overrides[title]
+    first = title.split()[0].strip(":,") if title.split() else ""
+    if first.startswith("rustynes-") and first in overrides:
+        return overrides[first]  # a crate keeps its subject whatever follows its name
+    t = title.lower()
+    for subj, rx in KEYWORDS:
+        # A long sentence names many things: only a refusal, or a subject
+        # named in its first words (a lead-in such as "6502 functional:"),
+        # colors it.
+        if re.search(rx, t) and (len(t) <= limit or subj == "refused" or re.search(rx, t[:24])):
+            return subj
+    return None
+
+
+def set_style(tag: str, props: dict[str, str]) -> str:
+    """Add or replace properties in a start tag's style attribute."""
+    m = re.search(r'\sstyle="([^"]*)"', tag)
+    if m:
+        items = [p.strip() for p in m.group(1).split(";") if p.strip()]
+        keep = [p for p in items if p.split(":")[0].strip() not in props]
+        new = ";".join(keep + [f"{k}:{v}" for k, v in props.items()])
+        return tag[: m.start(1)] + new + tag[m.end(1) :]
+    end = -2 if tag.endswith("/>") else -1
+    return (
+        tag[:end].rstrip()
+        + f' style="{";".join(f"{k}:{v}" for k, v in props.items())}"'
+        + tag[end:]
+    )
+
+
+def text_nodes(src: str) -> list[str]:
+    return TOKEN_RE.split(src)[::2]
+
+
+def _endpoints(tag: str, a: dict[str, str]) -> tuple[float, float, float, float] | None:
+    """First and last point of a line, polyline or path (absolute coordinates only)."""
+    if tag == "line":
+        v = [_f(a.get(k)) for k in ("x1", "y1", "x2", "y2")]
+        return None if None in v else (v[0], v[1], v[2], v[3])  # type: ignore[return-value]
+    raw = a.get("points") if tag == "polyline" else a.get("d")
+    if not raw or (tag == "path" and re.search(r"[a-z]", raw.replace("e", ""))):
+        return None  # relative path commands: skip
+    nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", raw)]
+    if len(nums) < 4:
+        return None
+    if tag == "path" and re.search(r"[HV]", raw):
+        return None
+    return nums[0], nums[1], nums[-2], nums[-1]
+
+
+def _on_edge(b: Box, x: float, y: float, tol: float = 3.0) -> bool:
+    near_x = b.x - tol <= x <= b.x + b.w + tol
+    near_y = b.y - tol <= y <= b.y + b.h + tol
+    on_v = near_y and (abs(x - b.x) <= tol or abs(x - b.x - b.w) <= tol)
+    on_h = near_x and (abs(y - b.y) <= tol or abs(y - b.y - b.h) <= tol)
+    return on_v or on_h
+
+
+def _keeps_color(tag: str) -> bool:
+    """A text already drawn in a subject color (not white, soft or an accent) keeps it."""
+    m = re.search(r'\bfill="(#[0-9A-Fa-f]{6})"', tag)
+    if not m:
+        return False
+    c = m.group(1).lower()
+    plain = {
+        WHITE.lower(),
+        LIGHT_SOFT.lower(),
+        R["lavender"][200].lower(),
+        R["yellow"][200].lower(),
+    }
+    return c in PALETTE_HEX and c not in plain
+
+
+def _small(b: Box, boxes: list[Box], canvas: float) -> bool:
+    """A box drawn as the subject itself (a chip, a tile, a crate): a leaf under 4.5 % of the drawing."""
+    return (
+        b.area < 0.045 * canvas
+        and not b.outline
+        and not any(c.parent is b and not c.header and not c.outline for c in boxes)
+    )
+
+
+def _filled_parent(b: Box, boxes: list[Box], canvas: float, wireframe: bool) -> bool:
+    p = b.parent
+    return (
+        p is not None
+        and p.subject == b.subject
+        and p.subject != "refused"
+        and _small(p, boxes, canvas)
+    )
+
+
+# Short crate names and other identifiers that stay lowercase as titles.
+_KEEP_LOWER = {
+    "nestest",
+    "mcp-realtime",
+    "dap-reader",
+    "dap-session",
+    "gdb-reader",
+    "script",
+    "mcp",
+    "dap",
+    "netplay",
+    "probe",
+    "gamedb",
+    "frontend",
+    "libretro",
+    "mobile",
+    "core",
+    "hdpack",
+    "ra",
+    "cheevos",
+    "android",
+    "ios",
+    "cosim",
+    "harness",
+    "goldens",
+    "rtl",
+    "wgpu",
+    "egui",
+    "cpal",
+    "winit",
+    "pacer",
+    "run-ahead",
+    "x",
+    "w",
+    "v",
+    "t",
+}
+
+
+def fix_wording(text: str, title: bool) -> str:
+    """Box-title wording: drop a leading "the", capitalize, CPU/NES in capitals."""
+    lead = text[: len(text) - len(text.lstrip())]
+    trail = text[len(text.rstrip()) :]
+    s = text.strip()
+    # Struct names written as words become the chips' names (not in code: X::y).
+    s = re.sub(r"(?<![:\w])Cpu(?![:\w])", "CPU", s)
+    s = re.sub(r"(?<![:\w])Nes(?![:\w])", "NES", s)
+    # The project's name, where it is a word (not a crate, a path or a command).
+    s = re.sub(r"(?<![\w/.-])rustynes(?![\w/.-])", "RustyNES", s)
+    if title:
+        # "the" goes only from a short name ("the PPU", "the DMA engine"),
+        # never from a sentence or a "name: value" label.
+        rest = re.sub(r"^(the|The)\s+(?=\S)", "", s)
+        if (
+            rest != s
+            and len(re.sub(r"\(.*?\)", "", rest).split()) <= 3
+            and ":" not in rest
+            and not re.search(r"\b(is|are|was|has|have|holds|stops|runs)\b", rest)
+        ):
+            s = rest
+        first = re.split(r"[\s(]", s, maxsplit=1)[0]
+        code = (
+            re.search(r"[_/.$#<>\[\]=*`]|::", first)
+            or first.lower().rstrip(":") in _KEEP_LOWER
+            or re.search(r"[A-Z]", first[1:])  # macOS, iOS: written as their makers write them
+        )
+        if s and s[0].islower() and not code and not first.startswith("rustynes"):
+            s = s[0].upper() + s[1:]
+    return lead + s + trail
+
+
+def _title_idx(b: Box) -> int:
+    return min(b.texts, key=lambda t: (t[1], t[0]))[3] if b.texts else -1
+
+
+# Fill step for boxes drawn as a subject (maintainer's choice, 2026-12-20):
+# 200, a light tint, with a 500 border, INK body text and the title in the
+# subject's darker 700 shade. RECOLOR_FILL=500 gives the saturated variant
+# (ON_500 text) kept for comparison.
+FILL_STEP = int(os.environ.get("RECOLOR_FILL", "200"))
+
+
+def _fill_props(ramp: str) -> dict[str, str]:
+    if FILL_STEP == 500:
+        return {"fill": R[ramp][500], "fill-opacity": "1", "stroke": P.DARK_LINE[ramp]}
+    return {"fill": R[ramp][FILL_STEP], "fill-opacity": "1", "stroke": R[ramp][500]}
+
+
+def _on_fill(ramp: str, title: bool = False) -> str:
+    if FILL_STEP == 500:
+        return P.ON_500[ramp]
+    # On a light tint: body text INK; the title in the subject's own darkest
+    # shade (RECOLOR_TEXT=ink keeps titles INK too).
+    if title and os.environ.get("RECOLOR_TEXT") != "ink":
+        return R[ramp][700]
+    return P.INK
+
+
+# Controller buttons in wireframes take the Super Famicom button colors
+# (STYLE.md): an NES pad, so A and B are both red; Select, Start and the d-pad gray.
+_BUTTON = {
+    "A": "red",
+    "B": "red",
+    "SELECT": "gray",
+    "START": "gray",
+    "▲": "gray",
+    "▼": "gray",
+    "◀": "gray",
+    "▶": "gray",
+}
+
+
+def controller_marks(
+    parts: list[str], texts: list[tuple[float, float, str, int]], boxes: list[Box]
+) -> tuple[dict[int, dict[str, str]], dict[int, str]]:
+    """Colors for an on-screen controller drawn in a wireframe (STYLE.md, "Controllers").
+
+    The body is the light SNES gray (gray 200, gray 500 edge); the d-pad and
+    its keys the darkest gray (gray 900); Select, Start and the menu pill the
+    Start/Select gray (gray 700, white text); A and B both red, as on an NES
+    pad (500, ON_500 text); labels printed on the body INK.
+    """
+    shapes: dict[int, dict[str, str]] = {}
+    labels: dict[int, str] = {}
+    dpad_next = False
+    G = R["gray"]
+
+    def paint(idx: int, fill: str, stroke: str) -> None:
+        shapes[idx] = {"fill": fill, "fill-opacity": "1", "stroke": stroke}
+
+    anchors: list[tuple[float, float]] = []  # where the pad's parts are, to find its body
+    for i, p in enumerate(parts):
+        if i % 2 == 0:
+            continue
+        if p.startswith("<!--"):
+            dpad_next = bool(re.search(r"d-?pad", p, re.I))
+            continue
+        m = re.match(r"<(circle|ellipse|rect|path)\b", p)
+        if not m:
+            continue
+        a = dict(ATTR_RE.findall(p))
+        if m.group(1) == "path" and dpad_next:
+            paint(i, G[900], G[900])
+            nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", a.get("d", ""))]
+            if len(nums) >= 2:
+                anchors.append((nums[0], nums[1]))
+            dpad_next = False
+            continue
+        if m.group(1) == "circle":
+            cx, cy, r = (_f(a.get(k)) or 0.0 for k in ("cx", "cy", "r"))
+            if not 10 <= r <= 30:
+                continue
+            x0, y0, x1, y1 = cx - r, cy - r, cx + r, cy + r + 46
+        elif m.group(1) == "rect":
+            x, y, w, h = (_f(a.get(k)) or 0.0 for k in ("x", "y", "width", "height"))
+            if w > 90 or h > 40 or not (_f(a.get("rx")) or 0.0) and h < 26:
+                continue
+            x0, y0, x1, y1 = x, y - 24, x + w, y + h
+        else:
+            continue
+        near = [
+            t
+            for t in texts
+            if x0 - 2 <= t[0] <= x1 + 2
+            and y0 <= t[1] <= y1
+            and (t[2].upper() in _BUTTON or t[2].replace(" ", "") == "MENU")
+        ]
+        if not near:
+            continue
+        t = min(near, key=lambda t: abs(t[1] - (y0 + y1) / 2))
+        word = t[2].upper().replace(" ", "")
+        on_shape = (m.group(1) == "rect" and y0 + 24 <= t[1] <= y1 + 2) or (
+            m.group(1) == "circle" and t[1] <= y1 - 46 + 4
+        )
+        if word in ("A", "B"):
+            ramp = _BUTTON[word]
+            paint(i, R[ramp][500], P.DARK_LINE[ramp])
+            if on_shape:
+                labels[t[3]] = P.ON_500[ramp]
+        elif word in ("▲", "▼", "◀", "▶"):
+            paint(i, G[900], G[900])
+            labels[t[3]] = P.WHITE
+        else:  # SELECT, START, MENU
+            paint(i, G[700], G[700])
+            if on_shape:
+                labels[t[3]] = P.WHITE
+        anchors.append(((x0 + x1) / 2, (y0 + y1) / 2))
+    # The body: the smallest box that holds every part of one pad. Wireframes
+    # may draw several pads; group the parts by the smallest box around each.
+    bodies: set[int] = set()
+    for ax, ay in anchors:
+        holders = [b for b in boxes if b.contains(ax, ay) and b.w >= 200 and b.h >= 80]
+        body = _smallest(holders)
+        if body is not None and body.w < 700:
+            bodies.add(body.idx)
+    for b in boxes:
+        if b.idx in bodies:
+            paint(b.idx, G[200], G[500])
+            for t in texts:
+                if b.contains(t[0], t[1] - 3) and t[3] not in labels:
+                    labels[t[3]] = P.INK
+            # Outlines drawn on the body (a dashed stripe) take the gray edge.
+            for c in boxes:
+                if c.parent is b and c.idx not in shapes:
+                    shapes[c.idx] = {"stroke": G[500]}
+    return shapes, labels
+
+
+def _smallest(cands: list[Box]) -> Box | None:
+    return min(cands, key=lambda o: (o.area, -o.idx)) if cands else None
+
+
+def process(path: Path, write: bool, key: bool = True) -> list[str]:
+    src = path.read_text()
+    wireframe = path.name.endswith("-layout.svg")  # UI wireframes: controller colors, no key
+    parts = TOKEN_RE.split(src)  # even: character data, odd: tags, comments, style
+    boxes: list[Box] = []
+    texts: list[tuple[float, float, str, int]] = []
+    open_text: tuple[float, float, int] | None = None
+    buf: list[str] = []
+    in_defs = 0
+    anchors: dict[int, tuple[str, float]] = {}
+    lines: list[tuple[int, float, float, float, float]] = []
+    for i, p in enumerate(parts):
+        if i % 2 == 0:
+            if open_text is not None:
+                buf.append(p)
+            continue
+        if p.startswith(("<!--", "<style", "<?")):
+            continue
+        name = re.match(r"</?\s*([\w:-]+)", p)
+        if not name:
+            continue
+        tag = name.group(1)
+        if tag in ("defs", "pattern", "marker", "clipPath", "mask", "symbol"):
+            if p.startswith("</"):
+                in_defs -= 1
+            elif not p.endswith("/>"):
+                in_defs += 1
+            continue
+        if in_defs:
+            continue
+        if " transform=" in p and tag != "svg":
+            raise SystemExit(f"{path}: transform found, refusing: {p[:90]}")
+        attrs = dict(ATTR_RE.findall(p))
+        closing = p.startswith("</")
+        if tag == "rect" and not closing:
+            x, y, w, h = (_f(attrs.get(k)) for k in ("x", "y", "width", "height"))
+            if w is not None and h is not None and "%" not in attrs.get("width", ""):
+                boxes.append(Box(i, x or 0.0, y or 0.0, w, h))
+                boxes[-1].outline = bool(re.search(r'fill="none"|fill:\s*none', p))
+        elif tag == "text" and not closing:
+            open_text = (_f(attrs.get("x")) or 0.0, _f(attrs.get("y")) or 0.0, i)
+            anchors[i] = (attrs.get("text-anchor", "?"), _f(attrs.get("font-size")) or 14.0)
+            buf = []
+        elif tag in ("line", "polyline", "path") and not closing:
+            pts = _endpoints(tag, attrs)
+            if pts:
+                lines.append((i, *pts))
+        elif tag == "text" and closing and open_text is not None:
+            tx, ty, ti = open_text
+            plain = re.sub(r"<[^>]+>", "", "".join(buf))
+            texts.append((tx, ty, html.unescape(plain).strip(), ti))
+            open_text = None
+        elif open_text is not None:
+            buf.append("")
+    canvas = max((b.area for b in boxes), default=1.0)
+    big = 0.6 * canvas
+    for b in boxes:
+        cands = [
+            o for o in boxes if o is not b and b.inside(o) and (o.area > b.area or o.idx < b.idx)
+        ]
+        b.parent = _smallest(cands)
+    # A text belongs to the smallest box that holds its anchor.
+    owner: dict[int, Box] = {}
+    for t in texts:
+        holder = _smallest([b for b in boxes if b.contains(t[0], t[1] - 3)])
+        if holder is not None:
+            holder.texts.append(t)
+            owner[t[3]] = holder
+    ov = {**OVERRIDES["*"], **OVERRIDES.get(path.name, {})}
+    top = min(texts, key=lambda t: (t[1], t[0])) if texts else None
+    # The drawing's title: the first text of the widest box near the top
+    # (a side box such as "One counter" can sit higher than the title).
+    height = max((b.y + b.h for b in boxes), default=1.0)
+    near_top = [b for b in boxes if b.texts and b.y < 0.12 * height and b.area < 0.25 * canvas]
+    if near_top:
+        widest = max(near_top, key=lambda b: b.w)
+        top = min(widest.texts, key=lambda t: (t[1], t[0]))
+    # Title blocks (the top-most text's box, and any box naming a drawing
+    # number or title) and everything inside them stay neutral.
+    titled = [
+        b
+        for b in boxes
+        if b.area < 0.25 * canvas
+        and (
+            (top and top in b.texts and b.w > 0.5 * max(o.w for o in boxes))
+            or any(re.search(r"DRAWING (NO|NUMBER|TITLE)|DWG NO", t[2], re.I) for t in b.texts)
+        )
+    ]
+    # A drawing-number cell's parent is the title block.
+    titled += [
+        b.parent
+        for b in titled
+        if b.parent is not None and b.parent.area < 0.25 * canvas and not (top and top in b.texts)
+    ]
+    for b in boxes:
+        if any(b is t or b.inside(t) for t in titled) and b.area < big:
+            b.title_block = True
+    title_texts = {t[3] for b in boxes if b.title_block for t in b.texts}
+    if top:
+        title_texts.add(top[3])
+    for b in boxes:
+        if b.texts and b.area < big and not b.title_block:
+            ordered = sorted(b.texts, key=lambda t: (t[1], t[0]))
+            if VERSION_RE.match(ordered[0][2]):
+                continue  # a release on a roadmap is not a subject
+            b.subject = classify(ordered[0][2], ov)
+            joined = " ".join(t[2] for t in ordered)
+            # Only a leaf whose lines stack (not a header with a right-hand note).
+            leaf = not any(c.parent is b for c in boxes) and len(
+                {round(t[1]) for t in ordered}
+            ) == len(ordered)
+            if b.subject is None and leaf and ordered[0][2] not in ov and len(joined) <= 60:
+                found = {sj for sj, rx in KEYWORDS if re.search(rx, joined.lower())}
+                if len(found) == 1:
+                    b.subject = classify(joined, {}, 60)
+    # A header bar and the box it sits on share a subject.
+    for b in boxes:
+        p = b.parent
+        if (
+            p
+            and abs(p.x - b.x) < 3
+            and abs(p.y - b.y) < 3
+            and abs(p.w - b.w) < 3
+            and b.h < 0.5 * p.h
+        ):
+            b.header = True
+            # The header names the group: its subject (or none) is the group's.
+            if b.texts:
+                p.subject = b.subject
+            elif p.subject:
+                b.subject = p.subject
+
+    def ancestor_subject(b: Box) -> str | None:
+        p = b.parent
+        while p is not None:
+            if p.subject and p.area < big:
+                return p.subject
+            p = p.parent
+        return None
+
+    # Boxes with no subject of their own take the nearest subject group's
+    # (a tint of the group's color), unless that group is a large share of
+    # the drawing, where the subject is too broad to color everything in it.
+    def group_subject(b: Box) -> str | None:
+        p = b.parent
+        while p is not None:
+            if p.subject and p.area < big:
+                return p.subject if (p.area < 0.15 * canvas or not b.texts) else None
+            p = p.parent
+        return None
+
+    # An untitled outline around titled boxes of one subject (a chip's
+    # package around its label box) takes that subject.
+    for b in sorted(boxes, key=lambda o: o.area):
+        if b.subject is None and not b.texts and b.area < big:
+            kids = {c.subject for c in boxes if c.parent is b}
+            if len(kids) == 1 and None not in kids:
+                b.subject = kids.pop()
+    for b in sorted(boxes, key=lambda o: -o.area):
+        if b.subject is None and b.area < big and not b.header and not b.title_block:
+            b.subject = group_subject(b)
+            b.inherited = b.subject is not None
+    # Bars of a bar chart: an untitled filled bar takes the subject its
+    # row label (a text just left of it, on its centre line) names.
+    for b in boxes:
+        if b.texts or b.outline or b.h > 30 or b.w <= 14 or b.area >= big or b.title_block:
+            continue
+        cy = b.y + b.h / 2
+        row = [
+            t for t in texts if abs(t[1] - 4 - cy) <= b.h / 2 + 4 and b.x - 260 < t[0] <= b.x + 2
+        ]
+        if row:
+            lab = max(row, key=lambda t: t[0])
+            subj = classify(lab[2], ov)
+            if subj and subj != "refused":
+                b.subject, b.inherited = subj, False
+    # Lines that start or end on a subject box's edge (pins, arrows from it)
+    # take the subject's line color.
+    line_subject: dict[int, str] = {}
+    for li, x1, y1, x2, y2 in lines:
+        for px, py in ((x1, y1), (x2, y2)):
+            hit = [b for b in boxes if b.subject and b.area < big and _on_edge(b, px, py)]
+            if hit:
+                line_subject[li] = _smallest(hit).subject  # type: ignore[union-attr]
+                break
+    # Short labels that float in a group (not inside a leaf box) and name one
+    # subject take that subject's 200 step.
+    label_subject: dict[int, str] = {}
+    for t in texts:
+        h = owner.get(t[3])
+        floating = h is None or (
+            h.area >= 0.02 * canvas and any(c.parent is h and not c.header for c in boxes)
+        )
+        if floating and len(t[2]) <= 22 and t[3] not in title_texts:
+            found = {subj for subj, rx in KEYWORDS if re.search(rx, t[2].lower())}
+            if len(found) == 1:
+                label_subject[t[3]] = found.pop()
+    ctrl_shape, ctrl_text = controller_marks(parts, texts, boxes) if wireframe else ({}, {})
+    by_idx = {b.idx: b for b in boxes}
+    accents = {R["lavender"][200].lower(), WHITE.lower()}
+    unknown: set[str] = set()
+    out = []
+    in_pattern = 0
+    tinted_groups: set[int] = set()
+    forced_text: str | None = None
+    span_fill: str | None = None
+    for i, p in enumerate(parts):
+        if i % 2 == 0 or p.startswith(("<!--", "<?")):
+            out.append(p)
+            continue
+        if re.match(r"<pattern\b", p) and not p.endswith("/>"):
+            in_pattern += 1
+        elif p.startswith("</pattern"):
+            in_pattern -= 1
+        if in_pattern or p.startswith("</pattern"):
+            out.append(p)  # the grid keeps its own light blue lines
+            continue
+        q = recolor_fragment(p, unknown)
+        b = by_idx.get(i)
+        if b is not None and b.subject and b.area < big:
+            ramp = SUBJ[b.subject]
+            if b.header and _filled_parent(b, boxes, canvas, wireframe):
+                props = _fill_props(ramp)  # the header bar of a tinted box is tinted too
+            elif b.header:
+                props = {}  # the header keeps its blue; its text and rule carry the color
+            elif (
+                _small(b, boxes, canvas)
+                and b.subject != "refused"  # a refusal stays an outline: dashed, never filled
+            ):
+                props = _fill_props(ramp)
+            elif (
+                FILL_STEP != 500
+                and b.area < 0.045 * canvas
+                and not b.outline
+                and b.subject != "refused"
+            ):
+                # A small group (a chip with its parts): the lightest tint, so
+                # the parts drawn inside it in the 200 tint still stand out.
+                props = {"fill": R[ramp][50], "fill-opacity": "1", "stroke": R[ramp][500]}
+                tinted_groups.add(b.idx)
+            else:
+                props = {"stroke": P.DARK_LINE[ramp]}  # blue fill kept, colored border
+            if b.subject == "refused":
+                props["stroke-dasharray"] = "6 3"
+            if re.search(r'fill="none"|fill:\s*none', q):
+                props.pop("fill", None)
+                props.pop("fill-opacity", None)
+            if props:
+                q = set_style(q, props)
+        if i in line_subject and not re.match(r"<text\b", q):
+            lr = SUBJ[line_subject[i]]
+            q = set_style(q, {"stroke": P.DARK_LINE[lr]})
+        holder = owner.get(i)
+        is_title = holder is not None and i == _title_idx(holder)
+        # Text in an outline drawn inside a filled box (a chip's label frame)
+        # sits on that box's fill.
+        if (
+            holder is not None
+            and holder.outline
+            and holder.parent is not None
+            and holder.parent.subject == holder.subject
+            and _small(holder.parent, boxes, canvas)
+        ):
+            holder = holder.parent
+        hs = holder.subject if holder is not None and holder.area < big else None
+        if (
+            holder is not None
+            and holder.header
+            and hs
+            and hs != "refused"
+            and _filled_parent(holder, boxes, canvas, wireframe)
+        ):
+            span_fill = _on_fill(SUBJ[hs], True)
+            q = set_style(q, {"fill": span_fill})
+            forced_text = None
+            out.append(q)
+            continue
+        if i in title_texts:
+            pass  # the drawing's title and title block keep white and soft text
+        elif (
+            hs
+            and holder is not None
+            and _small(holder, boxes, canvas)
+            and not holder.header
+            and hs != "refused"
+        ):
+            forced_text = _on_fill(SUBJ[hs], is_title)
+            q = set_style(q, {"fill": forced_text})
+        elif (
+            hs
+            and holder is not None
+            and hs != "refused"
+            and FILL_STEP != 500
+            and not holder.outline
+            and not holder.header
+            and holder.area < 0.045 * canvas
+            and any(c.parent is holder and not c.header and not c.outline for c in boxes)
+        ):
+            # Text on a small tinted group (its fill is set when its tag is
+            # reached, before its texts): title in 700, the rest INK.
+            forced_text = R[SUBJ[hs]][700] if i == _title_idx(holder) else P.INK
+            q = set_style(q, {"fill": forced_text})
+        elif i in label_subject:
+            q = set_style(q, {"fill": P.BLUE_TEXT[SUBJ[label_subject[i]]]})
+        elif (
+            hs
+            and holder is not None
+            and (holder.header or (i == _title_idx(holder) and not holder.inherited))
+            and not _keeps_color(q)
+        ):
+            q = set_style(q, {"fill": P.BLUE_TEXT[SUBJ[hs]]})
+        elif holder is not None and not holder.title_block:
+            subj = hs or ancestor_subject(holder)
+            if subj:
+                m = re.search(r'\bfill="(#[0-9A-Fa-f]{6})"', q)
+                if m and m.group(1).lower() in accents:
+                    q = set_style(q, {"fill": P.BLUE_TEXT[SUBJ[subj]]})
+        # Spans inside a text on a filled box take that text's color.
+        if re.match(r"<tspan\b", p) and span_fill:
+            q = set_style(q, {"fill": span_fill})
+        if re.match(r"<text\b", p):
+            span_fill = forced_text
+        elif p.startswith("</text"):
+            span_fill = None
+        forced_text = None
+        if i in ctrl_shape:
+            q = set_style(q, ctrl_shape[i])
+        if i in ctrl_text:
+            q = set_style(q, {"fill": ctrl_text[i]})
+        out.append(q)
+    # Wording of box titles (maintainer, 2026-12-20): no leading "the", a
+    # capital first letter, CPU/NES in capitals, RustyNES spelled as the
+    # project. Only whole, simple text elements change; each change is logged.
+    edits: list[str] = []
+    if not wireframe:
+        titles = {_title_idx(b) for b in boxes if b.texts and not b.title_block and b.area < big}
+        for i, p in enumerate(parts):
+            if i % 2 == 0 or not re.match(r"<text\b", p) or i + 2 >= len(parts):
+                continue
+            if not parts[i + 2].startswith("</text") or "<" in parts[i + 1]:
+                continue
+            old = parts[i + 1]
+            new = fix_wording(old, i in titles)
+            if new != old:
+                out[i + 1] = new
+                edits.append(f"    wording: {old.strip()!r} -> {new.strip()!r}")
+    res = "".join(out)
+    allowed = {k for k in range(0, len(parts), 2) if out[k] != parts[k]}
+    a_nodes = [t for k, t in enumerate(TOKEN_RE.split(res)[::2]) if 2 * k not in allowed]
+    b_nodes = [t for k, t in enumerate(text_nodes(src)) if 2 * k not in allowed]
+    if a_nodes != b_nodes:
+        raise SystemExit(f"{path}: text changed, refusing")
+    used = sorted({b.subject for b in boxes if b.subject and b.area < big})
+    notes = [f"{path}: subjects {used}; unmapped colors {sorted(unknown) or 'none'}", *edits]
+    for b in boxes:
+        if b.texts and b.area < big:
+            title = min(b.texts, key=lambda t: (t[1], t[0]))[2]
+            notes.append(f"    {'hdr' if b.header else 'box'} {b.subject or '-':9} {title[:80]}")
+    if key and len([u for u in used if u not in ("neutral", "current")]) >= 2 and not wireframe:
+        res, where = add_key(res, boxes, texts, used, path, anchors)
+        notes.append(f"    key: {where}")
+    if write and res != src:
+        path.write_text(res)
+    return notes
+
+
+KEY_LABEL = {
+    "cpu": "cpu",
+    "ppu": "ppu",
+    "apu": "apu",
+    "cartridge": "cartridge",
+    "bus": "bus",
+    "frontend": "frontend",
+    "service": "service",
+    "mister": "mister",
+    "refused": "refused",
+    "neutral": "structure",
+}
+KEY_ORDER = list(P.SUBJECT)
+
+
+def add_key(
+    src: str,
+    boxes: list[Box],
+    texts: list[tuple[float, float, str, int]],
+    used: list[str],
+    path: Path,
+    anchors: dict[int, tuple[str, float]],
+) -> tuple[str, str]:
+    """Append a color key (STYLE.md) in the title block, right-aligned, if it fits."""
+    if "color-key" in src:
+        return src, "already present"
+    items = [u for u in KEY_ORDER if u in used and u not in ("neutral", "current")]
+    size = 11.0
+    widths = [12 + 5 + _text_width(KEY_LABEL[u], size) + 16 for u in items]
+    total = sum(widths) - 14
+    pos = KEY_POS.get(path.name)
+    if pos is None:
+        top = min(texts, key=lambda t: (t[1], t[0]))
+        holder = _smallest([b for b in boxes if b.contains(top[0], top[1] - 3)])
+        if holder is None:
+            return src, "NO ROOM (no title block)"
+        x0 = holder.x + holder.w - 16 - total
+        y0 = holder.y + holder.h / 2 - 6
+        for tx, ty, tt, ti in texts:
+            anchor, fs = anchors.get(ti, ("?", 14.0))
+            tw = len(tt) * fs * 0.62
+            left = {"start": tx, "middle": tx - tw / 2, "end": tx - tw}.get(anchor, tx - tw)
+            right = {"start": tx + tw, "middle": tx + tw / 2, "end": tx}.get(anchor, tx + tw)
+            if left < x0 + total + 8 and right > x0 - 8 and ty > y0 - 2 and ty - fs < y0 + 14:
+                return src, f"NO ROOM in title block at x {x0:.0f} (text '{tt[:30]}')"
+    else:
+        x0, y0 = pos
+    parts = [f'<g id="color-key" font-family="{P.FONT_SANS_CONDENSED}" font-size="{size:g}">']
+    x = x0
+    for u, w in zip(items, widths):
+        ramp = SUBJ[u]
+        dash = ' stroke-dasharray="3 2"' if u == "refused" else ""
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y0:.1f}" width="12" height="12" fill="{R[ramp][200]}" '
+            f'stroke="{R[ramp][500]}" stroke-width="1.5"{dash}/>'
+        )
+        parts.append(
+            f'<text x="{x + 17:.1f}" y="{y0 + 10:.1f}" fill="{LIGHT_SOFT}">{KEY_LABEL[u]}</text>'
+        )
+        x += w
+    parts.append("</g>")
+    i = src.rfind("</svg>")
+    return src[:i] + "  <!-- Color key (docs/images/STYLE.md) -->\n  " + "".join(
+        parts
+    ) + "\n" + src[i:], f"at {x0:.0f},{y0:.0f}"
+
+
+def _text_width(s: str, size: float) -> float:
+    """Width of s in DejaVu Sans Condensed (PIL if present, else an estimate)."""
+    try:
+        from PIL import ImageFont
+
+        font = ImageFont.truetype("DejaVuSansCondensed.ttf", int(size * 4))
+        return font.getlength(s) / 4
+    except (ImportError, OSError):
+        return len(s) * size * 0.52
+
+
+# Hand-placed key positions where the title block has no room: {file: (x, y)}.
+KEY_POS: dict[str, tuple[float, float]] = {
+    "RustyNES_Arch-Blueprint_1-v2.svg": (40, 937),
+    "RustyNES_Arch-Blueprint_2-v2.svg": (700, 800),
+    "apu-blueprint.svg": (1180, 58),
+    "bus-blueprint.svg": (740, 72),
+    "scheduler-blueprint.svg": (850, 86),
+    "datapaths-blueprint.svg": (1090, 86),
+    "divergence-lens-concept.svg": (1210, 84),
+    "mister-blueprint.svg": (420, 121),
+    "mapper-blueprint.svg": (70, 645),
+    "shared-core.svg": (1200, 896),
+    "tool-paths-blueprint.svg": (1180, 103),
+    "cpu-blueprint.svg": (1180, 58),
+    "ppu-blueprint.svg": (950, 46),
+}
+
+
+def main(argv: list[str]) -> int:
+    write = "--check" not in argv
+    key = "--no-key" not in argv
+    for a in argv:
+        if not a.startswith("--"):
+            for line in process(Path(a), write, key):
+                print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

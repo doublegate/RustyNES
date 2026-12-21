@@ -25,9 +25,29 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["blue"][300]  # flowing_palette: a PPU palette test ROM (SFC X blue)
+MUTED = R["red"][500]  # nestest: the CPU test ROM (SFC A red)
 
 # docs/benchmarks.md section 8, "Phase 4", cumulative full_frame (ms per frame).
 LANDINGS = [
@@ -42,8 +62,8 @@ FLOWING = [2.659, 2.379, 2.316, 1.958]
 
 def landings() -> None:
     fig, ax = plt.subplots(figsize=(7.2, 3.4), dpi=100)
-    fig.patch.set_facecolor("white")
-    ax.set_facecolor("white")
+    fig.patch.set_facecolor(P.PAPER)
+    ax.set_facecolor(P.PAPER)
     xs = range(len(LANDINGS))
     width = 0.38
     bars_n = ax.bar(

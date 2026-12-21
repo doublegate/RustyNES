@@ -17,16 +17,16 @@
 
     <!-- Arrowhead markers -->
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#e8eef6"/>
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#FFFFFF"/>
     </marker>
     <marker id="arrow-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1.5 1.5 L 9 5 L 1.5 8.5" fill="none" stroke="#e8eef6" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M 1.5 1.5 L 9 5 L 1.5 8.5" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linejoin="round"/>
     </marker>
 
     <style>
       .bp-text {
         font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .title-main {
         font-size: 26px;
@@ -66,62 +66,62 @@
       }
       .frame-outer {
         fill: none;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.5;
       }
       .frame-inner {
         fill: none;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 0.7;
         stroke-opacity: 0.65;
       }
       .band-box {
         fill: #0f2f57;
         fill-opacity: 0.72;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
       }
       .inner-box {
         fill: #133866;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.1;
       }
       .chip-body {
         fill: #133866;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.3;
       }
       .chip-die {
         fill: none;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 0.7;
         stroke-opacity: 0.45;
       }
       .pin {
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
       }
       .conn {
         fill: none;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
       }
       .conn-dashed {
         fill: none;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
         stroke-dasharray: 5 4;
       }
       .panel-dashed {
         fill: #0f2f57;
         fill-opacity: 0.72;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
         stroke-dasharray: 7 4;
       }
       .gate-box {
         fill: #133866;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
         stroke-dasharray: 5 3;
       }
@@ -137,7 +137,7 @@
   <rect x="26" y="26" width="1548" height="848" class="frame-inner"/>
 
   <!-- Corner registration marks -->
-  <g stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.6">
+  <g stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.6">
     <line x1="20" y1="44" x2="26" y2="44"/>
     <line x1="44" y1="20" x2="44" y2="26"/>
     <line x1="1574" y1="44" x2="1580" y2="44"/>
@@ -153,7 +153,7 @@
   <!-- ================================================================== -->
   <g id="title-block">
     <rect x="40" y="38" width="1520" height="76" class="band-box"/>
-    <line x1="40" y1="42" x2="1560" y2="42" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.45"/>
+    <line x1="40" y1="42" x2="1560" y2="42" stroke="#FFFFFF" stroke-width="0.6" stroke-opacity="0.45"/>
     <text x="64" y="74" class="bp-text title-main">RUSTYNES: ONE CORE, EVERY PLATFORM</text>
     <text x="64" y="100" class="bp-text title-sub">v3.8.0 "Slipstream" - the layers, from the chips to the platforms</text>
   </g>
@@ -166,40 +166,40 @@
     <text x="56" y="154" class="bp-text band-hdr">Layer 5: platforms</text>
 
     <!-- Windows, macOS, Linux (desktop app) -->
-    <rect x="56" y="166" width="240" height="64" class="inner-box"/>
-    <text x="176" y="192" text-anchor="middle" class="bp-text box-title-sm">Windows, macOS, Linux</text>
-    <text x="176" y="214" text-anchor="middle" class="bp-text box-detail">(desktop app)</text>
+    <rect x="56" y="166" width="240" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="176" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">Windows, macOS, Linux</text>
+    <text x="176" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(desktop app)</text>
 
     <!-- Web browser (WebAssembly) -->
-    <rect x="310" y="166" width="204" height="64" class="inner-box"/>
-    <text x="412" y="192" text-anchor="middle" class="bp-text box-title-sm">Web browser</text>
-    <text x="412" y="214" text-anchor="middle" class="bp-text box-detail">(WebAssembly)</text>
+    <rect x="310" y="166" width="204" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="412" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">Web browser</text>
+    <text x="412" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(WebAssembly)</text>
 
     <!-- RetroArch (libretro core) -->
-    <rect x="532" y="166" width="212" height="64" class="inner-box"/>
-    <text x="638" y="192" text-anchor="middle" class="bp-text box-title-sm">RetroArch</text>
-    <text x="638" y="214" text-anchor="middle" class="bp-text box-detail">(libretro core)</text>
+    <rect x="532" y="166" width="212" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="638" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">RetroArch</text>
+    <text x="638" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(libretro core)</text>
 
     <!-- Android (Jetpack Compose app) -->
-    <rect x="762" y="166" width="222" height="64" class="inner-box"/>
-    <text x="873" y="192" text-anchor="middle" class="bp-text box-title-sm">Android</text>
-    <text x="873" y="214" text-anchor="middle" class="bp-text box-detail">(Jetpack Compose app)</text>
+    <rect x="762" y="166" width="222" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="873" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">Android</text>
+    <text x="873" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(Jetpack Compose app)</text>
 
     <!-- iOS / iPadOS (SwiftUI app) -->
-    <rect x="998" y="166" width="222" height="64" class="inner-box"/>
-    <text x="1109" y="192" text-anchor="middle" class="bp-text box-title-sm">iOS / iPadOS</text>
-    <text x="1109" y="214" text-anchor="middle" class="bp-text box-detail">(SwiftUI app)</text>
+    <rect x="998" y="166" width="222" height="64" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="1109" y="192" text-anchor="middle" class="bp-text box-title-sm" style="fill:#31255B">iOS / iPadOS</text>
+    <text x="1109" y="214" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(SwiftUI app)</text>
   </g>
 
   <!-- Arrows: Layer 4 -> Layer 5 (strictly inside y=244..272 gap) -->
   <g id="arrows-4-to-5" class="conn">
     <!-- rustynes-frontend -> desktop & web -->
-    <path d="M 285 272 L 285 258 L 176 258 L 176 246" marker-end="url(#arrow)"/>
+    <path d="M 285 272 L 285 258 L 176 258 L 176 246" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
     <path d="M 285 258 L 412 258 L 412 246" marker-end="url(#arrow)"/>
     <!-- rustynes-libretro -> RetroArch -->
-    <line x1="638" y1="272" x2="638" y2="246" marker-end="url(#arrow)"/>
+    <line x1="638" y1="272" x2="638" y2="246" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
     <!-- rustynes-mobile -> Android & iOS / iPadOS -->
-    <path d="M 991 272 L 991 258 L 873 258 L 873 246" marker-end="url(#arrow)"/>
+    <path d="M 991 272 L 991 258 L 873 258 L 873 246" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
     <path d="M 991 258 L 1109 258 L 1109 246" marker-end="url(#arrow)"/>
   </g>
 
@@ -207,31 +207,31 @@
   <!-- LAYER 4: HOSTS                                                     -->
   <!-- ================================================================== -->
   <g id="layer-4">
-    <rect x="40" y="272" width="1196" height="130" class="band-box"/>
-    <text x="56" y="294" class="bp-text band-hdr">Layer 4: hosts</text>
+    <rect x="40" y="272" width="1196" height="130" class="band-box" style="stroke:#B5ADD2"/>
+    <text x="56" y="294" class="bp-text band-hdr" style="fill:#B5ADD2">Layer 4: hosts</text>
 
     <!-- rustynes-frontend -->
-    <rect x="56" y="308" width="458" height="80" class="inner-box"/>
-    <text x="285" y="340" text-anchor="middle" class="bp-text box-title">rustynes-frontend</text>
-    <text x="285" y="366" text-anchor="middle" class="bp-text box-detail">desktop app and browser build (winit, wgpu, cpal, egui)</text>
+    <rect x="56" y="308" width="458" height="80" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="285" y="340" text-anchor="middle" class="bp-text box-title" style="fill:#31255B">rustynes-frontend</text>
+    <text x="285" y="366" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">desktop app and browser build (winit, wgpu, cpal, egui)</text>
 
     <!-- rustynes-libretro -->
-    <rect x="532" y="308" width="212" height="80" class="inner-box"/>
-    <text x="638" y="340" text-anchor="middle" class="bp-text box-title">rustynes-libretro</text>
-    <text x="638" y="366" text-anchor="middle" class="bp-text box-detail">the RetroArch core</text>
+    <rect x="532" y="308" width="212" height="80" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="638" y="340" text-anchor="middle" class="bp-text box-title" style="fill:#31255B">rustynes-libretro</text>
+    <text x="638" y="366" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the RetroArch core</text>
 
     <!-- rustynes-mobile -->
-    <rect x="762" y="308" width="458" height="80" class="inner-box"/>
-    <text x="991" y="330" text-anchor="middle" class="bp-text box-title">rustynes-mobile</text>
-    <text x="991" y="353" text-anchor="middle" class="bp-text box-detail">the UniFFI bridge, with rustynes-android (JNI)</text>
-    <text x="991" y="374" text-anchor="middle" class="bp-text box-detail">and rustynes-ios (C ABI)</text>
+    <rect x="762" y="308" width="458" height="80" class="inner-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="991" y="330" text-anchor="middle" class="bp-text box-title" style="fill:#31255B">rustynes-mobile</text>
+    <text x="991" y="353" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the UniFFI bridge, with rustynes-android (JNI)</text>
+    <text x="991" y="374" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">and rustynes-ios (C ABI)</text>
   </g>
 
   <!-- Arrows: Layer 3 -> Layer 4 (strictly inside y=402..424 gap) -->
   <g id="arrows-3-to-4" class="conn">
-    <line x1="285" y1="424" x2="285" y2="404" marker-end="url(#arrow)"/>
-    <line x1="638" y1="424" x2="638" y2="404" marker-end="url(#arrow)"/>
-    <line x1="991" y1="424" x2="991" y2="404" marker-end="url(#arrow)"/>
+    <line x1="285" y1="424" x2="285" y2="404" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
+    <line x1="638" y1="424" x2="638" y2="404" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
+    <line x1="991" y1="424" x2="991" y2="404" marker-end="url(#arrow)" style="stroke:#B5ADD2"/>
   </g>
 
   <!-- ================================================================== -->
@@ -247,9 +247,9 @@
     <text x="142" y="508" text-anchor="middle" class="bp-text box-detail">(Lua 5.4)</text>
 
     <!-- rustynes-netplay -->
-    <rect x="242" y="460" width="176" height="64" class="inner-box"/>
-    <text x="330" y="486" text-anchor="middle" class="bp-text box-title-sm">rustynes-netplay</text>
-    <text x="330" y="508" text-anchor="middle" class="bp-text box-detail">(rollback)</text>
+    <rect x="242" y="460" width="176" height="64" class="inner-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
+    <text x="330" y="486" text-anchor="middle" class="bp-text box-title-sm" style="fill:#785F22">rustynes-netplay</text>
+    <text x="330" y="508" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(rollback)</text>
 
     <!-- rustynes-probe -->
     <rect x="432" y="460" width="160" height="64" class="inner-box"/>
@@ -287,10 +287,10 @@
     <rect x="40" y="560" width="1196" height="104" class="band-box"/>
     <text x="56" y="582" class="bp-text band-hdr">Layer 2: the core (no_std + alloc)</text>
 
-    <rect x="56" y="596" width="1164" height="54" class="inner-box"/>
-    <text x="82" y="629" class="bp-text core-title">rustynes-core</text>
-    <line x1="226" y1="606" x2="226" y2="640" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.55"/>
-    <text x="250" y="628" class="bp-text core-detail">Nes, the SystemBus, the scheduler, save states, movies, rewind</text>
+    <rect x="56" y="596" width="1164" height="54" class="inner-box" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
+    <text x="82" y="629" class="bp-text core-title" style="fill:#24242B">rustynes-core</text>
+    <line x1="226" y1="606" x2="226" y2="640" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.55"/>
+    <text x="250" y="628" class="bp-text core-detail" style="fill:#5C547E">NES, the SystemBus, the scheduler, save states, movies, rewind</text>
   </g>
 
   <!-- Arrows: Layer 1 -> Layer 2 (strictly inside y=664..688 gap) -->
@@ -312,112 +312,112 @@
     <g id="chip-cpu">
       <!-- Top & bottom IC pins -->
       <g class="pin">
-        <line x1="86" y1="724" x2="86" y2="736"/>
-        <line x1="116" y1="724" x2="116" y2="736"/>
-        <line x1="146" y1="724" x2="146" y2="736"/>
-        <line x1="176" y1="724" x2="176" y2="736"/>
-        <line x1="206" y1="724" x2="206" y2="736"/>
-        <line x1="236" y1="724" x2="236" y2="736"/>
-        <line x1="266" y1="724" x2="266" y2="736"/>
-        <line x1="86" y1="832" x2="86" y2="844"/>
-        <line x1="116" y1="832" x2="116" y2="844"/>
-        <line x1="146" y1="832" x2="146" y2="844"/>
-        <line x1="176" y1="832" x2="176" y2="844"/>
-        <line x1="206" y1="832" x2="206" y2="844"/>
-        <line x1="236" y1="832" x2="236" y2="844"/>
-        <line x1="266" y1="832" x2="266" y2="844"/>
+        <line x1="86" y1="724" x2="86" y2="736" style="stroke:#E36777"/>
+        <line x1="116" y1="724" x2="116" y2="736" style="stroke:#E36777"/>
+        <line x1="146" y1="724" x2="146" y2="736" style="stroke:#E36777"/>
+        <line x1="176" y1="724" x2="176" y2="736" style="stroke:#E36777"/>
+        <line x1="206" y1="724" x2="206" y2="736" style="stroke:#E36777"/>
+        <line x1="236" y1="724" x2="236" y2="736" style="stroke:#E36777"/>
+        <line x1="266" y1="724" x2="266" y2="736" style="stroke:#E36777"/>
+        <line x1="86" y1="832" x2="86" y2="844" style="stroke:#E36777"/>
+        <line x1="116" y1="832" x2="116" y2="844" style="stroke:#E36777"/>
+        <line x1="146" y1="832" x2="146" y2="844" style="stroke:#E36777"/>
+        <line x1="176" y1="832" x2="176" y2="844" style="stroke:#E36777"/>
+        <line x1="206" y1="832" x2="206" y2="844" style="stroke:#E36777"/>
+        <line x1="236" y1="832" x2="236" y2="844" style="stroke:#E36777"/>
+        <line x1="266" y1="832" x2="266" y2="844" style="stroke:#E36777"/>
       </g>
-      <rect x="56" y="736" width="240" height="96" class="chip-body"/>
-      <rect x="64" y="744" width="224" height="80" class="chip-die"/>
-      <circle cx="74" cy="754" r="3" fill="none" stroke="#e8eef6" stroke-width="0.9"/>
-      <text x="176" y="776" text-anchor="middle" class="bp-text box-title">rustynes-cpu</text>
-      <text x="176" y="802" text-anchor="middle" class="bp-text box-detail">the 6502 core of the 2A03</text>
+      <rect x="56" y="736" width="240" height="96" class="chip-body" style="fill:#F9E1E4;fill-opacity:1;stroke:#D7263D"/>
+      <rect x="64" y="744" width="224" height="80" class="chip-die" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
+      <circle cx="74" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
+      <text x="176" y="776" text-anchor="middle" class="bp-text box-title" style="fill:#851826">rustynes-cpu</text>
+      <text x="176" y="802" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the 6502 core of the 2A03</text>
     </g>
 
     <!-- Chip 2: rustynes-ppu (x=316..556, w=240) -->
     <g id="chip-ppu">
       <g class="pin">
-        <line x1="346" y1="724" x2="346" y2="736"/>
-        <line x1="376" y1="724" x2="376" y2="736"/>
-        <line x1="406" y1="724" x2="406" y2="736"/>
-        <line x1="436" y1="724" x2="436" y2="736"/>
-        <line x1="466" y1="724" x2="466" y2="736"/>
-        <line x1="496" y1="724" x2="496" y2="736"/>
-        <line x1="526" y1="724" x2="526" y2="736"/>
-        <line x1="346" y1="832" x2="346" y2="844"/>
-        <line x1="376" y1="832" x2="376" y2="844"/>
-        <line x1="406" y1="832" x2="406" y2="844"/>
-        <line x1="436" y1="832" x2="436" y2="844"/>
-        <line x1="466" y1="832" x2="466" y2="844"/>
-        <line x1="496" y1="832" x2="496" y2="844"/>
-        <line x1="526" y1="832" x2="526" y2="844"/>
+        <line x1="346" y1="724" x2="346" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="376" y1="724" x2="376" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="406" y1="724" x2="406" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="436" y1="724" x2="436" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="466" y1="724" x2="466" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="496" y1="724" x2="496" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="526" y1="724" x2="526" y2="736" style="stroke:#6C8FD6"/>
+        <line x1="346" y1="832" x2="346" y2="844" style="stroke:#6C8FD6"/>
+        <line x1="376" y1="832" x2="376" y2="844" style="stroke:#6C8FD6"/>
+        <line x1="406" y1="832" x2="406" y2="844" style="stroke:#6C8FD6"/>
+        <line x1="436" y1="832" x2="436" y2="844" style="stroke:#6C8FD6"/>
+        <line x1="466" y1="832" x2="466" y2="844" style="stroke:#6C8FD6"/>
+        <line x1="496" y1="832" x2="496" y2="844" style="stroke:#6C8FD6"/>
+        <line x1="526" y1="832" x2="526" y2="844" style="stroke:#6C8FD6"/>
       </g>
-      <rect x="316" y="736" width="240" height="96" class="chip-body"/>
-      <rect x="324" y="744" width="224" height="80" class="chip-die"/>
-      <circle cx="334" cy="754" r="3" fill="none" stroke="#e8eef6" stroke-width="0.9"/>
-      <text x="436" y="776" text-anchor="middle" class="bp-text box-title">rustynes-ppu</text>
-      <text x="436" y="802" text-anchor="middle" class="bp-text box-detail">the 2C02 and the RGB PPUs</text>
+      <rect x="316" y="736" width="240" height="96" class="chip-body" style="fill:#E2E9F7;fill-opacity:1;stroke:#2D5FC4"/>
+      <rect x="324" y="744" width="224" height="80" class="chip-die" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+      <circle cx="334" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
+      <text x="436" y="776" text-anchor="middle" class="bp-text box-title" style="fill:#1C3B7A">rustynes-ppu</text>
+      <text x="436" y="802" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the 2C02 and the RGB PPUs</text>
     </g>
 
     <!-- Chip 3: rustynes-apu (x=576..886, w=310) -->
     <g id="chip-apu">
       <g class="pin">
-        <line x1="606" y1="724" x2="606" y2="736"/>
-        <line x1="638" y1="724" x2="638" y2="736"/>
-        <line x1="670" y1="724" x2="670" y2="736"/>
-        <line x1="702" y1="724" x2="702" y2="736"/>
-        <line x1="734" y1="724" x2="734" y2="736"/>
-        <line x1="766" y1="724" x2="766" y2="736"/>
-        <line x1="798" y1="724" x2="798" y2="736"/>
-        <line x1="830" y1="724" x2="830" y2="736"/>
-        <line x1="862" y1="724" x2="862" y2="736"/>
-        <line x1="606" y1="832" x2="606" y2="844"/>
-        <line x1="638" y1="832" x2="638" y2="844"/>
-        <line x1="670" y1="832" x2="670" y2="844"/>
-        <line x1="702" y1="832" x2="702" y2="844"/>
-        <line x1="734" y1="832" x2="734" y2="844"/>
-        <line x1="766" y1="832" x2="766" y2="844"/>
-        <line x1="798" y1="832" x2="798" y2="844"/>
-        <line x1="830" y1="832" x2="830" y2="844"/>
-        <line x1="862" y1="832" x2="862" y2="844"/>
+        <line x1="606" y1="724" x2="606" y2="736" style="stroke:#5DAB80"/>
+        <line x1="638" y1="724" x2="638" y2="736" style="stroke:#5DAB80"/>
+        <line x1="670" y1="724" x2="670" y2="736" style="stroke:#5DAB80"/>
+        <line x1="702" y1="724" x2="702" y2="736" style="stroke:#5DAB80"/>
+        <line x1="734" y1="724" x2="734" y2="736" style="stroke:#5DAB80"/>
+        <line x1="766" y1="724" x2="766" y2="736" style="stroke:#5DAB80"/>
+        <line x1="798" y1="724" x2="798" y2="736" style="stroke:#5DAB80"/>
+        <line x1="830" y1="724" x2="830" y2="736" style="stroke:#5DAB80"/>
+        <line x1="862" y1="724" x2="862" y2="736" style="stroke:#5DAB80"/>
+        <line x1="606" y1="832" x2="606" y2="844" style="stroke:#5DAB80"/>
+        <line x1="638" y1="832" x2="638" y2="844" style="stroke:#5DAB80"/>
+        <line x1="670" y1="832" x2="670" y2="844" style="stroke:#5DAB80"/>
+        <line x1="702" y1="832" x2="702" y2="844" style="stroke:#5DAB80"/>
+        <line x1="734" y1="832" x2="734" y2="844" style="stroke:#5DAB80"/>
+        <line x1="766" y1="832" x2="766" y2="844" style="stroke:#5DAB80"/>
+        <line x1="798" y1="832" x2="798" y2="844" style="stroke:#5DAB80"/>
+        <line x1="830" y1="832" x2="830" y2="844" style="stroke:#5DAB80"/>
+        <line x1="862" y1="832" x2="862" y2="844" style="stroke:#5DAB80"/>
       </g>
-      <rect x="576" y="736" width="310" height="96" class="chip-body"/>
-      <rect x="584" y="744" width="294" height="80" class="chip-die"/>
-      <circle cx="594" cy="754" r="3" fill="none" stroke="#e8eef6" stroke-width="0.9"/>
-      <text x="731" y="766" text-anchor="middle" class="bp-text box-title">rustynes-apu</text>
-      <text x="731" y="790" text-anchor="middle" class="bp-text box-detail">the five channels, the mixer,</text>
-      <text x="731" y="811" text-anchor="middle" class="bp-text box-detail">the VRC7 and EPSM synthesis</text>
+      <rect x="576" y="736" width="310" height="96" class="chip-body" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A"/>
+      <rect x="584" y="744" width="294" height="80" class="chip-die" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
+      <circle cx="594" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
+      <text x="731" y="766" text-anchor="middle" class="bp-text box-title" style="fill:#0E542E">rustynes-apu</text>
+      <text x="731" y="790" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the five channels, the mixer,</text>
+      <text x="731" y="811" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">the VRC7 and EPSM synthesis</text>
     </g>
 
     <!-- Arrow: rustynes-mappers -> rustynes-apu (in 44px gap x=886..930) -->
-    <line x1="930" y1="784" x2="888" y2="784" class="conn" marker-end="url(#arrow)"/>
+    <line x1="930" y1="784" x2="888" y2="784" class="conn" marker-end="url(#arrow)" style="stroke:#F2B21C"/>
 
     <!-- Chip 4: rustynes-mappers (x=930..1220, w=290) -->
     <g id="chip-mappers">
       <g class="pin">
-        <line x1="960" y1="724" x2="960" y2="736"/>
-        <line x1="992" y1="724" x2="992" y2="736"/>
-        <line x1="1024" y1="724" x2="1024" y2="736"/>
-        <line x1="1056" y1="724" x2="1056" y2="736"/>
-        <line x1="1088" y1="724" x2="1088" y2="736"/>
-        <line x1="1120" y1="724" x2="1120" y2="736"/>
-        <line x1="1152" y1="724" x2="1152" y2="736"/>
-        <line x1="1184" y1="724" x2="1184" y2="736"/>
-        <line x1="960" y1="832" x2="960" y2="844"/>
-        <line x1="992" y1="832" x2="992" y2="844"/>
-        <line x1="1024" y1="832" x2="1024" y2="844"/>
-        <line x1="1056" y1="832" x2="1056" y2="844"/>
-        <line x1="1088" y1="832" x2="1088" y2="844"/>
-        <line x1="1120" y1="832" x2="1120" y2="844"/>
-        <line x1="1152" y1="832" x2="1152" y2="844"/>
-        <line x1="1184" y1="832" x2="1184" y2="844"/>
+        <line x1="960" y1="724" x2="960" y2="736" style="stroke:#F2B21C"/>
+        <line x1="992" y1="724" x2="992" y2="736" style="stroke:#F2B21C"/>
+        <line x1="1024" y1="724" x2="1024" y2="736" style="stroke:#F2B21C"/>
+        <line x1="1056" y1="724" x2="1056" y2="736" style="stroke:#F2B21C"/>
+        <line x1="1088" y1="724" x2="1088" y2="736" style="stroke:#F2B21C"/>
+        <line x1="1120" y1="724" x2="1120" y2="736" style="stroke:#F2B21C"/>
+        <line x1="1152" y1="724" x2="1152" y2="736" style="stroke:#F2B21C"/>
+        <line x1="1184" y1="724" x2="1184" y2="736" style="stroke:#F2B21C"/>
+        <line x1="960" y1="832" x2="960" y2="844" style="stroke:#F2B21C"/>
+        <line x1="992" y1="832" x2="992" y2="844" style="stroke:#F2B21C"/>
+        <line x1="1024" y1="832" x2="1024" y2="844" style="stroke:#F2B21C"/>
+        <line x1="1056" y1="832" x2="1056" y2="844" style="stroke:#F2B21C"/>
+        <line x1="1088" y1="832" x2="1088" y2="844" style="stroke:#F2B21C"/>
+        <line x1="1120" y1="832" x2="1120" y2="844" style="stroke:#F2B21C"/>
+        <line x1="1152" y1="832" x2="1152" y2="844" style="stroke:#F2B21C"/>
+        <line x1="1184" y1="832" x2="1184" y2="844" style="stroke:#F2B21C"/>
       </g>
-      <rect x="930" y="736" width="290" height="96" class="chip-body"/>
-      <rect x="938" y="744" width="274" height="80" class="chip-die"/>
-      <circle cx="948" cy="754" r="3" fill="none" stroke="#e8eef6" stroke-width="0.9"/>
-      <text x="1075" y="766" text-anchor="middle" class="bp-text box-title">rustynes-mappers</text>
-      <text x="1075" y="790" text-anchor="middle" class="bp-text box-detail">265 mapper families</text>
-      <text x="1075" y="811" text-anchor="middle" class="bp-text box-detail">(uses the APU's sound chips)</text>
+      <rect x="930" y="736" width="290" height="96" class="chip-body" style="fill:#FDF4DF;fill-opacity:1;stroke:#F2B21C"/>
+      <rect x="938" y="744" width="274" height="80" class="chip-die" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+      <circle cx="948" cy="754" r="3" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
+      <text x="1075" y="766" text-anchor="middle" class="bp-text box-title" style="fill:#7E5D0F">rustynes-mappers</text>
+      <text x="1075" y="790" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">265 mapper families</text>
+      <text x="1075" y="811" text-anchor="middle" class="bp-text box-detail" style="fill:#24242B">(uses the APU's sound chips)</text>
     </g>
   </g>
 
@@ -427,61 +427,61 @@
   <g id="beside-the-stack">
     <rect x="1264" y="132" width="296" height="724" class="panel-dashed"/>
     <text x="1284" y="158" class="bp-text band-hdr">Beside the stack</text>
-    <line x1="1280" y1="172" x2="1544" y2="172" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.5"/>
+    <line x1="1280" y1="172" x2="1544" y2="172" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.5"/>
 
     <!-- MiSTer FPGA QFP chip outline with pins on all 4 sides -->
     <g id="chip-mister">
       <!-- Top & bottom pins -->
       <g class="pin">
-        <line x1="1324" y1="216" x2="1324" y2="230"/>
-        <line x1="1349" y1="216" x2="1349" y2="230"/>
-        <line x1="1374" y1="216" x2="1374" y2="230"/>
-        <line x1="1399" y1="216" x2="1399" y2="230"/>
-        <line x1="1425" y1="216" x2="1425" y2="230"/>
-        <line x1="1450" y1="216" x2="1450" y2="230"/>
-        <line x1="1475" y1="216" x2="1475" y2="230"/>
-        <line x1="1500" y1="216" x2="1500" y2="230"/>
+        <line x1="1324" y1="216" x2="1324" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1349" y1="216" x2="1349" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1374" y1="216" x2="1374" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1399" y1="216" x2="1399" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1425" y1="216" x2="1425" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1450" y1="216" x2="1450" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1475" y1="216" x2="1475" y2="230" style="stroke:#D0A1A8"/>
+        <line x1="1500" y1="216" x2="1500" y2="230" style="stroke:#D0A1A8"/>
 
-        <line x1="1324" y1="430" x2="1324" y2="444"/>
-        <line x1="1349" y1="430" x2="1349" y2="444"/>
-        <line x1="1374" y1="430" x2="1374" y2="444"/>
-        <line x1="1399" y1="430" x2="1399" y2="444"/>
-        <line x1="1425" y1="430" x2="1425" y2="444"/>
-        <line x1="1450" y1="430" x2="1450" y2="444"/>
-        <line x1="1475" y1="430" x2="1475" y2="444"/>
-        <line x1="1500" y1="430" x2="1500" y2="444"/>
+        <line x1="1324" y1="430" x2="1324" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1349" y1="430" x2="1349" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1374" y1="430" x2="1374" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1399" y1="430" x2="1399" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1425" y1="430" x2="1425" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1450" y1="430" x2="1450" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1475" y1="430" x2="1475" y2="444" style="stroke:#D0A1A8"/>
+        <line x1="1500" y1="430" x2="1500" y2="444" style="stroke:#D0A1A8"/>
 
         <!-- Left & right pins -->
-        <line x1="1290" y1="252" x2="1304" y2="252"/>
-        <line x1="1290" y1="278" x2="1304" y2="278"/>
-        <line x1="1290" y1="304" x2="1304" y2="304"/>
-        <line x1="1290" y1="330" x2="1304" y2="330"/>
-        <line x1="1290" y1="356" x2="1304" y2="356"/>
-        <line x1="1290" y1="382" x2="1304" y2="382"/>
-        <line x1="1290" y1="408" x2="1304" y2="408"/>
+        <line x1="1290" y1="252" x2="1304" y2="252" style="stroke:#D0A1A8"/>
+        <line x1="1290" y1="278" x2="1304" y2="278" style="stroke:#D0A1A8"/>
+        <line x1="1290" y1="304" x2="1304" y2="304" style="stroke:#D0A1A8"/>
+        <line x1="1290" y1="330" x2="1304" y2="330" style="stroke:#D0A1A8"/>
+        <line x1="1290" y1="356" x2="1304" y2="356" style="stroke:#D0A1A8"/>
+        <line x1="1290" y1="382" x2="1304" y2="382" style="stroke:#D0A1A8"/>
+        <line x1="1290" y1="408" x2="1304" y2="408" style="stroke:#D0A1A8"/>
 
-        <line x1="1520" y1="252" x2="1534" y2="252"/>
-        <line x1="1520" y1="278" x2="1534" y2="278"/>
-        <line x1="1520" y1="304" x2="1534" y2="304"/>
-        <line x1="1520" y1="330" x2="1534" y2="330"/>
-        <line x1="1520" y1="356" x2="1534" y2="356"/>
-        <line x1="1520" y1="382" x2="1534" y2="382"/>
-        <line x1="1520" y1="408" x2="1534" y2="408"/>
+        <line x1="1520" y1="252" x2="1534" y2="252" style="stroke:#D0A1A8"/>
+        <line x1="1520" y1="278" x2="1534" y2="278" style="stroke:#D0A1A8"/>
+        <line x1="1520" y1="304" x2="1534" y2="304" style="stroke:#D0A1A8"/>
+        <line x1="1520" y1="330" x2="1534" y2="330" style="stroke:#D0A1A8"/>
+        <line x1="1520" y1="356" x2="1534" y2="356" style="stroke:#D0A1A8"/>
+        <line x1="1520" y1="382" x2="1534" y2="382" style="stroke:#D0A1A8"/>
+        <line x1="1520" y1="408" x2="1534" y2="408" style="stroke:#D0A1A8"/>
       </g>
 
-      <rect x="1304" y="230" width="216" height="200" class="chip-body"/>
-      <rect x="1316" y="242" width="192" height="176" class="chip-die"/>
-      <circle cx="1328" cy="254" r="3.5" fill="none" stroke="#e8eef6" stroke-width="0.9"/>
+      <rect x="1304" y="230" width="216" height="200" class="chip-body" style="fill:#EFE0E2;fill-opacity:1;stroke:#8E1F2F"/>
+      <rect x="1316" y="242" width="192" height="176" class="chip-die" style="fill:#D0A1A8;fill-opacity:1;stroke:#8E1F2F"/>
+      <circle cx="1328" cy="254" r="3.5" fill="none" stroke="#FFFFFF" stroke-width="0.9"/>
 
-      <text x="1412" y="314" text-anchor="middle" class="bp-text core-title">MiSTer FPGA core</text>
-      <text x="1412" y="346" text-anchor="middle" class="bp-text core-detail">a separate</text>
-      <text x="1412" y="368" text-anchor="middle" class="bp-text core-detail">SystemVerilog core</text>
+      <text x="1412" y="314" text-anchor="middle" class="bp-text core-title" style="fill:#58131D">MiSTer FPGA core</text>
+      <text x="1412" y="346" text-anchor="middle" class="bp-text core-detail" style="fill:#24242B">a separate</text>
+      <text x="1412" y="368" text-anchor="middle" class="bp-text core-detail" style="fill:#24242B">SystemVerilog core</text>
     </g>
 
     <!-- Trace-check gate (chamfered polygon, aligned with Layer 2) -->
     <polygon points="1298,556 1526,556 1540,570 1540,654 1526,668 1298,668 1284,654 1284,570" class="gate-box"/>
     <text x="1412" y="590" text-anchor="middle" class="bp-text box-detail">checked against golden traces</text>
-    <text x="1412" y="613" text-anchor="middle" class="bp-text box-detail">from rustynes-cosim</text>
+    <text x="1412" y="613" text-anchor="middle" class="bp-text box-detail" style="fill:#D0A1A8">from rustynes-cosim</text>
     <text x="1412" y="636" text-anchor="middle" class="bp-text box-detail">(outside the workspace)</text>
 
     <!-- Dashed arrows: Layer 2 -> trace-check gate -> MiSTer FPGA core -->
@@ -490,7 +490,9 @@
 
     <!-- Separation note box (aligned with Layer 1) -->
     <rect x="1284" y="744" width="256" height="80" class="gate-box"/>
-    <text x="1412" y="778" text-anchor="middle" class="bp-text box-title-sm">not built from</text>
+    <text x="1412" y="778" text-anchor="middle" class="bp-text box-title-sm">Not built from</text>
     <text x="1412" y="800" text-anchor="middle" class="bp-text box-title-sm">the Rust code</text>
   </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1066.7" y="70.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1083.7" y="80.0" fill="#D3D8E0">cpu</text><rect x="1117.7" y="70.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1134.7" y="80.0" fill="#D3D8E0">ppu</text><rect x="1169.5" y="70.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1186.5" y="80.0" fill="#D3D8E0">apu</text><rect x="1221.2" y="70.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1238.2" y="80.0" fill="#D3D8E0">cartridge</text><rect x="1299.1" y="70.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1316.1" y="80.0" fill="#D3D8E0">bus</text><rect x="1349.8" y="70.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1366.8" y="80.0" fill="#D3D8E0">frontend</text><rect x="1425.0" y="70.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1442.0" y="80.0" fill="#D3D8E0">service</text><rect x="1493.4" y="70.0" width="12" height="12" fill="#D0A1A8" stroke="#8E1F2F" stroke-width="1.5"/><text x="1510.4" y="80.0" fill="#D3D8E0">mister</text></g>
 </svg>

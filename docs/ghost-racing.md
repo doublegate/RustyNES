@@ -52,7 +52,7 @@ appear under them.
 A run, from recording to racing it:
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart LR
   R["Record a Run<br/>(from power-on)"]
   R -- "goal reached" --> K1["Kept if among the<br/>five fastest"]
@@ -64,6 +64,17 @@ flowchart LR
   P --> G["Ghost drawn<br/>beside your run"]
   G -- "RAM hash checked<br/>every 30 frames" --> C["Match: the race goes on"]
   G -- "after an update,<br/>no match" --> S["Ghost stops before a wrong<br/>frame; its time stays listed"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
+  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
+  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
+  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
+  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
+  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
+  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
+  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
 ```
 
 How the two consoles are built, and how the online half works, is drawn in [modern-features.md](modern-features.md#ghost-racing). Source of this figure: the sections below and `crates/rustynes-frontend/src/race/`.

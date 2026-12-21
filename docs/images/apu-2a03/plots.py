@@ -27,11 +27,31 @@ plt.rcParams.update(
         "axes.spines.left": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-BLUE = "#3d6fa8"
-AMBER = "#c98a2b"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["green"][500]  # quarter frame: the APU
+MUTED = R["gray"][300]
+BLUE = R["green"][700]  # half frame: the APU, a darker step
+AMBER = P.LIGHT_LINE["lavender"]  # the frame IRQ: a bus signal
 
 # (CPU cycle, quarter frame, half frame, frame IRQ flag set)
 FOUR_STEP = [

@@ -18,65 +18,65 @@
       <line x1="0" y1="0" x2="0" y2="8" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.22"/>
     </pattern>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e8eef6"/>
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#FFFFFF"/>
     </marker>
   </defs>
 
   <style>
     text {
       font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
-      fill: #e8eef6;
+      fill: #FFFFFF;
     }
     .panel {
       fill: #0f2f57;
       fill-opacity: 0.72;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.2;
     }
     .panel-divider {
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 0.9;
       stroke-opacity: 0.65;
     }
     .inner-box {
       fill: #0f2f57;
       fill-opacity: 0.85;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1;
       stroke-opacity: 0.8;
     }
     .bar {
-      fill: #e8eef6;
+      fill: #FFFFFF;
       fill-opacity: 0.18;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.2;
     }
     .bar-emphasis {
-      fill: #e8eef6;
+      fill: #FFFFFF;
       fill-opacity: 0.28;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.3;
     }
     .bar-budget {
       fill: url(#hatch);
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.2;
       stroke-dasharray: 5 3;
     }
     .axis {
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.1;
       stroke-opacity: 0.85;
     }
     .ref-line {
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.1;
       stroke-dasharray: 6 4;
       stroke-opacity: 0.8;
     }
     .connector {
       fill: none;
-      stroke: #e8eef6;
+      stroke: #FFFFFF;
       stroke-width: 1.3;
     }
     .title {
@@ -116,19 +116,19 @@
   <rect x="0" y="0" width="1600" height="900" fill="url(#grid-major)"/>
 
   <!-- Double Outer Engineering Border -->
-  <rect x="24" y="24" width="1552" height="852" fill="none" stroke="#e8eef6" stroke-width="1.6"/>
-  <rect x="30" y="30" width="1540" height="840" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.7"/>
+  <rect x="24" y="24" width="1552" height="852" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>
+  <rect x="30" y="30" width="1540" height="840" fill="none" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.7"/>
 
   <!-- Corner Registration Marks -->
-  <path d="M 30 46 L 46 46 L 46 30" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
-  <path d="M 1570 46 L 1554 46 L 1554 30" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
-  <path d="M 30 854 L 46 854 L 46 870" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
-  <path d="M 1570 854 L 1554 854 L 1554 870" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 30 46 L 46 46 L 46 30" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 1570 46 L 1554 46 L 1554 30" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 30 854 L 46 854 L 46 870" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 1570 854 L 1554 854 L 1554 870" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.7"/>
 
   <!-- TITLE BLOCK -->
   <g id="title-block">
     <rect x="50" y="48" width="1500" height="92" class="panel"/>
-    <line x1="58" y1="56" x2="58" y2="132" stroke="#e8eef6" stroke-width="2.5"/>
+    <line x1="58" y1="56" x2="58" y2="132" stroke="#FFFFFF" stroke-width="2.5"/>
     <text x="76" y="88" class="title">RUSTYNES PERFORMANCE: MEASURE, THEN DECIDE</text>
     <text x="76" y="120" class="subtitle">v3.8.0 "Slipstream" - frame cost and the measurement rules</text>
   </g>
@@ -183,23 +183,23 @@
 
     <!-- Scale: 7.0 px per 1% -->
     <!-- PPU 52.1% -> 365 px -->
-    <text x="1058" y="240" text-anchor="end" class="label-strong">PPU</text>
-    <rect x="1070" y="224" width="365" height="22" class="bar-emphasis"/>
+    <text x="1058" y="240" text-anchor="end" class="label-strong" style="fill:#A7BCE6">PPU</text>
+    <rect x="1070" y="224" width="365" height="22" class="bar-emphasis" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
     <text x="1447" y="240" class="label-strong">52.1%</text>
 
     <!-- APU 18.7% -> 131 px -->
-    <text x="1058" y="280" text-anchor="end" class="label">APU</text>
-    <rect x="1070" y="264" width="131" height="22" class="bar"/>
+    <text x="1058" y="280" text-anchor="end" class="label" style="fill:#9ECDB3">APU</text>
+    <rect x="1070" y="264" width="131" height="22" class="bar" style="fill:#9ECDB3;fill-opacity:1;stroke:#17874A"/>
     <text x="1213" y="280" class="label">18.7%</text>
 
     <!-- CPU 10.1% -> 71 px -->
-    <text x="1058" y="320" text-anchor="end" class="label">CPU</text>
-    <rect x="1070" y="304" width="71" height="22" class="bar"/>
+    <text x="1058" y="320" text-anchor="end" class="label" style="fill:#EEA4AE">CPU</text>
+    <rect x="1070" y="304" width="71" height="22" class="bar" style="fill:#EEA4AE;fill-opacity:1;stroke:#D7263D"/>
     <text x="1153" y="320" class="label">10.1%</text>
 
     <!-- bus and scheduler 9.9% -> 69 px -->
-    <text x="1058" y="360" text-anchor="end" class="label">bus and scheduler</text>
-    <rect x="1070" y="344" width="69" height="22" class="bar"/>
+    <text x="1058" y="360" text-anchor="end" class="label" style="fill:#BAB1E2">bus and scheduler</text>
+    <rect x="1070" y="344" width="69" height="22" class="bar" style="fill:#D5D0EE;fill-opacity:1;stroke:#9C8FD6"/>
     <text x="1151" y="360" class="label">9.9%</text>
 
     <!-- std inlined 6.7% -> 47 px -->
@@ -208,8 +208,8 @@
     <text x="1129" y="400" class="label">6.7%</text>
 
     <!-- mappers 2.5% -> 18 px -->
-    <text x="1058" y="440" text-anchor="end" class="label">mappers</text>
-    <rect x="1070" y="424" width="18" height="22" class="bar"/>
+    <text x="1058" y="440" text-anchor="end" class="label" style="fill:#F2B21C">mappers</text>
+    <rect x="1070" y="424" width="18" height="22" class="bar" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
     <text x="1100" y="440" class="label">2.5%</text>
   </g>
 
@@ -217,11 +217,11 @@
   <g id="panel-rules">
     <rect x="50" y="510" width="1500" height="180" class="panel"/>
     <line x1="50" y1="548" x2="1550" y2="548" class="panel-divider"/>
-    <text x="70" y="534" class="panel-heading">The rules</text>
+    <text x="70" y="534" class="panel-heading">Rules</text>
 
     <!-- Step 1 -->
     <rect x="74" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="74" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="74" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
     <text x="90" y="586" text-anchor="middle" class="label-strong">1</text>
     <text x="88" y="614" class="label-sm-strong">Profile first</text>
     <text x="88" y="634" class="label-sm">(frame_breakdown.sh,</text>
@@ -232,7 +232,7 @@
 
     <!-- Step 2 -->
     <rect x="372" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="372" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="372" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
     <text x="388" y="586" text-anchor="middle" class="label-strong">2</text>
     <text x="386" y="632" class="label-sm-strong">One change at a time</text>
 
@@ -241,7 +241,7 @@
 
     <!-- Step 3 -->
     <rect x="670" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="670" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="670" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
     <text x="686" y="586" text-anchor="middle" class="label-strong">3</text>
     <text x="684" y="622" class="label-sm-strong">Byte-identical output</text>
     <text x="684" y="644" class="label-sm">(test ROMs, goldens)</text>
@@ -251,7 +251,7 @@
 
     <!-- Step 4 -->
     <rect x="968" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="968" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="968" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
     <text x="984" y="586" text-anchor="middle" class="label-strong">4</text>
     <text x="982" y="614" class="label-sm">ab_check.sh against the</text>
     <text x="982" y="634" class="label-sm">reference, with its</text>
@@ -262,7 +262,7 @@
 
     <!-- Step 5 -->
     <rect x="1266" y="568" width="260" height="102" class="inner-box"/>
-    <rect x="1266" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <rect x="1266" y="568" width="32" height="26" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="1"/>
     <text x="1282" y="586" text-anchor="middle" class="label-strong">5</text>
     <text x="1280" y="622" class="label-sm-strong">Adopt or reject, and</text>
     <text x="1280" y="644" class="label-sm-strong">record the number</text>
@@ -275,15 +275,15 @@
     <text x="70" y="734" class="panel-heading">v3.8.0 against v3.7.6</text>
 
     <rect x="70" y="762" width="700" height="34" class="inner-box"/>
-    <text x="86" y="784" class="label-strong">instructions per frame +0.30% to +0.78%</text>
+    <text x="86" y="784" class="label-strong">Instructions per frame +0.30% to +0.78%</text>
     <!-- Visual scale strip: full width 240 px = 2%; +0.30% to +0.78% = x 546..604 -->
-    <line x1="510" y1="779" x2="750" y2="779" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.45"/>
-    <line x1="510" y1="772" x2="510" y2="786" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.7"/>
-    <line x1="750" y1="772" x2="750" y2="786" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.7"/>
+    <line x1="510" y1="779" x2="750" y2="779" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.45"/>
+    <line x1="510" y1="772" x2="510" y2="786" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.7"/>
+    <line x1="750" y1="772" x2="750" y2="786" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.7"/>
     <rect x="546" y="773" width="58" height="12" class="bar-emphasis"/>
 
     <rect x="70" y="804" width="700" height="34" class="inner-box"/>
-    <text x="86" y="826" class="label">no timing verdict; nothing slower than about 2% reproduces</text>
+    <text x="86" y="826" class="label">No timing verdict; nothing slower than about 2% reproduces</text>
   </g>
 
   <!-- PANEL 5: CI GATES -->
@@ -293,9 +293,11 @@
     <text x="830" y="734" class="panel-heading">CI gates</text>
 
     <rect x="830" y="762" width="700" height="34" class="inner-box"/>
-    <text x="846" y="784" class="label-strong">absolute ceiling: 10 ms a frame</text>
+    <text x="846" y="784" class="label-strong">Absolute ceiling: 10 ms a frame</text>
 
     <rect x="830" y="804" width="700" height="34" class="inner-box"/>
-    <text x="846" y="826" class="label">relative check: no more than 10% slower than the base commit</text>
+    <text x="846" y="826" class="label">Relative check: no more than 10% slower than the base commit</text>
   </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1264.9" y="88.0" width="12" height="12" fill="#EEA4AE" stroke="#D7263D" stroke-width="1.5"/><text x="1281.9" y="98.0" fill="#D3D8E0">cpu</text><rect x="1315.9" y="88.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1332.9" y="98.0" fill="#D3D8E0">ppu</text><rect x="1367.7" y="88.0" width="12" height="12" fill="#9ECDB3" stroke="#17874A" stroke-width="1.5"/><text x="1384.7" y="98.0" fill="#D3D8E0">apu</text><rect x="1419.4" y="88.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1436.4" y="98.0" fill="#D3D8E0">cartridge</text><rect x="1497.3" y="88.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1514.3" y="98.0" fill="#D3D8E0">bus</text></g>
 </svg>

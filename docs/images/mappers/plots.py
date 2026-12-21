@@ -31,15 +31,35 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-BLUE = "#3d6fa8"
-AMBER = "#c98a2b"
-PALE_GREEN = "#8fbf9f"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["yellow"][500]  # Core: the cartridge, saturated
+MUTED = R["yellow"][200]  # BestEffort
+BLUE = R["blue"][300]  # CIRAM page B: the console's PPU RAM
+AMBER = R["yellow"][500]  # four-screen RAM on the cartridge
+PALE_GREEN = R["yellow"][300]  # Curated
 
 TIERS = [
-    ("Core", 51, ACCENT, "white"),
+    ("Core", 51, ACCENT, INK),
     ("Curated", 130, PALE_GREEN, INK),
     ("BestEffort", 84, MUTED, INK),
 ]
@@ -59,7 +79,7 @@ def tiers():
     fig, ax = plt.subplots(figsize=(7.6, 1.9))
     left = 0
     for name, n, colour, text in TIERS:
-        ax.barh(0, n, left=left, color=colour, edgecolor="white", lw=1.5)
+        ax.barh(0, n, left=left, color=colour, edgecolor=P.PAPER, lw=1.5)
         ax.text(left + n / 2, 0, f"{name}\n{n}", ha="center", va="center", color=text, fontsize=8.5)
         left += n
     total = left
@@ -106,10 +126,10 @@ ARRANGEMENTS = [
     ("Four screens (v3.8.0)", ["A", "B", "C", "D"]),
 ]
 PAGE_STYLE = {
-    "A": (ACCENT, "white", "CIRAM\npage A"),
-    "B": (BLUE, "white", "CIRAM\npage B"),
+    "A": (R["blue"][500], "white", "CIRAM\npage A"),
+    "B": (BLUE, INK, "CIRAM\npage B"),
     "C": (AMBER, INK, "four-screen\nRAM, 1st KiB"),
-    "D": ("#e0b46e", INK, "four-screen\nRAM, 2nd KiB"),
+    "D": (R["yellow"][200], INK, "four-screen\nRAM, 2nd KiB"),
 }
 ADDR = ["$2000", "$2400", "$2800", "$2C00"]
 
@@ -124,7 +144,7 @@ def nametables():
         for i, page in enumerate(pages):
             col, row = i % 2, 1 - i // 2
             colour, text, label = PAGE_STYLE[page]
-            ax.add_patch(Rectangle((col, row), 1, 1, facecolor=colour, edgecolor="white", lw=2))
+            ax.add_patch(Rectangle((col, row), 1, 1, facecolor=colour, edgecolor=P.PAPER, lw=2))
             ax.text(
                 col + 0.5,
                 row + 0.62,

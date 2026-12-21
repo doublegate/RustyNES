@@ -5,30 +5,40 @@
 // `cargo metadata --no-deps` at v3.8.0. Render: dot -Tsvg crates.dot -o crates.svg
 // An arrow points from a crate to a crate it depends on.
 digraph crates {
-  graph [rankdir=LR, fontname="Helvetica", fontsize=12, nodesep=0.12, ranksep=0.55,
+  graph [rankdir=LR, fontname="DejaVu Sans", fontsize=12, bgcolor="#F8F9FB", fontcolor="#24242B", nodesep=0.12, ranksep=0.55,
          labelloc=t,
-         label=<RustyNES v3.8.0 workspace: an arrow points to a dependency<BR/><FONT COLOR="#3b7a57">green box: the no_std chip stack (core + alloc)</FONT>   <FONT COLOR="#6a5a8c">purple box: headless tools over the core</FONT>   <FONT COLOR="#8c5a3c">brown box: hosts</FONT>>];
-  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10,
-         fillcolor="#eef2f7", color="#51606f"];
-  edge  [color="#7a8794", arrowsize=0.6];
+         label=<RustyNES v3.8.0 workspace: an arrow points to a dependency<BR/><FONT COLOR="#24242B">dark box: the no_std chip stack (core + alloc)</FONT>   <FONT COLOR="#55545E">gray box: headless tools over the core</FONT>   <FONT COLOR="#4F3C93">purple box: hosts</FONT>   (node colors: the subjects in docs/images/STYLE.md)>];
+  node  [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=10,
+         fillcolor="#EFEFF1", color="#58575E", fontcolor="#24242B"];
+  edge  [color="#8E8D98", arrowsize=0.6];
 
   subgraph cluster_chips {
-    label=""; style="rounded,dashed"; color="#3b7a57"; fontcolor="#3b7a57";
+    label=""; style="rounded,dashed"; color="#24242B"; fontcolor="#24242B";
     "rustynes-cpu"; "rustynes-ppu"; "rustynes-apu"; "rustynes-mappers"; "rustynes-core";
   }
-  "rustynes-core" [fillcolor="#d8eedd", penwidth=1.6];
+  "rustynes-core" [fillcolor="#F1EFF9", color="#615985", penwidth=1.6];
+  "rustynes-cpu" [fillcolor="#F9E1E4", color="#D7263D"];
+  "rustynes-ppu" [fillcolor="#E2E9F7", color="#2D5FC4"];
+  "rustynes-apu" [fillcolor="#DFEEE6", color="#17874A"];
+  "rustynes-mappers" [fillcolor="#FDF4DF", color="#805E0F"];
+  "rustynes-netplay" [fillcolor="#FBF4E4", color="#7B6123"];
+  "rustynes-hdpack" [fillcolor="#E2E9F7", color="#2D5FC4"];
+  "rustynes-gfx-shaders" [fillcolor="#E2E9F7", color="#2D5FC4"];
+  "rustynes-ra" [fillcolor="#FBF4E4", color="#7B6123"];
+  "rustynes-cheevos" [fillcolor="#FBF4E4", color="#7B6123"];
 
   subgraph cluster_tools {
-    label=""; style="rounded,dashed"; color="#6a5a8c"; fontcolor="#6a5a8c";
+    label=""; style="rounded,dashed"; color="#58575E"; fontcolor="#55545E";
     "rustynes-script"; "rustynes-mcp"; "rustynes-dap"; "rustynes-probe"; "rustynes-netplay";
     "rustynes-gamedb"; "rustynes-test-harness";
   }
   subgraph cluster_hosts {
-    label=""; style="rounded,dashed"; color="#8c5a3c"; fontcolor="#8c5a3c";
-    "rustynes-frontend" [label="rustynes-frontend\n(binary: rustynes)"];
+    label=""; style="rounded,dashed"; color="#4F3C93"; fontcolor="#4F3C93";
+    "rustynes-frontend" [label="rustynes-frontend\n(binary: rustynes)", fillcolor="#E6E4F0", color="#4F3C93"];
+    "rustynes-libretro" [fillcolor="#E6E4F0", color="#4F3C93"]; "rustynes-mobile" [fillcolor="#E6E4F0", color="#4F3C93"]; "rustynes-android" [fillcolor="#E6E4F0", color="#4F3C93"]; "rustynes-ios" [fillcolor="#E6E4F0", color="#4F3C93"];
     "rustynes-libretro"; "rustynes-mobile"; "rustynes-android"; "rustynes-ios";
   }
-  "rustynes-cosim" [label="rustynes-cosim\n(outside the workspace)", style="rounded,dashed", fillcolor="#ffffff"];
+  "rustynes-cosim" [label="rustynes-cosim\n(outside the workspace)", style="rounded,dashed", fillcolor="#EFE0E2", color="#8E1F2F"];
 
   "rustynes-mappers" -> "rustynes-apu";
   "rustynes-core" -> {"rustynes-cpu" "rustynes-ppu" "rustynes-apu" "rustynes-mappers"};

@@ -26,12 +26,32 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-BLUE = "#3d6fa8"
-AMBER = "#c98a2b"
-PALE = "#e8edf1"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["blue"][500]  # pixel output: the PPU
+MUTED = R["gray"][300]
+BLUE = R["blue"][700]  # fetches
+AMBER = R["blue"][300]  # sprite work
+PALE = R["gray"][50]
 
 
 def save(fig, name):
@@ -181,7 +201,7 @@ def loopy_registers():
     fields = [  # (high bit, low bit, name, colour) for v and t
         (14, 12, "fine Y", AMBER),
         (11, 10, "nametable", BLUE),
-        (9, 5, "coarse Y", "#8fbf9f"),
+        (9, 5, "coarse Y", R["blue"][200]),
         (4, 0, "coarse X", ACCENT),
     ]
 
@@ -191,25 +211,27 @@ def loopy_registers():
     for hi, lo, name, colour in fields:
         x0 = col(hi)
         w = hi - lo + 1
-        ax.add_patch(Rectangle((x0, 0), w, 1, facecolor=colour, edgecolor="white", lw=1.5))
+        ax.add_patch(Rectangle((x0, 0), w, 1, facecolor=colour, edgecolor=P.PAPER, lw=1.5))
         ax.text(
             x0 + w / 2,
             0.5,
             name,
             ha="center",
             va="center",
-            color=INK if colour in ("#8fbf9f", AMBER) else "white",
+            color=INK if colour in (R["blue"][200], AMBER) else "white",
             fontsize=8,
         )
     for b in range(15):
-        ax.text(col(b) + 0.5, 1.15, str(b), ha="center", va="bottom", fontsize=6.5, color=MUTED)
+        ax.text(
+            col(b) + 0.5, 1.15, str(b), ha="center", va="bottom", fontsize=6.5, color=P.INK_SOFT
+        )
     ax.text(-0.3, 0.5, "v and t\n(15 bits)", ha="right", va="center", fontsize=8, color=INK)
 
     # x and w beside them.
-    ax.add_patch(Rectangle((0, -1.15), 3, 0.7, facecolor=ACCENT, edgecolor="white"))
+    ax.add_patch(Rectangle((0, -1.15), 3, 0.7, facecolor=ACCENT, edgecolor=P.PAPER))
     ax.text(1.5, -0.8, "x: fine X (3 bits)", ha="center", va="center", color="white", fontsize=7.5)
-    ax.add_patch(Rectangle((3.4, -1.15), 1, 0.7, facecolor=MUTED, edgecolor="white"))
-    ax.text(3.9, -0.8, "w", ha="center", va="center", color="white", fontsize=8)
+    ax.add_patch(Rectangle((3.4, -1.15), 1, 0.7, facecolor=MUTED, edgecolor=P.PAPER))
+    ax.text(3.9, -0.8, "w", ha="center", va="center", color=INK, fontsize=8)
     ax.text(
         4.6,
         -0.8,

@@ -1,6 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" fill="#e8eef6">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" fill="#FFFFFF">
   <title>RustyNES v3.8.0 - one core, two phone apps (RNE-MOB-001)</title>
   <desc>Engineering blueprint of the RustyNES v3.8.0 shared-core architecture for the Android and iOS apps across five layers: Layer 1 (android/ Jetpack Compose app and ios/ SwiftUI app), Layer 2 (UniFFI-generated Kotlin and Swift NesController bindings, JNI, and C ABI rustynes_ios.h), Layer 3 (rustynes-android, rustynes-ios, and shared rustynes-gfx-shaders), Layer 4 (rustynes-mobile shared bridge and driven crates rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra with rustynes-cheevos, and rustynes-hdpack), Layer 5 (rustynes-core no_std + alloc), plus a bottom facts strip.</desc>
 
@@ -13,7 +13,7 @@
       <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.14"/>
     </pattern>
     <marker id="arrow-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e8eef6"/>
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#FFFFFF"/>
     </marker>
     <style>
       text {
@@ -22,24 +22,24 @@
       .panel-bg {
         fill: #0c274a;
         fill-opacity: 0.78;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.2;
       }
       .panel-hdr {
         fill: #163d6e;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.1;
       }
       .layer-rail {
         fill: #0b2444;
         fill-opacity: 0.88;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1;
       }
       .layer-band {
         fill: #0c274a;
         fill-opacity: 0.48;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 0.9;
         stroke-opacity: 0.55;
       }
@@ -47,63 +47,63 @@
         font-size: 12px;
         font-weight: 700;
         letter-spacing: 1px;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .lbl-sm {
         font-size: 11px;
-        fill: #c8dcf2;
+        fill: #D3D8E0;
       }
       .body-txt {
         font-size: 11.5px;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .box-title {
         font-size: 13px;
         font-weight: 700;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .crate-title {
         font-size: 12px;
         font-weight: 700;
-        fill: #e8eef6;
+        fill: #FFFFFF;
       }
       .chip-box {
         fill: #0b2342;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.6;
       }
       .bridge-box {
         fill: #10325c;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.8;
       }
       .core-box {
         fill: #0b2342;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.8;
       }
       .tile-box {
         fill: #113561;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.1;
       }
       .sub-box {
         fill: #123663;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1;
       }
       .pill-box {
         fill: #0f2f57;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 0.9;
       }
       .wire {
         fill: none;
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 1.5;
       }
       .divider {
-        stroke: #e8eef6;
+        stroke: #FFFFFF;
         stroke-width: 0.8;
         stroke-opacity: 0.6;
       }
@@ -115,9 +115,9 @@
   <rect width="1600" height="1000" fill="url(#grid-major)"/>
 
   <!-- Outer Blueprint Border and Corner Marks -->
-  <rect x="12" y="12" width="1576" height="976" fill="none" stroke="#e8eef6" stroke-width="2"/>
-  <rect x="18" y="18" width="1564" height="964" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.7"/>
-  <g stroke="#e8eef6" stroke-width="1.2" opacity="0.8">
+  <rect x="12" y="12" width="1576" height="976" fill="none" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="18" y="18" width="1564" height="964" fill="none" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.7"/>
+  <g stroke="#FFFFFF" stroke-width="1.2" opacity="0.8">
     <line x1="12" y1="36" x2="24" y2="36"/>
     <line x1="36" y1="12" x2="36" y2="24"/>
     <line x1="1588" y1="36" x2="1576" y2="36"/>
@@ -130,15 +130,15 @@
 
   <!-- ==================== TITLE BLOCK ==================== -->
   <g id="title-block">
-    <rect x="26" y="26" width="1548" height="44" fill="#0b2444" stroke="#e8eef6" stroke-width="1.4"/>
-    <line x1="1290" y1="26" x2="1290" y2="70" stroke="#e8eef6" stroke-width="1.1"/>
+    <rect x="26" y="26" width="1548" height="44" fill="#0b2444" stroke="#FFFFFF" stroke-width="1.4"/>
+    <line x1="1290" y1="26" x2="1290" y2="70" stroke="#FFFFFF" stroke-width="1.1"/>
 
     <text x="40" y="55" font-size="20" font-weight="700" letter-spacing="0.8">RustyNES v3.8.0 - one core, two phone apps</text>
 
     <text x="1306" y="42" class="lbl-sm" letter-spacing="1">DRAWING NO.</text>
     <text x="1306" y="61" font-size="16" font-weight="700" letter-spacing="1">RNE-MOB-001</text>
 
-    <rect x="26" y="70" width="1548" height="26" fill="#123663" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="26" y="70" width="1548" height="26" fill="#123663" stroke="#FFFFFF" stroke-width="1.2"/>
     <text x="40" y="87" font-size="12" font-weight="700" letter-spacing="0.6">Shared-core architecture of the Android and iOS apps</text>
     <text x="1560" y="87" text-anchor="end" class="lbl-sm">Arrow: part -&gt; dependency (the part it uses)</text>
   </g>
@@ -147,7 +147,7 @@
   <g id="layer-bands">
     <!-- Layer 1 Band -->
     <rect x="26" y="106" width="160" height="114" class="layer-rail"/>
-    <rect x="186" y="106" width="1388" height="114" class="layer-band"/>
+    <rect x="186" y="106" width="1388" height="114" class="layer-band" style="stroke:#B5ADD2"/>
     <text x="106" y="148" text-anchor="middle" class="hdr-txt">LAYER 1 (TOP)</text>
     <text x="106" y="166" text-anchor="middle" class="body-txt">the two apps</text>
     <text x="106" y="183" text-anchor="middle" class="lbl-sm">(they are not Rust crates)</text>
@@ -175,7 +175,7 @@
 
     <!-- Layer 5 Band -->
     <rect x="26" y="742" width="160" height="138" class="layer-rail"/>
-    <rect x="186" y="742" width="1388" height="138" class="layer-band"/>
+    <rect x="186" y="742" width="1388" height="138" class="layer-band" style="stroke:#9C8FD6"/>
     <text x="106" y="803" text-anchor="middle" class="hdr-txt">LAYER 5 (BOTTOM)</text>
     <text x="106" y="821" text-anchor="middle" class="body-txt">the core</text>
   </g>
@@ -183,41 +183,41 @@
   <!-- ==================== LAYER 1: THE TWO APPS ==================== -->
   <g id="layer-1-apps">
     <!-- Android App -->
-    <rect x="234" y="116" width="526" height="94" class="chip-box"/>
-    <text x="497" y="138" text-anchor="middle" class="box-title">android/ - Jetpack Compose app (Kotlin)</text>
+    <rect x="234" y="116" width="526" height="94" class="chip-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="497" y="138" text-anchor="middle" class="box-title" style="fill:#31255B">android/ - Jetpack Compose app (Kotlin)</text>
     <line x1="250" y1="147" x2="744" y2="147" class="divider"/>
-    <text x="497" y="165" text-anchor="middle" class="body-txt">Material 3 UI, touch overlay, hardware gamepads</text>
-    <text x="497" y="182" text-anchor="middle" class="body-txt">audio: Kotlin AudioTrack</text>
-    <text x="497" y="199" text-anchor="middle" class="lbl-sm">minSdk 26 / targetSdk 37</text>
+    <text x="497" y="165" text-anchor="middle" class="body-txt" style="fill:#24242B">Material 3 UI, touch overlay, hardware gamepads</text>
+    <text x="497" y="182" text-anchor="middle" class="body-txt" style="fill:#24242B">audio: Kotlin AudioTrack</text>
+    <text x="497" y="199" text-anchor="middle" class="lbl-sm" style="fill:#24242B">minSdk 26 / targetSdk 37</text>
 
     <!-- iOS App -->
-    <rect x="1004" y="116" width="526" height="94" class="chip-box"/>
-    <text x="1267" y="138" text-anchor="middle" class="box-title">ios/ - SwiftUI app (Swift)</text>
+    <rect x="1004" y="116" width="526" height="94" class="chip-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="1267" y="138" text-anchor="middle" class="box-title" style="fill:#31255B">ios/ - SwiftUI app (Swift)</text>
     <line x1="1020" y1="147" x2="1514" y2="147" class="divider"/>
-    <text x="1267" y="165" text-anchor="middle" class="body-txt">touch controls, GameController</text>
-    <text x="1267" y="182" text-anchor="middle" class="body-txt">audio session: AVAudioSession (Swift side)</text>
-    <text x="1267" y="199" text-anchor="middle" class="lbl-sm">deployment target iOS 17.0</text>
+    <text x="1267" y="165" text-anchor="middle" class="body-txt" style="fill:#24242B">touch controls, GameController</text>
+    <text x="1267" y="182" text-anchor="middle" class="body-txt" style="fill:#24242B">audio session: AVAudioSession (Swift side)</text>
+    <text x="1267" y="199" text-anchor="middle" class="lbl-sm" style="fill:#24242B">deployment target iOS 17.0</text>
   </g>
 
   <!-- ==================== LAYER 2: BINDING ARROWS & LABELS ==================== -->
   <g id="layer-2-bindings">
     <!-- Android -> rustynes-mobile (UniFFI-generated Kotlin) -->
-    <path d="M 246 210 L 246 284 L 208 284 L 208 498 L 567 498" class="wire" marker-end="url(#arrow-end)"/>
+    <path d="M 246 210 L 246 284 L 208 284 L 208 498 L 567 498" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
     <rect x="260" y="242" width="268" height="26" class="pill-box"/>
     <text x="394" y="259" text-anchor="middle" font-size="11.5" font-weight="700">UniFFI-generated Kotlin (NesController)</text>
 
     <!-- Android -> rustynes-android (JNI) -->
-    <line x1="550" y1="210" x2="550" y2="305" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="550" y1="210" x2="550" y2="305" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
     <rect x="564" y="242" width="48" height="26" class="pill-box"/>
     <text x="588" y="259" text-anchor="middle" font-size="11.5" font-weight="700">JNI</text>
 
     <!-- iOS -> rustynes-ios (C ABI: rustynes_ios.h) -->
-    <line x1="1214" y1="210" x2="1214" y2="305" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="1214" y1="210" x2="1214" y2="305" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
     <rect x="1048" y="242" width="152" height="26" class="pill-box"/>
     <text x="1124" y="259" text-anchor="middle" font-size="11.5" font-weight="700">C ABI: rustynes_ios.h</text>
 
     <!-- iOS -> rustynes-mobile (UniFFI-generated Swift) -->
-    <path d="M 1518 210 L 1518 284 L 1554 284 L 1554 498 L 1203 498" class="wire" marker-end="url(#arrow-end)"/>
+    <path d="M 1518 210 L 1518 284 L 1554 284 L 1554 498 L 1203 498" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
     <rect x="1238" y="242" width="266" height="26" class="pill-box"/>
     <text x="1371" y="259" text-anchor="middle" font-size="11.5" font-weight="700">UniFFI-generated Swift (NesController)</text>
   </g>
@@ -225,100 +225,100 @@
   <!-- ==================== LAYER 3: PLATFORM CRATES ==================== -->
   <g id="layer-3-platform-crates">
     <!-- rustynes-android -->
-    <rect x="234" y="308" width="366" height="98" class="chip-box"/>
-    <text x="417" y="331" text-anchor="middle" class="box-title">rustynes-android</text>
+    <rect x="234" y="308" width="366" height="98" class="chip-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="417" y="331" text-anchor="middle" class="box-title" style="fill:#31255B">rustynes-android</text>
     <line x1="250" y1="340" x2="584" y2="340" class="divider"/>
-    <text x="417" y="362" text-anchor="middle" class="body-txt">wgpu on a SurfaceView (opt-in GPU renderer)</text>
-    <text x="417" y="384" text-anchor="middle" class="lbl-sm">built as librustynes_android.so</text>
+    <text x="417" y="362" text-anchor="middle" class="body-txt" style="fill:#24242B">wgpu on a SurfaceView (opt-in GPU renderer)</text>
+    <text x="417" y="384" text-anchor="middle" class="lbl-sm" style="fill:#24242B">built as librustynes_android.so</text>
 
     <!-- rustynes-gfx-shaders -->
-    <rect x="748" y="324" width="274" height="66" class="sub-box"/>
-    <text x="885" y="348" text-anchor="middle" class="box-title">rustynes-gfx-shaders</text>
+    <rect x="748" y="324" width="274" height="66" class="sub-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="885" y="348" text-anchor="middle" class="box-title" style="fill:#1C3B7A">rustynes-gfx-shaders</text>
     <line x1="764" y1="357" x2="1006" y2="357" class="divider"/>
-    <text x="885" y="376" text-anchor="middle" class="body-txt">shared WGSL shaders</text>
+    <text x="885" y="376" text-anchor="middle" class="body-txt" style="fill:#24242B">shared WGSL shaders</text>
 
     <!-- rustynes-ios -->
-    <rect x="1164" y="308" width="366" height="98" class="chip-box"/>
-    <text x="1347" y="329" text-anchor="middle" class="box-title">rustynes-ios</text>
+    <rect x="1164" y="308" width="366" height="98" class="chip-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="1347" y="329" text-anchor="middle" class="box-title" style="fill:#31255B">rustynes-ios</text>
     <line x1="1180" y1="337" x2="1514" y2="337" class="divider"/>
-    <text x="1347" y="355" text-anchor="middle" class="body-txt">wgpu to Metal (CAMetalLayer)</text>
-    <text x="1347" y="373" text-anchor="middle" class="body-txt">CoreAudio sink (cpal)</text>
-    <text x="1347" y="391" text-anchor="middle" class="lbl-sm">built as librustynes_ios.a</text>
+    <text x="1347" y="355" text-anchor="middle" class="body-txt" style="fill:#24242B">wgpu to Metal (CAMetalLayer)</text>
+    <text x="1347" y="373" text-anchor="middle" class="body-txt" style="fill:#24242B">CoreAudio sink (cpal)</text>
+    <text x="1347" y="391" text-anchor="middle" class="lbl-sm" style="fill:#24242B">built as librustynes_ios.a</text>
 
     <!-- Arrows to rustynes-gfx-shaders -->
-    <line x1="600" y1="357" x2="745" y2="357" class="wire" marker-end="url(#arrow-end)"/>
-    <line x1="1164" y1="357" x2="1025" y2="357" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="600" y1="357" x2="745" y2="357" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
+    <line x1="1164" y1="357" x2="1025" y2="357" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
 
     <!-- Arrows from platform crates to rustynes-mobile -->
-    <path d="M 417 406 L 417 429 L 645 429 L 645 443" class="wire" marker-end="url(#arrow-end)"/>
-    <path d="M 1347 406 L 1347 429 L 1125 429 L 1125 443" class="wire" marker-end="url(#arrow-end)"/>
+    <path d="M 417 406 L 417 429 L 645 429 L 645 443" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
+    <path d="M 1347 406 L 1347 429 L 1125 429 L 1125 443" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
   </g>
 
   <!-- ==================== LAYER 4: THE SHARED BRIDGE ==================== -->
   <g id="layer-4-shared-bridge">
     <!-- rustynes-mobile -->
-    <rect x="570" y="446" width="630" height="110" class="bridge-box"/>
-    <text x="885" y="468" text-anchor="middle" font-size="14" font-weight="700">rustynes-mobile - the shared bridge</text>
+    <rect x="570" y="446" width="630" height="110" class="bridge-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="885" y="468" text-anchor="middle" font-size="14" font-weight="700" style="fill:#31255B">rustynes-mobile - the shared bridge</text>
     <line x1="588" y1="476" x2="1182" y2="476" class="divider"/>
-    <text x="885" y="494" text-anchor="middle" font-size="11.5" font-weight="700">class NesController, #[uniffi::export]</text>
-    <text x="885" y="512" text-anchor="middle" font-size="11">methods: load_rom, run_frame, drain_audio, set_buttons, save_state, load_state, rom_identity</text>
-    <text x="885" y="530" text-anchor="middle" class="lbl-sm">ROM buffers capped at 16 MiB</text>
-    <text x="885" y="546" text-anchor="middle" class="lbl-sm">profile release-mobile: panic = unwind</text>
+    <text x="885" y="494" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#24242B">class NesController, #[uniffi::export]</text>
+    <text x="885" y="512" text-anchor="middle" font-size="11" style="fill:#24242B">methods: load_rom, run_frame, drain_audio, set_buttons, save_state, load_state, rom_identity</text>
+    <text x="885" y="530" text-anchor="middle" class="lbl-sm" style="fill:#24242B">ROM buffers capped at 16 MiB</text>
+    <text x="885" y="546" text-anchor="middle" class="lbl-sm" style="fill:#24242B">profile release-mobile: panic = unwind</text>
 
     <!-- Arrows from rustynes-mobile to the 5 driven crates -->
     <!-- Left branch: rustynes-gamedb, rustynes-netplay, rustynes-script -->
-    <path d="M 783 556 L 783 591" class="wire" marker-end="url(#arrow-end)"/>
+    <path d="M 783 556 L 783 591" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
     <path d="M 783 574 L 334 574 L 334 591" class="wire" marker-end="url(#arrow-end)"/>
-    <path d="M 574 574 L 574 591" class="wire" marker-end="url(#arrow-end)"/>
+    <path d="M 574 574 L 574 591" class="wire" marker-end="url(#arrow-end)" style="stroke:#E3B341"/>
 
     <!-- Right branch: rustynes-ra, rustynes-hdpack -->
-    <path d="M 1058 556 L 1058 591" class="wire" marker-end="url(#arrow-end)"/>
-    <path d="M 1058 574 L 1358 574 L 1358 591" class="wire" marker-end="url(#arrow-end)"/>
+    <path d="M 1058 556 L 1058 591" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
+    <path d="M 1058 574 L 1358 574 L 1358 591" class="wire" marker-end="url(#arrow-end)" style="stroke:#6C8FD6"/>
 
     <!-- 5 Driven Crates Row -->
     <rect x="220" y="594" width="228" height="54" class="tile-box"/>
     <text x="334" y="617" text-anchor="middle" class="crate-title">rustynes-gamedb</text>
     <text x="334" y="636" text-anchor="middle" class="lbl-sm">load-time corrections</text>
 
-    <rect x="468" y="594" width="212" height="54" class="tile-box"/>
-    <text x="574" y="617" text-anchor="middle" class="crate-title">rustynes-netplay</text>
-    <text x="574" y="636" text-anchor="middle" class="lbl-sm">rollback netplay</text>
+    <rect x="468" y="594" width="212" height="54" class="tile-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
+    <text x="574" y="617" text-anchor="middle" class="crate-title" style="fill:#785F22">rustynes-netplay</text>
+    <text x="574" y="636" text-anchor="middle" class="lbl-sm" style="fill:#24242B">rollback netplay</text>
 
     <rect x="700" y="594" width="166" height="54" class="tile-box"/>
     <text x="783" y="617" text-anchor="middle" class="crate-title">rustynes-script</text>
     <text x="783" y="636" text-anchor="middle" class="lbl-sm">Lua</text>
 
-    <rect x="926" y="594" width="264" height="54" class="tile-box"/>
-    <text x="1058" y="617" text-anchor="middle" class="crate-title">rustynes-ra</text>
-    <text x="1058" y="636" text-anchor="middle" class="lbl-sm">RetroAchievements</text>
+    <rect x="926" y="594" width="264" height="54" class="tile-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
+    <text x="1058" y="617" text-anchor="middle" class="crate-title" style="fill:#785F22">rustynes-ra</text>
+    <text x="1058" y="636" text-anchor="middle" class="lbl-sm" style="fill:#24242B">RetroAchievements</text>
 
-    <rect x="1238" y="594" width="240" height="54" class="tile-box"/>
-    <text x="1358" y="617" text-anchor="middle" class="crate-title">rustynes-hdpack</text>
-    <text x="1358" y="636" text-anchor="middle" class="lbl-sm">HD packs</text>
+    <rect x="1238" y="594" width="240" height="54" class="tile-box" style="fill:#A7BCE6;fill-opacity:1;stroke:#2D5FC4"/>
+    <text x="1358" y="617" text-anchor="middle" class="crate-title" style="fill:#1C3B7A">rustynes-hdpack</text>
+    <text x="1358" y="636" text-anchor="middle" class="lbl-sm" style="fill:#24242B">HD packs</text>
 
     <!-- rustynes-ra -> rustynes-cheevos -->
-    <line x1="1058" y1="648" x2="1058" y2="673" class="wire" marker-end="url(#arrow-end)"/>
-    <rect x="944" y="676" width="228" height="52" class="sub-box"/>
-    <text x="1058" y="698" text-anchor="middle" class="crate-title">rustynes-cheevos</text>
-    <text x="1058" y="716" text-anchor="middle" class="lbl-sm">rcheevos (C)</text>
+    <line x1="1058" y1="648" x2="1058" y2="673" class="wire" marker-end="url(#arrow-end)" style="stroke:#E3B341"/>
+    <rect x="944" y="676" width="228" height="52" class="sub-box" style="fill:#F3DFAF;fill-opacity:1;stroke:#E3B341"/>
+    <text x="1058" y="698" text-anchor="middle" class="crate-title" style="fill:#785F22">rustynes-cheevos</text>
+    <text x="1058" y="716" text-anchor="middle" class="lbl-sm" style="fill:#24242B">rcheevos (C)</text>
   </g>
 
   <!-- ==================== DEPENDENCY ARROWS INTO LAYER 5 ==================== -->
   <g id="core-dependencies">
     <!-- rustynes-gamedb -> rustynes-core -->
-    <line x1="334" y1="648" x2="334" y2="757" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="334" y1="648" x2="334" y2="757" class="wire" marker-end="url(#arrow-end)" style="stroke:#9C8FD6"/>
     <!-- rustynes-netplay -> rustynes-core -->
-    <line x1="574" y1="648" x2="574" y2="757" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="574" y1="648" x2="574" y2="757" class="wire" marker-end="url(#arrow-end)" style="stroke:#E3B341"/>
     <!-- rustynes-script -> rustynes-core -->
-    <line x1="783" y1="648" x2="783" y2="757" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="783" y1="648" x2="783" y2="757" class="wire" marker-end="url(#arrow-end)" style="stroke:#9C8FD6"/>
     <!-- rustynes-mobile -> rustynes-core (passes cleanly through the x=866..926 gap) -->
-    <line x1="896" y1="556" x2="896" y2="757" class="wire" marker-end="url(#arrow-end)"/>
+    <line x1="896" y1="556" x2="896" y2="757" class="wire" marker-end="url(#arrow-end)" style="stroke:#B5ADD2"/>
   </g>
 
   <!-- ==================== LAYER 5: THE CORE ==================== -->
   <g id="layer-5-core">
-    <rect x="220" y="760" width="1310" height="106" class="core-box"/>
-    <text x="875" y="786" text-anchor="middle" font-size="14" font-weight="700">rustynes-core - #![no_std] + alloc</text>
+    <rect x="220" y="760" width="1310" height="106" class="core-box" style="stroke:#9C8FD6"/>
+    <text x="875" y="786" text-anchor="middle" font-size="14" font-weight="700" style="fill:#BAB1E2">rustynes-core - #![no_std] + alloc</text>
     <line x1="244" y1="796" x2="1506" y2="796" class="divider"/>
     <text x="875" y="821" text-anchor="middle" font-size="12">deterministic: same seed + ROM + input = bit-identical picture and sound</text>
     <text x="875" y="846" text-anchor="middle" font-size="12" font-weight="700">uses rustynes-cpu, rustynes-ppu, rustynes-apu, rustynes-mappers</text>
@@ -331,8 +331,8 @@
     <text x="38" y="907" class="hdr-txt">FACTS</text>
 
     <!-- Fact 1 -->
-    <rect x="38" y="922" width="174" height="44" class="tile-box"/>
-    <text x="125" y="948" text-anchor="middle" font-size="12" font-weight="700">265 mapper families</text>
+    <rect x="38" y="922" width="174" height="44" class="tile-box" style="fill:#FADFA0;fill-opacity:1;stroke:#F2B21C"/>
+    <text x="125" y="948" text-anchor="middle" font-size="12" font-weight="700" style="fill:#7E5D0F">265 mapper families</text>
 
     <!-- Fact 2 -->
     <rect x="224" y="922" width="174" height="44" class="tile-box"/>
@@ -340,15 +340,17 @@
 
     <!-- Fact 3 -->
     <rect x="410" y="922" width="160" height="44" class="tile-box"/>
-    <text x="490" y="948" text-anchor="middle" font-size="12" font-weight="700">emulation epoch 14</text>
+    <text x="490" y="948" text-anchor="middle" font-size="12" font-weight="700">Emulation epoch 14</text>
 
     <!-- Fact 4 -->
-    <rect x="582" y="922" width="388" height="44" class="tile-box"/>
-    <text x="776" y="948" text-anchor="middle" font-size="11.5" font-weight="700">.rns save states load on desktop, Android and iOS</text>
+    <rect x="582" y="922" width="388" height="44" class="tile-box" style="fill:#B5ADD2;fill-opacity:1;stroke:#4F3C93"/>
+    <text x="776" y="948" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:#31255B">.rns save states load on desktop, Android and iOS</text>
 
     <!-- Fact 5 -->
     <rect x="982" y="922" width="580" height="44" class="tile-box"/>
     <text x="1272" y="940" text-anchor="middle" font-size="11.5">Not on the phones at v3.8.0: ghost racing,</text>
     <text x="1272" y="957" text-anchor="middle" font-size="11.5">the two v3.8.0 emulation switches, a hand-set FourScreen</text>
   </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1200.0" y="896.0" width="12" height="12" fill="#A7BCE6" stroke="#2D5FC4" stroke-width="1.5"/><text x="1217.0" y="906.0" fill="#D3D8E0">ppu</text><rect x="1251.8" y="896.0" width="12" height="12" fill="#FADFA0" stroke="#F2B21C" stroke-width="1.5"/><text x="1268.8" y="906.0" fill="#D3D8E0">cartridge</text><rect x="1329.8" y="896.0" width="12" height="12" fill="#D5D0EE" stroke="#9C8FD6" stroke-width="1.5"/><text x="1346.8" y="906.0" fill="#D3D8E0">bus</text><rect x="1380.5" y="896.0" width="12" height="12" fill="#B5ADD2" stroke="#4F3C93" stroke-width="1.5"/><text x="1397.5" y="906.0" fill="#D3D8E0">frontend</text><rect x="1455.6" y="896.0" width="12" height="12" fill="#F3DFAF" stroke="#E3B341" stroke-width="1.5"/><text x="1472.6" y="906.0" fill="#D3D8E0">service</text></g>
 </svg>

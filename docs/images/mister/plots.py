@@ -25,10 +25,30 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-SECOND = "#4a6fa5"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["maroon"][500]  # on-die: the MiSTer core
+MUTED = R["gray"][300]
+SECOND = R["maroon"][300]  # off-die
 
 # The release's bar: at least +0.20 ns setup and +0.10 ns hold on every clock,
 # worst of the four timing corners. Sibling RustyNES.qsf, v3.8.0 seed table
@@ -173,7 +193,9 @@ def seed_sweep():
     # Legend proxies for the release sweep.
     ax.scatter([], [], marker="o", color=ACCENT, s=36, label="v3.8.0 sweep, on-die")
     ax.scatter([], [], marker="s", color=SECOND, s=36, label="v3.8.0 sweep, off-die")
-    ax.text(0.215, 0.040, "release bar: setup +0.20 ns, hold +0.10 ns", fontsize=7, color=MUTED)
+    ax.text(
+        0.215, 0.040, "release bar: setup +0.20 ns, hold +0.10 ns", fontsize=7, color=P.INK_SOFT
+    )
     ax.set_xlim(-0.4, 0.9)
     ax.set_ylim(0.035, 0.125)
     ax.set_xlabel("worst setup slack, four corners (ns)")

@@ -32,10 +32,30 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-BLUE = "#3a6ea5"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = P.LIGHT_LINE["lavender"]  # bus access: the bus
+MUTED = R["gray"][300]
+BLUE = R["red"][500]  # the CPU cycle
 
 PPU_OFFSET = 1
 REGIONS = {"NTSC": (12, 4), "PAL": (16, 5)}
@@ -105,7 +125,7 @@ def timing():
                     (d * pdiv, y_ppu),
                     pdiv,
                     0.45,
-                    fc="#e6eef6" if d % 2 else "#cfdcea",
+                    fc=R["blue"][50] if d % 2 else R["blue"][200],
                     ec=MUTED,
                     lw=0.6,
                 )
@@ -149,7 +169,9 @@ def frame_length():
     fig, ax = plt.subplots(figsize=(7.2, 2.6))
     names = [r[0] for r in rows]
     mcs = [r[1] for r in rows]
-    ax.barh(names, mcs, color=[ACCENT, ACCENT, BLUE, BLUE], height=0.55)
+    ax.barh(
+        names, mcs, color=[R["lavender"][700]] * 2 + [R["lavender"][300]] * 2, height=0.55
+    )  # timing: the bus
     for i, (_, mc, div) in enumerate(rows):
         cpu = mc / div
         cpu_txt = f"{cpu:,.2f}".rstrip("0").rstrip(".")
