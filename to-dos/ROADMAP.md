@@ -1885,7 +1885,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-MISTER-V381-REPIN` | Re-pin, VERIFY, ladders, mutants, the seed rule and the v3.8.1 bitstreams | S3.1-S3.4 | v3.8.1 |
 | `T-FRONTEND-INPUT-DOC` | `input.rs`'s backtick text | S4.1 | v3.8.1 |
 | `T-PPU-TRACE-LUA-V4` | `mesen2_ppu_trace.lua` writes schema v1; the diff tool needs v4 | S4.2 | v3.8.1 |
-| `T-NSF-STATE-EXPANSION` | NSF save states keep no expansion-chip registers | S4.3 | v3.8.1 |
+| `T-NSF-STATE-EXPANSION` | NSF save states keep the expansion chips (state v3) | S4.3 | done in v3.8.0 (#796) |
 | `T-GITIGNORE-RNCHALLENGE` | `.gitignore` lacks `/*.rnchallenge` | S4.4 | v3.8.1 |
 | `T-CI-CACHE-CLEANUP-POLICY` | Replace the `pull_request_target` cache cleanup with a scheduled job on `main` (decided) | S4.5 | v3.8.1 |
 | `T-CI-PERSONAL-PATH-PARITY` | `personal_path_audit` passed locally and failed on CI: make both see the same files | S4.6 | v3.8.1 |
@@ -1907,6 +1907,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-EPSM-CHIP-NAME` | "EPSM (YM2608)" where the project models the YMF288 | S5.20 | v3.8.1 |
 | `T-PROV-ADR0018-NOTE` | A dated firewall note in ADR 0018 (no rewording) | S5.21 | v3.8.1 |
 | `T-DOCS-CHANGELOG-380-KNOWN` | CHANGELOG `[3.8.0]` Known issues, `docs/mister.md`'s known limits and the release body completed | S5.22 | done in #801 |
+| `T-PROV-SIBLING-READS` | The firewall doc records that the sibling may read the oracle; porting a Provenance region carries its licence | S5.29 | v3.8.1 |
 | `T-DOCS-NEXT-IS-381` | "Next" is v3.8.1, not v3.9.0 | S5.23 | v3.8.1 |
 | `T-DOCS-RELNOTES-381` | Release-note wording and the notes files against the published bodies | S5.24 | v3.8.1 |
 | `T-DOCS-RELEASE-LINE-MISTER` | `release-line.md`'s v3.8.0 MiSTer clause and its stale link | S5.25 | v3.8.1 |

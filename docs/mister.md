@@ -223,7 +223,7 @@ framework has switched the file by then, so it is not built
 (`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the maintainer on 2026-12-20). This
 comes from reading MiSTer's framework, not from a board.
 
-**Three more known limits, fixed in v3.8.1.** All were found by reading the RTL
+**Three more known limits, planned for v3.8.1.** All were found by reading the RTL
 after the bitstreams were built, not by running games:
 
 - **Disk System, headline build only:** three one-cycle races in the drive can

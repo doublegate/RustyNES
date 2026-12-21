@@ -409,8 +409,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **The DAP debugger** can lose the caller of a function that uses 240 or more of
   the 256 stack bytes (`T-DAP-STACK-DEPTH`).
 - **The mobile apps do not yet report a refused disk save** (`T-FDS-REFUSAL-REPORT`).
-- The five items above, from the MiSTer Disk System races down, are planned for
-  v3.8.1 (`to-dos/plans/v3.8.1-plan.md`); the carried items stay open.
+- The three MiSTer items above are planned for v3.8.1; the DAP and mobile items
+  are in its plan as best effort (`to-dos/plans/v3.8.1-plan.md`). The carried
+  items stay open.
 
 ### Pull requests
 
