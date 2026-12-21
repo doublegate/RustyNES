@@ -295,7 +295,11 @@ impl Yc0309 {
     /// choice and its battery flag use, so the two cannot diverge.
     #[must_use]
     pub(crate) const fn nvram_selects_eeprom(prg_nvram_size: u32) -> bool {
-        prg_nvram_size as usize == EEPROM_93C66_LEN
+        // Compared as `u32`, the header's own width, rather than casting the
+        // header value to `usize`; the assertion keeps the two constants equal.
+        const LEN_U32: u32 = 512;
+        const _: () = assert!(LEN_U32 as usize == EEPROM_93C66_LEN);
+        prg_nvram_size == LEN_U32
     }
 
     /// Whether this is the Yànchéng board, with the 93C66 fitted.
@@ -587,19 +591,26 @@ impl Mapper for Yc0309 {
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let expected = self.state_len();
+        // The version first: a later layout is likely to be another length
+        // too, and is then reported as the version it is rather than as a
+        // length mismatch. An empty blob has no version byte, so it is a
+        // length error.
+        match data.first() {
+            Some(&v) if v != SAVE_STATE_VERSION => {
+                return Err(MapperError::UnsupportedVersion(v));
+            }
+            _ => {}
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
                 got: data.len(),
             });
         }
-        if data[0] != SAVE_STATE_VERSION {
-            return Err(MapperError::UnsupportedVersion(data[0]));
-        }
-        let board_len = expected - self.eeprom.as_ref().map_or(0, Eeprom93c66::state_len);
         // Validate the chip's part before assigning anything, so a refused
         // blob leaves the board untouched.
-        if self.eeprom.is_some() {
+        if let Some(chip) = &self.eeprom {
+            let board_len = expected - chip.state_len();
             let Some(probe) = Eeprom93c66::from_state(Organisation::X8Of93c66, &data[board_len..])
             else {
                 return Err(MapperError::Invalid(
@@ -1017,6 +1028,26 @@ mod tests {
             live.load_state(&bad_version),
             Err(MapperError::UnsupportedVersion(v)) if v == SAVE_STATE_VERSION.wrapping_add(1)
         ));
+        // A future layout is likely to change the length too: the version is
+        // read first, so such a blob is reported as the version it is, not as
+        // a length mismatch (#744's final Antigravity round,
+        // `T-BESTEFFORT-217-BOARDS`).
+        let mut future = blob.clone();
+        future[0] = SAVE_STATE_VERSION.wrapping_add(1);
+        future.extend_from_slice(&[0; 16]);
+        assert!(
+            matches!(
+                live.load_state(&future),
+                Err(MapperError::UnsupportedVersion(v)) if v == SAVE_STATE_VERSION.wrapping_add(1)
+            ),
+            "a longer blob of a newer version must be UnsupportedVersion, got {:?}",
+            live.load_state(&future)
+        );
+        assert_eq!(
+            live.save_state(),
+            before,
+            "future: a refused load changed the board"
+        );
         assert_eq!(
             live.save_state(),
             before,
