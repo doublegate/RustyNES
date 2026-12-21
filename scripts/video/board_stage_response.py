@@ -67,7 +67,10 @@ def main():
     out = (
         Path(sys.argv[1])
         if len(sys.argv) > 1
-        else Path("docs/images/board-composite-response-light.svg")
+        else Path(__file__).resolve().parents[2]
+        / "docs"
+        / "images"
+        / "board-composite-response-light.svg"
     )
     fmax = 8.0e6
     n = 161
@@ -161,11 +164,14 @@ def main():
     s.append("</svg>")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(s) + "\n", encoding="utf-8")
-    dark = out.with_name(out.name.replace("-light", "-dark"))
-    if dark != out:
-        unknown = _palette().write_dark(out, dark)
+    wrote = [out]
+    if out.stem.endswith("-light"):
+        # write_dark names the twin (the last "-light" becomes "-dark").
+        dark = out.with_name(out.stem[: -len("-light")] + "-dark" + out.suffix)
+        unknown = _palette().write_dark(out)
         if unknown:
             raise SystemExit(f"{out}: colors outside the palette: {sorted(unknown)}")
+        wrote.append(dark)
 
     print(f"tau = {TAU * 1e9:.3f} ns, -3 dB corner = {FC / 1e6:.3f} MHz, pole a = {A:.4f}")
     print("taps = " + ", ".join(f"{t:.6f}" for t in H))
@@ -176,7 +182,8 @@ def main():
             f"{f / 1e6:.3f} | {db(za):.2f} | {db(zf):.2f} | "
             f"{math.degrees(cmath.phase(za)):.1f} | {math.degrees(cmath.phase(zf)):.1f}"
         )
-    print(f"wrote {out} and {dark}")
+    # Only what was written: a name without "-light" gets no dark twin.
+    print("wrote " + " and ".join(str(p) for p in wrote))
 
 
 if __name__ == "__main__":

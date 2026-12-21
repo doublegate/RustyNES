@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Source of images/RustyNES_Arch-Blueprint_1-v2.png (v3.8.0). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from a fact sheet written from the project's docs and code; every label checked against that sheet, corrections by hand. Render: rsvg-convert -w 1599 -h 984 this.svg -o ../RustyNES_Arch-Blueprint_1-v2.png -->
@@ -139,7 +140,7 @@
     <text x="1144" y="39" class="lbl-sm" letter-spacing="1">LICENSE</text>
     <text x="1144" y="62" font-size="16" font-weight="700">GPL-3.0-only</text>
 
-    <text x="1374" y="39" class="lbl-sm" letter-spacing="1">APPROVED</text>
+    <text x="1374" y="39" class="lbl-sm" letter-spacing="1">DATE</text>
     <text x="1374" y="62" font-size="16" font-weight="700">2026-12-20</text>
   </g>
 
@@ -194,7 +195,7 @@
       <rect x="34" y="426" width="9" height="9" class="chk-box"/>
       <path d="M 35.5 430.5 L 38 433 L 41.5 427.5" class="chk-mark"/>
       <text x="49" y="435">Expansion audio: VRC6, VRC7 (FM), FDS, MMC5,</text>
-      <text x="49" y="449">Namco 163, Sunsoft 5B, EPSM (YM2608)</text>
+      <text x="49" y="449">Namco 163, Sunsoft 5B, EPSM (YMF288)</text>
 
       <!-- Item 4 -->
       <rect x="34" y="459" width="9" height="9" class="chk-box"/>

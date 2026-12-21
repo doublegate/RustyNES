@@ -443,9 +443,14 @@
     <text x="1312" y="791" font-size="15.5" font-weight="700" class="mono">2026-12-20</text>
 
     <!-- DRAWING NO -->
-    <rect x="1008" y="808" width="566" height="58" class="title-cell"/>
+    <rect x="1008" y="808" width="290" height="58" class="title-cell"/>
     <text x="1022" y="826" class="lbl-sm" letter-spacing="1">DRAWING NO</text>
     <text x="1022" y="852" font-size="16" font-weight="700" class="mono" letter-spacing="1">RNE-MISTER-001</text>
+
+    <!-- LICENSE (v3.8.1: STYLE.md "Title block" requires the cell) -->
+    <rect x="1298" y="808" width="276" height="58" class="title-cell"/>
+    <text x="1312" y="826" class="lbl-sm" letter-spacing="1">LICENSE</text>
+    <text x="1312" y="852" font-size="16" font-weight="700" class="mono" letter-spacing="1">GPL-3.0-only</text>
 
     <!-- STATUS -->
     <rect x="1008" y="866" width="566" height="108" fill="#123663" stroke="#8be0ff" stroke-width="1.6"/>

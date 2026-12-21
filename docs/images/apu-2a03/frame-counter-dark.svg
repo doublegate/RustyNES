@@ -25,7 +25,7 @@ L 590.4 223.2
 L 590.4 0
 L 0 0
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -34,7 +34,7 @@ L 578.592 142.848
 L 578.592 22.32
 L 118.08 22.32
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -146,10 +146,10 @@ C -3.131218 -1.81853 -3.5 -0.928211 -3.5 0
 C -3.5 0.928211 -3.131218 1.81853 -2.474874 2.474874
 C -1.81853 3.131218 -0.928211 3.5 0 3.5
 z
-" style="stroke: #278F57"/>
+" style="stroke: #4FA475"/>
     </defs>
     <g clip-path="url(#pbc302c0d23)">
-     <use xlink:href="#mbc9f437356" x="196.964572" y="53.093106" style="fill: #5DAB80; stroke: #278F57"/>
+     <use xlink:href="#mbc9f437356" x="196.964572" y="53.093106" style="fill: #5DAB80; stroke: #4FA475"/>
     </g>
    </g>
    <g id="line2d_12">
@@ -171,7 +171,7 @@ z
     <path d="M 350.612804 53.093106
 " clip-path="url(#pbc302c0d23)" style="fill: none; stroke: #5DAB80; stroke-width: 1.5; stroke-linecap: square"/>
     <g clip-path="url(#pbc302c0d23)">
-     <use xlink:href="#mbc9f437356" x="350.612804" y="53.093106" style="fill: #5DAB80; stroke: #278F57"/>
+     <use xlink:href="#mbc9f437356" x="350.612804" y="53.093106" style="fill: #5DAB80; stroke: #4FA475"/>
     </g>
    </g>
    <g id="line2d_14">
@@ -231,7 +231,7 @@ z
     <path d="M 196.964572 104.381617
 " clip-path="url(#pbc302c0d23)" style="fill: none; stroke: #5DAB80; stroke-width: 1.5; stroke-linecap: square"/>
     <g clip-path="url(#pbc302c0d23)">
-     <use xlink:href="#mbc9f437356" x="196.964572" y="104.381617" style="fill: #5DAB80; stroke: #278F57"/>
+     <use xlink:href="#mbc9f437356" x="196.964572" y="104.381617" style="fill: #5DAB80; stroke: #4FA475"/>
     </g>
    </g>
    <g id="line2d_19">
@@ -245,7 +245,7 @@ z
     <path d="M 350.612804 104.381617
 " clip-path="url(#pbc302c0d23)" style="fill: none; stroke: #5DAB80; stroke-width: 1.5; stroke-linecap: square"/>
     <g clip-path="url(#pbc302c0d23)">
-     <use xlink:href="#mbc9f437356" x="350.612804" y="104.381617" style="fill: #5DAB80; stroke: #278F57"/>
+     <use xlink:href="#mbc9f437356" x="350.612804" y="104.381617" style="fill: #5DAB80; stroke: #4FA475"/>
     </g>
    </g>
    <g id="line2d_21">
@@ -277,7 +277,7 @@ z
    <g id="legend_1">
     <g id="line2d_22">
      <g>
-      <use xlink:href="#mbc9f437356" x="115.659619" y="186.419668" style="fill: #5DAB80; stroke: #278F57"/>
+      <use xlink:href="#mbc9f437356" x="115.659619" y="186.419668" style="fill: #5DAB80; stroke: #4FA475"/>
      </g>
     </g>
     <g id="text_17">

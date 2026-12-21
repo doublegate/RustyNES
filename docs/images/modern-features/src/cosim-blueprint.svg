@@ -122,15 +122,15 @@
     <text x="61" y="176.33" class="panel-heading">Oracle Side (This Repository)</text>
 
     <!-- Box 1A -->
-    <rect x="64" y="208" width="466" height="62" class="box-bg" style="fill:#BFE3F7;fill-opacity:1"/>
-    <text x="297" y="244.1" text-anchor="middle" class="box-label" style="fill:#24242B">A Pinned RustyNES Commit (tb/ORACLE_COMMIT)</text>
+    <rect x="64" y="208" width="466" height="62" class="box-bg" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="297" y="244.1" text-anchor="middle" class="box-label" style="fill:#FFFFFF;opacity:1">A Pinned RustyNES Commit (tb/ORACLE_COMMIT)</text>
 
     <!-- Arrow 1A -> 1B -->
     <line x1="297" y1="270" x2="297" y2="306" class="flow-arrow"/>
 
     <!-- Box 1B -->
-    <rect x="64" y="308" width="466" height="62" class="box-bg" style="fill:#BFE3F7;fill-opacity:1"/>
-    <text x="297" y="344.1" text-anchor="middle" class="box-label" style="fill:#24242B">nes_golden_export writes golden traces</text>
+    <rect x="64" y="308" width="466" height="62" class="box-bg" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="297" y="344.1" text-anchor="middle" class="box-label" style="fill:#FFFFFF;opacity:1">nes_golden_export writes golden traces</text>
   </g>
 
   <!-- ==================== PANEL 2: DEVICE UNDER TEST ==================== -->

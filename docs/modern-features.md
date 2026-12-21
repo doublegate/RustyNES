@@ -58,8 +58,9 @@ rate control and run-ahead live in the frontend.
 **The emulation epoch** ([ADR 0045](adr/0045-a-core-timing-epoch-guards-movies-and-netplay.md))
 is a number that rises in the same change as anything that moves a frame, a
 sample or a bus cycle. Movies (`.rnm` format 10) and netplay (protocol 10) carry
-it and refuse another epoch with the reason. v3.8.0 is epoch 14. Ghost racing is
-the one consumer that does not refuse: it checks instead
+it and refuse another epoch with the reason (in a two-player netplay session only
+the host names it; the joiner ends at its handshake time-out). v3.8.0 is epoch
+14. Ghost racing is the one consumer that does not refuse: it checks instead
 ([ADR 0053](adr/0053-a-ghost-is-checked-not-refused.md)).
 
 ## Ghost racing
@@ -565,11 +566,11 @@ frames; we found none paired with a software emulator as a cycle-level oracle
 Test ROMs are the specification. RustyNES passes every scored AccuracyCoin test
 and matches the Nintendulator `nestest` log with zero diff. The count is a CI
 gate, not a sentence: when the upstream catalog grows, the gate is re-blessed to
-the new total and nothing that passed may stop passing. The counts of v2.3.0 and
-v2.6.18 are as reported then: the v3.1.0 re-sync showed that the older ROM's
+the new total and nothing that passed may stop passing. The counts of v1.0.0,
+v2.0.3 and v2.6.18 are as reported then: the v3.1.0 re-sync showed that the older ROM's
 *Misaligned OAM behavior* test had passed by mistake ([`STATUS.md`](STATUS.md)).
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/accuracycoin-catalog-dark.svg"><img src="images/modern-features/accuracycoin-catalog-light.svg" alt="Step chart of scored AccuracyCoin tests reported passing, where the count is recorded: 139 at v1.0.0, 141 at v2.3.0, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0; the 141 and 144 are starred, because the older ROM passed its failing Misaligned OAM behavior test by mistake"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/accuracycoin-catalog-dark.svg"><img src="images/modern-features/accuracycoin-catalog-light.svg" alt="Step chart of scored AccuracyCoin tests reported passing, where the count is recorded: 139 at v1.0.0, 141 at v2.0.3, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0; the 139, 141 and 144 are starred, because the older ROM passed its failing Misaligned OAM behavior test by mistake"></picture>
 
 Mappers carry a tier: **Core** (pinned by test ROMs), **Curated** (checked
 against commercial games) or **BestEffort** (written from the NESdev page, no
@@ -585,8 +586,9 @@ audit fails the build when a save-state field and its schema disagree.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/mapper-families-dark.svg"><img src="images/modern-features/mapper-families-light.svg" alt="Step chart of mapper families by release: 51 at v1.0.0, then 87, 101, 113, 123, 150, 168, 172, 174, 191, 208, 217, 222, and 265 at v3.8.0"></picture>
 
-- **Expansion audio**, including the VRC7's FM sound and a pure-Rust EPSM (YM2608)
-  with rhythm drums from a user-supplied ROM (v3.7.5; drums BestEffort;
+- **Expansion audio**, including the VRC7's FM sound and a pure-Rust EPSM (the
+  board's Yamaha YMF288, OPN3-L) with rhythm drums from a user-supplied YM2608
+  rhythm ROM (v3.7.5; drums BestEffort;
   [`epsm.md`](epsm.md), [`expansion-audio.md`](expansion-audio.md)). The mixer is
   a lookup-table non-linear mix with band-limited synthesis.
 - **Picture:** an in-core generated NTSC palette, a composable shader stack and

@@ -18,6 +18,16 @@ condition name), `parse_tile_fields` returned `None` for every tile, the rule
 set came out empty, `finish()` returned `None`, and `load()` returned `None` —
 surfacing the red "hires.txt" status-bar error (user-reported task #56).
 
+> **Historical note (added 2026-12-21; the text below is unchanged).** The next
+> paragraph names Mesen2 source files that were read to confirm the `hires.txt`
+> format. It is kept as a disclosed historical fact about how this work was done
+> in 2026-06, not as a method: reading a reference emulator's source is
+> forbidden today
+> ([`docs/ai-emulator-provenance-guardrails.md`](../ai-emulator-provenance-guardrails.md),
+> [`docs/agents/provenance-firewall.md`](../agents/provenance-firewall.md)).
+> Hardware and file-format behaviour is now taken from public documentation and
+> black-box output only.
+
 The real Mesen (`<ver>` ≈ 100..=200) format — confirmed against
 `Mesen2/Core/NES/HdPacks/HdPackLoader.cpp` + `HdData.h` and a real `<ver>106`
 *Zelda Remastered* pack — is materially different:

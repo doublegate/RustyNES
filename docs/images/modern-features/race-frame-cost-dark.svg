@@ -25,7 +25,7 @@ L 518.4 136.8
 L 518.4 0
 L 0 0
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -34,7 +34,7 @@ L 502.95375 98.079297
 L 502.95375 25.926313
 L 97.106875 25.926313
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="patch_3">
     <path d="M 97.106875 94.799616
@@ -50,7 +50,7 @@ L 304.539722 51.070534
 L 304.539722 29.205994
 L 97.106875 29.205994
 z
-" clip-path="url(#p640c8e86b1)" style="fill: #7263A9"/>
+" clip-path="url(#p640c8e86b1)" style="fill: #7B6DAE"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -192,7 +192,7 @@ L -3.5 0
    <g id="line2d_13">
     <path d="M 471.387882 98.079297
 L 471.387882 25.926313
-" clip-path="url(#p640c8e86b1)" style="fill: none; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #8E8D98"/>
+" clip-path="url(#p640c8e86b1)" style="fill: none; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #94939D"/>
    </g>
    <g id="patch_5">
     <path d="M 97.106875 98.079297

@@ -576,6 +576,27 @@ def fix_mister(svg: str) -> str:
         svg = restyle_rect(svg, prefix, {"fill": GRAY700, "stroke": GRAY700})
     svg = restyle_text(svg, "Default mapping: A, B, Select, Start", {"fill": WHITE})
     svg = restyle_text(svg, "Unmapped: Mic, Coin, Service", {"fill": SOFT})
+    # Keyboard Shortcuts and Legend: panels like the others, with neutral step-2
+    # headers (v3.8.1, ART-DIRECTION 2026-12 line 1488; they were light step 3/4
+    # cards, the only light panels in the drawing).
+    svg = restyle_rect(
+        svg,
+        '<rect x="584" y="866" width="446" height="98" class="frame"',
+        {"fill": STEP1, "fill-opacity": "1", "stroke": WHITE},
+    )
+    for prefix in (
+        '<rect x="584" y="866" width="446" height="34" class="frame-hdr"',
+        '<rect x="1054" y="866" width="510" height="34" class="frame-hdr"',
+    ):
+        svg = restyle_rect(svg, prefix, {"fill": STEP2, "fill-opacity": "1", "stroke": WHITE})
+    for text in (
+        "Keyboard Shortcuts",
+        "Legend",
+        "Alt+F1-F4 : Save state",
+        "F1-F4 : Load state",
+        "Backspace : Rewind",
+    ):
+        svg = restyle_text(svg, text, {"fill": WHITE})
     return svg
 
 

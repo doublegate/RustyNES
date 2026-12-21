@@ -198,7 +198,7 @@
 
     <!-- std inlined 6.7% -> 47 px -->
     <text x="1058" y="400" text-anchor="end" class="label">std inlined</text>
-    <rect x="1070" y="384" width="47" height="22" class="bar" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="1070" y="384" width="47" height="22" class="bar" style="fill:#B0AFB7;fill-opacity:1;stroke:#8E8D98;stroke-width:1.5"/>
     <text x="1129" y="400" class="label">6.7%</text>
 
     <!-- mappers 2.5% -> 18 px -->

@@ -124,8 +124,8 @@
 
     <!-- Shared mutex: EmuHandle -->
     <g id="box-emu-handle">
-      <rect x="64" y="520" width="952" height="124" class="box" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
-      <rect x="70" y="526" width="940" height="112" class="box-dashed" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+      <rect x="64" y="520" width="952" height="124" class="box" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.2"/>
+      <rect x="70" y="526" width="940" height="112" class="box-dashed" style="fill:none;stroke:none"/>
       <text x="86" y="557.97" class="box-title-lg">EmuHandle: One Mutex Around the Emulator</text>
       <text x="86" y="588.97" class="body-text">the emulation thread locks it for each frame</text>
       <text x="86" y="616.97" class="body-text">the window thread takes it briefly (input, commands, framebuffer copy)</text>

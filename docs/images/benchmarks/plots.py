@@ -40,6 +40,7 @@ def _palette():
     return mod
 
 
+HERE = Path(__file__).resolve().parent  # figures and data sit beside this script
 P = _palette()
 P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
 R = P.RAMP
@@ -115,15 +116,8 @@ def landings() -> None:
         color=INK,
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    P.save_light_dark(fig, "phase4-landings")
+    P.save_light_dark(fig, HERE / "phase4-landings")
     plt.close(fig)
-    # The repository's trailing-whitespace hook rewrites matplotlib's output;
-    # strip it here so a re-run reproduces the committed files byte for byte.
-    for name in ("phase4-landings-light.svg", "phase4-landings-dark.svg"):
-        with open(name, encoding="utf-8") as f:
-            lines = [line.rstrip() for line in f]
-        with open(name, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

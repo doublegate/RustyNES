@@ -152,7 +152,7 @@
     <line x1="930" y1="315" x2="974" y2="315" class="flow-line" marker-end="url(#arrow--F26B2D)" style="stroke:#F26B2D"/>
 
     <!-- Box 4: refusal outcome -->
-    <rect x="976" y="275" width="294" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:#2B5D96;fill-opacity:1;stroke-dasharray:6 3"/>
+    <rect x="976" y="275" width="294" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:none;stroke-dasharray:6 3"/>
     <text x="1123" y="308.1" text-anchor="middle" class="box-text" style="fill:#F6976C">A state that cannot be read</text>
     <text x="1123" y="332.1" text-anchor="middle" class="box-text-b">Is refused with a reason</text>
 
@@ -193,7 +193,7 @@
     <line x1="1130" y1="476" x2="1192" y2="476" class="flow-line" marker-end="url(#arrow--F26B2D)" style="stroke:#F26B2D"/>
 
     <!-- Refusal box -->
-    <rect x="1194" y="436" width="338" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:#2B5D96;fill-opacity:1;stroke-dasharray:6 3"/>
+    <rect x="1194" y="436" width="338" height="80" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:none;stroke-dasharray:6 3"/>
     <text x="1363" y="469.1" text-anchor="middle" class="box-text-b" style="fill:#F6976C">Refuses another epoch,</text>
     <text x="1363" y="493.1" text-anchor="middle" class="box-text">with the reason</text>
   </g>
@@ -216,7 +216,7 @@
 
     <!-- Upper branch: refusal -->
     <polyline points="620,637 620,610 662,610" class="flow-line" marker-end="url(#arrow--F26B2D)" style="stroke:#F26B2D"/>
-    <rect x="664" y="588" width="868" height="44" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:#2B5D96;fill-opacity:1;stroke-dasharray:6 3"/>
+    <rect x="664" y="588" width="868" height="44" rx="2" class="refuse-box" style="stroke:#F26B2D;fill:none;stroke-dasharray:6 3"/>
     <text x="1098" y="615.1" text-anchor="middle" class="box-text" style="fill:#F6976C">A peer of another epoch, or with other options, is refused with the reason</text>
 
     <!-- Lower branch: rollback -->

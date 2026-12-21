@@ -153,6 +153,7 @@ nav:
       - PPU (2C02): ppu-2c02.md
       - APU (2A03): apu-2a03.md
       - Expansion Audio: expansion-audio.md
+      - EPSM (YMF288): epsm.md
       - PAL / Region: pal-region.md
       - Scheduler: scheduler.md
       - Mappers: mappers.md
@@ -180,6 +181,7 @@ nav:
       - Netplay (WebRTC): netplay-webrtc.md
       - Netplay Session, Forensics and Spectating: netplay-session.md
       - RetroAchievements: cheevos-browser.md
+      - Input Devices: input-devices.md
       - Compatibility: compatibility.md
       - Performance: performance.md
   - Testing & Accuracy:
@@ -208,8 +210,10 @@ nav:
 
 # Engineering-only material excluded from the built site entirely: audit logs,
 # ADRs, release-note archives, internal readiness records, salvage manifests,
-# the frozen dev/testing/tooling trees, the agents' working notes (`agents/`)
-# and the AI-written audit reports with their disposition ledgers (`audits/`).
+# the frozen dev/testing/tooling trees, the agents' working notes (`agents/`),
+# the AI-written audit reports with their disposition ledgers (`audits/`), the
+# research digests (`digests/`) and the figures' working notes (`images/**/*.md`:
+# STYLE.md and the HOW-MADE / FACTS notes beside each drawing).
 # Links INTO any of these from a published page are rewritten to GitHub URLs
 # by `scripts/mkdocs_repo_links.py`, so they resolve instead of dying.
 exclude_docs: |
@@ -226,6 +230,8 @@ exclude_docs: |
   DOCUMENTATION_INDEX.md
   SALVAGE_MANIFEST.md
   ra-integration-request.md
+  digests/
+  images/**/*.md
 
 # Built (so cross-links resolve) but intentionally kept out of the curated nav:
 # deep-dive engineering notes and the libretro sub-pages beyond the overview.

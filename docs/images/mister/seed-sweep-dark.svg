@@ -25,7 +25,7 @@ L 648 331.2
 L 648 0
 L 0 0
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -34,7 +34,7 @@ L 333.69625 252.735297
 L 333.69625 60.099258
 L 49.759766 60.099258
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="FillBetweenPolyCollection_1">
     <defs>
@@ -48,7 +48,7 @@ z
 "/>
     </defs>
     <g clip-path="url(#p560b5734c9)">
-     <use xlink:href="#m21e47be0a3" x="0" y="331.2" style="fill: #291F18"/>
+     <use xlink:href="#m21e47be0a3" x="0" y="331.2" style="fill: #3F3733"/>
     </g>
    </g>
    <g id="matplotlib.axis_1">
@@ -224,12 +224,12 @@ L 148.520282 60.099258
    <g id="line2d_17">
     <path d="M 197.90054 252.735297
 L 197.90054 60.099258
-" clip-path="url(#p560b5734c9)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #8E8D98; stroke-width: 0.8"/>
+" clip-path="url(#p560b5734c9)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #94939D; stroke-width: 0.8"/>
    </g>
    <g id="line2d_18">
     <path d="M 49.759766 115.138126
 L 333.69625 115.138126
-" clip-path="url(#p560b5734c9)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #8E8D98; stroke-width: 0.8"/>
+" clip-path="url(#p560b5734c9)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #94939D; stroke-width: 0.8"/>
    </g>
    <g id="patch_3">
     <path d="M 49.759766 252.735297
@@ -256,14 +256,14 @@ z
 " style="stroke: #8E8D98; stroke-width: 1.2"/>
     </defs>
     <g clip-path="url(#p560b5734c9)">
-     <use xlink:href="#m508756dabe" x="278.14346" y="145.409504" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="187.530686" y="138.529645" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="261.601073" y="128.897843" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="218.88715" y="95.874522" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="146.791973" y="94.498551" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="155.186617" y="127.521871" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="257.650652" y="100.002437" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="257.403751" y="181.184768" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="278.14346" y="145.409504" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="187.530686" y="138.529645" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="261.601073" y="128.897843" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="218.88715" y="95.874522" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="146.791973" y="94.498551" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="155.186617" y="127.521871" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="257.650652" y="100.002437" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="257.403751" y="181.184768" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
     </g>
    </g>
    <g id="text_17">
@@ -340,7 +340,7 @@ L 638.28 252.735297
 L 638.28 60.099258
 L 354.343516 60.099258
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="FillBetweenPolyCollection_2">
     <defs>
@@ -354,7 +354,7 @@ z
 "/>
     </defs>
     <g clip-path="url(#pae12ff440d)">
-     <use xlink:href="#m650bbe79c5" x="0" y="331.2" style="fill: #291F18"/>
+     <use xlink:href="#m650bbe79c5" x="0" y="331.2" style="fill: #3F3733"/>
     </g>
    </g>
    <g id="matplotlib.axis_3">
@@ -493,12 +493,12 @@ L 453.104032 60.099258
    <g id="line2d_35">
     <path d="M 502.48429 252.735297
 L 502.48429 60.099258
-" clip-path="url(#pae12ff440d)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #8E8D98; stroke-width: 0.8"/>
+" clip-path="url(#pae12ff440d)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #94939D; stroke-width: 0.8"/>
    </g>
    <g id="line2d_36">
     <path d="M 354.343516 115.138126
 L 638.28 115.138126
-" clip-path="url(#pae12ff440d)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #8E8D98; stroke-width: 0.8"/>
+" clip-path="url(#pae12ff440d)" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #94939D; stroke-width: 0.8"/>
    </g>
    <g id="patch_7">
     <path d="M 354.343516 252.735297
@@ -512,14 +512,14 @@ L 638.28 252.735297
    </g>
    <g id="PathCollection_6">
     <g clip-path="url(#pae12ff440d)">
-     <use xlink:href="#m508756dabe" x="516.557664" y="128.897843" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="562.481304" y="109.634239" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="561.7406" y="97.250494" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="369.898297" y="190.81657" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="552.11145" y="91.746607" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="512.607243" y="138.529645" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="473.349938" y="102.754381" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
-     <use xlink:href="#m508756dabe" x="563.468909" y="109.634239" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="516.557664" y="128.897843" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="562.481304" y="109.634239" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="561.7406" y="97.250494" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="369.898297" y="190.81657" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="552.11145" y="91.746607" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="512.607243" y="138.529645" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="473.349938" y="102.754381" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m508756dabe" x="563.468909" y="109.634239" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
     </g>
    </g>
    <g id="patch_9">
@@ -558,7 +558,7 @@ z
 " style="stroke: #8E8D98; stroke-width: 1.2"/>
     </defs>
     <g>
-     <use xlink:href="#m8e005726a4" x="96.1525" y="310.5895" style="fill: #0D1117; stroke: #8E8D98; stroke-width: 1.2"/>
+     <use xlink:href="#m8e005726a4" x="96.1525" y="310.5895" style="fill: #262C36; stroke: #8E8D98; stroke-width: 1.2"/>
     </g>
    </g>
    <g id="text_32">
@@ -610,7 +610,7 @@ z
     <path d="M 280.35875 322.590125
 L 288.35875 322.590125
 L 296.35875 322.590125
-" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #8E8D98; stroke-width: 0.8"/>
+" style="fill: none; stroke-dasharray: 2.96,1.28; stroke-dashoffset: 0; stroke: #94939D; stroke-width: 0.8"/>
    </g>
    <g id="text_35">
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #E6EDF3" x="302.75875" y="325.390125" transform="rotate(-0 302.75875 325.390125)">Release Bar: Setup +0.20 ns, Hold +0.10 ns (Shaded: Both Met)</text>

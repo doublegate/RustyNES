@@ -8,7 +8,10 @@
 digraph crates {
   // concentrate merges parallel edges into shared trunks, and the hosts sit in
   // one column, so the host -> core edges cross less. (splines=ortho was tried:
-  // Graphviz then overlapped the Hosts and Tools clusters.)
+  // Graphviz then overlapped the Hosts and Tools clusters. Tried again for
+  // v3.8.1, T-FIG-CRATES-ORTHO, with splines=ortho and splines=polyline: ortho
+  // stacks a dozen edges on shared vertical runs through the Tools cluster, and
+  // polyline sends straight edges across it, so the default splines stay.)
   graph [rankdir=LR, fontname="DejaVu Sans", fontsize=13, bgcolor="#F8F9FB", fontcolor="#24242B", nodesep=0.14, ranksep=0.7,
          labelloc=t, concentrate=true,
          label=<<B>RustyNES v3.8.0 Workspace: An Arrow Points to a Dependency</B><BR/><FONT POINT-SIZE="10" COLOR="#55545E">node colors: the subjects in docs/images/STYLE.md</FONT>>];

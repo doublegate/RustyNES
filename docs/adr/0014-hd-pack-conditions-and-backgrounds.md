@@ -33,6 +33,16 @@ and data-race hazard.
 
 ## Decision
 
+> **Historical note (added 2026-12-21; the text below is unchanged).** The
+> decision below names a Mesen2 source identifier
+> (`HdScreenInfo::WatchedAddressValues`). It is kept as a disclosed historical
+> fact about how this work was done in 2026-06, not as a method: reading a
+> reference emulator's source is forbidden today
+> ([`docs/ai-emulator-provenance-guardrails.md`](../ai-emulator-provenance-guardrails.md),
+> [`docs/agents/provenance-firewall.md`](../agents/provenance-firewall.md)).
+> Hardware and file-format behaviour is now taken from public documentation and
+> black-box output only.
+
 Mirror Mesen2's `HdScreenInfo::WatchedAddressValues` model: **snapshot only the
 finite set of watched addresses once per frame, at produce time, under the lock**,
 then evaluate conditions against that snapshot during the lock-free composite.

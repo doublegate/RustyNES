@@ -505,7 +505,10 @@ builder, EPSM sound, netplay, shaders and others) are left out of it.
   a second emulated console beside yours, frame for frame, and its player's
   sprites are drawn translucently from that console's own picture data, chosen
   by a small per-game ghost map. A ghost from an older version is raced only
-  while its checkpoints show it still plays back exactly. *Nearest elsewhere:*
+  while its checkpoints show it still plays back exactly; a recording from
+  another epoch with no run record has no checkpoints, and is raced only after
+  a notice that nothing can check it (a same-epoch recording with no record
+  plays without the notice, as it runs on the same emulation) (ADR 0053). *Nearest elsewhere:*
   per-game Lua scripts that log the player's position each frame and draw a
   stored sprite there (a Battletoads ghost for FCEUX, a 2008 Blackthorne script,
   a ghost for one PlayStation game in BizHawk), and a modified Snes9x that

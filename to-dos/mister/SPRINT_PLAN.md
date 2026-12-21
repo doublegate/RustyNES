@@ -51,6 +51,9 @@ The rows are in execution order.
 - **A Provenance-headered family will not yield to rungs 1-3.** Escalate to an
   ADR 0037 amendment naming the maintainer (D15) before anything is read, or
   defer the family.
+  (2026-12-21: superseded by ADR 0037's amendment of that date: the sibling may
+  read the oracle's source at any time; a port of the region carries its
+  source's licence and attribution, declared in the sibling.)
 - **A seed sweep has no seed that closes on both builds.** Ship the previous
   timing-clean pair, as v2.9.3 and v2.9.8 did, and record it.
 

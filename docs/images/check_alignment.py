@@ -51,7 +51,21 @@ from pathlib import Path
 from PIL import ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
-FONT_DIR = Path("/usr/share/fonts/TTF")
+
+
+def _palette():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
 DEFAULT_FILES = [
     "docs/images/android/shared-core.svg",
     "docs/images/apu-2a03/src/apu-blueprint.svg",
@@ -229,7 +243,7 @@ TOKEN_RE = re.compile(r"(<!--.*?-->|<style\b.*?</style>|<[^>]+>)", re.DOTALL)
 
 @lru_cache(maxsize=64)
 def _font(name: str, size: float) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONT_DIR / name), round(size * 8))
+    return ImageFont.truetype(P.font_file(name), round(size * 8))
 
 
 def measure(s: str, size: float, bold: bool, family: str, ls: float = 0.0) -> float:

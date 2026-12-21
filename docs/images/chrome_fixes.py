@@ -47,7 +47,6 @@ STEP1, STEP2, STEP3 = P.BLUE_RAMP[1], P.BLUE_RAMP[2], P.BLUE_RAMP[3]
 WHITE, INK, SOFT = "#FFFFFF", P.INK, P.LIGHT_SOFT
 COND = P.FONT_SANS_CONDENSED
 MONO = P.FONT_MONO
-FONT_DIR = Path("/usr/share/fonts/TTF")
 
 VERSION = 'v3.8.0 "Slipstream"'
 DATE = "2026-12-20"
@@ -61,7 +60,7 @@ def _font(bold: bool, size: float, mono: bool = False) -> ImageFont.FreeTypeFont
         if mono
         else ("DejaVuSansCondensed-Bold.ttf" if bold else "DejaVuSansCondensed.ttf")
     )
-    return ImageFont.truetype(str(FONT_DIR / name), round(size * 4))
+    return ImageFont.truetype(P.font_file(name), round(size * 4))
 
 
 def text_width(s: str, size: float, bold: bool = False, mono: bool = False, ls: float = 0) -> float:
@@ -769,11 +768,146 @@ def rollback(svg: str) -> str:
     return svg.replace(mint, gold)
 
 
+# --- v3.8.1 (S5.9, S5.10): the ART-DIRECTION rows the v3.8.0 pass left ----------
+
+
+def architecture(svg: str) -> str:
+    """EmuHandle: one step-2 box with a solid WHITE 1.2 border; the inner rule
+    (an inset rect leaving a white ring) goes (ART-DIRECTION line 970)."""
+    svg = restyle_rect(svg, 64, 520, fill=STEP2, fill_opacity="1", stroke=WHITE, stroke_width="1.2")
+    return restyle_rect(svg, 70, 526, fill="none", stroke="none")
+
+
+def datapaths(svg: str) -> str:
+    """A refused box is never filled: vermilion 6 3 dash on the ground (line 1007)."""
+    for x, y in ((976, 275), (1194, 436), (664, 588)):
+        svg = restyle_rect(
+            svg,
+            x,
+            y,
+            stroke=P.RAMP["vermilion"][500],
+            fill="none",
+            stroke_dasharray="6 3",
+        )
+    return svg
+
+
+def performance(svg: str) -> str:
+    """ "std inlined" has no subject: a gray-300 bar with a gray-500 edge (line 1152)."""
+    return restyle_rect(
+        svg,
+        1070,
+        384,
+        fill=P.RAMP["gray"][300],
+        fill_opacity="1",
+        stroke=P.RAMP["gray"][500],
+        stroke_width="1.5",
+    )
+
+
+def frontend(svg: str) -> str:
+    """The release comparison (STYLE "Plots"): v3.7.6 orange-200, v3.8.0
+    orange-500, each with an INK edge (line 1171)."""
+    for y, fill in ((776, P.RAMP["orange"][200]), (802, P.RAMP["orange"][500])):
+        svg = restyle_rect(
+            svg, 1152, y, fill=fill, fill_opacity="1", stroke=INK, stroke_width="0.6"
+        )
+    return svg
+
+
+def ghost(svg: str) -> str:
+    """Ghost racing is a frontend feature: both cost bars purple-200; the frame
+    budget an unfilled WHITE 5 4 outline (lines 1207-1208)."""
+    for y in (708, 754):
+        svg = restyle_rect(
+            svg,
+            1236,
+            y,
+            fill=P.RAMP["purple"][200],
+            fill_opacity="1",
+            stroke=P.RAMP["purple"][500],
+            stroke_width="1.2",
+        )
+    return restyle_rect(
+        svg, 1236, 800, fill="none", stroke=WHITE, stroke_width="1.2", stroke_dasharray="5 4"
+    )
+
+
+def cosim(svg: str) -> str:
+    """The two oracle-side boxes are boxes in a panel: step 2, WHITE border and
+    text (line 1187), like the RTL-side boxes below them."""
+    for y in (208, 308):
+        svg = restyle_rect(
+            svg, 64, y, fill=STEP2, fill_opacity="1", stroke=WHITE, stroke_width="1.1"
+        )
+        svg = ink_texts(svg, (64, y, 466, 62), WHITE)
+    return svg
+
+
+def tool_paths(svg: str) -> str:
+    """Lock and isolation: one WHITE 5 4 dash (STYLE "Lines"); the legend rebuilt
+    from the fills the drawing uses (lines 1317-1318)."""
+    for pat in (
+        r'<line x1="1112" y1="194" x2="1022" y2="194"[^>]*>',
+        r'<rect x="1112" y="138" width="236" height="112"[^>]*>',
+        r'<rect x="36" y="780" width="570" height="92"[^>]*>',
+        r'<line x1="796" y1="850" x2="814" y2="850"[^>]*>',
+    ):
+        m = re.search(pat, svg)
+        if m is None:
+            raise SystemExit(f"tool-paths: no {pat!r}")
+        tag = re.sub(r'\sstroke-dasharray="[^"]*"', "", m.group(0))
+        tag = re.sub(r'\sstroke="[^"]*"', "", tag)
+        style = re.search(r'\sstyle="([^"]*)"', tag)
+        extra = "stroke:#FFFFFF;stroke-dasharray:5 4"
+        if style:
+            kept = [
+                d.strip()
+                for d in style.group(1).split(";")
+                if d.strip() and not d.strip().startswith(("stroke:", "stroke-dasharray"))
+            ]
+            tag = tag.replace(style.group(0), f' style="{";".join([*kept, extra])}"')
+        else:
+            end = -2 if tag.endswith("/>") else -1
+            tag = tag[:end].rstrip() + f' style="{extra}"' + tag[end:]
+        svg = svg[: m.start()] + tag + svg[m.end() :]
+    # Legend swatches: a process, client or engine is a step-2 box with a WHITE
+    # border; a thread, channel or session a step-3 leaf. "Owned NES" had a
+    # swatch of its own that matched nothing drawn: the engines that own one are
+    # step-2 boxes, so it goes, and the lock entry takes its row.
+    svg = restyle_rect(
+        svg, 638, 818, fill=STEP2, fill_opacity="1", stroke=WHITE, stroke_width="1.5"
+    )
+    svg = restyle_rect(svg, 638, 844, fill=STEP3, fill_opacity="1", stroke=WHITE, stroke_width="1")
+    # Each of these must hit exactly once: a changed original stops the build
+    # here instead of leaving the legend half rebuilt.
+    for pat, new in (
+        (r'\s*<rect x="796" y="818" width="18" height="12"[^>]*>', ""),
+        (r'\s*<text x="824" y="829"[^>]*>Owned NES</text>', ""),
+        (r'<line x1="796" y1="850" x2="814" y2="850"', '<line x1="796" y1="824" x2="814" y2="824"'),
+        (
+            r'<text x="824" y="855" font-size="13" fill="#FFFFFF">Lock / Isolation</text>',
+            '<text x="824" y="829" font-size="13" fill="#FFFFFF">Lock / Isolation</text>',
+        ),
+    ):
+        svg, n = re.subn(pat, new, svg)
+        if n != 1:
+            raise SystemExit(f"tool-paths: {pat!r} matched {n} times, expected 1")
+    return svg
+
+
 EXTRA = {
     "RustyNES_Arch-Blueprint_2-v2.svg": arch2,
     "release-lines-blueprint.svg": release_lines,
     "ppu-blueprint.svg": ppu,
     "rollback-spectate.svg": rollback,
+    "architecture-blueprint.svg": architecture,
+    "datapaths-blueprint.svg": datapaths,
+    "performance-blueprint.svg": performance,
+    "frontend-blueprint.svg": frontend,
+    "ghost-blueprint.svg": ghost,
+    "cosim-blueprint.svg": cosim,
+    "tool-paths-blueprint.svg": tool_paths,
 }
 
 

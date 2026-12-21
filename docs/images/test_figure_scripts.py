@@ -1,0 +1,252 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for the figure toolchain's guard rails (v3.8.1, T-FIG-SCRIPT-ROBUSTNESS).
+
+Standard library only, no network, no matplotlib: run with
+``python3 -IB docs/images/test_figure_scripts.py`` (CI does, in the `ci` job).
+Each test pins one review finding from #800 that the scripts used to get wrong:
+
+- ``palette._shade700`` looped for ever when no shade cleared its checks;
+- ``palette.write_dark`` overwrote the light SVG when the name had no ``-light``;
+- ``palette.save_light_dark`` wrote into the working directory, not beside the
+  script that drew the figure;
+- ``check_title_case.py --csv`` with no file name raised ``IndexError``;
+- the fonts were looked for only in Arch's ``/usr/share/fonts/TTF``;
+- the MkDocs hook rewrote a ``<picture>`` shown as code, and did not escape
+  the alt text.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True  # before the loads below: no __pycache__ in the tree
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _load("palette", HERE / "palette.py")
+HOOK = _load("mkdocs_theme_images", ROOT / "scripts" / "mkdocs_theme_images.py")
+DARK_SVG = _load("dark_svg", HERE / "dark_svg.py")
+
+PICTURE = (
+    '<picture><source media="(prefers-color-scheme: dark)" srcset="x-dark.svg">'
+    '<img src="x-light.svg" alt="{alt}"></picture>'
+)
+
+
+class Shade700(unittest.TestCase):
+    def test_a_palette_base_gets_a_shade(self) -> None:
+        self.assertEqual(P._shade700(P.BASE["red"]), P.RAMP["red"][700])
+
+    def test_no_shade_raises_instead_of_looping(self) -> None:
+        # Every contrast check fails: the search must end at black and raise.
+        with mock.patch.object(P, "contrast", return_value=0.0):
+            with self.assertRaises(ValueError):
+                P._shade700("#808080")
+
+
+class WriteDark(unittest.TestCase):
+    def test_writes_the_dark_twin(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "fig-light.svg"
+            light.write_text(f'<svg><rect fill="{P.PAPER}"/></svg>', encoding="utf-8")
+            unknown = P.write_dark(light)
+            self.assertEqual(unknown, set())
+            dark = (Path(d) / "fig-dark.svg").read_text(encoding="utf-8")
+            self.assertIn(P.DARK_PAPER, dark)
+            self.assertIn(P.PAPER, light.read_text(encoding="utf-8"))
+
+    def test_refuses_a_name_without_light(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "fig.svg"
+            light.write_text(f'<svg><rect fill="{P.PAPER}"/></svg>', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                P.write_dark(light)
+            self.assertIn(P.PAPER, light.read_text(encoding="utf-8"))
+
+    def test_replaces_only_the_last_light(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "a-lightning-light.svg"
+            light.write_text("<svg/>", encoding="utf-8")
+            P.write_dark(light)
+            self.assertTrue((Path(d) / "a-lightning-dark.svg").exists())
+
+    def test_refuses_light_inside_a_word(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "foo-lightning.svg"
+            light.write_text("<svg/>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                P.write_dark(light)
+
+    def test_refuses_dark_path_equal_to_light(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "fig-light.svg"
+            light.write_text("<svg/>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                P.write_dark(light, light)
+
+
+class SaveLightDark(unittest.TestCase):
+    def test_refuses_a_relative_stem(self) -> None:
+        # Refused before matplotlib is touched, so no figure is needed.
+        with self.assertRaises(ValueError):
+            P.save_light_dark(None, "relative-stem")
+
+
+class SaveRefusesOffPalette(unittest.TestCase):
+    def test_no_dark_twin_is_left_behind(self) -> None:
+        class Fig:  # stands in for a matplotlib figure: savefig writes an SVG
+            def savefig(self, path, **_kw) -> None:  # noqa: ANN001
+                Path(path).write_text('<svg><rect fill="#123456"/></svg>', encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                P.save_light_dark(Fig(), Path(d) / "fig")
+            self.assertFalse((Path(d) / "fig-dark.svg").exists())
+
+
+class DarkGround(unittest.TestCase):
+    def test_the_dark_ground_is_the_maintainers(self) -> None:
+        self.assertEqual(P.DARK_PAPER, "#262C36")
+        self.assertEqual(P.DARK_MAP[P.PAPER.upper()], "#262C36")
+
+    def test_white_text_keeps_its_contrast_on_a_dark_500(self) -> None:
+        # #810's review: lightening the 500s for #262C36 took WHITE text on
+        # them under 4.5:1. Every hue that carries WHITE on its 500 keeps it.
+        for name in P.BASE:
+            d500 = P.DARK_RAMP[name][500]
+            self.assertGreaterEqual(P.contrast(d500, P.DARK_PAPER), 3.0, name)
+            if P.ON_500[name] == P.WHITE:
+                self.assertGreaterEqual(P.contrast(P.WHITE, d500), 4.5, name)
+
+    def test_a_700_badge_keeps_its_fill_in_the_dark_twin(self) -> None:
+        gray700 = P.RAMP["gray"][700]
+        light = (
+            f'<svg><circle r="8" fill="{gray700}"/><text fill="{gray700}">a 700 text</text></svg>'
+        )
+        out, unknown = DARK_SVG.convert(light)
+        self.assertEqual(unknown, set())
+        self.assertIn(f'<circle r="8" fill="{gray700.upper()}"/>', out)
+        # A 700 arrowhead path is a line, not a badge: it turns light.
+        arrow, _ = DARK_SVG.convert(f'<svg><path d="M0 0" fill="{gray700}"/></svg>')
+        self.assertIn(f'fill="{P.DARK_RAMP["gray"][700]}"', arrow)
+        self.assertIn(f'<text fill="{P.DARK_RAMP["gray"][700]}">', out)
+
+
+class TitleCaseCsv(unittest.TestCase):
+    def test_csv_without_a_file_name_exits_2(self) -> None:
+        tc = _load("check_title_case", HERE / "check_title_case.py")
+        for argv in (["--csv"], ["--csv", "--other"], ["--csv", ""]):
+            with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr"):
+                tc.csv_arg(argv)
+            self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(tc.csv_arg(["--csv", "out.csv"]), "out.csv")
+        self.assertIsNone(tc.csv_arg([]))
+
+
+class FontFile(unittest.TestCase):
+    def setUp(self) -> None:
+        P._fc_files.cache_clear()
+
+    def tearDown(self) -> None:
+        P._fc_files.cache_clear()
+
+    def test_fontconfig_is_asked_once(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            font = Path(d) / "Probe.ttf"
+            font.write_bytes(b"")
+            fake = mock.Mock(stdout=f"{font}\n/elsewhere/Other.ttf\n", returncode=0)
+            env = {k: v for k, v in os.environ.items() if k != "RUSTYNES_FONT_DIR"}
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch("shutil.which", return_value="/usr/bin/fc-list"),
+                mock.patch("subprocess.run", return_value=fake) as run,
+            ):
+                self.assertEqual(P.font_file("Probe.ttf"), str(font))
+                self.assertEqual(P.font_file("Probe.ttf"), str(font))
+            self.assertEqual(run.call_count, 1)
+
+    def test_falls_back_to_the_known_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Probe.ttf").write_bytes(b"")
+            env = {k: v for k, v in os.environ.items() if k != "RUSTYNES_FONT_DIR"}
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch("shutil.which", return_value=None),
+                mock.patch.object(P, "FONT_DIRS", ("/nonexistent-v381", d)),
+            ):
+                self.assertEqual(P.font_file("Probe.ttf"), str(Path(d) / "Probe.ttf"))
+
+    def test_env_folder_wins(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Probe.ttf").write_bytes(b"")
+            with mock.patch.dict(os.environ, {"RUSTYNES_FONT_DIR": d}):
+                self.assertEqual(P.font_file("Probe.ttf"), str(Path(d) / "Probe.ttf"))
+
+    def test_missing_font_names_where_it_looked(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"RUSTYNES_FONT_DIR": "/nonexistent-font-dir"}),
+            mock.patch("shutil.which", return_value=None),
+        ):
+            with self.assertRaises(FileNotFoundError) as cm:
+                P.font_file("No-Such-Font-v381.ttf")
+        self.assertIn("/nonexistent-font-dir", str(cm.exception))
+
+
+class MkdocsHook(unittest.TestCase):
+    def test_rewrites_a_picture_in_prose(self) -> None:
+        out = HOOK.on_page_markdown(PICTURE.format(alt="A chart"))
+        self.assertEqual(out, "![A chart](x-light.svg#only-light)![A chart](x-dark.svg#only-dark)")
+
+    def test_leaves_an_inline_code_span_alone(self) -> None:
+        md = "Embed it as `" + PICTURE.format(alt="a") + "`, on one line."
+        self.assertEqual(HOOK.on_page_markdown(md), md)
+
+    def test_leaves_a_fenced_block_alone(self) -> None:
+        for fence in ("```", "~~~~"):
+            md = f"{fence}html\n{PICTURE.format(alt='a')}\n{fence}\n"
+            self.assertEqual(HOOK.on_page_markdown(md), md)
+
+    def test_a_backtick_line_with_a_code_span_is_no_fence(self) -> None:
+        md = "```foo``` is inline\n" + PICTURE.format(alt="c")
+        self.assertTrue(HOOK.on_page_markdown(md).endswith("(x-dark.svg#only-dark)"))
+
+    def test_a_fence_with_an_info_string_does_not_close_one(self) -> None:
+        md = f"````md\n```html\n{PICTURE.format(alt='d')}\n```\n````\n"
+        self.assertEqual(HOOK.on_page_markdown(md), md)
+
+    def test_backticks_in_the_alt_text_do_not_split_the_picture(self) -> None:
+        out = HOOK.on_page_markdown(PICTURE.format(alt="The `rustynes-core` crate"))
+        self.assertTrue(out.startswith("![The `rustynes-core` crate](x-light.svg#only-light)"))
+
+    def test_an_unequal_backtick_run_does_not_open_a_span(self) -> None:
+        md = "Use `` here, then `" + PICTURE.format(alt="e") + "` as code."
+        self.assertEqual(HOOK.on_page_markdown(md), md)
+
+    def test_rewrites_after_a_closed_fence(self) -> None:
+        md = "```\ncode\n```\n" + PICTURE.format(alt="b")
+        self.assertTrue(HOOK.on_page_markdown(md).endswith("(x-dark.svg#only-dark)"))
+
+    def test_escapes_the_alt_text(self) -> None:
+        out = HOOK.on_page_markdown(PICTURE.format(alt="a ] b [ c \\ d &lt;script&gt;"))
+        self.assertIn("![a \\] b \\[ c \\\\ d &lt;script&gt;](x-light.svg#only-light)", out)
+        self.assertNotIn("<script>", out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
