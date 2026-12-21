@@ -259,7 +259,7 @@ versions, never with a bare `zensical build`:
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r scripts/docs-site-requirements.txt
-PATH=.venv/bin:$PATH python3 scripts/build_docs_site.py --site-dir site
+.venv/bin/python3 scripts/build_docs_site.py --site-dir site   # finds the venv's zensical
 python3 -m http.server -d site 8000   # http://localhost:8000/ (the footer links expect /RustyNES/)
 ```
 

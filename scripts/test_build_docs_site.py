@@ -112,7 +112,7 @@ class RepoLinks(unittest.TestCase):
         (root / "crates" / "lib.rs").write_text("", encoding="utf-8")
         ok = LINKS.rewrite("[c](../crates/lib.rs)", "a.md", REPO, self.excluded, "docs", root)
         self.assertEqual(ok, f"[c]({BLOB}/crates/lib.rs)")
-        for md in ("[g](../crates/gone.rs)", "[api](../api/)"):
+        for md in ("[g](../crates/gone.rs)", "[api](../api/)", "[demo](../)"):
             self.assertEqual(LINKS.rewrite(md, "a.md", REPO, self.excluded, "docs", root), md)
 
     def test_docs_dir_spelled_with_a_slash_or_dot(self) -> None:
@@ -215,6 +215,7 @@ class Stage(unittest.TestCase):
             stage / "site",
             BUILD.ROOT / ".cache",
             BUILD.ROOT / "scripts",  # git tracks files there
+            BUILD.ROOT / ".git",  # git lists nothing there, but it is the repository
         ):
             with self.assertRaises(SystemExit, msg=str(bad)):
                 BUILD._safe_output(bad, stage)
@@ -231,7 +232,8 @@ class ThirdPartyAssets(unittest.TestCase):
             (site / "index.html").write_text(
                 '<a href="https://example.com/">a link</a>'
                 '<link rel="canonical" href="https://example.com/x">'
-                '<img src="assets/x.png">',
+                '<img src="assets/x.png">'
+                '<div data-src="https://example.com/lazy.png"></div>',
                 encoding="utf-8",
             )
             self.assertEqual(BUILD.third_party_assets(site), [])

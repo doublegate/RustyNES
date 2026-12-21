@@ -157,9 +157,10 @@ plugins:
       # Zensical 0.1.7): an ad script in a privacy build, and a strict-build
       # failure wherever that host is blocked. Material for MkDocs fetched the
       # fonts and Mermaid only, which these three patterns keep.
-      # The cost of an allowlist: an external asset a page adds later outside
-      # these patterns is neither downloaded nor reported, it stays a
-      # third-party request. Add its pattern here when one is added.
+      # The cost of an allowlist: the plugin neither downloads nor reports an
+      # external asset outside these patterns. scripts/build_docs_site.py
+      # does: the build fails if a built page would fetch from another host.
+      # Add the new pattern here when that happens.
       assets_include:
         - fonts.googleapis.com/*
         - fonts.gstatic.com/*

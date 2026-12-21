@@ -122,7 +122,7 @@ def _check_stage(config_path: Path, docs_name: str, stage_dir: Path) -> Path:
     if _overlaps(stage_dir, src_docs) or stage_dir in (config_dir, ROOT):
         raise SystemExit(
             f"refusing --stage-dir {stage_dir}: it must not be, hold or sit inside "
-            f"{src_docs} or the repository root"
+            f"{src_docs}, nor be the repository root itself"
         )
     return src_docs
 
@@ -162,7 +162,9 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
             continue  # not built, so not rewritten
         pages += 1
         text = page.read_text(encoding="utf-8")
-        new = images.rewrite(links.rewrite(text, rel, repo_url, excluded, docs_name, config_path.parent))
+        new = images.rewrite(
+            links.rewrite(text, rel, repo_url, excluded, docs_name, config_path.parent)
+        )
         if new != text:
             page.write_text(new, encoding="utf-8")
             changed += 1
@@ -201,6 +203,7 @@ def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
         site_dir == ROOT
         or site_dir in ROOT.parents
         or _overlaps(site_dir, ROOT / "docs")
+        or _overlaps(site_dir, ROOT / ".git")
         or _overlaps(site_dir, stage_dir)
         or _tracked_files_under(site_dir)
     ):
@@ -214,10 +217,13 @@ def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
 # An element that makes the browser fetch something: a script, an image, a
 # frame, a media source, or a stylesheet / preload / icon link.
 _ASSET_TAG = re.compile(
-    r'<(script|img|link|iframe|source)\b[^>]*?\b(?:src|href|srcset)="(?:https?:)?//([^/"]+)[^"]*"[^>]*>',
+    r'<(script|img|link|iframe|source|video|audio|embed)\b[^>]*?(?<![-\w])(?:src|href|srcset)="(?:https?:)?//([^/"]+)[^"]*"[^>]*>',
     re.IGNORECASE,
 )
-_FETCHING_LINK = re.compile(r'\brel="(?:stylesheet|preload|modulepreload|icon)"', re.IGNORECASE)
+_FETCHING_LINK = re.compile(
+    r'\brel="[^"]*\b(?:stylesheet|preload|modulepreload|prefetch|icon|manifest)\b[^"]*"',
+    re.IGNORECASE,
+)
 
 
 def third_party_assets(site: Path) -> list[str]:
@@ -235,7 +241,13 @@ def third_party_assets(site: Path) -> list[str]:
             if m.group(1).lower() == "link" and not _FETCHING_LINK.search(m.group(0)):
                 continue
             found.append(f"{page.relative_to(site).as_posix()}: {m.group(2)}")
-    for bundle in sorted((site / "assets" / "javascripts").glob("bundle.*.js")):
+    bundles = sorted((site / "assets" / "javascripts").glob("bundle.*.js"))
+    if not bundles and any(
+        'class="mermaid"' in p.read_text(encoding="utf-8", errors="replace")
+        for p in site.rglob("*.html")
+    ):
+        found.append("assets/javascripts: no theme bundle found to check Mermaid in")
+    for bundle in bundles:
         text = bundle.read_text(encoding="utf-8", errors="replace")
         if "mermaid.min.js" in text and "assets/external/unpkg.com/mermaid" not in text:
             found.append(f"{bundle.relative_to(site).as_posix()}: Mermaid not self-hosted")

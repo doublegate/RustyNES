@@ -71,6 +71,8 @@ def _rewrite(
     resolved = posixpath.normpath(posixpath.join(docs_name, page_dir, path))
     if resolved == ".." or resolved.startswith("../"):
         return None  # escapes the repository too; leave it for the build to report
+    if resolved == ".":
+        return None  # the site root above the handbook (the demo), not a file
     if resolved.startswith(docs_name + "/"):
         # Inside docs/: leave it for the build to validate UNLESS the target is
         # a file the build excludes (`exclude_docs` keeps the ADRs, audit logs
