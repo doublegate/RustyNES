@@ -158,6 +158,15 @@ Each release section opens with a theme in its heading, and the longest ones wit
   `envelope.rs`. They are now credited to Mesen2 on uncertainty, as ADR 0055 does
   for `dmc.rs`. Five others hold only boilerplate from it and are not credited.
 
+- **The merge rule trusted any bot's copy of an Antigravity round.**
+  `scripts/ci/pr-merge-ready.sh` took the newest comment starting with the
+  reviewer's marker from any bot or from the owner. Another installed app quoting
+  the PR, or a pasted copy, could stand in for the newest round, which decides the
+  reviewed-commit and reply-after-round checks. It now accepts only the identity
+  the reviewer posts with (`github-actions[bot]`), the one its own comment filter
+  pins. Three self-test cases cover a copy from another bot, one pasted by the
+  owner, and a spoofed copy over a stale round; the old filter fails all three. Found by a commit security review on the MiSTer core's
+  copy of the script.
 - **Two shell checks could misreport under `pipefail`** (found by shellcheck
   0.12's SC2337). `check-platform-filter.sh`'s build-script rule and the
   blueprint builder's palette test piped into `grep -q`, which exits on its first

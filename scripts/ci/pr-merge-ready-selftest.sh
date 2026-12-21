@@ -271,6 +271,31 @@ fx pr.json '.statusCheckRollup[0] = {context: "CI success", state: "PENDING"}'
 run 7
 check "a pending StatusContext fails" '[ "$RC" = 1 ] && has "FAIL: required check '"'"'CI success'"'"' is PENDING"'
 
+# Identity: a later comment that starts with the agy marker but comes from another bot (or a
+# human pasting one) is not the reviewer's round and must not stand in for it.
+reset_fixtures
+fx ic.json --arg b "$(agy_body "0000000000000000000000000000000000000000" 'No blocking issues.')" \
+  '. + [{user: {login: "coderabbitai[bot]", type: "Bot"}, author_association: "NONE", body: $b,
+         created_at: "2026-12-12T23:00:00Z", updated_at: "2026-12-12T23:00:00Z"}]'
+run 7
+check "a marker-carrying comment from another bot is ignored" '[ "$RC" = 0 ] && ! has "reviewed 000000000000"'
+reset_fixtures
+fx ic.json --arg b "$(agy_body "0000000000000000000000000000000000000000" 'No blocking issues.')" \
+  '. + [{user: {login: "doublegate", type: "User"}, author_association: "OWNER", body: $b,
+         created_at: "2026-12-12T23:30:00Z", updated_at: "2026-12-12T23:30:00Z"}]'
+run 7
+check "a marker-carrying comment pasted by the owner is ignored" '[ "$RC" = 0 ] && ! has "reviewed 000000000000"'
+# Fail-closed direction: the real round reviewed an OLD commit, and another bot posts a later copy
+# naming the HEAD with no blocking issues. The copy must not make the PR merge-ready.
+reset_fixtures
+fx ic.json --arg b "$(agy_body "1111111111111111111111111111111111111111" 'No blocking issues.')" \
+  'map(if .user.login == "github-actions[bot]" then .body = $b else . end)'
+fx ic.json --arg b "$(agy_body "$HEAD_SHA" 'No blocking issues.')" \
+  '. + [{user: {login: "coderabbitai[bot]", type: "Bot"}, author_association: "NONE", body: $b,
+         created_at: "2026-12-12T23:00:00Z", updated_at: "2026-12-12T23:00:00Z"}]'
+run 7
+check "a spoofed later copy naming the head cannot stand in for a stale round" '[ "$RC" = 1 ] && has "reviewed 111111111111"'
+
 # An inline review reply (pulls/N/comments) answers a round as a comment does.
 reset_fixtures
 fx ic.json '.[3].created_at = "2026-12-12T09:55:00Z"'
