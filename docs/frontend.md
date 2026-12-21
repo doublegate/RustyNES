@@ -283,6 +283,7 @@ would block the emulation thread for the whole UI build and, because the mutex i
 not reentrant, deadlock as soon as a panel called a helper that locks.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
   EV["Window thread:<br/>input events, gamepad pump"] --> SI["SharedInput<br/>(lock-free)"]
   SI --> LATCH["Emulation thread:<br/>late input latch"]
@@ -293,6 +294,20 @@ flowchart TB
   RUN -- "EmuFrame event" --> COPY["Window thread:<br/>short lock, copy the framebuffer"]
   COPY --> SH["Shader passes,<br/>egui shell on the copy"]
   SH --> PRES["Present"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
+  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
+  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
+  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
+  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
+  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
+  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
+  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  class EV,SH frontend
+  class RING,CB apu
+  class COPY ppu
 ```
 
 A frame's path: the window thread publishes input to `SharedInput`; the
@@ -380,11 +395,24 @@ is `request_redraw()` → `RedrawRequested` on rAF.)
 ## Audio architecture (the performance-pass audio engine)
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart TB
   APU["APU: band-limited samples"] --> DR["Nes::drain_audio, once per frame<br/>(with run-ahead: the shown frame's audio)"]
   DR --> RS["Hermite resampler; ratio nudged<br/>by the queue's fill (±1%)"]
   RS --> Q["Lock-free SPSC ring"]
   Q --> CB["cpal callback<br/>(start-gate, resync)"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
+  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
+  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
+  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
+  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
+  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
+  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
+  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  class APU,CB apu
 ```
 
 - cpal opens an output stream at the configured `[audio] sample_rate` when
@@ -2939,21 +2967,26 @@ service worker (`web/sw.js`) makes the page installable and playable offline, an
 since v3.8.0 a visit runs the current version:
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 sequenceDiagram
   participant B as Browser
   participant W as Service worker
   participant S as Server
-  B->>W: open the page
-  W->>S: fetch the page (no-cache)
-  Note over W: meanwhile, look up the last<br/>complete version in its cache
-  Note over B,S: Case 1: the server answers within 3 s
-  S-->>W: the current page
-  W-->>B: the current page
-  Note over W: cache this version once<br/>all its files are in
-  Note over B,S: Case 2: offline, an error, or more than 3 s
-  W-->>B: the stored page
-  S-->>W: a late answer
-  Note over W: kept ready for the next visit
+  %% style: PAPER behind the messages (docs/images/STYLE.md)
+  rect rgb(248, 249, 251)
+    B->>W: open the page
+    W->>S: fetch the page (no-cache)
+    Note over W: meanwhile, look up the last<br/>complete version in its cache
+    Note over B,S: Case 1: the server answers within 3 s
+    S-->>W: the current page
+    W-->>B: the current page
+    Note over W: cache this version once<br/>all its files are in
+    Note over B,S: Case 2: offline, an error, or more than 3 s
+    W-->>B: the stored page
+    S-->>W: a late answer
+    Note over W: kept ready for the next visit
+  %% style: PAPER behind the messages (docs/images/STYLE.md)
+  end
 ```
 
 ![Wireframe of the browser build: the page's ROM and FDS BIOS pickers around the canvas, which draws the same egui menu bar and status bar (with the amber "Saving is off: load the game again" notice), the touch controls and Power Pad, the Lua panel and the share link; beside it, the Netplay (browser) window with its signalling server, room code and roles, and the list of what the browser build has and leaves out](images/frontend/web-layout.png)
@@ -3283,6 +3316,7 @@ compiled on wasm32 and natively under `cfg(test)`, so every rule is tested
 headless; `wasm_idb` only moves the bytes.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 stateDiagram-v2
   [*] --> Off
   Off --> Pending: a battery cartridge loads
@@ -3290,6 +3324,17 @@ stateDiagram-v2
   Pending --> Off: unreadable, wrong length, or stale
   Armed --> Armed: write when the bytes changed
   Armed --> Off: another ROM, or a session starts
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
+  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
+  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
+  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
+  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
+  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
+  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
+  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
 ```
 
 The state machine of `web_battery` (`State::Off`, `Pending`, `Armed`). In
