@@ -195,10 +195,10 @@ note (v3.8.1 plan, row S0.5).
 
 **What does not change.** A region under a `// Provenance:` header is derived
 from a third-party emulator, so porting it into the RTL is a derivation of that
-source: it carries the source's licence (check both the file's SPDX line,
-which is the file's own licence, and its provenance record in
-`docs/originality-and-provenance.md`, which names the upstream source, its
-licence and its notice terms: `crates/rustynes-apu/src/opll.rs`, for one, is a
+source: it carries the source's licence (check the file's SPDX line, its
+entry in `REUSE.toml`, which holds the complete licence expression, and its
+provenance record in `docs/originality-and-provenance.md`, which names the
+upstream source, its licence and its notice terms: `crates/rustynes-apu/src/opll.rs`, for one, is a
 GPL-3.0-or-later file whose emu2413 source is MIT; a GPL-3.0-only file carries
 GPL-3.0-only, ADR 0054) and its attribution in the
 sibling, a site comment, the sibling's provenance document and `NOTICE`, in the
