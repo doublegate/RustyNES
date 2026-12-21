@@ -43,7 +43,9 @@ _SKIP_PREFIXES = ("http://", "https://", "mailto:", "#", "/")
 Excluded = Callable[[str], "bool | None"]
 
 
-def _rewrite(target: str, page_dir: str, repo_url: str, excluded: Excluded) -> str | None:
+def _rewrite(
+    target: str, page_dir: str, repo_url: str, excluded: Excluded, docs_name: str = "docs"
+) -> str | None:
     """Return the repository URL for ``target``, or None to leave it alone."""
     if target.startswith(_SKIP_PREFIXES) or "://" in target:
         return None
@@ -51,11 +53,11 @@ def _rewrite(target: str, page_dir: str, repo_url: str, excluded: Excluded) -> s
     if not path:
         return None
     # `page_dir` is relative to docs_dir; resolve against the repository root,
-    # where docs_dir is `docs/`.
-    resolved = posixpath.normpath(posixpath.join("docs", page_dir, path))
+    # where docs_dir is `docs_name` (`docs` here).
+    resolved = posixpath.normpath(posixpath.join(docs_name, page_dir, path))
     if resolved.startswith(".."):
         return None  # escapes the repository too; leave it for the build to report
-    if resolved.startswith("docs/"):
+    if resolved.startswith(docs_name + "/"):
         # Inside docs/: leave it for the build to validate UNLESS the target is
         # a file the build excludes (`exclude_docs` keeps the ADRs, audit logs
         # and archives out of the handbook), which is as absent from the site as
@@ -63,24 +65,27 @@ def _rewrite(target: str, page_dir: str, repo_url: str, excluded: Excluded) -> s
         # A target that does not exist at all is left alone too: rewriting it
         # would turn a broken link the build reports into a dead GitHub URL
         # that nothing reports.
-        if not excluded(resolved[len("docs/") :]):
+        if not excluded(resolved[len(docs_name) + 1 :]):
             return None
-    elif resolved == "docs":
+    elif resolved == docs_name:
         return None
     return f"{repo_url.rstrip('/')}/blob/main/{resolved}{sep}{fragment}"
 
 
-def rewrite(markdown: str, src_uri: str, repo_url: str, excluded: Excluded) -> str:
+def rewrite(
+    markdown: str, src_uri: str, repo_url: str, excluded: Excluded, docs_name: str = "docs"
+) -> str:
     """Rewrite the out-of-site links of one page.
 
-    ``src_uri`` is the page's path relative to docs_dir (``libretro/x.md``).
+    ``src_uri`` is the page's path relative to docs_dir (``libretro/x.md``);
+    ``docs_name`` is docs_dir relative to the repository root.
     """
     if not repo_url:
         return markdown
     page_dir = posixpath.dirname(src_uri)
 
     def sub(match: re.Match[str]) -> str:
-        new = _rewrite(match.group("target"), page_dir, repo_url, excluded)
+        new = _rewrite(match.group("target"), page_dir, repo_url, excluded, docs_name)
         if new is None:
             return match.group(0)
         return f"{match.group(1)}{new}{match.group('rest')}"

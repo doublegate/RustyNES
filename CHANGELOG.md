@@ -146,6 +146,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
   Mermaid diagrams, GitHub links, search and social cards; the theme keeps
   Material's look (`variant: classic`). The privacy plugin self-hosts only the
   fonts and Mermaid, as before.
+- **The web demo page wears the project's colours and links the handbook at
+  the top** (maintainer, 2026-12-21). A header band in the handbook's indigo
+  holds the RustyNES icon (the icon pack's, as the favicons), the title "RustyNES in Your
+  Browser" and large bold links to the documentation, the API pages and
+  GitHub; the page sits on the figures' dark ground (`#262C36`) with panel
+  cards for the controls and the help text, and the PWA theme colour follows
+  (`crates/rustynes-frontend/web/index.html`, `manifest.webmanifest`). No
+  element id or script changed. The footer gains the handbook link too.
 - **The mapper-families plot's series is purple**, like the AccuracyCoin
   plot's, so the cartridge yellow no longer sits next to the current release's
   orange point; `docs/images/STYLE.md` states it as a rule for release-progress
@@ -153,6 +161,30 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Fixed
 
+- **The web demo drew no picture in Chrome's WebGPU.** The display shader
+  (and the NTSC, hqx and xBRZ shaders) called `textureSample` after the
+  per-pixel letterbox return, which WGSL allows only in uniform control flow:
+  Chrome's compiler rejected the module ("'textureSample' must only be called
+  from uniform control flow"), so every frame submitted an invalid pipeline
+  (184 console warnings on the live page). naga, which native wgpu and the
+  shader tests use, accepts it, so nothing failed before. The shaders now call
+  `textureSampleLevel(.., 0.0)`; every texture they read has one mip level, so
+  the pixels are the same. Checked in Chrome: 4 of 11 built-in shaders failed
+  to compile before, 0 after; a new test,
+  `gfx::tests::shaders_take_no_implicit_derivatives`, keeps every built-in
+  shader free of derivative-taking builtins (it fails on the old line, which
+  the naga test passes). The page also stops asking for subresource-integrity
+  hashes that Chrome ignored on the `.wasm` preload and reported on every
+  visit (`data-integrity="none"`; every file is same-origin).
+  With the shader compiling, the picture was still a flat grey: the web
+  surface was configured once at 1x1 (the canvas had no layout yet) and the
+  `Resized` that should have corrected it never came, because winit applies
+  the requested CSS size itself and its resize observer saw no change. Each
+  web redraw now sizes the surface to the window when they differ; a test ROM
+  runs at 58 frames per second in Chrome with its picture on screen.
+- **The handbook's header logo is legible**: the icon pack's emblem, cropped
+  to its bounding box, drawn about 42 px high (it was about 16 px wide)
+  (`docs/stylesheets/extra.css`; maintainer, 2026-12-21).
 - **The figure scripts write beside themselves from any folder** (they wrote
   into the working directory), and their guard rails hold: `write_dark` will not
   overwrite a light figure, `build_blueprints.sh` stops at the first failing

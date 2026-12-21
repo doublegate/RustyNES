@@ -41,7 +41,7 @@ def _load(name: str, path: Path):
 
 
 P = _load("palette", HERE / "palette.py")
-HOOK = _load("site_theme_images", ROOT / "scripts" / "site_theme_images.py")
+PICTURES = _load("site_theme_images", ROOT / "scripts" / "site_theme_images.py")
 DARK_SVG = _load("dark_svg", HERE / "dark_svg.py")
 
 PICTURE = (
@@ -211,40 +211,40 @@ class FontFile(unittest.TestCase):
 
 class PictureRewrite(unittest.TestCase):
     def test_rewrites_a_picture_in_prose(self) -> None:
-        out = HOOK.rewrite(PICTURE.format(alt="A chart"))
+        out = PICTURES.rewrite(PICTURE.format(alt="A chart"))
         self.assertEqual(out, "![A chart](x-light.svg#only-light)![A chart](x-dark.svg#only-dark)")
 
     def test_leaves_an_inline_code_span_alone(self) -> None:
         md = "Embed it as `" + PICTURE.format(alt="a") + "`, on one line."
-        self.assertEqual(HOOK.rewrite(md), md)
+        self.assertEqual(PICTURES.rewrite(md), md)
 
     def test_leaves_a_fenced_block_alone(self) -> None:
         for fence in ("```", "~~~~"):
             md = f"{fence}html\n{PICTURE.format(alt='a')}\n{fence}\n"
-            self.assertEqual(HOOK.rewrite(md), md)
+            self.assertEqual(PICTURES.rewrite(md), md)
 
     def test_a_backtick_line_with_a_code_span_is_no_fence(self) -> None:
         md = "```foo``` is inline\n" + PICTURE.format(alt="c")
-        self.assertTrue(HOOK.rewrite(md).endswith("(x-dark.svg#only-dark)"))
+        self.assertTrue(PICTURES.rewrite(md).endswith("(x-dark.svg#only-dark)"))
 
     def test_a_fence_with_an_info_string_does_not_close_one(self) -> None:
         md = f"````md\n```html\n{PICTURE.format(alt='d')}\n```\n````\n"
-        self.assertEqual(HOOK.rewrite(md), md)
+        self.assertEqual(PICTURES.rewrite(md), md)
 
     def test_backticks_in_the_alt_text_do_not_split_the_picture(self) -> None:
-        out = HOOK.rewrite(PICTURE.format(alt="The `rustynes-core` crate"))
+        out = PICTURES.rewrite(PICTURE.format(alt="The `rustynes-core` crate"))
         self.assertTrue(out.startswith("![The `rustynes-core` crate](x-light.svg#only-light)"))
 
     def test_an_unequal_backtick_run_does_not_open_a_span(self) -> None:
         md = "Use `` here, then `" + PICTURE.format(alt="e") + "` as code."
-        self.assertEqual(HOOK.rewrite(md), md)
+        self.assertEqual(PICTURES.rewrite(md), md)
 
     def test_rewrites_after_a_closed_fence(self) -> None:
         md = "```\ncode\n```\n" + PICTURE.format(alt="b")
-        self.assertTrue(HOOK.rewrite(md).endswith("(x-dark.svg#only-dark)"))
+        self.assertTrue(PICTURES.rewrite(md).endswith("(x-dark.svg#only-dark)"))
 
     def test_escapes_the_alt_text(self) -> None:
-        out = HOOK.rewrite(PICTURE.format(alt="a ] b [ c \\ d &lt;script&gt;"))
+        out = PICTURES.rewrite(PICTURE.format(alt="a ] b [ c \\ d &lt;script&gt;"))
         self.assertIn("![a \\] b \\[ c \\\\ d &lt;script&gt;](x-light.svg#only-light)", out)
         self.assertNotIn("<script>", out)
 

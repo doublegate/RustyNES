@@ -60,7 +60,12 @@ theme:
   language: en
   # v3.7.1: the icon pack's art (`assets/RustyNES_Icon_Pack/`), copied into
   # `docs/assets/branding/` because the site serves only files under `docs_dir`.
-  logo: assets/branding/rustynes-icon.png
+  # v3.8.1: the logo is the pack's transparent 256 px icon
+  # (`transparent/icon/rustynes-icon-transparent-256.png`) cropped to the
+  # emblem's bounding box (alpha above 16: 210 x 160 px), so the header can
+  # draw the emblem itself large (docs/stylesheets/extra.css) instead of a
+  # square that was a third empty.
+  logo: assets/branding/rustynes-logo-header.png
   favicon: assets/branding/favicon-32x32.png
   icon:
     repo: fontawesome/brands/github
@@ -152,10 +157,17 @@ plugins:
       # Zensical 0.1.7): an ad script in a privacy build, and a strict-build
       # failure wherever that host is blocked. Material for MkDocs fetched the
       # fonts and Mermaid only, which these three patterns keep.
+      # The cost of an allowlist: an external asset a page adds later outside
+      # these patterns is neither downloaded nor reported, it stays a
+      # third-party request. Add its pattern here when one is added.
       assets_include:
         - fonts.googleapis.com/*
         - fonts.gstatic.com/*
         - unpkg.com/mermaid@*
+
+# The handbook's own styles (the header logo's size): docs/stylesheets/extra.css.
+extra_css:
+  - stylesheets/extra.css
 
 extra:
   social:

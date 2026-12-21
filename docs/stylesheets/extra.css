@@ -1,0 +1,36 @@
+/*
+ * SPDX-FileCopyrightText: 2026 DoubleGate
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The handbook's own styles, on top of Zensical's classic theme (mkdocs.yml
+ * `extra_css`).
+ *
+ * The header logo: the theme draws it 1.2rem (about 19 px) high, and the
+ * 128 px icon it used filled only 109 x 85 px of its square, so the cartridge
+ * read at about 16 px wide (maintainer, 2026-12-21: "really tiny", then
+ * "still too small" at 2.2rem). The logo is now the emblem alone (mkdocs.yml),
+ * drawn 2.6rem high (about 42 px, 55 px wide); the button's padding is
+ * trimmed and the header row allowed to grow by the difference.
+ */
+.md-header__inner {
+  height: auto;
+  min-height: 2.4rem;
+}
+
+.md-header__button.md-logo {
+  margin: 0.15rem 0.2rem;
+  padding: 0;
+}
+
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  height: 2.6rem;
+  width: auto;
+}
+
+/* The drawer on narrow screens shows the same logo, larger. */
+.md-nav__button.md-logo img,
+.md-nav__button.md-logo svg {
+  height: 3.2rem;
+  width: auto;
+}

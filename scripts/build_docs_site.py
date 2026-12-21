@@ -101,6 +101,27 @@ def exclusion_check(docs_dir: Path, exclude_docs: str):
     return excluded
 
 
+def _overlaps(a: Path, b: Path) -> bool:
+    """True when one path is the other or contains it."""
+    return a == b or a in b.parents or b in a.parents
+
+
+def _check_stage(config_path: Path, docs_name: str, stage_dir: Path) -> Path:
+    """Validate docs_dir and the stage before anything is removed; return src docs."""
+    rel = Path(docs_name)
+    if rel.is_absolute() or ".." in rel.parts or rel in (Path(""), Path(".")):
+        raise SystemExit(
+            f"docs_dir must be a subdirectory of the config's directory: {docs_name!r}"
+        )
+    src_docs = (config_path.parent / rel).resolve()
+    if _overlaps(stage_dir, src_docs) or stage_dir in (config_path.parent, ROOT):
+        raise SystemExit(
+            f"refusing --stage-dir {stage_dir}: it must not be, hold or sit inside "
+            f"{src_docs} or the repository root"
+        )
+    return src_docs
+
+
 def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
     """Copy the config and docs into ``stage_dir`` and rewrite the copy's pages.
 
@@ -109,12 +130,10 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
     links = _load("site_repo_links", ROOT / "scripts" / "site_repo_links.py")
     images = _load("site_theme_images", ROOT / "scripts" / "site_theme_images.py")
     config = read_config(config_path)
-    docs_name = config.get("docs_dir", "docs")
-    if Path(docs_name).is_absolute() or ".." in Path(docs_name).parts:
-        raise SystemExit(f"docs_dir must be a relative path inside the repository: {docs_name}")
+    docs_name = config.get("docs_dir") or "docs"
     if "site_dir" in config:
         raise SystemExit("mkdocs.yml must not set site_dir: this script places the output")
-    src_docs = config_path.parent / docs_name
+    src_docs = _check_stage(config_path, docs_name, stage_dir)
     excluded = exclusion_check(src_docs, config.get("exclude_docs", "") or "")
     repo_url = config.get("repo_url", "")
 
@@ -129,27 +148,57 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
 
     pages = changed = 0
     for page in sorted(staged_docs.rglob("*.md")):
+        if not page.is_file():
+            continue
         rel = page.relative_to(staged_docs).as_posix()
         if excluded(rel):
             continue  # not built, so not rewritten
         pages += 1
         text = page.read_text(encoding="utf-8")
-        new = images.rewrite(links.rewrite(text, rel, repo_url, excluded))
+        new = images.rewrite(links.rewrite(text, rel, repo_url, excluded, docs_name))
         if new != text:
             page.write_text(new, encoding="utf-8")
             changed += 1
     return staged_config, pages, changed
 
 
-def _safe_output(site_dir: Path) -> Path:
+def _tracked_files_under(path: Path) -> bool:
+    """True when git tracks any file at or under ``path`` (inside this repository)."""
+    if ROOT not in [path, *path.parents]:
+        return False
+    out = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--", str(path.relative_to(ROOT))],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return bool(out.stdout.strip())
+
+
+def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
+    """The output directory is replaced wholesale, so it must be one of its own."""
     site_dir = site_dir.resolve()
     if (
         site_dir == ROOT
         or site_dir in ROOT.parents
-        or ROOT / "docs" in [site_dir, *site_dir.parents]
+        or _overlaps(site_dir, ROOT / "docs")
+        or _overlaps(site_dir, stage_dir)
+        or _tracked_files_under(site_dir)
     ):
-        raise SystemExit(f"refusing to replace {site_dir}: choose an output directory of its own")
+        raise SystemExit(
+            f"refusing to replace {site_dir}: choose an output directory of its own "
+            "(not the repository, docs/, the stage, or anything git tracks)"
+        )
     return site_dir
+
+
+def _zensical(name: str) -> str:
+    """The zensical beside this interpreter (a venv run without PATH), else ``name``."""
+    if name == "zensical":
+        beside = Path(sys.executable).with_name("zensical")
+        if beside.is_file():
+            return str(beside)
+    return name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -158,22 +207,33 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--site-dir", type=Path, default=ROOT / "site")
     ap.add_argument("--stage-dir", type=Path, default=ROOT / ".cache" / "docs-site")
     ap.add_argument("--no-strict", action="store_true", help="report warnings without failing")
+    ap.add_argument("--clean", action="store_true", help="pass --clean (drop the build cache)")
     ap.add_argument("--zensical", default="zensical", help="the zensical executable")
     args = ap.parse_args(argv)
 
-    site_dir = _safe_output(args.site_dir)
-    staged_config, pages, changed = stage(args.config.resolve(), args.stage_dir.resolve())
-    print(f"staged {pages} pages in {args.stage_dir} ({changed} rewritten)", flush=True)
+    stage_dir = args.stage_dir.resolve()
+    site_dir = _safe_output(args.site_dir, stage_dir)
+    staged_config, pages, changed = stage(args.config.resolve(), stage_dir)
+    print(f"staged {pages} pages in {stage_dir} ({changed} rewritten)", flush=True)
 
-    cmd = [args.zensical, "build", "--config-file", str(staged_config)]
+    cmd = [_zensical(args.zensical), "build", "--config-file", str(staged_config)]
     if not args.no_strict:
         cmd.append("--strict")
+    if args.clean:
+        cmd.append("--clean")
     env = dict(os.environ, NO_COLOR="1")
-    status = subprocess.run(cmd, cwd=staged_config.parent, env=env, check=False).returncode
+    try:
+        status = subprocess.run(cmd, cwd=staged_config.parent, env=env, check=False).returncode
+    except FileNotFoundError:
+        raise SystemExit(
+            f"{cmd[0]} not found: install scripts/docs-site-requirements.txt, or pass --zensical"
+        ) from None
     if status != 0:
         return status
 
     built = staged_config.parent / "site"
+    if not built.is_dir():
+        raise SystemExit(f"zensical reported success but wrote no {built}")
     if site_dir.exists():
         shutil.rmtree(site_dir)
     site_dir.parent.mkdir(parents=True, exist_ok=True)
