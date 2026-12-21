@@ -10,7 +10,8 @@ This directory is the project's planning board. The forward work, with a
 stable ticket ID per item, is in [`ROADMAP.md`](ROADMAP.md); the plan for each
 release still ahead is in [`plans/`](plans/README.md); the MiSTer core's board
 is [`mister/`](mister/TASKS.md); everything delivered is kept, frozen, under
-[`archive/`](archive/README.md). Next after v3.8.0: the v3.9.x line (the
+[`archive/`](archive/README.md). Next after v3.8.0: v3.8.1, the remediation
+release ([`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md)), then the v3.9.x line (the
 MiSTer RTL freeze, distribution, v4.0.0 preparation and the hardware release),
 then v4.0.0 (the remaining public enums `#[non_exhaustive]` and MiSTer feature
 parity), then the v4.x power-user and agents-and-scale lines.
@@ -19,7 +20,7 @@ parity), then the v4.x power-user and agents-and-scale lines.
 |---|---|---|
 | [`ROADMAP.md`](ROADMAP.md) | The planning entry point: status, every ticket (`T-...`) with its slot and evidence | Living |
 | [`DEFERRED-AND-CARRYOVER-FEATURES.md`](DEFERRED-AND-CARRYOVER-FEATURES.md) | Every deferred, carried-over and manual-verify item, closed entries kept and cited | Living |
-| [`plans/`](plans/README.md) | The plans for v3.8.0 (being cut), v3.9.x, the hardware release, v4.0.0 and the line plans | Frozen once written |
+| [`plans/`](plans/README.md) | The plans for v3.8.1 (in progress), v3.8.0 (shipped), v3.9.x, the hardware release, v4.0.0 and the line plans | Frozen once written |
 | [`mister/`](mister/TASKS.md) | The MiSTer core's task board, sprint plan, implementation plan and contribution checklist | Living |
 | [`libretro/SPRINT_PLAN.md`](libretro/SPRINT_PLAN.md) | The libretro core's v3.x sprints | Living |
 | [`images/`](images/README.md) | The figures used on these pages, with the scripts and data that make them | Generated |
@@ -148,7 +149,7 @@ Genuine remaining post-v1.8.8 items (see `ROADMAP.md` for detail):
   not-yet-implemented feature (reconciled against `main`), grouped by theme with
   target releases and source plans/ADRs.
 - [`plans/`](./plans/README.md) — the plans for the release being cut and the
-  releases ahead (v3.8.0, v3.9.x, the hardware release, v4.0.0, the line
+  releases ahead (v3.8.1, v3.9.x, the hardware release, v4.0.0, the line
   plans). Every shipped plan, the engine-lineage plans and the research dives
   are under `archive/plans/` since 2026-12-20.
 - [`archive/`](./archive/README.md) — all delivered development history (the
