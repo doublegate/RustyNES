@@ -477,10 +477,11 @@ and saves a light and a dark version (`save_light_dark`; see "Light and dark ver
   700 (dull); two pale tints with no 500 between them; yellow next to gold or orange; any 700 or 900
   as a fill larger than a marker (it reads brown, olive or mud); vermilion for anything but a failure
   or refusal (reference lines are gray 700, dashed).
-  *Exception (v3.8.1, for the maintainer to confirm):* a cartridge series (yellow, its subject color)
-  may end in the current release's point (orange 500 with an INK edge), as in `mapper-families`. Two
-  rules each require their color there; the pair rule is about areas and bars side by side, and here
-  the orange is one marker on the line's last point, held apart by its INK edge.
+- **Release-progress series** (one count per release, ending in the current release's orange 500
+  point): the series takes SNES purple, even when it counts one subject, because that subject's
+  color may not sit next to the orange (yellow mapper families). `mapper-families` and
+  `accuracycoin-catalog` both draw this way. (The v3.8.1 figures pass proposed an exception keeping
+  the yellow line; the maintainer declined it on 2026-12-21, S5.12.)
 - **Large areas** (a bar spanning most of the axis, a timeline band) use the 200 tint with INK text;
   the 500 is for accents: a marker, a short bar, an outline.
 - **Annotations** are INK_SOFT at 9-10 pt; a label that names a distant point gets a gray 500 leader.
