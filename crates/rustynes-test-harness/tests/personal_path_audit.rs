@@ -43,6 +43,27 @@
 //! It walks `git ls-files`, so untracked local state (`salvaged/`, `target/`)
 //! is never read. A checkout with no `git` fails the test rather than passing
 //! it, because a gate that skips silently is a gate that does not exist.
+//!
+//! **Why it reads the committed tree as well as the working tree (v3.8.1,
+//! `T-CI-PERSONAL-PATH-PARITY`).** Until v3.8.1 it read each tracked file from
+//! disk only. CI reads a fresh checkout, where disk and `HEAD` agree; a local
+//! working tree need not. A tracked file edited but not committed, or deleted
+//! from disk, was read in its local form (or skipped as unreadable) while the
+//! push carried the committed form. That is the one difference between the
+//! two runs this test can see, and it is how a path can pass here and fail
+//! there. The case that prompted the change: on #800 (run 50735941650) all
+//! four CI test jobs failed this audit on a scratch path in
+//! `docs/images/check_alignment.py`, which the release head 174e43cc and its
+//! parent 0a2e9bab both carried in the same blob (7006f431), while the local
+//! release suite run at 0a2e9bab had passed it (fixed in c87868bc). The exact
+//! state of that local worktree was not kept, so which form it read is not
+//! established: rerun in a fresh worktree at 0a2e9bab, directly and through
+//! `scripts/ci/isolated-home.sh`, this test fails on that line, as CI did. So
+//! the test now also reads, from `HEAD`, every file `git diff HEAD` names
+//! (modified, deleted or type-changed on disk relative to the last commit), and
+//! reports a finding in either form. A clean tree reads exactly the files and
+//! the bytes CI reads; a dirty one reads both what is about to be committed and
+//! what was.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,6 +109,66 @@ fn is_placeholder(name: &str) -> bool {
             .iter()
             .any(|p| p.eq_ignore_ascii_case(name))
         || SERVICE_ACCOUNTS.iter().any(|(s, _)| *s == name)
+}
+
+fn is_exempt(rel: &str) -> bool {
+    EXEMPT_PREFIXES.iter().any(|p| rel.starts_with(p))
+}
+
+/// The `HEAD` text of every non-exempt file whose working-tree form differs
+/// from its committed form (modified, deleted or type-changed), skipping
+/// binary and non-UTF-8 blobs as the disk walk does. Empty in a clean tree,
+/// and on a repository with no commit yet (nothing has been pushed to read).
+fn committed_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .expect("`git` must be available: this audit reads the tracked file list")
+    };
+    if !git(&["rev-parse", "--verify", "--quiet", "HEAD"])
+        .status
+        .success()
+    {
+        return Vec::new();
+    }
+    // `--no-renames` keeps a rename as a deletion of the old path, whose
+    // committed form is then read; `D`, `M` and `T` are the statuses with a
+    // committed form at all (an added file has none in `HEAD`).
+    let changed = git(&[
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=DMT",
+        "HEAD",
+        "--",
+    ]);
+    assert!(
+        changed.status.success(),
+        "`git diff HEAD` failed in {}: {}",
+        root.display(),
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    let mut out = Vec::new();
+    for rel in changed.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        let rel = String::from_utf8_lossy(rel).into_owned();
+        if is_exempt(&rel) {
+            continue;
+        }
+        let blob = git(&["show", &format!("HEAD:{rel}")]);
+        assert!(
+            blob.status.success(),
+            "`git show HEAD:{rel}` failed: {}",
+            String::from_utf8_lossy(&blob.stderr)
+        );
+        if let Ok(text) = String::from_utf8(blob.stdout) {
+            out.push((rel, text));
+        }
+    }
+    out
 }
 
 /// Every personal-path finding in `line`, as a short description.
@@ -147,9 +228,16 @@ fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
 
     let mut scanned = 0usize;
     let mut bad = Vec::new();
+    let mut scan = |label: &str, text: &str| {
+        for (n, line) in text.lines().enumerate() {
+            for f in findings(line) {
+                bad.push(format!("{label}:{}: `{f}`", n + 1));
+            }
+        }
+    };
     for rel in listed.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         let rel = String::from_utf8_lossy(rel);
-        if EXEMPT_PREFIXES.iter().any(|p| rel.starts_with(p)) {
+        if is_exempt(&rel) {
             continue;
         }
         let path = root.join(rel.as_ref());
@@ -159,11 +247,14 @@ fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
             continue;
         };
         scanned += 1;
-        for (n, line) in text.lines().enumerate() {
-            for f in findings(line) {
-                bad.push(format!("{rel}:{}: `{f}`", n + 1));
-            }
-        }
+        scan(&rel, &text);
+    }
+
+    // The committed form of every file whose disk form differs from `HEAD`
+    // (see the module docs): what CI reads, whatever this working tree holds.
+    let committed = committed_forms_of_changed_files(&root);
+    for (rel, text) in &committed {
+        scan(&format!("{rel} (as committed in HEAD)"), text);
     }
 
     // A walk that read nothing would pass vacuously.
