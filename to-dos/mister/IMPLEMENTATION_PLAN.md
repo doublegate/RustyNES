@@ -16,7 +16,7 @@
 ## The verification ladder at v3.8.0
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "DejaVu Sans, Verdana, Bitstream Vera Sans, sans-serif", "background": "#FBF8F1", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#615985", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#805E0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#FBF8F1", "clusterBkg": "#FBF8F1", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#805E0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#615985", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#615985", "labelBackgroundColor": "#FBF8F1", "stateLabelColor": "#24242B", "compositeBackground": "#FBF8F1", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
 flowchart LR
     R0["Rung 0<br/>harness<br/>CLOSED"] --> R1["Rung 1<br/>6502 functional<br/>CLOSED by v2.5.0"]
     R1 --> R2["Rung 2<br/>6502 cycle-exact<br/>CLOSED v2.5.1"]
@@ -25,12 +25,23 @@ flowchart LR
     R4 --> R5["Rung 5<br/>NROM +<br/>AccuracyCoin<br/>CLOSED v2.6.5"]
     R5 --> R6["Rung 6<br/>hardware boot<br/>OPEN: no board<br/>has run it"]
     R5 --> R7["Rung 7<br/>mappers + SDRAM<br/>banking green;<br/>SDRAM not run<br/>on a board"]
-    classDef mister fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
-    classDef refused fill:#FDEAE2,stroke:#96421C,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-    classDef partial fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-    class R0,R1,R2,R3,R4,R5 mister
-    class R6 refused
-    class R7 partial
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
+  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
+  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
+  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
+  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
+  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
+  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
+  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  class R0 neutral
+  class R1,R2 cpu
+  class R3 ppu
+  class R4 apu
+  class R5,R7 cartridge
+  class R6 mister
 ```
 
 *The co-simulation verification ladder as of v3.8.0 (solid border: closed;
