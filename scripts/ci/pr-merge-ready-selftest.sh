@@ -279,6 +279,7 @@ fx ic.json --arg b "$(agy_body "0000000000000000000000000000000000000000" 'No bl
          created_at: "2026-12-12T23:00:00Z", updated_at: "2026-12-12T23:00:00Z"}]'
 run 7
 check "a marker-carrying comment from another bot is ignored" '[ "$RC" = 0 ] && ! has "reviewed 000000000000"'
+reset_fixtures
 fx ic.json --arg b "$(agy_body "0000000000000000000000000000000000000000" 'No blocking issues.')" \
   '. + [{user: {login: "doublegate", type: "User"}, author_association: "OWNER", body: $b,
          created_at: "2026-12-12T23:30:00Z", updated_at: "2026-12-12T23:30:00Z"}]'

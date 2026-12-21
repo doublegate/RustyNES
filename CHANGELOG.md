@@ -164,8 +164,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   the PR, or a pasted copy, could stand in for the newest round, which decides the
   reviewed-commit and reply-after-round checks. It now accepts only the identity
   the reviewer posts with (`github-actions[bot]`), the one its own comment filter
-  pins. Two self-test cases cover a copy from another bot and from the owner; the
-  old filter fails both. Found by a commit security review on the MiSTer core's
+  pins. Three self-test cases cover a copy from another bot, one pasted by the
+  owner, and a spoofed copy over a stale round; the old filter fails all three. Found by a commit security review on the MiSTer core's
   copy of the script.
 - **Two shell checks could misreport under `pipefail`** (found by shellcheck
   0.12's SC2337). `check-platform-filter.sh`'s build-script rule and the
