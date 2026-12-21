@@ -29,10 +29,31 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
-BLUE = "#3d6fa8"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["green"][500]  # ours: expansion audio is mixed with the APU
+MUTED = R["gray"][300]
+ACCENT_TEXT = R["green"][700]  # green labels on paper need the darker step for 4.5:1
+BLUE = R["yellow"][300]  # the documented level: expansion chips are on the cartridge
 
 # (device, page dB or (low, high) when the page gives two, RustyNES dB)
 LEVELS = [
@@ -64,7 +85,7 @@ def levels():
     for i, (name, page, here) in enumerate(LEVELS):
         if isinstance(page, tuple):
             lo, hi = page
-            ax.bar(i - w / 2, hi, w, color="white", edgecolor=BLUE, hatch="///", lw=1)
+            ax.bar(i - w / 2, hi, w, color=P.PAPER, edgecolor=BLUE, hatch="///", lw=1)
             ax.bar(i - w / 2, lo, w, color=BLUE)
             ax.text(
                 i - w / 2,
@@ -73,7 +94,7 @@ def levels():
                 ha="center",
                 va="bottom",
                 fontsize=7,
-                color=BLUE,
+                color=P.INK_SOFT,
             )
         else:
             ax.bar(i - w / 2, page, w, color=BLUE)
@@ -84,7 +105,7 @@ def levels():
                 ha="center",
                 va="bottom" if page >= 0 else "top",
                 fontsize=6.5,
-                color=BLUE,
+                color=P.INK_SOFT,
             )
         ax.bar(i + w / 2, here, w, color=ACCENT)
         ax.text(
@@ -94,7 +115,7 @@ def levels():
             ha="center",
             va="bottom" if here >= 0 else "top",
             fontsize=6.5,
-            color=ACCENT,
+            color=ACCENT_TEXT,
         )
     ax.axhline(0, color=INK, lw=0.8)
     ax.set_xticks(range(n), [n_ for n_, _, _ in LEVELS], fontsize=8)

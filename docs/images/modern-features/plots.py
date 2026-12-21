@@ -23,9 +23,30 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
-INK = "#2f3b47"
-ACCENT = "#3b7a57"
-MUTED = "#9aa6b2"
+import importlib.util  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+
+def _palette():
+    """docs/images/palette.py: the one palette every figure uses (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parent.parent / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
+R = P.RAMP
+
+INK = P.INK
+
+ACCENT = R["yellow"][500]  # mapper families: the cartridge (SFC B yellow)
+MUTED = R["gray"][300]
+NEUTRAL = R["purple"][500]  # AccuracyCoin covers the whole emulator: SNES purple
 
 # Mapper families by release: docs/STATUS.md, "Engine-lineage note".
 MAPPERS = [
@@ -76,8 +97,8 @@ def mapper_families():
     fig, ax = plt.subplots(figsize=(7.2, 3.0))
     labels = [v for v, _ in MAPPERS]
     counts = [c for _, c in MAPPERS]
-    ax.step(range(len(counts)), counts, where="post", color=ACCENT, lw=2)
-    ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=4)
+    ax.step(range(len(counts)), counts, where="post", color=ACCENT, lw=2.6)
+    ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=5, mec=P.INK_SOFT, mew=0.8)
     for i, c in enumerate(counts):
         ax.annotate(
             str(c),
@@ -99,8 +120,8 @@ def accuracycoin():
     fig, ax = plt.subplots(figsize=(7.2, 2.6))
     labels = [v for v, _ in ACCURACYCOIN]
     counts = [c for _, c in ACCURACYCOIN]
-    ax.step(range(len(counts)), counts, where="post", color=ACCENT, lw=2)
-    ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=4)
+    ax.step(range(len(counts)), counts, where="post", color=NEUTRAL, lw=2)
+    ax.plot(range(len(counts)), counts, "o", color=NEUTRAL, ms=4)
     for i, c in enumerate(counts):
         star = "*" if labels[i] in MASKED else ""
         ax.annotate(
@@ -124,7 +145,7 @@ def accuracycoin():
         transform=ax.transAxes,
         ha="right",
         fontsize=7,
-        color=MUTED,
+        color=P.INK_SOFT,
     )
     save(fig, "accuracycoin-catalog.svg")
 
@@ -133,7 +154,7 @@ def race_cost():
     fig, ax = plt.subplots(figsize=(7.2, 1.9))
     names = [n for n, _ in RACE]
     ms = [m for _, m in RACE]
-    ax.barh(names, ms, color=[MUTED, ACCENT], height=0.5)
+    ax.barh(names, ms, color=[MUTED, R["purple"][500]], height=0.5)  # the race: a frontend feature
     ax.axvline(FRAME_BUDGET_MS, color=INK, ls="--", lw=1)
     ax.text(
         FRAME_BUDGET_MS - 0.2,
