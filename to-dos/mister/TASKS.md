@@ -568,27 +568,28 @@ gates passing: not merged, not released, and run on no hardware.
       M10K, a Fitter seed pin per build, and a seed study that closes both
       builds at six of eight seeds (`T-MISTER-VRAM-M10K`,
       `T-MISTER-FITTER-PRESSURE`).
-- [~] **Disk System saves** (sibling PR #94): built (`T-MISTER-FDS-SAVE`,
+- [x] **Disk System saves** (sibling PR #94): released in v3.8.0 (`T-MISTER-FDS-SAVE`,
       `T-MISTER-FDS-RAW-STREAM`).
-- [~] **Four-screen cartridges** on mappers 4, 119 and 206: built
+- [x] **Four-screen cartridges** on mappers 4, 119 and 206: released in v3.8.0
       (`T-MISTER-FOUR-SCREEN`).
-- [~] **The VRC7's FM sound** (off-die): built (`T-MISTER-VRC7-OPLL`).
-- [~] **FB-15, the Vs. UniSystem**: built (`T-MISTER-VS`).
-- [~] **FB-14, NSF playback**: built, not yet released (`T-MISTER-NSF`).
-- [~] **FB-17, the band-limited output option**: built
+- [x] **The VRC7's FM sound** (off-die): released in v3.8.0 (`T-MISTER-VRC7-OPLL`).
+- [x] **FB-15, the Vs. UniSystem**: released in v3.8.0 (`T-MISTER-VS`).
+- [x] **FB-14, NSF playback**: released in v3.8.0 (`T-MISTER-NSF`).
+- [x] **FB-17, the band-limited output option**: released in v3.8.0
       (`T-MISTER-BAND-LIMITED`).
-- [~] **The power-on frame** (`T-PPU-POWER-ON-PARITY`): built; its goldens
-      come with the oracle's half.
-- [~] **What Reset leaves the PPU**: built. The CPU and APU half is
+- [x] **The power-on frame** (`T-PPU-POWER-ON-PARITY`): released in v3.8.0,
+      with the oracle's half.
+- [x] **What Reset leaves the PPU**: released in v3.8.0. The CPU and APU half is
       `T-MISTER-WARM-RESET-CPU`, open.
 - [~] **Stale mutation rows**: twelve that tested nothing are aimed at today's
       code and caught, and a stale row now fails. Which of
       `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS` and
-      `T-MISTER-APU-MUTANT-MISSES` that closes is recorded when it merges.
+      `T-MISTER-APU-MUTANT-MISSES` that closes is open in v3.8.1 (plan S2.8).
 - [x] **`T-MISTER-KI1-WRITEBACK-FINISH`**: closed, would do harm (maintainer,
       2026-12-20); see the next section.
-- [ ] **Integration**: one branch, the pin moved to the released oracle, the
-      goldens, both ladders, the seed sweep and the bitstream pair.
+- [x] **Integration**: sibling #95, pin `97e09d90`, goldens, both ladders
+      (496/0/9, 398/0/4), the seed sweep and the bitstream pair; released
+      2026-12-21 with both files on both releases.
 
 ## v3.7.5 "Sideband" — a version sync, no EPSM
 
