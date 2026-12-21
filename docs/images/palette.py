@@ -35,6 +35,7 @@ BASE = {
     "gold": "#E3B341",  # Famicom gold lettering
     "vermilion": "#F26B2D",  # refused / failed (not a console color: an alert)
     "gray": "#8E8D98",  # SNES Start/Select and console grays
+    "orange": "#F5891F",  # releases: the current one (a highlight, not a subject)
 }
 
 # Neutrals.
@@ -46,8 +47,8 @@ BLUE_RAMP = {
     0: "#0F2F57",  # the ground (BLUEPRINT), unchanged
     1: "#1A4475",  # a panel on the ground
     2: "#2B5D96",  # a box inside a panel
-    3: "#A9C6EA",  # a small leaf box: light baby blue
-    4: "#D8E6F7",  # a leaf inside a leaf, the palest
+    3: "#BFE3F7",  # a small leaf box, a title-block or table cell: sky baby blue
+    4: "#E8F5FC",  # a leaf inside a leaf, an alternate table row
 }
 BLUEPRINT_GRID = "#E8EEF6"  # blueprint grid lines, drawn at 7 % and 14 % opacity (kept)
 PAPER = "#F8F9FB"  # light figure background (a cool white)
@@ -118,7 +119,9 @@ def _shade700(base: str) -> str:
 # Text that sits on step 500 (a header bar). Light text on the dark bases,
 # ink on the light ones (yellow, gold, lavender, gray, vermilion).
 ON_500 = {
-    name: (INK if name in {"yellow", "gold", "lavender", "gray", "vermilion"} else "#FFFFFF")
+    name: (
+        INK if name in {"yellow", "gold", "lavender", "gray", "vermilion", "orange"} else "#FFFFFF"
+    )
     for name in BASE
 }
 
@@ -156,6 +159,49 @@ def contrast(a: str, b: str) -> float:
 
 
 RAMP: dict[str, dict[int, str]] = {name: _ramp(h) for name, h in BASE.items()}
+# Orange's light steps as the art direction set them (its 700 reads brown: unused).
+RAMP["orange"].update({50: "#FEEEE0", 200: "#FBCDA1", 300: "#F8AC62"})
+
+# A box drawn as a subject (a chip, a tile, a crate): one step deeper than the
+# 200 tint, chosen by eye on the blueprint blue so the hues look equally strong
+# (ART-DIRECTION.md 2.4, maintainer 2026-12-20). Title color, body color and
+# border go with each fill.
+BOX = {
+    "red": "#E98592",
+    "blue": "#89A5DE",
+    "green": "#7DBC9A",
+    "yellow": "#F6C960",
+    "lavender": "#BAB1E2",
+    "purple": "#A092D3",
+    "gold": "#EFD495",
+    "maroon": "#A3334A",
+    "orange": "#F9BD82",
+    "vermilion": "#FDEAE2",
+    "gray": "#D0CFD4",
+}
+BOX_TITLE = {
+    "red": RAMP["red"][900],
+    "blue": RAMP["blue"][900],
+    "green": RAMP["green"][900],
+    "lavender": RAMP["lavender"][900],
+    "purple": RAMP["purple"][900],
+    "maroon": "#FFFFFF",
+}
+BOX_BODY = {"maroon": "#FFFFFF"}
+BOX_BORDER = {"maroon": RAMP["maroon"][200]}
+
+
+def box_title(n: str) -> str:
+    return BOX_TITLE.get(n, "#24242B")
+
+
+def box_body(n: str) -> str:
+    return BOX_BODY.get(n, "#24242B")
+
+
+def box_border(n: str) -> str:
+    return BOX_BORDER.get(n, RAMP[n][500])
+
 
 # Lines and borders. A step-500 line that does not reach 3:1 on its
 # background uses the next step out: 700 on light figures, 200 on dark ones.
@@ -232,6 +278,9 @@ def checked_pairs() -> list[tuple[str, str, str, str, float]]:
         pairs.append(
             (f"blue: {name}-700 title on {name}-50 group fill", f"{name}-700", r[700], r[50], 4.5)
         )
+    for n, fill in BOX.items():
+        pairs.append((f"box: {n} title on its box fill", "title", box_title(n), fill, 4.5))
+        pairs.append((f"box: {n} body text on its box fill", "body", box_body(n), fill, 4.5))
     for step, fill in BLUE_RAMP.items():
         t = blue_text(step)
         name = "WHITE" if t == WHITE else "INK"
@@ -258,7 +307,7 @@ def checked_pairs() -> list[tuple[str, str, str, str, float]]:
         ),
         ("mermaid: gray-500 edge on GitHub dark", "gray-500", RAMP["gray"][500], GITHUB_DARK, 3.0),
     ]
-    return pairs
+    return pairs + dark_checked_pairs()
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +367,166 @@ def apply_matplotlib_style(hashsalt: str) -> None:
             "axes.spines.right": False,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Dark theme (STYLE.md, "Light and dark versions"). Every figure that is not
+# a blueprint ships twice, as <name>-light.svg and <name>-dark.svg, both from
+# the same script: the script draws the light figure, and write_dark() maps
+# each palette color to its dark-theme counterpart. One drawing, two themes,
+# so the two cannot drift apart.
+# ---------------------------------------------------------------------------
+DARK_PAPER = "#0D1117"  # GitHub's dark page
+DARK_PANEL = "#161B22"  # a lifted panel (legend, table cell, card)
+DARK_INK = "#E6EDF3"  # primary text on DARK_PAPER
+DARK_INK_SOFT = "#9DA7B3"  # secondary text on DARK_PAPER
+DARK_GRID = "#30363D"  # grid lines and quiet rules
+
+
+def _toward(base: str, other: str, test, t0: float = 0.0, step: float = 0.01) -> str:
+    """Mix base toward other from t0 until test(color) holds (or other is reached)."""
+    t = t0
+    while t < 1.0:
+        c = _mix(base, other, t)
+        if test(c):
+            return c
+        t += step
+    return other.upper()
+
+
+def _dark_ramp(name: str) -> dict[int, str]:
+    """Each step's role, kept on the dark paper.
+
+    50 is a faint band behind plain text: a deep tint of the hue, so DARK_INK
+    reads on it. 200 and 300 are areas that carry their own text in
+    INK_ON_TINT: they stay the same pastel, as any mix of yellow, gold or
+    orange toward the dark paper turns tan or brown. 500 is a line or a
+    marker: the base, lightened only as far as 3.6:1 on DARK_PAPER (a little
+    over the 3:1 floor, so a thin line still stands out). 700
+    and 900 are text and dark accents on the light paper; on the dark paper
+    they become light shades at 4.5:1 and 7:1.
+    """
+    base = BASE[name]
+    light = RAMP[name]
+    return {
+        50: _mix(base, DARK_PAPER, 0.88),  # a hint of the hue: deeper warm tints turn brown
+        200: light[200],
+        300: light[300],
+        500: _toward(base, "#FFFFFF", lambda c: contrast(c, DARK_PAPER) >= 3.6),
+        700: _toward(base, "#FFFFFF", lambda c: contrast(c, DARK_PAPER) >= 4.6),
+        900: _toward(base, "#FFFFFF", lambda c: contrast(c, DARK_PAPER) >= 7.0),
+    }
+
+
+# Text drawn ON a 200/300 tint or a light 500 fill (a label inside a bar): it
+# stays dark in the dark version, where those areas stay pastel. Plain INK
+# (text on the paper) turns light there. One step off INK, so it reads the same.
+INK_ON_TINT = "#25252C"
+
+
+DARK_RAMP: dict[str, dict[int, str]] = {name: _dark_ramp(name) for name in BASE}
+
+# Light color -> dark color, for write_dark(). The neutrals come last so that
+# a ramp step that happens to equal INK or PAPER maps as the neutral.
+DARK_MAP: dict[str, str] = {}
+for _name, _steps in RAMP.items():
+    for _step, _hexv in _steps.items():
+        DARK_MAP[_hexv.upper()] = DARK_RAMP[_name][_step]
+for _name, _fill in BOX.items():
+    DARK_MAP.setdefault(_fill.upper(), DARK_RAMP[_name][300])
+DARK_MAP.update(
+    {
+        PAPER: DARK_PAPER,
+        GITHUB_LIGHT: GITHUB_LIGHT,  # WHITE stays white: text on a 500 fill
+        INK: DARK_INK,
+        INK_ON_TINT: INK_ON_TINT,
+        INK_SOFT: DARK_INK_SOFT,
+        "#000000": DARK_INK,
+        RAMP["gray"][50]: DARK_PANEL,
+        RAMP["gray"][200]: DARK_GRID,
+    }
+)
+DARK_MAP = {k.upper(): v.upper() for k, v in DARK_MAP.items()}
+
+
+def to_dark(svg: str) -> tuple[str, set[str]]:
+    """Map every palette color in an SVG (attribute, style or CSS) to the dark theme.
+
+    Returns the new text and the set of colors that are not in DARK_MAP (left as
+    they are; a figure script should use palette colors only).
+    """
+    import re
+
+    unknown: set[str] = set()
+
+    def sub(m: re.Match[str]) -> str:
+        h = "#" + m.group(1).upper()
+        if len(m.group(1)) == 3:
+            h = "#" + "".join(ch * 2 for ch in m.group(1).upper())
+        if h in DARK_MAP:
+            return DARK_MAP[h]
+        unknown.add(h)
+        return m.group(0)
+
+    # Only a color value (after ':', '=', a quote or ', '), never "#799" in text.
+    out = re.sub(
+        r"""(?:(?<=[:="'])|(?<=[:="'] )|(?<=, ))#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b""", sub, svg
+    )
+    # Named colors matplotlib and Graphviz write.
+    out = re.sub(r'(fill|stroke|color)(=")(white|black)(")', _named, out)
+    out = re.sub(r"(fill|stroke|color)(:)(white|black)\b", _named, out)
+    return out, unknown
+
+
+def _named(m) -> str:  # noqa: ANN001
+    value = {"white": GITHUB_LIGHT, "black": DARK_INK}[m.group(3)]
+    return (
+        m.group(1) + m.group(2) + value + (m.group(4) if m.lastindex and m.lastindex >= 4 else "")
+    )
+
+
+def write_dark(light_path, dark_path=None) -> set[str]:  # noqa: ANN001
+    """Write the dark twin of a light SVG (``x-light.svg`` -> ``x-dark.svg``)."""
+    from pathlib import Path
+
+    light = Path(light_path)
+    dark = Path(dark_path) if dark_path else light.with_name(light.name.replace("-light", "-dark"))
+    text, unknown = to_dark(light.read_text(encoding="utf-8"))
+    dark.write_text(text, encoding="utf-8")
+    return unknown
+
+
+def save_light_dark(fig, stem, **kwargs) -> None:  # noqa: ANN001
+    """Save a matplotlib figure as ``<stem>-light.svg`` and its dark twin ``<stem>-dark.svg``.
+
+    Exits with an error naming any color that is not in the palette, since
+    such a color would not change between the two versions.
+    """
+    from pathlib import Path
+
+    stem = str(stem)
+    light = Path(f"{stem}-light.svg")
+    fig.savefig(light, metadata={"Date": None}, **kwargs)
+    unknown = write_dark(light)
+    if unknown:
+        raise SystemExit(f"{light}: colors outside the palette: {sorted(unknown)}")
+
+
+def dark_checked_pairs() -> list[tuple[str, str, str, str, float]]:
+    pairs = [
+        ("dark: DARK_INK on DARK_PAPER", "DARK_INK", DARK_INK, DARK_PAPER, 4.5),
+        ("dark: DARK_INK_SOFT on DARK_PAPER", "DARK_INK_SOFT", DARK_INK_SOFT, DARK_PAPER, 4.5),
+        ("dark: DARK_INK on DARK_PANEL", "DARK_INK", DARK_INK, DARK_PANEL, 4.5),
+    ]
+    for name in BASE:
+        d = DARK_RAMP[name]
+        pairs += [
+            (f"dark: {name}-500 line on DARK_PAPER", "500", d[500], DARK_PAPER, 3.0),
+            (f"dark: {name}-700 text on DARK_PAPER", "700", d[700], DARK_PAPER, 4.5),
+            (f"dark: DARK_INK on {name}-50 band", "DARK_INK", DARK_INK, d[50], 4.5),
+            (f"dark: INK_ON_TINT on {name}-200 area", "INK", INK_ON_TINT, d[200], 4.5),
+        ]
+    return pairs
 
 
 # ---------------------------------------------------------------------------

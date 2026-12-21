@@ -47,6 +47,7 @@ import html
 import os
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -83,7 +84,7 @@ TC = _load_title_case()
 
 R = P.RAMP
 # "current" marks the current release (STYLE.md, "Status marks"): gold, no key entry.
-SUBJ = {**P.SUBJECT, "current": "gold"}
+SUBJ = {**P.SUBJECT, "current": "orange"}  # the current release (coordinator, 2026-12-20)
 WHITE, LIGHT_SOFT = P.WHITE, P.LIGHT_SOFT
 
 # ---------------------------------------------------------------------------
@@ -209,25 +210,79 @@ OVERRIDES: dict[str, dict[str, str | None]] = {
         "rustynes-cheevos": "service",
     },  # the tools layer is structure (gray), whatever it lists
     # Not refusals: a mutation that makes a gate fail, a test outcome, a decision.
+    # The ladder takes the same colors in every figure (ART-DIRECTION 2.8):
+    # rung 4 (2A03) green, rung 5 (NROM + AccuracyCoin) yellow, rung 0 neutral.
     "cosim-blueprint.svg": {
-        "every gate is first shown by mutation to fail (caught / not caught)": None
+        "every gate is first shown by mutation to fail (caught / not caught)": None,
+        "2A03": "apu",
+        "NROM + AccuracyCoin": "cartridge",
     },
-    "mister-blueprint.svg": {"pass, fail or": None},
+    "mister-blueprint.svg": {
+        "pass, fail or": None,
+        "NROM + AccuracyCoin: status vector entry for entry (closed)": "cartridge",
+        "2A03: integer channel levels (closed; independent oracle: blargg APU suites)": "apu",
+    },
+    # Every route is the service's (ART-DIRECTION 4.1).
+    "hosted-blueprint.svg": {
+        "/signal": "service",
+        "/ra/dorequest.php": "service",
+        "/challenge/...": "service",
+        "an IPv6 caller is counted by its network;": None,
+    },
+    "mapper-blueprint.svg": {
+        "IRQ counter families": "cartridge",  # the counters live on the cart
+        "Box<dyn Mapper>": "cartridge",
+        "System bus": "bus",
+    },
     "performance-blueprint.svg": {
         "Adopt or reject, and": None,
         "5": None,
         "no timing verdict; nothing slower than about 2% reproduces": None,
     },
-    "apu-blueprint.svg": {"Sum": "apu"},
+    # Settings tabs are UI, not subjects (ART-DIRECTION 4.2).
+    "desktop-layout.svg": {"Video": None, "Audio": None},
+    # The relay and the spectators are the hosted service's (ART-DIRECTION 4.1).
+    "rollback-spectate.svg": {
+        "The relay: /spectate/<match>": "service",
+        "EdgeSpectator": "service",
+    },
+    "apu-blueprint.svg": {
+        "Sum": "apu",
+        "$4000-$4003": "apu",
+        "$4004-$4007": "apu",
+        "$4008-$400B": "apu",
+        "$400C-$400F": "apu",
+        "$4015": "apu",
+        "$4017": "apu",
+        "Frame IRQ flag:": "apu",  # the APU's own IRQ (ART-DIRECTION 4.1)
+        "No IRQ": "apu",
+    },
     "RustyNES_Arch-Blueprint_1-v2.svg": {
         "$4020-$FFFF": "cartridge"
     },  # the mixer's sum is the APU's, not the CPU's
-    "cpu-blueprint.svg": {"Registers": "cpu"},
+    "cpu-blueprint.svg": {
+        "Registers": "cpu",
+        # ART-DIRECTION 4.1: the register boxes and the CPU's own interrupts are the CPU's.
+        "A": "cpu",
+        "X": "cpu",
+        "Y": "cpu",
+        "PC": "cpu",
+        "S": "cpu",
+        "Power-on": "cpu",
+        "8 bits": "cpu",  # A, X and Y: the value line sits above the name
+        "NMI": "cpu",
+        "Reset": "cpu",
+        "Cartridge space": "cartridge",
+    },
     # The PPU's own registers, as the CPU sees them, are the PPU's.
     "ppu-blueprint.svg": {"CPU-facing registers": "ppu", "Internal registers": "ppu"},
     "divergence-lens-concept.svg": {"FOR DIFFERS: RE-RUN & READ": "ppu"},
-    "mapper-blueprint.svg": {"IRQ counter families": "cartridge"},  # the counters live on the cart
     "scheduler-blueprint.svg": {
+        # The read and write cycle bars show timing: the bus's lavender (4.1).
+        "5 master clocks before the access": "bus",
+        "7 after (read at 5)": "bus",
+        "7 before": "bus",
+        "5 after (write at 7)": "bus",
         "Clocks": "bus",
         "One counter": "bus",
         "NTSC: CPU = master / 12 = 1.789773 MHz; PPU = master / 4 = 5.369318 MHz": "bus",
@@ -250,6 +305,7 @@ class Box:
     parent: Box | None = None
     header: bool = False
     title_block: bool = False
+    subject_panel: bool = False  # the figure's own subject panel (ART-DIRECTION 2.4)
     inherited: bool = False  # took its subject from a group, so outline only
     outline: bool = False  # drawn with fill="none"
 
@@ -300,8 +356,9 @@ def classify(title: str, overrides: dict[str, str | None], limit: int = 45) -> s
     return None
 
 
-def set_style(tag: str, props: dict[str, str]) -> str:
-    """Add or replace properties in a start tag's style attribute."""
+def set_style(tag: str, props: Mapping[str, str | None]) -> str:
+    """Add or replace properties in a start tag's style attribute (None: skip)."""
+    props = {k: v for k, v in props.items() if v is not None}
     m = re.search(r'\sstyle="([^"]*)"', tag)
     if m:
         items = [p.strip() for p in m.group(1).split(";") if p.strip()]
@@ -375,7 +432,7 @@ def _filled_parent(b: Box, boxes: list[Box], canvas: float, wireframe: bool) -> 
         and p.subject == b.subject
         and p.subject != "refused"
         and not p.outline
-        and p.area < 0.045 * canvas  # a tinted leaf or a tinted small group
+        and (p.area < 0.045 * canvas or p.subject_panel)  # tinted, or the subject panel
     )
 
 
@@ -418,6 +475,121 @@ _KEEP_LOWER = {
 }
 
 
+# Blue-ramp steps set by role (ART-DIRECTION 3.4), by box title.
+BLUE_STEPS: dict[str, dict[str, int]] = {
+    "divergence-lens-concept.svg": {
+        t: 2
+        for t in (
+            "RUNNING GAME",
+            "CONSOLE SNAPSHOT",
+            "PUT BACK",
+            "DETECT",
+            "IDENTICAL",
+            "INCONCLUSIVE",
+            "DIFFERS",
+        )
+    },
+    "tool-paths-blueprint.svg": {
+        t: 2
+        for t in (
+            "MCP Client",
+            "rustynes-mcp",
+            "Editor",
+            "GDB Client",
+            "Engine",
+            "Read-only tools:",
+        )
+    },
+    "ghost-blueprint.svg": {
+        "Composite": 2,
+        "Your console never reads the ghost's state: your run is unchanged": 1,
+        "without a ghost map,": 1,
+        "if one does not match,": 3,
+        "which sprites are the player": 2,  # every Ghost Map bullet on one step
+    },
+    "apu-blueprint.svg": {
+        "Filter model": 2,
+        "Quarter frame clocks envelopes and the triangle linear counter": 1,
+    },
+    "bus-blueprint.svg": {
+        t: 2
+        for t in (
+            "$2000-$3FFF",
+            "$0000-$1FFF",
+            "$4000-$4013, $4015, $4017 (write)",
+            "$4016, $4017 (read)",
+            "$4014",
+            "$4020-$FFFF",
+        )
+    },
+    "datapaths-blueprint.svg": {
+        "it rises in the same change as anything that moves a frame, a sample or a bus cycle": 1,
+        "The emulation epoch": 2,
+        "save states are not": 3,
+        "the ghost stops at the first mismatch": 3,
+    },
+    "performance-blueprint.svg": {
+        "v3.8.0 against v3.7.6": 2,
+        "instructions per frame +0.30% to +0.78%": 2,
+        "no timing verdict; nothing slower than about 2% reproduces": 2,
+        "CI gates": 2,
+        "absolute ceiling: 10 ms a frame": 2,
+        "relative check: no more than 10% slower than the base commit": 2,
+    },
+    "ppu-blueprint.svg": {"Addr": 2},
+    # The arrow legend: white arrows need a dark ground (4.1).
+    "mapper-blueprint.svg": {"Read / write path": 1},
+    "mister-blueprint.svg": {
+        "Device: 41,910 ALMs, 553 M10K blocks": 2,
+        "Both builds: NSF player, Vs. System cabinet (mappers 1, 2, 206": 2,
+    },
+    "libretro-layout.svg": {
+        "Four Score (players 3 and 4)": 2,
+        "Per-Game Picture Corrections": 2,
+        "Sublabel (all eight)": 2,
+    },
+    "android-layout.svg": {"Game screen overlays": 2, "Controllers (ModalBottomSheet)": 2},
+    "mister-layout.svg": {"[headline only] = headline (off-die) build (needs SDRAM)": 1},
+    "shared-core.svg": {
+        t: 2 for t in ("LAYER 1 (TOP)", "LAYER 2", "LAYER 3", "LAYER 4", "LAYER 5 (BOTTOM)")
+    },
+    "layers-blueprint.svg": {"not built from": 2},
+    "architecture-blueprint.svg": {"EmuHandle: one mutex around the emulator": 2},
+}
+
+# Boxes drawn as a subject group (the 50 tint, a 500 border, INK text), by title.
+SUBJECT_GROUPS: dict[str, tuple[str, ...]] = {
+    "apu-blueprint.svg": (
+        "$4000-$4003",
+        "$4004-$4007",
+        "$4008-$400B",
+        "$400C-$400F",
+        "DMC: IRQ enable, loop, rate; direct DAC load;",
+        "$4015",
+        "$4017",
+    ),
+    # README blueprint 2 drawn as blueprint 1: a chip is a light subject
+    # group with deeper boxes inside (maintainer, 2026-12-20).
+    "rollback-spectate.svg": ("The relay: /spectate/<match>", "EdgeSpectator"),
+    "RustyNES_Arch-Blueprint_2-v2.svg": (
+        "CPU (6502)",
+        "PPU (2C02)",
+        "APU (2A03 audio)",
+        "CARTRIDGE (MAPPER)",
+    ),
+}
+
+# The figure's own subject panel(s), by title (ART-DIRECTION 2.4, the 60-30-10
+# guard): every other large box is a neutral panel.
+SUBJECT_PANELS: dict[str, dict[str, str]] = {
+    "architecture-blueprint.svg": {"desktop process": "frontend"},
+    "bus-blueprint.svg": {"systembus": "bus"},
+    "cpu-blueprint.svg": {"cpu address space": "cpu"},
+    "ppu-blueprint.svg": {"ppu address space": "ppu"},
+    "apu-blueprint.svg": {"signal path": "apu"},
+    "mapper-blueprint.svg": {"what a mapper decides": "cartridge"},
+}
+
 # Darkened palette steps (700, 900): never a fill on the blueprint blue.
 DARK_STEPS = {ramp[st].upper() for ramp in R.values() for st in (700, 900)}
 
@@ -459,6 +631,8 @@ def fix_wording(text: str, title: bool, first: bool = True) -> str:
     s = re.sub(r"(?<![:\w])Nes(?![:\w])", "NES", s)
     # The project's name, where it is a word (not a crate, a path or a command).
     s = re.sub(r"(?<![\w/.-])rustynes(?![\w/.-])", "RustyNES", s)
+    if title and re.fullmatch(r"[\d.,]+\s*(bits?|bytes?|KiB|MiB|ms|s|Hz|kHz|MHz|dots?|cycles?)", s):
+        title = False  # a measured value ("8 bits") is not a title
     if title:
         # "the" goes only from a short name ("the PPU", "the DMA engine"),
         # never from a sentence or a "name: value" label.
@@ -470,21 +644,21 @@ def fix_wording(text: str, title: bool, first: bool = True) -> str:
             and not re.search(r"\b(is|are|was|has|have|holds|stops|runs)\b", rest)
         ):
             s = rest
-        first = re.split(r"[\s(]", s, maxsplit=1)[0]
+        word = re.split(r"[\s(]", s, maxsplit=1)[0]
         code = (
-            re.search(r"[_/.$#<>\[\]=*`]|::", first)
-            or first.lower().rstrip(":") in _KEEP_LOWER
-            or re.search(r"[A-Z]", first[1:])  # macOS, iOS: written as their makers write them
+            re.search(r"[_/.$#<>\[\]=*`]|::", word)
+            or word.lower().rstrip(":") in _KEEP_LOWER
+            or re.search(r"[A-Z]", word[1:])  # macOS, iOS: written as their makers write them
         )
         cont = not first_line and s.split()[0].lower() in TC.MINOR if s.split() else False
-        if s and s[0].islower() and not code and not first.startswith("rustynes") and not cont:
+        if s and s[0].islower() and not code and not word.startswith("rustynes") and not cont:
             s = s[0].upper() + s[1:]
         # Title case (STYLE.md, "Roles"): names and headings, not sentences.
         # (title_case itself leaves macOS, iOS, code and acronyms as written.)
         plain_code = (
-            re.search(r"[_/.$#<>\[\]=*`]|::", first) or first.lower().rstrip(":") in _KEEP_LOWER
+            re.search(r"[_/.$#<>\[\]=*`]|::", word) or word.lower().rstrip(":") in _KEEP_LOWER
         )
-        if not plain_code and not first.startswith("rustynes") and TC.is_title(s):
+        if not plain_code and not word.startswith("rustynes") and TC.is_title(s):
             s = TC.title_case(s, not cont)
     return lead + s + trail
 
@@ -503,17 +677,21 @@ FILL_STEP = int(os.environ.get("RECOLOR_FILL", "200"))
 def _fill_props(ramp: str) -> dict[str, str]:
     if FILL_STEP == 500:
         return {"fill": R[ramp][500], "fill-opacity": "1", "stroke": P.DARK_LINE[ramp]}
-    return {"fill": R[ramp][FILL_STEP], "fill-opacity": "1", "stroke": R[ramp][500]}
+    # The subject box fill (ART-DIRECTION 2.4): one step deeper than the 200 tint.
+    return {
+        "fill": P.BOX[ramp],
+        "fill-opacity": "1",
+        "stroke": P.box_border(ramp),
+        "stroke-width": "1.5",
+    }
 
 
 def _on_fill(ramp: str, title: bool = False) -> str:
     if FILL_STEP == 500:
         return P.ON_500[ramp]
-    # On a light tint: body text INK; the title in the subject's own darkest
-    # shade (RECOLOR_TEXT=ink keeps titles INK too).
-    if title and os.environ.get("RECOLOR_TEXT") != "ink":
-        return R[ramp][700]
-    return P.INK
+    # On a subject box fill: the title in the hue's dark shade (or INK, or
+    # WHITE on the wine maroon), the body in INK (WHITE on maroon).
+    return P.box_title(ramp) if title else P.box_body(ramp)
 
 
 # Controller buttons in wireframes take the Super Famicom button colors
@@ -716,7 +894,11 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
     # The drawing's title: the first text of the widest box near the top
     # (a side box such as "One counter" can sit higher than the title).
     height = max((b.y + b.h for b in boxes), default=1.0)
-    near_top = [b for b in boxes if b.texts and b.y < 0.12 * height and b.area < 0.25 * canvas]
+    near_top = [
+        b
+        for b in boxes
+        if b.texts and b.y < 0.12 * height and b.h < 0.12 * height and b.area < 0.25 * canvas
+    ]
     if near_top:
         widest = max(near_top, key=lambda b: b.w)
         top = min(widest.texts, key=lambda t: (t[1], t[0]))
@@ -792,7 +974,9 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
         p = b.parent
         while p is not None:
             if p.subject and p.area < big:
-                return p.subject if (p.area < 0.15 * canvas or not b.texts) else None
+                if p.subject_panel:
+                    return None  # a neutral leaf in a subject panel stays neutral (WHITE)
+                return p.subject if p.area < 0.045 * canvas else None
             p = p.parent
         return None
 
@@ -803,6 +987,30 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             kids = {c.subject for c in boxes if c.parent is b}
             if len(kids) == 1 and None not in kids:
                 b.subject = kids.pop()
+    # The 60-30-10 guard (ART-DIRECTION 2.4): a large box (over 4.5 % of the
+    # drawing) keeps its subject only when it is the figure's own subject panel;
+    # every other large box becomes a neutral panel on the blue ramp.
+    sp = SUBJECT_PANELS.get(path.name, {})
+    for b in boxes:
+        if b.area >= big or b.area < 0.045 * canvas or b.header or b.outline:
+            continue
+        if b.subject and any(t[2] in ov for t in b.texts[:1]):
+            b.subject_panel = True  # an explicit per-file decision: a subject group
+            continue
+        if not b.subject and not sp:
+            continue
+        head = [c for c in boxes if c.parent is b and c.header and c.texts]
+        cand = [t[2].lower() for t in b.texts] + [t[2].lower() for c in head for t in c.texts]
+        hit = next((sp[t] for t in cand if t in sp), None)
+        if hit:
+            b.subject = hit
+            b.subject_panel = True
+            for c in head:
+                c.subject = b.subject
+        elif b.subject not in ("refused", "current"):
+            b.subject = None
+            for c in head:
+                c.subject = None
     for b in sorted(boxes, key=lambda o: -o.area):
         if b.subject is None and b.area < big and not b.header and not b.title_block:
             b.subject = group_subject(b)
@@ -846,6 +1054,7 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
     # The blueprint blue ramp (STYLE.md): a box with no subject gets lighter
     # with nesting depth, ground (0), panel (1), box (2), small leaf (3, 4).
     blue_step: dict[int, int] = {}
+    white_leaf: set[int] = set()
 
     def is_neutral(b: Box) -> bool:
         return (not b.subject or b.area >= big) and not b.outline
@@ -860,18 +1069,55 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             up = 0
         elif p.idx in blue_step:
             up = blue_step[p.idx]
+        elif p.subject_panel:
+            white_leaf.add(b.idx)  # a neutral leaf in a subject panel: WHITE, gray edge
+            continue
         elif p.subject and _small(p, boxes, canvas):
             continue  # inside a tinted subject box: leave it to the subject
         else:
-            up = 1  # a subject panel that keeps its blue
+            up = 1
         leaf = not any(c.parent is b and not c.header and not c.outline for c in boxes)
         if b.header:
             step = min(up + 1, 4) if up else 1
-        elif leaf and b.area < 0.045 * canvas:
+        elif leaf and b.area < 0.045 * canvas and b.w <= 520:
             step = 4 if up >= 3 else 3
         else:
             step = min(up + 1, 2)
         blue_step[b.idx] = step
+    # Per-file steps from the art direction (3.4): an element's role decides
+    # its step, which size alone cannot tell.
+    steps = {k.lower(): v for k, v in BLUE_STEPS.get(path.name, {}).items()}
+    groups = {k.lower() for k in SUBJECT_GROUPS.get(path.name, ())}
+    solid: set[int] = set()
+    for b in boxes:
+        t0 = min(b.texts, key=lambda t: (t[1], t[0]))[2].lower() if b.texts else ""
+        if t0 in steps and b.area < big:
+            blue_step[b.idx] = steps[t0]
+            b.subject = None
+            solid.add(b.idx)  # a dash means refused only (2.5): these are not
+        if t0 in groups and b.subject and b.area < big:
+            b.subject_panel = True  # drawn as a subject group: the 50 tint
+            blue_step.pop(b.idx, None)
+    # The title block (2.3, the mister-blueprint reference): the frame on
+    # step 1 with a 2 px WHITE border, its cells on step 3 with INK text.
+    tb_frame: set[int] = set()
+    for b in boxes:
+        if not b.title_block or b.area >= big:
+            continue
+        outer = b.parent is None or not b.parent.title_block
+        dwg = any(
+            re.search(r"DRAWING|DWG|TITLE BLOCK|PROJECT", t[2], re.IGNORECASE)
+            for c in boxes
+            if c is b or c.inside(b)
+            for t in c.texts
+        )
+        if outer and dwg and b.y > 0.5 * height:
+            blue_step[b.idx] = 1
+            tb_frame.add(b.idx)
+        elif not outer and b.parent is not None and b.parent.y > 0.5 * height:
+            # The header bar on step 2; cells on step 1 with light text (the
+            # README blueprint 1 title strip, the maintainer's reference).
+            blue_step[b.idx] = 2 if b.header else 1
     by_idx = {b.idx: b for b in boxes}
     accents = {R["lavender"][200].lower(), WHITE.lower()}
     unknown: set[str] = set()
@@ -902,6 +1148,15 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
                 fm = re.search(r'fill="(#[0-9A-Fa-f]{6})"|fill:\s*(#[0-9A-Fa-f]{6})', q)
                 if fm and (fm.group(1) or fm.group(2)).upper() in DARK_STEPS:
                     props = {"fill": P.BLUE_RAMP[2], "fill-opacity": "1"}
+            elif b.subject_panel and not b.outline and b.subject != "refused":
+                # A subject panel or group: the 50 tint, a 500 border (2.4).
+                props = {
+                    "fill": R[ramp][50],
+                    "fill-opacity": "1",
+                    "stroke": P.box_border(ramp) if ramp != "maroon" else R[ramp][500],
+                    "stroke-width": "1.5",
+                    "stroke-dasharray": "none",
+                }
             elif (
                 _small(b, boxes, canvas)
                 and b.subject != "refused"  # a refusal stays an outline: dashed, never filled
@@ -919,7 +1174,16 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
                 tinted_groups.add(b.idx)
             else:
                 props = {"stroke": P.DARK_LINE[ramp]}  # colored border on a blue-ramp fill
-                if not b.outline:
+                if b.subject_panel:
+                    # The figure's own subject panel: the 50 tint, a 500 border.
+                    props = {
+                        "fill": R[ramp][50],
+                        "fill-opacity": "1",
+                        "stroke": P.box_border(ramp) if ramp != "maroon" else R[ramp][500],
+                        "stroke-width": "1.5",
+                        "stroke-dasharray": "none",
+                    }
+                elif not b.outline:
                     pp = b.parent
                     inner = pp is not None and pp.area < big
                     props["fill"] = P.BLUE_RAMP[2 if inner else 1]
@@ -937,6 +1201,15 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
                 q = set_style(q, props)
         elif b is not None and b.idx in blue_step:
             q = set_style(q, {"fill": P.BLUE_RAMP[blue_step[b.idx]], "fill-opacity": "1"})
+            if b.idx in solid:
+                q = set_style(q, {"stroke-dasharray": "none"})
+            if b.idx in tb_frame:
+                q = set_style(q, {"stroke": WHITE, "stroke-width": "2", "stroke-dasharray": "none"})
+        elif b is not None and b.idx in white_leaf and not b.outline:
+            q = set_style(
+                q,
+                {"fill": WHITE, "fill-opacity": "1", "stroke": R["gray"][500], "stroke-width": "1"},
+            )
         if i in line_subject and not re.match(r"<text\b", q):
             lr = SUBJ[line_subject[i]]
             q = set_style(q, {"stroke": P.DARK_LINE[lr]})
@@ -965,9 +1238,23 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             forced_text = None
             out.append(q)
             continue
-        light = holder is not None and blue_step.get(holder.idx, 0) >= 3
-        if light and re.match(r"<text\b", p):
-            forced_text = P.blue_text(blue_step[holder.idx])  # type: ignore[union-attr]
+        light = holder is not None and (
+            blue_step.get(holder.idx, 0) >= 3 or holder.idx in white_leaf
+        )
+        if (
+            holder is not None
+            and holder.subject_panel
+            and re.match(r"<text\b", p)
+            and i not in title_texts
+        ):
+            # Body text on a subject panel's 50 tint: INK; its own title in 700.
+            has_head = any(c.parent is holder and c.header for c in boxes)
+            forced_text = R[SUBJ[holder.subject]][700] if is_title and not has_head else P.INK
+            q = set_style(q, {"fill": forced_text})
+        elif light and re.match(r"<text\b", p):
+            forced_text = (
+                P.INK if holder.idx in white_leaf else P.blue_text(blue_step[holder.idx])  # type: ignore[union-attr]
+            )
             q = set_style(q, {"fill": forced_text})
         elif i in title_texts:
             pass  # the drawing's title and title block keep white and soft text
@@ -1158,15 +1445,17 @@ def add_key(
         x0, y0 = pos
     under = _smallest([b for b in boxes if b.contains(x0 + 4, y0 + 6)])
     step = (blue_step or {}).get(under.idx, 0) if under is not None else 0
-    label_fill = P.INK if step >= 3 else LIGHT_SOFT  # the key's labels read on what is under them
+    tinted = under is not None and under.subject_panel
+    label_fill = P.INK if step >= 3 or tinted else LIGHT_SOFT  # labels read on what is under them
     parts = [f'<g id="color-key" font-family="{P.FONT_SANS_CONDENSED}" font-size="{size:g}">']
     x = x0
     for u, w in zip(items, widths):
         ramp = SUBJ[u]
         dash = ' stroke-dasharray="3 2"' if u == "refused" else ""
         parts.append(
-            f'<rect x="{x:.1f}" y="{y0:.1f}" width="12" height="12" fill="{R[ramp][200]}" '
-            f'stroke="{R[ramp][500]}" stroke-width="1.5"{dash}/>'
+            f'<rect x="{x:.1f}" y="{y0:.1f}" width="12" height="12" '
+            f'fill="{"none" if u == "refused" else P.BOX[ramp]}" '
+            f'stroke="{P.box_border(ramp)}" stroke-width="1"{dash}/>'
         )
         parts.append(
             f'<text x="{x + 17:.1f}" y="{y0 + 10:.1f}" fill="{label_fill}">{KEY_LABEL[u]}</text>'
