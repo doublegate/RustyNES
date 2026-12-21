@@ -374,6 +374,7 @@ compare_ab relgate_base relgate_head
 # slow runner, and fails at once (Antigravity on #808). The `${arr[@]+...}`
 # forms keep `set -u` quiet on an empty array under bash 3.2 (macOS).
 retried=0
+rerun_noisy=0
 if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     retried=1
     first_failed=(${failed[@]+"${failed[@]}"})
@@ -383,15 +384,14 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     echo "    Only the second A/B decides: a real regression is slow on both."
     bench_both "_retry"
     compare_ab relgate_base_retry relgate_head_retry
-    # A contended rerun is not a pass: it falls through to NO VERDICT below,
-    # and the report says the rerun could not decide (Antigravity on #808).
+    # A contended rerun is not a pass, and it does not overturn the first A/B
+    # either: only a quiet rerun can clear a failure, so the first verdict
+    # stands and the gate fails (Antigravity on #808, rounds 1 and 5).
     if (( rc == 0 && contended )); then
-        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide"
-        echo "NOTE: ${note}."
-        echo "::warning title=Relative frame-time gate::${note} (no verdict)"
-        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
-        fi
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
+        echo "FAIL: ${note}."
+        rc=1
+        rerun_noisy=1
     elif (( rc == 0 )); then
         note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed"
         echo "NOTE: ${note}."
@@ -407,6 +407,8 @@ if (( rc != 0 )); then
     detail=""
     if (( retried && missing )); then
         detail="; on the rerun, criterion estimates were missing"
+    elif (( rerun_noisy )); then
+        detail=", and the rerun of both commits was too noisy to overturn it"
     elif (( retried )); then
         detail=", and the rerun of both commits failed too"
     fi

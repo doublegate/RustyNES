@@ -31,7 +31,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES
 # And no caller's own gate settings: every run below sets what it needs.
 unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
-    BENCH_MEASUREMENT_TIME
+    BENCH_MEASUREMENT_TIME GITHUB_STEP_SUMMARY
 repo="${scratch}/repo"
 mkdir -p "${repo}/scripts"
 cp "${script}" "${repo}/scripts/bench_relative_check.sh"
@@ -143,10 +143,13 @@ check retry_off_fails_on_first_run 1 4500000 4000000 2 \
 # A missing estimate is a broken harness: it fails at once, with no rerun.
 check missing_estimate_fails_without_rerun 1 MISSING 4000000 2 \
     "criterion estimates missing" 1 0 "benching both commits once more"
-# A rerun on a noisy host is no verdict, never a pass.
-check contended_rerun_is_no_verdict 0 4500000 4500000 4 \
-    "the rerun of both commits was too noisy to decide" 1 1 \
+# A rerun on a noisy host neither passes nor clears the quiet first failure.
+check contended_rerun_keeps_the_first_failure 1 4500000 4500000 4 \
+    "the rerun of both commits was too noisy to overturn it" 1 1 \
     "the rerun of both commits passed"
+# A rerun whose estimates are missing fails, and says so.
+check missing_on_the_rerun_fails 1 4500000 MISSING 4 \
+    "on the rerun, criterion estimates were missing"
 # Two benches over the limit are listed with a comma between them.
 check failing_benches_are_comma_separated 0 4500000 4000000 4 \
     "nes_run_frame_nestest_fast +12.50%, nes_run_frame_flowing_palette_fast +12.50%"

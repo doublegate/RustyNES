@@ -85,9 +85,9 @@ fn workspace_root() -> PathBuf {
 /// `git -C <dir>`. For a scratch repository (`isolated`), without the
 /// variables a git hook exports: inherited, they would point the command at
 /// the calling repository rather than at `dir`. The workspace audit keeps
-/// them, so run from a `pre-commit` hook during a partial commit it reads the
-/// hook's own index, which is what that commit will carry (Antigravity on
-/// #808, both rounds).
+/// them: it is not a commit hook here, but if anyone runs it from one during a
+/// partial commit, it reads that hook's index, which is what the commit
+/// carries (Antigravity on #808).
 fn git_in(dir: &Path, isolated: bool) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
@@ -440,10 +440,18 @@ fn an_unmerged_path_does_not_stop_the_audit() {
     ok(&["checkout", "-q", "main"]);
     write("conflict.txt", "main\n");
     ok(&["commit", "-q", "-am", "main"]);
-    let merge = git(&["merge", "-q", "side"]);
+    // `--no-ff` and `merge.ff`: a global `merge.ff = only` would refuse the
+    // merge without making a conflict.
+    let merge = git(&["-c", "merge.ff=true", "merge", "-q", "--no-ff", "side"]);
     assert!(
         !merge.status.success(),
         "the fixture merge must stop on a conflict"
+    );
+    let unmerged = git(&["ls-files", "-u"]);
+    assert!(
+        !unmerged.stdout.is_empty(),
+        "the fixture has no unmerged entry: {}",
+        String::from_utf8_lossy(&merge.stderr)
     );
     // And a second, ordinary change beside it, whose staged form is read.
     write("other.txt", &marked);

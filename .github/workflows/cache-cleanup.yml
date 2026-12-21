@@ -97,7 +97,9 @@ jobs:
             # `state` is `open` or `closed` (a merged PR is `closed`). A 404
             # means GitHub removed the PR (a deleted spam account, say): no run
             # can restore its caches either, so it is treated as closed rather
-            # than failing every daily run until LRU eviction. Any other lookup
+            # than failing every daily run until LRU eviction. (On a private
+            # repository a token without access also gets 404; this one is
+            # public, and the job holds `pull-requests: read`.) Any other lookup
             # failure is an error, but the loop goes on, so one bad lookup
             # cannot keep the other PRs' caches (Antigravity on #808); the step
             # fails at the end. stdout only: some `gh` versions print hints on
@@ -123,7 +125,7 @@ jobs:
                 closed=$((closed + 1))
                 ;;
               *)
-                echo "::error::PR #$pr has an unexpected state '$state'"
+                echo "::error::PR #$pr has an unexpected state '${state//$'\n'/ }'"
                 errors=$((errors + 1))
                 continue
                 ;;
