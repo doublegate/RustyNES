@@ -1,0 +1,364 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/apu-2a03/apu-blueprint.png (v3.8.0). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from a fact sheet written from the project's docs and code; every label checked against that sheet, corrections by hand (text moved off borders and lines). Render: rsvg-convert -w 1600 -h 1000 this.svg -o ../apu-blueprint.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <title>2A03 APU: channels, frame counter and mixer</title>
+  <desc>Engineering blueprint of the 2A03 APU for RustyNES v3.8.0 (RNE-APU-001), covering APU registers ($4000-$4017), the audio mixing and filter signal path, NTSC frame counter timing in 4-step and 5-step modes, and DMC DMA cycle behavior.</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 Z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrow--E36777" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 Z" fill="#E36777"/>
+    </marker>
+    <marker id="arrow--F2B21C" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 Z" fill="#F2B21C"/>
+    </marker>
+    <marker id="arrow--5DAB80" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 Z" fill="#5DAB80"/>
+    </marker>
+    <style>
+      .sans { font-family: "DejaVu Sans", Arial, sans-serif; fill: #FFFFFF; }
+      .sans-sec { font-family: "DejaVu Sans", Arial, sans-serif; fill: #D3D8E0; }
+      .mono { font-family: "DejaVu Sans Mono", monospace; fill: #FFFFFF; }
+      .mono-sec { font-family: "DejaVu Sans Mono", monospace; fill: #D3D8E0; }
+      .panel { fill: #123663; stroke: #FFFFFF; stroke-width: 1.5; }
+      .subbox { fill: #0f2f57; stroke: #FFFFFF; stroke-width: 1.2; }
+      .subbox-accent { fill: #0f2f57; stroke: #1a4a82; stroke-width: 1.2; }
+      .divider { stroke: #1a4a82; stroke-width: 1.5; }
+      .wire { fill: none; stroke: #FFFFFF; stroke-width: 1.5; }
+    </style>
+  </defs>
+
+  <!-- Blueprint background and square grid -->
+  <rect x="0" y="0" width="1600" height="1000" fill="#0F2F57"/>
+  <rect x="0" y="0" width="1600" height="1000" fill="url(#grid-major)"/>
+
+  <!-- Outer engineering drawing frame -->
+  <rect x="20" y="20" width="1560" height="960" fill="none" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="26" y="26" width="1548" height="948" fill="none" stroke="#1a4a82" stroke-width="1"/>
+
+  <!-- =================================================================== -->
+  <!-- PANEL 2: SIGNAL PATH (top full width)                               -->
+  <!-- =================================================================== -->
+  <g id="panel-signal-path">
+    <rect x="40" y="40" width="1520" height="370" class="panel" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="56" y="72" class="sans" font-size="22" font-weight="bold" style="fill:#0E542E">Signal Path</text>
+    <line x1="40" y1="84" x2="1560" y2="84" class="divider" style="stroke:#5DAB80"/>
+
+    <!-- Column 1: Channel sources -->
+    <rect x="60" y="98" width="140" height="34" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="130" y="120.1" class="sans" font-size="14" text-anchor="middle" style="fill:#153226">Pulse 1</text>
+
+    <rect x="60" y="140" width="140" height="34" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="130" y="162.1" class="sans" font-size="14" text-anchor="middle" style="fill:#153226">Pulse 2</text>
+
+    <rect x="60" y="190" width="140" height="34" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="130" y="212.1" class="sans" font-size="14" text-anchor="middle" style="fill:#153226">Triangle</text>
+
+    <rect x="60" y="232" width="140" height="34" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="130" y="254.1" class="sans" font-size="14" text-anchor="middle" style="fill:#153226">Noise</text>
+
+    <rect x="60" y="274" width="140" height="34" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="130" y="296.1" class="sans" font-size="14" text-anchor="middle" style="fill:#153226">DMC</text>
+
+    <rect x="60" y="332" width="230" height="56" class="subbox" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
+    <text x="175" y="354.24" class="sans" font-size="13" font-weight="bold" text-anchor="middle" style="fill:#24242B">Cartridge Expansion Audio</text>
+    <text x="175" y="375.24" class="mono-sec" font-size="13" text-anchor="middle" style="fill:#24242B">Mapper::mix_audio</text>
+
+    <!-- Column 2: Nonlinear lookup tables -->
+    <rect x="255" y="108" width="240" height="56" class="subbox" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+    <text x="375" y="140.74" class="mono" font-size="13" text-anchor="middle" style="fill:#24242B">pulse_table[p1 + p2]</text>
+
+    <rect x="255" y="214" width="300" height="70" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="405" y="242.74" class="mono" font-size="13" text-anchor="middle" style="fill:#153226">tnd_table[</text>
+    <text x="405" y="264.74" class="mono" font-size="13" text-anchor="middle" style="fill:#24242B">3 x triangle + 2 x noise + DMC]</text>
+
+    <!-- Column 3: Per-CPU-cycle summer -->
+    <rect x="600" y="156" width="130" height="110" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="616" y="194.97" class="sans" font-size="15" font-weight="bold" style="fill:#153226;text-anchor:start">Sum</text>
+    <text x="616" y="218.97" class="sans-sec" font-size="13" style="fill:#24242B;text-anchor:start">once per</text>
+    <text x="616" y="237.97" class="sans-sec" font-size="13" style="fill:#24242B;text-anchor:start">CPU cycle</text>
+
+    <!-- Column 4: Band-limited resampler -->
+    <rect x="770" y="166" width="195" height="90" class="subbox" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+    <text x="786" y="194.6" class="sans" font-size="14" font-weight="bold" style="fill:#24242B;text-anchor:start">Band-Limited</text>
+    <text x="786" y="214.6" class="sans" font-size="14" font-weight="bold" style="fill:#24242B;text-anchor:start">Resampler</text>
+    <text x="786" y="237.6" class="mono-sec" font-size="13" style="fill:#24242B;text-anchor:start">32 phases x 32 taps</text>
+
+    <!-- Column 5: Filter model -->
+    <rect x="1005" y="118" width="305" height="178" class="subbox" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="1021" y="140" class="sans" font-size="14" font-weight="bold" style="fill:#24242B">Filter Model</text>
+    <line x1="1005" y1="150" x2="1310" y2="150" class="divider"/>
+    <text x="1021" y="172" class="sans" font-size="13" font-weight="bold" style="fill:#24242B">NES:</text>
+    <text x="1062" y="172" class="sans-sec" font-size="13" style="fill:#24242B">90 Hz high-pass</text>
+    <text x="1062" y="190" class="sans-sec" font-size="13" style="fill:#24242B">then 14 kHz low-pass</text>
+    <text x="1021" y="218" class="sans" font-size="13" font-weight="bold" style="fill:#24242B">Famicom:</text>
+    <text x="1096" y="218" class="sans-sec" font-size="13" style="fill:#24242B">37 Hz high-pass</text>
+    <text x="1096" y="236" class="sans-sec" font-size="13" style="fill:#24242B">then 14 kHz low-pass</text>
+    <text x="1021" y="266" class="sans" font-size="13" font-weight="bold" style="fill:#24242B">Clean:</text>
+    <text x="1074" y="266" class="sans-sec" font-size="13" style="fill:#24242B">10 Hz DC block, 14 kHz low-pass</text>
+
+    <!-- Separate EPSM board audio input branch -->
+    <rect x="870" y="334" width="180" height="52" class="subbox" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
+    <text x="960" y="364.74" class="sans" font-size="13" font-weight="bold" text-anchor="middle" style="fill:#24242B">EPSM Board Audio</text>
+
+    <rect x="1100" y="334" width="160" height="52" class="subbox" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+    <text x="1180" y="364.74" class="sans" font-size="13" text-anchor="middle" style="fill:#24242B">10 Hz DC Block</text>
+
+    <!-- Post-filter join node -->
+    <circle cx="1360" cy="211" r="18" class="subbox"/>
+    <text x="1360" y="217" class="sans" font-size="20" font-weight="bold" text-anchor="middle" style="fill:#24242B">+</text>
+
+    <!-- Output samples -->
+    <rect x="1412" y="179" width="128" height="64" class="subbox" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="1476" y="206.1" class="sans" font-size="14" font-weight="bold" text-anchor="middle" style="fill:#153226">Output</text>
+    <text x="1476" y="226.1" class="sans" font-size="14" font-weight="bold" text-anchor="middle" style="fill:#24242B">Samples</text>
+
+    <!-- Connecting arrows -->
+    <polyline points="200,115 228,115 228,126 255,126" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <polyline points="200,157 228,157 228,146 255,146" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <polyline points="200,207 228,207 228,232 255,232" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <line x1="200" y1="249" x2="255" y2="249" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <polyline points="200,291 228,291 228,266 255,266" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+
+    <polyline points="495,136 578,136 578,185 600,185" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <polyline points="555,249 578,249 578,235 600,235" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <polyline points="290,360 665,360 665,266" class="wire" marker-end="url(#arrow--F2B21C)" style="stroke:#F2B21C"/>
+
+    <line x1="730" y1="211" x2="770" y2="211" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+    <line x1="965" y1="211" x2="1005" y2="211" class="wire" marker-end="url(#arrow)"/>
+    <line x1="1310" y1="211" x2="1342" y2="211" class="wire" marker-end="url(#arrow)"/>
+
+    <line x1="1050" y1="360" x2="1100" y2="360" class="wire" marker-end="url(#arrow--F2B21C)" style="stroke:#F2B21C"/>
+    <polyline points="1260,360 1360,360 1360,229" class="wire" marker-end="url(#arrow)"/>
+    <line x1="1378" y1="211" x2="1412" y2="211" class="wire" marker-end="url(#arrow--5DAB80)" style="stroke:#5DAB80"/>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- PANEL 1: REGISTERS (bottom-left)                                    -->
+  <!-- =================================================================== -->
+  <g id="panel-registers">
+    <rect x="40" y="430" width="590" height="530" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="56" y="462" class="sans" font-size="22" font-weight="bold">Registers</text>
+    <line x1="40" y1="474" x2="630" y2="474" class="divider"/>
+
+    <!-- $4000-$4003 -->
+    <rect x="56" y="486" width="558" height="42" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="511.74" class="mono" font-size="13" font-weight="bold" style="fill:#0E542E">$4000-$4003</text>
+    <line x1="168" y1="486" x2="168" y2="528" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="511.74" class="sans" font-size="13" style="fill:#24242B">Pulse 1: duty, envelope, sweep, timer, length</text>
+
+    <!-- $4004-$4007 -->
+    <rect x="56" y="536" width="558" height="42" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="561.74" class="mono" font-size="13" font-weight="bold" style="fill:#0E542E">$4004-$4007</text>
+    <line x1="168" y1="536" x2="168" y2="578" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="561.74" class="sans" font-size="13" style="fill:#24242B">Pulse 2: same layout</text>
+
+    <!-- $4008-$400B -->
+    <rect x="56" y="586" width="558" height="42" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="611.74" class="mono" font-size="13" font-weight="bold" style="fill:#0E542E">$4008-$400B</text>
+    <line x1="168" y1="586" x2="168" y2="628" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="611.74" class="sans" font-size="13" style="fill:#24242B">Triangle: linear counter, timer, length</text>
+
+    <!-- $400C-$400F -->
+    <rect x="56" y="636" width="558" height="42" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="661.74" class="mono" font-size="13" font-weight="bold" style="fill:#0E542E">$400C-$400F</text>
+    <line x1="168" y1="636" x2="168" y2="678" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="661.74" class="sans" font-size="13" style="fill:#24242B">Noise: envelope, mode, period, length</text>
+
+    <!-- $4010-$4013 -->
+    <rect x="56" y="686" width="558" height="96" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="709.48" class="mono" font-size="13" font-weight="bold" style="fill:#24242B">$4010-$4013</text>
+    <line x1="168" y1="686" x2="168" y2="782" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="707.48" class="sans" font-size="13" style="fill:#0E542E">DMC: IRQ enable, loop, rate; direct DAC load;</text>
+    <text x="180" y="733.48" class="sans-sec" font-size="13" style="fill:#24242B">sample address <tspan class="mono" style="fill:#24242B">$C000 + A x 64</tspan>;</text>
+    <text x="180" y="759.48" class="sans-sec" font-size="13" style="fill:#24242B">sample length <tspan class="mono" style="fill:#24242B">L x 16 + 1</tspan></text>
+
+    <!-- $4015 -->
+    <rect x="56" y="790" width="558" height="76" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="811.48" class="mono" font-size="13" font-weight="bold" style="fill:#0E542E">$4015</text>
+    <line x1="168" y1="790" x2="168" y2="866" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="811.48" class="sans" font-size="13" style="fill:#24242B">Status — read: DMC IRQ, frame IRQ, DMC active,</text>
+    <text x="180" y="837.48" class="sans-sec" font-size="13" style="fill:#24242B">length counters &gt; 0; write: channel enables</text>
+
+    <!-- $4017 -->
+    <rect x="56" y="874" width="558" height="74" class="subbox-accent" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="72" y="895.48" class="mono" font-size="13" font-weight="bold" style="fill:#0E542E">$4017</text>
+    <line x1="168" y1="874" x2="168" y2="948" class="divider" style="stroke:#5DAB80"/>
+    <text x="180" y="895.48" class="sans" font-size="13" style="fill:#24242B">Frame counter — bit 7 mode (0 = 4-step, 1 = 5-step),</text>
+    <text x="180" y="921.48" class="sans-sec" font-size="13" style="fill:#24242B">bit 6 IRQ inhibit</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- PANEL 3: FRAME COUNTER (middle-right)                               -->
+  <!-- =================================================================== -->
+  <g id="panel-frame-counter">
+    <rect x="650" y="430" width="910" height="320" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="674" y="462" class="sans" font-size="22" font-weight="bold">Frame Counter (NTSC CPU Cycles)</text>
+    <line x1="650" y1="474" x2="1560" y2="474" class="divider"/>
+
+    <!-- Track 1: 4-step mode -->
+    <text x="666" y="541" class="sans" font-size="14" font-weight="bold">4-step Mode</text>
+    <line x1="784" y1="536" x2="1192" y2="536" class="wire"/>
+    <line x1="784" y1="528" x2="784" y2="544" class="wire"/>
+
+    <!-- 7457 -->
+    <line x1="874" y1="526" x2="874" y2="546" class="wire"/>
+    <circle cx="874" cy="536" r="4" fill="#FFFFFF"/>
+    <text x="874" y="512" class="sans" font-size="13" text-anchor="middle">Quarter</text>
+    <text x="874" y="564" class="mono-sec" font-size="13" text-anchor="middle">7457</text>
+
+    <!-- 14913 -->
+    <line x1="980" y1="526" x2="980" y2="546" class="wire"/>
+    <circle cx="980" cy="536" r="4" fill="#FFFFFF"/>
+    <text x="980" y="512" class="sans" font-size="13" text-anchor="middle">Quarter + half</text>
+    <text x="980" y="564" class="mono-sec" font-size="13" text-anchor="middle">14913</text>
+
+    <!-- 22371 -->
+    <line x1="1086" y1="526" x2="1086" y2="546" class="wire"/>
+    <circle cx="1086" cy="536" r="4" fill="#FFFFFF"/>
+    <text x="1086" y="512" class="sans" font-size="13" text-anchor="middle">Quarter</text>
+    <text x="1086" y="564" class="mono-sec" font-size="13" text-anchor="middle">22371</text>
+
+    <!-- 29829 -->
+    <line x1="1192" y1="526" x2="1192" y2="546" class="wire"/>
+    <circle cx="1192" cy="536" r="4" fill="#FFFFFF"/>
+    <text x="1192" y="512" class="sans" font-size="13" text-anchor="middle">Quarter + half</text>
+    <text x="1192" y="564" class="mono-sec" font-size="13" text-anchor="middle">29829</text>
+
+    <!-- 4-step mode IRQ & wrap callout -->
+    <rect x="1364" y="494" width="180" height="78" class="subbox-accent" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="1379.65" y="516.74" class="sans" font-size="13" font-weight="bold" style="fill:#153226">Frame IRQ Flag:</text>
+    <text x="1379.65" y="537.74" class="mono-sec" font-size="13" style="fill:#24242B">29828, 29829, 29830</text>
+    <text x="1379.65" y="558.74" class="sans-sec" font-size="13" style="fill:#24242B">Wraps at 29830</text>
+
+    <!-- Track 2: 5-step mode -->
+    <text x="666" y="635" class="sans" font-size="14" font-weight="bold">5-step Mode</text>
+    <line x1="784" y1="630" x2="1298" y2="630" class="wire"/>
+    <line x1="784" y1="622" x2="784" y2="638" class="wire"/>
+
+    <!-- 7457 -->
+    <line x1="874" y1="620" x2="874" y2="640" class="wire"/>
+    <circle cx="874" cy="630" r="4" fill="#FFFFFF"/>
+    <text x="874" y="606" class="sans" font-size="13" text-anchor="middle">Quarter</text>
+    <text x="874" y="658" class="mono-sec" font-size="13" text-anchor="middle">7457</text>
+
+    <!-- 14913 -->
+    <line x1="980" y1="620" x2="980" y2="640" class="wire"/>
+    <circle cx="980" cy="630" r="4" fill="#FFFFFF"/>
+    <text x="980" y="606" class="sans" font-size="13" text-anchor="middle">Quarter + half</text>
+    <text x="980" y="658" class="mono-sec" font-size="13" text-anchor="middle">14913</text>
+
+    <!-- 22371 -->
+    <line x1="1086" y1="620" x2="1086" y2="640" class="wire"/>
+    <circle cx="1086" cy="630" r="4" fill="#FFFFFF"/>
+    <text x="1086" y="606" class="sans" font-size="13" text-anchor="middle">Quarter</text>
+    <text x="1086" y="658" class="mono-sec" font-size="13" text-anchor="middle">22371</text>
+
+    <!-- 37281 -->
+    <line x1="1298" y1="620" x2="1298" y2="640" class="wire"/>
+    <circle cx="1298" cy="630" r="4" fill="#FFFFFF"/>
+    <text x="1298" y="606" class="sans" font-size="13" text-anchor="middle">Quarter + half</text>
+    <text x="1298" y="658" class="mono-sec" font-size="13" text-anchor="middle">37281</text>
+
+    <!-- 5-step mode IRQ & wrap callout -->
+    <rect x="1364" y="596" width="180" height="64" class="subbox-accent" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="1454" y="621.74" class="sans" font-size="13" font-weight="bold" style="fill:#153226;text-anchor:middle">No IRQ</text>
+    <text x="1454" y="643.74" class="sans-sec" font-size="13" style="fill:#24242B;text-anchor:middle">Wraps at 37282</text>
+
+    <!-- Clock actions summary -->
+    <rect x="666" y="682" width="878" height="54" class="subbox-accent" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="682" y="703.74" class="sans" font-size="13">Quarter frame clocks envelopes and the triangle linear counter;</text>
+    <text x="682" y="723.74" class="sans-sec" font-size="13">half frame also clocks length counters and sweeps.</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- PANEL 4: DMC DMA (bottom-center)                                    -->
+  <!-- =================================================================== -->
+  <g id="panel-dmc-dma">
+    <rect x="650" y="770" width="505" height="190" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="666" y="800" class="sans" font-size="22" font-weight="bold">DMC DMA</text>
+    <line x1="650" y1="812" x2="1155" y2="812" class="divider"/>
+
+    <!-- Sequence boxes -->
+    <rect x="666" y="826" width="118" height="52" class="subbox" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
+    <text x="725" y="847.74" class="sans" font-size="13" font-weight="bold" text-anchor="middle" style="fill:#471922">Halt CPU</text>
+    <text x="725" y="865.74" class="sans-sec" font-size="13" text-anchor="middle" style="fill:#24242B">next read cycle</text>
+
+    <line x1="784" y1="852" x2="798" y2="852" class="wire" marker-end="url(#arrow--E36777)" style="stroke:#E36777"/>
+
+    <rect x="798" y="826" width="82" height="52" class="subbox" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="839" y="847.74" class="sans" font-size="13" font-weight="bold" text-anchor="middle" style="fill:#24242B">Dummy</text>
+    <text x="839" y="865.74" class="sans-sec" font-size="13" text-anchor="middle" style="fill:#24242B">cycle</text>
+
+    <line x1="880" y1="852" x2="894" y2="852" class="wire" marker-end="url(#arrow)"/>
+
+    <rect x="894" y="826" width="102" height="52" class="subbox" stroke-dasharray="5 3" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="945" y="847.74" class="sans" font-size="13" font-weight="bold" text-anchor="middle" style="fill:#24242B">Alignment</text>
+    <text x="945" y="865.74" class="sans-sec" font-size="13" text-anchor="middle" style="fill:#24242B">cycle</text>
+
+    <line x1="996" y1="852" x2="1010" y2="852" class="wire" marker-end="url(#arrow)"/>
+
+    <rect x="1010" y="826" width="128" height="52" class="subbox" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1074" y="847.74" class="sans" font-size="13" font-weight="bold" text-anchor="middle" style="fill:#24242B">Read Byte</text>
+    <text x="1074" y="865.74" class="mono-sec" font-size="13" text-anchor="middle" style="fill:#24242B">$8000-$FFFF</text>
+
+    <!-- DMA notes -->
+    <text x="666" y="904" class="sans" font-size="13">Sample buffer empties: DMC asks for a byte.</text>
+    <text x="666" y="924" class="sans-sec" font-size="13">A write cannot be halted; may spend an alignment cycle.</text>
+    <text x="666" y="944" class="sans" font-size="13" font-weight="bold">CPU loses 1 to 4 cycles.</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- TITLE BLOCK (bottom-right)                                          -->
+  <!-- =================================================================== -->
+  <g id="title-block">
+
+
+
+
+
+
+
+
+
+
+
+
+
+  </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1180.0" y="58.0" width="12" height="12" fill="#E98592" stroke="#D7263D" stroke-width="1"/><text x="1197.0" y="68.0" fill="#24242B">CPU</text><rect x="1233.1" y="58.0" width="12" height="12" fill="#7DBC9A" stroke="#17874A" stroke-width="1"/><text x="1250.1" y="68.0" fill="#24242B">APU</text><rect x="1286.1" y="58.0" width="12" height="12" fill="#F6C960" stroke="#F2B21C" stroke-width="1"/><text x="1303.1" y="68.0" fill="#24242B">Cartridge</text></g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1175.0" y="770.0" width="385.0" height="190.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1175.0" y="770.0" width="385.0" height="24.0" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.2;stroke-dasharray:none"/>
+    <text x="1187.0" y="786.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:1px;fill:#FFFFFF;opacity:1">TITLE BLOCK</text>
+    <rect x="1175.0" y="794.0" width="385.0" height="53.3" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1186.0" y="811.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING</text>
+    <text x="1186.0" y="827.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2A03 APU: Channels, Frame Counter and Mixer</text>
+    <rect x="1175.0" y="847.3" width="173.8" height="56.3" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1186.0" y="864.3" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="1186.0" y="880.3" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <rect x="1348.8" y="847.3" width="211.2" height="56.3" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1359.8" y="864.3" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1359.8" y="882.3" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:16px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RNE-APU-001</text>
+    <rect x="1175.0" y="903.7" width="162.2" height="56.3" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1186.0" y="920.7" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1186.0" y="936.7" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1337.2" y="903.7" width="108.3" height="56.3" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1348.2" y="920.7" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1348.2" y="936.7" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1445.5" y="903.7" width="114.5" height="56.3" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1456.5" y="920.7" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1456.5" y="936.7" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
+</svg>

@@ -4,7 +4,7 @@ Date: 2026-10-16
 
 ## Status
 
-Accepted. Plan row 11 of `to-dos/plans/v3.4.0-plan.md`
+Accepted. Plan row 11 of `to-dos/archive/plans/v3.0-v3.6/v3.4.0-plan.md`
 (`T-NETPLAY-DATAGRAM-AUTH`, Round 2 NET-R2-07). Protocol 9 (`"RNE9"`).
 Amended 2026-11-10 (v3.7.0, protocol 10, `"RN10"`), approved by the
 maintainer 2026-11-11: see the amendment at the end.

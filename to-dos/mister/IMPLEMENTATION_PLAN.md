@@ -1,6 +1,59 @@
 # RustyNES MiSTer core — implementation plan
 
-## v3.1 → v4.0: feature parity, then the hardware release (current, 2026-10-07)
+> **Summary (v3.8.0, 2026-12-20).**
+>
+> | Phase | Slot | Status |
+> |---|---|---|
+> | S (submission prep) | v3.1.0, kept current | SUB-1 done v3.1.0; kept current to H |
+> | F1 (cheap breadth) | v3.2.0 | Released (sibling v3.2.0) |
+> | F2 (memory platform) | v3.3.0 | Released in sibling v3.4.0 |
+> | F3 (big boards, audio) | v3.4.0-v3.5.0 | Released (sibling v3.4.0, v3.5.0); the VRC7's FM moved to F4c |
+> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c built, sibling v3.8.0 release pending |
+> | Freeze | v3.9.0 | Next |
+> | H (hardware) | the last v3.9.x | Planned; no board has run any bitstream |
+> | Parity | v4.0.0 | Planned |
+
+## The verification ladder at v3.8.0
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
+flowchart BT
+    R0["Rung 0: Harness<br/>CLOSED"] --> R1["Rung 1: 6502 Functional<br/>CLOSED by v2.5.0"]
+    R1 --> R2["Rung 2: 6502 Cycle-Exact<br/>CLOSED v2.5.1"]
+    R2 --> R3["Rung 3: 2C02<br/>CLOSED v2.5.8"]
+    R3 --> R4["Rung 4: 2A03<br/>CLOSED v2.6.2"]
+    R4 --> R5["Rung 5: NROM + AccuracyCoin<br/>CLOSED v2.6.5"]
+    R5 --> R6["Rung 6: hardware boot<br/>OPEN: no board has run it"]
+    R5 --> R7["Rung 7: mappers + SDRAM<br/>banking green; SDRAM not run on a board"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class R0 neutral
+  class R1,R2 cpu
+  class R3 ppu
+  class R4 apu
+  class R5,R7 cartridge
+  class R6 mister
+  style R6 stroke-width:2.5px
+```
+
+*The co-simulation verification ladder as of v3.8.0 (solid border: closed;
+dashed: open, in vermilion where nothing has run it at all). Sources: the rung table
+in the sibling's README ("The verification ladder") and the CHANGELOG entries
+that record each close (rung 2 v2.5.1, rung 3 v2.5.8, rung 4 v2.6.2, rung 5
+v2.6.5). Rung 7 is drawn beside rung 6 because its simulation gates run
+without a board; its SDRAM half needs one.*
+
+## v3.1 → v4.0: feature parity, then the hardware release (current; drafted 2026-10-07)
 
 The execution view of the MiSTer half of
 [`v3.1-to-v4.0-line-plan.md`](../plans/v3.1-to-v4.0-line-plan.md). The
@@ -10,7 +63,28 @@ the end of v3.9.x**, after every feature phase, so the board verifies the most
 complete core; the phase table below is in the new order. The narrative for the hardware release is
 [`v3.x-hardware-verification-plan.md`](../plans/v3.x-hardware-verification-plan.md).
 
-### Where the core actually is (after v3.0.1)
+### Where the core actually is (released v3.7.5; v3.8.0 built)
+
+<!-- Present tense, so it goes stale silently. Update it in the same change as
+     the thing it describes, or delete the row. Source for every row: the
+     sibling README's Status section at v3.7.5, and the T-MISTER-* rows of
+     to-dos/ROADMAP.md for the built v3.8.0 work. -->
+
+| Component | State |
+|---|---|
+| Rungs 0-5 | Closed: a cycle-exact 6502, the 2C02, the 2A03 and a whole console running AccuracyCoin identically to the oracle across all 147 scored entries |
+| Rung 7 | The banking half verified and shipped; the SDRAM controller passes every off-die gate in simulation, but no board has run it (pins provisional) |
+| Rung 6 (hardware) | **Open.** **No hardware has run any bitstream** (ADR 0043) |
+| Mappers | 28 iNES mapper numbers on both builds and 8 more on the off-die (headline) build, 36 in all, plus the FDS (headline build only) |
+| Expansion audio | The Sunsoft 5B on both builds; MMC5, VRC6, Namco 163 and the FDS wavetable on the headline build. Not released: the VRC7's FM (built for v3.8.0) and the EPSM (`T-MISTER-EPSM`, unscheduled) |
+| Platform | DDR3 save states (four slots) and rewind; NTSC, PAL and Dendy; battery saves and FDS disk writes to `.sav` |
+| Input | Two pads, the Four Score, the Zapper, the Arkanoid controller, the Family BASIC keyboard, the Power Pad, the microphone; Game Genie cheats |
+| Built for v3.8.0, not yet released | NSF playback, the Vs. UniSystem, the band-limited output option, the VRC7's FM, four-screen boards, Disk System saves that answer `00`, the power-on frame and what Reset leaves the PPU (Phase F4c and the carried fixes; `TASKS.md`, "v3.8.0") |
+| Absent | NSFe and the NSF2 playback features (`T-MISTER-NSFE-NSF2`), the Vs. boards and guns beyond FB-15 (`T-MISTER-VS-BOARDS`, `-VS-GUN`, `-VS-PROTECTION`), the EPSM |
+| CI | The module gates and the pinned-oracle rung-1 gates in CI; the full ladder runs from a frozen worktree, pooled (`T-MISTER-LADDER-PARALLEL`) |
+
+<details>
+<summary>The same table as it stood after v3.0.1 (historical)</summary>
 
 <!-- Present tense, so it goes stale silently. Update it in the same change as
      the thing it describes, or delete the row. -->
@@ -26,6 +100,8 @@ complete core; the phase table below is in the new order. The narrative for the 
 | Absent | Save states, cheats, FDS, NSF, Vs. System, the Zapper, Four Score, paddle, keyboard, PAL |
 | Fit | On-die 22,922 / 41,910 ALMs (55%), **468 / 553 M10K (85%)**, 33 / 112 DSP; off-die 24,570 ALMs, 84 M10K (15%) |
 | CI | Nine rung-1 gates against a pinned oracle, plus the module gates. The full ladder runs by hand from a frozen worktree, and from v3.1.0 on a self-hosted runner (D16) |
+
+</details>
 
 ### The phases
 
@@ -88,7 +164,7 @@ closes at the hardware release, at the end of v3.9.x.
 > became v3.x. The execution view from here is
 > [`v3.x-hardware-verification-plan.md`](../plans/v3.x-hardware-verification-plan.md).
 
-**Companion to** `to-dos/plans/v2.7.0-mister-core-plan.md` (the narrative plan) and
+**Companion to** `to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md` (the narrative plan) and
 `docs/mister.md` (the living spec). This file is the execution view: what is done,
 what is next, and what each release owes.
 

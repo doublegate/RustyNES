@@ -1,0 +1,248 @@
+# Desktop app (egui shell) — UI fact sheet
+
+Source tree: crates/rustynes-frontend/src/ (repo main @ 1bb43fc2). Line numbers are
+from the files named. i18n keys resolved to the English column of i18n.rs.
+Legend: [NW] = `#[cfg(not(target_arch = "wasm32"))]` (hidden in the browser build);
+[W] = wasm32 only; [feat:X] = only with cargo feature X (not in the default build);
+[cond: ...] = shown only when the condition holds; (dis) = drawn but disabled
+under the stated condition. "{0}" = value filled in at runtime.
+Every menu item carries a leading icon glyph (crate::icons) — not text, omitted here.
+Items with a hotkey show it as right-aligned shortcut text (accel_item/accel_enabled,
+ui_shell.rs:2402-2450); the key is the user's binding, so it is computed.
+
+## Window layout (ui_shell.rs:527-572, debugger/mod.rs:3255-3340)
+- Top: menu bar (egui::Panel::top "shell_menu_bar", ui_shell.rs:591)
+- Centre: game picture. When paused with a ROM: dim overlay + large centred
+  "PAUSED" (debugger/mod.rs:3335)
+- Bottom: status bar (egui::Panel::bottom "shell_status_bar", ui_shell.rs:2016)
+- Floating egui windows on top (Settings, tool/debug panels, About, ...)
+- Menu bar can be hidden ("Show Menu Bar", default key M per shortcuts_grid :2948)
+
+## Menu bar — menus in order (ui_shell.rs:574-2011)
+1. File  2. Emulation  3. View  4. Tools  5. Debug  6. Help
+
+### 1. File (ui_shell.rs:646-906)
+- Open ROM... [NW] (:654)
+- New Multi-Disk Bundle… [NW] (:668)
+- Open Recent ▸ [NW] (:686-724) — (dis during netplay)
+  - one item per recent ROM file name (computed); "No recent ROMs" when empty (:694)
+  - ── separator; Clear Recent (:717)
+- Close ROM (:733)
+- ── separator
+- Save States ▸ (:747-861)
+  - Save State (:755)
+  - Load State (:772)
+  - ──
+  - Active Slot ▸ radio "Slot 1" … "Slot 8" (:781-797; label "Slot {0}")
+  - Save to Slot ▸ "Slot 1" … "Slot 8" (:803-822)
+  - Load from Slot ▸ "Slot 1" … "Slot 8" (:824-843)
+  - ──
+  - Manage States... (:854)
+- [NW] ── ; Take Screenshot (:869); Copy Screenshot to Clipboard (:883)
+- ── separator
+- Quit (:897)
+
+### 2. Emulation (ui_shell.rs:908-1215)
+- Pause / Resume (label toggles with state, :909-913)
+- Reset (:934)
+- Power Cycle (:945)
+- ──
+- Frame Advance (:964) (enabled only when paused)
+- Fast Forward (hold {0}) — or "Fast Forward: ON (hold {0})" while active (:978-986); {0}=bound key
+  hover: "Hold the bound key to run unthrottled (audio muted). Rebind in Settings -> Input."
+- ──
+- Run-Ahead: {0} ▸ radio 0, 1, 2, 3 (:988-1004) (literal, not i18n)
+- Speed: {0}% ▸ radio 25%, 50%, 75%, 100%, 150%, 200%, 300% (:1014-1039) (dis without ROM)
+- Region: {0} — always disabled, display only (:1045-1051)
+- [cond: Vs. System game] Vs. Insert Coin (:1059)
+- [cond: FDS disk loaded] ── ; Famicom Disk System ▸ (:1079-1127)
+  - Swap Disk Side; ──; radio per side (names computed, fallback "Side {0}"); ──; Eject
+- [cond: multi-disk bundle] ── ; Multicart ▸ radio per slot name (computed) (:1131-1144)
+- [cond: barcode reader cart] ── ; Scan Barcode... (:1151)
+- [cond: ROM loaded] ── ; Data Recorder ▸ (:1166-1213)
+  - checkbox Attached; radio Play / Record / Stop; Rewind
+  - [NW] ── ; Load Tape (WAV)... ; Save Tape (WAV)...
+
+### 3. View (ui_shell.rs:1220-1328)
+- Settings... (:1222) -> opens Settings window
+- Theme ▸ radio Light / Dark / System / High Contrast / Colorblind-Safe
+  (:1228-1236; names config.rs:1864-1871, order config.rs:1877-1884)
+- [x] 8:7 Pixel Aspect (:1242)
+- [x] Hide Overscan (:1253)
+- [NW] [x] Fullscreen (:1268)
+- [NW] Window Size ▸ 1x (100%), 2x (200%), 3x (300%), 4x (400%) (:1276-1286)
+- [x] Show FPS (:1292)
+- [x] Show Lag Frames (:1302)
+- [x] Pause When Unfocused (:1312)
+- [x] Show Menu Bar (:1322)
+
+### 4. Tools (ui_shell.rs:1331-1861)
+- Cheats... (:1343)
+- ──
+- Movies & Recording ▸ (:1356-1524)
+  - Record / Stop Recording (:1366-1371)
+  - Play / Stop Playback (:1380-1385)
+  - Branch (:1398)
+  - [NW] ── ; Import (.fm2 / .bk2) ; Export (.fm2 / .bk2) ; Export subtitles (.srt) (:1412-1462)
+  - ──
+  - TAStudio (:1471)
+  - Replay / TAS (:1480)
+  - ──
+  - [NW + feat:av-record] Record A/V... / Stop A/V Recording (:1493-1508)
+  - Export Last 30s (.rnm) (:1516)
+- [NW] Ghost Race ▸ (:1526-1545) (dis without ROM)
+  - Record a Run ; Race Personal Best ; Race a Movie File... ; Restart Race ;
+    Turn Ghost Off ; End Run ; Ghost Race Window (:1531-1537)
+- Audio ▸ NSF Player (:1551) ; Audio Mixer (:1562)
+- Input ▸ Input Display (:1576) ; [NW] Virtual Pad (:1587)
+- Game Data ▸ ROM Info (:1603) ; ROM Database (:1614)
+- Analysis ▸ (:1627-1740)
+  - Latency Oracle (:1639) ; Pixel Provenance (:1660) ; Audio Provenance (:1678) ;
+    RAM Atlas (:1695) ; [feat:debug-hooks] Divergence Lens (:1714) ; BasicBot (:1724)
+- [NW + feat:hd-pack] HD Pack ▸ (:1742-1810)
+  - Load HD Pack... ; Unload HD Pack ; ── ; Pixel Inspector ; ── ;
+    Build HD Pack (Record) — or "Stop & Save HD Pack..." while building
+- [NW] ── ; Netplay... (:1823)
+- [W] Netplay (browser)... (:1846)
+- [NW + feat:retroachievements] RetroAchievements... (:1855)
+
+### 5. Debug (ui_shell.rs:1864-1971)
+- Performance Monitor (:1875)
+- ──
+- Chip State ▸ CPU, PPU, APU, OAM, Mapper (:1905-1915)
+- Memory ▸ Memory, Memory Compare (:1918-1925)
+- Execution ▸ Trace Logger, Watch / Breakpoints, Event Viewer, Lua Script (:1928-1938)
+- [NW] ── ; Cartridge Info / Header Editor... (:1947)
+- [NW] Symbols ▸ Load Symbols (.sym/.mlb/.nl)... ; Clear Symbols (:1957-1968)
+(Debug menu labels are literal English, not i18n — by design per i18n.rs:26-27.)
+
+### 6. Help (ui_shell.rs:1974-2008)
+- [NW] Documentation... (:1982) hover "Searchable in-app manual, About, and changelog"; ──
+- Keyboard Shortcuts (:1992)
+- ──
+- About (:2000)
+
+## Status bar (ui_shell.rs:2013-2166), left to right, separators between
+With a ROM loaded:
+- "ROM: {0}" (rom label, computed) (:2020)
+- [cond: saving off and not netplay] "Saving is off: load the game again" (amber, :2028)
+- region label (computed, e.g. NTSC — text from frame.region_label) (:2033-2035)
+- mapper label (computed) (:2037-2039)
+- [cond: run-ahead > 0] "Run-Ahead {0}" (:2042)
+- [cond: speed != 100%] "{0}%" (amber) (:2047-2053)
+- state: "Paused" (yellow) | "Netplay" (blue) | "Running" (green) (:2055-2068)
+- [cond: netplay] netplay detail text (computed; hover "Netplay session status") (:2072-2076)
+- [cond] "REC movie" (red) | "PLAY movie" (green) (:2083-2093)
+- [cond] "REC A/V" (red) (:2096-2100)
+- [cond] "HD-Pack REC" (amber) (:2103-2107)
+- [cond: RA active] RA status text (computed; hover
+  "RetroAchievements (Tools -> RetroAchievements)") (:2113-2122)
+Without a ROM: "No ROM loaded" | "Idle" (grey) (:2125-2127)
+Then: transient status message (fading, computed) (:2130-2144)
+Right-aligned: [cond: Show FPS] "FPS: {0}" (:2149); [cond: Show Lag Frames] "Lag: {0}" (:2160)
+
+## Settings window (ui_shell.rs:2170-2356)
+Title "Settings". Tab strip (selectable labels), in order (:2195-2203):
+  Video | Shaders | Audio | Input | Emulation
+Tab bodies:
+- Video: ui_shell.rs heading "Display" (:2213) [Theme: combo, Language: combo
+  (English / Español), checkboxes "8:7 Pixel Aspect Ratio (NES native)",
+  "Show FPS in status bar", "Show lag-frame counter in status bar"];
+  heading "Accessibility" (:2291) ["UI scale:" slider + "Reset"];
+  then debugger/settings_panel.rs video_section (:565): heading "Graphics" (:566)
+  [Present mode, Pacing, Max frame latency, NTSC filter, CRT / scanlines];
+  collapsing "Overscan (per-side, live)" (:786); "Palette" row (:831-);
+  collapsing "Generated NTSC palette" (:902); collapsing "Palette editor" (:960)
+- Shaders: settings_panel.rs shader_stack_section (:1186): collapsing
+  "Shader stack (composable)" (:1193) [Add pass, Clear stack, Presets,
+  [NW] Import RetroArch preset (constrained)]
+- Audio: settings_panel.rs audio_section (:1511): heading "Audio" (:1512);
+  labelled rows: Volume, Filter model, Channels, Channel volume, [NW] Graphic EQ,
+  Stereo, Reverb, Crossfeed, Context volume, Output device, Sample rate,
+  Audio latency, Dynamic rate control; EPSM rhythm ROM picker [NW] / note [W]
+  (:1568-1572). (Some rows may themselves be [NW]; not individually verified.)
+- Input: debugger/input_rebind_panel.rs body (:490): [NW] Export config...,
+  Reset to defaults, [x] Four Score (4-player), Gamepad stick deadzone;
+  bold "Turbo / autofire" (:593); Allow opposing directions; combo
+  "Port 2 device ($4017)"; bold "Keyboard" grid (:718); [NW] bold "Gamepad"
+  grid (:736); collapsing "Device keys (microphone, Power Pad, Family BASIC
+  keyboard)" (:877) with sub-collapsing "Power Pad (mat)" (:884),
+  "Family BASIC keyboard" (:888)
+- Emulation: settings_panel.rs advanced_section (:1959): headings "Latency"
+  (:1960), "Rewind" (:1976), "Accuracy" (:2009); collapsing
+  "Enhancements (non-accuracy)" (:2207)
+
+## Debug / Tools panels a user can open (names = menu labels above)
+Tools: Cheats, TAStudio, Replay / TAS, Ghost Race, NSF Player, Audio Mixer,
+Input Display, Virtual Pad [NW], ROM Info, ROM Database, Latency Oracle,
+Pixel Provenance, Audio Provenance, RAM Atlas, Divergence Lens [feat:debug-hooks],
+BasicBot, Pixel Inspector [NW+feat:hd-pack], Netplay [NW] / Netplay (browser) [W],
+RetroAchievements [NW+feat:retroachievements], Save States (File > Manage States...).
+Debug: Performance Monitor, CPU, PPU, APU, OAM, Mapper, Memory, Memory Compare,
+Trace Logger, Watch / Breakpoints, Event Viewer, Lua Script,
+Cartridge Info / Header Editor [NW].
+Other windows: Settings, Keyboard Shortcuts, About ("About RustyNES", :2598),
+Documentation [NW], Welcome ("Welcome to RustyNES", :2369, buttons "Get Started",
+"Keyboard Shortcuts"), barcode window (:2695).
+Panels are "detachable" windows (debugger/mod.rs detachable_window) — can be
+popped out into their own OS window (native).
+
+## TAStudio window (debugger/tastudio_panel.rs)
+Title "TAStudio" (:367), default 460x520, resizable. Empty state:
+"No TAStudio session. Load a ROM and open TAStudio from Tools." (:375)
+Areas top to bottom, separated by rules (:388-394):
+1. Header (:458-540)
+   - row: "Frame:" {cursor} / {len} | "Lag:" {count} (:460-464)
+   - row: "<branch glyph> Branch" (:468), "+ Frame" (:475), "- Frame" (:482),
+     [NW] "💾 Save", "📂 Load" (project .rnmproj) (:495-502)
+   - row: [x] Show P2, [x] Follow cursor, "⏷ Cursor", [x] Force GZ (:511-527)
+2. Branches list (fn branches :560-) — bold "Branches ({n})"; scrolling rows:
+   "#{n} @ frame {f}" + name field (hint "name") + small buttons
+   Load / Save / Diff / 🗑 (:615-650). Rows are listed in tree order (each
+   branch after the branch it was forked from) and indented by depth, so the
+   list shows the branch tree (tastudio_panel.rs:606-614, branch_tree).
+   Diff opens compare row (fn compare_row :625-): "#{n} differs from the working timeline in {k} range(s):"
+   + range buttons "{first}-{last}"; "Merge frames" [..] "to" [..]; Close (:670-713)
+3. Macros (:396-457) — "Record" [frames] "⏺ from cursor"; per macro
+   "{name} ({n} fr)" + Stamp + ✖
+4. Piano roll grid (fn grid :683-) — virtualized rows: frame number (click to seek),
+   marker dot "●" if marked, then per port (P1; P2 when Show P2) 8 button cells
+   labelled A, B, s, S, U, D, L, R (= A, B, Select, Start, Up, Down, Left, Right,
+   const BUTTONS :26-35). Rows tinted by kind (row_tint, greenzone/lag — colours computed).
+
+## Ghost Race window (debugger/race_panel.rs)
+Title "Ghost Race" (:286), 420x520, scrolls. No ROM: "Load a cartridge game to race." (:301)
+- status line (computed) (:450-486): "Get ready...", "Racing: {time}", "Ghost: {time}",
+  "The ghost has finished: {time}", "The ghost was stopped."
+- [cond] warning text race/mod.rs:140 + "Race it anyway" (:312-319)
+- buttons row: Record a run | Race personal best | Race last run | Race a file... (:325-338)
+- buttons row: Restart | Turn ghost off | End run | Save last run... | Keep last run (:342-351)
+- ghost map: "Ghost map: {name}" / "Ghost map loaded." / "No ghost map: every sprite of
+  the ghost is drawn." + "Load map..." (:357-361)
+- collapsing "Kept runs": rows "{time}  by {version}" + Race (:365-385)
+- bold "Same-seed challenge" (:390): Seed [hint "random"], Goal [hint "none: end the run
+  by hand"]; Start from seed | Start from here | Open challenge... | Save challenge...;
+  kept challenges with Run (:390-432)
+- [feat:race-online, which IS default] bold "Online challenges" (:500):
+  [x] Use the online challenge service; Display name [..] Set; Today's challenge |
+  Create a race; join field (hint "r-ABCD2345") + Join; Show results | Send my last run;
+  result rows name / time / unverified|checked|rejected + Check / Race (:500-590)
+  Without the feature: "This build has no online challenges; a daily challenge needs them." (:441)
+The whole Ghost Race window and menu are [NW].
+
+## Netplay window (native) (debugger/netplay_panel.rs) [NW]
+Title "Netplay" (:256), 400x320. Sections (bold labels):
+- "Status" (:305): "Single-player (not connected)." or live stats
+  ("ping: {0} ms", "ping: {0}   frame: {1}   confirmed: {2}",
+  spectate "frame: {0}   confirmed: {1}   behind: {2}")
+- "Host (player 1)" (:396): local port: [..]; players: 2/3/4 (selectable, :405-408);
+  note; [x] Desync forensics (shares state with the peer on a desync);
+  [x] Publish this match to the spectate relay under the relay match id; Host button
+- "Join (player 2)" (:434): host:port: [hint "ip:port"]; Join
+- "Spectate (watch, read-only)" (:455): host:port: [ip:port]; Spectate;
+  Relay match id [..]; Watch via the relay (:475-477)
+- in session: Leave (:498); "Spectators watch with match id {0}" + Copy match id (:515-516)
+- Diagnostics: "Topology", "State checksums", "Recent CRC history" (:534-605)
+No room code in the native panel (it is IP:port + relay match id). A room code exists
+only in the browser lobby (see web/FACTS.md).
+On wasm the same window id shows only: "Use the \"Netplay (browser)\" panel" + note (:280-295).

@@ -1,6 +1,6 @@
 # RustyNES on Android
 
-> **Current distribution (checked 2026-12-14, v3.7.4).** The store-launch
+> **Current distribution (checked 2026-12-20, v3.8.0).** The store-launch
 > targets below (v2.1.0, later v2.2.0 and v2.3.0) were retired and **no store
 > launch has happened**. Android is a **build-it-yourself sideload**: no
 > prebuilt release APK is distributed, and **no APK is attached to GitHub
@@ -9,19 +9,33 @@
 > artifacts. A free store
 > listing (Google Play, F-Droid) waits until after the v3.x hardware-verification
 > release, which includes the first device run
-> ([line plan](../to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md), ADR 0043). The
+> ([line plan](../to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md), ADR 0043). The
 > paragraph that follows is the 2026-06-23 plan, kept as history.
 >
-> **Release replan (maintainer, 2026-06-23): the Google Play *production* launch is
+> **What the app has at v3.8.0.** Everything the v1.8.0 paragraph below lists
+> as shipped or next has landed: the wgpu `SurfaceView` renderer and its
+> shaders (v1.8.4, an opt-in "GPU renderer" switch in Settings; the `Bitmap`
+> blit stays the default), Lua scripting, RetroAchievements and direct-IP / LAN
+> netplay (v1.8.6), room-code netplay (v1.8.7), FDS, NSF and the Vs.
+> `DualSystem` cabinet (v2.9.7), and the mobile extras (v3.7.0, below). The
+> About page names 265 mapper families and AccuracyCoin 147/147; until v3.8.0
+> it said 172 or "101+" and 141/141. The v3.8.0 core changes reach the app with
+> no app change: the VRC7's FM sound, and four-screen cartridges whose header
+> says so. Not on the app: the desktop's two v3.8.0 emulation switches (the late
+> 2A03's repeated sample fetch, the MMC5A), and a hand-set `FourScreen` for a
+> cartridge whose header lacks the mark (`T-MIRRORING-SETTING-HOSTS`); the app
+> runs the stock behaviour. Ghost racing is desktop-only.
+>
+> **History, the release replan (maintainer, 2026-06-23; retired, see the first paragraph): the Google Play *production* launch is
 > deferred to v2.1.0.** The v1.8.x line keeps shipping as **GitHub-sideload** builds,
 > but the Play production launch is held until after **v2.0.0 "Timebase"** — the
 > Android app is finalized across **v2.0.1–v2.0.4** on the v2.0.0 core and launched
 > **jointly with iOS at v2.1.0**. RustyNES is permanently open-source and income-free
 > (ADR 0035): the Play-Store launch material in this doc describes a free-app launch,
 > not a near-term step. See
-> [`to-dos/plans/v2.0.x-mobile-finalization-plan.md`](../to-dos/plans/v2.0.x-mobile-finalization-plan.md).
+> [`to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`](../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md).
 >
-> **Status: v1.8.0 "Android" — a working emulator, verified on hardware.** The
+> **History, the status at v1.8.0 "Android": a working emulator, verified on hardware.** The
 > shared `rustynes-mobile` bridge, the `rustynes-android` platform crate, the
 > Gradle/Compose app, and the Android CI gate are in place, and the app has been
 > run end-to-end on a **Samsung Galaxy Z Fold 7** (Android 16, arm64): nestest
@@ -35,17 +49,23 @@
 > the NTSC/CRT shader stack (Workstream B/F-shaders) — the current `Bitmap`
 > renderer is complete and performant, so wgpu is a fidelity/perf upgrade rather
 > than a blocker. See the release train in
-> [`to-dos/plans/v1.8.0-android-plan.md`](../to-dos/plans/v1.8.0-android-plan.md).
+> [`to-dos/archive/plans/v1.x/v1.8.0-android-plan.md`](../to-dos/archive/plans/v1.x/v1.8.0-android-plan.md).
 > Per the locked MVP, netplay / RetroAchievements / Lua remain deferred to a
-> follow-up mobile point release.
+> follow-up mobile point release. *(Since landed: RetroAchievements and Lua in
+> v1.8.6, room-code netplay in v1.8.7; see below.)*
 
 ## Architecture
+
+![Blueprint drawing RNE-MOB-001, "RustyNES v3.8.0 - one core, two phone apps", in five layers. Layer 1: the android/ Jetpack Compose app (Kotlin; Material 3 UI, touch overlay, hardware gamepads; audio through Kotlin AudioTrack; minSdk 26, targetSdk 37) and the ios/ SwiftUI app (Swift; touch controls, GameController; AVAudioSession on the Swift side; deployment target iOS 17.0). Layer 2: each app reaches the Rust through UniFFI-generated Kotlin or Swift (NesController), and through JNI or the C ABI header rustynes_ios.h. Layer 3: rustynes-android (wgpu on a SurfaceView, the opt-in GPU renderer, built as librustynes_android.so) and rustynes-ios (wgpu to Metal, a CoreAudio sink through cpal, built as librustynes_ios.a), both using rustynes-gfx-shaders. Layer 4: rustynes-mobile, the shared bridge (class NesController with load_rom, run_frame, drain_audio, set_buttons, save_state, load_state and rom_identity; ROM buffers capped at 16 MiB; profile release-mobile with panic = unwind), which drives rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra (with rustynes-cheevos) and rustynes-hdpack. Layer 5: rustynes-core, no_std plus alloc and deterministic, using the cpu, ppu, apu and mappers crates. Facts: 265 mapper families, AccuracyCoin 147/147, emulation epoch 14, .rns save states load on desktop, Android and iOS; not on the phones at v3.8.0: ghost racing, the two v3.8.0 emulation switches, a hand-set FourScreen](images/android/shared-core.svg)
+
+*Drawn by agy from a fact sheet checked against the code
+(`images/android/src/`); the crate graph below has every dependency edge.*
 
 RustyNES ports to Android the same way it ports to the browser: the pure-Rust,
 byte-identical core is unchanged, and only a new *host* is written. Nothing here
 touches the chip stack or the emitted-frame/sample contract, so **AccuracyCoin
-139/141** (the two newest upstream PPU tests are known gaps) and the oracles stay green on host CI; the Android CI only proves
-the build links + (eventually) an instrumented smoke boot.
+147/147** (v3.8.0, `docs/STATUS.md`) and the oracles stay green on host CI; the Android CI only proves
+the build links and runs the JVM unit tests.
 
 ```text
 ┌──────────────────────────── android/ (Gradle module) ────────────────────────────┐
@@ -68,11 +88,19 @@ the build links + (eventually) an instrumented smoke boot.
                                   └────────────────────┘
 ```
 
+The same picture from the crate graph, with the iOS app beside it (an arrow
+points to what a part uses; the crate edges are `cargo metadata`'s normal
+dependencies at v3.8.0, `rustynes-gfx-shaders` only on its target OS; the
+dotted edge is the bridge compiling two desktop source files through
+`#[path]`, not a dependency):
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/android/mobile-bridge-dark.svg"><img src="images/android/mobile-bridge-light.svg" alt="Crate graph of the mobile apps at v3.8.0. The Jetpack Compose app uses rustynes-mobile through UniFFI-generated Kotlin and rustynes-android through JNI; the SwiftUI app uses rustynes-mobile through UniFFI-generated Swift and rustynes-ios through the rustynes_ios.h C header. rustynes-android and rustynes-ios both depend on rustynes-mobile and rustynes-gfx-shaders. rustynes-mobile depends on rustynes-core, rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra and rustynes-hdpack; gamedb, netplay and script depend on rustynes-core; rustynes-ra depends on rustynes-cheevos; rustynes-hdpack and rustynes-core depend on rustynes-ppu. A dotted edge shows rustynes-mobile compiling eq.rs and genie_db.rs from rustynes-frontend"></picture>
+
 - **`crates/rustynes-mobile`** — the platform-agnostic bridge. Owns the typed
   control surface over `rustynes_core::Nes` and lets UniFFI generate the Kotlin
   (Android) and Swift (iOS, v1.9.0) bindings from the `#[uniffi::export]`
   surface. `std`, host-testable, no new determinism surface. Shared verbatim with
-  the future iOS host.
+  the iOS host (`docs/ios.md`).
 - **`crates/rustynes-android`** — the Android platform crate. Carries only the
   narrow JNI/surface/audio glue UniFFI can't express, all behind
   `#[cfg(target_os = "android")]`. Holds the `android_main` entry for the beta.1
@@ -310,7 +338,7 @@ GitHub-sideload artifact) and a **`play`** flavor (optional free Google Play
 services — Play Games achievements, Cast, Play Integrity, in-app update, cloud
 save). Both flavors are free with identical gameplay features; the `play` flavor
 carries no billing or ad SDKs. See
-[`../to-dos/plans/v2.0.x-mobile-finalization-plan.md`](../to-dos/plans/v2.0.x-mobile-finalization-plan.md)
+[`../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`](../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md)
 for the historical planning record.
 
 ## F-Droid anti-features (v3.4.0 decision)
@@ -405,7 +433,7 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   (`capture.refreshLatest`). `CpuFrameTest` checks that every read sees the
   frame the always-pack loop showed, over random frame sequences. No
   throughput is claimed: that is run-sheet row F1, on a device.
-- **MOB-08, the nine Kotlin TODOs** (`to-dos/plans/research/v3.1-line-survey-oracle-backlog.md`):
+- **MOB-08, the nine Kotlin TODOs** (`to-dos/archive/plans/research/v3.1-line-survey-oracle-backlog.md`):
 
   | Site | Outcome |
   | --- | --- |
@@ -442,8 +470,8 @@ required check — accuracy is gated only on host CI.
 | **F** QoL (pause / fast-forward / mute) + responsive/foldable/immersive UI | **Done** — on-device |
 | **G** Play packaging (release AAB, signing config, distribution) | Release AAB verified (R8, arm64-only); signing is maintainer-manual |
 | **M** Freemium $2.99 unlock + 10-min demo gating | Removed entirely (ADR 0035) — RustyNES is permanently open-source and income-free; every feature ships unconditionally available |
-| **B** wgpu `SurfaceView` + surface-loss lifecycle | **Next increment** (Bitmap blit ships now) |
-| **F** shaders / palettes / per-game DB / TAS UI | **Next increment** (depends on B for shaders) |
+| **B** wgpu `SurfaceView` + surface-loss lifecycle | **Done** (v1.8.4): the opt-in "GPU renderer" (`NesSurfaceView`, `NativeRenderer`); the `Bitmap` blit stays the default |
+| **F** shaders / palettes / per-game DB / TAS UI | **Done** in the v1.8.x train (`VideoFilter`, a custom `.pal` palette, `GameConfig`, `.rnm` movie playback); this table read "next increment" until v3.8.0 |
 
 **FDS, NSF, the Vs. `DualSystem` cabinet and the SOCD switch (v2.9.7 "Tandem").**
 The bridge (`rustynes-mobile`) tells a buffer apart by its leading magic, as the
@@ -533,6 +561,11 @@ The app targets API 37. Three behaviours follow:
   loop against a simulated DAC with millisecond truncation and 2 ms of
   scheduler jitter (no underrun after warm-up); the device drift check is L4.
 
-**Deferred to a follow-up mobile point release** (per the locked MVP):
-RetroAchievements (Compose login UI over rcheevos) and Lua scripting. The egui
+**History: deferred by the v1.8.0 MVP**, and since landed: RetroAchievements
+(Compose login UI over rcheevos) and Lua scripting, both in v1.8.6. The egui
 debugger stays an optional sideload power-user overlay.
+
+**Known limit (v3.8.0, `T-MIRRORING-SETTING-HOSTS`).** A cartridge whose header
+lacks the four-screen mark cannot be given four screens by hand on the phone
+apps (or in RetroArch); the desktop's ROM Database editor can. A header that
+carries the mark works everywhere.

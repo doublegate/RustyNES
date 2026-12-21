@@ -15,7 +15,7 @@ over the deterministic `#![no_std]`+alloc `rustynes-core` chip stack (ADR 0024).
 That ADR explicitly anticipated a v1.9.0 iOS port reusing the same bridge. v1.9.0
 "Sunrise" begins the iOS/iPadOS app as the first release of the **v1.9.0 → v1.9.9**
 TestFlight train (see
-[`../../to-dos/plans/v1.9.x-ios-train-plan.md`](../../to-dos/plans/v1.9.x-ios-train-plan.md)).
+[`../../to-dos/archive/plans/v1.x/v1.9.x-ios-train-plan.md`](../../to-dos/archive/plans/v1.x/v1.9.x-ios-train-plan.md)).
 
 The core compiles to Apple ARM and produces **byte-identical** framebuffer +
 audio (the same property AccuracyCoin 139/139 proves on Android ARM64 CI), so the

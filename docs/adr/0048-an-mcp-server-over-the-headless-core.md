@@ -4,7 +4,7 @@ Date: 2026-10-20
 
 ## Status
 
-Accepted. `T-MCP-SERVER` (D33), plan row in `to-dos/plans/v3.5.0-plan.md`
+Accepted. `T-MCP-SERVER` (D33), plan row in `to-dos/archive/plans/v3.0-v3.6/v3.5.0-plan.md`
 ("Power-user rows"). The v4.6.0 game-playing runner `T-AI-PLAY` (D34) and the
 v4.5.0 `T-RL-ENV` build on it.
 

@@ -163,16 +163,16 @@ closes it on the native backend:
 
 ## Loading a script
 
-Open the console: **Debug → Lua Script** (or the toolbar "Lua" checkbox in the
-debugger). Click **Load .lua…**, pick a file, and it runs immediately. The
+Open the console: **Debug → Execution → Lua Script**. Click **Load .lua…**, pick a file, and it runs immediately. The
 console shows `print` / `emu.log` output, the loaded path, the `onFrame`
 callback count, and any load / runtime error. **Reload** re-reads the file;
 **Stop** unloads it.
 
-Five examples live in [`examples/scripts/`](../examples/scripts): `hud.lua`
-(an on-screen frame/PC HUD), `ram_watch.lua` (a write tracer + RAM dump), and
-the v1.5.0 dev/TAS set — `memory_scanner.lua` (a Cheat-Engine-style RAM
-next-scan), `tas_frame_analysis.lua` (rolling in-memory checkpoints +
+Nine examples live in [`examples/scripts/`](../examples/scripts) (the full
+list is under [Example script library](#example-script-library)), among them
+`hud.lua` (an on-screen frame/PC HUD), `ram_watch.lua` (a write tracer + RAM
+dump), and the v1.5.0 dev/TAS set — `memory_scanner.lua` (a Cheat-Engine-style
+RAM next-scan), `tas_frame_analysis.lua` (rolling in-memory checkpoints +
 `pause_at_frame` + per-frame deltas), and `game_state_tracker.lua` (a
 symbol-aware HUD that resolves watched fields by name).
 
@@ -368,6 +368,8 @@ Mesen2 parity surface. All native-only (the mlua backend), behind `scripting`;
 the experimental piccolo wasm backend hosts none of it (the same carve-out as
 the dev/TAS surface above).
 
+<a id="tastudio--control-the-piano-roll-editor-b1"></a>
+
 ### `tastudio` — control the piano-roll editor (B1)
 
 Colon-call form (`tastudio:engaged()`). **Queries** read a snapshot of the live
@@ -416,6 +418,43 @@ save-state and text, and the working timeline its log and markers. From v3.8.0 a
 `setmarker` or input edit that would pass it is refused and changes nothing; the
 terminal says so once per frame. There is no separate limit on the number of
 branches.
+
+The branch tree, in the numbers a script uses (timeline 0 is the working one):
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
+flowchart TB
+  W["Timeline 0: The Working Timeline<br/>(The One You Edit)"]
+  A["addbranch: a fork at the cursor<br/>that keeps its input, markers,<br/>cursor and state; a child<br/>of the current branch"]
+  W --> A --> B1
+  subgraph Tree[" "]
+    direction TB
+    B1["Branch 1 (A Root)"]
+    B2["Branch 2, Child of 1"]
+    B3["Branch 3, Child of 1"]
+    B4["Branch 4, Child of 3"]
+    B1 --> B2
+    B1 --> B3
+    B3 --> B4
+  end
+  B2 -.- D["diffbranches(2, 4):<br/>the runs of frames<br/>in which they differ"]
+  B4 -.- D
+  B4 ==> MG["mergebranch(4, 0, first, last):<br/>input frames first to last<br/>of branch 4 copied into<br/>timeline 0, which replays<br/>from the first changed frame"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+```
+
+A branch is a snapshot taken when it was forked; `parent` in `getbranches` is the line drawn here. `diffbranches` only reads, and a merge into a branch leaves the working timeline alone (sources: `crates/rustynes-frontend/src/tastudio/mod.rs`, `Branch`; `tastudio/branches.rs`, `diff_timelines` and `merge_timelines`).
 
 Branches are numbered from 1 everywhere, in the order `getbranches` returns
 them. (Until v3.8.0 the host read `loadbranch`'s number from 0, so it loaded the
@@ -787,7 +826,7 @@ no debugger; the experimental wasm backend has none either.
 ## Example script library
 
 Well-commented example scripts live in `examples/scripts/`. Load one from
-Debug → Lua Script → Load .lua…. Every bundled example is compile-time embedded
+Debug → Execution → Lua Script → Load .lua…. Every bundled example is compile-time embedded
 and exercised by a `rustynes-script` test (`bundled_example_scripts_load_and_run`),
 so a doc-referenced example never bit-rots against the API.
 

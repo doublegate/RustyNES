@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Write the dark twin of a hand-drawn light SVG (docs/images/STYLE.md, "Light and dark versions").
+
+Usage: python3 docs/images/dark_svg.py path/to/name-light.svg [...]   -> name-dark.svg beside each
+
+The plots, charts and Graphviz graphs get their dark version from the script
+that draws them (palette.save_light_dark / write_dark). A light illustration
+drawn by hand has no such script, so this one maps it: every palette color
+goes through palette.to_dark(), and in addition a white FILL on a shape (a
+card's inner stage, an icon's face) becomes DARK_PANEL, while white TEXT (a
+number on a colored badge) stays white. A color outside the palette stops
+the run.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def _palette():
+    spec = importlib.util.spec_from_file_location("palette", HERE / "palette.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = _palette()
+WHITE_FILL = re.compile(r'fill="#(?:ffffff|FFFFFF|fff|FFF)"')
+
+
+def convert(text: str) -> tuple[str, set[str]]:
+    # After the palette map: a white fill on anything but <text> or <tspan> becomes the dark panel.
+    def shape(m: re.Match[str]) -> str:
+        tag = m.group(0)
+        if re.match(r"<(text|tspan)\b", tag):
+            return tag
+        return WHITE_FILL.sub(f'fill="{P.DARK_PANEL}"', tag)
+
+    text, unknown = P.to_dark(text)
+    return re.sub(r"<[a-zA-Z][^>]*>", shape, text), unknown
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    for name in argv:
+        light = Path(name)
+        if "-light" not in light.name:
+            raise SystemExit(f"{light}: expected a name ending in -light.svg")
+        out, unknown = convert(light.read_text(encoding="utf-8"))
+        if unknown:
+            raise SystemExit(f"{light}: colors outside the palette: {sorted(unknown)}")
+        dark = light.with_name(light.name.replace("-light", "-dark"))
+        dark.write_text(out, encoding="utf-8")
+        print(f"wrote {dark}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

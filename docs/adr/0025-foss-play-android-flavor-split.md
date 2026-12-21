@@ -32,7 +32,7 @@ proprietary SDKs unconditionally** and gates each with a default-off `BuildConfi
 The 2026-06-23 monetization decision adds two more: **AppLovin MAX** (ads) and
 **RevenueCat** (entitlements), the ad-supported `$3.99` "Full Version / Remove Ads"
 model (it overrides the prior `$2.99`-no-ads Play-Billing model; see
-`to-dos/plans/v1.8.0-android-plan.md`).
+`to-dos/archive/plans/v1.x/v1.8.0-android-plan.md`).
 
 Every one of these is **Google-Play-specific**: they need Google Play Services and/or
 the Play Store to function and are dead weight on any other channel. The project also
@@ -103,5 +103,5 @@ core — no Google, no ads), so its `.so` + UniFFI bindings are wired into the A
 
 Supersedes the implicit single-flavor "+ `BuildConfig` flag" posture for the proprietary
 SDKs (it remains correct only until v2.1.0). Related: ADR 0024 (mobile bridge + hybrid
-Android host); the monetization model in `to-dos/plans/v1.8.0-android-plan.md` +
+Android host); the monetization model in `to-dos/archive/plans/v1.x/v1.8.0-android-plan.md` +
 `docs/monetization/`.

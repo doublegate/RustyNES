@@ -25,6 +25,48 @@ Steps 1-4 are recoverable from state the PPU already holds. Step 5 is not, and i
 is the step that turns "here is what the hardware did" into "here is what your
 code did". It is the reason this subsystem exists.
 
+Where the answer comes from:
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
+flowchart TB
+  subgraph CPU["CPU Side"]
+    direction LR
+    P1["Each instruction: its PC<br/>and cycle become the<br/>write context"]
+    P2["$4014 freezes the<br/>context for the OAM DMA"]
+  end
+  subgraph PPU["PPU Side"]
+    direction LR
+    W["Each store is stamped with<br/>who wrote it: nametable and<br/>attribute RAM, palette, OAM"]
+    F["Background fetches carry<br/>their tile and attribute<br/>addresses"]
+    X["Each Dot Emitted: A<br/>Provenance Record (When<br/>the Frame Is Armed)"]
+    W --> X
+    F --> X
+  end
+  P1 --> W
+  P2 --> W
+  X --> FR[("The Frame's<br/>Provenance Records")]
+  FR --> PAN["Pixel Provenance panel:<br/>click a pixel, or type<br/>its coordinates"]
+  PAN --> OUT["Tile, palette entry, and<br/>the CPU writes behind them"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class P2,PAN,OUT ppu
+  style CPU fill:#F9E1E4,stroke:#D7263D,color:#24242B
+  style PPU fill:#E2E9F7,stroke:#2D5FC4,color:#24242B
+```
+
+Source: `Ppu::set_attrib_context` (the write context), the store sites in `crates/rustynes-ppu/src/ppu.rs` (`write_vram`, `write_palette`, `oam_dma_write`), `emit_pixel`, and the panel in `crates/rustynes-frontend/src/debugger/provenance_panel.rs`. The phases below describe each stage.
+
 ## Why this is not just wiring up existing panels
 
 RustyNES already ships every ingredient except one, and it is worth being precise
@@ -152,7 +194,9 @@ twice, both times because a confident sentence stood where a check belonged.
 The whole module is `debug-hooks`-gated, and even under that feature the store is
 allocated lazily: `Ppu::write_attribution()` is `None` until armed, so an unarmed
 `debug-hooks` build pays one `Option` discriminant test per PPU-memory write.
-Armed, it costs `WriteAttribution::HEAP_BYTES` (~37 KiB) and one store per write.
+Armed, it costs `WriteAttribution::HEAP_BYTES` (2,304 CIRAM and OAM slots of 24
+bytes each, 55,296 bytes or 54 KiB; the 32 palette slots sit inline) and one
+store per write.
 
 Nothing in the render, timing, or audio path reads any of it. Framebuffer, audio,
 and cycle counts are bit-identical armed or unarmed, and the default (no
@@ -284,7 +328,7 @@ The panel pins a screen coordinate and reports, in four sections:
 4. **Sprite** — slot, priority, pattern bits and address, and the sprite-0 flag.
    Deliberately **no OAM write-attribution row**: the primary OAM index does not
    exist at emit time, so naming a writer would name a different sprite's. See
-   "What phase 2 cannot answer" above, which this line used to contradict.
+   "Not recorded, and why" above, which this line used to contradict.
 
 **Selecting a pixel.** Click anywhere on the game view to pin that pixel, or set
 the X/Y spinboxes directly. The click is captured in the winit mouse handler
@@ -299,6 +343,11 @@ attribution store, both default off. This is the panel's only side effect on the
 emulator, and both stores are determinism-neutral. The checkbox state is read
 from the core every frame rather than mirrored in the panel, so loading a ROM
 (which installs a fresh `Nes`) cannot desync it.
+
+The panel closes while RetroAchievements hardcore is active (since v3.4.0): it
+names the tile, sprite and writing instruction behind what is on screen, which
+hardcore's no-debugger rule covers. `hardcore_forbidden_panels` in
+`debugger/mod.rs` lists it with the other inspectors.
 
 When the panel has no answer it says which kind of "no answer" it is — not armed,
 armed but nothing recorded for this pixel yet, or off-screen. A cleared record is
@@ -381,6 +430,8 @@ else can independently re-derive.
 $ rustynes verify run.rnm --rom game.nes
 Verifying run.rnm against game.nes
   150 frames to replay...
+  (the movie's recorded emulation options are applied; the ROM header
+   is used as found, so a game-database correction must already be in it)
 VERIFIED: 150 frames reproduced exactly (hash 23248f1a4b49f4e6).
 ```
 
@@ -409,6 +460,13 @@ recorder, produce this video*. Two limits are load-bearing:
   A soft-patched ROM is a different ROM and verifies only against that patch.
   (Before v2.9.8 the format had no profile at all, and the verifier assumed a
   default one.)
+- **Only movies from the same emulation epoch replay.** A movie records the
+  `EMULATION_EPOCH` it was made under (14 at v3.8.0, ADR 0045), and
+  `Movie::deserialize` refuses a different epoch (`MovieError::EpochMismatch`)
+  or a format older than `MIN_MOVIE_FORMAT_VERSION` (10). `rustynes verify`
+  reports either as "not a valid movie" and exits 1 before replaying a frame,
+  because an older movie on a changed emulator would fail for a reason the
+  movie did not cause.
 
 Both were narrowed in review on PR #356, where the prose had drifted into
 "prove it is genuine and unmodified".
@@ -455,7 +513,8 @@ every movie that carried one is format 6, which v3.5.0 refuses anyway.
 
 **Hashing the core snapshot instead** would be strictly stronger at detecting
 divergence, and was rejected: the snapshot schema is versioned and bumps between
-releases (`PPU_SNAPSHOT_VERSION` had reached 8 then, and is 12 at v3.0.0), so every bump would silently
+releases (`PPU_SNAPSHOT_VERSION` had reached 8 then, was 12 at v3.0.0, and is 14 at
+v3.8.0), so every bump would silently
 invalidate every previously-recorded attestation. A 256x240 RGBA framebuffer is
 stable for as long as the NES is the NES, and an attestation is only worth
 recording if it can still be checked years later.
@@ -505,8 +564,9 @@ output could honestly be described).
   the cascade advances exactly one tile per 8-pixel group across the scanline.
 - `provenance_and_attribution_compose_into_a_causal_chain` — the end-to-end
   claim: pixel → palette entry → the PC that wrote it.
-- AccuracyCoin **exactly 141/141**, nestest 0-diff, `visual_regression` green,
-  with and without the feature.
+- AccuracyCoin **exactly 141/141** (the suite's size when this shipped; it is
+  147/147 at v3.8.0, see `docs/STATUS.md`), nestest 0-diff, `visual_regression`
+  green, with and without the feature.
 
 ### Traps these tests found, worth not rediscovering
 

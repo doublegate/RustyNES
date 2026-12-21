@@ -23,7 +23,55 @@ the documentary lineage of how that core was built (not standalone user
 releases), and `v0.1.0`–`v0.8.6` are the original pre-1.0 engine that the
 cycle-accurate core later replaced.
 
+**Contents, by release line** (newest first; each version links to its section):
+
+- **v3.8.x:** [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
+- **v3.7.x:** [3.7.6](#376---2026-12-19---readback-a-bug-fix-release-famicom-disk-system-games-can-save-to-their-disk-the-default-sound-has-its-bass-back-fixes-across-scripting-debugging-and-hd-packs-and-emulation-epoch-13) · [3.7.5](#375---2026-12-18---sideband-the-epsm-a-pure-rust-ymf288-with-six-fm-channels-three-ssg-channels-and-six-drums-from-the-users-rhythm-rom-a-faster-aligned-linux-binary-and-emulation-epoch-12) · [3.7.4](#374---2026-12-14---mosaic-the-2026-12-synthesis-in-five-waves-the-tengen-rambo-1-at-65-of-65-mmc5-audio-on-its-own-frame-clock-a-21-ms-open-bus-decay-five-mapper-families-for-222-in-all-three-famicom-input-devices-lua-scripts-in-the-debugger-and-emulation-epoch-11) · [3.7.3](#373---2026-12-10---hallmark-accuracycoin-re-synced-to-upstream-a4807f1-and-still-passed-147-of-147-owner-only-config-backups-on-unix-whenever-the-settings-change-and-the-mister-cores-end-of-head-fds-finding-refuted) · [3.7.2](#372---2026-12-10---welcome-nine-contributed-mapper-families-217-in-all-a-bare-desktop-launch-with-the-settings-file-backed-up-rust-11001-and-the-mister-cores-fds-and-save-edges) · [3.7.1](#371---2026-11-15---imprint-every-file-labelled-with-its-holder-and-licence-the-notices-the-apps-owe-the-mister-cores-fds-and-battery-save-fixes-and-a-fresh-spectator-id-per-hosted-match) · [3.7.0](#370---2026-11-10---spindle-the-famicom-disk-system-on-the-mister-core-spectators-through-the-hosted-relay-desync-forensics-and-live-rom-patching)
+- **v3.6.x:** [3.6.2](#362---2026-11-06---latchkey-the-latest-accuracycoin-147-of-147-and-rad-racers-stray-tiles-corrected) · [3.6.1](#361---2026-11-05---threshold-every-dependency-at-its-newest-the-mmc5s-fetch-window-ended-where-rendering-ends-and-mister-save-states-tied-to-their-region) · [3.6.0](#360---2026-10-28---octave-the-noise-channel-at-its-documented-pitch-pal-and-dendy-at-full-speed-on-the-mister-core-a-source-level-debugger-audio-stems-and-nsf-ripping-and-libretro-core-options-v2)
+- **v3.5.x:** [3.5.1](#351---2026-10-23---reprise-the-mmc5-outside-rendering-in-both-cores-and-the-v350-reviews-residue) · [3.5.0](#350---2026-10-22---chorus-creator-tools-the-full-movie-input-stream-lua-websockets-and-shared-memory-an-mcp-server-speedrun-timing-and-dump-checks-and-the-mister-cores-mmc5-vrc6-namco-163-vrc7-and-bandai-fcg-boards-off-the-die)
+- **v3.4.x:** [3.4.2](#342---2026-10-20---countersign-the-retroarch-core-loads-on-apple-silicon-macs-again) · [3.4.1](#341---2026-10-19---beacon-the-hosted-lobby-live-the-turn-relay-held-off-the-browser-retroachievements-build-fixed-version-named-mister-release-assets-and-the-mister-save-engines-cartridge-change-defects-and-v340s-two-build-findings-fixed) · [3.4.0](#340---2026-10-18---waypoint-authenticated-netplay-and-three--and-four-player-desktop-sessions-retroachievements-hardcore-to-its-full-block-list-the-hosted-services-as-code-about-half-the-window-thread-cpu-egui-037-and-a-mister-core-whose-headline-build-is-off-die-with-save-states-and-rewind-and-phase-f3as-boards)
+- **v3.3.x:** [3.3.0](#330---2026-10-16---plumbline-v320s-leftovers-settled-and-its-claims-re-measured-chr-ram-writes-banked-on-seven-boards-mapper-71s-decode-bandai-and-somari-states-a-withdrawn-performance-figure-irq-trace-goldens-that-gate-and-two-off-die-mister-fixes)
+- **v3.2.x:** [3.2.0](#320---2026-10-15---confluence-every-v320-branch-in-both-repositories-brought-into-one-release-17-mapper-families-the-vrc4-irq-fix-an-ai-remediation-branch-audited-change-by-change-netplay-protocol-8-slim-libretro-states-and-sixteen-more-boards-on-the-mister-core)
+- **v3.1.x:** [3.1.0](#310---2026-10-08---bellwether-the-accuracycoin-re-sync-and-an-honest-146146-the-cpu-overclock-and-the-sprite-limit-option-in-movies-and-netplay-pal-emphasis-the-alternate-mmc3-rewind-and-run-ahead-on-the-vs-cabinet-and-the-mister-core-matched-to-all-of-it)
+- **v3.0.x:** [3.0.1](#301---2026-10-07---mortar-the-open-items-closed-one-games-graphics-fixed-the-last-mmc3-rule-exception-tested-in-the-mister-core-rust-199-everywhere-every-unanswered-bot-review-answered-and-a-roadmap-to-v400) · [3.0.0](#300---2026-10-06---cornerstone-the-api-major-every-break-since-v2x-in-one-place-a-core-timing-epoch-for-movies-and-netplay-the-last-mmc3-timing-gap-closed-in-both-cores-and-a-release-candidate-mister-core)
+- **v2.9.x:** [2.9.9](#299---2026-10-04---ballast-the-release-candidate-the-audits-re-run-mmc3-and-mmc5-by-their-documentation-audio-exact-across-save-states-and-the-mister-core-moved-onto-it) · [2.9.8](#298---2026-10-02---vanguard-v300s-breaks-landed-early-every-staged-game-looked-at-and-the-databases-corrections-on-every-platform) · [2.9.7](#297---2026-09-30---tandem-the-desktops-features-on-the-web-and-on-phones-full-release-binaries-and-an-a12-fix-found-by-real-games) · [2.9.6](#296---2026-09-30---roster-seventeen-mapper-families-from-their-nesdev-pages-and-flash-saves-that-persist) · [2.9.5](#295---2026-09-29---caliper-every-open-accuracy-item-measured-then-fixed-or-closed) · [2.9.4](#294---2026-09-29---plumb-the-records-made-true-and-ci-made-to-run-what-it-only-linted) · [2.9.3](#293---2026-09-29---handset-the-old-review-threads-closed-and-the-mobile-run-prepared) · [2.9.2](#292---2026-09-28---candidate-the-full-audit-acted-on-and-the-release-candidate-pair) · [2.9.1](#291---2026-09-27---hone-what-the-optimisation-bars-measure-and-what-clears-them) · [2.9.0](#290---2026-09-26---survey-every-audit-re-checked-and-the-superstation-one-surveyed)
+- **v2.8.x:** [2.8.4](#284---2026-09-26---tether-the-mister-cores-sdram-build-made-trustworthy) · [2.8.3](#283---2026-09-25---rivet-the-mister-cores-reset-area-and-comments-measured) · [2.8.2](#282---2026-09-25---solder-the-mister-cores-on-die-rtl-corrected-against-the-oracle-and-the-wiki) · [2.8.1](#281---2026-09-25---gasket-the-libretro-core-fits-the-frontends-around-it) · [2.8.0](#280---2026-09-25---bulkhead-the-libretro-core-stops-a-fault-at-its-own-boundary)
+- **v2.7.x:** [2.7.6](#276---2026-09-24---recount-the-v275-deletions-measured-one-at-a-time) · [2.7.5](#275---2026-09-24---tally-every-audit-claim-closed-with-a-measurement-or-a-reason) · [2.7.4](#274---2026-09-24---pocket-the-mobile-apps-survive-what-a-phone-does-to-them) · [2.7.3](#273---2026-09-23---hearth-the-desktop-and-web-frontends-keep-what-they-are-given) · [2.7.2](#272---2026-09-23---bankroll-every-bank-the-cartridge-has-and-nothing-it-has-not) · [2.7.1](#271---2026-09-23---keepsake-a-save-that-appears-to-succeed-now-does) · [2.7.0](#270---2026-09-23---palisade-untrusted-input-stops-at-the-boundary)
+- **v2.6.x:** [2.6.23](#2623---2026-09-20---pulse-the-access-does-not-increment-it-pulses-the-load-already-there) · [2.6.22](#2622---2026-09-19---rigging-the-instruments-for-the-board-built-before-the-board) · [2.6.21](#2621---2026-09-19---steward-the-board-arrives-and-the-core-is-not-ready-for-it) · [2.6.20](#2620---2026-09-18---telltale-the-counter-had-no-reader-and-two-knobs-turned-out-to-be-one-decision) · [2.6.19](#2619---2026-09-16---accession-the-dut-absorbs-two-releases-of-oracle-behaviour-and-the-seed-rule-catches-something-for-the-first-time) · [2.6.18](#2618---2026-09-12---errata-the-recorded-cause-was-wrong-in-three-ways-and-the-last-accuracycoin-entry-closes) · [2.6.17](#2617---2026-09-11---terminus-a-write-lands-where-the-cycle-ends-and-this-core-does-not-move-to-meet-it) · [2.6.16](#2616---2026-09-04---interlock-the-arbiters-numbers-describe-a-stimulus-not-the-console) · [2.6.15](#2615---2026-09-04---warrant-the-claims-v270-will-make-become-checkable) · [2.6.14](#2614---2026-09-03---docket-the-submission-checklist-becomes-auditable) · [2.6.13](#2613---2026-09-03---slack-the-cartridge-outgrows-the-die-and-three-consumers-want-the-same-bus) · [2.6.12](#2612---2026-09-02---groundwork-the-bitstream-was-an-nrom-only-console) · [2.6.11](#2611---2026-09-02---exposure-a-picture-is-a-gate-the-ladder-did-not-have) · [2.6.10](#2610---2026-09-01---inference-the-cartridge-meets-the-synthesiser) · [2.6.9](#269---2026-08-31---abeyance-an-exclusion-hides-improvement-as-well-as-regression) · [2.6.8](#268---2026-08-31---arrears-a-deny-list-is-an-assertion-about-the-thing-under-test-and-nobody-re-measured-it) · [2.6.7](#267---2026-08-30---detent-the-bitstream-becomes-a-published-reproducible-artifact-and-a-published-slack-figure-is-withdrawn) · [2.6.6](#266---2026-08-29---chassis-the-console-becomes-a-mister-core-with-0-errors-timing-closed-and-111-warnings-taken-to-three) · [2.6.5](#265---2026-08-29---muster-rung-5-closes-the-accuracycoin-status-vector-is-identical-entry-for-entry-146-of-146-executed) · [2.6.4](#264---2026-08-26---rubric-the-last-nine-accuracycoin-disagreements-close-and-the-gate-that-certified-them-covered-88-of-146) · [2.6.3](#263---2026-08-25---mainspring-the-dut-runs-on-one-master-clock-and-four-enables-that-were-never-enabling) · [2.6.2](#262---2026-08-24---witness-rung-4-closes-on-blarggs-apu-battery-and-a-suite-that-had-been-asserting-nothing-for-five-releases) · [2.6.1](#261---2026-08-24---interleave-the-dmc-and-its-dma-cycle-steal-in-the-mister-co-simulation-dut-cycle-exact-on-the-bus-the-emulation-core-is-unchanged) · [2.6.0](#260---2026-08-24---assay-the-triangle-the-noise-channel-and-the-sweep-unit-in-the-dut-and-an-audit-of-what-was-fitted-rather-than-derived)
+- **v2.5.x:** [2.5.9](#259---2026-08-24---overture-rung-4-opens-the-two-pulse-channels-the-frame-counter-and-four-rom-defects-the-stimulus-measurement-found-first) · [2.5.8](#258---2026-08-24---blanking-vblank-nmi-and-the-ppustatus-race-close-rung-3--and-both-fixes-were-deletions) · [2.5.7](#257---2026-08-24---collimation-sprite-rendering-closes-exact--the-phase-was-wrong-by-two-dots-and-every-window-was-compensating) · [2.5.6](#256---2026-08-23---vestige-sprite-evaluation-closes-and-a-byte-index-that-outlives-the-walk-that-set-it) · [2.5.5](#255---2026-08-23---raster-the-first-full-frame-and-three-blind-spots-in-the-stimulus-that-fed-it) · [2.5.4](#254---2026-08-23---escapement-the-background-fetch-pipeline-and-an-access-two-dots-early-that-five-gates-could-not-see) · [2.5.3](#253---2026-08-23---hysteresis-toggling-rendering-takes-effect-three-dots-after-the-write) · [2.5.2](#252---2026-08-23---dormant-the-register-file-and-a-gate-that-passed-while-testing-nothing) · [2.5.1](#251---2026-08-23---retrace-a-return-address-and-a-gate-that-reported-a-pass-it-could-not-have-earned) · [2.5.0](#250---2026-08-23---rungwork-the-6502-rung-and-the-two-gates-it-cannot-reach)
+- **v2.4.x:** [2.4.9](#249---2026-08-23---plumbline-ii-the-bus-half-of-rung-2-and-what-it-found-the-day-it-existed) · [2.4.8](#248---2026-08-23---palimpsest-read-modify-write-and-a-gate-that-cannot-see-its-own-subject) · [2.4.7](#247---2026-08-23---keystone-the-stack-closes-and-a-dead-line-proves-itself-dead) · [2.4.6](#246---2026-08-22---abacus-the-core-learns-arithmetic-and-what-overflow-actually-means) · [2.4.5](#245---2026-08-22---compass-the-core-reaches-memory-and-chooses) · [2.4.4](#244---2026-08-22---ignition-the-first-rtl-and-the-reset-sequence-that-corrected-our-own-spec) · [2.4.3](#243---2026-08-22---touchstone-what-the-synthesiser-accepts-and-what-the-licence-requires) · [2.4.2](#242---2026-08-22---cairn-checkpoints-and-what-a-device-can-actually-observe) · [2.4.1](#241---2026-08-20---fabric-rustynes-as-the-oracle-a-new-implementation-is-verified-against)
+- **v2.3.x:** [2.3.9](#239---2026-08-20---crucible-what-the-gates-actually-cover) · [2.3.8](#238---2026-08-20---parallax-which-pixels-differ-not-just-which-frame) · [2.3.7](#237---2026-08-19---overtone-the-instruction-behind-every-mixed-cycle) · [2.3.6](#236---2026-08-17---sounding-measuring-and-what-a-measurement-may-claim) · [2.3.5](#235---2026-08-16---manifest-what-the-core-declares-about-itself--and-the-apu-measured-at-last) · [2.3.4](#234---2026-08-15---ledger-mapper-coverage--the-load-path-the-harness-could-not-see) · [2.3.3](#233---2026-08-14---cadence-display-pacing--the-run-ahead-throttle) · [2.3.2](#232---2026-08-11---lucid-pixel-provenance--replay-attestation) · [2.3.1](#231---2026-08-06---plumb-line-measurement-apparatus--ten-measured-rejections) · [2.3.0](#230---2026-08-05---datum-ii-ppu-accuracy-capstone--true-multi-viewport-tool-windows)
+- **v2.2.x:** [2.2.9](#229---2026-08-04---studio-ii-relicense-to-gplv3--tasmovie-wiring--detachable-tool-windows) · [2.2.8](#228---2026-08-04---aperture-ii-gamma-aware-scanlines--sharper-crt) · [2.2.7](#227---2026-08-04---timbre-ii-expansion-audio-fidelity-vrc6--sunsoft-5b) · [2.2.6](#226---2026-08-04---almanac-de-monetization--provenance-accuracy) · [2.2.5](#225---2026-08-03---colophon-provenance-licensing-and-documentation-integrity) · [2.2.4](#224---2026-07-24---cartridge-libretro-core-buildsinstalls-for-retroarch) · [2.2.3](#223---2026-07-23---datum-fast-dot-path-promoted--pgo-shipped--the-last-two-mapper-residuals-closed) · [2.2.2](#222---2026-07-21---conduit-libretro-buildbot-1010--ci-supply-chain-hardening--single-source-toolchain) · [2.2.1](#221---2026-07-15---housekeeping-patch-dev-tooling-archival--dependency-consolidation--fds-test-corpus) · [2.2.0](#220---2026-07-12---capstone-milestone-cut--netplay-matchmakinglobby--fds-medium-model--peripherals--qualitysecurity-pass)
+- **v2.1.x:** [2.1.10](#2110---2026-07-12---fathom-creator-tools-and-web-parity--tastudio-greenzone--lua-api-breadth--browser-ra-auth-proxy-deploy-stack--vs-dualsystem-libretro-presentation--loom) · [2.1.9](#219---2026-07-12---fathom-presentation-and-signal--marquee-crt-shader-stack-crt-royale--guest-advanced--sony-megatron--raw-ntsc-composite-signal-decode-path--gifwav-capture--generated-palette-editor--aperture) · [2.1.8](#218---2026-07-12---fathom-performance--default-off-specialized-fast-ppu-dot-loop-differential-tested-byte-identical-12-rendering-heavy--simd-software-blitter--wasm-sizestartup-pass-tempo) · [2.1.7](#217---2026-07-12---fathom-hardware-revisions--dma-frontier--opt-in-ppu2a03-die-revision--power-on-rampalette-model--honest-dma-unexpected-read-residual-adr-0033-stepping) · [2.1.6](#216---2026-07-11---fathom-expansion-audio--decibel-oracle--hardwaremesen2-channel-level-calibration--namco-163-12-db-fix--mix-uiscopes-timbre) · [2.1.5](#215---2026-07-11---fathom-regression-net--residual--holy-mapperel-mapper-regression-net--pal-apu-frame-counter-1010--real-turn-nat-retransmit-production-fix--fat-lto-ab-validation--mmc3-f50-a12-phase-study-vernier) · [2.1.4](#214---2026-07-11---fathom-accuracy-hardening--opt-in-oam-decay--besteffort-boot-smoke-sweep--mmc3-clone-a12irq-timing-oracle-caliper) · [2.1.3](#213---2026-07-11---fathom-quality-of-life--apu-filter-model-audio-fix--game-genie-code-nominationdatabase--universal-header-robust-matching--mkdocs-docs-handbook-codex) · [2.1.2](#212---2026-07-11---fathom-display-fidelity--generated-ntsc-palette--composite-shader-ladder--vs-dualsystem-second-screen--nsf-non-60-hznsfe-prism) · [2.1.1](#211---2026-07-10---fathom-patch--wizards--warriors-freeze-fixed-at-the-root-game-db-mirroring-override--a-run-ahead-ppu-snapshot-gap) · [2.1.0](#210---2026-07-09---fathom-accuracy-remediation--ppu-display-quirks-mapper-completion-mmc3-residual-closed)
+- **v2.0.x:** [2.0.8](#208---2026-07-09---harbor-ios-release-candidate--harborlight) · [2.0.7](#207---2026-07-09---harbor-ios-polish--app-store-submission-floor--trim) · [2.0.6](#206---2026-07-09---harbor-ios-feature-parity--parity) · [2.0.5](#205---2026-07-09---harbor-ios-re-port-onto-timebase--landfall) · [2.0.4](#204---2026-07-08---harbor-android-release-candidate--slipway) · [2.0.3](#203---2026-07-08---harbor-2-cycle-ale-promoted-to-default--shipped-accuracycoin-141141--keel) · [2.0.2](#202---2026-07-08---harbor-octal-latch-ppu-model--accuracycoin-141141-flag-on--soundings) · [2.0.1](#201---2026-07-08---harbor-first-android-re-port-onto-timebase--accuracycoin-re-sync--housekeeping--mooring) · [2.0.0](#200---2026-07-03---timebase-one-clock-master-clock-rewrite--vs-dualsystem)
+- **v1.10.x:** [1.10.0](#1100---2026-07-01---arcade-libretro-core--dependency-refresh)
+- **v1.9.x:** [1.9.9](#199---2026-06-26---workshop-ios-creator--power-tools--readiness-gate) · [1.9.8](#198---2026-06-26---horizon-ios-store-readiness) · [1.9.7](#197---2026-06-25---relay-ios-connectivity-completion) · [1.9.6](#196---2026-06-25---link-ios-connectivity--scripting) · [1.9.5](#195---2026-06-25---curator-ios-power-user-feature-port) · [1.9.4](#194---2026-06-25---lens-ios-metal-renderer--shader-stack) · [1.9.3](#193---2026-06-25---workshop-lite-ios-settings-save-state-slots-onboarding) · [1.9.2](#192---2026-06-25---input-ios-multi-touch-controllers-haptics) · [1.9.1](#191---2026-06-25---patch-ios-testflight-cadence--dormant-freemium-gate) · [1.9.0](#190---2026-06-25---sunrise-ios--ipados-foundation)
+- **v1.8.x:** [1.8.9](#189---2026-06-25---backlog-creator-tooling-debugger-depth-full-hd-pack-parity-mappers-168172) · [1.8.8](#188---2026-06-20---atlas-google-play-launch-readiness) · [1.8.7](#187---2026-06-20---android-connectivity-completion) · [1.8.6](#186---2026-06-20---android-connectivity--scripting) · [1.8.5](#185---2026-06-20---android-power-user-features) · [1.8.4](#184---2026-06-20---android-native-wgpu-renderer--shaders) · [1.8.3](#183---2026-06-20---android-controller-casting--polish) · [1.8.2](#182---2026-06-20---android-input--the-virtual-controller) · [1.8.1](#181---2026-06-19---android-patch) · [1.8.0](#180---2026-06-19---android-platform-release)
+- **v1.7.x:** [1.7.1](#171---2026-06-19) · [1.7.0](#170---2026-06-19---forge-feature-release)
+- **v1.6.x:** [1.6.0](#160---2026-06-18---studio-feature-release)
+- **v1.5.x:** [1.5.0](#150---2026-06-17---lens-feature-release)
+- **v1.4.x:** [1.4.1](#141---2026-06-16) · [1.4.0](#140---2026-06-16)
+- **v1.3.x:** [1.3.0](#130---2026-06-16---bedrock-feature-release)
+- **v1.2.x:** [1.2.0](#120---2026-06-15---curator-feature-release)
+- **v1.1.x:** [1.1.0](#110---2026-06-15---scriptable-feature-release)
+- **v1.0.x:** [1.0.0](#100---2026-06-13---cycle-accurate-production-release)
+- **v0.9.x:** [0.9.7](#097---2026-06-13---optimized-performance-documentary-lineage) · [0.9.6](#096---2026-06-13---platform-expansion--retroachievements-documentary-lineage) · [0.9.5](#095---2026-06-13---netplay-documentary-lineage) · [0.9.4](#094---2026-06-13---coverage--input--fds-documentary-lineage) · [0.9.3](#093---2026-06-13---master-clock-scheduler---100-accuracy-documentary-lineage) · [0.9.2](#092---2026-06-13---accuracy-hardening--frontend-features-documentary-lineage) · [0.9.1](#091---2026-06-13---expansion-audio--web--tas-documentary-lineage) · [0.9.0](#090---2026-06-13---cycle-accurate-core-engine--frontend-mvp-documentary-lineage)
+- **v0.8.x:** [0.8.6](#086---2025-12-29---sub-cycle-accuracy-improvements) · [0.8.5](#085---2025-12-29---cycle-accurate-cpuppu-synchronization) · [0.8.4](#084---2025-12-28---cpuppu-timing--version-consistency) · [0.8.3](#083---2025-12-28---critical-rendering-bug-fix) · [0.8.2](#082---2025-12-28---m10-s1-uiux-improvements) · [0.8.1](#081---2025-12-28---m9-known-issues-resolution-85-complete) · [0.8.0](#080---2025-12-28---rust-2024-edition--dependency-modernization)
+- **v0.7.x:** [0.7.1](#071---2025-12-27---desktop-gui-framework-migration) · [0.7.0](#070---2025-12-21---perfect-accuracy-milestone-8-test-rom-validation-complete)
+- **v0.6.x:** [0.6.0](#060---2025-12-20---accuracy-improvements-milestone-7-complete--m8-progress)
+- **v0.5.x:** [0.5.0](#050---2025-12-19---phase-1-complete-milestone-6-desktop-gui)
+- **v0.4.x:** [0.4.0](#040---2025-12-19---all-systems-go-milestone-5-integration-complete)
+- **v0.3.x:** [0.3.0](#030---2025-12-19---mapping-the-path-forward-milestone-4-mappers-complete)
+- **v0.2.x:** [0.2.0](#020---2025-12-19---the-sound-of-innovation-milestone-3-apu-complete)
+- **v0.1.x:** [0.1.0](#010---2025-12-19---precise-pure-powerful-first-official-release)
+
+Each release section opens with a theme in its heading, and the longest ones with an **In brief** paragraph; its entries follow under Keep a Changelog headings in this order: Added, Changed, Deprecated, Removed, Fixed, Security, Known issues, with any section of its own (the MiSTer core, Verified, Notes and the like) where the release put it.
+
 ## [Unreleased]
+
+## [3.8.0] - 2026-12-20 - "Slipstream" (race a recorded run as a ghost, same-seed and daily challenges, 43 more mapper families for 265, the VRC7's FM sound, four-screen cartridges, the web version keeps your save, GPL version 3 only, and emulation epoch 14)
+
+**In brief.** A feature release. Ghost racing comes first: a recorded run plays beside yours on a second console, with personal bests, same-seed challenges as files, and daily challenges and shared races through the hosted service. 43 mapper families arrive (265 in all), four-screen boards get their other two nametables, the VRC7 plays its FM sound and the 5B and the Disk System sit at NESdev's levels, the NSF player follows its format page, and the power-on frame, Reset and the Vs. System follow theirs. The browser keeps the player's save and shows the current version, the window answers during fast-forward, homebrew authors get `rustynes hazards` and `rustynes test-rom`, TAStudio branches become a tree, and the whole is licensed GPL-3.0-only. The emulation epoch rises to 14.
 
 ### Added
 
@@ -45,13 +93,15 @@ cycle-accurate core later replaced.
 - **Same-seed challenges.** Start from a seed, or from where you are, and give the
   file to someone else: both of you begin from the same machine state.
 - **Daily challenges and shared races** through the hosted service, off until you
-  turn them on. The service cannot check a run, so a listed time is a claim until
+  turn them on. The service opens with this release. It cannot check a run, so a listed time is a claim until
   **Check** has replayed it on your own copy of the game.
 - **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
-  runs a ROM from several power-on states and reports the first read whose
-  result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
-  alignment, with its address, program counter, frame and cycle, as text, JSON
-  or both. Reads that come to nothing (dummy reads, masked bits, a byte saved
+  runs a ROM from several power-on states and reports, for uninitialised RAM,
+  open bus and the CPU/PPU/APU clock alignment, whether the program depends on
+  them and, where it can, a read at fault with its address, program counter,
+  frame and cycle, as text, JSON or both. For RAM and open bus the read is shown
+  to matter but need not be the first; for the alignment it is the likeliest
+  read, or the write when no read explains it. Reads that come to nothing (dummy reads, masked bits, a byte saved
   and put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
   MiSTer core's RTL is designed there and deferred.
 - **Headless ROM tests, `rustynes test-rom`, and a GitHub Action for homebrew
@@ -314,7 +364,74 @@ cycle-accurate core later replaced.
   numbers that do not exist are ignored, the mute bit clears the chip's registers,
   and the test register no longer destroys the envelopes.
 
+### Known issues
+
+- **After a movie, load the game again before playing on.** Saving stays off
+  until then, in every version, and the status bar says so.
+- **The browser fixes were tried in Chromium only**, not in Firefox or Safari:
+  keeping the save through netplay and movies (#794), and the current version on
+  the first visit (#795).
+- **Netplay between versions: in a two-player session only the host names the
+  reason.** It refuses a peer of another emulation epoch with "the peer runs a
+  version of RustyNES that emulates differently", naming both epochs; the joiner
+  gets no answer and ends at its own handshake time-out. Measured over loopback
+  between v3.7.6 and v3.8.0, in both directions, with the desktop's joiner
+  (`MeshJoiner`) and the library's; both versions behave so. A three- or
+  four-player host does answer (`docs/netplay-webrtc.md`).
+- **A challenge made from a save state** may not open in a later version, whose
+  state format can differ. A seed lasts.
+- **Ghosts are not drawn** under the composite NTSC filters or with an HD pack;
+  disk games, NSF files and two-console Vs. cabinets cannot be raced, and racing is
+  on the desktop only.
+- **On phones and in RetroArch** a cartridge cannot be given four screens by hand
+  when its header lacks the mark (`T-MIRRORING-SETTING-HOSTS`).
+- **NSF2's timer interrupt and non-returning INIT** are not supported.
+- **The Disk System's faster envelopes (`$4083` bit 7)** are not modelled; the
+  wiki contradicts itself on them.
+- **MiSTer: KI-1 stays as a known limit.** A battery save in progress is cut short
+  when a game is started before MiSTer's "Saving..." message has gone. The fix the
+  v3.7.4 plan proposed, letting the write-back finish, would write the old game's
+  RAM into the next game's `.sav`, because the framework has switched the file by
+  then, so it is not built (`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the
+  maintainer on 2026-12-20).
+- **Carried:** the EPSM items of v3.7.5, and the PPU type of one Vs. game
+  (`T-PROV-VSDB-PENDING`).
+
+### Pull requests
+
+- #775 (20 mapper families, mapper 245)
+- #779 (the hosted service counts an IPv6 caller by its network)
+- #780 (`rustynes hazards`, `rustynes test-rom`, the TAS branch tree)
+- #781 (23 mapper families; 205, 52, 233, VRC4)
+- #782 (the late-2A03 and MMC5A options; palette reads on RGB PPUs; mapper 16 submapper 5; the MMC5 split)
+- #783 (ghost racing, same-seed and daily challenges; saves refused before a movie, TAStudio or netplay could cost them)
+- #784 (four screens)
+- #785 (the power-on frame, Reset per console, the Vs. System's pages and RAM)
+- #786 (follow-ups to the hazard finder, test-rom and TAS branch tools)
+- #787 (CI saves no unused caches; a gate on emulator-source citations)
+- #788 (GPL version 3 only, GeraNES credited)
+- #789 (the VRC7's FM sound)
+- #790 (the co-simulation golden exporter sets a Vs. cabinet's inputs, for the MiSTer core's goldens)
+- #791 and #798 (the documentation sweeps, the About pages, and small NSF save-state follow-ups)
+- #792 (credits to the sources our text names; Vs. DIP values only MAME had dropped)
+- #793 (the Sunsoft 5B and FDS levels)
+- #794 (the browser keeps the save)
+- #795 (the browser's first visit)
+- #796 (the NSF player)
+- #797 (ghost racing leaves the player's files alone and ends a crashed run)
+- #799 (the window answers between frames in fast-forward; online jobs end for good)
+- #800 (this release: the version, the notes, the documentation and figure pass)
+
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
+
+### Changed
+
+- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
+  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
+  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
+  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
+  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
+  and netplay peers from v3.7.5 and earlier are refused.
 
 ### Fixed
 
@@ -390,15 +507,6 @@ cycle-accurate core later replaced.
 - **`nsf-rip` finds more drivers and inits.** A music driver or a setup routine
   that the game calls several times is found, and one in RAM no longer stops the
   rip: the no-op init is kept (#774 and this release's own fix).
-
-### Changed
-
-- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
-  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
-  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
-  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
-  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
-  and netplay peers from v3.7.5 and earlier are refused.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
@@ -577,6 +685,8 @@ cycle-accurate core later replaced.
   alone. Raised in review on #754.
 
 ## [3.7.4] - 2026-12-14 - "Mosaic" (the 2026-12 synthesis in five waves: the Tengen RAMBO-1 at 65 of 65, MMC5 audio on its own frame clock, a 21 ms open-bus decay, five mapper families for 222 in all, three Famicom input devices, Lua scripts in the debugger, and emulation epoch 11)
+
+**In brief.** The 2026-12 emulation-digest synthesis, in five waves. Added: mapper 558's 93C66 EEPROM and an audit of the other unverified BestEffort boards, Lua scripts as a second DAP thread, the board composite stage and decoder-matrix palettes, three Famicom input devices, debugger views of the DMC and controller ports, a guest 6502 profiler, Broke Studio's Rainbow (682) and four more families (222 in all), the MMC5A option, the FDS DRAM-refresh watchdog and the Antigravity merge gate. Fixed: the decode pass's left edge, the Family BASIC keyboard protocol, the FDS CRC-transfer write, the wave 5 audits, the PPU open-bus decay (21 ms, now a hardware option) and the PAL OAM refresh. Changed follows. The emulation epoch rises to 11.
 
 ### Added
 
@@ -949,6 +1059,149 @@ cycle-accurate core later replaced.
   `--required-check NAME` (repeatable) to replace the default `CI success` for
   a repository given with `-R`. Developer tooling only; no emulator change.
 
+### Changed
+
+- **The Vs. System database is re-derived from public documentation, the
+  audio resampler is attributed, and two provenance decisions are recorded
+  (T-PROV-VSDB-MAME, T-PROV-RESAMPLER, T-PROV-TETANES-MIT,
+  T-PROV-SESSION24-HISTORY, #741; maintainer's decisions of 2026-12-13; no
+  output change).** `crates/rustynes-core/src/vs_db.rs` took its DIP defaults and
+  PPU assignments from MAME's `vsnes.cpp`, whose per-file licence is not
+  established. Every one of its 57 values (19 rows, each a DIP default, a PPU
+  type and a DualSystem flag) was checked against public, non-code sources,
+  with no emulator source opened: the NESdev wiki, John's Arcade's Vs. PPU
+  list, and the operator manuals Nintendo and Data East shipped (scans in the
+  Internet Archive, and the Vs. Tennis manual from playchoice.riemen.net).
+  Each row now names its source, the table is regrouped by PPU under the
+  wiki's names, and the old MAME comments are kept verbatim.
+  37 values are sourced and 19 have no public source (kept as they were,
+  listed in `docs/originality-and-provenance.md` §9). The pass does not make
+  the table independent of MAME: 16 of the 18 sourced PPU types and 4 of the
+  DualSystem flags come only from the wiki's lists, which the wiki presents
+  as what MAME's source claims, or from John's Arcade, which does not say
+  where its data comes from; the DIP defaults sourced here come from the
+  manufacturers' manuals. One differs: Data
+  East's TKO Boxing manual gives the RP2C04-0004 PPU where the row has
+  RP2C04-0003. Changing it would move Vs. output, so the value is kept and
+  an ignored test pins the documented one for the maintainer to decide
+  (`T-PROV-VSDB-PENDING`); the maintainer kept RP2C04-0003 for v3.7.4
+  (2026-12-13), and `tko_boxing_documented_ppu_is_2c04_0004` stays an
+  ignored red test. Every table value is byte-identical to before.
+  `crates/rustynes-frontend/src/resampler.rs`, whose module doc gives its
+  Hermite kernel and rate control "the same shape" as Mesen2's
+  `SoundResampler.cpp` and ares's `ruby/audio/audio.cpp`, is now attributed
+  to both on uncertainty (header, `docs/originality-and-provenance.md` §1,
+  `NOTICE`, `REUSE.toml` `GPL-3.0-or-later AND ISC`). The maintainer's
+  election of MIT from TetaNES's MIT-or-Apache-2.0 licence is recorded with
+  its date, and §9 records that commit `4e1844f7`, a file ignored since
+  `7aecf60e`, holds a verbatim Mesen2 (GPL-3.0-or-later) excerpt in git
+  history that is deliberately not rewritten.
+- **`bus.rs`'s Mesen2-derived regions are attributed (T-PROV-BUS-MESEN2,
+  documentation and comments only).** The file's deferred controller-strobe
+  commit says it "mirrors Mesen2's `NesControlManager::WriteRam`
+  (`Core/NES/NesControlManager.cpp` lines 252-273)" and quotes `NesCpu.cpp`'s
+  get/put parity rule, and its Vs. DualSystem bus half cites
+  `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`, yet its
+  `// Provenance:` header, its §1 row and its `NOTICE` entry named only
+  TriCNES. The header, the §1 row in `docs/originality-and-provenance.md`,
+  `NOTICE` and the `REUSE.toml` holder list now name Mesen2 (GPL-3.0-or-later)
+  and each region by its symbols; two narrower citations (`cpu_clock_apu_dmc`,
+  `cycle_count`) are attributed on uncertainty. No existing in-body
+  citation comment was changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
+  other files that cite reference-emulator source without a matching header,
+  for the maintainer's decision; none of them was changed. This is a record
+  of what was found and attributed, not a clearance, and it needs outside
+  human review. No frame, sample or bus cycle moves; `EMULATION_EPOCH` is
+  unchanged.
+
+- **The remaining reference-emulator citations are classified and attributed
+  (T-PROV-OPEN-QUESTIONS, #737, documentation and comments only).** Every
+  row of §9 of `docs/originality-and-provenance.md` was reviewed, and all
+  but two were classified as derived, comparison or uncertain and resolved,
+  from RustyNES's own code, comments, history and docs; no reference-emulator source was opened. Attributed, each with a `// Provenance:`
+  header (new or extended), a §1 row, `NOTICE` and, where the holders
+  change, `REUSE.toml`: `length.rs` (TetaNES and Mesen2) and its call site in `apu.rs`;
+  the CPU `Bus` trait's `cycle_count` hook (Mesen2), with its two-half hooks
+  on uncertainty; the HD-pack tile-key hash (Mesen2), with the loader on
+  uncertainty; the PPU save-state's sprite-evaluation field set, the
+  extra-scanline overclock in `ppu.rs`, the Zwinder state manager (BizHawk)
+  and the header editor (FCEUX), all on uncertainty; the expansion-audio test
+  targets (Mesen2); and the UNIF board table in `coverage.py` and
+  `scripts/coverage/UNIF_BOARD_MAP.md` (Mesen2, puNES). Four existing headers are extended: `apu.rs` and `ppu.rs` for the items
+  above, and two that were incomplete:
+  `frame_counter.rs` (its `irq_line_active` split cites `ApuFrameCounter.h`
+  by line) and `unif.rs` (its module doc names puNES). `NOTICE` gains TetaNES
+  (MIT OR Apache-2.0, taken under MIT) and BizHawk (MIT) entries with their
+  notices. Comparisons (`resampler.rs`, `irq_trace.rs`, `opcodes.rs`, the
+  controller-strobing trace tools) are recorded and not attributed. Still
+  open in §9: `vs_db.rs`, whose MAME source file's licence could not be
+  established from MAME's top-level `COPYING` (GPL version 2 for the whole,
+  per-file licences in headers that were not read), and the session-24 audit
+  record, which exists only in git history and an untracked local copy outside git. No
+  existing citation comment was removed or reworded. This records what was
+  found and attributed; it is not a clearance and needs outside human review.
+  No frame, sample or bus cycle moves; `EMULATION_EPOCH` is unchanged.
+
+- **The Antigravity reviewer is re-synced with the template (`3bd839a`),
+  which now carries the agy items #662 and #671 left open.** The #719 audit
+  declined them here as template-owned; they were applied in the template and
+  come back through `install-into-repo.sh`'s file set, with RustyNES's one
+  delta (no first-install bootstrap steps) kept. The filed large-diff copy is
+  UTF-8 scrubbed after the byte cap. The bwrap jail binds agy, its helper,
+  the prompt and the sandbox at fixed `/run` paths instead of their host
+  paths, so the runner's `~/actions-runner/...` tree no longer appears inside
+  the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
+  workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
+  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS`
+  caps the base budget on a small diff too. The dropped-round reader drains
+  its input (no SIGPIPE under `pipefail`), the in-jail egress bridge stops
+  waiting when `socat` dies, and the denied-target log keeps printable ASCII
+  only and records no blank targets. The selftest grows from 436 to 456
+  checks; each new check was confirmed by a reverting mutant.
+
+- **The provenance firewall names four more sources, tree by tree, and the
+  v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
+  maintainer's 2026-12-10 rulings: MesenCE *binaries* may be run as a
+  black-box output oracle, while its source, pull requests and commit diffs
+  stay closed; emu-russia/breaks' wiki, `Docs/` and `Topo/` die studies may be
+  read, its `HDL/` and `Logisim/` trees may not; the teaguecl RAMBO-1
+  research's `rom/`, `docs/` and `results/` may be read, its `hdl/` may not;
+  and only rainbow-net's `NES/mapper-doc.md` may be read.
+  `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
+  waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
+  the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
+  synthesis item. Nothing emulated changes.
+- **The firewall's per-repository lists now carry the 2026-12-11 amendment.**
+  The `emu-russia/breaks`, `teaguecl/nes_tengen_rambo1_research` and
+  `BrokeStudio/rainbow-net` entries in
+  `docs/agents/provenance-firewall.md` each state that the repository's
+  top-level licence files and README are readable metadata, so their "only"
+  lists no longer read as contradicting the maintainer's amendment. The dated
+  amendment is kept, as history, after the list. Wording only: the rule does
+  not change.
+- **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
+  of the local NESdev wiki mirror.** The script only filled missing pages, so a
+  stale page was never re-fetched. The new mode takes upstream titles, saves
+  each under the mirror's filename rule so existing links keep resolving, and
+  refuses to replace an existing page unless `--backup-dir` keeps the old
+  copy. Before any request it also refuses two titles that name the same
+  file, a title that would leave `/wiki/`, a backup directory inside the
+  mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
+  stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
+  place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
+  pins each refusal and the add, backup and report paths (seventeen tests, no
+  network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
+  the 24 pages the synthesis needs.
+- **Performance against v3.7.3, measured at the cut.** `scripts/perf/ab_check.sh
+  --base v3.7.3`, run twice with its order-bias control: the general-path
+  `flowing_palette` frame (rendering off) is about 2-3% slower (+3.09% and
+  +2.17%, p = 0.00 in both runs; run 1's control drifted +0.56% there, so
+  its figure is about +2.5% net); `nestest` and `flowing_palette_fast` are
+  flat and `nestest_fast` about 1.2-1.5% faster. Accepted as the cost of the
+  release's accuracy work; consistent with wave 3D's instruction counts for
+  the PAL OAM refresh hook, but not attributed by bisection
+  (`docs/performance.md`, "v3.7.4 release cut").
+
 ### Fixed
 
 - **The signal-decode pass's leftmost pixels keep their subcarrier phase
@@ -1271,149 +1524,6 @@ cycle-accurate core later replaced.
   v3.7.3 `.rnm` movie or netplay peer is refused with a reason. RAMBO-1 save
   states from v3.7.3 still load (mapper section version 2 reads version 1).
 
-### Changed
-
-- **The Vs. System database is re-derived from public documentation, the
-  audio resampler is attributed, and two provenance decisions are recorded
-  (T-PROV-VSDB-MAME, T-PROV-RESAMPLER, T-PROV-TETANES-MIT,
-  T-PROV-SESSION24-HISTORY, #741; maintainer's decisions of 2026-12-13; no
-  output change).** `crates/rustynes-core/src/vs_db.rs` took its DIP defaults and
-  PPU assignments from MAME's `vsnes.cpp`, whose per-file licence is not
-  established. Every one of its 57 values (19 rows, each a DIP default, a PPU
-  type and a DualSystem flag) was checked against public, non-code sources,
-  with no emulator source opened: the NESdev wiki, John's Arcade's Vs. PPU
-  list, and the operator manuals Nintendo and Data East shipped (scans in the
-  Internet Archive, and the Vs. Tennis manual from playchoice.riemen.net).
-  Each row now names its source, the table is regrouped by PPU under the
-  wiki's names, and the old MAME comments are kept verbatim.
-  37 values are sourced and 19 have no public source (kept as they were,
-  listed in `docs/originality-and-provenance.md` §9). The pass does not make
-  the table independent of MAME: 16 of the 18 sourced PPU types and 4 of the
-  DualSystem flags come only from the wiki's lists, which the wiki presents
-  as what MAME's source claims, or from John's Arcade, which does not say
-  where its data comes from; the DIP defaults sourced here come from the
-  manufacturers' manuals. One differs: Data
-  East's TKO Boxing manual gives the RP2C04-0004 PPU where the row has
-  RP2C04-0003. Changing it would move Vs. output, so the value is kept and
-  an ignored test pins the documented one for the maintainer to decide
-  (`T-PROV-VSDB-PENDING`); the maintainer kept RP2C04-0003 for v3.7.4
-  (2026-12-13), and `tko_boxing_documented_ppu_is_2c04_0004` stays an
-  ignored red test. Every table value is byte-identical to before.
-  `crates/rustynes-frontend/src/resampler.rs`, whose module doc gives its
-  Hermite kernel and rate control "the same shape" as Mesen2's
-  `SoundResampler.cpp` and ares's `ruby/audio/audio.cpp`, is now attributed
-  to both on uncertainty (header, `docs/originality-and-provenance.md` §1,
-  `NOTICE`, `REUSE.toml` `GPL-3.0-or-later AND ISC`). The maintainer's
-  election of MIT from TetaNES's MIT-or-Apache-2.0 licence is recorded with
-  its date, and §9 records that commit `4e1844f7`, a file ignored since
-  `7aecf60e`, holds a verbatim Mesen2 (GPL-3.0-or-later) excerpt in git
-  history that is deliberately not rewritten.
-- **`bus.rs`'s Mesen2-derived regions are attributed (T-PROV-BUS-MESEN2,
-  documentation and comments only).** The file's deferred controller-strobe
-  commit says it "mirrors Mesen2's `NesControlManager::WriteRam`
-  (`Core/NES/NesControlManager.cpp` lines 252-273)" and quotes `NesCpu.cpp`'s
-  get/put parity rule, and its Vs. DualSystem bus half cites
-  `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`, yet its
-  `// Provenance:` header, its §1 row and its `NOTICE` entry named only
-  TriCNES. The header, the §1 row in `docs/originality-and-provenance.md`,
-  `NOTICE` and the `REUSE.toml` holder list now name Mesen2 (GPL-3.0-or-later)
-  and each region by its symbols; two narrower citations (`cpu_clock_apu_dmc`,
-  `cycle_count`) are attributed on uncertainty. No existing in-body
-  citation comment was changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
-  other files that cite reference-emulator source without a matching header,
-  for the maintainer's decision; none of them was changed. This is a record
-  of what was found and attributed, not a clearance, and it needs outside
-  human review. No frame, sample or bus cycle moves; `EMULATION_EPOCH` is
-  unchanged.
-
-- **The remaining reference-emulator citations are classified and attributed
-  (T-PROV-OPEN-QUESTIONS, #737, documentation and comments only).** Every
-  row of §9 of `docs/originality-and-provenance.md` was reviewed, and all
-  but two were classified as derived, comparison or uncertain and resolved,
-  from RustyNES's own code, comments, history and docs; no reference-emulator source was opened. Attributed, each with a `// Provenance:`
-  header (new or extended), a §1 row, `NOTICE` and, where the holders
-  change, `REUSE.toml`: `length.rs` (TetaNES and Mesen2) and its call site in `apu.rs`;
-  the CPU `Bus` trait's `cycle_count` hook (Mesen2), with its two-half hooks
-  on uncertainty; the HD-pack tile-key hash (Mesen2), with the loader on
-  uncertainty; the PPU save-state's sprite-evaluation field set, the
-  extra-scanline overclock in `ppu.rs`, the Zwinder state manager (BizHawk)
-  and the header editor (FCEUX), all on uncertainty; the expansion-audio test
-  targets (Mesen2); and the UNIF board table in `coverage.py` and
-  `scripts/coverage/UNIF_BOARD_MAP.md` (Mesen2, puNES). Four existing headers are extended: `apu.rs` and `ppu.rs` for the items
-  above, and two that were incomplete:
-  `frame_counter.rs` (its `irq_line_active` split cites `ApuFrameCounter.h`
-  by line) and `unif.rs` (its module doc names puNES). `NOTICE` gains TetaNES
-  (MIT OR Apache-2.0, taken under MIT) and BizHawk (MIT) entries with their
-  notices. Comparisons (`resampler.rs`, `irq_trace.rs`, `opcodes.rs`, the
-  controller-strobing trace tools) are recorded and not attributed. Still
-  open in §9: `vs_db.rs`, whose MAME source file's licence could not be
-  established from MAME's top-level `COPYING` (GPL version 2 for the whole,
-  per-file licences in headers that were not read), and the session-24 audit
-  record, which exists only in git history and an untracked local copy outside git. No
-  existing citation comment was removed or reworded. This records what was
-  found and attributed; it is not a clearance and needs outside human review.
-  No frame, sample or bus cycle moves; `EMULATION_EPOCH` is unchanged.
-
-- **The Antigravity reviewer is re-synced with the template (`3bd839a`),
-  which now carries the agy items #662 and #671 left open.** The #719 audit
-  declined them here as template-owned; they were applied in the template and
-  come back through `install-into-repo.sh`'s file set, with RustyNES's one
-  delta (no first-install bootstrap steps) kept. The filed large-diff copy is
-  UTF-8 scrubbed after the byte cap. The bwrap jail binds agy, its helper,
-  the prompt and the sandbox at fixed `/run` paths instead of their host
-  paths, so the runner's `~/actions-runner/...` tree no longer appears inside
-  the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
-  workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
-  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS`
-  caps the base budget on a small diff too. The dropped-round reader drains
-  its input (no SIGPIPE under `pipefail`), the in-jail egress bridge stops
-  waiting when `socat` dies, and the denied-target log keeps printable ASCII
-  only and records no blank targets. The selftest grows from 436 to 456
-  checks; each new check was confirmed by a reverting mutant.
-
-- **The provenance firewall names four more sources, tree by tree, and the
-  v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
-  maintainer's 2026-12-10 rulings: MesenCE *binaries* may be run as a
-  black-box output oracle, while its source, pull requests and commit diffs
-  stay closed; emu-russia/breaks' wiki, `Docs/` and `Topo/` die studies may be
-  read, its `HDL/` and `Logisim/` trees may not; the teaguecl RAMBO-1
-  research's `rom/`, `docs/` and `results/` may be read, its `hdl/` may not;
-  and only rainbow-net's `NES/mapper-doc.md` may be read.
-  `to-dos/plans/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
-  waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
-  the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
-  synthesis item. Nothing emulated changes.
-- **The firewall's per-repository lists now carry the 2026-12-11 amendment.**
-  The `emu-russia/breaks`, `teaguecl/nes_tengen_rambo1_research` and
-  `BrokeStudio/rainbow-net` entries in
-  `docs/agents/provenance-firewall.md` each state that the repository's
-  top-level licence files and README are readable metadata, so their "only"
-  lists no longer read as contradicting the maintainer's amendment. The dated
-  amendment is kept, as history, after the list. Wording only: the rule does
-  not change.
-- **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
-  of the local NESdev wiki mirror.** The script only filled missing pages, so a
-  stale page was never re-fetched. The new mode takes upstream titles, saves
-  each under the mirror's filename rule so existing links keep resolving, and
-  refuses to replace an existing page unless `--backup-dir` keeps the old
-  copy. Before any request it also refuses two titles that name the same
-  file, a title that would leave `/wiki/`, a backup directory inside the
-  mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
-  stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
-  place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
-  pins each refusal and the add, backup and report paths (seventeen tests, no
-  network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
-  the 24 pages the synthesis needs.
-- **Performance against v3.7.3, measured at the cut.** `scripts/perf/ab_check.sh
-  --base v3.7.3`, run twice with its order-bias control: the general-path
-  `flowing_palette` frame (rendering off) is about 2-3% slower (+3.09% and
-  +2.17%, p = 0.00 in both runs; run 1's control drifted +0.56% there, so
-  its figure is about +2.5% net); `nestest` and `flowing_palette_fast` are
-  flat and `nestest_fast` about 1.2-1.5% faster. Accepted as the cost of the
-  release's accuracy work; consistent with wave 3D's instruction counts for
-  the PAL OAM refresh hook, but not attributed by bisection
-  (`docs/performance.md`, "v3.7.4 release cut").
-
 ### The MiSTer core (`RustyNES_MiSTer`)
 
 Released with v3.7.4; the sibling's `CHANGELOG.md` `[3.7.4]` has the
@@ -1564,6 +1674,8 @@ detail. **No hardware has run any MiSTer bitstream**
   run any MiSTer bitstream.
 
 ## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
+
+**In brief.** Nine contributed mapper families (59, 108, 196, 199, 216, 222, 224, 319 and 558), 217 in all, every dependency at its newest release, and a desktop that opens with no ROM, keeps the previous `config.toml` on save, and honours `RUSTYNES_CONFIG_DIR` / `RUSTYNES_DATA_DIR`. MMC3 save-state loading is fixed for every MMC3-based board. The MiSTer core fixes three of v3.7.1's four FDS and save edges and ships new bitstreams.
 
 ### Added
 
@@ -2405,6 +2517,29 @@ moves a frame, a sample or a bus cycle, so the emulation epoch stays 10.
   correction flag. Format-7 movies are refused as too old; every one was
   recorded under epoch 9 or earlier, which epoch 10 refuses anyway.
 
+### Changed
+
+- **AccuracyCoin re-synced to upstream `66e87112`: 147 of 147.** Twelve
+  upstream commits since `f5f41dc2` (v3.1.0), among them a new test, `DMC
+  Playback Rate`, a revised `DMA Sync Pretest` and `DMA Landing on Write`, a
+  stack fix in `Misaligned OAM Behavior`, and extra checks in the tests that
+  rely on DMC DMAs. The catalog grows to 152 rows (147 scored), and RustyNES
+  passes all 147 with no emulator change. The mirror ROM is rebuilt from the
+  same commit (an unpatched build reproduces upstream's ROM byte for byte).
+- **The epoch fingerprint records each probe ROM's own hash** (a `rom_fnv`
+  column), so replacing a test ROM is a new probe rather than moved
+  emulation, and a ROM re-sync no longer needs an epoch rise.
+
+### Withdrawn
+
+- **The attribute-read rule this release first carried.** It gave an
+  attribute fetch the address its own first half drove, to remove the same
+  dash. The diagnosis was wrong: the dash comes from the NAMETABLE read's
+  mixed address. With the rule the dash was still drawn on 68 to 73 of 800
+  frames, only grey instead of sky-coloured, because the first measurement
+  counted sky-coloured pixels only. The rule is withdrawn in both cores (ADR
+  0030, "Withdrawal — 2026-11-06"); every game's PPU behaves as in v3.6.1.
+
 ### Fixed
 
 - **Rad Racer's stray tiles at the right of the road and the horizon.** The
@@ -2435,29 +2570,6 @@ moves a frame, a sample or a bus cycle, so the emulation epoch stays 10.
   on #640). A branch from a playing movie keeps that movie's options. A
   movie played from pause now gives back the configured setting when it
   stops, not the last frame's.
-
-### Withdrawn
-
-- **The attribute-read rule this release first carried.** It gave an
-  attribute fetch the address its own first half drove, to remove the same
-  dash. The diagnosis was wrong: the dash comes from the NAMETABLE read's
-  mixed address. With the rule the dash was still drawn on 68 to 73 of 800
-  frames, only grey instead of sky-coloured, because the first measurement
-  counted sky-coloured pixels only. The rule is withdrawn in both cores (ADR
-  0030, "Withdrawal — 2026-11-06"); every game's PPU behaves as in v3.6.1.
-
-### Changed
-
-- **AccuracyCoin re-synced to upstream `66e87112`: 147 of 147.** Twelve
-  upstream commits since `f5f41dc2` (v3.1.0), among them a new test, `DMC
-  Playback Rate`, a revised `DMA Sync Pretest` and `DMA Landing on Write`, a
-  stack fix in `Misaligned OAM Behavior`, and extra checks in the tests that
-  rely on DMC DMAs. The catalog grows to 152 rows (147 scored), and RustyNES
-  passes all 147 with no emulator change. The mirror ROM is rebuilt from the
-  same commit (an unpatched build reproduces upstream's ROM byte for byte).
-- **The epoch fingerprint records each probe ROM's own hash** (a `rom_fnv`
-  column), so replacing a test ROM is a new probe rather than moved
-  emulation, and a ROM re-sync no longer needs an epoch rise.
 
 ## [3.6.1] - 2026-11-05 - "Threshold" (every dependency at its newest, the MMC5's fetch window ended where rendering ends, and MiSTer save states tied to their region)
 
@@ -2818,6 +2930,21 @@ moves a frame, a sample or a bus cycle, so the emulation epoch stays 10.
   maintainer's call). Save states are unaffected; netplay protocol 9 and
   `.rnm` format 7 are unchanged.
 
+### Changed
+
+- **CI runs the shared-memory store's Windows and macOS tests**: the Lua IPC
+  transports' OS shared-memory code has Windows and Apple implementations, and
+  v3.5.0 added a Windows test for growing a region another program still
+  holds. The `full-build` job compiled that code on both systems and no job ran
+  its tests. Both legs now run the store's, the script host's and `memif`'s
+  tests on the `full` build; each group must show a passing test, and on
+  Windows the grow test must pass by name (`T-WIN-SCRIPT-IPC-CI`). Its first
+  run passed on Windows, including the grow test, and failed one test on
+  macOS: the test that plants a shared-memory object other users can read
+  changed the object's mode with `fchmod`, which macOS does not support on
+  such objects. The refusal itself works there; the test now plants with the
+  mode the system gives a new object and reads that mode back.
+
 ### Fixed
 
 - **MMC5 CHR reads outside rendering** (`T-MMC5-LATCH-VBLANK`): a split-screen
@@ -2848,21 +2975,6 @@ moves a frame, a sample or a bus cycle, so the emulation epoch stays 10.
   `.rnbundle` names, `rustynes dump-check` and the MCP server's `--rom` refuse
   a file that is not a regular file the same way.
 
-### Changed
-
-- **CI runs the shared-memory store's Windows and macOS tests**: the Lua IPC
-  transports' OS shared-memory code has Windows and Apple implementations, and
-  v3.5.0 added a Windows test for growing a region another program still
-  holds. The `full-build` job compiled that code on both systems and no job ran
-  its tests. Both legs now run the store's, the script host's and `memif`'s
-  tests on the `full` build; each group must show a passing test, and on
-  Windows the grow test must pass by name (`T-WIN-SCRIPT-IPC-CI`). Its first
-  run passed on Windows, including the grow test, and failed one test on
-  macOS: the test that plants a shared-memory object other users can read
-  changed the object's mode with `fchmod`, which macOS does not support on
-  such objects. The refusal itself works there; the test now plants with the
-  mode the system gives a new object and reads that mode back.
-
 ### Documentation
 
 - **v3.5.0's release notes file matches the published release**: the MiSTer
@@ -2880,6 +2992,8 @@ moves a frame, a sample or a bus cycle, so the emulation epoch stays 10.
   (suggestions not taken, to be confirmed or refuted).
 
 ## [3.5.0] - 2026-10-22 - "Chorus" (creator tools: the full movie input stream, Lua WebSockets and shared memory, an MCP server, speedrun timing and dump checks; and the MiSTer core's MMC5, VRC6, Namco 163, VRC7 and Bandai FCG boards, off the die)
+
+**In brief.** Creator tools. Movies become format 7 and record every input the core takes (expansion devices, the microphone, disk swaps, barcodes and Vs. coins), and format-6 movies are refused; the emulation epoch is 6. Added: Lua WebSockets and real shared memory, speedrun auto-timing with a memory-export interface, the `rustynes-mcp` server, drag-and-drop and multi-disk bundles in the browser, and `rustynes dump-check`. Fixed: the RetroAchievements memory map of the desktop and mobile apps, the MMC5 scanline IRQ, coins and disk swaps that desynced netplay, and the browser's memory use. The MiSTer core gains the Lite tier, the Bandai FCG boards, the MMC5 and the Famicom peripherals.
 
 ### Breaking
 
@@ -3835,7 +3949,7 @@ bitstreams are unchanged.
   tested before it was committed: the containment check against a synthetic
   squash merge, the mutation tool by a real catch and a no-op control.
 - **The three surveys the v3.1-to-v4.0 line plan was drafted from** are kept
-  verbatim in `to-dos/plans/research/`. 25 of the oracle survey's items appear
+  verbatim in `to-dos/archive/plans/research/`. 25 of the oracle survey's items appear
   in no plan or ticket, and `T-SURVEY-UNTICKETED` triages them.
 
 ### Performance
@@ -3984,46 +4098,6 @@ run-ahead. **Save states, movies and netplay from v3.0.1 are refused.**
   record gains the two options below). Netplay: protocol 7, magic `"RNE7"`; a
   v3.0.x peer is refused as another emulator version, naming its epoch.
 
-### Fixed
-
-- **AccuracyCoin re-synced to upstream `f5f41dc2`: 146 of 146.** The catalog
-  grows to 151 rows / 146 scored with `DMA Landing on Write` and `DMC Reload
-  Timing`. The new ROM found two defects:
-  - **A DMC load DMA refused by a write took three cycles, not four.** It now
-    enters on the next read whichever half that is (`DMA Landing on Write`
-    test 9), found by a per-cycle comparison with TriCNES's output.
-  - **Misaligned sprite evaluation.** Evaluation now takes its start from
-    OAMADDR at dot 65 (it used dot 0), copies four bytes from a start at the
-    last byte of a slot (it copied one), and stays misaligned after an
-    in-range X (it always realigned). The old ROM recorded these failures as
-    a pass: its fail path returned into the test without popping the return
-    address, fixed upstream in `adacbc23`.
-  - **So the earlier 100% scores were overstated.** Every release that
-    reported AccuracyCoin 144/144 (and 141/141 before it) failed parts of
-    `Misaligned OAM behavior` as the fixed ROM scores it; the old ROM's bug
-    recorded those failures as a pass. v3.1.0 is the first release whose 100% does not
-    include that masked failure.
-- **PAL and Dendy games that use colour emphasis show the right tint.** On the
-  PAL 2C07 and the Dendy, PPUMASK bits 5 and 6 swap meaning (green and red);
-  every PAL or Dendy game that set emphasis was tinted the wrong way.
-- **The alternate MMC3 IRQ revision fires on a `$C001` reload to 0**, as the
-  MMC3A and non-Sharp MMC3B do (NES 2.0 submapper 4, and mapper 12). Sharp,
-  the default, is unchanged.
-- **The AccuracyCoin tooling reads upstream's new row macros.**
-  `extract_catalog.py` returned 85 of 151 rows and exited 0 when upstream
-  compressed the unofficial-opcode rows into `tblf1` / `tblf2`; it now
-  rebuilds their names from the ROM's own string table and aborts on any row
-  it cannot read. `derive_indices.py` shares that grammar, and no longer
-  refuses to run: it read the provenance TSV's columns by position, which went
-  stale when an address column was added. The eight `Unofficial Immediates`
-  rows are now spelled `immediate`, as the ROM prints them.
-- **The AccuracyCoin mirror ROM is rebuilt from `f5f41dc2`.**
-- **Opening the pattern viewer, or using an HD pack, could change the game on
-  MMC2 / MMC4 boards** (Punch-Out!!, Fire Emblem). Their "side-effect-free" CHR
-  read went through the cartridge's normal read, which flips a CHR latch on
-  tiles `$FD`/`$FE`; the same held on three other boards. Those reads now
-  leave the cartridge exactly as it was.
-
 ### Added
 
 - **CPU overclock** (`T-CPU-OVERCLOCK`, Settings > Enhancements): the CPU runs
@@ -4063,6 +4137,46 @@ run-ahead. **Save states, movies and netplay from v3.0.1 are refused.**
   when that output moves while `EMULATION_EPOCH` still equals the last
   release's, refusing a re-bless in that state. Until now the rule was kept
   by hand.
+
+### Fixed
+
+- **AccuracyCoin re-synced to upstream `f5f41dc2`: 146 of 146.** The catalog
+  grows to 151 rows / 146 scored with `DMA Landing on Write` and `DMC Reload
+  Timing`. The new ROM found two defects:
+  - **A DMC load DMA refused by a write took three cycles, not four.** It now
+    enters on the next read whichever half that is (`DMA Landing on Write`
+    test 9), found by a per-cycle comparison with TriCNES's output.
+  - **Misaligned sprite evaluation.** Evaluation now takes its start from
+    OAMADDR at dot 65 (it used dot 0), copies four bytes from a start at the
+    last byte of a slot (it copied one), and stays misaligned after an
+    in-range X (it always realigned). The old ROM recorded these failures as
+    a pass: its fail path returned into the test without popping the return
+    address, fixed upstream in `adacbc23`.
+  - **So the earlier 100% scores were overstated.** Every release that
+    reported AccuracyCoin 144/144 (and 141/141 before it) failed parts of
+    `Misaligned OAM behavior` as the fixed ROM scores it; the old ROM's bug
+    recorded those failures as a pass. v3.1.0 is the first release whose 100% does not
+    include that masked failure.
+- **PAL and Dendy games that use colour emphasis show the right tint.** On the
+  PAL 2C07 and the Dendy, PPUMASK bits 5 and 6 swap meaning (green and red);
+  every PAL or Dendy game that set emphasis was tinted the wrong way.
+- **The alternate MMC3 IRQ revision fires on a `$C001` reload to 0**, as the
+  MMC3A and non-Sharp MMC3B do (NES 2.0 submapper 4, and mapper 12). Sharp,
+  the default, is unchanged.
+- **The AccuracyCoin tooling reads upstream's new row macros.**
+  `extract_catalog.py` returned 85 of 151 rows and exited 0 when upstream
+  compressed the unofficial-opcode rows into `tblf1` / `tblf2`; it now
+  rebuilds their names from the ROM's own string table and aborts on any row
+  it cannot read. `derive_indices.py` shares that grammar, and no longer
+  refuses to run: it read the provenance TSV's columns by position, which went
+  stale when an address column was added. The eight `Unofficial Immediates`
+  rows are now spelled `immediate`, as the ROM prints them.
+- **The AccuracyCoin mirror ROM is rebuilt from `f5f41dc2`.**
+- **Opening the pattern viewer, or using an HD pack, could change the game on
+  MMC2 / MMC4 boards** (Punch-Out!!, Fire Emblem). Their "side-effect-free" CHR
+  read went through the cartridge's normal read, which flips a CHR latch on
+  tiles `$FD`/`$FE`; the same held on three other boards. Those reads now
+  leave the cartridge exactly as it was.
 
 ### The MiSTer core (`RustyNES_MiSTer`)
 
@@ -4134,7 +4248,46 @@ refused**: the mapper 45 fix changes one game's output, so `EMULATION_EPOCH`
 rises to 2 (ADR 0045). Save states are unaffected. The MiSTer bitstreams are
 rebuilt, because the A12 fix is RTL, and remain a **release candidate, not
 hardware-verified**. The maintainer's decisions are in
-`to-dos/plans/v3.0.1-mortar-plan.md` and `to-dos/plans/v3.1-to-v4.0-line-plan.md`.
+`to-dos/archive/plans/v3.0-v3.6/v3.0.1-mortar-plan.md` and `to-dos/plans/v3.1-to-v4.0-line-plan.md`.
+
+### Changed
+
+- **The plan from v3.1.0 to v4.0.0.** `to-dos/plans/v3.1-to-v4.0-line-plan.md`
+  and one plan per release, written from three research passes (the oracle's
+  backlog, the MiSTer core's, and the outside ecosystem) and 29 maintainer
+  decisions taken on 2026-10-07. v4.0.0 is the remaining public enums made
+  `#[non_exhaustive]` plus MiSTer feature parity. The hardware-verification
+  release (the SuperStation One board session and the mobile device run) moves
+  to the end of the v3.9.x line, so it tests the near-final core, and is
+  numbered after the session. `VERSION-PLAN.md` now lets save-state, movie,
+  netplay and epoch breaks land in any release that says so; a MAJOR is a
+  public Rust API break or a new kind of deliverable (ADR 0043 amendments).
+- **Rust 1.99, everywhere.** The pinned toolchain moves from 1.96.0 to 1.99.0,
+  the newest stable, and the libretro buildbot moves with it. The release first
+  held the buildbot on 1.96.0, because its build image passed `-C ar`, a hard
+  error from Rust 1.97; the image turned out to have dropped that flag on
+  2026-09-03, and a test branch built on 1.99.0 passed all 15 buildbot jobs,
+  the four Apple ones included. CI's `libretro-cross` job now fails if
+  `.gitlab-ci.yml`'s toolchain differs from `rust-toolchain.toml`. While the
+  split stood, the 1.96 build caught a clippy 1.99 rewrite in `rustynes-core`
+  that only 1.97+ accepts. Rust 1.99's new `extern "C"` variadic definitions do
+  not simplify the RetroAchievements bridge: none of the rcheevos functions it
+  calls is variadic. About 70 new clippy findings were fixed, all exact
+  rewrites (`as_chunks`, `fill`, `assert_eq!` against an empty value so a
+  failure shows the contents).
+- **Every dependency at its newest release.** Crates (`cargo update`; the only
+  holds are forced upstream: `getrandom` 0.2/0.3 by `piccolo` 0.3.3, and
+  `generic-array` 0.14.7 by `crypto-common` 0.1.7). GitHub Actions:
+  `taiki-e/install-action` 2.87.26 (supersedes Dependabot's PR for 2.87.22)
+  and `dtolnay/rust-toolchain` at its current `v1`. Android: `cargo-ndk` 4,
+  NDK r30, Gradle run on Temurin 25, `org.json` 20260814. Web: wasm-opt is
+  now pinned (`version_133`; it was unpinned, so trunk used its built-in
+  `version_123`). Docs build on Python 3.14; Docker images on Rust 1.99 and
+  Debian 13 (the signaling image still named Rust 1.86); `ruff` 0.16.10.
+  macOS jobs move from the deprecated `macos-14` image to `macos-15`.
+- **`EMULATION_EPOCH` is 2.** The mapper 45 fix changes what *Famicom Yarou
+  Vol.1* produces, so movies recorded and netplay peers running v3.0.0 are
+  refused, naming both epochs (ADR 0045).
 
 ### Fixed
 
@@ -4192,45 +4345,6 @@ hardware-verified**. The maintainer's decisions are in
   underflowing, and CI now builds its rustdoc. Every reply is posted and every
   open thread resolved.
 
-### Changed
-
-- **The plan from v3.1.0 to v4.0.0.** `to-dos/plans/v3.1-to-v4.0-line-plan.md`
-  and one plan per release, written from three research passes (the oracle's
-  backlog, the MiSTer core's, and the outside ecosystem) and 29 maintainer
-  decisions taken on 2026-10-07. v4.0.0 is the remaining public enums made
-  `#[non_exhaustive]` plus MiSTer feature parity. The hardware-verification
-  release (the SuperStation One board session and the mobile device run) moves
-  to the end of the v3.9.x line, so it tests the near-final core, and is
-  numbered after the session. `VERSION-PLAN.md` now lets save-state, movie,
-  netplay and epoch breaks land in any release that says so; a MAJOR is a
-  public Rust API break or a new kind of deliverable (ADR 0043 amendments).
-- **Rust 1.99, everywhere.** The pinned toolchain moves from 1.96.0 to 1.99.0,
-  the newest stable, and the libretro buildbot moves with it. The release first
-  held the buildbot on 1.96.0, because its build image passed `-C ar`, a hard
-  error from Rust 1.97; the image turned out to have dropped that flag on
-  2026-09-03, and a test branch built on 1.99.0 passed all 15 buildbot jobs,
-  the four Apple ones included. CI's `libretro-cross` job now fails if
-  `.gitlab-ci.yml`'s toolchain differs from `rust-toolchain.toml`. While the
-  split stood, the 1.96 build caught a clippy 1.99 rewrite in `rustynes-core`
-  that only 1.97+ accepts. Rust 1.99's new `extern "C"` variadic definitions do
-  not simplify the RetroAchievements bridge: none of the rcheevos functions it
-  calls is variadic. About 70 new clippy findings were fixed, all exact
-  rewrites (`as_chunks`, `fill`, `assert_eq!` against an empty value so a
-  failure shows the contents).
-- **Every dependency at its newest release.** Crates (`cargo update`; the only
-  holds are forced upstream: `getrandom` 0.2/0.3 by `piccolo` 0.3.3, and
-  `generic-array` 0.14.7 by `crypto-common` 0.1.7). GitHub Actions:
-  `taiki-e/install-action` 2.87.26 (supersedes Dependabot's PR for 2.87.22)
-  and `dtolnay/rust-toolchain` at its current `v1`. Android: `cargo-ndk` 4,
-  NDK r30, Gradle run on Temurin 25, `org.json` 20260814. Web: wasm-opt is
-  now pinned (`version_133`; it was unpinned, so trunk used its built-in
-  `version_123`). Docs build on Python 3.14; Docker images on Rust 1.99 and
-  Debian 13 (the signaling image still named Rust 1.86); `ruff` 0.16.10.
-  macOS jobs move from the deprecated `macos-14` image to `macos-15`.
-- **`EMULATION_EPOCH` is 2.** The mapper 45 fix changes what *Famicom Yarou
-  Vol.1* produces, so movies recorded and netplay peers running v3.0.0 are
-  refused, naming both epochs (ADR 0045).
-
 ### Verification
 
 - `cargo test --release --workspace --features test-roms --no-fail-fast`:
@@ -4271,7 +4385,7 @@ v3.0.0 adds the last few, closes the remaining MMC3 interrupt-timing gap
 against blargg's tests in the emulator and in the MiSTer core, and ships that
 core's bitstreams as a **release candidate, not hardware-verified**. Hardware
 verification moves to a later v3.x release. The maintainer's decisions are in
-`to-dos/plans/v3.0.0-cornerstone-plan.md`.
+`to-dos/archive/plans/v3.0-v3.6/v3.0.0-cornerstone-plan.md`.
 
 **Breaking changes since v2.x, at a glance.** The release notes restate each
 one by audience; v2.9.8's and v2.9.9's sections below hold the detail.
@@ -4431,7 +4545,7 @@ what that found, corrects the MMC3 interrupt timing and the MMC5's CHR banking
 from their documentation, makes audio exact across a save state, moves the
 MiSTer core's reference onto this release with the parity work that opens, and
 cuts the release-candidate bitstream pair. The maintainer's decisions are in
-`to-dos/plans/v2.9.9-rc-plan.md`.
+`to-dos/archive/plans/v2.x/v2.9.9-rc-plan.md`.
 
 **Breaking changes at a glance.** v2.9.9 follows v2.9.8's rule: a format that
 cannot be read correctly is refused, with a clear error, rather than read on a
@@ -4447,6 +4561,46 @@ guess. v3.0.0's notes will restate these with v2.9.8's.
   now the default); `BoardDescription::capture` is no longer `const`;
   `Cartridge` and `BoardDescription` have new fields; MMC3's mapper and the
   CPU snapshot report a too-long state as "wrong length".
+
+### Changed
+
+- **Restoring a state on a flash board is about 11% faster** (GTROM and
+  UNROM 512; NL-15). The restore decodes the flash diff straight into the
+  flash instead of into a full-size copy, and the result is the same bytes.
+  Run-ahead restores every frame, so this is per-frame work. The release's
+  other performance leads were measured and not adopted; `docs/performance.md`
+  records each one.
+- **Provenance records.** Four more files are recorded as derived, at the
+  re-audit's prompt (NC-17): the APU's DMC-DMA state model (TriCNES, Mesen2),
+  the frame counter's lazy `$4015` clear and PAL table (Mesen2), the Vs.
+  DualSystem orchestration (Mesen2) and the Namco 163 output weight (Mesen2).
+  Each has a `// Provenance:` header, a row in
+  `docs/originality-and-provenance.md` and a `NOTICE` entry. Nothing was
+  reworded or removed, and the licence is unchanged.
+- **MiSTer core (sibling):**
+  - Its oracle pin moved from v2.9.2 to this release. Every golden that changed
+    (75 artifacts in 38 stems) was traced to an emulator change first: v2.9.8's
+    `$4017` inhibit (31 stems), v2.9.5's OAM-DMA latch (4), v2.9.5's scanline-0
+    sprite re-arm (2) and this release's MMC3 fix (1).
+  - The RTL gained the same `$4017` inhibit rule, one clock when a mode-1
+    write meets the sequencer's step, and the odd-frame scanline-0 sprite.
+    It also lost a defect of its own: the frame sequencer stopped while a
+    `$4017` reset was pending, which only blargg's `apu_test_9` and `_10`
+    can see. Review found a second: an inhibit write landing exactly on
+    frame-IRQ point A, B or C must clear last, as the emulator's per-cycle
+    output on placed stimuli shows, and the RTL let the IRQ set win. No ROM
+    in the corpus reaches that cycle, so four directed stimuli
+    (`apuirqwr076`-`079`) gate it.
+  - New gates: `apu_test` 1-10 (bus), `mapper4mmc3irq065` (bus, now exact),
+    and four AccuracyCoin checkpoint streams.
+  - A NES 2.0 header naming a board variant the core does not build is
+    refused with an OSD message; the bus-conflict variants load as the base
+    board, a named inaccuracy (NR-14). The release checks read Quartus's
+    suppressed-message files and gate stuck registers (NR-15, NR-16).
+  - The release-candidate bitstreams are compiled at fitter seed 6, from a
+    sweep of eight seeds of both builds at one build date (261005). A first
+    pair (seed 8, 261004) was withdrawn because the `$4017` fix above
+    changed the RTL after it; at 261005 seed 8 no longer closes on-die.
 
 ### Fixed
 
@@ -4539,46 +4693,6 @@ guess. v3.0.0's notes will restate these with v2.9.8's.
   both consoles of a Vs. cabinet (NF-22); the command-line load applies the
   per-game overlay through the same guard as the menu (NF-23).
 
-### Changed
-
-- **Restoring a state on a flash board is about 11% faster** (GTROM and
-  UNROM 512; NL-15). The restore decodes the flash diff straight into the
-  flash instead of into a full-size copy, and the result is the same bytes.
-  Run-ahead restores every frame, so this is per-frame work. The release's
-  other performance leads were measured and not adopted; `docs/performance.md`
-  records each one.
-- **Provenance records.** Four more files are recorded as derived, at the
-  re-audit's prompt (NC-17): the APU's DMC-DMA state model (TriCNES, Mesen2),
-  the frame counter's lazy `$4015` clear and PAL table (Mesen2), the Vs.
-  DualSystem orchestration (Mesen2) and the Namco 163 output weight (Mesen2).
-  Each has a `// Provenance:` header, a row in
-  `docs/originality-and-provenance.md` and a `NOTICE` entry. Nothing was
-  reworded or removed, and the licence is unchanged.
-- **MiSTer core (sibling):**
-  - Its oracle pin moved from v2.9.2 to this release. Every golden that changed
-    (75 artifacts in 38 stems) was traced to an emulator change first: v2.9.8's
-    `$4017` inhibit (31 stems), v2.9.5's OAM-DMA latch (4), v2.9.5's scanline-0
-    sprite re-arm (2) and this release's MMC3 fix (1).
-  - The RTL gained the same `$4017` inhibit rule, one clock when a mode-1
-    write meets the sequencer's step, and the odd-frame scanline-0 sprite.
-    It also lost a defect of its own: the frame sequencer stopped while a
-    `$4017` reset was pending, which only blargg's `apu_test_9` and `_10`
-    can see. Review found a second: an inhibit write landing exactly on
-    frame-IRQ point A, B or C must clear last, as the emulator's per-cycle
-    output on placed stimuli shows, and the RTL let the IRQ set win. No ROM
-    in the corpus reaches that cycle, so four directed stimuli
-    (`apuirqwr076`-`079`) gate it.
-  - New gates: `apu_test` 1-10 (bus), `mapper4mmc3irq065` (bus, now exact),
-    and four AccuracyCoin checkpoint streams.
-  - A NES 2.0 header naming a board variant the core does not build is
-    refused with an OSD message; the bus-conflict variants load as the base
-    board, a named inaccuracy (NR-14). The release checks read Quartus's
-    suppressed-message files and gate stuck registers (NR-15, NR-16).
-  - The release-candidate bitstreams are compiled at fitter seed 6, from a
-    sweep of eight seeds of both builds at one build date (261005). A first
-    pair (seed 8, 261004) was withdrawn because the `$4017` fix above
-    changed the RTL after it; at 261005 seed 8 no longer closes on-die.
-
 ### Verification
 
 - `cargo test --release --workspace --features test-roms --no-fail-fast`:
@@ -4619,7 +4733,7 @@ direction it became the preparation release for v3.0.0:
   defects that turned up were fixed from their documentation;
 - the game database's corrections now reach every platform.
 
-The maintainer's decisions are in `to-dos/plans/v2.9.8-vanguard-plan.md` and
+The maintainer's decisions are in `to-dos/archive/plans/v2.x/v2.9.8-vanguard-plan.md` and
 the 2026-10-01 amendments to ADR 0042 and ADR 0043.
 
 **Breaking changes at a glance.** This release carries the breaks planned for
@@ -4808,6 +4922,49 @@ number as preparation for v3.0.0, whose notes will restate every one of them.
   postcard. A soft reset still keeps the registers, and the PRG registers
   still start at 0. The other ten staged mapper 24/26 dumps boot to
   byte-identical frames.
+
+### Removed
+
+- **`rustynes_mappers::serialize_header` is removed (API break).** Deprecated
+  since v2.9.3, it encoded a `Header` from scratch and zeroed every bit the
+  type did not model. Use `serialize_header_preserving(header, original)`; to
+  encode a header with no file behind it, pass an empty iNES 1.0 header
+  (`"NES\x1A"` and twelve zeros) as `original`. The canonical encoder behind
+  both stays private to the crate. ADR 0042.
+
+- **The libretro `platform=libnx` build is dropped.** It targeted
+  `aarch64-nintendo-switch-freestanding`, a tier-3 Rust target without the
+  standard library, which the core needs; it could not build, and no libretro
+  buildbot job ever used it. `make platform=libnx` now stops with an error
+  naming the reason, instead of falling through to a build for the host.
+
+- **The bus surface deprecated at v2.7.5 is removed (API break, ADR 0042).**
+  The 18 `#[deprecated]` methods of `rustynes_cpu::Bus` (`poll_nmi`,
+  `poll_irq`, `poll_irq_at_phase`, `cpu_cycle_phi1` / `cpu_cycle_phi2`,
+  `internal_data_bus`, and the per-engine DMC / OAM / overlap DMA hooks) and
+  the `rustynes_apu::ApuBus` trait are gone, with the bus-side NMI edge
+  detector that ran on every PPU dot and fed only `poll_nmi`. So is the
+  machinery that only they reached: the pre-v2.0.0 `tick_one_cpu_cycle`, the
+  non-deprecated `oam_dma_overlap_cycle` and `take_dma_mc_consumed` hooks,
+  and `LockstepBus::current_m2_phase`. Emulation output is unchanged: none
+  of it ran on the one-clock scheduler. **Migration:** nothing outside the
+  workspace called these items. A test bus that overrode `poll_nmi` or
+  `poll_irq` should override `nmi_level` / `irq_level` (the CPU edge-detects
+  and delays them itself); one that relied on `take_dma_mc_consumed` drops it.
+- **Save states from v2.9.7 and earlier no longer load, and every legacy
+  save-state reader is gone (ADR 0042).** The `.rns` container format moves
+  to 3 and a reader refuses any older container at the header with one typed
+  error, `SnapshotError::FormatTooOld`. Behind it, the BUS section moves to
+  version 2 (the NMI detector's two fields and four that no longer carry
+  state are dropped, and every field is required), and the readers that
+  upconverted older section layouts are removed: the BUS section's
+  trailing-default tails (Four Score, expansion devices, mirroring override,
+  controller-run state, internal bus), the APU's version 1-3 migrations and
+  its trailing-optional DMC-DMA and Stage-4 tails, the PPU's version 1-10
+  upconversions, and the older layouts of 28 mapper implementations (listed in
+  `docs/mappers.md`). Short, long or older blobs are refused with typed
+  errors. Movies that embed a start state from an older version fail the
+  same way.
 
 ### Fixed
 
@@ -5102,49 +5259,6 @@ number as preparation for v3.0.0, whose notes will restate every one of them.
   the ROM identity leaves out (see the next entry), so no game's saves move
   because of it.
 
-### Removed
-
-- **`rustynes_mappers::serialize_header` is removed (API break).** Deprecated
-  since v2.9.3, it encoded a `Header` from scratch and zeroed every bit the
-  type did not model. Use `serialize_header_preserving(header, original)`; to
-  encode a header with no file behind it, pass an empty iNES 1.0 header
-  (`"NES\x1A"` and twelve zeros) as `original`. The canonical encoder behind
-  both stays private to the crate. ADR 0042.
-
-- **The libretro `platform=libnx` build is dropped.** It targeted
-  `aarch64-nintendo-switch-freestanding`, a tier-3 Rust target without the
-  standard library, which the core needs; it could not build, and no libretro
-  buildbot job ever used it. `make platform=libnx` now stops with an error
-  naming the reason, instead of falling through to a build for the host.
-
-- **The bus surface deprecated at v2.7.5 is removed (API break, ADR 0042).**
-  The 18 `#[deprecated]` methods of `rustynes_cpu::Bus` (`poll_nmi`,
-  `poll_irq`, `poll_irq_at_phase`, `cpu_cycle_phi1` / `cpu_cycle_phi2`,
-  `internal_data_bus`, and the per-engine DMC / OAM / overlap DMA hooks) and
-  the `rustynes_apu::ApuBus` trait are gone, with the bus-side NMI edge
-  detector that ran on every PPU dot and fed only `poll_nmi`. So is the
-  machinery that only they reached: the pre-v2.0.0 `tick_one_cpu_cycle`, the
-  non-deprecated `oam_dma_overlap_cycle` and `take_dma_mc_consumed` hooks,
-  and `LockstepBus::current_m2_phase`. Emulation output is unchanged: none
-  of it ran on the one-clock scheduler. **Migration:** nothing outside the
-  workspace called these items. A test bus that overrode `poll_nmi` or
-  `poll_irq` should override `nmi_level` / `irq_level` (the CPU edge-detects
-  and delays them itself); one that relied on `take_dma_mc_consumed` drops it.
-- **Save states from v2.9.7 and earlier no longer load, and every legacy
-  save-state reader is gone (ADR 0042).** The `.rns` container format moves
-  to 3 and a reader refuses any older container at the header with one typed
-  error, `SnapshotError::FormatTooOld`. Behind it, the BUS section moves to
-  version 2 (the NMI detector's two fields and four that no longer carry
-  state are dropped, and every field is required), and the readers that
-  upconverted older section layouts are removed: the BUS section's
-  trailing-default tails (Four Score, expansion devices, mirroring override,
-  controller-run state, internal bus), the APU's version 1-3 migrations and
-  its trailing-optional DMC-DMA and Stage-4 tails, the PPU's version 1-10
-  upconversions, and the older layouts of 28 mapper implementations (listed in
-  `docs/mappers.md`). Short, long or older blobs are refused with typed
-  errors. Movies that embed a start state from an older version fail the
-  same way.
-
 ### Verification
 
 - The full `cargo test --release --workspace --features
@@ -5181,7 +5295,7 @@ staged six real Acclaim games, and doing so turned up a core defect: the PPU
 reported one A12 pulse per scanline where the console makes eight. That is
 fixed. Acclaim's MC-ACC, the J.Y. ASIC's A12 mode and mapper 91 now count at
 their documented rates. The maintainer's decisions for this release are in
-`to-dos/plans/v2.9.7-tandem-plan.md`.
+`to-dos/archive/plans/v2.x/v2.9.7-tandem-plan.md`.
 
 ### Added
 
@@ -5622,7 +5736,7 @@ unchanged. **No hardware has run any bitstream.**
   bitstreams labelled **not hardware-verified**. Hardware verification (the
   SuperStation One board session and the mobile device runs) becomes a later
   v3.x release. The line to v3.0.0 is
-  [`to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md`](to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md):
+  [`to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md`](to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md):
   records and CI (v2.9.4), accuracy (v2.9.5), mappers (v2.9.6), targeted
   platform features (v2.9.7), performance and the SDRAM arbiter (v2.9.8), the
   release candidate (v2.9.9). The MiSTer contribution checklist's deadline moves
@@ -5680,6 +5794,15 @@ outside mapper 28, NSF `$5FF8-$5FFF` reads and the Bisqwit filter's edge
 columns; AccuracyCoin 144/144 and nestest 0-diff hold, and the full
 `--features test-roms` suite passes 2,887 tests.
 
+### Deprecated
+
+- `rustynes_mappers::serialize_header` (reachable as
+  `rustynes_core::rustynes_mappers::serialize_header`). It encodes a `Header`
+  from scratch, which zeroes every header bit `Header` has no field for. Use
+  the new `serialize_header_preserving(header, original_bytes)`, which
+  rewrites only the fields that changed. `serialize_header` is removed at
+  v3.0.0 with the other deprecations (ADR 0042).
+
 ### Fixed
 
 - **Mapper 28 (Action 53 multicarts) is rebuilt to the NESdev spec.** PRG banking
@@ -5724,15 +5847,6 @@ These came from review threads on PRs #29-#97 that were never answered. All
 244 of those threads were checked against current code in v2.9.3: 234 were
 answered and resolved, and these ten are the findings that turned out to
 still hold.
-
-### Deprecated
-
-- `rustynes_mappers::serialize_header` (reachable as
-  `rustynes_core::rustynes_mappers::serialize_header`). It encodes a `Header`
-  from scratch, which zeroes every header bit `Header` has no field for. Use
-  the new `serialize_header_preserving(header, original_bytes)`, which
-  rewrites only the fields that changed. `serialize_header` is removed at
-  v3.0.0 with the other deprecations (ADR 0042).
 
 ### Testing
 
@@ -6977,21 +7091,6 @@ Android battery-save path was run on the emulator.
 
 ## [2.7.0] - 2026-09-23 - "Palisade" (untrusted input stops at the boundary)
 
-### Changed
-
-- **The SuperStation One core moves to v3.0.0, and v2.7.x-v2.9.x become an audit
-  line** ([ADR 0041](docs/adr/0041-hardware-release-is-v3.0.0.md)). The first
-  hardware-verified FPGA core is a new deliverable class, and the MAJOR-bump rule in
-  `VERSION-PLAN.md` gains that as a second trigger alongside API and save-state
-  breaks. The board session moves from v2.7.0 "Shakedown" to v2.9.2, so that it
-  measures the bitstream the audit lines produce rather than one they are about to
-  replace. v2.7.x acts on the core and frontend audits, v2.8.x on the libretro and
-  RTL audits (including the off-die SDRAM build), and v2.9.x re-audits, runs the
-  final seed sweeps and takes the release-candidate `.rbf` pair to the board. The
-  Shakedown plan's strands A-F carry into the v2.9.x plan with stale facts
-  corrected; both v2.7.0 plans are kept and marked superseded. Features the older
-  plans deferred "to v2.8+" are now deferred past v3.0.0.
-
 ### Added
 
 - **[`docs/audits/`](docs/audits/README.md)**: the four AI-written audit reports from #544 (core, frontend,
@@ -7001,7 +7100,7 @@ Android battery-save path was run on the emulator.
   the RTL report's DC-blocker overflow and pulse-1 sweep-mute defects, the DQM half
   of its SDRAM finding, and its resource table are refuted. Every finding now goes
   triage, failing test, fix, gate.
-- **Four plans:** `to-dos/plans/v2.7.x-core-frontend-audit-plan.md`,
+- **Four plans:** `to-dos/archive/plans/v2.x/v2.7.x-core-frontend-audit-plan.md`,
   `v2.8.x-libretro-rtl-audit-plan.md`, `v2.9.x-final-audit-and-hardware-plan.md` and
   `v3.0.0-superstation-core-plan.md`, indexed in `to-dos/plans/README.md`.
 - **`.gitignore`** covers the agent review scratch (`cr_*.json`, `cr_*.txt`,
@@ -7019,6 +7118,21 @@ Android battery-save path was run on the emulator.
   a combined `cargo test` run are mislabelled, because the result lines are not
   in `--test` order. Plus one tooling trap: `ssh-add -l` failing does not mean
   commit signing is down.
+
+### Changed
+
+- **The SuperStation One core moves to v3.0.0, and v2.7.x-v2.9.x become an audit
+  line** ([ADR 0041](docs/adr/0041-hardware-release-is-v3.0.0.md)). The first
+  hardware-verified FPGA core is a new deliverable class, and the MAJOR-bump rule in
+  `VERSION-PLAN.md` gains that as a second trigger alongside API and save-state
+  breaks. The board session moves from v2.7.0 "Shakedown" to v2.9.2, so that it
+  measures the bitstream the audit lines produce rather than one they are about to
+  replace. v2.7.x acts on the core and frontend audits, v2.8.x on the libretro and
+  RTL audits (including the off-die SDRAM build), and v2.9.x re-audits, runs the
+  final seed sweeps and takes the release-candidate `.rbf` pair to the board. The
+  Shakedown plan's strands A-F carry into the v2.9.x plan with stale facts
+  corrected; both v2.7.0 plans are kept and marked superseded. Features the older
+  plans deferred "to v2.8+" are now deferred past v3.0.0.
 
 ### Fixed
 
@@ -7093,6 +7207,17 @@ Android battery-save path was run on the emulator.
 
 ## [2.6.23] - 2026-09-20 - "Pulse" (the access does not increment, it pulses the load already there)
 
+### Added
+
+- **`docs/agents/measurement-discipline.md` 11 → 14 findings** (#536). A
+  component measured *through* a defect upstream of it reads as negligible and
+  the number is honest — the CHR write address was quantified at 715 of 32,861
+  pixels (2.2%) and parked on that basis; with `v` corrected the same one-line
+  change was worth the entire remainder. A complete sweep over the wrong space
+  terminates with a confident negative. And a per-dot trace from two models is
+  not comparable until a reference event with no modelling freedom calibrates
+  it.
+
 ### Fixed
 
 - **The CHR-during-rendering divergence closes, and the cause was `v` itself.**
@@ -7116,17 +7241,6 @@ Android battery-save path was run on the emulator.
   records already contained `v` and `--ppu-state-trace` gives the oracle's per
   dot. Two traces, one comparison, answer in the first diverging record. No new
   instrumentation was needed, and none was written.
-
-### Added
-
-- **`docs/agents/measurement-discipline.md` 11 → 14 findings** (#536). A
-  component measured *through* a defect upstream of it reads as negligible and
-  the number is honest — the CHR write address was quantified at 715 of 32,861
-  pixels (2.2%) and parked on that basis; with `v` corrected the same one-line
-  change was worth the entire remainder. A complete sweep over the wrong space
-  terminates with a confident negative. And a per-dot trace from two models is
-  not comparable until a reference event with no modelling freedom calibrates
-  it.
 
 ### Notes
 
@@ -7224,7 +7338,7 @@ construction**, and were re-run anyway.
   board-gated tickets, each with a named-artefact column and a verdict. Every
   cell reads NOT RUN, which is the accurate current state.
 
-- **`to-dos/plans/v2.7.0-shakedown-plan.md`** — the forward plan for the board.
+- **`to-dos/archive/plans/v2.x/v2.7.0-shakedown-plan.md`** — the forward plan for the board.
   It supersedes the rung-6 and rung-7 rows of `v2.7.0-mister-core-plan.md`,
   whose ladder is otherwise delivered. Two corrections went into writing it: the
   save path **cannot** carry AccuracyCoin's vector off the board (it persists
@@ -7391,110 +7505,6 @@ construction**, and were re-run anyway.
 
 ## [2.6.21] - 2026-09-19 - "Steward" (the board arrives, and the core is not ready for it)
 
-### Fixed
-
-- **Battery-backed save RAM exists.** `T-MISTER-SAVE` has been open since
-  v2.6.12 and `docs/rung6-integration.md:501` still said "Scheduled for
-  v2.6.13". It never landed, so `rtl/emu.sv` tied `sd_lba`, `sd_rd`, `sd_wr`,
-  `sd_buff_din`, `ioctl_upload_req` and `ioctl_din` to constants and **every
-  MMC1 or MMC3 game with a battery lost its save at power-off** — Zelda, Final
-  Fantasy, Kirby's Adventure, Crystalis — with no sign of it in the OSD. It is
-  the one board item with a user-visible data-loss cost, and a reviewer hits it
-  in five minutes.
-
-  **The protocol contradicted the plan, and the framework settled it.** The plan
-  said to use `ioctl_upload_req`/`ioctl_din` and explicitly not `sd_*`.
-  `Main_MiSTer/user_io.cpp:948-955` says otherwise: a `CONF_STR` file entry with
-  an **`S`** after the `F` sets `opensave`, which calls `FileGenerateSavePath()`
-  then `user_io_file_mount(path, 0, 1)` — so the save arrives as **vdisk 0 over
-  `sd_*`**, and that one letter is what buys `<rom>.sav` naming and
-  load-on-ROM-load. `F1,NES;` becomes `FS1,NES;`.
-
-  The mechanism is `rtl/save_ctl.sv`, its own module because `rtl/emu.sv` is in
-  no testbench — which is how v2.6.12 shipped a cartridge hard-wired to mapper 0
-  with 142 gates green. The policy (when to save: the rising edge of
-  `OSD_STATUS`) stays in `emu.sv`, which is the only file that can see it.
-  `make -C tb save-gate` round-trips 8 KiB byte-for-byte and asserts five
-  **refusals** — clean cartridge, zero-length file, read-only mount, no battery,
-  no vdisk — which matter more than the round trip: without them a controller
-  that saves unconditionally passes and rewrites `<rom>.sav` on every OSD visit.
-  **Ten mutations, nine CAUGHT, one measured inert and documented at the site.**
-  The gate failed three times first, all three the host model rather than the
-  DUT.
-
-  **Two more defects came out of review, and both were reachable.** There was no
-  exit from `S_SAVE` but completion, and `rst_n` is `pll_locked`, which does not
-  drop on a ROM load — so a host that stopped answering left the controller
-  asserting `busy` forever *with the dirty flag already cleared*, since the clear
-  is at the start by design so a CPU write landing mid-save leaves it raised. And
-  the `S_LOAD`/`S_SAVE` arm did not look at `img_mounted` **at all**, so a
-  cartridge inserted during a transfer had its mount dropped and its save never
-  read for the rest of the session. A per-block watchdog ends an abandoned
-  transfer, `save_failed` holds `save_pending` high for a retry, and a mount is
-  captured in every state and **outranks** a pending save — writing the previous
-  cartridge's RAM into the new one's file is the only outcome worse than not
-  saving. Four further mutations, all CAUGHT.
-
-- **`prg_ram` was 8 KiB of flip-flops, and the block count was never the
-  variable.** Adding the second port made Quartus refuse the design outright —
-  `Error (170011): Design contains 151605 blocks of type combinational node.
-  However, the device contains only 83820 blocks` — and the obvious fix made it
-  **worse**: merging both ports into one `always_ff` gave 159,216 blocks and
-  **217 %** ALM utilisation. Each version carried a confident comment, and the
-  two comments contradicted each other about whether a dual-port memory is one
-  block or two. Neither was the variable.
-
-  The fitter named the real shape in a table nobody reads: 8192 multiplexers, 8
-  bits wide, **3:1** — hold, port-A data, port-B data, which is a two-write-port
-  register file described exactly — while `prg_ram` was simply **absent** from
-  the Analysis & Synthesis RAM Summary that listed `wram`, `prg` and `chr`.
-  **What decides it is the read-during-write style**: each port's read must sit
-  in the `else` branch of that port's own write, so the port reads back what it
-  just wrote, because that is what an M10K port physically does. A port that
-  returns the OLD value on a write cycle is not a mode the hardware has, so
-  Quartus cannot map it and builds logic instead. `wram.sv` reads
-  unconditionally and infers fine *because it has one port*. With Intel's
-  template: `OPERATION_MODE set to BIDIR_DUAL_PORT`, 8192 × 8, zero 3:1
-  multiplexers, **0 errors and 0 warnings**, 55 % ALMs, and timing closing at
-  all four corners.
-
-  **Nothing but the fitter could have found it.** Verilator accepts all three
-  forms and the save gate passed on both broken ones — correct behaviour,
-  unfittable hardware — and `check_rtl_subset.py` passed on all three, because
-  it checks policy rather than inference. `docs/rtl-subset-policy.md` gains the
-  two-port rule beside the single-port one, with the three ways to tell before
-  a fit fails and the note that `quartus_map` answers all three in ~5 minutes
-  against ~25 for a full compile.
-
-- **Eighteen gate targets were not `.PHONY`, sixteen of them invoked by
-  `regress.sh`.** Review named two. A target absent from `.PHONY` is satisfied
-  by a **file** of that name: make prints "up to date", runs nothing, exits 0 —
-  and `regress.sh` reads exit 0 as **PASS**. Demonstrated in a throwaway
-  Makefile whose `save-gate` recipe exits 1: exit 2 with no such file, exit 0
-  after `touch save-gate`. So a stray file turns a failing gate into a passing
-  one with no output saying so. All declared, and `tb/check_phony.py` +
-  `make -C tb phony-audit` keep it that way in CI, with a five-case self-test
-  and a mutation that fails it by name.
-
-- **The runbook's corpus placement contradicted its own MGL generator.** §2.5
-  named only `games/NES/tests`, the **stock** core's directory, while §4.3's
-  generated launchers read `games/RustyNES/tests` — so a reader following the
-  runbook in order got MGLs pointing at a directory that did not exist. Both
-  paths are right for their own consumer, so both are now stated, with the
-  reason not to resolve it the other way: §5.3's differential test cannot
-  tolerate the development corpus inside the reference core's tree.
-
-- **The battery script named the wrong bitstream and ignored its own
-  failures.** Its provenance row took the newest file in `releases/`, which
-  `make deploy` never writes — it pushes `output_files/RustyNES.rbf` — so a
-  hardware result could be attributed to a bitstream the console has never run.
-  It now records `rbf_md5` read **off the board** and exits rather than guess.
-  Both OSD commands carried `|| true`, contradicting the fail-closed contract in
-  the file's own header: with no OSD edge the core writes nothing and the script
-  would read an earlier run's `.sav` and report it as this one's verdict. They
-  now exit, and a freshness marker means a stale save reports `needs-capture` —
-  "I could not look" must not wear the shape of "it passed".
-
 ### Added
 
 - **The CHR-during-rendering gate, and it is RED.** `docs/STATUS.md` claimed
@@ -7602,6 +7612,110 @@ construction**, and were re-run anyway.
   Measured alongside: `wine nesasm.exe` reproduces upstream's committed `.nes`
   **byte-identically**, which is the control any future rebuild needs.
 
+### Fixed
+
+- **Battery-backed save RAM exists.** `T-MISTER-SAVE` has been open since
+  v2.6.12 and `docs/rung6-integration.md:501` still said "Scheduled for
+  v2.6.13". It never landed, so `rtl/emu.sv` tied `sd_lba`, `sd_rd`, `sd_wr`,
+  `sd_buff_din`, `ioctl_upload_req` and `ioctl_din` to constants and **every
+  MMC1 or MMC3 game with a battery lost its save at power-off** — Zelda, Final
+  Fantasy, Kirby's Adventure, Crystalis — with no sign of it in the OSD. It is
+  the one board item with a user-visible data-loss cost, and a reviewer hits it
+  in five minutes.
+
+  **The protocol contradicted the plan, and the framework settled it.** The plan
+  said to use `ioctl_upload_req`/`ioctl_din` and explicitly not `sd_*`.
+  `Main_MiSTer/user_io.cpp:948-955` says otherwise: a `CONF_STR` file entry with
+  an **`S`** after the `F` sets `opensave`, which calls `FileGenerateSavePath()`
+  then `user_io_file_mount(path, 0, 1)` — so the save arrives as **vdisk 0 over
+  `sd_*`**, and that one letter is what buys `<rom>.sav` naming and
+  load-on-ROM-load. `F1,NES;` becomes `FS1,NES;`.
+
+  The mechanism is `rtl/save_ctl.sv`, its own module because `rtl/emu.sv` is in
+  no testbench — which is how v2.6.12 shipped a cartridge hard-wired to mapper 0
+  with 142 gates green. The policy (when to save: the rising edge of
+  `OSD_STATUS`) stays in `emu.sv`, which is the only file that can see it.
+  `make -C tb save-gate` round-trips 8 KiB byte-for-byte and asserts five
+  **refusals** — clean cartridge, zero-length file, read-only mount, no battery,
+  no vdisk — which matter more than the round trip: without them a controller
+  that saves unconditionally passes and rewrites `<rom>.sav` on every OSD visit.
+  **Ten mutations, nine CAUGHT, one measured inert and documented at the site.**
+  The gate failed three times first, all three the host model rather than the
+  DUT.
+
+  **Two more defects came out of review, and both were reachable.** There was no
+  exit from `S_SAVE` but completion, and `rst_n` is `pll_locked`, which does not
+  drop on a ROM load — so a host that stopped answering left the controller
+  asserting `busy` forever *with the dirty flag already cleared*, since the clear
+  is at the start by design so a CPU write landing mid-save leaves it raised. And
+  the `S_LOAD`/`S_SAVE` arm did not look at `img_mounted` **at all**, so a
+  cartridge inserted during a transfer had its mount dropped and its save never
+  read for the rest of the session. A per-block watchdog ends an abandoned
+  transfer, `save_failed` holds `save_pending` high for a retry, and a mount is
+  captured in every state and **outranks** a pending save — writing the previous
+  cartridge's RAM into the new one's file is the only outcome worse than not
+  saving. Four further mutations, all CAUGHT.
+
+- **`prg_ram` was 8 KiB of flip-flops, and the block count was never the
+  variable.** Adding the second port made Quartus refuse the design outright —
+  `Error (170011): Design contains 151605 blocks of type combinational node.
+  However, the device contains only 83820 blocks` — and the obvious fix made it
+  **worse**: merging both ports into one `always_ff` gave 159,216 blocks and
+  **217 %** ALM utilisation. Each version carried a confident comment, and the
+  two comments contradicted each other about whether a dual-port memory is one
+  block or two. Neither was the variable.
+
+  The fitter named the real shape in a table nobody reads: 8192 multiplexers, 8
+  bits wide, **3:1** — hold, port-A data, port-B data, which is a two-write-port
+  register file described exactly — while `prg_ram` was simply **absent** from
+  the Analysis & Synthesis RAM Summary that listed `wram`, `prg` and `chr`.
+  **What decides it is the read-during-write style**: each port's read must sit
+  in the `else` branch of that port's own write, so the port reads back what it
+  just wrote, because that is what an M10K port physically does. A port that
+  returns the OLD value on a write cycle is not a mode the hardware has, so
+  Quartus cannot map it and builds logic instead. `wram.sv` reads
+  unconditionally and infers fine *because it has one port*. With Intel's
+  template: `OPERATION_MODE set to BIDIR_DUAL_PORT`, 8192 × 8, zero 3:1
+  multiplexers, **0 errors and 0 warnings**, 55 % ALMs, and timing closing at
+  all four corners.
+
+  **Nothing but the fitter could have found it.** Verilator accepts all three
+  forms and the save gate passed on both broken ones — correct behaviour,
+  unfittable hardware — and `check_rtl_subset.py` passed on all three, because
+  it checks policy rather than inference. `docs/rtl-subset-policy.md` gains the
+  two-port rule beside the single-port one, with the three ways to tell before
+  a fit fails and the note that `quartus_map` answers all three in ~5 minutes
+  against ~25 for a full compile.
+
+- **Eighteen gate targets were not `.PHONY`, sixteen of them invoked by
+  `regress.sh`.** Review named two. A target absent from `.PHONY` is satisfied
+  by a **file** of that name: make prints "up to date", runs nothing, exits 0 —
+  and `regress.sh` reads exit 0 as **PASS**. Demonstrated in a throwaway
+  Makefile whose `save-gate` recipe exits 1: exit 2 with no such file, exit 0
+  after `touch save-gate`. So a stray file turns a failing gate into a passing
+  one with no output saying so. All declared, and `tb/check_phony.py` +
+  `make -C tb phony-audit` keep it that way in CI, with a five-case self-test
+  and a mutation that fails it by name.
+
+- **The runbook's corpus placement contradicted its own MGL generator.** §2.5
+  named only `games/NES/tests`, the **stock** core's directory, while §4.3's
+  generated launchers read `games/RustyNES/tests` — so a reader following the
+  runbook in order got MGLs pointing at a directory that did not exist. Both
+  paths are right for their own consumer, so both are now stated, with the
+  reason not to resolve it the other way: §5.3's differential test cannot
+  tolerate the development corpus inside the reference core's tree.
+
+- **The battery script named the wrong bitstream and ignored its own
+  failures.** Its provenance row took the newest file in `releases/`, which
+  `make deploy` never writes — it pushes `output_files/RustyNES.rbf` — so a
+  hardware result could be attributed to a bitstream the console has never run.
+  It now records `rbf_md5` read **off the board** and exits rather than guess.
+  Both OSD commands carried `|| true`, contradicting the fail-closed contract in
+  the file's own header: with no OSD edge the core writes nothing and the script
+  would read an earlier run's `.sav` and report it as this one's verdict. They
+  now exit, and a freshness marker means a stale save reports `needs-capture` —
+  "I could not look" must not wear the shape of "it passed".
+
 ### Build
 
 - **The ladder is 152 passed, 0 failed, 1 expected failure.** The expected one
@@ -7655,61 +7769,6 @@ opens at v2.7.0; this release is the pre-flight that makes bring-up start from a
 base whose records are true.
 
 ## [2.6.20] - 2026-09-18 - "Telltale" (the counter had no reader, and two knobs turned out to be one decision)
-
-### Fixed
-
-- **`Misaligned OAM2 Address` closes: the DUT reaches 149 of 149.** The FPGA
-  core's `oam2_fetch_addr` was **write-only** — a real counter, reset at dots
-  63/255/339, incremented across the sprite-fetch window, whose wrap raised
-  `oam2_overflowed`, and which **nothing ever read**. `$2004`'s post-fetch rest
-  value was a hardcoded `sec_oam[0]`.
-
-  AccuracyCoin states the rule in two sentences the ROM itself carries: the OAM2
-  address "overflows … on dot 321", and when OAM2 is full the PPU "prevents
-  further increments … frozen at index 0". Read together, the documented
-  "reads OAM2[0] during 321-340" is **not a constant** — index 0 is where a
-  COMPLETE window leaves the counter. An interrupted window stops elsewhere, and
-  that is exactly what this entry reads.
-
-  The fix is a one-shot at documented dot 321 assigning `sec_oam[oam2_addr_next]`,
-  a combinational next-value view. The view is necessary rather than tidy:
-  `oam_bus` uses the documented-minus-one convention while the counter block uses
-  documented dots, so reading the register at that edge yields its pre-320 value
-  (31 ordinarily) and would put sprite 7's X byte on `$2004` for dots 321-340 of
-  every line of every game. In the ordinary case `31 + 1 = 0`, so every fully
-  rendered scanline is byte-identical.
-
-- **THE INCREMENT WINDOW GOES BACK TO 256, AND v2.6.19 HAD IT WRONG.** That
-  release narrowed it to 258 on a review argument — "from 256 there are
-  THIRTY-THREE increments and the wrap lands on dot 318" — whose arithmetic is
-  right and whose conclusion is not: the 33rd candidate is suppressed by
-  `!oam2_overflowed`, so both windows perform 32 increments and differ only in
-  **phase**. Its own comment predicted the blind spot that hid it — "mostly
-  invisible … nothing downstream can tell 318 from 320" — and it was invisible
-  because **nothing read the counter**.
-
-  The fix alone left the DUT reading `$A3`. The oracle's v2.6.18 study had
-  already tabulated that byte as OAM2 index `$17`, **exactly one increment
-  short** of `$18`, so the second change was named by a measurement rather than
-  searched for.
-
-- **AND THE TWO KNOBS ARE ONE DECISION.** Restoring 256 broke sprite rendering:
-  **6 of 61,440 pixels** in `sprite-render` and the same 6 in `sprite-mask`,
-  identical bounding box. `oam2_overflowed` is consumed by the four sprite-fetch
-  read sites, so moving the wrap from dot 320 to dot 318 puts it INSIDE the
-  fetch, where the live flag forces index 0 for the last sprite.
-
-  v2.6.19 had also deleted the dot-257 freeze latch, on a reviewer's argument
-  that rested explicitly on the 258 window ("with the wrap corrected to dot 320,
-  reading the live flag cannot disturb a fetch that has already concluded"). So
-  window-258-without-latch and window-256-with-latch are two self-consistent
-  packages, and only the second is the hardware's: the oracle pairs 256 with the
-  latch and passes both entries. The latch is restored, sprite fetch consumes
-  it, and `$2004` reads the live counter — three consumers, two states, each
-  named at the site.
-
-  Result: `$0495` **both Pass**, and the byte at zero page `$50` is `0x06` on
-  both sides — the gate passes on the right value rather than by coincidence.
 
 ### Added
 
@@ -7767,6 +7826,61 @@ base whose records are true.
   against three failure exits — and it is the identical defect upstream already
   fixed for the neighbouring routine (100thCoin/AccuracyCoin#64).
   Filed as 100thCoin/AccuracyCoin#66.
+
+### Fixed
+
+- **`Misaligned OAM2 Address` closes: the DUT reaches 149 of 149.** The FPGA
+  core's `oam2_fetch_addr` was **write-only** — a real counter, reset at dots
+  63/255/339, incremented across the sprite-fetch window, whose wrap raised
+  `oam2_overflowed`, and which **nothing ever read**. `$2004`'s post-fetch rest
+  value was a hardcoded `sec_oam[0]`.
+
+  AccuracyCoin states the rule in two sentences the ROM itself carries: the OAM2
+  address "overflows … on dot 321", and when OAM2 is full the PPU "prevents
+  further increments … frozen at index 0". Read together, the documented
+  "reads OAM2[0] during 321-340" is **not a constant** — index 0 is where a
+  COMPLETE window leaves the counter. An interrupted window stops elsewhere, and
+  that is exactly what this entry reads.
+
+  The fix is a one-shot at documented dot 321 assigning `sec_oam[oam2_addr_next]`,
+  a combinational next-value view. The view is necessary rather than tidy:
+  `oam_bus` uses the documented-minus-one convention while the counter block uses
+  documented dots, so reading the register at that edge yields its pre-320 value
+  (31 ordinarily) and would put sprite 7's X byte on `$2004` for dots 321-340 of
+  every line of every game. In the ordinary case `31 + 1 = 0`, so every fully
+  rendered scanline is byte-identical.
+
+- **THE INCREMENT WINDOW GOES BACK TO 256, AND v2.6.19 HAD IT WRONG.** That
+  release narrowed it to 258 on a review argument — "from 256 there are
+  THIRTY-THREE increments and the wrap lands on dot 318" — whose arithmetic is
+  right and whose conclusion is not: the 33rd candidate is suppressed by
+  `!oam2_overflowed`, so both windows perform 32 increments and differ only in
+  **phase**. Its own comment predicted the blind spot that hid it — "mostly
+  invisible … nothing downstream can tell 318 from 320" — and it was invisible
+  because **nothing read the counter**.
+
+  The fix alone left the DUT reading `$A3`. The oracle's v2.6.18 study had
+  already tabulated that byte as OAM2 index `$17`, **exactly one increment
+  short** of `$18`, so the second change was named by a measurement rather than
+  searched for.
+
+- **AND THE TWO KNOBS ARE ONE DECISION.** Restoring 256 broke sprite rendering:
+  **6 of 61,440 pixels** in `sprite-render` and the same 6 in `sprite-mask`,
+  identical bounding box. `oam2_overflowed` is consumed by the four sprite-fetch
+  read sites, so moving the wrap from dot 320 to dot 318 puts it INSIDE the
+  fetch, where the live flag forces index 0 for the last sprite.
+
+  v2.6.19 had also deleted the dot-257 freeze latch, on a reviewer's argument
+  that rested explicitly on the 258 window ("with the wrap corrected to dot 320,
+  reading the live flag cannot disturb a fetch that has already concluded"). So
+  window-258-without-latch and window-256-with-latch are two self-consistent
+  packages, and only the second is the hardware's: the oracle pairs 256 with the
+  latch and passes both entries. The latch is restored, sprite fetch consumes
+  it, and `$2004` reads the live counter — three consumers, two states, each
+  named at the site.
+
+  Result: `$0495` **both Pass**, and the byte at zero page `$50` is `0x06` on
+  both sides — the gate passes on the right value rather than by coincidence.
 
 ### Build
 
@@ -7833,52 +7947,6 @@ base whose records are true.
   v2.6.10's 128 KB of CHR in flip-flops and v2.6.6's M10K finding. Importing it
   would blind the project to exactly the messages that have caught its two worst
   synthesis defects.
-
-### Fixed
-
-- **The DUT's dot-256 vertical increment acted on a mask change landing during
-  dot 256.** v2.6.18 established the rule in the oracle — a `$2001` change taking
-  effect *during* dot N must not act on dot N — and the FPGA core had never seen
-  it. The increment was gated on the one-dot `rendering` view; the two-dot view
-  already existed as `reload_render` and was consumed only by the shift reload,
-  so the fix is one signal. AccuracyCoin on the DUT goes to **148 of 149**, the
-  remainder being `Misaligned OAM2 Address`.
-
-- **An overflow is an EVENT, and writing it as a STATE regressed two entries.**
-  The second raise path — evaluation filling secondary OAM — was first written
-  as the level `sec_idx >= 32`. `sec_idx` is cleared once a line, at the end of
-  the dot-1..64 clear, so once OAM2 fills the level stays true through dots 255,
-  256, 257 and 339: the dot-255 reset cleared the flag and dot 256 put it
-  straight back, so dot 257 latched `frozen` on **every line carrying eight
-  sprites** and every sprite fetch read OAM2[0]. `INC $4014` and `Sprites On
-  Scanline 0` broke; the battery went from 2 differing entries to 3. Raised on
-  the increment that reaches 32 instead, both entries recover on the same run.
-  The one-minute sub-test said "both Pass" throughout — it was the instrument
-  incapable of seeing it, which is why the 134 M-cycle battery is the gate.
-
-- **A killed seed sweep reported a design failure, and could eat the `.qsf`.**
-  The snapshot lived in `/tmp`, which is tmpfs — so the event most likely to kill
-  the sweep can take the backup with it, and did: the trap never ran and the
-  working tree was left on a machine-written `SEED`. It now sits on real disk and
-  **self-heals**. Separately, a compile killed from outside was classified
-  `COMPILE FAILED`, a claim about the *design*; three outcomes sharing one exit
-  code are now separated by reading the log's own vocabulary. And `SEEDS=""`
-  silently ran all five, because `${SEEDS:-…}` treats empty as unset.
-
-- **`tb/quartus_clean.py` failed every compile once the `.srf` existed.** Its
-  anti-vacuity guard read "no warnings at all" as "wrong file", which was right
-  in a world with no `.srf` and wrong in this one. The property it protects was
-  never "a warning exists" but "this log is a compile that ran", so it asks that
-  directly now — the four stages a `--flow compile` must report — and still fails
-  on a truncated log, an abort, and any message citing `rtl/` or `tb/`.
-
-- **The browser build stopped opening the Netplay pane at you.** Loading a ROM
-  force-opened "Netplay (browser)" on every wasm session. The force-open was
-  also the only route to the lobby, because the Netplay menu item was
-  `cfg(not(target_arch = "wasm32"))` — so removing it alone would have made the
-  feature unreachable rather than unobtrusive. There is now a wasm menu entry in
-  the same group with the same `WIFI` glyph, enabled once a ROM is loaded, and a
-  source-shape gate pins both halves against each other.
 
 ### Changed
 
@@ -7966,7 +8034,139 @@ base whose records are true.
   by reading either: all five pass, `blargg verdict $00`. Work already done and
   never ticked, for the sixth recorded time in this programme.
 
+### Fixed
+
+- **The DUT's dot-256 vertical increment acted on a mask change landing during
+  dot 256.** v2.6.18 established the rule in the oracle — a `$2001` change taking
+  effect *during* dot N must not act on dot N — and the FPGA core had never seen
+  it. The increment was gated on the one-dot `rendering` view; the two-dot view
+  already existed as `reload_render` and was consumed only by the shift reload,
+  so the fix is one signal. AccuracyCoin on the DUT goes to **148 of 149**, the
+  remainder being `Misaligned OAM2 Address`.
+
+- **An overflow is an EVENT, and writing it as a STATE regressed two entries.**
+  The second raise path — evaluation filling secondary OAM — was first written
+  as the level `sec_idx >= 32`. `sec_idx` is cleared once a line, at the end of
+  the dot-1..64 clear, so once OAM2 fills the level stays true through dots 255,
+  256, 257 and 339: the dot-255 reset cleared the flag and dot 256 put it
+  straight back, so dot 257 latched `frozen` on **every line carrying eight
+  sprites** and every sprite fetch read OAM2[0]. `INC $4014` and `Sprites On
+  Scanline 0` broke; the battery went from 2 differing entries to 3. Raised on
+  the increment that reaches 32 instead, both entries recover on the same run.
+  The one-minute sub-test said "both Pass" throughout — it was the instrument
+  incapable of seeing it, which is why the 134 M-cycle battery is the gate.
+
+- **A killed seed sweep reported a design failure, and could eat the `.qsf`.**
+  The snapshot lived in `/tmp`, which is tmpfs — so the event most likely to kill
+  the sweep can take the backup with it, and did: the trap never ran and the
+  working tree was left on a machine-written `SEED`. It now sits on real disk and
+  **self-heals**. Separately, a compile killed from outside was classified
+  `COMPILE FAILED`, a claim about the *design*; three outcomes sharing one exit
+  code are now separated by reading the log's own vocabulary. And `SEEDS=""`
+  silently ran all five, because `${SEEDS:-…}` treats empty as unset.
+
+- **`tb/quartus_clean.py` failed every compile once the `.srf` existed.** Its
+  anti-vacuity guard read "no warnings at all" as "wrong file", which was right
+  in a world with no `.srf` and wrong in this one. The property it protects was
+  never "a warning exists" but "this log is a compile that ran", so it asks that
+  directly now — the four stages a `--flow compile` must report — and still fails
+  on a truncated log, an abort, and any message citing `rtl/` or `tb/`.
+
+- **The browser build stopped opening the Netplay pane at you.** Loading a ROM
+  force-opened "Netplay (browser)" on every wasm session. The force-open was
+  also the only route to the lobby, because the Netplay menu item was
+  `cfg(not(target_arch = "wasm32"))` — so removing it alone would have made the
+  feature unreachable rather than unobtrusive. There is now a wasm menu entry in
+  the same group with the same `WIFI` glyph, enabled once a ROM is loaded, and a
+  source-shape gate pins both halves against each other.
+
 ## [2.6.18] - 2026-09-12 - "Errata" (the recorded cause was wrong in three ways, and the last AccuracyCoin entry closes)
+
+**In brief.** The last AccuracyCoin failure, `Frozen OAM2 Increment`, closes: the suite reads 144/144 after the re-sync to upstream `9bc42d1e`. The recorded cause was wrong in three ways, and each refuted hypothesis is kept; v2.6.17's "two dots early" is retracted (the gap is half a dot). Also a 53-crate dependency refresh, Dependabot coverage of `crates/rustynes-cosim`, and the egui 0.36 / wgpu 30 hold re-measured.
+
+### Added
+
+- **`Frozen OAM2 Increment` — the single remaining AccuracyCoin failure — is
+  now CLOSABLE, and what it costs is measured.** Not adopted: closing it trades
+  one failing entry for another, so the battery still reads 143/144 and the
+  shipped configuration is unchanged. What changed is that the question is no
+  longer open-ended.
+
+  **The access placement is dot-quantised.** `Bus::run_ppu_to` advances the PPU
+  in whole dots, so a sub-dot change to an access split cannot be observed by
+  anything — and the existing sweep had been saying so for two releases, with
+  `READ=0`/`READ=2` and `WRITE=2`/`WRITE=4` producing identical counts AND
+  identical gained/lost sets. The shipped read and the shipped write are in the
+  **same dot**; the "half a dot" between them is invisible by construction.
+  That reduces the placement question to nine cells, of which three had ever
+  been measured, and all nine now are.
+
+  **Each entry constrains a different thing.** The six NMI entries fail only at
+  `read = dot2`; `Stale Sprite Shift Regs` passes at exactly the three diagonal
+  cells (`read == write`); `Arbitrary Sprite zero` fails only at
+  `write = dot2` with `read != dot2`; `Misaligned OAM2 Address` fails at
+  exactly the four cells where the spacing is `±1`; and `Frozen OAM2 Increment`
+  passes at exactly the two where the spacing is `+1`. The last two are
+  contradictory as rules — and both are OAM2 entries.
+
+  **The contradiction had a cause, and it was not the CPU.** The OAM2
+  machinery's effective gate is a **conjunction** — its own mask test AND the
+  enclosing 1-dot render gate. For an AND of two delayed views of one signal the
+  DISABLE edge fires at the shallower depth and the RE-ENABLE edge at the deeper
+  one, so the two knobs each own **one edge** and neither alone can place the
+  window. The two OAM2 entries were never contradictory as rules — they were
+  entangled by the nesting, and the placement grid was reading that entanglement
+  through the only knob it had. Give the OAM2 term a delay and the apparent
+  contradiction dissolves: both entries pass together for the first time.
+
+  **With a dedicated four-stage history it closes.** At the shipped placement,
+  `RENDER_GATE_LAG = 2` with `OAM2_GATE_LAG = 3` passes `Frozen OAM2
+  Increment`, `Misaligned OAM2 Address` and `Arbitrary Sprite zero`, losing
+  only `Stale Sprite Shift Regs` — 143/144 with a different single failure, and
+  no access moved at all.
+
+  **The remaining gap is one edge of one signal.** `Stale` fails at
+  `Fail(5)` — the dot-339 assertion — and giving the dot-339 sprite-counter
+  re-arm its own depth does NOT recover it (`SPRITE_REARM_LAG` changes outcomes
+  at `render = 1`, so it reaches the path, and is inert at `render = 2`). The
+  re-arm is the DISABLE edge; what is left is the re-ENABLE edge, which the
+  ROM's own comments place at "around dot 161 or 162" of scanline 4.
+
+  Every knob added here defaults to the shipped value; the default build
+  compiles `const` paths and is unchanged, and `AccuracyCoin 143/144 (99.31%,
+  RAM decoder)` plus nestest 0-diff are verified rather than asserted.
+
+- **A third hypothesis refuted, and the trap that nearly hid it.** Giving the
+  dot-256 vertical increment its own `$2001` depth (`SCROLL_GATE_LAG`) was the
+  predicted fix: the ROM enables rendering ON dot 256 and states the vertical
+  scroll is NOT incremented, and the tree's own note says our enable lands a dot
+  early so `inc_vert_v()` fires and `v` ends at fine-Y 3 where the test needs 2.
+  **It changes nothing** — 143/144 at depths 0, 1, 2 and 3, with nothing gained
+  and nothing lost.
+
+  The first run was inert for a different reason, and it is the **third** time
+  this project has paid for the same trap: `tick_visible_render_fast` performs
+  its own dot-256 `inc_vert_v()`, and `fast_dot_paths_valid()` did not exclude
+  the new knob, so the sweep measured a configuration it was not in. Fixed, and
+  the guard now names all three knobs. The null survived that fix, so it was
+  confirmed the only way it can be — by mutation: making the hoisted block never
+  increment costs **14 tests**, which proves the block runs and the knob is live.
+
+  That matters more than the null. If the enable really landed a dot early,
+  depth 2 would have skipped the increment and moved something. It did not, so
+  **the recorded diagnosis is itself now in question**, and measuring the actual
+  `$2001` transition dot for each of the ROM's four writes stops being an
+  optional refinement.
+
+- **Two hypotheses refuted, both recorded because they are cheap to re-form.**
+  Reads do **not** split into a sample point and an effect point — the nesdev
+  `NMI` page gives one instant for a `$2002` read and states the race as the
+  two happening simultaneously, so there is no second knob; refuted by
+  documentation rather than by a sweep. And the six NMI entries are **not** a
+  one-dot alignment artifact — at the physically-unified `(dot2, dot2)`
+  placement, where all three sprite entries pass, moving the VBL-set dot
+  restores 0 of 6, 0 of 6 and 1 of 6, while breaking four more entries at both
+  non-default values.
 
 ### Changed
 
@@ -8084,90 +8284,6 @@ base whose records are true.
   lesson this project has already paid for -- and the isolated repro costs two
   minutes against a full migration.
 
-### Added
-
-- **`Frozen OAM2 Increment` — the single remaining AccuracyCoin failure — is
-  now CLOSABLE, and what it costs is measured.** Not adopted: closing it trades
-  one failing entry for another, so the battery still reads 143/144 and the
-  shipped configuration is unchanged. What changed is that the question is no
-  longer open-ended.
-
-  **The access placement is dot-quantised.** `Bus::run_ppu_to` advances the PPU
-  in whole dots, so a sub-dot change to an access split cannot be observed by
-  anything — and the existing sweep had been saying so for two releases, with
-  `READ=0`/`READ=2` and `WRITE=2`/`WRITE=4` producing identical counts AND
-  identical gained/lost sets. The shipped read and the shipped write are in the
-  **same dot**; the "half a dot" between them is invisible by construction.
-  That reduces the placement question to nine cells, of which three had ever
-  been measured, and all nine now are.
-
-  **Each entry constrains a different thing.** The six NMI entries fail only at
-  `read = dot2`; `Stale Sprite Shift Regs` passes at exactly the three diagonal
-  cells (`read == write`); `Arbitrary Sprite zero` fails only at
-  `write = dot2` with `read != dot2`; `Misaligned OAM2 Address` fails at
-  exactly the four cells where the spacing is `±1`; and `Frozen OAM2 Increment`
-  passes at exactly the two where the spacing is `+1`. The last two are
-  contradictory as rules — and both are OAM2 entries.
-
-  **The contradiction had a cause, and it was not the CPU.** The OAM2
-  machinery's effective gate is a **conjunction** — its own mask test AND the
-  enclosing 1-dot render gate. For an AND of two delayed views of one signal the
-  DISABLE edge fires at the shallower depth and the RE-ENABLE edge at the deeper
-  one, so the two knobs each own **one edge** and neither alone can place the
-  window. The two OAM2 entries were never contradictory as rules — they were
-  entangled by the nesting, and the placement grid was reading that entanglement
-  through the only knob it had. Give the OAM2 term a delay and the apparent
-  contradiction dissolves: both entries pass together for the first time.
-
-  **With a dedicated four-stage history it closes.** At the shipped placement,
-  `RENDER_GATE_LAG = 2` with `OAM2_GATE_LAG = 3` passes `Frozen OAM2
-  Increment`, `Misaligned OAM2 Address` and `Arbitrary Sprite zero`, losing
-  only `Stale Sprite Shift Regs` — 143/144 with a different single failure, and
-  no access moved at all.
-
-  **The remaining gap is one edge of one signal.** `Stale` fails at
-  `Fail(5)` — the dot-339 assertion — and giving the dot-339 sprite-counter
-  re-arm its own depth does NOT recover it (`SPRITE_REARM_LAG` changes outcomes
-  at `render = 1`, so it reaches the path, and is inert at `render = 2`). The
-  re-arm is the DISABLE edge; what is left is the re-ENABLE edge, which the
-  ROM's own comments place at "around dot 161 or 162" of scanline 4.
-
-  Every knob added here defaults to the shipped value; the default build
-  compiles `const` paths and is unchanged, and `AccuracyCoin 143/144 (99.31%,
-  RAM decoder)` plus nestest 0-diff are verified rather than asserted.
-
-- **A third hypothesis refuted, and the trap that nearly hid it.** Giving the
-  dot-256 vertical increment its own `$2001` depth (`SCROLL_GATE_LAG`) was the
-  predicted fix: the ROM enables rendering ON dot 256 and states the vertical
-  scroll is NOT incremented, and the tree's own note says our enable lands a dot
-  early so `inc_vert_v()` fires and `v` ends at fine-Y 3 where the test needs 2.
-  **It changes nothing** — 143/144 at depths 0, 1, 2 and 3, with nothing gained
-  and nothing lost.
-
-  The first run was inert for a different reason, and it is the **third** time
-  this project has paid for the same trap: `tick_visible_render_fast` performs
-  its own dot-256 `inc_vert_v()`, and `fast_dot_paths_valid()` did not exclude
-  the new knob, so the sweep measured a configuration it was not in. Fixed, and
-  the guard now names all three knobs. The null survived that fix, so it was
-  confirmed the only way it can be — by mutation: making the hoisted block never
-  increment costs **14 tests**, which proves the block runs and the knob is live.
-
-  That matters more than the null. If the enable really landed a dot early,
-  depth 2 would have skipped the increment and moved something. It did not, so
-  **the recorded diagnosis is itself now in question**, and measuring the actual
-  `$2001` transition dot for each of the ROM's four writes stops being an
-  optional refinement.
-
-- **Two hypotheses refuted, both recorded because they are cheap to re-form.**
-  Reads do **not** split into a sample point and an effect point — the nesdev
-  `NMI` page gives one instant for a `$2002` read and states the race as the
-  two happening simultaneously, so there is no second knob; refuted by
-  documentation rather than by a sweep. And the six NMI entries are **not** a
-  one-dot alignment artifact — at the physically-unified `(dot2, dot2)`
-  placement, where all three sprite entries pass, moving the VBL-set dot
-  restores 0 of 6, 0 of 6 and 1 of 6, while breaking four more entries at both
-  non-default values.
-
 ### Fixed
 
 - **`Frozen OAM2 Increment` closes: AccuracyCoin reads 144/144 (100.00%, RAM
@@ -8284,7 +8400,7 @@ base whose records are true.
   one dot-quantised offset, and it reframes the remaining work.
 
   The retracted text is annotated **in place** in
-  `to-dos/plans/v2.6.18-terminus-plan.md` rather than deleted, and the released
+  `to-dos/archive/plans/v2.x/v2.6.18-terminus-plan.md` rather than deleted, and the released
   v2.6.17 CHANGELOG entry is left untouched — a published version is immutable,
   and erasing the claim would erase the record that it was made. Note also that
   the plan had ALREADY recorded the half-dot insight in its
@@ -8292,6 +8408,15 @@ base whose records are true.
   rather than discovering it.
 
 ## [2.6.17] - 2026-09-11 - "Terminus" (a write lands where the cycle ENDS, and this core does not move to meet it)
+
+### Added
+
+- **`scripts/accuracycoin-build/extract_catalog.py`** — the catalog
+  extraction, which until now existed only as a prose recipe in
+  `tests/roms/AccuracyCoin/README.md`. Prose cannot be re-run or audited, so
+  every re-sync re-derived it by hand. The script carries a `--self-test`
+  (4 cases) and orders rows by upstream's `TableTable` (the ROM's own display
+  order) rather than by position in the file.
 
 ### Changed
 
@@ -8330,15 +8455,6 @@ base whose records are true.
   conflicts, both "inserted at the same point" and resolved by keeping both
   sides); all eight instrumentation markers verified present at identical
   counts, and the harness rebuilt clean under .NET 10.
-
-### Added
-
-- **`scripts/accuracycoin-build/extract_catalog.py`** — the catalog
-  extraction, which until now existed only as a prose recipe in
-  `tests/roms/AccuracyCoin/README.md`. Prose cannot be re-run or audited, so
-  every re-sync re-derived it by hand. The script carries a `--self-test`
-  (4 cases) and orders rows by upstream's `TableTable` (the ROM's own display
-  order) rather than by position in the file.
 
 ### Fixed
 
@@ -8552,6 +8668,30 @@ base whose records are true.
 
 ## [2.6.16] - 2026-09-04 - "Interlock" (the arbiter's numbers describe a stimulus, not the console)
 
+### Added
+
+- **`tb/sdram_latency_gate.py`** -- the memory system's deadlines asserted on a
+  real off-die console run rather than on a traffic model, wired into
+  `tb/regress.sh` and reported as **N/A** rather than SKIP on an on-die build,
+  because a gate on the SDRAM path cannot exist in a build with no SDRAM. It
+  **refuses a vacuous pass**: zero requests on either port fails rather than
+  reporting a maximum over an empty set. Demonstrated by four mutations, all
+  CAUGHT, including gating CHR at the derived 22 -- which fails, and is the
+  finding above stated as a test.
+- **`tb/check_cart_map.py`** and **`tb/cart_map.h`** -- the cartridge's SDRAM
+  bases had **four copies across three languages** (`cart_sdram.sv`'s parameter
+  defaults, `emu.sv`, `tb/cpu6502_cosim.sv`, and the new header), and a
+  divergence would point the `$2007` port at a different region of the part than
+  fetches use -- silently, and only on a banked board. That is v2.6.13's defect
+  shape exactly. Now gated in CI, with a self-test whose most important case is
+  a pattern that matches **nothing**: an absent match and an agreeing file are
+  otherwise indistinguishable, which is how a gate comes to assert nothing.
+- **`SDRAM_SEP_PROBE=1`** on the console co-simulation -- per-port request
+  separation, latency distributions and over-budget counts, gated on the console
+  actually running so the power-on request pair (both ports issue together
+  leaving reset, while the CPU is held) cannot report a minimum separation of
+  zero for every ROM.
+
 ### Changed
 
 - **The off-die memory system is measured on the console for the first time, and
@@ -8642,119 +8782,7 @@ base whose records are true.
   missing the others is a shape this project has recorded before, and it does
   not stop at a repository boundary.
 
-### Added
-
-- **`tb/sdram_latency_gate.py`** -- the memory system's deadlines asserted on a
-  real off-die console run rather than on a traffic model, wired into
-  `tb/regress.sh` and reported as **N/A** rather than SKIP on an on-die build,
-  because a gate on the SDRAM path cannot exist in a build with no SDRAM. It
-  **refuses a vacuous pass**: zero requests on either port fails rather than
-  reporting a maximum over an empty set. Demonstrated by four mutations, all
-  CAUGHT, including gating CHR at the derived 22 -- which fails, and is the
-  finding above stated as a test.
-- **`tb/check_cart_map.py`** and **`tb/cart_map.h`** -- the cartridge's SDRAM
-  bases had **four copies across three languages** (`cart_sdram.sv`'s parameter
-  defaults, `emu.sv`, `tb/cpu6502_cosim.sv`, and the new header), and a
-  divergence would point the `$2007` port at a different region of the part than
-  fetches use -- silently, and only on a banked board. That is v2.6.13's defect
-  shape exactly. Now gated in CI, with a self-test whose most important case is
-  a pattern that matches **nothing**: an absent match and an agreeing file are
-  otherwise indistinguishable, which is how a gate comes to assert nothing.
-- **`SDRAM_SEP_PROBE=1`** on the console co-simulation -- per-port request
-  separation, latency distributions and over-budget counts, gated on the console
-  actually running so the power-on request pair (both ports issue together
-  leaving reset, while the CPU is held) cannot report a minimum separation of
-  zero for every ROM.
-
 ## [2.6.15] - 2026-09-04 - "Warrant" (the claims v2.7.0 will make become checkable)
-
-### Fixed
-
-- **The `.rbf` name this core shipped would have distributed NOTHING.** Carried
-  since v2.6.7 as a style divergence awaiting a maintainer decision, and
-  recorded in `docs/bitstream-release.md` as a trade-off that "costs nothing
-  today". It is not a style item and the cost is total.
-  `Distribution_MiSTer/.github/download_distribution.py` strips a datecode by
-  taking the stem's **last nine characters** and requiring `_` followed by
-  exactly eight digits, and `uniq_files_with_stripped_date()` then `continue`s
-  -- skips outright -- any file that yields none. `RustyNES_MiSTer-v2.6.13.rbf`
-  yields none, so it would never be copied into the distribution and never reach
-  a user through `update_all`. **The failure mode is an accepted core that
-  appears in the wiki's Cores table and ships nothing, with no error raised
-  anywhere.**
-
-  A second and independent parser applies in the firmware:
-  `Main_MiSTer/file_io.cpp`'s `get_display_name()` takes the **first** literal
-  `_20`, requires six characters after it, truncates the display name there and
-  treats the rest as a datecode; `DirentComp()` then sorts on the truncated
-  name. Two parsers, different rules, and `_YYYYMMDD` is the only form
-  satisfying both -- which is why the fix is one name rather than a preference
-  between two.
-
-  So there are now **two names, because there are two audiences and only one of
-  them is a parser**. `releases/` carries `RustyNES_YYYYMMDD.rbf`, the path the
-  distribution reads out of the repository; the GitHub releases carry that plus
-  the version-named copy, which no upstream tool parses, because a bitstream
-  someone has in hand should trace to the exact release and gate results that
-  produced it. The 2026-08-30 decision is **extended rather than reversed**. The
-  datecode comes from the **tag's commit** rather than `date`, so rebuilding a
-  tag reproduces its filename. `tb/check_rbf_name.py` carries both parsers'
-  rules as one test with ten cases, nine of them mutations -- including the name
-  this repository actually shipped, and `RustyNES_v2.6.14_20260904.rbf`, which
-  parses and is still wrong because it multiplies into one core entry per
-  release. v2.6.14's committed bitstream was **renamed, not rebuilt**.
-
-- **Two of the four R1/R2 residuals were never IRQ-timing residuals.** ADR 0002
-  has closed this over four sub-tests since v2.0.0 beta.3 -- `mmc3_test_2/4` #3,
-  `mmc3_test_v1/4` #3, `mmc3_test_v1/5` #2 and `mmc3_test_v1/6` #2 -- through
-  21+ documented rollbacks, a two-session bounded-effort campaign and two
-  instrumentation studies. Two of those four do not depend on **when** the IRQ
-  asserts, so no lever on any axis that campaign searched could ever have moved
-  them.
-
-  The corpus says so twice. `mmc3_test` and `mmc3_test_2` are the same suite
-  twice over and the second is the revision: it ships an "MMC3 Operation" readme
-  section the older corpus lacks entirely, and **sub-test 2 of `5-MMC3` carries
-  the identical `set_test` string in both while differing by one instruction** --
-  the successor inserts a SECOND `clock_counter` before the first
-  `should_be_set`, so its verdict no longer lands on the `$C001`-pending reload.
-  The assertion was **withdrawn by its author**. `mmc3_test_v1/6-MMC6` rests on
-  the same withdrawn clock and is additionally the v1 corpus's
-  **alternate-revision** ROM: its header names Crystalis, which
-  `mmc3_test_2`'s readme identifies as revision A, and `mmc3_test_2/6-MMC3_alt`
-  carries that header verbatim.
-
-  Measured rather than argued. Adopting the withdrawn rule makes
-  `mmc3_test_v1/5` **pass** and moves `/6` from #2 to #3, and costs **both**
-  `scanline_timing` ROMs a regression from sub-test 3 to sub-test 2 -- sub-test
-  2 is "should occur **later**", so the IRQ starts arriving too early on the one
-  ROM pair that measures when it arrives. Reverted from a pre-edit snapshot; the
-  numbers are in ADR 0002's decision update, because a rejected change with its
-  measurement is a result. The R1/R2 residual is therefore
-  **`mmc3_test_2/4` #3 and `mmc3_test_v1/4` #3** -- one behaviour measured twice
-  -- and the closure over those two stands untouched.
-
-- **`bump_release.py` inserted the outgoing release at the wrong END of the
-  chain.** It dropped the previous release from `ROADMAP.md`'s lineage at
-  v2.6.13 and again at v2.6.14; both times `release_anchor_audit` caught it and
-  both times it was repaired by hand. Reproduced in a throwaway worktree, and
-  the previous description was wrong in a way that matters: **the release is not
-  dropped, it is relocated.** The handler inserted after the first `", on "`,
-  correct for the shape it was written for and wrong for root `ROADMAP.md`,
-  whose chain is thirty entries long and ends `, on the v2.0.0 "Timebase" MAJOR
-  cut.` -- so the token swap took the release off the head and the insertion
-  filed it beside the MAJOR cut. A lineage that skips a release **and names it
-  somewhere nonsensical** is worse than one that merely skips it, because a
-  reader checking for its absence finds it.
-
-  `"Built on "` is now tried first, because it names the head; `", on "` is the
-  fallback; neither present is reported. A chain ending `..., the current
-  release` cannot be extended by a token swap at all -- the new link needs a
-  written summary -- so the script now names every such chain and **exits 1**,
-  refusing rather than forgetting. The CHAIN rewrite is **extracted** into
-  `extend_chain()`, which is the load-bearing part: the selftest named "chain
-  names the predecessor once" re-implemented the substitution inline, so the one
-  path that had gone wrong twice was the one nothing executed.
 
 ### Added
 
@@ -8913,6 +8941,94 @@ base whose records are true.
   meant the reviewer knew nothing about the provenance firewall, the RTL subset
   policy, or the rule that a gate is not trusted until a mutation against it is
   CAUGHT.
+
+### Fixed
+
+- **The `.rbf` name this core shipped would have distributed NOTHING.** Carried
+  since v2.6.7 as a style divergence awaiting a maintainer decision, and
+  recorded in `docs/bitstream-release.md` as a trade-off that "costs nothing
+  today". It is not a style item and the cost is total.
+  `Distribution_MiSTer/.github/download_distribution.py` strips a datecode by
+  taking the stem's **last nine characters** and requiring `_` followed by
+  exactly eight digits, and `uniq_files_with_stripped_date()` then `continue`s
+  -- skips outright -- any file that yields none. `RustyNES_MiSTer-v2.6.13.rbf`
+  yields none, so it would never be copied into the distribution and never reach
+  a user through `update_all`. **The failure mode is an accepted core that
+  appears in the wiki's Cores table and ships nothing, with no error raised
+  anywhere.**
+
+  A second and independent parser applies in the firmware:
+  `Main_MiSTer/file_io.cpp`'s `get_display_name()` takes the **first** literal
+  `_20`, requires six characters after it, truncates the display name there and
+  treats the rest as a datecode; `DirentComp()` then sorts on the truncated
+  name. Two parsers, different rules, and `_YYYYMMDD` is the only form
+  satisfying both -- which is why the fix is one name rather than a preference
+  between two.
+
+  So there are now **two names, because there are two audiences and only one of
+  them is a parser**. `releases/` carries `RustyNES_YYYYMMDD.rbf`, the path the
+  distribution reads out of the repository; the GitHub releases carry that plus
+  the version-named copy, which no upstream tool parses, because a bitstream
+  someone has in hand should trace to the exact release and gate results that
+  produced it. The 2026-08-30 decision is **extended rather than reversed**. The
+  datecode comes from the **tag's commit** rather than `date`, so rebuilding a
+  tag reproduces its filename. `tb/check_rbf_name.py` carries both parsers'
+  rules as one test with ten cases, nine of them mutations -- including the name
+  this repository actually shipped, and `RustyNES_v2.6.14_20260904.rbf`, which
+  parses and is still wrong because it multiplies into one core entry per
+  release. v2.6.14's committed bitstream was **renamed, not rebuilt**.
+
+- **Two of the four R1/R2 residuals were never IRQ-timing residuals.** ADR 0002
+  has closed this over four sub-tests since v2.0.0 beta.3 -- `mmc3_test_2/4` #3,
+  `mmc3_test_v1/4` #3, `mmc3_test_v1/5` #2 and `mmc3_test_v1/6` #2 -- through
+  21+ documented rollbacks, a two-session bounded-effort campaign and two
+  instrumentation studies. Two of those four do not depend on **when** the IRQ
+  asserts, so no lever on any axis that campaign searched could ever have moved
+  them.
+
+  The corpus says so twice. `mmc3_test` and `mmc3_test_2` are the same suite
+  twice over and the second is the revision: it ships an "MMC3 Operation" readme
+  section the older corpus lacks entirely, and **sub-test 2 of `5-MMC3` carries
+  the identical `set_test` string in both while differing by one instruction** --
+  the successor inserts a SECOND `clock_counter` before the first
+  `should_be_set`, so its verdict no longer lands on the `$C001`-pending reload.
+  The assertion was **withdrawn by its author**. `mmc3_test_v1/6-MMC6` rests on
+  the same withdrawn clock and is additionally the v1 corpus's
+  **alternate-revision** ROM: its header names Crystalis, which
+  `mmc3_test_2`'s readme identifies as revision A, and `mmc3_test_2/6-MMC3_alt`
+  carries that header verbatim.
+
+  Measured rather than argued. Adopting the withdrawn rule makes
+  `mmc3_test_v1/5` **pass** and moves `/6` from #2 to #3, and costs **both**
+  `scanline_timing` ROMs a regression from sub-test 3 to sub-test 2 -- sub-test
+  2 is "should occur **later**", so the IRQ starts arriving too early on the one
+  ROM pair that measures when it arrives. Reverted from a pre-edit snapshot; the
+  numbers are in ADR 0002's decision update, because a rejected change with its
+  measurement is a result. The R1/R2 residual is therefore
+  **`mmc3_test_2/4` #3 and `mmc3_test_v1/4` #3** -- one behaviour measured twice
+  -- and the closure over those two stands untouched.
+
+- **`bump_release.py` inserted the outgoing release at the wrong END of the
+  chain.** It dropped the previous release from `ROADMAP.md`'s lineage at
+  v2.6.13 and again at v2.6.14; both times `release_anchor_audit` caught it and
+  both times it was repaired by hand. Reproduced in a throwaway worktree, and
+  the previous description was wrong in a way that matters: **the release is not
+  dropped, it is relocated.** The handler inserted after the first `", on "`,
+  correct for the shape it was written for and wrong for root `ROADMAP.md`,
+  whose chain is thirty entries long and ends `, on the v2.0.0 "Timebase" MAJOR
+  cut.` -- so the token swap took the release off the head and the insertion
+  filed it beside the MAJOR cut. A lineage that skips a release **and names it
+  somewhere nonsensical** is worse than one that merely skips it, because a
+  reader checking for its absence finds it.
+
+  `"Built on "` is now tried first, because it names the head; `", on "` is the
+  fallback; neither present is reported. A chain ending `..., the current
+  release` cannot be extended by a token swap at all -- the new link needs a
+  written summary -- so the script now names every such chain and **exits 1**,
+  refusing rather than forgetting. The CHAIN rewrite is **extracted** into
+  `extend_chain()`, which is the load-bearing part: the selftest named "chain
+  names the predecessor once" re-implemented the substitution inline, so the one
+  path that had gone wrong twice was the one nothing executed.
 
 ### Verified, not asserted
 
@@ -9199,6 +9315,104 @@ gate is 18 passed / 5 ignored.
   closed EARLY, in idle cycles, because leaving them open makes the refresh itself
   more expensive -- measured, at 19 cycles, before that was added.
 
+### Changed
+
+- **The CHR fetch budget is PER-CONSUMER, and that is the release's real
+  finding.** The whole SDRAM effort was measured against one dot of lead -- 16
+  cycles -- a number read off the fetch structure, written down as conservative,
+  flagged as unverified, and then used as though it had been measured. `nes_top`
+  now takes a `CHR_LAT` parameter that pipelines the CHR byte, zero by default and
+  the identity there; raising it until a co-simulation gate fails asks the console
+  directly. The answer is not one number:
+
+  | consumer | extra clocks | total lead | budget |
+  |---|---|---|---|
+  | background and sprite fetch | 6 | 7 clocks | 28 cycles |
+  | **the `$2007` data port** | **1** | **2 clocks** | **8 cycles** |
+
+  Both framebuffer gates agree to the pixel, matching at 0 through 6 and breaking
+  at 7. `ppu-misc-2007-stress` passes at 0 and 1 and returns **Fail(test 2)** at
+  2. The binding consumer is the one that tolerates least, so the budget is
+  **eight**, not 28 and not 16.
+- **Three combinational shortcuts are reverted**, having been bought against the
+  wrong number: the bridge's CHR request, its return bypass and the arbiter's
+  grant. Each cost real timing -- with the bridge merely BUILT and unused its
+  address compare reached the arbiter's grant and cost 0.176 ns of setup. All
+  three are registered, and the whole path measures 17 cycles.
+- **The cartridge passes the whole ladder off the die, and still ships on it.**
+  Configured off-die at 512 KiB PRG and 256 KiB CHR it compiles with 0 errors,
+  takes block memory **3,680,717 bits to 534,989** and RAM blocks **468 to 84**,
+  closes timing with *better* margin than the on-die build, and passes **142 of
+  142** co-simulation gates -- every gate the on-die console passes, against a
+  cartridge answering from a behavioural SDRAM part.
+
+  Three consumers want a cartridge byte and each was measured by pipelining it
+  until a gate failed: the background fetch has 28 cycles and uses 17; the
+  `$2007` port has 8, of which four are the console-domain crossing alone; the
+  CPU sampling at mc7 has 24 after that crossing, and a PRG read behind a CHR
+  fetch takes **28** under the arbiter gate's densest synthetic pattern. No gate
+  in the ladder reaches that pattern -- but the margin is one cycle wide, which
+  the deferral experiment measured directly, so the shortfall is a real property
+  of on-demand arbitration rather than an artefact of the stimulus. What removes
+  it is **scheduling rather than arbitration**: the console's access pattern is
+  deterministic, so each requester can have a guaranteed slot. That is a redesign
+  of the arbiter, not a tuning of it.
+
+  **The reason it is not the shipped configuration is none of the above.** An
+  off-die core cannot run at all without the SDRAM add-on, so shipping it would
+  make the core unusable on a bare DE10-Nano that the on-die build serves today,
+  in exchange for headroom nothing yet needs -- rung 7's five mapper families fit
+  on the die at 468 of 553 M10K blocks. The flip belongs to the release where a
+  board actually needs the space, and it will need a fallback for a missing one.
+- **The `$2007` data port gets its byte through a handshake, not over the bus**,
+  and that one is closed. It tolerates two master clocks where a fetch tolerates
+  seven, so half its budget is the crossing and it could never fit. `ppu2c02`
+  takes a `BUFFER_HANDSHAKE` parameter and asks through the arbiter's fourth
+  port, filling the read buffer when the byte arrives -- affordable because the
+  CPU does not read that buffer until its next `$2007` access. **The shared bus
+  is untouched**: `chr_addr` still carries the composed {v high, octal latch} at
+  t4, so the access still steals the bus from a fetch and corrupts it exactly as
+  the ALE and hybrid-address ROMs require. On the die the parameter is 0 and the
+  old path is byte-identical. `ppu-misc-2007-stress` passes off-die with all 512
+  stored results identical to the on-die run -- and that gate is the one that
+  could not see the defect below.
+- **Two clock-domain defects, and they are the same defect twice.** A signal
+  crossing the 4:1 boundary with the wrong shape, in each direction. `pd_rd_req`
+  is one DOT wide and the bridge took it as a level, re-strobing on all sixteen
+  SDRAM edges: **168 requests produced 43 fills**. `pd_valid` was one SDRAM clock
+  wide and the PPU samples on the console clock, invisible three times in four:
+  **five requests produced ONE fill**. Neither showed as a wrong number in a
+  trace -- both showed as the read buffer quietly keeping its previous value,
+  which is why counting found them and reading did not.
+- **The console-domain crossing is not optional.** Publishing the flat address
+  combinationally carries the mapper banking -- including a runtime modulo -- into
+  an 11.64 ns domain, and Quartus misses setup by **-24.769 ns**, TNS -6,615 ns,
+  the failing path naming `ppu2c02|scanline[6]` to `sdram_inst|sdram_dq_out[11]`.
+  A multicycle constraint is the obvious answer and is *not safe*: the controller
+  samples its request every cycle, so it would be permission to act on a
+  half-settled address. Registering the port is worth **-24.769 to -0.176 ns**.
+- **`AUDIO_MIX` was planned, and is DECLINED on measurement.** The framework's
+  `mix` blends the left and right channels into each other, and this core
+  assigns `AUDIO_L` and `AUDIO_R` from the same wire -- it is mono by
+  construction, so every blend setting is an identity. Adding the option would
+  have put an OSD entry on screen that does nothing when selected, which is the
+  `VGA_SL` defect v2.6.6 found, added deliberately this time. Recorded at the
+  tie-off with the reason.
+- **`LED_DISK` is correct as it stands, and was nearly "fixed".** `led_disk[1]`
+  is an *override* bit: with it clear the framework drives the LED from the
+  HPS's own disk activity, so zero means "show the framework's activity" and
+  asserting the override would suppress it in exchange for showing nothing. It
+  becomes ours to drive when the core has disk activity of its own, which is the
+  battery-save path.
+- **An elaboration-time `$error` is forbidden in synthesisable RTL.** A
+  parameter range check written as a guarded `$error` at module scope is legal
+  SystemVerilog, is accepted by Verilator, linted clean and passed all three
+  protocol-gate periods -- and Quartus 17.0.2 fails to *parse* it, reporting the
+  guard rather than the construct, leaving the design unbuildable. The check
+  moved to the part model, where a `$fatal` is already the idiom, and
+  `tb/check_rtl_subset.py` now refuses the construct; the rule is demonstrated to
+  fire on it and demonstrated not to fire on the model's legitimate `$fatal`.
+
 ### Fixed
 
 - **The CAS latency that shipped was not the one anything tested.**
@@ -9309,104 +9523,6 @@ gate is 18 passed / 5 ignored.
   gate are mutated -- a file in `rtl/` and not in the list, and a line in the list
   naming a file that does not exist.
 
-### Changed
-
-- **The CHR fetch budget is PER-CONSUMER, and that is the release's real
-  finding.** The whole SDRAM effort was measured against one dot of lead -- 16
-  cycles -- a number read off the fetch structure, written down as conservative,
-  flagged as unverified, and then used as though it had been measured. `nes_top`
-  now takes a `CHR_LAT` parameter that pipelines the CHR byte, zero by default and
-  the identity there; raising it until a co-simulation gate fails asks the console
-  directly. The answer is not one number:
-
-  | consumer | extra clocks | total lead | budget |
-  |---|---|---|---|
-  | background and sprite fetch | 6 | 7 clocks | 28 cycles |
-  | **the `$2007` data port** | **1** | **2 clocks** | **8 cycles** |
-
-  Both framebuffer gates agree to the pixel, matching at 0 through 6 and breaking
-  at 7. `ppu-misc-2007-stress` passes at 0 and 1 and returns **Fail(test 2)** at
-  2. The binding consumer is the one that tolerates least, so the budget is
-  **eight**, not 28 and not 16.
-- **Three combinational shortcuts are reverted**, having been bought against the
-  wrong number: the bridge's CHR request, its return bypass and the arbiter's
-  grant. Each cost real timing -- with the bridge merely BUILT and unused its
-  address compare reached the arbiter's grant and cost 0.176 ns of setup. All
-  three are registered, and the whole path measures 17 cycles.
-- **The cartridge passes the whole ladder off the die, and still ships on it.**
-  Configured off-die at 512 KiB PRG and 256 KiB CHR it compiles with 0 errors,
-  takes block memory **3,680,717 bits to 534,989** and RAM blocks **468 to 84**,
-  closes timing with *better* margin than the on-die build, and passes **142 of
-  142** co-simulation gates -- every gate the on-die console passes, against a
-  cartridge answering from a behavioural SDRAM part.
-
-  Three consumers want a cartridge byte and each was measured by pipelining it
-  until a gate failed: the background fetch has 28 cycles and uses 17; the
-  `$2007` port has 8, of which four are the console-domain crossing alone; the
-  CPU sampling at mc7 has 24 after that crossing, and a PRG read behind a CHR
-  fetch takes **28** under the arbiter gate's densest synthetic pattern. No gate
-  in the ladder reaches that pattern -- but the margin is one cycle wide, which
-  the deferral experiment measured directly, so the shortfall is a real property
-  of on-demand arbitration rather than an artefact of the stimulus. What removes
-  it is **scheduling rather than arbitration**: the console's access pattern is
-  deterministic, so each requester can have a guaranteed slot. That is a redesign
-  of the arbiter, not a tuning of it.
-
-  **The reason it is not the shipped configuration is none of the above.** An
-  off-die core cannot run at all without the SDRAM add-on, so shipping it would
-  make the core unusable on a bare DE10-Nano that the on-die build serves today,
-  in exchange for headroom nothing yet needs -- rung 7's five mapper families fit
-  on the die at 468 of 553 M10K blocks. The flip belongs to the release where a
-  board actually needs the space, and it will need a fallback for a missing one.
-- **The `$2007` data port gets its byte through a handshake, not over the bus**,
-  and that one is closed. It tolerates two master clocks where a fetch tolerates
-  seven, so half its budget is the crossing and it could never fit. `ppu2c02`
-  takes a `BUFFER_HANDSHAKE` parameter and asks through the arbiter's fourth
-  port, filling the read buffer when the byte arrives -- affordable because the
-  CPU does not read that buffer until its next `$2007` access. **The shared bus
-  is untouched**: `chr_addr` still carries the composed {v high, octal latch} at
-  t4, so the access still steals the bus from a fetch and corrupts it exactly as
-  the ALE and hybrid-address ROMs require. On the die the parameter is 0 and the
-  old path is byte-identical. `ppu-misc-2007-stress` passes off-die with all 512
-  stored results identical to the on-die run -- and that gate is the one that
-  could not see the defect below.
-- **Two clock-domain defects, and they are the same defect twice.** A signal
-  crossing the 4:1 boundary with the wrong shape, in each direction. `pd_rd_req`
-  is one DOT wide and the bridge took it as a level, re-strobing on all sixteen
-  SDRAM edges: **168 requests produced 43 fills**. `pd_valid` was one SDRAM clock
-  wide and the PPU samples on the console clock, invisible three times in four:
-  **five requests produced ONE fill**. Neither showed as a wrong number in a
-  trace -- both showed as the read buffer quietly keeping its previous value,
-  which is why counting found them and reading did not.
-- **The console-domain crossing is not optional.** Publishing the flat address
-  combinationally carries the mapper banking -- including a runtime modulo -- into
-  an 11.64 ns domain, and Quartus misses setup by **-24.769 ns**, TNS -6,615 ns,
-  the failing path naming `ppu2c02|scanline[6]` to `sdram_inst|sdram_dq_out[11]`.
-  A multicycle constraint is the obvious answer and is *not safe*: the controller
-  samples its request every cycle, so it would be permission to act on a
-  half-settled address. Registering the port is worth **-24.769 to -0.176 ns**.
-- **`AUDIO_MIX` was planned, and is DECLINED on measurement.** The framework's
-  `mix` blends the left and right channels into each other, and this core
-  assigns `AUDIO_L` and `AUDIO_R` from the same wire -- it is mono by
-  construction, so every blend setting is an identity. Adding the option would
-  have put an OSD entry on screen that does nothing when selected, which is the
-  `VGA_SL` defect v2.6.6 found, added deliberately this time. Recorded at the
-  tie-off with the reason.
-- **`LED_DISK` is correct as it stands, and was nearly "fixed".** `led_disk[1]`
-  is an *override* bit: with it clear the framework drives the LED from the
-  HPS's own disk activity, so zero means "show the framework's activity" and
-  asserting the override would suppress it in exchange for showing nothing. It
-  becomes ours to drive when the core has disk activity of its own, which is the
-  battery-save path.
-- **An elaboration-time `$error` is forbidden in synthesisable RTL.** A
-  parameter range check written as a guarded `$error` at module scope is legal
-  SystemVerilog, is accepted by Verilator, linted clean and passed all three
-  protocol-gate periods -- and Quartus 17.0.2 fails to *parse* it, reporting the
-  guard rather than the construct, leaving the design unbuildable. The check
-  moved to the part model, where a `$fatal` is already the idiom, and
-  `tb/check_rtl_subset.py` now refuses the construct; the rule is demonstrated to
-  fire on it and demonstrated not to fire on the model's legitimate `$fatal`.
-
 ## [2.6.12] - 2026-09-02 - "Groundwork" (the bitstream was an NROM-only console)
 
 Rung 7 landed five mapper families and 142 co-simulation gates verify them. The
@@ -9414,53 +9530,6 @@ layer that turns that RTL into a bitstream was never told.
 
 **The emulation core is unchanged.** No chip crate changes, so AccuracyCoin
 141/141 (RAM decoder) and nestest 0-diff hold by construction.
-
-### Fixed
-
-- **Three `nes_top` inputs were unconnected, and Quartus tied them to ground.**
-  `rtl/emu.sv` never connected `cart_mapper`, `cart_prg_16k_banks` or
-  `cart_chr_8k_banks`. The tool said so, three times, in a
-  `Port Connectivity Checks: "emu:emu|nes_top:u_nes"` table:
-
-  ```text
-  ; cart_mapper ; Input ; Warning ; Declared by entity but not connected by
-  ;             ;       ;         ; instance. ... the port will be connected to GND.
-  ```
-
-  In the shipped v2.6.11 bitstream that meant **mapper 0 for every cartridge**,
-  `prg_8k_count = 0` pinning `prg_bank_sel` to zero and collapsing PRG to an
-  **8 KiB window**, and CHR forced to RAM with 8 slots. The fitter's own RAM
-  summary agreed exactly:
-
-  | memory | declared | implemented before | after |
-  |---|---|---|---|
-  | `prg` | 256 KiB | **8 KiB** | **256 KiB** |
-  | `chr` | 128 KiB | **8 KiB** | **128 KiB** |
-  | `prg_ram` | 8 KiB | 8 KiB | 8 KiB |
-  | work RAM | 2 KiB | 2 KiB | 2 KiB |
-
-  The two arrays whose size depends on a tied-off input are the two that
-  collapsed; the two that do not were correct. That is the mechanism, not a
-  coincidence. Block memory **666,061 -> 3,680,717 bits**; RAM blocks
-  **100 -> 468 of 553**. Timing still closes at all four corners (+0.225 ns
-  setup, +0.105 ns hold -- a BETTER hold margin than v2.6.11's +0.078).
-
-  **`emu.sv` said it in its own OSD string**, honestly, when it was written at
-  v2.6.6: `"Unsupported mapper - this core is NROM only"`. v2.6.9 added MMC1,
-  UxROM, CNROM, MMC3 and AxROM to `cart.sv`; nothing updated the layer above.
-  **Two of the six titles in v2.6.11's montage are larger than the fitted
-  cartridge** -- *Bad Dudes* at 128 KiB CHR and *Battletoads & Double Dragon* at
-  256 KiB PRG -- so that release's claim is qualified here: true of the RTL under
-  Verilator, which builds the full array, and not of the bitstream.
-
-- **The loader could not reach past 128 KiB.** `cart_load_addr` was 17 bits
-  against a 19-bit port, so a 256 KiB PRG image could not be filled even once
-  the array existed. Widened, with `prg_bytes`' truncation in the CHR offset
-  fixed alongside it.
-
-- **Header byte 5 was never captured.** `emu.sv` parsed the mapper number only
-  to REFUSE anything but NROM; the CHR bank count it needed to size the
-  cartridge was not read at all.
 
 ### Added
 
@@ -9519,6 +9588,53 @@ layer that turns that RTL into a bitstream was never told.
   a heading reading "cases where the DUT is measurably more accurate than
   RustyNES itself"; none of them is, and that is corrected in place rather than
   quietly moved, because a ticket is read by its heading.
+
+### Fixed
+
+- **Three `nes_top` inputs were unconnected, and Quartus tied them to ground.**
+  `rtl/emu.sv` never connected `cart_mapper`, `cart_prg_16k_banks` or
+  `cart_chr_8k_banks`. The tool said so, three times, in a
+  `Port Connectivity Checks: "emu:emu|nes_top:u_nes"` table:
+
+  ```text
+  ; cart_mapper ; Input ; Warning ; Declared by entity but not connected by
+  ;             ;       ;         ; instance. ... the port will be connected to GND.
+  ```
+
+  In the shipped v2.6.11 bitstream that meant **mapper 0 for every cartridge**,
+  `prg_8k_count = 0` pinning `prg_bank_sel` to zero and collapsing PRG to an
+  **8 KiB window**, and CHR forced to RAM with 8 slots. The fitter's own RAM
+  summary agreed exactly:
+
+  | memory | declared | implemented before | after |
+  |---|---|---|---|
+  | `prg` | 256 KiB | **8 KiB** | **256 KiB** |
+  | `chr` | 128 KiB | **8 KiB** | **128 KiB** |
+  | `prg_ram` | 8 KiB | 8 KiB | 8 KiB |
+  | work RAM | 2 KiB | 2 KiB | 2 KiB |
+
+  The two arrays whose size depends on a tied-off input are the two that
+  collapsed; the two that do not were correct. That is the mechanism, not a
+  coincidence. Block memory **666,061 -> 3,680,717 bits**; RAM blocks
+  **100 -> 468 of 553**. Timing still closes at all four corners (+0.225 ns
+  setup, +0.105 ns hold -- a BETTER hold margin than v2.6.11's +0.078).
+
+  **`emu.sv` said it in its own OSD string**, honestly, when it was written at
+  v2.6.6: `"Unsupported mapper - this core is NROM only"`. v2.6.9 added MMC1,
+  UxROM, CNROM, MMC3 and AxROM to `cart.sv`; nothing updated the layer above.
+  **Two of the six titles in v2.6.11's montage are larger than the fitted
+  cartridge** -- *Bad Dudes* at 128 KiB CHR and *Battletoads & Double Dragon* at
+  256 KiB PRG -- so that release's claim is qualified here: true of the RTL under
+  Verilator, which builds the full array, and not of the bitstream.
+
+- **The loader could not reach past 128 KiB.** `cart_load_addr` was 17 bits
+  against a 19-bit port, so a 256 KiB PRG image could not be filled even once
+  the array existed. Widened, with `prg_bytes`' truncation in the CHR offset
+  fixed alongside it.
+
+- **Header byte 5 was never captured.** `emu.sv` parsed the mapper number only
+  to REFUSE anything but NROM; the CHR bank count it needed to size the
+  cartridge was not read at all.
 
 ### Fixed -- the new gate had the defect it was written to close
 
@@ -9602,6 +9718,72 @@ All 141 gates were green and two of six commercial games rendered wrong.
 141/141 (RAM decoder) and nestest 0-diff hold by construction. The work is in
 the sibling's RTL, in the montage that found it, and in two release-documentation
 gates.
+
+### Added
+
+- **`RustyNES_MiSTer/screenshots/montage.png`** and a "What it renders" section
+  in the sibling README: six commercial titles rendered by the RTL under
+  Verilator, each byte-identical to the oracle. It states what the picture is
+  not -- not hardware, one frame each, and the palette applied *afterwards*,
+  because what the RTL emits and what the ladder gates is the pre-palette
+  `index_framebuffer`.
+
+- **`RustyNES_MiSTer/tb/make_montage.sh`**, which takes `--verify` and **refuses
+  to publish a tile that differs from the oracle**, and fails closed on a missing
+  capture rather than producing a five-tile montage that still looks finished.
+
+- **Two release-documentation gates**, both demonstrated to fail by mutation.
+  Prose cannot be audited; an ordering can.
+  - `a_release_line_chain_does_not_skip_a_release` -- the first release a chain
+    names after the current one must be the release immediately before it in the
+    CHANGELOG, derived rather than written down. It walks **every** chain in a
+    file: `ROADMAP.md` carries two and the drift reached both.
+  - `a_codename_near_the_current_version_is_the_changelog_codename` -- a codename
+    quoted within 40 characters of the current version, past a date or a dash.
+    A second check rather than a loosening of the first, so the deliberate
+    "states a version only" path is unchanged.
+
+  Three findings from building them, each recorded because each cost something:
+
+  - **The hand-written document list was wrong on its first use.** It named six
+    documents; the drift reached **eight**, and `SUPPORT.md` and `SECURITY.md`
+    were not on it. The list is now DERIVED from the `ANCHORS` table -- a hand
+    list silently omits exactly as a glob silently widens, and `ANCHORS` is
+    already this file's single answer to "where does a release claim live".
+  - **The codename gate found a false positive on its own first run**, before it
+    shipped: `README.md`'s version badge puts the version inside an HTML
+    attribute, where the nearest quote is a delimiter and the "codename" it
+    yields is a space followed by `alt=`. The narrower rule tried first -- reject a gap containing
+    `=<>/` -- did **not** catch it, because the offending gap is `-blue.svg`.
+    The rule that works is that a version-to-codename gap never contains a
+    **letter**.
+  - **The chain gate caught `bump_release.py` itself.** Run for this release,
+    the script left two documents un-demoted and two chains still headed at
+    v2.6.9, and the gate named all four on its first real use. Two of the four
+    turned out to be the gate's own marker being too narrow for the script's
+    second link spelling (`, on **vX.Y.Z` beside `Built on **vX.Y.Z`, 22
+    occurrences of the former in `AGENTS.md` alone) -- which is how that
+    widening came to be measured rather than guessed.
+
+- **The bitstream is rebuilt, every seed is swept, and "reproducible" is
+  corrected while it is re-established.** Two RTL changes land, so v2.6.10's
+  published `+0.531 / +0.099` describes RTL that no longer exists. The committed
+  configuration built at the previous seed and **closed** (+0.162 ns setup,
+  +0.064 ns hold, positive at all four corners) -- a pass, and thin, so all five
+  seeds were swept and the **whole table** is published rather than its winner:
+  `+0.440/+0.078`, `+0.411/+0.062`, `+0.162/+0.064`, `+0.550/+0.064`,
+  `+0.361/+0.071`. All five close. **The criterion is stated: maximise the
+  BINDING margin** -- hold is binding on every seed, so seed 4's larger setup
+  buys margin on the constraint this design is not close on. Seed 1 ships, with
+  22% more binding margin than the release opened with.
+
+  Two builds of the identical configuration then had **identical timing at every
+  corner, to the digit, and different bitstream bytes**. The framework does it
+  deliberately: `sys/build_id.tcl` regenerates a gitignored `build_id.v` on every
+  compile with a **date** stamp, so a build is reproducible *for a given day*.
+  The two straddled midnight; a third, same-day, reproduces it exactly. v2.6.7's
+  claim is **not withdrawn but qualified** -- it was true, and both of its
+  compiles were same-day, and no release before this one spanned midnight.
 
 ### Fixed
 
@@ -9695,72 +9877,6 @@ gates.
 - **`crates/rustynes-cosim/Cargo.lock` still recorded 2.6.9.** The crate is
   excluded from the workspace, so `cargo build --workspace` never refreshes it.
 
-### Added
-
-- **`RustyNES_MiSTer/screenshots/montage.png`** and a "What it renders" section
-  in the sibling README: six commercial titles rendered by the RTL under
-  Verilator, each byte-identical to the oracle. It states what the picture is
-  not -- not hardware, one frame each, and the palette applied *afterwards*,
-  because what the RTL emits and what the ladder gates is the pre-palette
-  `index_framebuffer`.
-
-- **`RustyNES_MiSTer/tb/make_montage.sh`**, which takes `--verify` and **refuses
-  to publish a tile that differs from the oracle**, and fails closed on a missing
-  capture rather than producing a five-tile montage that still looks finished.
-
-- **Two release-documentation gates**, both demonstrated to fail by mutation.
-  Prose cannot be audited; an ordering can.
-  - `a_release_line_chain_does_not_skip_a_release` -- the first release a chain
-    names after the current one must be the release immediately before it in the
-    CHANGELOG, derived rather than written down. It walks **every** chain in a
-    file: `ROADMAP.md` carries two and the drift reached both.
-  - `a_codename_near_the_current_version_is_the_changelog_codename` -- a codename
-    quoted within 40 characters of the current version, past a date or a dash.
-    A second check rather than a loosening of the first, so the deliberate
-    "states a version only" path is unchanged.
-
-  Three findings from building them, each recorded because each cost something:
-
-  - **The hand-written document list was wrong on its first use.** It named six
-    documents; the drift reached **eight**, and `SUPPORT.md` and `SECURITY.md`
-    were not on it. The list is now DERIVED from the `ANCHORS` table -- a hand
-    list silently omits exactly as a glob silently widens, and `ANCHORS` is
-    already this file's single answer to "where does a release claim live".
-  - **The codename gate found a false positive on its own first run**, before it
-    shipped: `README.md`'s version badge puts the version inside an HTML
-    attribute, where the nearest quote is a delimiter and the "codename" it
-    yields is a space followed by `alt=`. The narrower rule tried first -- reject a gap containing
-    `=<>/` -- did **not** catch it, because the offending gap is `-blue.svg`.
-    The rule that works is that a version-to-codename gap never contains a
-    **letter**.
-  - **The chain gate caught `bump_release.py` itself.** Run for this release,
-    the script left two documents un-demoted and two chains still headed at
-    v2.6.9, and the gate named all four on its first real use. Two of the four
-    turned out to be the gate's own marker being too narrow for the script's
-    second link spelling (`, on **vX.Y.Z` beside `Built on **vX.Y.Z`, 22
-    occurrences of the former in `AGENTS.md` alone) -- which is how that
-    widening came to be measured rather than guessed.
-
-- **The bitstream is rebuilt, every seed is swept, and "reproducible" is
-  corrected while it is re-established.** Two RTL changes land, so v2.6.10's
-  published `+0.531 / +0.099` describes RTL that no longer exists. The committed
-  configuration built at the previous seed and **closed** (+0.162 ns setup,
-  +0.064 ns hold, positive at all four corners) -- a pass, and thin, so all five
-  seeds were swept and the **whole table** is published rather than its winner:
-  `+0.440/+0.078`, `+0.411/+0.062`, `+0.162/+0.064`, `+0.550/+0.064`,
-  `+0.361/+0.071`. All five close. **The criterion is stated: maximise the
-  BINDING margin** -- hold is binding on every seed, so seed 4's larger setup
-  buys margin on the constraint this design is not close on. Seed 1 ships, with
-  22% more binding margin than the release opened with.
-
-  Two builds of the identical configuration then had **identical timing at every
-  corner, to the digit, and different bitstream bytes**. The framework does it
-  deliberately: `sys/build_id.tcl` regenerates a gitignored `build_id.v` on every
-  compile with a **date** stamp, so a build is reproducible *for a given day*.
-  The two straddled midnight; a third, same-day, reproduces it exactly. v2.6.7's
-  claim is **not withdrawn but qualified** -- it was true, and both of its
-  compiles were same-day, and no release before this one spanned midnight.
-
 ### Unchanged, and verified rather than asserted
 
 - **The emulation core is unchanged** -- no chip crate changed.
@@ -9773,6 +9889,34 @@ gates.
   confirmed by checking rather than assumed.
 
 ## [2.6.10] - 2026-09-01 - "Inference" (the cartridge meets the synthesiser)
+
+### Added
+
+- **The bitstream v2.6.9 could not produce.** `releases/RustyNES_MiSTer-v2.6.10.rbf`,
+  built from this RTL, verified against the Quartus reports rather than the exit
+  code, and attached to the GitHub release on both repositories. v2.6.9 shipped
+  without one and disclosed why; a published version is immutable here, so the
+  fix could not be back-fitted to it.
+
+### Changed
+
+- **The fitter was throttling itself, and the `.qsf` carried no optimisation
+  assignments at all.** The first v2.6.10 compile failed timing at **-0.265 ns**
+  on the framework's HDMI PLL path while the Fitter log said
+  `Info (171003): ... Auto Fit compilation, which may decrease Fitter effort`.
+  `FITTER_EFFORT "STANDARD FIT"` and `OPTIMIZATION_MODE "Aggressive Performance"`
+  fix it. `PLACEMENT_EFFORT_MULTIPLIER` is deliberately NOT set -- it cannot be
+  raised above 1.0 directly.
+  - **A seed sweep found the shape, which matters more than the winner.** Under
+    Auto Fit, seeds 4 and 5 measured -0.265 and -0.059, both failing. Under full
+    effort **all six seeds close**, +0.027 to +0.531 -- the effort settings move
+    the whole distribution across zero and the seed only picks where in it you
+    land. This project had been pinned to seed 4, **the worst of the six**.
+  - Pinned at **seed 3: worst setup +0.531 ns, worst hold +0.099 ns** at the
+    binding corners, roughly 20x the margin the first closing build had. Stated
+    honestly, that is "best of six placements", not headroom the design earned.
+  - The build is **byte-identical across two independent compiles** at this
+    seed (md5 `94b7d855...`), measured rather than argued.
 
 ### Fixed
 
@@ -9806,34 +9950,6 @@ gates.
   simulator was asked, and **simulation cannot ask this question** -- Verilator
   accepts both forms without complaint.
 
-### Added
-
-- **The bitstream v2.6.9 could not produce.** `releases/RustyNES_MiSTer-v2.6.10.rbf`,
-  built from this RTL, verified against the Quartus reports rather than the exit
-  code, and attached to the GitHub release on both repositories. v2.6.9 shipped
-  without one and disclosed why; a published version is immutable here, so the
-  fix could not be back-fitted to it.
-
-### Changed
-
-- **The fitter was throttling itself, and the `.qsf` carried no optimisation
-  assignments at all.** The first v2.6.10 compile failed timing at **-0.265 ns**
-  on the framework's HDMI PLL path while the Fitter log said
-  `Info (171003): ... Auto Fit compilation, which may decrease Fitter effort`.
-  `FITTER_EFFORT "STANDARD FIT"` and `OPTIMIZATION_MODE "Aggressive Performance"`
-  fix it. `PLACEMENT_EFFORT_MULTIPLIER` is deliberately NOT set -- it cannot be
-  raised above 1.0 directly.
-  - **A seed sweep found the shape, which matters more than the winner.** Under
-    Auto Fit, seeds 4 and 5 measured -0.265 and -0.059, both failing. Under full
-    effort **all six seeds close**, +0.027 to +0.531 -- the effort settings move
-    the whole distribution across zero and the seed only picks where in it you
-    land. This project had been pinned to seed 4, **the worst of the six**.
-  - Pinned at **seed 3: worst setup +0.531 ns, worst hold +0.099 ns** at the
-    binding corners, roughly 20x the margin the first closing build had. Stated
-    honestly, that is "best of six placements", not headroom the design earned.
-  - The build is **byte-identical across two independent compiles** at this
-    seed (md5 `94b7d855...`), measured rather than argued.
-
 ### Unchanged, and verified rather than asserted
 
 - **The emulation core is unchanged** -- no chip crate changed, so AccuracyCoin
@@ -9843,95 +9959,6 @@ gates.
   say whether that is observable.
 
 ## [2.6.9] - 2026-08-31 - "Abeyance" (an exclusion hides improvement as well as regression)
-
-### Fixed
-
-- **The MMC3 scanline-IRQ residual closes, and it was ONE CYCLE rather than the
-  one SCANLINE two earlier readings recorded.** `/IRQ` is now a **registered
-  output**: the pending flag is a flip-flop and the CPU samples the pin, so what
-  the CPU sees trails the counter reaching zero by one CPU cycle. blargg's
-  `4-scanline_timing` goes from `$02` -- failing its FIRST assertion -- to
-  `$0C`, so **sub-tests 2 through 11 now pass**, with `1-clocking`,
-  `2-details` and `5-MMC3` still green and `6-MMC3_alt` still failing correctly
-  as the revision this core does not model.
-  - **Why one cycle, from blargg's own arithmetic rather than from tuning.** For
-    sub-test 2 the ROM's `cli` is fetched at cycle 1,250,755, so `end_` runs
-    cli(755-756) nop(757-758) nop(759-760) `inc irq_flag`(761-765). The filtered
-    A12 rise is at 1,250,759. Asserting combinationally raises `/IRQ` at
-    1,250,760 -- inside the second nop -- so the handler beats the `inc`. One
-    cycle later it lands after it, which is what the ROM asks for. A 0..8-cycle
-    sweep picked 1 **uniquely**, and the shape is the evidence: 0 fails at
-    sub-test 2, and 2-5 overshoot to sub-test 3.
-  - **It models a measured hardware effect.** lidnariq's oscilloscope
-    measurement of an MMC3B reports "approximately 69ns from the first time PPU
-    A12 rises to 2.4V until /IRQ falls to 1.0V", about a third of a pixel, and
-    the same thread names the consequence: the delay can push the IRQ into the
-    NEXT instruction for certain alignments. A sub-cycle analog delay becomes a
-    whole-cycle shift at the CPU's sampling instant, which is what a registered
-    output expresses at CPU-cycle resolution.
-  - **Two earlier diagnoses are retracted, both refuted by ROMs.** A
-    flag-vs-zero reload rule took `2-details` from passing to `Fail($07)`
-    against its own sub-test 7; suppressing the pre-render A12 clock fixed
-    sub-test 2 and broke sub-test 8, the 241-clock test. The "one scanline"
-    framing came from diffing the DUT against the ORACLE instead of against the
-    ROM's own boundary -- see the next entry for why that misleads.
-  - `mapper4mmc3irq065` improves from **950 to 570** diverging cycles of
-    178,676; the co-simulation suite holds at 0 failed.
-
-- **Two PPU defects, found on the first day anything consumed A12.** Neither is
-  a cartridge bug and both had been invisible for four releases, because no
-  consumer of the signal existed. The MMC3 gate opened at **10,821 of 178,676
-  cycles diverging**, and the chain narrowed it in five steps: the IRQ period
-  was 568 CPU cycles against the oracle's 909; there were **1,445 filtered A12
-  clocks where ~960 were expected**, so the filter and not the counter; a
-  low-gap histogram put 480 extras at gaps of 5-6 M2 ticks; a per-dot histogram
-  put **all 480 at dot 338, on EVEN scanlines only**; and the address there was
-  `$1002` where a nametable address belongs.
-  - **`dummy_fetch` named the RECORD dots, not the fetch.** It covered dots 337
-    and 339. A fetch is two dots -- 337-338 and 339-340 -- so on the even dots
-    the address fell through every window in `chr_addr_raw` onto the `v_addr`
-    fallback and the PPU presented `v` itself. `v` bit 12 is `fine_y[0]`, which
-    alternates every scanline, which is the exact even/odd pattern measured.
-    Split into `dummy_fetch` (the record) and `dummy_fetch_addr` (the address
-    window), because widening the one gate broke the fetch record.
-  - **The idle dot, same root cause and a second consumer.** With the first fix
-    in, the extras MOVED rather than vanished -- still 1,445, now split
-    965 + 320 + 160 -- and a per-dot histogram put them all at **dot 0**, the
-    only dot of a rendering line that drives no fetch and therefore the only
-    other one reaching the same fallback. This file had already recorded that
-    root cause for the octal latch, and fixing it there did not fix it here.
-
-  After both: filtered clocks **1,445 -> 965, every one at dot 261** (965 =
-  241 x 4 + 1, against the wiki's 241 per frame); IRQ assertions **180 -> 120**
-  against the oracle's 120; interrupts taken **218 -> 158** against 158; work
-  RAM byte-identical; diverging cycles **10,821 -> 950**. `3-A12_clocking`
-  passing is independent confirmation, since it exercises the filter directly.
-
-- **A "declared diagnostic" was a defect in the harness, not in the console --
-  carried for seven releases behind the phrase "by design".** `apuconflict039`'s
-  bus surface was excluded from comparison from v2.6.2 onward, under a note
-  saying it "carries nine divergences by design and is gated on channel levels
-  only". Two things were wrong with that. **Six of the nine had already closed
-  and nobody could see it** -- the stream was denied in both directions, so an
-  entry that improves is as invisible as one that regresses, which is this
-  release's whole thesis. And the **three that remained were neither by design
-  nor the DUT's**: on a cycle where the CPU is held, `tb/cpu_main.cpp` built the
-  `Observable`'s `bus_data` from a stale local (`last_bus_data`) rather than
-  from the RTL's own latch. Taking it from
-  the latch -- `o_dma_wdata` on an OAM write, `o_bus_din` on a DMA read,
-  `o_open_bus` otherwise -- makes the stream **identical on all 357,361
-  overlapping cycles and all 88 checkpoints**. The local is now dead and is
-  deleted. The stream is bus-gated, checkpoint-gated and channel-gated together,
-  and needs no allowance at all. **"By design" is the load-bearing phrase**: it
-  reads as a settled property of the thing under test, when it was a property of
-  the instrument reading it, and that is what stopped anyone re-checking it.
-- **The three `$4015` divergences the plan expected to be a DUT defect were the
-  same harness bug.** The evidence pointed at the DUT and the reasoning was
-  sound -- AccuracyCoin's own source states that reads of the APU status register
-  are internal to the 2A03 and do not drive the external data bus, which is
-  exactly what the oracle showed and the DUT did not. Recorded because the
-  *direction* is the finding: a measurement disagreeing with a correct rule can
-  indict the measurement.
 
 ### Added
 
@@ -10054,6 +10081,95 @@ gates.
   `docs/apu-oracle-vs-documentation.md` item 6.3 and its two cross-references.
   Each retraction quotes the wrong text before correcting it, so the record shows
   the claim was made rather than tidily removing it.
+
+### Fixed
+
+- **The MMC3 scanline-IRQ residual closes, and it was ONE CYCLE rather than the
+  one SCANLINE two earlier readings recorded.** `/IRQ` is now a **registered
+  output**: the pending flag is a flip-flop and the CPU samples the pin, so what
+  the CPU sees trails the counter reaching zero by one CPU cycle. blargg's
+  `4-scanline_timing` goes from `$02` -- failing its FIRST assertion -- to
+  `$0C`, so **sub-tests 2 through 11 now pass**, with `1-clocking`,
+  `2-details` and `5-MMC3` still green and `6-MMC3_alt` still failing correctly
+  as the revision this core does not model.
+  - **Why one cycle, from blargg's own arithmetic rather than from tuning.** For
+    sub-test 2 the ROM's `cli` is fetched at cycle 1,250,755, so `end_` runs
+    cli(755-756) nop(757-758) nop(759-760) `inc irq_flag`(761-765). The filtered
+    A12 rise is at 1,250,759. Asserting combinationally raises `/IRQ` at
+    1,250,760 -- inside the second nop -- so the handler beats the `inc`. One
+    cycle later it lands after it, which is what the ROM asks for. A 0..8-cycle
+    sweep picked 1 **uniquely**, and the shape is the evidence: 0 fails at
+    sub-test 2, and 2-5 overshoot to sub-test 3.
+  - **It models a measured hardware effect.** lidnariq's oscilloscope
+    measurement of an MMC3B reports "approximately 69ns from the first time PPU
+    A12 rises to 2.4V until /IRQ falls to 1.0V", about a third of a pixel, and
+    the same thread names the consequence: the delay can push the IRQ into the
+    NEXT instruction for certain alignments. A sub-cycle analog delay becomes a
+    whole-cycle shift at the CPU's sampling instant, which is what a registered
+    output expresses at CPU-cycle resolution.
+  - **Two earlier diagnoses are retracted, both refuted by ROMs.** A
+    flag-vs-zero reload rule took `2-details` from passing to `Fail($07)`
+    against its own sub-test 7; suppressing the pre-render A12 clock fixed
+    sub-test 2 and broke sub-test 8, the 241-clock test. The "one scanline"
+    framing came from diffing the DUT against the ORACLE instead of against the
+    ROM's own boundary -- see the next entry for why that misleads.
+  - `mapper4mmc3irq065` improves from **950 to 570** diverging cycles of
+    178,676; the co-simulation suite holds at 0 failed.
+
+- **Two PPU defects, found on the first day anything consumed A12.** Neither is
+  a cartridge bug and both had been invisible for four releases, because no
+  consumer of the signal existed. The MMC3 gate opened at **10,821 of 178,676
+  cycles diverging**, and the chain narrowed it in five steps: the IRQ period
+  was 568 CPU cycles against the oracle's 909; there were **1,445 filtered A12
+  clocks where ~960 were expected**, so the filter and not the counter; a
+  low-gap histogram put 480 extras at gaps of 5-6 M2 ticks; a per-dot histogram
+  put **all 480 at dot 338, on EVEN scanlines only**; and the address there was
+  `$1002` where a nametable address belongs.
+  - **`dummy_fetch` named the RECORD dots, not the fetch.** It covered dots 337
+    and 339. A fetch is two dots -- 337-338 and 339-340 -- so on the even dots
+    the address fell through every window in `chr_addr_raw` onto the `v_addr`
+    fallback and the PPU presented `v` itself. `v` bit 12 is `fine_y[0]`, which
+    alternates every scanline, which is the exact even/odd pattern measured.
+    Split into `dummy_fetch` (the record) and `dummy_fetch_addr` (the address
+    window), because widening the one gate broke the fetch record.
+  - **The idle dot, same root cause and a second consumer.** With the first fix
+    in, the extras MOVED rather than vanished -- still 1,445, now split
+    965 + 320 + 160 -- and a per-dot histogram put them all at **dot 0**, the
+    only dot of a rendering line that drives no fetch and therefore the only
+    other one reaching the same fallback. This file had already recorded that
+    root cause for the octal latch, and fixing it there did not fix it here.
+
+  After both: filtered clocks **1,445 -> 965, every one at dot 261** (965 =
+  241 x 4 + 1, against the wiki's 241 per frame); IRQ assertions **180 -> 120**
+  against the oracle's 120; interrupts taken **218 -> 158** against 158; work
+  RAM byte-identical; diverging cycles **10,821 -> 950**. `3-A12_clocking`
+  passing is independent confirmation, since it exercises the filter directly.
+
+- **A "declared diagnostic" was a defect in the harness, not in the console --
+  carried for seven releases behind the phrase "by design".** `apuconflict039`'s
+  bus surface was excluded from comparison from v2.6.2 onward, under a note
+  saying it "carries nine divergences by design and is gated on channel levels
+  only". Two things were wrong with that. **Six of the nine had already closed
+  and nobody could see it** -- the stream was denied in both directions, so an
+  entry that improves is as invisible as one that regresses, which is this
+  release's whole thesis. And the **three that remained were neither by design
+  nor the DUT's**: on a cycle where the CPU is held, `tb/cpu_main.cpp` built the
+  `Observable`'s `bus_data` from a stale local (`last_bus_data`) rather than
+  from the RTL's own latch. Taking it from
+  the latch -- `o_dma_wdata` on an OAM write, `o_bus_din` on a DMA read,
+  `o_open_bus` otherwise -- makes the stream **identical on all 357,361
+  overlapping cycles and all 88 checkpoints**. The local is now dead and is
+  deleted. The stream is bus-gated, checkpoint-gated and channel-gated together,
+  and needs no allowance at all. **"By design" is the load-bearing phrase**: it
+  reads as a settled property of the thing under test, when it was a property of
+  the instrument reading it, and that is what stopped anyone re-checking it.
+- **The three `$4015` divergences the plan expected to be a DUT defect were the
+  same harness bug.** The evidence pointed at the DUT and the reasoning was
+  sound -- AccuracyCoin's own source states that reads of the APU status register
+  are internal to the 2A03 and do not drive the external data bus, which is
+  exactly what the oracle showed and the DUT did not. Recorded because the
+  *direction* is the finding: a measurement disagreeing with a correct rule can
+  indict the measurement.
 
 ### Unchanged, and verified rather than asserted
 
@@ -10185,6 +10301,64 @@ gates.
   co-simulation suite goes to **123 passed, 0 failed with ZERO skips** (from 87),
   carrying **51 checkpoint comparisons** where v2.6.6 had none.
 
+### Changed
+
+- **Save states written before v2.6.7 no longer load** (`CPU_SNAPSHOT_VERSION`
+  3 -> 4). This is ADR 0028's stated policy applied, not a lapse: the CPU
+  section carries a strict-equality version check, so a stale blob is refused
+  with a clear error rather than silently misinterpreted as the current layout.
+  The cause is the taken-branch interrupt fix below, whose new field is genuine
+  emulation state read back on the next tick; a restore that dropped it would
+  resume with the NMI edge detector re-armed a cycle early on any snapshot
+  landing inside a taken branch. The same shape as v2.2.3's
+  `PPU_SNAPSHOT_VERSION` 8 -- a schema *gap* closed in a patch release, because
+  the alternative is a save state that reloads into a subtly different console.
+- **The fitter seed moves 3 -> 4**, and the reason is the work-RAM finding
+  rather than the seed. See *Fixed*.
+- **v2.6.6's published slack figures are withdrawn.** It stated worst setup
+  +0.363 ns and worst hold +0.245 ns; two compiles of the byte-identical
+  committed configuration -- one from scratch, one incremental -- produce a
+  byte-identical bitstream and neither reproduces them. The corner hypothesis was
+  checked first and refuted: no corner produces either value. The correct figures
+  are **+0.108 ns setup and +0.042 ns hold** at the binding corner, with
+  `End Point TNS` 0.000 on all 56 rows -- those being **v2.6.6's configuration,
+  re-measured**, not this release's; v2.6.7 carries the Workstream B RTL fix and
+  publishes **+0.086 / +0.096 at seed 3**. The build itself **is** reproducible,
+  and that is now measured rather than argued -- an identical `.rbf` from a clean
+  tree and from an incremental one, for both configurations, so the pinned seed
+  and `NUM_PARALLEL_PROCESSORS 4` do their job. The CHANGELOG's v2.6.6 entry and its
+  release notes are deliberately **not** rewritten, and the withdrawn pair stays
+  visible inside the correction, because deleting it would erase the record that
+  it was claimed.
+- **Caveat C2 CLOSES: the `$4017` inhibit clears the interrupt at write+3**, the
+  documented cycle. A `$4017` write schedules four effects and this core landed
+  all four at the sequencer's maturation -- zeroing the frame counter, committing
+  the mode, applying the inhibit, and clearing the interrupt. Moving all four one
+  cycle later dropped blargg's 2005 APU battery from **11/11 to 4 of 11**,
+  including `04.clock_jitter`, the ROM written to probe that timing. Read as
+  evidence rather than as a dead end, that says the *sequencer's* maturation is
+  where the ROMs want it -- so separating **only** the interrupt clear, one cycle
+  later, lands it at write+3 (nesdev's figure for an APU-aligned write) while the
+  frame counter's zeroing stays put. Two effects of one write, on two different
+  cycles. Measured on `01-basics`: the CPU writes `$C0` at cycle 116,842 and the
+  line now deasserts on the final edge of **116,845**, which is what the oracle's
+  own record shows.
+- **Checkpoint streams go from 11 identical to 52**, of 58 -- all sixteen
+  `instr_test-v5` ROMs, all eleven blargg APU ROMs, and the three checkpoint-7
+  stragglers. Both controls held: blargg stays **11 of 11**, and the per-cycle bus
+  gate still matches on **all 2,680,239** overlapping cycles of `01-basics`, so
+  the CPU-visible behaviour is unchanged. This is not the v2.5.7 compensation
+  trap -- the interrupt *set* path was already correct (655 of 655 checkpoints
+  pass, and those windows contain many set events), so only one edge of one
+  signal moved.
+- **The fitter seed is raised 2 → 3, and named.** The fix adds one register to the
+  frame counter, which moved placement enough to land the framework's HDMI path
+  at **−0.007 ns** at Slow 100C -- seven thousandths of a nanosecond, inside
+  `sys/`, on logic the change does not touch. The `.qsf` has anticipated exactly
+  this since v2.6.6 and prescribes raising the seed and disclosing it rather than
+  re-running until it passes silently. At seed 3 every corner closes: worst setup
+  **+0.086 ns**, worst hold **+0.096 ns**.
+
 ### Fixed
 
 - **The work RAM was 28% of the device, and the comment saying it could be
@@ -10247,64 +10421,6 @@ gates.
   checkpoint 7 went **30 to 3**; the three that passed before were runs too short
   to reach cycle 29,827, which is what made "3 of 33" look like a scatter rather
   than one cause.
-
-### Changed
-
-- **Save states written before v2.6.7 no longer load** (`CPU_SNAPSHOT_VERSION`
-  3 -> 4). This is ADR 0028's stated policy applied, not a lapse: the CPU
-  section carries a strict-equality version check, so a stale blob is refused
-  with a clear error rather than silently misinterpreted as the current layout.
-  The cause is the taken-branch interrupt fix below, whose new field is genuine
-  emulation state read back on the next tick; a restore that dropped it would
-  resume with the NMI edge detector re-armed a cycle early on any snapshot
-  landing inside a taken branch. The same shape as v2.2.3's
-  `PPU_SNAPSHOT_VERSION` 8 -- a schema *gap* closed in a patch release, because
-  the alternative is a save state that reloads into a subtly different console.
-- **The fitter seed moves 3 -> 4**, and the reason is the work-RAM finding
-  rather than the seed. See *Fixed*.
-- **v2.6.6's published slack figures are withdrawn.** It stated worst setup
-  +0.363 ns and worst hold +0.245 ns; two compiles of the byte-identical
-  committed configuration -- one from scratch, one incremental -- produce a
-  byte-identical bitstream and neither reproduces them. The corner hypothesis was
-  checked first and refuted: no corner produces either value. The correct figures
-  are **+0.108 ns setup and +0.042 ns hold** at the binding corner, with
-  `End Point TNS` 0.000 on all 56 rows -- those being **v2.6.6's configuration,
-  re-measured**, not this release's; v2.6.7 carries the Workstream B RTL fix and
-  publishes **+0.086 / +0.096 at seed 3**. The build itself **is** reproducible,
-  and that is now measured rather than argued -- an identical `.rbf` from a clean
-  tree and from an incremental one, for both configurations, so the pinned seed
-  and `NUM_PARALLEL_PROCESSORS 4` do their job. The CHANGELOG's v2.6.6 entry and its
-  release notes are deliberately **not** rewritten, and the withdrawn pair stays
-  visible inside the correction, because deleting it would erase the record that
-  it was claimed.
-- **Caveat C2 CLOSES: the `$4017` inhibit clears the interrupt at write+3**, the
-  documented cycle. A `$4017` write schedules four effects and this core landed
-  all four at the sequencer's maturation -- zeroing the frame counter, committing
-  the mode, applying the inhibit, and clearing the interrupt. Moving all four one
-  cycle later dropped blargg's 2005 APU battery from **11/11 to 4 of 11**,
-  including `04.clock_jitter`, the ROM written to probe that timing. Read as
-  evidence rather than as a dead end, that says the *sequencer's* maturation is
-  where the ROMs want it -- so separating **only** the interrupt clear, one cycle
-  later, lands it at write+3 (nesdev's figure for an APU-aligned write) while the
-  frame counter's zeroing stays put. Two effects of one write, on two different
-  cycles. Measured on `01-basics`: the CPU writes `$C0` at cycle 116,842 and the
-  line now deasserts on the final edge of **116,845**, which is what the oracle's
-  own record shows.
-- **Checkpoint streams go from 11 identical to 52**, of 58 -- all sixteen
-  `instr_test-v5` ROMs, all eleven blargg APU ROMs, and the three checkpoint-7
-  stragglers. Both controls held: blargg stays **11 of 11**, and the per-cycle bus
-  gate still matches on **all 2,680,239** overlapping cycles of `01-basics`, so
-  the CPU-visible behaviour is unchanged. This is not the v2.5.7 compensation
-  trap -- the interrupt *set* path was already correct (655 of 655 checkpoints
-  pass, and those windows contain many set events), so only one edge of one
-  signal moved.
-- **The fitter seed is raised 2 → 3, and named.** The fix adds one register to the
-  frame counter, which moved placement enough to land the framework's HDMI path
-  at **−0.007 ns** at Slow 100C -- seven thousandths of a nanosecond, inside
-  `sys/`, on logic the change does not touch. The `.qsf` has anticipated exactly
-  this since v2.6.6 and prescribes raising the seed and disclosing it rather than
-  re-running until it passes silently. At seed 3 every corner closes: worst setup
-  **+0.086 ns**, worst hold **+0.096 ns**.
 
 ### Known issues
 
@@ -10985,6 +11101,16 @@ for.
 
 ## [2.6.2] - 2026-08-24 - "Witness" (rung 4 closes on blargg's APU battery, and a suite that had been asserting nothing for five releases)
 
+### Added
+
+- `run_nes_result_code` / `CodeVerdict` in `rustynes-test-harness` — the third
+  reader this corpus family needs, keeping `Passed`, `Failed(n)` and
+  `Unresolved` distinct so an exhausted budget can never read as agreement.
+- A `blargg_apu_2005` row in `docs/STATUS.md`'s suite table. The NTSC half of
+  the corpus had no row at all, while the PAL half's row documented the same
+  false-oracle correction in detail — which is part of why the NTSC half went
+  unmigrated for five minor releases.
+
 ### Fixed
 
 - **The NTSC `blargg_apu_2005` suite asserted nothing, and had since it was
@@ -11002,16 +11128,6 @@ for.
   1800-frame budget. The 11/11 figure is unchanged; it is now earned.
   `vacuity_of_the_6000_protocol_on_this_corpus` pins the reason as an executable
   fact rather than a comment.
-
-### Added
-
-- `run_nes_result_code` / `CodeVerdict` in `rustynes-test-harness` — the third
-  reader this corpus family needs, keeping `Passed`, `Failed(n)` and
-  `Unresolved` distinct so an exhausted budget can never read as agreement.
-- A `blargg_apu_2005` row in `docs/STATUS.md`'s suite table. The NTSC half of
-  the corpus had no row at all, while the PAL half's row documented the same
-  false-oracle correction in detail — which is part of why the NTSC half went
-  unmigrated for five minor releases.
 
 ### Added (MiSTer co-simulation DUT — sibling repository)
 
@@ -11355,6 +11471,15 @@ acts on the answer. The emulation core is untouched.
 - `status` in the sprite-eval probe's printout (`sprite_eval_probe.rs`) — the
   `$2002` half of a divergence, next to the `$2004` half it already printed.
 
+### Changed
+
+- **Reads and writes can be placed on different dots in the testbench, and the
+  measurement says they coincide.** `ppufetch` pins the write to dot 2,
+  `ppuscroll` independently rules out dot 0, and `ppuspr020`'s then-residual was
+  unchanged across all eight placements — a hypothesis removed, not a knob
+  tuned. The oracle's two-master-clock write offset is half a dot: below dot
+  resolution, and now demonstrated so.
+
 ### Fixed
 
 - **The DUT's CPU register file was gated by nothing** — every `$2000`–`$2007`
@@ -11365,15 +11490,6 @@ acts on the answer. The emulation core is untouched.
   twelve times. Fixed with `cpu_ce`, a one-clock commit strobe separate from the
   decode; all four sub-dot phases are byte-identical after it, and the pre-fix
   behaviour is CAUGHT by two independent gates.
-
-### Changed
-
-- **Reads and writes can be placed on different dots in the testbench, and the
-  measurement says they coincide.** `ppufetch` pins the write to dot 2,
-  `ppuscroll` independently rules out dot 0, and `ppuspr020`'s then-residual was
-  unchanged across all eight placements — a hypothesis removed, not a knob
-  tuned. The oracle's two-master-clock write offset is half a dot: below dot
-  resolution, and now demonstrated so.
 
 ### Verified
 
@@ -11543,6 +11659,22 @@ acts on the answer. The emulation core is untouched.
 - `make -C tb ppu-fetch-gate` and `tb/fetch_diff.py` in the DUT repository, plus
   a `fetch` gate in the mutation harness.
 
+### Changed
+
+- **nestest's verified window more than doubled, 27,388 -> 59,554 cycles.** It
+  was bounded by a missing peripheral rather than a CPU defect — nestest reads
+  `$2002` at cycle 27,396 and the testbench had no PPU to answer. The bound is
+  now the two-frame golden's length, an artifact budget rather than a wall.
+- `tb/roms/ppufetch.nes` gains a second rendering window at `$2800` with
+  background patterns at `$1000`. Two mutations had come back NOT CAUGHT against
+  a gate that was working correctly, because the ROM held `v[11]` and `ctrl[4]`
+  at zero throughout: the gate was not blind, the stimulus was. Fetch count
+  3,099 -> 6,247, and both mutations to CAUGHT.
+- The fetch comparison is **narrowed to the background window** (dots 1-256 and
+  321-336), excluding sprite fetches (v2.5.7) and the two dummy nametable reads
+  (v2.5.8). Every run prints how many records each side dropped, because a
+  narrowing that is not announced reads as full coverage.
+
 ### Fixed
 
 - **The testbench presented each CPU access two dots early.** A 6502 commits a
@@ -11565,22 +11697,6 @@ acts on the answer. The emulation core is untouched.
   warnings are not denied. CI gains one explicit step per feature.
 - The `nes_golden_export` usage text, which documented neither `--fetch-trace`
   nor any of the four injection flags.
-
-### Changed
-
-- **nestest's verified window more than doubled, 27,388 -> 59,554 cycles.** It
-  was bounded by a missing peripheral rather than a CPU defect — nestest reads
-  `$2002` at cycle 27,396 and the testbench had no PPU to answer. The bound is
-  now the two-frame golden's length, an artifact budget rather than a wall.
-- `tb/roms/ppufetch.nes` gains a second rendering window at `$2800` with
-  background patterns at `$1000`. Two mutations had come back NOT CAUGHT against
-  a gate that was working correctly, because the ROM held `v[11]` and `ctrl[4]`
-  at zero throughout: the gate was not blind, the stimulus was. Fetch count
-  3,099 -> 6,247, and both mutations to CAUGHT.
-- The fetch comparison is **narrowed to the background window** (dots 1-256 and
-  321-336), excluding sprite fetches (v2.5.7) and the two dummy nametable reads
-  (v2.5.8). Every run prints how many records each side dropped, because a
-  narrowing that is not announced reads as full coverage.
 
 ### Fixed (continued)
 
@@ -11666,6 +11782,12 @@ A release-wide sweep of the documents this release touches, and what it found.
 - **`scroll_window_probe.rs`**, the `ppu-state-trace` diagnostic that located the
   fault. Diagnostic only, `#[ignore]`d and feature-gated.
 
+### Changed
+
+- The `ppuscroll` fill is **1 KiB with a page-distinguishing value**. 64 bytes
+  was too small for `v` after rendering, and `value = offset` cannot see a
+  nametable toggle, which moves `v` by ±1024 without changing the low byte.
+
 ### Fixed
 
 - **Toggling rendering now takes effect three dots after the write.** This core
@@ -11684,12 +11806,6 @@ A release-wide sweep of the documents this release touches, and what it found.
   The next instruction overwrites it, and if that byte is a branch *offset* the
   result assembles, runs, and tests nothing. The guard found **two more
   instances** immediately, one in the already-shipped v2.5.2 ROM.
-
-### Changed
-
-- The `ppuscroll` fill is **1 KiB with a page-distinguishing value**. 64 bytes
-  was too small for `v` after rendering, and `value = offset` cannot see a
-  nametable toggle, which moves `v` by ±1024 without changing the low byte.
 
 ### Verified
 
@@ -11716,6 +11832,12 @@ pins the delay only to the documentation's own tolerance.
 - **`docs/rung3-ppu.md`**, written **before** the rung started, fixing which
   fields may *fail* this rung and which may only *explain* a failure.
 
+### Changed
+
+- Mirroring is labelled by **which address line drives CIRAM A10**, not by
+  "horizontal"/"vertical" — the nesdev iNES page prints both words for the same
+  bit.
+
 ### Fixed
 
 - **Four defects in the test ROM, every one found by mutation.** The ROM passed
@@ -11728,12 +11850,6 @@ pins the delay only to the documentation's own tolerance.
 - **Two further coverage gaps, also found by mutation**: the `$2007` increment
   *amount* was never read back, and the masking window was implemented and never
   verified.
-
-### Changed
-
-- Mirroring is labelled by **which address line drives CIRAM A10**, not by
-  "horizontal"/"vertical" — the nesdev iNES page prints both words for the same
-  bit.
 
 ### Verified
 
@@ -11759,31 +11875,8 @@ the interrupt sweep 24/24.
 - **`mister_source_map_audit.rs`**, pinning every citation in the new hardware
   **source map** to a file that exists. Under the firewall those pages are the
   *only* permitted sources, so a dangling citation is a behaviour with no source.
-- **The v2.5.1 -> v2.7.0 programme** ([`to-dos/plans/v2.7.0-mister-core-plan.md`](to-dos/plans/v2.7.0-mister-core-plan.md)),
+- **The v2.5.1 -> v2.7.0 programme** ([`to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md`](to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md)),
   four dated `ref-docs/` research files, and `to-dos/mister/`.
-
-### Fixed
-
-- **A hardware interrupt pushed the wrong return address.** `RTI` returned one
-  byte too high. The cause was a **shared block with two writers**: the generic
-  operand-fetch step advances PC at `tcyc == 1` for every addressing mode except
-  three, and `AM_BRK` was not among them. `BRK` and a hardware interrupt *share*
-  that mode and disagree about it -- `BRK` advances over its second byte, an
-  interrupt does not -- so for `BRK` both writers assigned the same value and the
-  fault was invisible. **`BRK` passing 186/186 is what kept it hidden**: the only
-  opcode exercising the mode was the one on which the defect did not show.
-- **The injection was wired to a dead path.** It first targeted `Bus::poll_nmi` /
-  `poll_irq`, which look like the right functions and are not the ones the
-  production CPU uses -- it samples `nmi_level()` / `irq_level()` every cycle and
-  edge-detects itself. The oracle never took an injected NMI while the DUT always
-  did. Moving it took **IRQ 0/8 to 4/8 and NMI 0/8 to 5/8**.
-- **Second-to-last-cycle interrupt recognition** in the DUT, per the documented
-  rule. It did not move the sweep's numbers and is in because the rule says so;
-  said plainly rather than credited with a fix it did not make.
-- **`mutate.sh` announced a baseline it had not captured.** Sourced from a
-  non-bash shell, `BASH_SOURCE` was unset and `ROOT` resolved to `/`; the `cp`
-  failed and the next line still printed "captured baseline". It now fails there,
-  and the echo is joined to the copy with `&&`.
 
 ### Changed
 
@@ -11807,6 +11900,29 @@ the interrupt sweep 24/24.
 - **nestest 0-diff and the 5 M-cycle window are reclassified, not carried.** Both
   stop at a `$2002` read where *both sides address it* and only the data differs
   -- the DUT has no PPU. They are rung-3 acceptance criteria.
+
+### Fixed
+
+- **A hardware interrupt pushed the wrong return address.** `RTI` returned one
+  byte too high. The cause was a **shared block with two writers**: the generic
+  operand-fetch step advances PC at `tcyc == 1` for every addressing mode except
+  three, and `AM_BRK` was not among them. `BRK` and a hardware interrupt *share*
+  that mode and disagree about it -- `BRK` advances over its second byte, an
+  interrupt does not -- so for `BRK` both writers assigned the same value and the
+  fault was invisible. **`BRK` passing 186/186 is what kept it hidden**: the only
+  opcode exercising the mode was the one on which the defect did not show.
+- **The injection was wired to a dead path.** It first targeted `Bus::poll_nmi` /
+  `poll_irq`, which look like the right functions and are not the ones the
+  production CPU uses -- it samples `nmi_level()` / `irq_level()` every cycle and
+  edge-detects itself. The oracle never took an injected NMI while the DUT always
+  did. Moving it took **IRQ 0/8 to 4/8 and NMI 0/8 to 5/8**.
+- **Second-to-last-cycle interrupt recognition** in the DUT, per the documented
+  rule. It did not move the sweep's numbers and is in because the rule says so;
+  said plainly rather than credited with a fix it did not make.
+- **`mutate.sh` announced a baseline it had not captured.** Sourced from a
+  non-bash shell, `BASH_SOURCE` was unset and `ROOT` resolved to `/`; the `cp`
+  failed and the next line still printed "captured baseline". It now fails there,
+  and the echo is joined to the copy with `&&`.
 
 ### Verified
 
@@ -11978,6 +12094,16 @@ against the sweep: five CAUGHT, two NOT CAUGHT and both explained.
   release-state drift has occupied, each move following the previous one being
   gated.
 
+### Changed
+
+- **`op_e` widened to six bits.** Verilator rejected the 33rd value in a five-bit
+  enum. The rejection is the good outcome: a silently-wrapped enum decodes one
+  opcode as another with no diagnostic anywhere.
+- **A `JSR` arm was dead code, and a mutation is what proved it.** The mutation
+  targeted `store_val`, which the `AM_JSR` bus block never reads — it drives `dout`
+  directly. A mutation that cannot fail is evidence about the code it mutated, not
+  about the test. Removed; re-run against the real site, it diverges.
+
 ### Fixed
 
 - **`JMP` indirect read the wrong pointer**, found by the oracle before any
@@ -11996,16 +12122,6 @@ against the sweep: five CAUGHT, two NOT CAUGHT and both explained.
   **measured**, not carried forward.
 - **A superseded release was called "the current tag"** in `to-dos/ROADMAP.md`, six
   releases stale.
-
-### Changed
-
-- **`op_e` widened to six bits.** Verilator rejected the 33rd value in a five-bit
-  enum. The rejection is the good outcome: a silently-wrapped enum decodes one
-  opcode as another with no diagnostic anywhere.
-- **A `JSR` arm was dead code, and a mutation is what proved it.** The mutation
-  targeted `store_val`, which the `AM_JSR` bus block never reads — it drives `dout`
-  directly. A mutation that cannot fail is evidence about the code it mutated, not
-  about the test. Removed; re-run against the real site, it diverges.
 
 ### Notes
 
@@ -12762,24 +12878,6 @@ They are called out where they appear.
   `(current)` marker, and a renamed CHANGELOG section — each fail the test they
   should and only that test.
 
-### Fixed
-
-- **Two shipped features stop writing empty tables into an untouched config.**
-  (v2.4.0 item D.) `graphics.hd_packs` (v1.5.0) and `graphics.shader_presets`
-  (v1.2.0) both documented a pre-feature config as "byte-identical". Both were
-  byte-identical only until the first save: `#[serde(default)]` is a **load**
-  guarantee, and the TOML serializer emits an empty table for an empty collection.
-  v2.3.9 corrected the prose and deliberately left the behaviour, because changing
-  what a shipped feature writes is a separate decision; this is that decision.
-
-  Both directions are tested, because a one-directional test passes just as happily
-  against a field that never persists anything — and the over-eager direction is
-  the dangerous one: an `is_empty` returning `true` unconditionally would silently
-  discard a user's saved presets on every save, a data-loss bug wearing the shape of
-  a tidiness fix. A third test asserts the property once for **the field that does
-  not exist yet**, since the defect being fixed is precisely "a field was added and
-  the save-side property was not considered".
-
 ### Changed
 
 - **The owed upstream libretro sync is filed, and it was smaller than expected.**
@@ -12827,6 +12925,24 @@ They are called out where they appear.
   §7's mapper entries below the v2.3.4 line are **explicitly not swept** — they
   need a ROM corpus to adjudicate, and asserting them from source alone would be
   the over-claim this catalogue exists to avoid.
+
+### Fixed
+
+- **Two shipped features stop writing empty tables into an untouched config.**
+  (v2.4.0 item D.) `graphics.hd_packs` (v1.5.0) and `graphics.shader_presets`
+  (v1.2.0) both documented a pre-feature config as "byte-identical". Both were
+  byte-identical only until the first save: `#[serde(default)]` is a **load**
+  guarantee, and the TOML serializer emits an empty table for an empty collection.
+  v2.3.9 corrected the prose and deliberately left the behaviour, because changing
+  what a shipped feature writes is a separate decision; this is that decision.
+
+  Both directions are tested, because a one-directional test passes just as happily
+  against a field that never persists anything — and the over-eager direction is
+  the dangerous one: an `is_empty` returning `true` unconditionally would silently
+  discard a user's saved presets on every save, a data-loss bug wearing the shape of
+  a tidiness fix. A third test asserts the property once for **the field that does
+  not exist yet**, since the defect being fixed is precisely "a field was added and
+  the save-side property was not considered".
 
 ## [2.3.9] - 2026-08-20 - "Crucible" (what the gates actually cover)
 
@@ -13526,6 +13642,39 @@ optimization campaign is closed on the strength of three measured rejections.
   `docs/user-guide/analysis-tools.md`. `docs/pixel-provenance.md` was also added to
   the docs-site nav, having been built but unreachable since v2.3.2.
 
+### Changed
+
+- **Upstream libretro `.info` syncs are batched to MINOR releases.** RetroArch
+  reads its copy from `libretro/libretro-super`, which nothing syncs
+  automatically; the next sync is v2.4.0, so that copy reads `v2.3.5` through this
+  line by decision rather than oversight. A stale `display_version` misreports a
+  number — the v2.2.9 incident was a stale **licence**, misreporting the terms of
+  distribution — so licence, supported extensions, and declared-capability changes
+  still sync immediately. Recorded in `docs/libretro/UPSTREAM_SYNC.md`.
+
+- **The Tools and Debug menus are regrouped by task.** Tools had reached twenty flat
+  entries spanning cheats, TAS authoring, media capture, multiplayer, ROM inspection
+  and provenance analysis; Debug listed "CPU" and "Lua Script" as peers in a
+  fifteen-item column. Tools becomes Cheats at the top level, then Movies &
+  Recording, Audio, Input, Game Data, Analysis and HD Pack, with Netplay and
+  RetroAchievements below a separator — they change what the *session* is rather
+  than being tools pointed at the game. Debug splits into Chip State, Memory and
+  Execution, plus Symbols. Emulation's two FDS entries become one Famicom Disk
+  System submenu.
+
+  No entry is removed, none changes what it dispatches, and nothing moves between
+  top-level menus — only the depth at which it sits. The movie transport's gating
+  changes shape but not effect: the ROM/netplay condition moves from deciding
+  whether the submenu can *open* to per-item enabling, so the reachable set is
+  identical but the user can see which entries are unavailable instead of facing one
+  opaque disabled label. `docs/user-guide/menus.md` is corrected, and was already
+  stale before this release touched it — it listed five Tools entries against an
+  actual twenty, and still documented a "Show Debugger" toggle removed in v1.7.1.
+
+- **`MAX_RUN_AHEAD_DEPTH` is shared rather than redeclared.** The Latency Oracle's
+  clamp was a third independent `3`; that constant exists precisely because two
+  earlier caps drifted apart (PR #358).
+
 ### Fixed
 
 - **Pixel Provenance now works.** The v2.3.2 "Lucid" marquee returned an empty
@@ -13690,39 +13839,6 @@ optimization campaign is closed on the strength of three measured rejections.
   hardcoded 60.0988 fps had lost all connection to the constant it was copied from.
   It now uses the console's own `frame_duration`, captured at measurement time.
 
-### Changed
-
-- **Upstream libretro `.info` syncs are batched to MINOR releases.** RetroArch
-  reads its copy from `libretro/libretro-super`, which nothing syncs
-  automatically; the next sync is v2.4.0, so that copy reads `v2.3.5` through this
-  line by decision rather than oversight. A stale `display_version` misreports a
-  number — the v2.2.9 incident was a stale **licence**, misreporting the terms of
-  distribution — so licence, supported extensions, and declared-capability changes
-  still sync immediately. Recorded in `docs/libretro/UPSTREAM_SYNC.md`.
-
-- **The Tools and Debug menus are regrouped by task.** Tools had reached twenty flat
-  entries spanning cheats, TAS authoring, media capture, multiplayer, ROM inspection
-  and provenance analysis; Debug listed "CPU" and "Lua Script" as peers in a
-  fifteen-item column. Tools becomes Cheats at the top level, then Movies &
-  Recording, Audio, Input, Game Data, Analysis and HD Pack, with Netplay and
-  RetroAchievements below a separator — they change what the *session* is rather
-  than being tools pointed at the game. Debug splits into Chip State, Memory and
-  Execution, plus Symbols. Emulation's two FDS entries become one Famicom Disk
-  System submenu.
-
-  No entry is removed, none changes what it dispatches, and nothing moves between
-  top-level menus — only the depth at which it sits. The movie transport's gating
-  changes shape but not effect: the ROM/netplay condition moves from deciding
-  whether the submenu can *open* to per-item enabling, so the reachable set is
-  identical but the user can see which entries are unavailable instead of facing one
-  opaque disabled label. `docs/user-guide/menus.md` is corrected, and was already
-  stale before this release touched it — it listed five Tools entries against an
-  actual twenty, and still documented a "Show Debugger" toggle removed in v1.7.1.
-
-- **`MAX_RUN_AHEAD_DEPTH` is shared rather than redeclared.** The Latency Oracle's
-  clamp was a third independent `3`; that constant exists precisely because two
-  earlier caps drifted apart (PR #358).
-
 ### Documented
 
 - **APU Workstream D is closed.** The 18.7%-of-frame-time figure stands — it is a
@@ -13751,6 +13867,72 @@ optimization campaign is closed on the strength of three measured rejections.
   gating. Full numbers in `docs/performance.md`.
 
 ## [2.3.5] - 2026-08-16 - "Manifest" (what the core declares about itself — and the APU, measured at last)
+
+### Added
+
+- **An APU throughput bench** (`crates/rustynes-apu/benches/apu_throughput.rs`),
+  alongside the CPU's and the PPU's. The APU is **18.7% of frame time** by
+  v2.3.1's per-source-file attribution, and it is the largest core cost that had
+  never been examined — because fat LTO inlines it wholesale into `cpu_clock`, so
+  it does not appear in a symbol profile at all, which is why the ten-candidate
+  v2.3.1 hot-path sweep never reached it. Three workloads (silent floor, all five
+  channels running, and the expansion-audio path), each one NTSC frame of 29,780
+  CPU cycles so the numbers compare directly against the `full_frame` bench the
+  >3% adoption bar is adjudicated on. **81% of the active per-cycle cost is paid
+  with every channel disabled** — the overhead is very largely unconditional.
+
+- **NES Zapper support in the libretro core.** The emulation has existed for a
+  long time — `Nes::set_zapper` resolves the photodiode against the CRT beam —
+  but the wrapper polled joypads only and never implemented
+  `retro_set_controller_port_device`, so light-gun games were unplayable through
+  RetroArch despite being fully emulated. Ports 1 and 2 now offer "NES Zapper"
+  in the Controls menu via `RETRO_ENVIRONMENT_SET_CONTROLLER_INFO`; ports 3 and 4
+  — a Vs. cabinet's SUB console — are advertised pad-only, since a cabinet has no
+  light gun. Off-screen
+  and "reload" reports are forwarded as a trigger pull at a guaranteed-dark
+  position rather than dropped, which is how a real Zapper behaves when pointed
+  away from the television — the mechanism the shoot-off-screen behaviour in
+  those games depends on.
+
+- **The libretro crate's first unit tests** (it had none). Eight, pinning the
+  region/timing derivation, that NTSC is unchanged by it, that Dendy still shares
+  PAL's frame duration — the assumption the region fold depends on — the declared
+  sample rate against the rate the APU is actually built with, the display
+  aspect, and the port-device defaults.
+
+### Changed
+
+- **The APU's default-configuration mix takes a specialized path** (−3.3% to
+  −4.2% on `nes_run_frame_nestest`, across two full replicates). Every CPU cycle
+  at 1.789 MHz, `tick_with_external` evaluated a per-channel `gate` closure
+  branching on `channel_mask`, a per-channel `scale` closure branching on
+  `channel_gain`, a 6-wide `f32` array copy, and a sixth mask test — all of them
+  the identity at the shipped default, which the determinism contract guarantees
+  the oracle never leaves. The specialization hoists that question out of the
+  per-cycle body, the same shape as the PPU fast dot path. `mix()` receives
+  exactly the same five arguments, so output is **byte-identical by
+  construction**; a 2,048-point sweep pins it anyway, and AccuracyCoin holds
+  **141/141** with nestest 0-diff.
+
+  Recorded in `docs/performance.md` with a caveat rather than a clean story: the
+  absolute saving on `nes_run_frame_nestest` (~124 µs) is about **three times**
+  what the standalone APU bench attributes to the change, and ~8× the saving on
+  `flowing_palette` — from a component doing identical work in both. The likely
+  mechanism is an LTO/register-allocation knock-on in `cpu_clock`, which is the
+  same inlining that hid the APU from the profile to begin with. Adopted on the
+  measurement, not on the explanation.
+
+### Documented
+
+- **Why RustyNES does not appear in RetroArch on iOS / iPadOS / tvOS.** Not a
+  build failure: the buildbot carries a valid, current core for every Apple
+  target. iOS cannot download cores, so the App Store build bundles a hardcoded
+  list in `libretro/RetroArch`'s `pkg/apple/update-cores.sh`, and RustyNES is
+  absent from it while every NES competitor is present. The remedy is a one-line
+  upstream addition covering all three Apple platforms. Details and the
+  submission requirements are in `docs/libretro/UPSTREAM_SYNC.md`; the PR is
+  tracked separately, as it too lands in a repository this project does not
+  control.
 
 ### Fixed
 
@@ -13818,72 +14000,6 @@ optimization campaign is closed on the strength of three measured rejections.
   disagreed about the shape of the same frame. Now ≈1.219, and doubled for a Vs.
   cabinet's 512-wide side-by-side present, which a single fixed ratio could not
   have served.
-
-### Added
-
-- **An APU throughput bench** (`crates/rustynes-apu/benches/apu_throughput.rs`),
-  alongside the CPU's and the PPU's. The APU is **18.7% of frame time** by
-  v2.3.1's per-source-file attribution, and it is the largest core cost that had
-  never been examined — because fat LTO inlines it wholesale into `cpu_clock`, so
-  it does not appear in a symbol profile at all, which is why the ten-candidate
-  v2.3.1 hot-path sweep never reached it. Three workloads (silent floor, all five
-  channels running, and the expansion-audio path), each one NTSC frame of 29,780
-  CPU cycles so the numbers compare directly against the `full_frame` bench the
-  >3% adoption bar is adjudicated on. **81% of the active per-cycle cost is paid
-  with every channel disabled** — the overhead is very largely unconditional.
-
-- **NES Zapper support in the libretro core.** The emulation has existed for a
-  long time — `Nes::set_zapper` resolves the photodiode against the CRT beam —
-  but the wrapper polled joypads only and never implemented
-  `retro_set_controller_port_device`, so light-gun games were unplayable through
-  RetroArch despite being fully emulated. Ports 1 and 2 now offer "NES Zapper"
-  in the Controls menu via `RETRO_ENVIRONMENT_SET_CONTROLLER_INFO`; ports 3 and 4
-  — a Vs. cabinet's SUB console — are advertised pad-only, since a cabinet has no
-  light gun. Off-screen
-  and "reload" reports are forwarded as a trigger pull at a guaranteed-dark
-  position rather than dropped, which is how a real Zapper behaves when pointed
-  away from the television — the mechanism the shoot-off-screen behaviour in
-  those games depends on.
-
-- **The libretro crate's first unit tests** (it had none). Eight, pinning the
-  region/timing derivation, that NTSC is unchanged by it, that Dendy still shares
-  PAL's frame duration — the assumption the region fold depends on — the declared
-  sample rate against the rate the APU is actually built with, the display
-  aspect, and the port-device defaults.
-
-### Documented
-
-- **Why RustyNES does not appear in RetroArch on iOS / iPadOS / tvOS.** Not a
-  build failure: the buildbot carries a valid, current core for every Apple
-  target. iOS cannot download cores, so the App Store build bundles a hardcoded
-  list in `libretro/RetroArch`'s `pkg/apple/update-cores.sh`, and RustyNES is
-  absent from it while every NES competitor is present. The remedy is a one-line
-  upstream addition covering all three Apple platforms. Details and the
-  submission requirements are in `docs/libretro/UPSTREAM_SYNC.md`; the PR is
-  tracked separately, as it too lands in a repository this project does not
-  control.
-
-### Changed
-
-- **The APU's default-configuration mix takes a specialized path** (−3.3% to
-  −4.2% on `nes_run_frame_nestest`, across two full replicates). Every CPU cycle
-  at 1.789 MHz, `tick_with_external` evaluated a per-channel `gate` closure
-  branching on `channel_mask`, a per-channel `scale` closure branching on
-  `channel_gain`, a 6-wide `f32` array copy, and a sixth mask test — all of them
-  the identity at the shipped default, which the determinism contract guarantees
-  the oracle never leaves. The specialization hoists that question out of the
-  per-cycle body, the same shape as the PPU fast dot path. `mix()` receives
-  exactly the same five arguments, so output is **byte-identical by
-  construction**; a 2,048-point sweep pins it anyway, and AccuracyCoin holds
-  **141/141** with nestest 0-diff.
-
-  Recorded in `docs/performance.md` with a caveat rather than a clean story: the
-  absolute saving on `nes_run_frame_nestest` (~124 µs) is about **three times**
-  what the standalone APU bench attributes to the change, and ~8× the saving on
-  `flowing_palette` — from a component doing identical work in both. The likely
-  mechanism is an LTO/register-allocation knock-on in `cpu_clock`, which is the
-  same inlining that hid the APU from the profile to begin with. Adopted on the
-  measurement, not on the explanation.
 
 ## [2.3.4] - 2026-08-15 - "Ledger" (mapper coverage + the load path the harness could not see)
 
@@ -13958,6 +14074,8 @@ optimization campaign is closed on the strength of three measured rejections.
   whose mapper or submapper the database changes were run, and none went blank.
 
 ## [2.3.3] - 2026-08-14 - "Cadence" (display pacing + the run-ahead throttle)
+
+**In brief.** Display pacing and the run-ahead throttle. The throttle engages lower, releases without re-engaging and no longer oscillates, depth 3 throttles itself, and display-sync, VRR pacing and the Wayland compositor's refresh are made reliable, with instrumentation for the remaining shudder. A slim run-ahead restore was measured and rejected. Also a security bump of `webbrowser` (RUSTSEC-2026-0257) and corrected perf and BOLT gates.
 
 ### Added
 
@@ -14618,21 +14736,6 @@ panel open.
   Detached windows inherit the main window's theme, zoom, and locale, and open at
   the size their docked window actually had. wasm keeps panels docked.
 
-### Fixed
-
-- **Frame stutter / high produced-interval p99 whenever a debugger or tool panel
-  was open.** The overlay-visible render path held the emulator mutex "until
-  after the present call" — and the *blocking* `Surface::get_current_texture`
-  runs before the egui pass — so the winit thread owned the lock across a
-  swapchain wait, the whole egui build, the encode and the present, while the
-  emulation thread sat parked on `emu.lock()` unable to produce a frame.
-  `render_shell` is split into `run_shell_ui` (locked, needs `&mut Nes`) and
-  `paint_shell` (unlocked GPU work); the guard now covers only the UI build.
-- **`pace_frames` took the emulator mutex on every `about_to_wait` iteration** —
-  a tight spin in the wall-clock regime — which could block the UI thread for a
-  full produce (~4 ms) each time. It now reads the lock-free `EmuControl::has_rom`
-  atomic, falling back to the locked read only when no emulation thread exists.
-
 ### Changed
 
 - **PPU per-dot helpers optimized: −5.13% / −3.51% frame cost** (nestest /
@@ -14658,6 +14761,21 @@ panel open.
   **slower**). Recorded so no contributor optimizes toward it by trading accuracy.
 - **libretro core license declared as `GPLv3`**, matching the notation mesen /
   melonDS / bsnes use (SPDX `GPL-3.0-or-later` stays in the Cargo metadata).
+
+### Fixed
+
+- **Frame stutter / high produced-interval p99 whenever a debugger or tool panel
+  was open.** The overlay-visible render path held the emulator mutex "until
+  after the present call" — and the *blocking* `Surface::get_current_texture`
+  runs before the egui pass — so the winit thread owned the lock across a
+  swapchain wait, the whole egui build, the encode and the present, while the
+  emulation thread sat parked on `emu.lock()` unable to produce a frame.
+  `render_shell` is split into `run_shell_ui` (locked, needs `&mut Nes`) and
+  `paint_shell` (unlocked GPU work); the guard now covers only the UI build.
+- **`pace_frames` took the emulator mutex on every `about_to_wait` iteration** —
+  a tight spin in the wall-clock regime — which could block the UI thread for a
+  full produce (~4 ms) each time. It now reads the lock-free `EmuControl::has_rom`
+  atomic, falling back to the locked read only when no emulation thread exists.
 
 ### Verified (no change required)
 
@@ -14833,16 +14951,12 @@ emulation-core behavior changes** — the `#![no_std]` chip stack, save-state / 
 / netplay formats, and every golden vector are byte-identical, so **AccuracyCoin
 holds 141/141 (100.00%)** and nestest is 0-diff by construction.
 
-### Removed
+### Added
 
-- The `rustynes-monetization` crate and `docs/monetization/` are deleted and the
-  workspace member removed (no emulation crate ever depended on it). The Android
-  paid layer (Play Billing `LicenseManager`, the AppLovin MAX / RevenueCat
-  `MonetizationGate` + ad gates, the demo/paywall UI + strings, AdMob/AppLovin
-  manifest entries, and the billing/ad Gradle deps + BuildConfig keys + the
-  monetization cargo/uniffi tasks) is removed; `MainActivity` no longer gates any
-  feature behind an unlock/demo. The iOS paid layer (the StoreKit `StoreManager`,
-  the `appStore` monetization build channel, billing entitlements) is removed.
+- **ADR 0035** "RustyNES is permanently non-commercial (no monetization)";
+  **ADR 0025** marked Superseded and **ADR 0027** amended (its App-Store §4.7
+  ROM-compliance rules stay — valid for a free app; the ad/ATT/StoreKit-unlock
+  clauses are removed).
 
 ### Changed
 
@@ -14859,12 +14973,16 @@ holds 141/141 (100.00%)** and nestest is 0-diff by construction.
   artifact that mis-renders mid-render `$2006` writes (e.g. Rad Racer). This is
   scheduled to be reworked to be documentation-derived in v2.3.0.
 
-### Added
+### Removed
 
-- **ADR 0035** "RustyNES is permanently non-commercial (no monetization)";
-  **ADR 0025** marked Superseded and **ADR 0027** amended (its App-Store §4.7
-  ROM-compliance rules stay — valid for a free app; the ad/ATT/StoreKit-unlock
-  clauses are removed).
+- The `rustynes-monetization` crate and `docs/monetization/` are deleted and the
+  workspace member removed (no emulation crate ever depended on it). The Android
+  paid layer (Play Billing `LicenseManager`, the AppLovin MAX / RevenueCat
+  `MonetizationGate` + ad gates, the demo/paywall UI + strings, AdMob/AppLovin
+  manifest entries, and the billing/ad Gradle deps + BuildConfig keys + the
+  monetization cargo/uniffi tasks) is removed; `MainActivity` no longer gates any
+  feature behind an unlock/demo. The iOS paid layer (the StoreKit `StoreManager`,
+  the `appStore` monetization build channel, billing entitlements) is removed.
 
 ## [2.2.5] - 2026-08-03 - "Colophon" (provenance, licensing, and documentation integrity)
 
@@ -14873,6 +14991,22 @@ community review of the project's licensing and AI-assisted origins. **Zero
 emulation-core behavior changes**, so **AccuracyCoin holds 141/141 (100.00%)**, nestest is
 0-diff, and the `#![no_std]` chip stack, save-state / TAS / netplay formats, and
 every golden vector are byte-identical to v2.2.4 by construction.
+
+### Added
+
+- **`NOTICE` rewritten** to disclose the behavioral-oracle use of GPL emulators
+  (Mesen2/MesenCE, higan, **GeraNES**, ares, FCEUX, Nestopia UE, puNES — no code
+  incorporated), attribute the incorporated permissive components (emu2413,
+  TriCNES, rcheevos — all MIT, with the MIT text), the bundled fonts (Font Awesome;
+  Press Start 2P / OFL) and test ROMs, and credit the CRT-shader / NTSC-filter
+  visual influences as independent reimplementations. GeraNES (GPL-3.0-only), cited
+  across ~58 files, was previously undisclosed.
+- **New `docs/originality-and-provenance.md`** — an honest account of where
+  RustyNES advances, diverges from, or independently re-derives NES emulation
+  technique, its development timeline, and its full license posture (including that
+  the project is heavily AI-assisted).
+- **Press Start 2P OFL text** added to the Android app assets (it shipped without
+  the required OFL text; desktop and iOS already carried it).
 
 ### Changed
 
@@ -14897,22 +15031,6 @@ every golden vector are byte-identical to v2.2.4 by construction.
   a comparison graphic with inaccurate details, fixed a mislabeled
   ("sub-cycle accuracy") screenshot caption, and synced Acknowledgments with
   `NOTICE`.
-
-### Added
-
-- **`NOTICE` rewritten** to disclose the behavioral-oracle use of GPL emulators
-  (Mesen2/MesenCE, higan, **GeraNES**, ares, FCEUX, Nestopia UE, puNES — no code
-  incorporated), attribute the incorporated permissive components (emu2413,
-  TriCNES, rcheevos — all MIT, with the MIT text), the bundled fonts (Font Awesome;
-  Press Start 2P / OFL) and test ROMs, and credit the CRT-shader / NTSC-filter
-  visual influences as independent reimplementations. GeraNES (GPL-3.0-only), cited
-  across ~58 files, was previously undisclosed.
-- **New `docs/originality-and-provenance.md`** — an honest account of where
-  RustyNES advances, diverges from, or independently re-derives NES emulation
-  technique, its development timeline, and its full license posture (including that
-  the project is heavily AI-assisted).
-- **Press Start 2P OFL text** added to the Android app assets (it shipped without
-  the required OFL text; desktop and iOS already carried it).
 
 ### Fixed
 
@@ -15017,6 +15135,28 @@ each an intentional, oracle-gated change, detailed below.)
   fails a >10% back-to-back slowdown, closing the hole where the loose absolute ceiling
   let a 2.5× slowdown pass.
 
+### Added
+
+- **Two optimizations measured and REJECTED, documented with their numbers**
+  (`docs/performance.md`): `ppu-idle-line-fast` (made the shipped default slower — off)
+  and the P4 `cpu_clock` levers (already implemented; remaining lever ≤1.9%).
+- A **save-state schema audit** standing test (`snapshot_schema_audit.rs`) that fails if
+  a chip field is added without its serializer — the mechanical net that found the v8/v4
+  gaps above.
+- An opt-in **Zapper beam-relative light model** (default off; no pass/fail light-gun ROM
+  exists to adjudicate it) and the Antigravity self-hosted PR reviewer (CI-only).
+
+Full detail: the GitHub Release and `.github/release-notes/v2.2.3.md`.
+
+### Changed
+
+- **Mapper modules renamed for the board they emulate** (`sprintN.rs` → `mNNN_<board>.rs`,
+  27,631 lines, ~110 boards) — proven content-preserving by a byte-for-byte item
+  comparison (930 items, 0 altered) and an identical 172-ID dispatch table.
+- `PPU_SNAPSHOT_VERSION` 7 → 8 **breaks pre-v8 `.rns` save states** (clear
+  `VersionMismatch`, per ADR 0028); movies/netplay re-derive from power-on and are
+  unaffected.
+
 ### Fixed
 
 - **The last two Holy Mapperel residuals are closed — all 17 ROMs report `detail=0000`**:
@@ -15036,28 +15176,6 @@ each an intentional, oracle-gated change, detailed below.)
   v2.1.6 / this line; a new `expansion_level_tripwire` CI test pins them), and the
   expansion-audio snapshot window widened so it actually observes the expansion chip.
 
-### Changed
-
-- **Mapper modules renamed for the board they emulate** (`sprintN.rs` → `mNNN_<board>.rs`,
-  27,631 lines, ~110 boards) — proven content-preserving by a byte-for-byte item
-  comparison (930 items, 0 altered) and an identical 172-ID dispatch table.
-- `PPU_SNAPSHOT_VERSION` 7 → 8 **breaks pre-v8 `.rns` save states** (clear
-  `VersionMismatch`, per ADR 0028); movies/netplay re-derive from power-on and are
-  unaffected.
-
-### Added
-
-- **Two optimizations measured and REJECTED, documented with their numbers**
-  (`docs/performance.md`): `ppu-idle-line-fast` (made the shipped default slower — off)
-  and the P4 `cpu_clock` levers (already implemented; remaining lever ≤1.9%).
-- A **save-state schema audit** standing test (`snapshot_schema_audit.rs`) that fails if
-  a chip field is added without its serializer — the mechanical net that found the v8/v4
-  gaps above.
-- An opt-in **Zapper beam-relative light model** (default off; no pass/fail light-gun ROM
-  exists to adjudicate it) and the Antigravity self-hosted PR reviewer (CI-only).
-
-Full detail: the GitHub Release and `.github/release-notes/v2.2.3.md`.
-
 ## [2.2.2] - 2026-07-21 - "Conduit" (libretro buildbot 10/10 + CI supply-chain hardening + single-source toolchain)
 
 A **build, distribution, and CI-integrity patch**. **Zero emulation-core changes** — no
@@ -15066,6 +15184,28 @@ holds 141/141 (100.00%)** by construction, nestest 0-diff, and `pal_apu_tests` 1
 `visual_regression` / the 60-ROM oracle are unchanged from v2.2.1. The one behavioral
 improvement in a shipped artifact: the libretro **tvOS** core now builds with
 `panic = "abort"` like every other platform.
+
+### Added
+
+- The libretro buildbot recipe (`.gitlab-ci.yml`, issue #311) covering all ten platform
+  jobs, plus libretro core feature completion (native memory-maps for `rcheevos`, an FDS
+  load-path fix + multi-side disk-control, native Game Genie cheats, fast-forward
+  audio-skip).
+
+Full detail: the GitHub Release and `.github/release-notes/v2.2.2.md`.
+
+### Changed
+
+- **One toolchain everywhere: `rust-toolchain.toml`'s `channel` is the single CI source
+  of truth.** `rust-setup` parses it and fails closed; no toolchain version literal
+  remains under `.github/`, and **no `nightly` on any build path** (nightly survives
+  only for `cargo fuzz`).
+- **New `libretro-cross` CI job** cross-checks `rustynes-libretro` against the buildbot
+  ABI families a Linux runner can model (MinGW-Windows, Android/NDK) — the early-warning
+  gate that was previously absent.
+- **Dependabot #313–#315 consolidated** into one reviewed change plus a `cargo update`
+  sweep, no source changes (lz4_flex 0.13 → 0.14 with an explicit `alloc` feature,
+  tokio 1.52.3 → 1.53.1, and the production-dependencies group).
 
 ### Fixed
 
@@ -15091,28 +15231,6 @@ improvement in a shipped artifact: the libretro **tvOS** core now builds with
 - **`dtolnay/rust-toolchain` SHA-pinned** off the moving `@master` branch (it installs
   the compiler and feeds 12 of 19 checkouts), keeping the Dependabot-readable `# v1`
   marker.
-
-### Changed
-
-- **One toolchain everywhere: `rust-toolchain.toml`'s `channel` is the single CI source
-  of truth.** `rust-setup` parses it and fails closed; no toolchain version literal
-  remains under `.github/`, and **no `nightly` on any build path** (nightly survives
-  only for `cargo fuzz`).
-- **New `libretro-cross` CI job** cross-checks `rustynes-libretro` against the buildbot
-  ABI families a Linux runner can model (MinGW-Windows, Android/NDK) — the early-warning
-  gate that was previously absent.
-- **Dependabot #313–#315 consolidated** into one reviewed change plus a `cargo update`
-  sweep, no source changes (lz4_flex 0.13 → 0.14 with an explicit `alloc` feature,
-  tokio 1.52.3 → 1.53.1, and the production-dependencies group).
-
-### Added
-
-- The libretro buildbot recipe (`.gitlab-ci.yml`, issue #311) covering all ten platform
-  jobs, plus libretro core feature completion (native memory-maps for `rcheevos`, an FDS
-  load-path fix + multi-side disk-control, native Game Genie cheats, fast-forward
-  audio-skip).
-
-Full detail: the GitHub Release and `.github/release-notes/v2.2.2.md`.
 
 ## [2.2.1] - 2026-07-15 - Housekeeping patch (dev-tooling archival + dependency consolidation + FDS test corpus)
 

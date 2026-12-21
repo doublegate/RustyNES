@@ -480,8 +480,81 @@ earlier document did.
   delayed-`CopyV` model *superseded*. The current behavior is therefore
   documentation/oracle-derived — it matches the NESdev-documented
   delayed-`CopyV`-during-render timing and is pinned by the MIT AccuracyCoin ROM
-  plus an exact-141/141 CI gate. TriCNES (MIT) is retained as the original
+  plus a CI gate that requires every scored AccuracyCoin test to pass (exact
+  141/141 then; 147/147 since the v3.6.2 re-sync). TriCNES (MIT) is retained as the original
   cross-reference; this is an attribution/fidelity matter, not a GPL one.
+
+### Features we found in no other NES emulator (checked 2026-12-20)
+
+On 2026-12-20 we read the public feature documentation of other emulators and
+tools: READMEs, manuals, websites, release notes and forum posts. We did not
+read any emulator's source; the firewall above applies to this survey too. The
+emulators checked were Mesen2, MesenCE, GeraNES, FCEUX, BizHawk (EmuHawk and
+TAStudio), TetaNES, puNES, Nestopia UE, ares and Nintendulator, plus RetroArch,
+Recalbox, published ghost scripts for FCEUX and BizHawk, and other FPGA NES
+projects. Every page read, with its URL and the verdict for each feature, is in
+[`audits/feature-uniqueness-survey-2026-12-20.md`](audits/feature-uniqueness-survey-2026-12-20.md).
+
+This is a survey of what those documents say on that date. It is not a
+certification. A feature missing from a manual can still exist, and we would
+correct this list if shown otherwise. Features we did find elsewhere (an MCP
+server, a source-level debugger over DAP, headless ROM tests in CI, the HD-pack
+builder, EPSM sound, netplay, shaders and others) are left out of it.
+
+- **Ghost racing** (v3.8.0, `docs/ghost-racing.md`). The recorded run plays on
+  a second emulated console beside yours, frame for frame, and its player's
+  sprites are drawn translucently from that console's own picture data, chosen
+  by a small per-game ghost map. A ghost from an older version is raced only
+  while its checkpoints show it still plays back exactly. *Nearest elsewhere:*
+  per-game Lua scripts that log the player's position each frame and draw a
+  stored sprite there (a Battletoads ghost for FCEUX, a 2008 Blackthorne script,
+  a ghost for one PlayStation game in BizHawk), and a modified Snes9x that
+  composited savestate playthroughs into a video. None of the emulators checked
+  documents a built-in ghost.
+- **Challenges whose times are checked by replay** (v3.8.0). A same-seed file
+  starts two players from the same machine state, and a daily challenge or a
+  shared race through the hosted service lists times that stay claims until
+  **Check** replays the run on the player's own copy of the game; the service
+  holds no ROM and cannot check a run itself. *Nearest elsewhere:* Recalbox
+  Challenges and the Rec0m88 site run challenges with leaderboards and replays.
+  Neither documents a check run by the player on their own copy, and no NES
+  emulator checked has challenges.
+- **The power-on hazard finder** (v3.8.0, `docs/hazards.md`). It runs a ROM from
+  several power-on states, varying RAM, open bus and the CPU/PPU/APU clock
+  alignment, and reports when the runs depend on them, with a read at fault
+  where it can locate one (for RAM and open bus a read shown to matter, not
+  necessarily the first; for alignment the likeliest read, or the write when
+  no read explains it). Reads that come to nothing are not reported. *Nearest elsewhere:* Mesen2's "break on
+  uninitialized memory read" and its highlighting of such reads, which look at
+  RAM in one interactive run.
+- **TAStudio branches with diff and merge** (v3.8.0). Branches form a named tree;
+  two timelines can be compared frame by frame and a range of input copied from
+  one into another, in the panel or from Lua. *Nearest elsewhere:* FCEUX's TAS
+  Editor has a branches tree over ten bookmark slots, and BizHawk's TAStudio has
+  branches that Lua can read and load. Neither documents a diff or a merge.
+- **The latency oracle** (v2.3.6, `docs/latency-oracle.md`). It measures how many
+  frames of input lag a game has and which run-ahead depth removes them. *Nearest
+  elsewhere:* RetroArch documents a manual frame-advance procedure for the same
+  number; we found no emulator that measures it.
+- **The RAM Atlas** (v2.3.6, `docs/ram-atlas.md`). It classifies each byte of
+  work RAM by how it behaves, then pokes the byte and re-runs the same interval to
+  see whether the output changes. *Nearest elsewhere:* RAM search and watch
+  (FCEUX, BizHawk) and Mesen2's memory access counters, which observe but do not
+  test the effect of a byte.
+- **Pixel provenance and the divergence lens** (v2.3.2 to v2.3.8,
+  `docs/pixel-provenance.md`, `docs/divergence-lens.md`). A pixel is traced to
+  the dot, the tile or sprite, and the CPU write behind each byte; and two
+  configurations of one ROM are compared to the first frame, then the first
+  pixel, where they differ. *Nearest elsewhere:* Mesen2's event viewer and PPU
+  viewers show register writes by dot and the tile under the cursor. We found
+  nothing like the two-configuration comparison.
+- **An FPGA core checked cycle by cycle against this emulator** (v2.4.1 on,
+  `docs/mister.md`). A separate MiSTer core, written from documentation, is
+  compared with golden traces from a pinned RustyNES commit, and each gate is
+  shown by mutation to fail before it is trusted. No hardware has run any of
+  its bitstreams. *Nearest elsewhere:* other FPGA NES projects test against
+  their own reference models or frames; we found none paired with a software
+  emulator as a cycle-level oracle.
 
 ### The EPSM's YMF288 (v3.7.5): its sources, as the author states them
 
@@ -700,7 +773,7 @@ expert review.
 | `crates/rustynes-core/src/bus_snapshot.rs` | TriCNES; Mesen2 | Serializes state whose models `bus.rs` attributes (the `uni_oam_*` DMA flags, the controller-strobe commit); the serializer is not itself derived | a module-doc pointer to `bus.rs`'s header, the pattern `apu/src/snapshot.rs` uses |
 | `crates/rustynes-core/src/irq_trace.rs` | TriCNES; Mesen2 | **Comparison.** The trace schema is aligned with the rows the `scripts/mesen2_irq_trace.lua` oracle script emits, and the upstream names label RustyNES's own state for cross-diffs | not attributed |
 | `crates/rustynes-frontend/src/resampler.rs` | Mesen2; ares | **Comparison.** A textbook 4-point Catmull-Rom kernel and the published dynamic-rate-control architecture (Near's DRC article), each said to be "the same shape" as upstream; the file claims no port. It does cite `SoundResampler.cpp` and ares `ruby/audio/audio.cpp` as places that architecture appears, which shows those files were known; it is left as a comparison because the kernel is a published formula and no record (comment, commit or research report) ties the code to either file, unlike `header_editor.rs` and `zwinder.rs`, whose research report records the source being mined. This is the judgement most open to revision; a reviewer who reads it as uncertain would attribute Mesen2 (GPL-3.0-or-later) and ares (ISC). **Revised 2026-12-13 (T-PROV-RESAMPLER): the maintainer read it as uncertain; it is now attributed on uncertainty (below)** | not attributed in #737; attributed since (below) |
-| `crates/rustynes-frontend/src/debugger/header_editor.rs` | FCEUX | **Uncertain.** "Source inspiration: FCEUX `iNesHeaderEditor.cpp`"; the v1.7.0 research report (`to-dos/plans/research/v1.7.0-research-bizhawk-fceux.md`, D1) was mined from FCEUX source and names that file | header, §1, `NOTICE`, `REUSE.toml` |
+| `crates/rustynes-frontend/src/debugger/header_editor.rs` | FCEUX | **Uncertain.** "Source inspiration: FCEUX `iNesHeaderEditor.cpp`"; the v1.7.0 research report (`to-dos/archive/plans/research/v1.7.0-research-bizhawk-fceux.md`, D1) was mined from FCEUX source and names that file | header, §1, `NOTICE`, `REUSE.toml` |
 | `crates/rustynes-core/src/zwinder.rs` | BizHawk | **Uncertain.** A "clean-room port of the `BizHawk` Zwinder concept"; the same research report (F1) was mined from BizHawk source and names `ZwinderBuffer.cs` / `ZwinderStateManager.cs`. BizHawk's top-level LICENSE gives the team's own C# work under MIT and warns that its embedded cores are licensed heterogeneously; the Zwinder classes are frontend code, not a core | header, §1, `NOTICE` (BizHawk entry with its MIT notice), `REUSE.toml` (`AND MIT`) |
 | `crates/rustynes-cpu/tests/opcodes.rs` | Mesen2 | **Comparison.** The test checks the documented power-up `S = $FD` and notes that Mesen2's reset agrees | not attributed |
 | `crates/rustynes-test-harness/tests/audio_expansion.rs` | Mesen2 | **Derived.** The module doc says the targets are "all derived from Mesen2 `NesSoundMixer::GetOutputVolume`", and the comments reproduce its weights and `_volumeLut`. The current VRC6 targets are not Mesen2's: v2.2.7 recalibrated them to ~1.0. The Nestopia / puNES / FCEUX / TetaNES cross-checks are comparisons | header, §1, `NOTICE`, `REUSE.toml` |

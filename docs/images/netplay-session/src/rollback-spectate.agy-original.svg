@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <title>RustyNES — Netplay: rollback and edge spectating (v3.8.0 "Slipstream")</title>
+  <desc>Technical blueprint showing Panel A: two peers (Peer A and Peer B) exchanging inputs with a frame timeline of confirmed and predicted frames, misprediction at frame m, rollback to frame m, and re-simulation to present; Panel B: edge spectating where the host EdgePublisher streams confirmed inputs to the relay at /spectate/&lt;match&gt; fanning out to EdgeSpectator viewers that replay locally; plus Session facts and title block RNE-NET-001.</desc>
+
+  <defs>
+    <pattern id="bp-grid" width="100" height="100" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 20 100 M 40 0 L 40 100 M 60 0 L 60 100 M 80 0 L 80 100 M 0 20 L 100 20 M 0 40 L 100 40 M 0 60 L 100 60 M 0 80 L 100 80"
+            fill="none" stroke="#1a4375" stroke-width="0.6"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#24538c" stroke-width="1.1"/>
+    </pattern>
+
+    <marker id="arrow-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#e8eef6"/>
+    </marker>
+    <marker id="arrow-mint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#8be9a8"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#7ec8ff"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#ffd166"/>
+    </marker>
+
+    <style>
+      text {
+        font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+        fill: #e8eef6;
+      }
+      .panel-title { font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+      .box-title { font-size: 14px; font-weight: 700; }
+      .sub-title { font-size: 13px; font-weight: 700; }
+      .body { font-size: 12.5px; }
+      .small { font-size: 12px; }
+      .muted { fill: #c4d7ee; }
+      .mint { fill: #8be9a8; }
+      .cyan { fill: #7ec8ff; }
+      .amber { fill: #ffd166; }
+      .tb-head { font-size: 14px; font-weight: 700; }
+      .tb-text { font-size: 12.5px; }
+    </style>
+  </defs>
+
+  <!-- Navy blueprint background -->
+  <rect x="0" y="0" width="1600" height="900" fill="#0f2f57"/>
+  <!-- Fine engineering grid inside inner border -->
+  <rect x="28" y="28" width="1544" height="844" fill="url(#bp-grid)"/>
+
+  <!-- Ruler-tick outer and inner engineering frame -->
+  <g id="ruler-border" fill="none" stroke="#e8eef6">
+    <rect x="12" y="12" width="1576" height="876" stroke-width="2"/>
+    <rect x="28" y="28" width="1544" height="844" stroke-width="1.2"/>
+    <!-- Top ruler ticks (x = 40..1560 every 20px; major every 100px) -->
+    <path stroke="#9ec0e6" stroke-width="0.9" d="
+      M 40 12 v 6 M 60 12 v 6 M 80 12 v 6 M 100 12 v 11 M 120 12 v 6 M 140 12 v 6 M 160 12 v 6 M 180 12 v 6 M 200 12 v 11
+      M 220 12 v 6 M 240 12 v 6 M 260 12 v 6 M 280 12 v 6 M 300 12 v 11 M 320 12 v 6 M 340 12 v 6 M 360 12 v 6 M 380 12 v 6 M 400 12 v 11
+      M 420 12 v 6 M 440 12 v 6 M 460 12 v 6 M 480 12 v 6 M 500 12 v 11 M 520 12 v 6 M 540 12 v 6 M 560 12 v 6 M 580 12 v 6 M 600 12 v 11
+      M 620 12 v 6 M 640 12 v 6 M 660 12 v 6 M 680 12 v 6 M 700 12 v 11 M 720 12 v 6 M 740 12 v 6 M 760 12 v 6 M 780 12 v 6 M 800 12 v 11
+      M 820 12 v 6 M 840 12 v 6 M 860 12 v 6 M 880 12 v 6 M 900 12 v 11 M 920 12 v 6 M 940 12 v 6 M 960 12 v 6 M 980 12 v 6 M 1000 12 v 11
+      M 1020 12 v 6 M 1040 12 v 6 M 1060 12 v 6 M 1080 12 v 6 M 1100 12 v 11 M 1120 12 v 6 M 1140 12 v 6 M 1160 12 v 6 M 1180 12 v 6 M 1200 12 v 11
+      M 1220 12 v 6 M 1240 12 v 6 M 1260 12 v 6 M 1280 12 v 6 M 1300 12 v 11 M 1320 12 v 6 M 1340 12 v 6 M 1360 12 v 6 M 1380 12 v 6 M 1400 12 v 11
+      M 1420 12 v 6 M 1440 12 v 6 M 1460 12 v 6 M 1480 12 v 6 M 1500 12 v 11 M 1520 12 v 6 M 1540 12 v 6 M 1560 12 v 6"/>
+    <!-- Bottom ruler ticks -->
+    <path stroke="#9ec0e6" stroke-width="0.9" d="
+      M 40 888 v -6 M 60 888 v -6 M 80 888 v -6 M 100 888 v -11 M 120 888 v -6 M 140 888 v -6 M 160 888 v -6 M 180 888 v -6 M 200 888 v -11
+      M 220 888 v -6 M 240 888 v -6 M 260 888 v -6 M 280 888 v -6 M 300 888 v -11 M 320 888 v -6 M 340 888 v -6 M 360 888 v -6 M 380 888 v -6 M 400 888 v -11
+      M 420 888 v -6 M 440 888 v -6 M 460 888 v -6 M 480 888 v -6 M 500 888 v -11 M 520 888 v -6 M 540 888 v -6 M 560 888 v -6 M 580 888 v -6 M 600 888 v -11
+      M 620 888 v -6 M 640 888 v -6 M 660 888 v -6 M 680 888 v -6 M 700 888 v -11 M 720 888 v -6 M 740 888 v -6 M 760 888 v -6 M 780 888 v -6 M 800 888 v -11
+      M 820 888 v -6 M 840 888 v -6 M 860 888 v -6 M 880 888 v -6 M 900 888 v -11 M 920 888 v -6 M 940 888 v -6 M 960 888 v -6 M 980 888 v -6 M 1000 888 v -11
+      M 1020 888 v -6 M 1040 888 v -6 M 1060 888 v -6 M 1080 888 v -6 M 1100 888 v -11 M 1120 888 v -6 M 1140 888 v -6 M 1160 888 v -6 M 1180 888 v -6 M 1200 888 v -11
+      M 1220 888 v -6 M 1240 888 v -6 M 1260 888 v -6 M 1280 888 v -6 M 1300 888 v -11 M 1320 888 v -6 M 1340 888 v -6 M 1360 888 v -6 M 1380 888 v -6 M 1400 888 v -11
+      M 1420 888 v -6 M 1440 888 v -6 M 1460 888 v -6 M 1480 888 v -6 M 1500 888 v -11 M 1520 888 v -6 M 1540 888 v -6 M 1560 888 v -6"/>
+    <!-- Left ruler ticks (y = 40..860 every 20px; major every 100px) -->
+    <path stroke="#9ec0e6" stroke-width="0.9" d="
+      M 12 40 h 6 M 12 60 h 6 M 12 80 h 6 M 12 100 h 11 M 12 120 h 6 M 12 140 h 6 M 12 160 h 6 M 12 180 h 6 M 12 200 h 11
+      M 12 220 h 6 M 12 240 h 6 M 12 260 h 6 M 12 280 h 6 M 12 300 h 11 M 12 320 h 6 M 12 340 h 6 M 12 360 h 6 M 12 380 h 6 M 12 400 h 11
+      M 12 420 h 6 M 12 440 h 6 M 12 460 h 6 M 12 480 h 6 M 12 500 h 11 M 12 520 h 6 M 12 540 h 6 M 12 560 h 6 M 12 580 h 6 M 12 600 h 11
+      M 12 620 h 6 M 12 640 h 6 M 12 660 h 6 M 12 680 h 6 M 12 700 h 11 M 12 720 h 6 M 12 740 h 6 M 12 760 h 6 M 12 780 h 6 M 12 800 h 11
+      M 12 820 h 6 M 12 840 h 6 M 12 860 h 6"/>
+    <!-- Right ruler ticks -->
+    <path stroke="#9ec0e6" stroke-width="0.9" d="
+      M 1588 40 h -6 M 1588 60 h -6 M 1588 80 h -6 M 1588 100 h -11 M 1588 120 h -6 M 1588 140 h -6 M 1588 160 h -6 M 1588 180 h -6 M 1588 200 h -11
+      M 1588 220 h -6 M 1588 240 h -6 M 1588 260 h -6 M 1588 280 h -6 M 1588 300 h -11 M 1588 320 h -6 M 1588 340 h -6 M 1588 360 h -6 M 1588 380 h -6 M 1588 400 h -11
+      M 1588 420 h -6 M 1588 440 h -6 M 1588 460 h -6 M 1588 480 h -6 M 1588 500 h -11 M 1588 520 h -6 M 1588 540 h -6 M 1588 560 h -6 M 1588 580 h -6 M 1588 600 h -11
+      M 1588 620 h -6 M 1588 640 h -6 M 1588 660 h -6 M 1588 680 h -6 M 1588 700 h -11 M 1588 720 h -6 M 1588 740 h -6 M 1588 760 h -6 M 1588 780 h -6 M 1588 800 h -11
+      M 1588 820 h -6 M 1588 840 h -6 M 1588 860 h -6"/>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- PANEL A: TWO PEERS (PEER A AND PEER B) + ROLLBACK FRAME TIMELINE      -->
+  <!-- ===================================================================== -->
+  <g id="panel-a">
+    <rect x="44" y="44" width="1512" height="370" fill="#0d294d" fill-opacity="0.72" stroke="#e8eef6" stroke-width="1.5"/>
+    <rect x="44" y="44" width="1512" height="32" fill="#153c6e" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="60" y="65" class="panel-title">Panel A: two peers (Peer A and Peer B)</text>
+
+    <!-- PEER A -->
+    <rect x="64" y="90" width="476" height="102" fill="#113460" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="80" y="112" class="box-title">Peer A</text>
+    <!-- Peer A internal pipeline -->
+    <rect x="80" y="126" width="108" height="48" fill="#0f2f57" stroke="#9ec0e6" stroke-width="1.2"/>
+    <text x="134" y="154" text-anchor="middle" class="body">local input</text>
+    <line x1="188" y1="150" x2="214" y2="150" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+
+    <rect x="216" y="126" width="144" height="48" fill="#0f2f57" stroke="#7ec8ff" stroke-width="1.4"/>
+    <text x="288" y="154" text-anchor="middle" class="body cyan">RollbackSession</text>
+    <line x1="360" y1="150" x2="386" y2="150" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+
+    <rect x="388" y="126" width="136" height="48" fill="#0f2f57" stroke="#9ec0e6" stroke-width="1.2"/>
+    <text x="456" y="154" text-anchor="middle" class="body">emulator core</text>
+
+    <!-- PEER B -->
+    <rect x="1060" y="90" width="476" height="102" fill="#113460" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="1076" y="112" class="box-title">Peer B</text>
+    <!-- Peer B internal pipeline -->
+    <rect x="1076" y="126" width="108" height="48" fill="#0f2f57" stroke="#9ec0e6" stroke-width="1.2"/>
+    <text x="1130" y="154" text-anchor="middle" class="body">local input</text>
+    <line x1="1184" y1="150" x2="1210" y2="150" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+
+    <rect x="1212" y="126" width="144" height="48" fill="#0f2f57" stroke="#7ec8ff" stroke-width="1.4"/>
+    <text x="1284" y="154" text-anchor="middle" class="body cyan">RollbackSession</text>
+    <line x1="1356" y1="150" x2="1382" y2="150" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+
+    <rect x="1384" y="126" width="136" height="48" fill="#0f2f57" stroke="#9ec0e6" stroke-width="1.2"/>
+    <text x="1452" y="154" text-anchor="middle" class="body">emulator core</text>
+
+    <!-- Bidirectional input exchange between Peer A and Peer B -->
+    <text x="800" y="102" text-anchor="middle" class="body">Peers send each other their inputs every frame</text>
+    <line x1="548" y1="118" x2="1050" y2="118" stroke="#e8eef6" stroke-width="1.8" marker-end="url(#arrow-light)"/>
+    <text x="800" y="144" text-anchor="middle" class="small muted">un-acknowledged inputs are resent</text>
+    <line x1="1052" y1="164" x2="550" y2="164" stroke="#e8eef6" stroke-width="1.8" marker-end="url(#arrow-light)"/>
+    <text x="800" y="188" text-anchor="middle" class="small muted">sealed with a per-session key</text>
+
+    <!-- Frame Timeline Section (left/center bottom of Panel A) -->
+    <!-- Misprediction callout above frame m (cell 4, center x=431) -->
+    <text x="431" y="220" text-anchor="middle" class="body amber">Misprediction: a real input contradicts a prediction used at frame m</text>
+    <line x1="431" y1="232" x2="431" y2="270" stroke="#ffd166" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+
+    <!-- Bracket: confirmed (cells 0..3: x=82..390) -->
+    <text x="236" y="250" text-anchor="middle" class="sub-title mint">confirmed</text>
+    <path d="M 82 270 L 82 262 L 390 262 L 390 270" fill="none" stroke="#8be9a8" stroke-width="1.4"/>
+
+    <!-- Bracket: predicted (cells 5..10: x=472..936) -->
+    <text x="704" y="250" text-anchor="middle" class="sub-title cyan">predicted</text>
+    <path d="M 472 270 L 472 262 L 936 262 L 936 270" fill="none" stroke="#7ec8ff" stroke-width="1.4"/>
+
+    <!-- 12 Frame Cells: pitch 78px (width 74px, gap 4px), x=82..1014, y=276..312 -->
+    <!-- Confirmed frames (0..3) -->
+    <rect x="82"  y="276" width="74" height="36" fill="#144959" stroke="#8be9a8" stroke-width="1.5"/>
+    <rect x="160" y="276" width="74" height="36" fill="#144959" stroke="#8be9a8" stroke-width="1.5"/>
+    <rect x="238" y="276" width="74" height="36" fill="#144959" stroke="#8be9a8" stroke-width="1.5"/>
+    <rect x="316" y="276" width="74" height="36" fill="#144959" stroke="#8be9a8" stroke-width="1.5"/>
+
+    <!-- Frame m (cell 4, x=394..468, center 431) -->
+    <rect x="394" y="276" width="74" height="36" fill="#543612" stroke="#ffd166" stroke-width="2.2"/>
+    <text x="431" y="299" text-anchor="middle" class="small amber" font-weight="700">frame m</text>
+
+    <!-- Predicted frames (5..10) -->
+    <rect x="472" y="276" width="74" height="36" fill="#173d6c" stroke="#7ec8ff" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <rect x="550" y="276" width="74" height="36" fill="#173d6c" stroke="#7ec8ff" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <rect x="628" y="276" width="74" height="36" fill="#173d6c" stroke="#7ec8ff" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <rect x="706" y="276" width="74" height="36" fill="#173d6c" stroke="#7ec8ff" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <rect x="784" y="276" width="74" height="36" fill="#173d6c" stroke="#7ec8ff" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <rect x="862" y="276" width="74" height="36" fill="#173d6c" stroke="#7ec8ff" stroke-width="1.4" stroke-dasharray="5,3"/>
+
+    <!-- Present frame (cell 11, x=940..1014, center 977) -->
+    <rect x="940" y="276" width="74" height="36" fill="#1d4d82" stroke="#e8eef6" stroke-width="2.2"/>
+    <text x="977" y="299" text-anchor="middle" class="small" font-weight="700">present</text>
+
+    <!-- Inner U-loop: Rollback from present back to frame m (no crossings) -->
+    <path d="M 964 316 L 964 334 L 444 334 L 444 318" fill="none" stroke="#ffd166" stroke-width="2" marker-end="url(#arrow-amber)"/>
+    <text x="704" y="358" text-anchor="middle" class="body amber">Rollback: restore the snapshot of frame m</text>
+
+    <!-- Outer U-loop: Re-simulation from frame m forward to present (no crossings) -->
+    <path d="M 418 316 L 418 378 L 990 378 L 990 318" fill="none" stroke="#7ec8ff" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+    <text x="704" y="400" text-anchor="middle" class="body cyan">re-run frames m to the present, re-predicting</text>
+
+    <!-- Panel A mechanics summary box (right bottom of Panel A) -->
+    <rect x="1060" y="210" width="476" height="190" fill="#113460" stroke="#9ec0e6" stroke-width="1.2"/>
+    <text x="1076" y="232" class="small"><tspan font-weight="700" fill="#7ec8ff">Prediction:</tspan> a remote input not yet received is predicted</text>
+    <text x="1076" y="258" class="small"><tspan font-weight="700" fill="#8be9a8">Confirmation:</tspan> a frame is confirmed once every player's real</text>
+    <text x="1076" y="278" class="small muted">input for it is known; confirming re-runs nothing</text>
+    <text x="1076" y="306" class="small"><tspan font-weight="700" fill="#ffd166">Stall:</tspan> a peer too far ahead of the confirmed frame runs</text>
+    <text x="1076" y="326" class="small muted">no frame that tick</text>
+    <text x="1076" y="354" class="small"><tspan font-weight="700" fill="#e8eef6">Rollback window:</tspan> 8 frames; each frame entry holds a full</text>
+    <text x="1076" y="374" class="small muted">core snapshot (about 256 KiB) and a gameplay digest</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- PANEL B: EDGE SPECTATING (v3.7.0, PROTOCOL 10)                        -->
+  <!-- ===================================================================== -->
+  <g id="panel-b">
+    <rect x="44" y="428" width="1512" height="274" fill="#0d294d" fill-opacity="0.72" stroke="#e8eef6" stroke-width="1.5"/>
+    <rect x="44" y="428" width="1512" height="32" fill="#153c6e" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="60" y="449" class="panel-title">Panel B: edge spectating (v3.7.0, protocol 10)</text>
+
+    <!-- Stage 1: Host EdgePublisher -->
+    <rect x="64" y="472" width="292" height="218" fill="#113460" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="80" y="496" class="box-title">Host: EdgePublisher</text>
+    <text x="80" y="522" class="small mint">Confirmed inputs only:</text>
+    <text x="80" y="542" class="small muted">never a frame, a sample or a state</text>
+    <line x1="80" y1="558" x2="340" y2="558" stroke="#456e9e" stroke-width="1"/>
+    <text x="80" y="580" class="small">First message: Sync</text>
+    <text x="80" y="600" class="small muted">identity (ROM, configuration,</text>
+    <text x="80" y="620" class="small muted">emulation epoch), 89 bytes</text>
+    <text x="80" y="648" class="small">Then: ConfirmedInputs (tag 10)</text>
+    <text x="80" y="668" class="small muted">in batches of 8 frames</text>
+
+    <!-- Stream Arrow: Host -> Relay -->
+    <text x="488" y="520" text-anchor="middle" class="small">First: Sync (89 bytes)</text>
+    <text x="488" y="542" text-anchor="middle" class="small mint" font-weight="700">ConfirmedInputs (tag 10)</text>
+    <text x="488" y="562" text-anchor="middle" class="small muted">batches of 8 frames</text>
+    <line x1="360" y1="580" x2="614" y2="580" stroke="#8be9a8" stroke-width="2.2" marker-end="url(#arrow-mint)"/>
+    <text x="488" y="604" text-anchor="middle" class="small muted">relay accepts up to</text>
+    <text x="488" y="624" text-anchor="middle" class="small muted">64 frames per batch</text>
+
+    <!-- Stage 2: Edge Relay (/spectate/<match>) -->
+    <rect x="620" y="472" width="336" height="218" fill="#113460" stroke="#7ec8ff" stroke-width="1.8"/>
+    <text x="636" y="496" class="box-title cyan">The relay: /spectate/&lt;match&gt;</text>
+    <text x="636" y="524" class="small muted">Hosted service route /spectate/&lt;match&gt;</text>
+    <text x="636" y="544" class="small">One Durable Object per match</text>
+    <!-- Visual append-only log blocks -->
+    <g fill="#144959" stroke="#8be9a8" stroke-width="1.2">
+      <rect x="636" y="562" width="38" height="22"/>
+      <rect x="680" y="562" width="38" height="22"/>
+      <rect x="724" y="562" width="38" height="22"/>
+      <rect x="768" y="562" width="38" height="22"/>
+      <rect x="812" y="562" width="38" height="22"/>
+      <rect x="856" y="562" width="38" height="22" fill="#173d6c" stroke="#7ec8ff" stroke-dasharray="3,2"/>
+    </g>
+    <text x="636" y="612" class="small">Keeps the log and appends a batch</text>
+    <text x="636" y="632" class="small muted">only if it continues the log</text>
+    <text x="636" y="666" class="sub-title amber">Up to 200 viewers per match</text>
+
+    <!-- Fan-out bus: Relay -> Viewers -->
+    <path d="M 956 580 L 986 580" fill="none" stroke="#8be9a8" stroke-width="2"/>
+    <path d="M 986 502 L 986 658" fill="none" stroke="#8be9a8" stroke-width="2"/>
+    <line x1="986" y1="502" x2="1142" y2="502" stroke="#8be9a8" stroke-width="2" marker-end="url(#arrow-mint)"/>
+    <line x1="986" y1="580" x2="1142" y2="580" stroke="#8be9a8" stroke-width="2" marker-end="url(#arrow-mint)"/>
+    <line x1="986" y1="658" x2="1142" y2="658" stroke="#8be9a8" stroke-width="2" marker-end="url(#arrow-mint)"/>
+
+    <!-- Fan-out stream labels cleanly placed between branches -->
+    <text x="1066" y="524" text-anchor="middle" class="small">identity, then the</text>
+    <text x="1066" y="544" text-anchor="middle" class="small">whole log from</text>
+    <text x="1066" y="564" text-anchor="middle" class="small">frame 0</text>
+
+    <text x="1066" y="614" text-anchor="middle" class="small mint">then the live feed</text>
+    <text x="1066" y="636" text-anchor="middle" class="small muted">up to 200 viewers</text>
+
+    <!-- Stage 3: Viewers (EdgeSpectator) -->
+    <rect x="1148" y="472" width="388" height="60" fill="#113460" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="1164" y="495" class="sub-title">EdgeSpectator</text>
+    <text x="1164" y="517" class="small muted">Runs its own core from power-on</text>
+
+    <rect x="1148" y="550" width="388" height="60" fill="#113460" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="1164" y="573" class="sub-title">EdgeSpectator</text>
+    <text x="1164" y="595" class="small muted">Predicts nothing and never rolls back</text>
+
+    <rect x="1148" y="628" width="388" height="60" fill="#113460" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="1164" y="651" class="sub-title">EdgeSpectator</text>
+    <text x="1164" y="673" class="small muted">Seek and rewind using a keyframe every 300 frames</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM LEFT: SESSION FACTS (crates/rustynes-netplay)                  -->
+  <!-- ===================================================================== -->
+  <g id="session-facts">
+    <rect x="44" y="716" width="1076" height="140" fill="#0d294d" fill-opacity="0.82" stroke="#e8eef6" stroke-width="1.5"/>
+    <rect x="44" y="716" width="1076" height="28" fill="#153c6e" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="60" y="735" class="sub-title">Session facts (crates/rustynes-netplay)</text>
+
+    <!-- Column 1 -->
+    <text x="60" y="768" class="small">Netplay protocol 10, Sync magic "RN10"</text>
+    <text x="60" y="790" class="small">Emulation epoch 14: a peer of another epoch is refused with a reason</text>
+    <text x="60" y="812" class="small">2 to 4 players (MAX_PLAYERS = 4)</text>
+    <text x="60" y="834" class="small">Transport: UDP on desktop and mobile, WebRTC data channels in the browser</text>
+
+    <!-- Vertical divider -->
+    <line x1="572" y1="752" x2="572" y2="848" stroke="#456e9e" stroke-width="1"/>
+
+    <!-- Column 2 -->
+    <text x="588" y="768" class="small">Native datagrams after handshake sealed with a per-session key (protocol 9 and later)</text>
+    <text x="588" y="790" class="small">Defaults: input delay 2 frames, rollback window 8 frames, checksum every 30 frames</text>
+    <text x="588" y="812" class="small">Each rollback entry: full core snapshot (about 256 KiB) and a gameplay digest</text>
+    <text x="588" y="834" class="small">Determinism: same seed + ROM + inputs = bit-identical frames on every peer</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM RIGHT: ENGINEERING TITLE BLOCK                                 -->
+  <!-- ===================================================================== -->
+  <g id="title-block">
+    <rect x="1136" y="716" width="420" height="140" fill="#0c2647" stroke="#e8eef6" stroke-width="2"/>
+    <!-- Horizontal dividers -->
+    <line x1="1136" y1="752" x2="1556" y2="752" stroke="#e8eef6" stroke-width="1.2"/>
+    <line x1="1136" y1="792" x2="1556" y2="792" stroke="#e8eef6" stroke-width="1.2"/>
+    <line x1="1136" y1="824" x2="1556" y2="824" stroke="#e8eef6" stroke-width="1.2"/>
+    <!-- Vertical dividers for rows 1 and 4 -->
+    <line x1="1340" y1="716" x2="1340" y2="752" stroke="#e8eef6" stroke-width="1.2"/>
+    <line x1="1340" y1="824" x2="1340" y2="856" stroke="#e8eef6" stroke-width="1.2"/>
+
+    <text x="1148" y="739" class="tb-text"><tspan font-weight="700">PROJECT:</tspan> RustyNES</text>
+    <text x="1352" y="739" class="tb-text"><tspan font-weight="700">DRAWING NO:</tspan> RNE-NET-001</text>
+
+    <text x="1148" y="777" class="tb-head">TITLE: Netplay: rollback and edge spectating</text>
+
+    <text x="1148" y="813" class="tb-text"><tspan font-weight="700">VERSION:</tspan> v3.8.0 "Slipstream"</text>
+
+    <text x="1148" y="845" class="tb-text"><tspan font-weight="700">DATE:</tspan> 2026-12-20</text>
+    <text x="1352" y="845" class="tb-text"><tspan font-weight="700">LICENSE:</tspan> GPL-3.0-only</text>
+  </g>
+</svg>

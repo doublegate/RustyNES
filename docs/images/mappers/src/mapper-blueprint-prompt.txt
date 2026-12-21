@@ -1,0 +1,19 @@
+SPDX-FileCopyrightText: 2026 DoubleGate
+SPDX-License-Identifier: GPL-3.0-or-later
+
+The prompt given to the agy CLI (print mode) for src/mapper-blueprint.svg: a style block, then a fact sheet written from the code and docs.
+
+You are drawing ONE technical illustration as a single standalone SVG file. Output ONLY the SVG markup (starting with <svg and ending with </svg>), nothing before or after, no code fences, do not write any files, do not run any tools, do not read any files.
+
+Style (match exactly): a dark-blue engineering blueprint. Background #0b2444 with a faint square grid (minor 20 px lines #e8eef6 at opacity 0.07, major 100 px lines at opacity 0.14). Line work and text in #e8eef6, secondary text #c8dcf2, panel fills #123663 and #0f2f57, accent strokes #1a4a82. Font: font-family="DejaVu Sans, Arial, sans-serif"; monospace text font-family="DejaVu Sans Mono, monospace". All labels are real <text> elements (no paths for text). Title block in the bottom-right corner, engineering-drawing style, with the drawing title, "RustyNES v3.8.0", a drawing number given below, and "Not to scale" where stated.
+Size: width="1600" height="1000" viewBox="0 0 1600 1000". Minimum font size 13 px, titles 22-28 px.
+Hard rules: no text may be crossed, touched or covered by any line, arrow, box border or other text; leave at least 6 px clear around every label. Every arrow must start and end at the box it names. Do not invent any number, name or fact: use ONLY the facts below, word for word where a number is given; if something is not in the facts, leave it out. No logos, no game art, no company marks, no pictures of consoles or cartridges.
+Include <title> and <desc> elements.
+
+FACTS:
+Drawing title: "Mappers: banking, nametables and IRQ paths". Drawing number: RNE-MAP-001.
+Panel 1 "What a mapper decides" (center): the cartridge board is one Rust object, Box<dyn Mapper>, owned by the system bus. CPU side: cpu_read / cpu_write for $4020-$FFFF (typically switchable 8 KiB or 16 KiB program-ROM banks at $8000-$FFFF and work RAM at $6000-$7FFF); notify_cpu_cycle every CPU cycle. PPU side: ppu_read / ppu_write for $0000-$1FFF (switchable 1, 2, 4 or 8 KiB CHR banks); nametable_fetch / nametable_write for $2000-$2FFF when the board answers nametables itself; otherwise the mirroring it reports picks a 1 KiB page of the console's 2 KiB CIRAM. Outputs: irq_pending to the CPU's IRQ line; mix_audio to the APU mix.
+Panel 2 "Mirroring" (five small 2x2 grids of the logical tables $2000 $2400 / $2800 $2C00): Horizontal: A A / B B. Vertical: A B / A B. Single-screen A: all A. Single-screen B: all B. Four screens: A B / C D where C and D are the extra 2 KiB the bus supplies for $2800-$2FFF (since v3.8.0).
+Panel 3 "IRQ counter families": (1) none: NROM, UxROM, AxROM, MMC1, CNROM and others. (2) PPU A12 rising edges, filtered inside the mapper: MMC3 and its clones (eight rises per rendered line; the filter counts one). (3) PPU read watching: MMC5 detects a scanline from three reads of one nametable address. (4) CPU cycle counters: VRC2/4/6/7, Sunsoft FME-7, Namco 163 and others.
+Panel 4 "Tiers at v3.8.0": 265 mapper families: 51 Core, 130 Curated, 84 BestEffort; 181 accuracy-gated.
+Panel 5 "Bus conflicts": on discrete boards a register write meets the program-ROM byte at the same address, and the board sees the AND of the two.

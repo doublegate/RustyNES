@@ -1,8 +1,17 @@
 # RustyNES MiSTer core — sprint plan
 
-## v3.1 → v4.0 (current, 2026-10-07)
+> **Summary (v3.8.0, 2026-12-20).** M21 to M27 are released (sibling v3.1.0 to
+> v3.7.0; M23 slipped to v3.4.0). M28, Phase F4c, is built and waits for the
+> sibling's v3.8.0 release. Next: M29, the RTL feature freeze (v3.9.0), then
+> M16, the board session, on the frozen pair, M20, the contribution decision,
+> and M30, feature parity, at v4.0.0. **No hardware has run any bitstream**
+> (ADR 0043). Ticket detail: [`TASKS.md`](TASKS.md) and the `T-MISTER-*` rows
+> of [`../ROADMAP.md`](../ROADMAP.md).
 
-One release per phase step. The release plans in `to-dos/plans/` carry the
+## v3.1 → v4.0 (current; statuses updated 2026-12-20)
+
+One release per phase step. The release plans in `to-dos/plans/` (shipped ones in
+`to-dos/archive/plans/`) carry the
 gates per row. Decisions D1-D29 are tabled in
 [`v3.1-to-v4.0-line-plan.md`](../plans/v3.1-to-v4.0-line-plan.md).
 
@@ -13,15 +22,15 @@ The rows are in execution order.
 
 | Sprint | Release | Deliverable | Gate | Status |
 |---|---|---|---|---|
-| M21 | v3.1.0 | RTL-1, RTL-5, RTL-10; TL-1; the self-hosted ladder runner (D16); Phase S documents (SUB-1, SUB-2, SUB-5) | Each RTL item measured per cycle; the runner runs one PR's ladder end to end; `contribution_checklist_audit.rs` green | — |
-| M22 | v3.2.0 | Phase F1: options, SUROM/SXROM, about ten cheap families, paddle, Four Score, cheats | Per family: bus, checkpoint and commercial-frame gates, a caught mutant; one seed sweep | — |
-| M23 | v3.3.0 | Phase F2: the arbiter, DDR3, save states, rewind, the real `hps_io`; off-die becomes the headline (D4) | Save states oracle-gated by a round trip; no SDRAM request over budget | — |
-| M24 | v3.4.0 | Phase F3a: MMC2/4, FME-7/5B, VRC2/4, the Zapper | As M22, plus audio gates | — |
-| M25 | v3.5.0 | Phase F3b: MMC5, N163, VRC6, VRC7, Bandai FCG, expansion audio, Famicom peripherals | As M24 | — |
-| M26 | v3.6.0 | Phase F4a: PAL and Dendy, VMODE | PAL goldens gated | — |
-| M27 | v3.7.0 | Phase F4b: FDS with its audio | FDS goldens gated; a disk write round-tripped through the HPS | — |
-| M28 | v3.8.0 | Phase F4c: NSF, Vs. System, band-limited audio | Each gated against the oracle | — |
-| M29 | v3.9.0 | **The RTL feature freeze** (D29); the parity re-measure; the RC pair the board session runs on | Two clean compiles of each build byte-identical; the freeze recorded | — |
+| M21 | v3.1.0 | RTL-1, RTL-5, RTL-10; TL-1; the self-hosted ladder runner (D16); Phase S documents (SUB-1, SUB-2, SUB-5) | Each RTL item measured per cycle; the runner runs one PR's ladder end to end; `contribution_checklist_audit.rs` green | **Released in sibling v3.1.0** "Bellwether" (2026-10-08): RTL-1, RTL-10 and TL-1 are recorded in its CHANGELOG; RTL-5, the runner (D16) and SUB-1/2/5 are not named there |
+| M22 | v3.2.0 | Phase F1: options, SUROM/SXROM, about ten cheap families, paddle, Four Score, cheats | Per family: bus, checkpoint and commercial-frame gates, a caught mutant; one seed sweep | **Released in sibling v3.2.0** "Confluence" (2026-10-15): fifteen mapper numbers plus SUROM, the Four Score, the Arkanoid controller, Game Genie cheats, the sprite limit and `.pal` palettes |
+| M23 | v3.3.0 | Phase F2: the arbiter, DDR3, save states, rewind, the real `hps_io`; off-die becomes the headline (D4) | Save states oracle-gated by a round trip; no SDRAM request over budget | **Released in sibling v3.4.0** "Waypoint" (2026-10-18), not v3.3.0 (moved, `VERSION-PLAN.md`): the arbiter, DDR3 save states, rewind and the real `hps_io` |
+| M24 | v3.4.0 | Phase F3a: MMC2/4, FME-7/5B, VRC2/4, the Zapper | As M22, plus audio gates | **Released in sibling v3.4.0** "Waypoint" (2026-10-18), with M23 |
+| M25 | v3.5.0 | Phase F3b: MMC5, N163, VRC6, VRC7, Bandai FCG, expansion audio, Famicom peripherals | As M24 | **Released in sibling v3.5.0** "Chorus" (2026-10-23); the VRC7's FM moved to M28 (`T-MISTER-VRC7-OPLL`, D15) |
+| M26 | v3.6.0 | Phase F4a: PAL and Dendy, VMODE | PAL goldens gated | **Released in sibling v3.6.0** "Octave" (2026-11-04): PAL and Dendy, the Region option, `new_vmode` (`T-MISTER-VMODE`) |
+| M27 | v3.7.0 | Phase F4b: FDS with its audio | FDS goldens gated; a disk write round-tripped through the HPS | **Released in sibling v3.7.0** "Spindle" (2026-11-12): the FDS with its audio |
+| M28 | v3.8.0 | Phase F4c: NSF, Vs. System, band-limited audio | Each gated against the oracle | **Built, not yet released** at the oracle's v3.8.0 cut (2026-12-20): `T-MISTER-NSF`, `T-MISTER-VS`, `T-MISTER-BAND-LIMITED`, `T-MISTER-VRC7-OPLL`, with `T-MISTER-FDS-SAVE`; the sibling's v3.8.0 release follows the oracle's |
+| M29 | v3.9.0 | **The RTL feature freeze** (D29); the parity re-measure; the RC pair the board session runs on | Two clean compiles of each build byte-identical; the freeze recorded | Next (v3.9.0) |
 | M16 | HW, the last v3.9.x (D1, D29) | **Hardware bring-up on the SuperStation One** (D11) on M29's frozen pair: Strands A-F, HW-O6, the fixes as gates, the anchors flipped | Every `bringup-log.md` row PASS against the console's md5; the ladder green on the tagged commit. **Rung 6 closes** | Waits for M29; no longer blocked on a second board |
 | M20 | after HW | The contribution decision (D10): the feature delta, the incumbent number, then public repository and submission yes or no | The maintainer's decision recorded | — |
 | M30 | v4.0.0 | **Feature parity** (D3) | The parity table complete, with the re-measured incumbent | — |
@@ -70,11 +79,11 @@ per-rung doc records what the rung cannot verify.
 | M7 | v2.5.7 | Sprite render, priority, sprite-0, overflow | Three purpose-built sprite-0 edge ROMs + four bus/fb surfaces (the blargg sprite ROMs need VBlank sync, which is v2.5.8) | **done** — every rung gate exact; all ten mutations CAUGHT; `PPU_LEAD=2` |
 | M8 | v2.5.8 | VBlank/NMI, `$2002` race, the skip's write-boundary edge | **Rung 3 CLOSED**; nestest at 5,002,992 cycles | **done** — 12/12 mutations; both fixes were deletions |
 | M9 | v2.5.9 | **APU pulse channels + frame counter** | `$4015`, the `/IRQ` pin, and the integer channel levels per CPU cycle | **done** — rung 4 open; 9/10 mutations; one characterised residual |
-| M10 | v2.6.0 | APU triangle + noise | Same | — |
-| M11 | v2.6.1 | APU DMC + DMA stealing | Cycle-exact CPU stall | — |
-| M12 | v2.6.2 | Frame-counter IRQ; blargg APU battery | **Rung 4 closes**; `cpu_interrupts_v2` | — |
-| M13 | v2.6.3 | NROM; full system in simulation | First AccuracyCoin run | — |
-| M14 | v2.6.4 | AccuracyCoin parity | Entry-for-entry. **Rung 5 closes** | — |
+| M10 | v2.6.0 | APU triangle + noise | Same | **done** — rung 4 closed at v2.6.2 (blargg APU 11/11), which needs this sprint |
+| M11 | v2.6.1 | APU DMC + DMA stealing | Cycle-exact CPU stall | **done** — rung 4 closed at v2.6.2 |
+| M12 | v2.6.2 | Frame-counter IRQ; blargg APU battery | **Rung 4 closes**; `cpu_interrupts_v2` | **done** — **rung 4 closed at v2.6.2**: blargg APU battery 11 of 11, 54 of 54 mutations caught |
+| M13 | v2.6.3 | NROM; full system in simulation | First AccuracyCoin run | **done** — the console assembled (`nes_top`), first AccuracyCoin run; rung 5 closed at v2.6.5 |
+| M14 | v2.6.4 | AccuracyCoin parity | Entry-for-entry. **Rung 5 closes** | **done** — **rung 5 closed at v2.6.5**; AccuracyCoin now 147 scored entries identical to the oracle |
 | M15 | v2.6.6 | `sys/`, `emu`, `hps_io`, video, OSD | **Timing closure**; first `.rbf` | **Done** at v2.6.6 (`sys/` verbatim, 57 files); the `.rbf` shipped at v2.6.7 |
 | M16 | — | Hardware bring-up, both boards | **One `.rbf` boots both.** Rung 6 closes | **BLOCKED — no board**, checked each release rather than assumed. The version is struck: eight releases have passed the slot, so naming one is a prediction |
 | M17 | v2.6.13 | SDRAM controller | Read/write timing against the real part | **Done, and the blocker was REFUTED.** "Needs hardware" applied to ACCEPTANCE against the real part, not to building the thing: v2.6.13 wrote the controller, a four-way arbiter and a console bridge from the datasheet and accepted them against a behavioural part model. Enabling it is a separate question — see `USE_SDRAM_CART` |

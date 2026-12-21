@@ -2,8 +2,10 @@
 
 A ready-to-send application for RetroAchievements to validate RustyNES as a
 hardcore-compliant client. The maintainer sends it; nothing here has been sent.
-Refreshed for v3.4.0 (`T-RA-HARDCORE`); the previous draft described v1.8.8 and
-a dual MIT / Apache-2.0 license, both out of date. Fill in the bracketed bits
+Refreshed for v3.4.0 (`T-RA-HARDCORE`) and checked again against v3.8.0 (the
+version, the User-Agent example, and ghost racing and challenges, which
+hardcore refuses); the previous draft described v1.8.8 and a dual MIT /
+Apache-2.0 license, both out of date. Fill in the bracketed bits
 (`[...]`) before sending.
 
 ## How to apply (researched 2026-10-16)
@@ -68,7 +70,7 @@ for every rule, is linked below.
 
 ## Project
 
-- **Name / version:** RustyNES v3.4.0 `[confirm the current release]`
+- **Name / version:** RustyNES v3.8.0 `[confirm the current release]`
 - **Source:** <https://github.com/doublegate/RustyNES>, **GPL-3.0-only**
   (license listing: `NOTICE`, `docs/originality-and-provenance.md`). No
   monetization, no paid features, no telemetry. Privacy policy: `[URL]`.
@@ -93,7 +95,7 @@ for every rule, is linked below.
   (`rc_client_set_allow_background_memory_reads(0)`), so address validation
   runs on the emulation thread against the live machine.
 - **User-Agent:** `RustyNES/<version> (<OS> <arch>) rcheevos/<version>`, for
-  example `RustyNES/3.4.0 (Linux x86_64) rcheevos/12.5.0`: your documented
+  example `RustyNES/3.8.0 (Linux x86_64) rcheevos/12.5.0`: your documented
   `Name/version (system) extension` shape, with a numeric incrementing version.
   **History, for disclosure (section C):** RustyNES has always identified as
   `RustyNES/<version>`; until v3.4.0 the string was
@@ -129,7 +131,7 @@ was shown to fail when the block is removed (a value mutation). Full detail:
 | no memory editors / viewers | memory viewer, RAM search and pokes refused | `poke_ram` no-op; memory reads return nothing | `debugger::tests::hardcore_closes_the_debugger_memory_cheat_and_tas_windows_first`; `emu::tests::debug_poke_is_gated_by_writes_locked` |
 | no debuggers | every inspector window closes | debugger reads return nothing | same debugger test; the mobile test above |
 | no scripting | a script load is refused and a running script stopped | `load_script` refused; unloaded each tick | `app::tests::every_hardcore_start_site_asks_the_one_rule`; `hardcore_tears_down_running_features_on_the_next_frame` |
-| no TAS / recorded-input playback | movie playback, movie import, TAStudio, BasicBot refused; a playing movie stops | `movie_play` refused; playback stops each tick | `emu::tests::hardcore_stops_movie_playback_and_keeps_a_recording` |
+| no TAS / recorded-input playback | movie playback, movie import, TAStudio, BasicBot refused; a playing movie stops; racing a recorded ghost and same-seed or daily challenges (v3.8.0) refused | `movie_play` refused; playback stops each tick (no ghost racing on mobile) | `emu::tests::hardcore_stops_movie_playback_and_keeps_a_recording`; `app::race_ops::tests::what_cannot_end_in_a_race_is_refused_before_it_starts` |
 | a resumed session drops to casual | saved achievement progress is never restored in hardcore | same (shared session) | `hardcore_never_restores_saved_progress` |
 | casual -> hardcore needs a full reset | refused while a movie or netplay runs; otherwise a power cycle, then `rc_client_reset` | same | `app::tests::switching_hardcore_on_power_cycles_a_running_game`; `switching_hardcore_on_power_cycles_and_waits_for_a_recording` |
 | leaderboards and rich presence cannot be disabled | there is no switch | none | - |

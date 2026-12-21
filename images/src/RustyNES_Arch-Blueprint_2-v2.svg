@@ -1,0 +1,751 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of images/RustyNES_Arch-Blueprint_2-v2.png (v3.8.0). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from a fact sheet written from the project's docs and code; every label checked against that sheet, corrections by hand. Render: rsvg-convert -w 1599 -h 984 this.svg -o ../RustyNES_Arch-Blueprint_2-v2.png -->
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1599" height="984" viewBox="0 0 1599 984">
+  <title>RustyNES v3.8.0 "Slipstream" — Technical Architecture Blueprint (RNE-ARCH-002)</title>
+  <desc>Technical blueprint sheet for RustyNES v3.8.0 "Slipstream": system specifications, development history, core system architecture (6502 CPU, 2C02 PPU, 2A03 APU, cartridge/mapper, SystemBus, master clock), crate dependency graph, accuracy and platform summary, CPU and PPU memory maps, feature set checklist, implementation roadmap, and title block.</desc>
+
+  <defs>
+    <style type="text/css"><![CDATA[
+      text {
+        font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+        fill: #FFFFFF;
+      }
+      .hdr-title { font-size: 22px; font-weight: 700; letter-spacing: 1.5px; }
+      .hdr-sub { font-size: 13px; font-weight: 400; fill: #FFFFFF; }
+      .panel-title { font-size: 12px; font-weight: 700; letter-spacing: 1px; fill: #FFFFFF; }
+      .sub-title { font-size: 11.5px; font-weight: 700; letter-spacing: 0.4px; fill: #FFFFFF; }
+      .chip-title { font-size: 12px; font-weight: 700; fill: #FFFFFF; }
+      .bus-title { font-size: 13px; font-weight: 700; letter-spacing: 1.2px; fill: #FFFFFF; }
+      .body { font-size: 11px; font-weight: 400; fill: #FFFFFF; }
+      .body-dim { font-size: 11px; font-weight: 400; fill: #D3D8E0; }
+      .body-bold { font-size: 11px; font-weight: 700; fill: #FFFFFF; }
+      .metric-val { font-size: 13px; font-weight: 700; fill: #FFFFFF; }
+      .tb-label { font-size: 11px; font-weight: 400; fill: #D3D8E0; letter-spacing: 0.6px; }
+      .tb-val { font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
+      .tb-proj { font-size: 20px; font-weight: 700; letter-spacing: 1px; fill: #FFFFFF; }
+      .badge-text { font-size: 11px; font-weight: 700; fill: #0f2f57; letter-spacing: 0.8px; }
+      .frame-outer { fill: none; stroke: #FFFFFF; stroke-width: 1.5; }
+      .frame-inner { fill: none; stroke: #FFFFFF; stroke-width: 1; }
+      .panel { fill: #0d294d; fill-opacity: 0.55; stroke: #FFFFFF; stroke-width: 1; }
+      .panel-hdr { fill: #163d6e; fill-opacity: 0.85; stroke: #FFFFFF; stroke-width: 1; }
+      .chip { fill: #123663; fill-opacity: 0.9; stroke: #FFFFFF; stroke-width: 1.25; }
+      .chip-accent { fill: #18457a; fill-opacity: 0.95; stroke: #FFFFFF; stroke-width: 1.6; }
+      .sub-box { fill: #10325c; fill-opacity: 0.85; stroke: #FFFFFF; stroke-width: 1; }
+      .wire { fill: none; stroke: #FFFFFF; stroke-width: 1.2; }
+      .wire-bus { fill: none; stroke: #FFFFFF; stroke-width: 1.8; }
+      .wire-dash { fill: none; stroke: #D3D8E0; stroke-width: 1; stroke-dasharray: 4 3; }
+      .div-thin { fill: none; stroke: #FFFFFF; stroke-width: 0.7; stroke-opacity: 0.55; }
+      .div-subtle { fill: none; stroke: #FFFFFF; stroke-width: 0.6; stroke-opacity: 0.3; }
+      .pin { fill: none; stroke: #FFFFFF; stroke-width: 1; }
+      .chk-box { fill: none; stroke: #FFFFFF; stroke-width: 0.9; }
+      .chk-mark { fill: none; stroke: #FFFFFF; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+    ]]></style>
+
+    <!-- Blueprint grid patterns -->
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
+    </pattern>
+
+    <!-- Engineering border ruler tick patterns (no numbers/letters) -->
+    <pattern id="ticks-top" width="100" height="12" patternUnits="userSpaceOnUse" patternTransform="translate(28,16)">
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 0 0 L 0 12 M 10 7 L 10 12 M 20 7 L 20 12 M 30 7 L 30 12 M 40 7 L 40 12 M 50 4 L 50 12 M 60 7 L 60 12 M 70 7 L 70 12 M 80 7 L 80 12 M 90 7 L 90 12"
+            fill="none"/>
+    </pattern>
+    <pattern id="ticks-bottom" width="100" height="12" patternUnits="userSpaceOnUse" patternTransform="translate(28,956)">
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 0 0 L 0 12 M 10 0 L 10 5 M 20 0 L 20 5 M 30 0 L 30 5 M 40 0 L 40 5 M 50 0 L 50 8 M 60 0 L 60 5 M 70 0 L 70 5 M 80 0 L 80 5 M 90 0 L 90 5"
+            fill="none"/>
+    </pattern>
+    <pattern id="ticks-left" width="12" height="100" patternUnits="userSpaceOnUse" patternTransform="translate(16,28)">
+      <path d="M 0 0 L 12 0 M 7 10 L 12 10 M 7 20 L 12 20 M 7 30 L 12 30 M 7 40 L 12 40 M 4 50 L 12 50 M 7 60 L 12 60 M 7 70 L 12 70 M 7 80 L 12 80 M 7 90 L 12 90"
+            fill="none" stroke="#e8eef6" stroke-width="0.75" stroke-opacity="0.7"/>
+    </pattern>
+    <pattern id="ticks-right" width="12" height="100" patternUnits="userSpaceOnUse" patternTransform="translate(1571,28)">
+      <path d="M 0 0 L 12 0 M 0 10 L 5 10 M 0 20 L 5 20 M 0 30 L 5 30 M 0 40 L 5 40 M 0 50 L 8 50 M 0 60 L 5 60 M 0 70 L 5 70 M 0 80 L 5 80 M 0 90 L 5 90"
+            fill="none" stroke="#e8eef6" stroke-width="0.75" stroke-opacity="0.7"/>
+    </pattern>
+
+    <!-- Arrowhead markers -->
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrow--6C8FD6" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#6C8FD6"/>
+    </marker>
+    <marker id="arrow--B5ADD2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#B5ADD2"/>
+    </marker>
+    <marker id="arrow--F2B21C" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#F2B21C"/>
+    </marker>
+    <marker id="arrow--9C8FD6" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#9C8FD6"/>
+    </marker>
+    <marker id="arrow--E36777" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#E36777"/>
+    </marker>
+    <marker id="arrow-dim" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#D3D8E0"/>
+    </marker>
+    <marker id="arrow-dim--9C8FD6" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill="#9C8FD6"/>
+    </marker>
+  </defs>
+
+  <!-- Background and faint technical grid -->
+  <rect x="0" y="0" width="1599" height="984" fill="#0f2f57"/>
+  <rect width="1599" height="984" fill="url(#grid-major)"/>
+  <rect x="12" y="12" width="1575" height="960" fill="none" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="18" y="18" width="1563" height="948" fill="none" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.7"/>
+  <g stroke="#FFFFFF" stroke-width="1.2" opacity="0.8"><line x1="12" y1="36" x2="24" y2="36"/><line x1="36" y1="12" x2="36" y2="24"/><line x1="1587" y1="36" x2="1575" y2="36"/><line x1="1563" y1="12" x2="1563" y2="24"/><line x1="12" y1="948" x2="24" y2="948"/><line x1="36" y1="972" x2="36" y2="960"/><line x1="1587" y1="948" x2="1575" y2="948"/><line x1="1563" y1="972" x2="1563" y2="960"/></g>
+
+  <!-- Engineering border and ruler ticks -->
+<!-- Top Header Banner -->
+  <g id="sheet-header">
+
+
+
+
+
+
+  </g>
+
+  <!-- ==================== LEFT COLUMN (x=38..410, w=372) ==================== -->
+
+  <!-- Panel 1: SYSTEM SPECIFICATIONS -->
+  <g id="panel-specs">
+    <rect x="38" y="82" width="372" height="308" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="38" y="82" width="372" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="54" y="98.37" class="panel-title">SYSTEM SPECIFICATIONS</text>
+
+    <text x="48" y="122" class="body"><tspan class="body-bold">Master clock (NTSC):</tspan>&#160;21.477272 MHz</text>
+    <text x="48" y="139" class="body"><tspan class="body-bold">CPU clock (NTSC):</tspan>&#160;1.789773 MHz (master / 12)</text>
+    <text x="48" y="156" class="body"><tspan class="body-bold">PPU clock (NTSC):</tspan>&#160;5.369318 MHz (master / 4)</text>
+    <text x="58" y="171" class="body-dim">3 PPU dots per CPU cycle</text>
+
+    <text x="48" y="188" class="body"><tspan class="body-bold">Master clock (PAL):</tspan>&#160;26.601712 MHz</text>
+    <text x="58" y="203" class="body-dim">CPU / 16, PPU / 5 (3.2 dots per CPU cycle)</text>
+
+    <text x="48" y="220" class="body"><tspan class="body-bold">Dendy:</tspan>&#160;CPU / 15, PPU / 5 (3 dots per CPU cycle)</text>
+    <text x="48" y="237" class="body"><tspan class="body-bold">Regions:</tspan>&#160;NTSC / PAL / Dendy</text>
+
+    <line x1="48" y1="247" x2="400" y2="247" class="div-subtle"/>
+
+    <text x="48" y="262" class="body"><tspan class="body-bold">Timing:</tspan>&#160;one master clock; every CPU cycle is a real</text>
+    <text x="58" y="277" class="body-dim">bus access; the PPU is caught up to each half of it</text>
+
+    <text x="48" y="294" class="body"><tspan class="body-bold">Determinism:</tspan>&#160;same seed + ROM + input =</text>
+    <text x="58" y="309" class="body-dim">bit-identical frames and audio</text>
+
+    <line x1="48" y1="319" x2="400" y2="319" class="div-subtle"/>
+
+    <text x="48" y="334" class="body"><tspan class="body-bold">Core:</tspan>&#160;Rust (no_std chip crates); scripting: Lua 5.4</text>
+    <text x="48" y="350" class="body"><tspan class="body-bold">Apps:</tspan>&#160;Kotlin (Android), Swift (iOS)</text>
+    <text x="48" y="366" class="body"><tspan class="body-bold">Hosted service:</tspan>&#160;TypeScript (Cloudflare Worker)</text>
+    <text x="48" y="382" class="body"><tspan class="body-bold">License:</tspan>&#160;GPL-3.0-only</text>
+  </g>
+
+  <!-- Panel 2: DEVELOPMENT HISTORY -->
+  <g id="panel-history">
+    <rect x="38" y="400" width="372" height="384" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="38" y="400" width="372" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="54" y="416.37" class="panel-title">DEVELOPMENT HISTORY</text>
+
+    <!-- Vertical timeline rail -->
+    <line x1="51" y1="443" x2="51" y2="754" class="div-thin"/>
+
+    <!-- Milestone 1 -->
+    <circle cx="51" cy="443" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="447" class="body-bold">v1.0.0 "Cycle-Accurate"</text>
+    <text x="400" y="447" text-anchor="end" class="body-dim" style="font-style:italic">2026-06-13</text>
+    <text x="62" y="461" class="body-dim">production release</text>
+    <line x1="62" y1="467" x2="400" y2="467" class="div-subtle"/>
+
+    <!-- Milestone 2 -->
+    <circle cx="51" cy="477" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="481" class="body-bold">v1.6.0 "Studio"</text>
+    <text x="400" y="481" text-anchor="end" class="body-dim" style="font-style:italic">2026-06-18</text>
+    <text x="62" y="495" class="body-dim">TAStudio</text>
+    <line x1="62" y1="501" x2="400" y2="501" class="div-subtle"/>
+
+    <!-- Milestone 3 -->
+    <circle cx="51" cy="511" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="515" class="body-bold">v2.0.0 "Timebase"</text>
+    <text x="400" y="515" text-anchor="end" class="body-dim" style="font-style:italic">2026-07-03</text>
+    <text x="62" y="529" class="body-dim">one master clock, Vs. DualSystem</text>
+    <line x1="62" y1="535" x2="400" y2="535" class="div-subtle"/>
+
+    <!-- Milestone 4 -->
+    <circle cx="51" cy="545" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="549" class="body-bold">v2.4.1 "Fabric"</text>
+    <text x="400" y="549" text-anchor="end" class="body-dim" style="font-style:italic">2026-08-20</text>
+    <text x="62" y="563" class="body-dim">emulator as oracle for the MiSTer core</text>
+    <line x1="62" y1="569" x2="400" y2="569" class="div-subtle"/>
+
+    <!-- Milestone 5 -->
+    <circle cx="51" cy="579" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="583" class="body-bold">v3.0.0 "Cornerstone"</text>
+    <text x="400" y="583" text-anchor="end" class="body-dim" style="font-style:italic">2026-10-06</text>
+    <text x="62" y="597" class="body-dim">API major, emulation epoch</text>
+    <line x1="62" y1="603" x2="400" y2="603" class="div-subtle"/>
+
+    <!-- Milestone 6 -->
+    <circle cx="51" cy="613" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="617" class="body-bold">v3.4.0 "Waypoint"</text>
+    <text x="400" y="617" text-anchor="end" class="body-dim" style="font-style:italic">2026-10-18</text>
+    <text x="62" y="631" class="body-dim">authenticated netplay, hosted service</text>
+    <line x1="62" y1="637" x2="400" y2="637" class="div-subtle"/>
+
+    <!-- Milestone 7 -->
+    <circle cx="51" cy="647" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="651" class="body-bold">v3.5.0 "Chorus"</text>
+    <text x="400" y="651" text-anchor="end" class="body-dim" style="font-style:italic">2026-10-22</text>
+    <text x="62" y="665" class="body-dim">creator tools, MCP server</text>
+    <line x1="62" y1="671" x2="400" y2="671" class="div-subtle"/>
+
+    <!-- Milestone 8 -->
+    <circle cx="51" cy="681" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="685" class="body-bold">v3.6.0 "Octave"</text>
+    <text x="400" y="685" text-anchor="end" class="body-dim" style="font-style:italic">2026-10-28</text>
+    <text x="62" y="699" class="body-dim">DAP debugger</text>
+    <line x1="62" y1="705" x2="400" y2="705" class="div-subtle"/>
+
+    <!-- Milestone 9 -->
+    <circle cx="51" cy="715" r="3" fill="#0f2f57" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="62" y="719" class="body-bold">v3.7.5 "Sideband"</text>
+    <text x="400" y="719" text-anchor="end" class="body-dim" style="font-style:italic">2026-12-18</text>
+    <text x="62" y="733" class="body-dim" style="fill:#F2B21C">EPSM</text>
+    <line x1="62" y1="739" x2="400" y2="739" class="div-subtle"/>
+
+    <!-- Milestone 10 (Current) -->
+    <rect x="43" y="742" width="362" height="36" fill="#18457a" fill-opacity="0.7" stroke="#FFFFFF" stroke-width="0.9" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:2"/>
+    <rect x="43" y="742" width="4" height="36" style="fill:#F5891F"/>
+    <circle cx="62.5" cy="753.51" r="3.5" fill="#FFFFFF"/>
+    <text x="73.5" y="756.51" class="body-bold" style="fill:#FFFFFF;opacity:1">v3.8.0 "Slipstream"</text>
+    <text x="400" y="756.51" text-anchor="end" class="body-bold" style="fill:#FFFFFF;opacity:1;font-style:italic">2026-12-20</text>
+    <text x="73.5" y="771.51" class="body" style="fill:#FFFFFF;opacity:1">ghost racing, challenges, 265 mappers (current)</text>
+  </g>
+
+  <!-- ==================== CENTRE COLUMN (x=422..1166, w=744) ==================== -->
+
+  <!-- Panel 3: CORE SYSTEM ARCHITECTURE -->
+  <g id="panel-arch">
+    <rect x="422" y="82" width="744" height="388" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="422" y="82" width="744" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="438" y="98.37" class="panel-title">CORE SYSTEM ARCHITECTURE</text>
+    <text x="1154" y="98.37" text-anchor="end" class="body-dim">one master clock; CPU borrows SystemBus per instruction</text>
+
+    <!-- MASTER CLOCK BOX -->
+    <g id="block-clock">
+      <rect x="614" y="116" width="360" height="62" class="chip" style="fill:#BAB1E2;fill-opacity:1;stroke:#9C8FD6;stroke-width:1.5"/>
+      <text x="630" y="134" class="chip-title" style="fill:#37344A;text-anchor:start">MASTER CLOCK</text>
+      <line x1="626" y1="141" x2="962" y2="141" class="div-thin"/>
+      <text x="630" y="156" class="body" style="fill:#24242B;text-anchor:start">21.477272 MHz (NTSC)  |  CPU / 12  |  PPU / 4</text>
+      <text x="630" y="171" class="body-dim" style="fill:#24242B;text-anchor:start">26.601712 MHz (PAL: /16, /5)  |  Dendy: /15, /5</text>
+    </g>
+
+    <!-- Clock lines to CPU and PPU -->
+    <path d="M 614 147 L 533 147 L 533 190" class="wire-dash" marker-end="url(#arrow-dim--9C8FD6)" style="stroke:#9C8FD6"/>
+    <text x="541" y="168" class="body-dim" style="fill:#EEA4AE">CPU / 12</text>
+
+    <path d="M 974 147 L 1057 147 L 1057 182" class="wire-dash" marker-end="url(#arrow-dim--9C8FD6)" style="stroke:#9C8FD6"/>
+    <text x="1065" y="168" class="body-dim" style="fill:#A7BCE6">PPU / 4</text>
+
+    <!-- CPU (6502) CHIP with pins -->
+    <g id="chip-cpu">
+      <!-- Left pins -->
+      <path d="M 436 212 L 444 212 M 436 226 L 444 226 M 436 240 L 444 240 M 436 254 L 444 254 M 436 268 L 444 268 M 436 282 L 444 282 M 436 296 L 444 296" class="pin" style="stroke:#E36777"/>
+      <!-- Right pins -->
+      <path d="M 622 212 L 630 212 M 622 226 L 630 226 M 622 240 L 630 240 M 622 268 L 630 268 M 622 282 L 630 282 M 622 296 L 630 296" class="pin" style="stroke:#E36777"/>
+      <rect x="444" y="194" width="178" height="118" class="chip" style="fill:#F9E1E4;fill-opacity:1;stroke:#D7263D;stroke-width:1.5;stroke-dasharray:none"/>
+      <!-- IC pin-1 notch -->
+      <path d="M 523 194 A 10 10 0 0 0 543 194" fill="none" stroke="#FFFFFF" stroke-width="1" style="stroke:#E36777"/>
+      <text x="457.54" y="217" class="chip-title" style="fill:#851826;text-anchor:start">CPU (6502)</text>
+      <text x="457.54" y="232" class="body-dim" style="fill:#24242B;text-anchor:start">6502 core of the 2A03</text>
+      <line x1="454" y1="240" x2="612" y2="240" class="div-thin"/>
+      <text x="457.54" y="256" class="body" style="fill:#24242B;text-anchor:start">1.789773 MHz (NTSC)</text>
+      <text x="457.54" y="274" class="body" style="fill:#24242B;text-anchor:start">Registers: A, X, Y, PC</text>
+      <text x="457.54" y="290" class="body" style="fill:#24242B;text-anchor:start">S (stack pointer), P (status)</text>
+      <text x="457.54" y="305" class="body-dim" style="fill:#24242B;text-anchor:start">borrows bus per instruction</text>
+    </g>
+
+    <!-- SYSTEM BUS -->
+    <g id="block-bus">
+      <rect x="646" y="224" width="296" height="58" class="chip-accent" style="fill:#BAB1E2;fill-opacity:1;stroke:#9C8FD6;stroke-width:1.5"/>
+      <rect x="650" y="228" width="288" height="50" fill="none" stroke="#FFFFFF" stroke-width="0.6" stroke-opacity="0.6" style="stroke:#9C8FD6"/>
+      <text x="794" y="247.74" text-anchor="middle" class="bus-title" style="fill:#37344A">SYSTEM BUS</text>
+      <text x="794" y="267.74" text-anchor="middle" class="body" style="fill:#24242B">owns: PPU, APU, mapper, 2 KiB work RAM, controllers</text>
+    </g>
+
+    <!-- Bidirectional CPU <-> SYSTEM BUS -->
+    <line x1="624" y1="253" x2="644" y2="253" class="wire-bus" marker-start="url(#arrow--E36777)" marker-end="url(#arrow--E36777)" style="stroke:#E36777"/>
+
+    <!-- Bidirectional SYSTEM BUS <-> PPU -->
+    <line x1="944" y1="253" x2="964" y2="253" class="wire-bus" marker-start="url(#arrow--9C8FD6)" marker-end="url(#arrow--9C8FD6)" style="stroke:#9C8FD6"/>
+
+    <!-- PPU (2C02) CHIP with pins -->
+    <g id="chip-ppu">
+      <!-- Left pins -->
+      <path d="M 958 204 L 966 204 M 958 218 L 966 218 M 958 232 L 966 232 M 958 268 L 966 268 M 958 282 L 966 282 M 958 296 L 966 296" class="pin" style="stroke:#6C8FD6"/>
+      <!-- Right pins -->
+      <path d="M 1148 204 L 1156 204 M 1148 218 L 1156 218 M 1148 232 L 1156 232 M 1148 246 L 1156 246 M 1148 260 L 1156 260 M 1148 274 L 1156 274 M 1148 288 L 1156 288 M 1148 302 L 1156 302" class="pin" style="stroke:#6C8FD6"/>
+      <rect x="966" y="186" width="182" height="126" class="chip" style="fill:#E2E9F7;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5;stroke-dasharray:none"/>
+      <path d="M 1047 186 A 10 10 0 0 0 1067 186" fill="none" stroke="#FFFFFF" stroke-width="1" style="stroke:#6C8FD6"/>
+      <text x="973.54" y="208" class="chip-title" style="fill:#1C3B7A;text-anchor:start">PPU (2C02)</text>
+      <text x="973.54" y="223" class="body-dim" style="fill:#24242B;text-anchor:start">5.369318 MHz (3 dots/CPU)</text>
+      <line x1="976" y1="231" x2="1138" y2="231" class="div-thin"/>
+      <text x="973.54" y="247" class="body" style="fill:#24242B;text-anchor:start">OAM (256 bytes)</text>
+      <text x="973.54" y="263" class="body" style="fill:#24242B;text-anchor:start">Palette RAM (32 bytes)</text>
+      <text x="973.54" y="279" class="body" style="fill:#24242B;text-anchor:start">2 KiB nametable VRAM</text>
+      <text x="973.54" y="295" class="body-dim" style="fill:#24242B;text-anchor:start">pattern fetches from cartridge</text>
+    </g>
+
+    <!-- Bus distribution manifold down to APU, Work RAM/Controllers, Cartridge -->
+    <path d="M 794 282 L 794 326" class="wire-bus" style="stroke:#9C8FD6"/>
+    <path d="M 547 326 L 990 326" class="wire-bus"/>
+    <path d="M 547 326 L 547 346" class="wire-bus" marker-end="url(#arrow)"/>
+    <path d="M 777 326 L 777 346" class="wire-bus" marker-end="url(#arrow)"/>
+    <path d="M 990 326 L 990 346" class="wire-bus" marker-end="url(#arrow)"/>
+
+    <!-- Pattern fetch line Cartridge -> PPU -->
+    <path d="M 1072 348 L 1072 315" class="wire" marker-end="url(#arrow--F2B21C)" style="stroke:#F2B21C"/>
+    <text x="1080" y="335" class="body-dim" style="fill:#F2B21C">CHR</text>
+
+    <!-- APU (2A03 audio) CHIP -->
+    <g id="chip-apu">
+      <!-- Bottom pins -->
+      <path d="M 468 456 L 468 463 M 490 456 L 490 463 M 512 456 L 512 463 M 534 456 L 534 463 M 556 456 L 556 463 M 578 456 L 578 463 M 600 456 L 600 463 M 622 456 L 622 463" class="pin" style="stroke:#5DAB80"/>
+      <rect x="444" y="350" width="206" height="106" class="chip" style="fill:#DFEEE6;fill-opacity:1;stroke:#17874A;stroke-width:1.5;stroke-dasharray:none"/>
+      <text x="460" y="370" class="chip-title" style="fill:#0E542E;text-anchor:start">APU (2A03 Audio)</text>
+      <line x1="454" y1="378" x2="640" y2="378" class="div-thin"/>
+      <text x="460" y="396" class="body" style="fill:#24242B;text-anchor:start">Pulse 1  |  Pulse 2</text>
+      <text x="460" y="414" class="body" style="fill:#24242B;text-anchor:start">Triangle  |  Noise  |  DMC</text>
+      <text x="460" y="434" class="body-dim" style="fill:#24242B;text-anchor:start">APU and I/O ($4000-$4017)</text>
+    </g>
+
+    <!-- 2 KiB WORK RAM + CONTROLLERS -->
+    <g id="block-ram-io">
+      <rect x="666" y="350" width="222" height="46" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="777" y="368.69" text-anchor="middle" class="sub-title" style="fill:#24242B">2 KiB WORK RAM</text>
+      <text x="777" y="385.69" text-anchor="middle" class="body-dim" style="fill:#24242B">$0000-$07FF (mirrored to $1FFF)</text>
+
+      <line x1="777" y1="396" x2="777" y2="408" class="wire" style="stroke:#9C8FD6"/>
+
+      <rect x="666" y="410" width="222" height="46" class="sub-box" style="fill:#BAB1E2;fill-opacity:1;stroke:#9C8FD6;stroke-width:1.5"/>
+      <text x="777" y="428.69" text-anchor="middle" class="sub-title" style="fill:#37344A">CONTROLLERS</text>
+      <text x="777" y="445.69" text-anchor="middle" class="body-dim" style="fill:#24242B">owned by SystemBus</text>
+    </g>
+
+    <!-- CARTRIDGE (MAPPER) -->
+    <g id="chip-cart">
+      <!-- Bottom edge connector pins -->
+      <path d="M 926 456 L 926 463 M 946 456 L 946 463 M 966 456 L 966 463 M 986 456 L 986 463 M 1006 456 L 1006 463 M 1026 456 L 1026 463 M 1046 456 L 1046 463 M 1066 456 L 1066 463 M 1086 456 L 1086 463 M 1106 456 L 1106 463 M 1126 456 L 1126 463" class="pin" style="stroke:#F2B21C"/>
+      <rect x="904" y="350" width="244" height="106" class="chip" style="fill:#FDF4DF;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5;stroke-dasharray:none"/>
+      <text x="920" y="370" class="chip-title" style="fill:#7E5D0F;text-anchor:start">CARTRIDGE (MAPPER)</text>
+      <line x1="914" y1="378" x2="1138" y2="378" class="div-thin"/>
+      <text x="920" y="395" class="body" style="fill:#24242B;text-anchor:start">265 mapper families</text>
+      <text x="920" y="411" class="body" style="fill:#24242B;text-anchor:start">PRG-ROM / PRG-RAM / CHR</text>
+      <text x="920" y="427" class="body-dim" style="fill:#24242B;text-anchor:start">Mapper IRQ logic lives in the mapper</text>
+      <text x="920" y="444" class="body-dim" style="fill:#24242B;text-anchor:start">UNIF and NES 2.0 headers</text>
+    </g>
+  </g>
+
+  <!-- Panel 4: CRATE GRAPH -->
+  <g id="panel-crates">
+    <rect x="422" y="480" width="744" height="198" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="422" y="480" width="744" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="438" y="496.37" class="panel-title">CRATE GRAPH</text>
+    <text x="1154" y="496.37" text-anchor="end" class="body-dim">arrows point to dependencies</text>
+
+    <!-- Top tier: HOSTS and TOOLS -->
+    <rect x="438" y="514" width="164" height="38" class="sub-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="520" y="529.69" text-anchor="middle" class="sub-title" style="fill:#231E39">rustynes-frontend</text>
+    <text x="520" y="544.69" text-anchor="middle" class="body-dim" style="fill:#24242B">(desktop and web)</text>
+
+    <rect x="612" y="514" width="122" height="38" class="sub-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="673" y="537.19" text-anchor="middle" class="sub-title" style="fill:#231E39">rustynes-libretro</text>
+
+    <rect x="744" y="514" width="134" height="38" class="sub-box" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="811" y="529.69" text-anchor="middle" class="sub-title" style="fill:#231E39">rustynes-mobile</text>
+    <text x="811" y="544.69" text-anchor="middle" class="body-dim" style="fill:#24242B">(Android, iOS)</text>
+
+    <rect x="894" y="514" width="256" height="38" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1022" y="529.69" text-anchor="middle" class="sub-title" style="fill:#24242B">Tools</text>
+    <text x="1022" y="544.69" text-anchor="middle" class="body-dim" style="fill:#24242B">script, mcp, dap, netplay, probe, gamedb</text>
+
+    <!-- Arrows from hosts and tools down to rustynes-core -->
+    <path d="M 520 552 L 520 563 L 710 563 L 710 572" class="wire" marker-end="url(#arrow--B5ADD2)" style="stroke:#B5ADD2"/>
+    <path d="M 673 552 L 673 563" class="wire" style="stroke:#B5ADD2"/>
+    <path d="M 811 552 L 811 572" class="wire" marker-end="url(#arrow--B5ADD2)" style="stroke:#B5ADD2"/>
+    <path d="M 1022 552 L 1022 563 L 880 563 L 880 572" class="wire" marker-end="url(#arrow--9C8FD6)" style="stroke:#9C8FD6"/>
+
+    <!-- Middle tier: rustynes-core -->
+    <rect x="664" y="574" width="260" height="32" class="chip-accent" style="fill:#BAB1E2;fill-opacity:1;stroke:#9C8FD6;stroke-width:1.5"/>
+    <text x="794" y="594.37" text-anchor="middle" class="chip-title" style="fill:#37344A">rustynes-core</text>
+
+    <!-- Arrows from rustynes-core down to the chip crates it depends on
+         (cargo metadata: core -> cpu, ppu, apu, mappers). Corrected by hand
+         after review: agy had drawn them pointing up into core. -->
+    <path d="M 714 606 L 714 618 L 518 618 L 518 628" class="wire" marker-end="url(#arrow--9C8FD6)" style="stroke:#9C8FD6"/>
+    <path d="M 686 618 L 686 628" class="wire" marker-end="url(#arrow--6C8FD6)" style="stroke:#6C8FD6"/>
+    <path d="M 854 606 L 854 628" class="wire" marker-end="url(#arrow--9C8FD6)" style="stroke:#9C8FD6"/>
+    <path d="M 884 606 L 884 618 L 1055 618 L 1055 628" class="wire" marker-end="url(#arrow--9C8FD6)" style="stroke:#9C8FD6"/>
+
+    <!-- Bottom tier: no_std chip crates -->
+    <rect x="444" y="630" width="148" height="36" class="chip" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
+    <text x="518" y="652.19" text-anchor="middle" class="sub-title" style="fill:#471922">rustynes-cpu</text>
+
+    <rect x="612" y="630" width="148" height="36" class="chip" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+    <text x="686" y="652.19" text-anchor="middle" class="sub-title" style="fill:#1A2845">rustynes-ppu</text>
+
+    <rect x="780" y="630" width="148" height="36" class="chip" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="854" y="652.19" text-anchor="middle" class="sub-title" style="fill:#153226">rustynes-apu</text>
+
+    <rect x="964" y="630" width="182" height="36" class="chip" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
+    <text x="1055" y="652.19" text-anchor="middle" class="sub-title" style="fill:#24242B">rustynes-mappers</text>
+
+    <!-- rustynes-mappers -> rustynes-apu -->
+    <line x1="964" y1="648" x2="930" y2="648" class="wire" marker-end="url(#arrow--F2B21C)" style="stroke:#F2B21C"/>
+  </g>
+
+  <!-- Panel 5: ACCURACY & PLATFORMS STRIP -->
+  <g id="panel-strip">
+    <rect x="422" y="688" width="744" height="96" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <!-- 4 metric cells -->
+    <line x1="608" y1="688" x2="608" y2="742" class="div-thin"/>
+    <line x1="794" y1="688" x2="794" y2="742" class="div-thin"/>
+    <line x1="980" y1="688" x2="980" y2="742" class="div-thin"/>
+
+    <text x="524.74" y="709.48" text-anchor="middle" class="metric-val">AccuracyCoin 147/147</text>
+    <text x="524.74" y="727.48" text-anchor="middle" class="body-dim">blargg CPU, APU and PAL suites</text>
+
+    <text x="701" y="709.48" text-anchor="middle" class="metric-val">nestest 0-diff</text>
+    <text x="701" y="727.48" text-anchor="middle" class="body-dim">against the Nintendulator log</text>
+
+    <text x="887" y="709.48" text-anchor="middle" class="metric-val">265 Mapper Families</text>
+    <text x="887" y="727.48" text-anchor="middle" class="body-dim">Core / Curated / BestEffort</text>
+
+    <text x="1073" y="709.48" text-anchor="middle" class="metric-val">UNIF and NES 2.0</text>
+    <text x="1073" y="727.48" text-anchor="middle" class="body-dim">headers</text>
+
+    <!-- Platforms row -->
+    <text x="438" y="765.48" class="body"><tspan class="sub-title">PLATFORMS:</tspan>&#160;&#160;Windows  ·  macOS  ·  Linux  ·  Web (WebAssembly)  ·  Android  ·  iOS / iPadOS  ·  libretro (RetroArch)</text>
+  </g>
+
+  <!-- ==================== RIGHT COLUMN (x=1178..1561, w=383) ==================== -->
+
+  <!-- Panel 6: MEMORY MAP -->
+  <g id="panel-memmap">
+    <rect x="1178" y="82" width="383" height="278" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1178" y="82" width="383" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="1194" y="98.37" class="panel-title">MEMORY MAP</text>
+
+    <!-- CPU Memory Map -->
+    <text x="1190" y="123" class="sub-title">CPU MEMORY MAP ($0000-$FFFF)</text>
+    <rect x="1190" y="130" width="360" height="132" fill="#10325c" fill-opacity="0.65" stroke="#FFFFFF" stroke-width="0.9" style="fill:#BFE3F7;fill-opacity:1"/>
+    <path d="M 1191 130 h 358 v 24 h -358 z" style="fill:#BFE3F7;fill-opacity:1;stroke:#FFFFFF;stroke-width:1"/>
+    <path d="M 1191 154 h 358 v 24 h -358 z" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1"/>
+    <path d="M 1191 178 h 358 v 24 h -358 z" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1"/>
+    <path d="M 1191 202 h 358 v 24 h -358 z" style="fill:#BFE3F7;fill-opacity:1;stroke:#FFFFFF;stroke-width:1"/>
+    <path d="M 1191 226 h 358 v 36 h -358 z" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1"/>
+    <line x1="1286" y1="130" x2="1286" y2="262" class="div-thin"/>
+
+    <text x="1207" y="146.01" class="body-bold" style="fill:#24242B;opacity:1">$0000-$07FF</text>
+    <text x="1304" y="146.01" class="body" style="fill:#24242B;opacity:1">2 KiB work RAM (mirrored to $1FFF)</text>
+    <line x1="1190" y1="154" x2="1550" y2="154" class="div-subtle"/>
+
+    <text x="1207" y="170.01" class="body-bold" style="fill:#24242B;opacity:1">$2000-$2007</text>
+    <text x="1294" y="170.01" class="body" style="fill:#24242B;opacity:1">PPU registers (mirrored to $3FFF)</text>
+    <line x1="1190" y1="178" x2="1550" y2="178" class="div-subtle"/>
+
+    <text x="1207" y="194.01" class="body-bold" style="fill:#24242B;opacity:1">$4000-$4017</text>
+    <text x="1294" y="194.01" class="body" style="fill:#24242B;opacity:1">APU and I/O registers</text>
+    <line x1="1190" y1="202" x2="1550" y2="202" class="div-subtle"/>
+
+    <text x="1207" y="218.01" class="body-bold" style="fill:#24242B;opacity:1">$4018-$401F</text>
+    <text x="1294" y="218.01" class="body" style="fill:#24242B;opacity:1">normally disabled (test registers)</text>
+    <line x1="1190" y1="226" x2="1550" y2="226" class="div-subtle"/>
+
+    <text x="1207" y="243.51" class="body-bold" style="fill:#24242B;opacity:1">$4020-$FFFF</text>
+    <text x="1304" y="240.51" class="body" style="fill:#24242B;opacity:1">cartridge space: $6000-$7FFF PRG-RAM</text>
+    <text x="1304" y="255.51" class="body-dim" style="fill:#24242B;opacity:1">(if present), $8000-$FFFF PRG-ROM</text>
+
+    <!-- PPU Memory Map -->
+    <text x="1190" y="280" class="sub-title">PPU MEMORY MAP ($0000-$3FFF)</text>
+    <rect x="1190" y="287" width="360" height="66" fill="#10325c" fill-opacity="0.65" stroke="#FFFFFF" stroke-width="0.9" style="fill:#BFE3F7;fill-opacity:1"/>
+    <path d="M 1191 287 h 358 v 22 h -358 z" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1"/>
+    <path d="M 1191 309 h 358 v 22 h -358 z" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1"/>
+    <path d="M 1191 331 h 358 v 22 h -358 z" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1"/>
+    <line x1="1286" y1="287" x2="1286" y2="353" class="div-thin"/>
+
+    <text x="1207" y="302.01" class="body-bold" style="fill:#24242B;opacity:1">$0000-$1FFF</text>
+    <text x="1304" y="302.01" class="body" style="fill:#24242B;opacity:1">pattern tables (CHR-ROM or CHR-RAM)</text>
+    <line x1="1190" y1="309" x2="1550" y2="309" class="div-subtle"/>
+
+    <text x="1207" y="324.01" class="body-bold" style="fill:#24242B;opacity:1">$2000-$2FFF</text>
+    <text x="1294" y="324.01" class="body" style="fill:#24242B;opacity:1">nametables (mirrored at $3000-$3EFF)</text>
+    <line x1="1190" y1="331" x2="1550" y2="331" class="div-subtle"/>
+
+    <text x="1207" y="346.01" class="body-bold" style="fill:#24242B;opacity:1">$3F00-$3F1F</text>
+    <text x="1294" y="346.01" class="body" style="fill:#24242B;opacity:1">palette RAM (mirrored to $3FFF)</text>
+  </g>
+
+  <!-- Panel 7: FEATURE SET -->
+  <g id="panel-features">
+    <rect x="1178" y="370" width="383" height="414" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1178" y="370" width="383" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="1194" y="386.37" class="panel-title">FEATURE SET (v3.8.0)</text>
+
+    <!-- 1 -->
+    <rect x="1189" y="404" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 409.9 L 1193.7 412.1 L 1197.6 407.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="413" class="body">Cycle-accurate CPU, PPU and APU on one master clock</text>
+
+    <!-- 2 -->
+    <rect x="1189" y="424" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 429.9 L 1193.7 432.1 L 1197.6 427.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="433" class="body">265 mapper families; Famicom Disk System; Vs. System</text>
+    <text x="1206" y="447" class="body-dim">and PlayChoice-10; Vs. DualSystem on two screens</text>
+
+    <!-- 3 -->
+    <rect x="1189" y="458" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 463.9 L 1193.7 466.1 L 1197.6 461.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="467" class="body">Expansion audio: VRC6, VRC7 (FM), FDS, MMC5,</text>
+    <text x="1206" y="481" class="body-dim">Namco 163, Sunsoft 5B, EPSM (YM2608)</text>
+
+    <!-- 4 -->
+    <rect x="1189" y="492" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 497.9 L 1193.7 500.1 L 1197.6 495.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="501" class="body">Rollback netplay (GGPO-style) over UDP or browser</text>
+    <text x="1206" y="515" class="body-dim">WebRTC, up to 4 players, spectators</text>
+
+    <!-- 5 -->
+    <rect x="1189" y="526" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 531.9 L 1193.7 534.1 L 1197.6 529.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="535" class="body">Ghost racing, same-seed and daily challenges</text>
+    <text x="1206" y="549" class="body-dim">(new in v3.8.0)</text>
+
+    <!-- 6 -->
+    <rect x="1189" y="560" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 565.9 L 1193.7 568.1 L 1197.6 563.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="569" class="body">TAStudio piano roll with a branch tree, diff and merge</text>
+
+    <!-- 7 -->
+    <rect x="1189" y="580" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 585.9 L 1193.7 588.1 L 1197.6 583.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="589" class="body">Lua 5.4 scripting</text>
+
+    <!-- 8 -->
+    <rect x="1189" y="600" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 605.9 L 1193.7 608.1 L 1197.6 603.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="609" class="body">Debugger, MCP server for AI agents, DAP and GDB</text>
+    <text x="1206" y="623" class="body-dim">source-level debugging</text>
+
+    <!-- 9 -->
+    <rect x="1189" y="634" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 639.9 L 1193.7 642.1 L 1197.6 637.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="643" class="body">Power-on hazard finder; test-rom and a GitHub Action</text>
+    <text x="1206" y="657" class="body-dim">for homebrew</text>
+
+    <!-- 10 -->
+    <rect x="1189" y="668" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 673.9 L 1193.7 676.1 L 1197.6 671.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="677" class="body">RetroAchievements (hardcore natively; casual in the</text>
+    <text x="1206" y="691" class="body-dim" style="fill:#B5ADD2">browser)</text>
+
+    <!-- 11 -->
+    <rect x="1189" y="702" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 707.9 L 1193.7 710.1 L 1197.6 705.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="711" class="body">Save states, rewind, run-ahead</text>
+
+    <!-- 12 -->
+    <rect x="1189" y="722" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 727.9 L 1193.7 730.1 L 1197.6 725.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="731" class="body">NTSC composite filter, CRT shader stack, HD packs</text>
+
+    <!-- 13 -->
+    <rect x="1189" y="742" width="11" height="11" rx="1.5" style="fill:#17874A;fill-opacity:1;stroke:#5DAB80;stroke-width:1"/>
+    <path d="M 1191.6 747.9 L 1193.7 750.1 L 1197.6 745.1" style="fill:none;stroke:#FFFFFF;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"/>
+    <text x="1206" y="751" class="body">MiSTer FPGA core verified against the emulator</text>
+    <text x="1206" y="765" class="body-dim">(release candidate; not yet run on hardware)</text>
+  </g>
+
+  <!-- ==================== BOTTOM ROW (y=794..946, h=152) ==================== -->
+
+  <!-- Panel 8: IMPLEMENTATION ROADMAP -->
+  <g id="panel-roadmap">
+    <rect x="38" y="794" width="1160" height="152" class="panel" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="38" y="794" width="1160" height="24" class="panel-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="54" y="810.37" class="panel-title">IMPLEMENTATION ROADMAP</text>
+
+    <!-- Box 1: v1.0.0 -->
+    <rect x="49" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="100" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v1.0.0</text>
+    <text x="100" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Cycle-Accurate"</tspan></tspan></text>
+    <line x1="57" y1="892.67" x2="143" y2="892.67" class="div-subtle"/>
+    <text x="100" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-06-13</text>
+    <text x="100" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">production</text>
+    <line x1="151" y1="887" x2="162" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 2: v1.6.0 -->
+    <rect x="164" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="215" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v1.6.0</text>
+    <text x="215" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Studio"</tspan></tspan></text>
+    <line x1="172" y1="892.67" x2="258" y2="892.67" class="div-subtle"/>
+    <text x="215" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-06-18</text>
+    <text x="215" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">TAStudio</text>
+    <line x1="266" y1="887" x2="277" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 3: v2.0.0 -->
+    <rect x="279" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="330" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v2.0.0</text>
+    <text x="330" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Timebase"</tspan></tspan></text>
+    <line x1="287" y1="892.67" x2="373" y2="892.67" class="div-subtle"/>
+    <text x="330" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-07-03</text>
+    <text x="330" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">master clock</text>
+    <line x1="381" y1="887" x2="392" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 4: v2.4.1 -->
+    <rect x="394" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="445" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v2.4.1</text>
+    <text x="445" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Fabric"</tspan></tspan></text>
+    <line x1="402" y1="892.67" x2="488" y2="892.67" class="div-subtle"/>
+    <text x="445" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-08-20</text>
+    <text x="445" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">MiSTer oracle</text>
+    <line x1="496" y1="887" x2="507" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 5: v3.0.0 -->
+    <rect x="509" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="560" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v3.0.0</text>
+    <text x="560" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Cornerstone"</tspan></tspan></text>
+    <line x1="517" y1="892.67" x2="603" y2="892.67" class="div-subtle"/>
+    <text x="560" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-10-06</text>
+    <text x="560" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">API major</text>
+    <line x1="611" y1="887" x2="622" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 6: v3.4.0 -->
+    <rect x="624" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="675" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v3.4.0</text>
+    <text x="675" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Waypoint"</tspan></tspan></text>
+    <line x1="632" y1="892.67" x2="718" y2="892.67" class="div-subtle"/>
+    <text x="675" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-10-18</text>
+    <text x="675" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">netplay</text>
+    <line x1="726" y1="887" x2="737" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 7: v3.5.0 -->
+    <rect x="739" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="790" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v3.5.0</text>
+    <text x="790" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Chorus"</tspan></tspan></text>
+    <line x1="747" y1="892.67" x2="833" y2="892.67" class="div-subtle"/>
+    <text x="790" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-10-22</text>
+    <text x="790" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">MCP server</text>
+    <line x1="841" y1="887" x2="852" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 8: v3.6.0 -->
+    <rect x="854" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="905" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v3.6.0</text>
+    <text x="905" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Octave"</tspan></tspan></text>
+    <line x1="862" y1="892.67" x2="948" y2="892.67" class="div-subtle"/>
+    <text x="905" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-10-28</text>
+    <text x="905" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">DAP debugger</text>
+    <line x1="956" y1="887" x2="967" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 9: v3.7.5 -->
+    <rect x="969" y="844" width="102" height="86" class="sub-box" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1020" y="859.38" text-anchor="middle" class="sub-title" style="fill:#24242B">v3.7.5</text>
+    <text x="1020" y="871.38" text-anchor="middle" class="body" style="fill:#24242B"><tspan style="font-weight:700"><tspan style="font-weight:700">"Sideband"</tspan></tspan></text>
+    <line x1="977" y1="892.67" x2="1063" y2="892.67" class="div-subtle"/>
+    <text x="1020" y="883.38" text-anchor="middle" class="body-dim" style="fill:#24242B;font-style:italic">2026-12-18</text>
+    <text x="1020" y="907.38" text-anchor="middle" class="body-dim" style="fill:#24242B">EPSM</text>
+    <line x1="1071" y1="887" x2="1082" y2="887" class="wire" marker-end="url(#arrow)"/>
+
+    <!-- Box 10: v3.8.0 (CURRENT) -->
+    <rect x="1100" y="824" width="70" height="17" fill="#FFFFFF" style="fill:#F9BD82;fill-opacity:1;stroke:#F5891F;stroke-width:1.5"/>
+    <text x="1135" y="836.5" text-anchor="middle" class="badge-text" style="fill:#24242B;opacity:1">CURRENT</text>
+    <rect x="1084" y="844" width="102" height="86" class="chip-accent" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:2"/>
+    <rect x="1088" y="848" width="94" height="78" fill="none" stroke="#FFFFFF" stroke-width="0.6" stroke-opacity="0.6"/>
+    <text x="1135" y="863.38" text-anchor="middle" class="sub-title" style="fill:#FFFFFF;opacity:1">v3.8.0</text>
+    <text x="1135" y="875.38" text-anchor="middle" class="body-bold" style="fill:#FFFFFF;opacity:1"><tspan style="fill:#FFFFFF;opacity:1">"Slipstream"</tspan></text>
+    <line x1="1093" y1="896.67" x2="1177" y2="896.67" class="div-thin"/>
+    <text x="1135" y="887.38" text-anchor="middle" class="body" style="fill:#FFFFFF;opacity:1;font-style:italic">2026-12-20</text>
+    <text x="1135" y="911.38" text-anchor="middle" class="body" style="fill:#FFFFFF;opacity:1">265 mappers</text>
+  </g>
+
+  <!-- Panel 9: ENGINEERING TITLE BLOCK -->
+  <g id="panel-titleblock">
+
+
+
+    <!-- Row 1: PROJECT | STATUS -->
+
+
+
+
+
+    <!-- Row 2: VERSION | DATE -->
+
+
+
+
+
+    <!-- Row 3: LICENSE | DRAWING NO -->
+
+
+
+
+
+    <!-- Row 4: Tagline -->
+
+  </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="700.0" y="800.0" width="12" height="12" fill="#E98592" stroke="#D7263D" stroke-width="1"/><text x="717.0" y="810.0" fill="#D3D8E0">CPU</text><rect x="753.1" y="800.0" width="12" height="12" fill="#89A5DE" stroke="#2D5FC4" stroke-width="1"/><text x="770.1" y="810.0" fill="#D3D8E0">PPU</text><rect x="805.3" y="800.0" width="12" height="12" fill="#7DBC9A" stroke="#17874A" stroke-width="1"/><text x="822.3" y="810.0" fill="#D3D8E0">APU</text><rect x="858.3" y="800.0" width="12" height="12" fill="#F6C960" stroke="#F2B21C" stroke-width="1"/><text x="875.3" y="810.0" fill="#D3D8E0">Cartridge</text><rect x="937.7" y="800.0" width="12" height="12" fill="#BAB1E2" stroke="#9C8FD6" stroke-width="1"/><text x="954.7" y="810.0" fill="#D3D8E0">Bus</text><rect x="988.9" y="800.0" width="12" height="12" fill="#A092D3" stroke="#4F3C93" stroke-width="1"/><text x="1005.9" y="810.0" fill="#D3D8E0">Frontend</text></g>
+  <g id="title-strip-ref">
+    <rect x="28" y="28" width="1543" height="44" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.4"/>
+    <text x="40.0" y="42.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="40.0" y="64.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:20px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <line x1="328" y1="28" x2="328" y2="72" style="stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="340.0" y="42.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="340.0" y="64.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:18px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <line x1="658" y1="28" x2="658" y2="72" style="stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="670.0" y="42.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DESCRIPTION</text>
+    <text x="670.0" y="64.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:15px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">Cycle-accurate NES emulation in Rust.</text>
+    <line x1="1038" y1="28" x2="1038" y2="72" style="stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="1050.0" y="42.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">STATUS</text>
+    <text x="1050.0" y="64.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:15px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">Current release</text>
+    <line x1="1238" y1="28" x2="1238" y2="72" style="stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="1250.0" y="42.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1250.0" y="64.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:15px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+    <line x1="1408" y1="28" x2="1408" y2="72" style="stroke:#FFFFFF;stroke-width:1.1"/>
+    <text x="1420.0" y="42.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1420.0" y="64.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:15px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+  </g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1210.0" y="794.0" width="351.0" height="152.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1210.0" y="794.0" width="351.0" height="24.0" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.2;stroke-dasharray:none"/>
+    <text x="1222.0" y="810.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:1px;fill:#FFFFFF;opacity:1">TITLE BLOCK</text>
+    <rect x="1210.0" y="818.0" width="351.0" height="40.7" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1221.0" y="833.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING</text>
+    <text x="1221.0" y="847.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES: System Architecture and Release History</text>
+    <rect x="1210.0" y="858.7" width="154.3" height="43.7" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1221.0" y="874.2" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="1221.0" y="888.2" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <rect x="1364.3" y="858.7" width="196.7" height="43.7" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1375.3" y="874.2" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1375.3" y="890.2" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RNE-ARCH-002</text>
+    <rect x="1210.0" y="902.3" width="146.0" height="43.7" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1221.0" y="917.8" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1221.0" y="931.8" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1356.0" y="902.3" width="99.8" height="43.7" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1367.0" y="917.8" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1367.0" y="931.8" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1455.9" y="902.3" width="105.1" height="43.7" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1466.9" y="917.8" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1466.9" y="931.8" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
+</svg>

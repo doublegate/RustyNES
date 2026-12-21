@@ -279,7 +279,7 @@ committing:
 | `scripts/release-automation/branch_contained.py` | `salvaged/tools/wtcheck.py`, extended to a branch's committed lines |
 | `scripts/perf/quiet_ab.sh` | the v2.9.9 / v3.0.1 A/B queue scripts |
 | `fuzz/fuzz_targets/movie_import.rs` | a v2.9.9 importer probe, rewritten as a libFuzzer target |
-| `to-dos/plans/research/v3.1-line-survey-*.md` | the three v3.1 line-plan surveys, verbatim |
+| `to-dos/archive/plans/research/v3.1-line-survey-*.md` | the three v3.1 line-plan surveys, verbatim |
 | `RustyNES_MiSTer`: `scripts/double-compile.sh`, `tb/mutate_gate.py`, `tb/export_golden.sh`, `tb/sweep_frames.sh` | the double-compile helper and three v3.2.0 mapper-work tools |
 
 The originals stay in `salvaged/`; its `README.md` records the triage. Logs,

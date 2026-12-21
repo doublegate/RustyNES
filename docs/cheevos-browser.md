@@ -131,7 +131,16 @@ calls fail closed, and the UI shows the "not configured" caveat.
 The proxy now has a hosted implementation on the same Cloudflare Worker as the
 netplay lobby: `services/hosted/src/ra.ts`, at `<hosted base>/ra/dorequest.php`
 (so the proxy base is `<hosted base>/ra`). It implements the contract above
-and is stricter than the reference stub:
+and is stricter than the reference stub.
+
+**It is deployed switched off.** `RA_ENABLED` has been `"false"` since the
+v3.4.1 deploy (the maintainer's decision of 2026-10-18, recorded in
+`services/hosted/wrangler.jsonc`): browser RetroAchievements waits for
+RetroAchievements' answer to the integration request
+([`ra-integration-request.md`](ra-integration-request.md)), and the Pages build
+is compiled without `browser-cheevos`, so nothing is forwarded under the
+RustyNES User-Agent until then. Every call is refused with 503 while it is
+off; the rules below apply as they stand once it is switched on.
 
 | Rule | Hosted proxy | Reference stub |
 | --- | --- | --- |
@@ -142,7 +151,7 @@ and is stricter than the reference stub:
 | Hardcore | any `h` parameter other than `0` is refused (403), parsed as a form field | substring test `b"h=1" in body`, which also refuses e.g. a hash value containing `h=1` |
 | User-Agent | `RA_USER_AGENT` var, refused unless it starts `RustyNES/` | `RA_USER_AGENT` env |
 | Credentials | never stored or logged (no console output; Workers Logs off); upstream headers such as `Set-Cookie` not passed back | not logged |
-| Rate limits | per client address: `RA_PER_IP_PER_HOUR` (240) forwarded calls and `RA_LOGINS_PER_IP_PER_HOUR` (10) `login2` calls per rolling hour (429); `RA_DAILY_CAP` (50000) forwarded calls per UTC day across all callers (503); both with `Retry-After`. Only a call that would be forwarded counts. The Origin check stops other pages, not other programs, so these bound what a program sending the Pages `Origin` can push through the shared User-Agent (credential stuffing, a ban of that identity) | none |
+| Rate limits | per client address (an IPv4 address, or an IPv6 /64 since v3.8.0): `RA_PER_IP_PER_HOUR` (240) forwarded calls and `RA_LOGINS_PER_IP_PER_HOUR` (10) `login2` calls per rolling hour (429); `RA_DAILY_CAP` (50000) forwarded calls per UTC day across all callers (503), of which one IPv6 /48 may spend a quarter (429 past it; `V6_NET_DAILY_PERCENT`, v3.8.0; [`netplay-webrtc.md`](netplay-webrtc.md) §3.5); all with `Retry-After`. Only a call that would be forwarded counts. The Origin check stops other pages, not other programs, so these bound what a program sending the Pages `Origin` can push through the shared User-Agent (credential stuffing, a ban of that identity) | none |
 
 All of it is pinned by `services/hosted/test/ra.test.ts` (forwarding with the
 User-Agent, status pass-through, every refusal with the upstream never called,
@@ -186,7 +195,8 @@ and stopped being true at **v2.0.3**, where promoting the 2-cycle-ALE PPU fetch
 model to the unconditional default closed both gaps. The point the sentence is
 making is unchanged and is the one that matters here: this feature is off by
 default, so the shipped native and wasm builds are byte-identical and the
-accuracy figure is whatever the core scores independently of it.
+accuracy figure is whatever the core scores independently of it (147/147 as
+of v3.8.0; `docs/STATUS.md` has the current figure).
 
 **v2.1.10 "Web Parity" update — the auth proxy is now a deployable service.**
 The deploy stack (`deploy/`) gained a first-class `ra-proxy` compose service
@@ -206,7 +216,8 @@ and a live RA login (below).
    (the glue's `resolveProxyBase()` reads it). The
    service + config are code-complete (`deploy/README.md` §"Browser
    RetroAchievements"); only running it on a live host + the RA-team coordination
-   remain.
+   remain. Since v3.4.0 the hosted Worker is the other way to stand it up
+   (above); it is deployed, switched off until RetroAchievements answers.
 2. **Live-browser verification with a real RA account** — build with
    `--features browser-cheevos`, build the side module and copy it into
    `dist/cheevos/` (`web/cheevos/README.md`, "Wiring it into the page"; this

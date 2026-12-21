@@ -38,6 +38,9 @@ docs_dir: docs
 # See the module docstring.
 hooks:
   - scripts/mkdocs_repo_links.py
+  # A figure's <picture> pair (light and dark, for GitHub) becomes Material's
+  # #only-light / #only-dark images, so it follows the palette toggle.
+  - scripts/mkdocs_theme_images.py
 
 # GitHub project Pages serve this repo under /RustyNES/, and this handbook is
 # mounted at /RustyNES/docs/. The site_url above carries that subpath, so
@@ -96,7 +99,13 @@ markdown_extensions:
   - toc:
       permalink: true
   - pymdownx.details
-  - pymdownx.superfences
+  # The `mermaid` fence is Material's documented setup for diagrams
+  # (docs/modern-features.md); GitHub renders the same fences on its own.
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
@@ -149,6 +158,7 @@ nav:
       - Mappers: mappers.md
       - Cartridge Format: cartridge-format.md
   - Frontend & Features:
+      - Modern Features (overview): modern-features.md
       - Frontend Shell: frontend.md
       - Scripting (Lua): scripting.md
       - MCP Server: mcp-server.md
@@ -213,8 +223,6 @@ exclude_docs: |
   release-notes/
   testing/
   tooling/
-  ios-v*-readiness.md
-  v1.0.0-synthesis-handoff-*.md
   DOCUMENTATION_INDEX.md
   SALVAGE_MANIFEST.md
   ra-integration-request.md
@@ -223,9 +231,7 @@ exclude_docs: |
 # deep-dive engineering notes and the libretro sub-pages beyond the overview.
 not_in_nav: |
   benchmarks.md
-  hd-pack-zelda-troubleshooting.md
   ppu-trace-tooling.md
-  mobile-v2.7.4-device-checklist.md
   mobile-v2.9.3-run-sheet.md
   libretro/UPSTREAM_SYNC.md
   libretro/WALKTHROUGH.md

@@ -6,7 +6,7 @@
 //! `SystemBus::cycle`, `SystemBus::ppu_clock`, and `Apu::cpu_cycle`.
 //! They are kept in lockstep by hand-written `+= 1` statements rather than
 //! being derived from one source of truth — the exact substrate the v2.0.0
-//! one-clock collapse (ADR 0002 + `to-dos/plans/v2.0.0-master-clock-plan.md`
+//! one-clock collapse (ADR 0002 + `to-dos/archive/plans/v2.x/v2.0.0-master-clock-plan.md`
 //! Workstream A1) replaces.
 //!
 //! These tests are the collapse's PRE-CONDITION EVIDENCE and its permanent

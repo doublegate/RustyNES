@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/frontend/web-layout.png (v3.8.0). A wireframe drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (web-layout-facts.txt), which lists every label as the code has it, with its source; labels were checked against it and corrected by hand where needed. The game area is an empty placeholder. Render: rsvg-convert -w 1600 -h 1000 web-layout.svg -o ../web-layout.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <title>RustyNES Browser build — UI Wireframe</title>
+  <desc>Blueprint-style wireframe of the RustyNES browser build user interface (default wasm-winit: winit + wgpu + egui inside the canvas, HTML page controls, touch controls, Lua scripting, share controls, footer links, Netplay browser window, and egui shell differences from desktop).</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
+    </pattern>
+  </defs>
+
+  <!-- Blueprint background and faint grid -->
+  <rect x="0" y="0" width="1600" height="1000" fill="#0f2f57"/>
+  <rect x="0" y="0" width="1600" height="1000" fill="url(#grid-major)"/>
+
+  <!-- Outer blueprint drawing border -->
+  <rect x="16" y="16" width="1568" height="968" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
+
+  <g font-family="DejaVu Sans Condensed, Arial Narrow, sans-serif" fill="#FFFFFF">
+
+    <!-- =================================================================== -->
+    <!-- LEFT COLUMN: BROWSER PAGE WIREFRAME                                 -->
+    <!-- =================================================================== -->
+    <g id="browser-window">
+      <!-- Outer browser window frame -->
+      <rect x="36" y="30" width="944" height="930" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+
+      <!-- Browser window title bar -->
+      <line x1="36" y1="62" x2="980" y2="62" stroke="#FFFFFF" stroke-width="1"/>
+      <circle cx="52" cy="46" r="6" fill="#FF5F57" stroke="#E0443E" stroke-width="0.5"/>
+      <circle cx="72" cy="46" r="6" fill="#FEBC2E" stroke="#DEA123" stroke-width="0.5"/>
+      <circle cx="92" cy="46" r="6" fill="#28C840" stroke="#1AAB29" stroke-width="0.5"/>
+      <text x="108" y="51" font-size="14" font-weight="bold" style="fill:#B5ADD2">Browser build</text>
+
+      <!-- 1. Page heading -->
+      <text x="52" y="94" font-size="20" font-weight="bold">RustyNES<tspan font-size="14" font-weight="normal" fill="#D3D8E0"> — wasm32 (wgpu + egui)</tspan></text>
+
+      <!-- 2. Controls: Load ROM & FDS BIOS -->
+      <rect x="52" y="108" width="912" height="40" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1"/>
+      <text x="68" y="129.48" font-size="13">Load ROM:</text>
+      <rect x="136" y="114" width="350" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="152" y="132.74" font-size="13" fill="#D3D8E0">.nes, .fds, .unf, .unif, .zip</text>
+
+      <text x="512" y="132" font-size="13">FDS BIOS:</text>
+      <rect x="592" y="114" width="210" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="608" y="132.74" font-size="13" fill="#D3D8E0">.rom, .bin</text>
+
+      <!-- 3. Emulator canvas (egui shell inside) -->
+      <g id="emulator-canvas">
+        <rect x="52" y="156" width="912" height="314" fill="#0c2647" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1"/>
+
+        <!-- egui menu bar -->
+        <line x1="52" y1="186" x2="964" y2="186" stroke="#FFFFFF" stroke-width="1"/>
+        <text x="68" y="175" font-size="13">File</text>
+        <text x="120" y="175" font-size="13">Emulation</text>
+        <text x="210" y="175" font-size="13">View</text>
+        <text x="266" y="175" font-size="13">Tools</text>
+        <text x="326" y="175" font-size="13">Debug</text>
+        <text x="390" y="175" font-size="13">Help</text>
+
+        <!-- Game picture area: EMPTY placeholder box labelled only "game picture" -->
+        <rect data-role="game-area" x="64" y="194" width="888" height="238" fill="none" stroke="#FFFFFF" stroke-width="1" style="fill:#1A4475;fill-opacity:1;stroke-dasharray:none"/>
+    <rect class="game-screen" x="396" y="208" width="224" height="210" fill="#24242B" stroke="#8E8D98" stroke-width="1"/>
+        <text x="508" y="318.83" font-size="16" text-anchor="middle" style="fill:#D3D8E0">game picture</text>
+
+        <!-- egui status bar -->
+        <line x1="52" y1="440" x2="964" y2="440" stroke="#FFFFFF" stroke-width="1"/>
+        <text x="66" y="459" font-size="13">ROM: {name}</text>
+        <line x1="176" y1="445" x2="176" y2="465" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1"/>
+        <text x="190" y="459" font-size="13" fill="#FFFFFF">Saving is off: load the game again</text>
+      </g>
+
+      <!-- 4. Touch options -->
+      <rect x="52" y="478" width="912" height="40" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1"/>
+      <rect x="68" y="488.48" width="14" height="14" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="92" y="499.48" font-size="13">Touch controls</text>
+
+      <text x="200" y="499.48" font-size="13">Port:</text>
+      <rect x="244" y="484" width="538" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="513" y="502.74" font-size="13" style="text-anchor:middle">Player 1 / Player 2 / Player 3 (Four Score) / Player 4 (Four Score)</text>
+
+      <rect x="802" y="491" width="14" height="14" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="826" y="502" font-size="13">Power Pad</text>
+
+      <!-- 5. Touch controls (hidden until "Touch controls" is ticked) -->
+      <g id="touch-controls">
+        <rect x="52" y="526" width="912" height="122" fill="none" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1" stroke-dasharray="5 4"/>
+
+        <!-- NES pad, 2.32 : 1 (docs/images/STYLE.md, Wireframes) -->
+        <g class="nes-pad">
+          <rect x="64" y="534" width="246" height="106" rx="6" fill="#D0CFD4" stroke="#8E8D98" stroke-width="1.2"/>
+          <rect x="70" y="556" width="234" height="78" rx="3" fill="#34333A"/>
+          <path d="M 92 571 H 108 V 587 H 124 V 603 H 108 V 619 H 92 V 603 H 76 V 587 H 92 Z" fill="#24242B" stroke="#58575E" stroke-width="1"/>
+          <text x="100" y="583.5" font-size="13" text-anchor="middle" style="fill:#FFFFFF">▲</text>
+          <text x="84" y="599.5" font-size="13" text-anchor="middle" style="fill:#FFFFFF">◀</text>
+          <text x="116" y="599.5" font-size="13" text-anchor="middle" style="fill:#FFFFFF">▶</text>
+          <text x="100" y="615.5" font-size="13" text-anchor="middle" style="fill:#FFFFFF">▼</text>
+          <rect x="220.3" y="572.1" width="35.8" height="35.8" rx="4" fill="#D0CFD4"/>
+          <circle cx="238.3" cy="590" r="13.8" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+          <text x="238.3" y="620.9" font-size="14" text-anchor="middle" style="fill:#FFFFFF">B</text>
+          <rect x="262.2" y="572.1" width="35.8" height="35.8" rx="4" fill="#D0CFD4"/>
+          <circle cx="280.1" cy="590" r="13.8" fill="#D7263D" stroke="#851826" stroke-width="0.8"/>
+          <text x="280.1" y="620.9" font-size="14" text-anchor="middle" style="fill:#FFFFFF">A</text>
+          <rect x="129" y="561" width="86.3" height="2.5" fill="#8E8D98"/>
+          <rect x="129" y="566" width="86.3" height="2.5" fill="#8E8D98"/>
+          <rect x="129" y="571" width="86.3" height="2.5" fill="#8E8D98"/>
+          <rect x="129" y="578" width="86.3" height="50" rx="3" fill="#B0AFB7"/>
+          <rect x="135.3" y="611" width="34" height="10" rx="5" fill="#58575E"/>
+          <text x="132" y="606" font-size="13" text-anchor="start" style="fill:#24242B">Select</text>
+          <rect x="175" y="611" width="34" height="10" rx="5" fill="#58575E"/>
+          <text x="212.3" y="606" font-size="13" text-anchor="end" style="fill:#24242B">Start</text>
+        </g>
+        <!-- Power Pad, side B (shown when "Power Pad" is ticked); the mat's own colors -->
+        <rect x="598" y="530" width="354" height="114" rx="4" fill="none" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="1" stroke-dasharray="5 4"/>
+        <g class="power-pad">
+          <rect x="606" y="531" width="160" height="112" rx="6" fill="#A9A9A7" stroke="#58575E" stroke-width="1.2"/>
+          <rect x="614" y="552" width="144" height="4" fill="#24242B"/>
+          <rect x="614" y="585" width="144" height="4" fill="#24242B"/>
+          <rect x="614" y="618" width="144" height="4" fill="#24242B"/>
+          <circle cx="637" cy="556" r="12.0" fill="#24242B"/>
+          <circle cx="635" cy="554" r="12.0" fill="#2192C6"/>
+          <circle cx="671" cy="556" r="12.0" fill="#24242B"/>
+          <circle cx="669" cy="554" r="12.0" fill="#2192C6"/>
+          <circle cx="705" cy="556" r="12.0" fill="#24242B"/>
+          <circle cx="703" cy="554" r="12.0" fill="#CF302C"/>
+          <circle cx="739" cy="556" r="12.0" fill="#24242B"/>
+          <circle cx="737" cy="554" r="12.0" fill="#CF302C"/>
+          <circle cx="637" cy="589" r="12.0" fill="#24242B"/>
+          <circle cx="635" cy="587" r="12.0" fill="#2192C6"/>
+          <circle cx="671" cy="589" r="12.0" fill="#24242B"/>
+          <circle cx="669" cy="587" r="12.0" fill="#2192C6"/>
+          <circle cx="705" cy="589" r="12.0" fill="#24242B"/>
+          <circle cx="703" cy="587" r="12.0" fill="#CF302C"/>
+          <circle cx="739" cy="589" r="12.0" fill="#24242B"/>
+          <circle cx="737" cy="587" r="12.0" fill="#CF302C"/>
+          <circle cx="637" cy="622" r="12.0" fill="#24242B"/>
+          <circle cx="635" cy="620" r="12.0" fill="#2192C6"/>
+          <circle cx="671" cy="622" r="12.0" fill="#24242B"/>
+          <circle cx="669" cy="620" r="12.0" fill="#2192C6"/>
+          <circle cx="705" cy="622" r="12.0" fill="#24242B"/>
+          <circle cx="703" cy="620" r="12.0" fill="#CF302C"/>
+          <circle cx="739" cy="622" r="12.0" fill="#24242B"/>
+          <circle cx="737" cy="620" r="12.0" fill="#CF302C"/>
+          <text x="635" y="558.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">1</text>
+          <text x="669" y="558.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">2</text>
+          <text x="703" y="558.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">3</text>
+          <text x="737" y="558.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">4</text>
+          <text x="635" y="591.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">5</text>
+          <text x="669" y="591.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">6</text>
+          <text x="703" y="591.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">7</text>
+          <text x="737" y="591.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">8</text>
+          <text x="635" y="624.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">9</text>
+          <text x="669" y="624.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">10</text>
+          <text x="703" y="624.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">11</text>
+          <text x="737" y="624.5" font-size="13" text-anchor="middle" style="fill:#24242B" font-weight="bold">12</text>
+        </g>
+        <text x="782" y="556" font-size="13" text-anchor="start" style="fill:#FFFFFF">Power Pad</text>
+      </g>
+
+      <!-- 6. Three hint paragraphs -->
+      <rect x="52" y="656" width="912" height="74" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
+      <text x="68" y="676.74" font-size="13">Keyboard: arrows = D-pad, Z = A, X = B, Enter = Start, Right Shift = Select. ~ toggles the egui debugger overlay.</text>
+      <text x="68" y="697.74" font-size="13" fill="#D3D8E0">Touch controls:</text>
+      <text x="68" y="718.74" font-size="13" fill="#D3D8E0">Famicom Disk System: (F9 cycles disk side)</text>
+
+      <!-- 7. Lua scripting details panel -->
+      <g id="lua-scripting">
+        <rect x="52" y="738" width="912" height="108" fill="none" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1"/>
+        <text x="68" y="759.48" font-size="13" font-weight="bold">▾ Lua scripting (experimental, browser piccolo backend)</text>
+
+        <text x="68" y="789.48" font-size="13">Load a .lua file:</text>
+        <rect x="198" y="770" width="252" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+        <rect x="464" y="770" width="70" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+        <text x="499" y="788.74" font-size="13" text-anchor="middle">Run</text>
+        <rect x="546" y="770" width="70" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+        <text x="581" y="788.74" font-size="13" text-anchor="middle">Stop</text>
+
+        <rect x="64" y="806" width="386" height="30" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+        <text x="80" y="825.74" font-size="13" fill="#D3D8E0">-- paste Lua here, e.g. ...</text>
+        <text x="464" y="825" font-size="13" fill="#D3D8E0">Output + errors print to the devtools console.</text>
+      </g>
+
+      <!-- 8. Share controls -->
+      <rect x="52" y="854" width="912" height="50" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1"/>
+      <rect x="64" y="865" width="132" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="130" y="883.74" font-size="13" text-anchor="middle">Copy share link</text>
+      <text x="212" y="874" font-size="13" fill="#D3D8E0">link copied to clipboard  /  could not build share link</text>
+      <text x="212" y="894" font-size="13" fill="#D3D8E0">share link unavailable (wasm not ready)</text>
+
+      <!-- 9. Footer links -->
+      <rect x="52" y="912" width="912" height="34" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
+      <text x="68" y="933.74" font-size="13">github.com/doublegate/RustyNES · API documentation · License · Third-party notices</text>
+    </g>
+
+    <!-- =================================================================== -->
+    <!-- GUTTER CONNECTORS (canvas to right-hand egui detail panels)         -->
+    <!-- =================================================================== -->
+    <polyline points="964,171 992,171 992,46 1004,46" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1" stroke-dasharray="4 3"/>
+    <line x1="964" y1="423" x2="1004" y2="423" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1" stroke-dasharray="4 3"/>
+
+    <!-- =================================================================== -->
+    <!-- RIGHT COLUMN TOP: NETPLAY (BROWSER) EGUI WINDOW                     -->
+    <!-- =================================================================== -->
+    <g id="netplay-window">
+      <rect x="1004" y="30" width="560" height="366" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+      <line x1="1004" y1="62" x2="1564" y2="62" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1020" y="50" font-size="14" font-weight="bold" style="fill:#FFFFFF">Netplay (browser)</text>
+
+      <!-- Status section -->
+      <rect x="1018" y="70" width="532" height="128" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1"/>
+      <text x="1034" y="88.74" font-size="13" font-weight="bold">Status</text>
+      <text x="1034" y="108.74" font-size="13">Single-player (not connected).</text>
+      <text x="1034" y="128.74" font-size="13">Connecting (signaling + WebRTC handshake)...</text>
+      <text x="1034" y="148.74" font-size="13">In game ({0} players, joined as host|joiner)</text>
+      <text x="1034" y="168.74" font-size="13">Error: {0}</text>
+      <text x="1034" y="188.74" font-size="13">The game stands still: press Leave to go on</text>
+
+      <!-- Signaling server section -->
+      <rect x="1018" y="206" width="532" height="136" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1"/>
+      <text x="1034" y="227.48" font-size="13" font-weight="bold">Signaling server</text>
+
+      <text x="1034" y="255.48" font-size="13">URL:</text>
+      <rect x="1076" y="235" width="462" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1092" y="253.74" font-size="13" fill="#D3D8E0">wss://signal.example.com</text>
+
+      <text x="1034" y="289.48" font-size="13">room:</text>
+      <rect x="1076" y="269" width="196" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1" style="stroke:#E3B341"/>
+      <text x="1174" y="287.74" font-size="13" fill="#D3D8E0" style="fill:#E3B341;text-anchor:middle">lobby code</text>
+
+      <text x="1286" y="287" font-size="13">players:</text>
+      <rect x="1354" y="269" width="92" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1456" y="287" font-size="13" fill="#D3D8E0">Four Score</text>
+
+      <text x="1034" y="323.48" font-size="13">role:</text>
+      <rect x="1076" y="303" width="98" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <text x="1125" y="321.74" font-size="13" text-anchor="middle" style="fill:#231E39">Host (P1)</text>
+      <rect x="1184" y="303" width="98" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <text x="1233" y="321.74" font-size="13" text-anchor="middle" style="fill:#231E39">Join (P2)</text>
+
+      <rect x="1340" y="303" width="94" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1387" y="321.74" font-size="13" text-anchor="middle">Connect</text>
+      <rect x="1444" y="303" width="94" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1491" y="321.74" font-size="13" text-anchor="middle">Leave</text>
+
+      <!-- Bottom notes -->
+      <text x="1018" y="364" font-size="13" fill="#D3D8E0">same ROM / keep windows visible</text>
+      <text x="1018" y="384" font-size="13" fill="#D3D8E0">No spectate option in the browser lobby.</text>
+    </g>
+
+    <!-- =================================================================== -->
+    <!-- RIGHT COLUMN MIDDLE: EGUI SHELL MENU & PANEL DIFFERENCES            -->
+    <!-- =================================================================== -->
+    <g id="egui-shell-panel">
+      <rect x="1004" y="408" width="560" height="430" rx="4" fill="#0f2f57" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+      <line x1="1004" y1="438" x2="1564" y2="438" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1020" y="427" font-size="14" font-weight="bold">egui shell inside the canvas</text>
+
+      <!-- Present / wasm-only / Settings / TAStudio -->
+      <text x="1020" y="460" font-size="13"><tspan font-weight="bold">File:</tspan> Close ROM, Save States ▸, Quit</text>
+      <text x="1020" y="481" font-size="13"><tspan font-weight="bold">Tools (only on wasm32):</tspan> Netplay (browser)...</text>
+
+      <!-- Settings tabs -->
+      <text x="1020" y="512" font-size="13" font-weight="bold">Settings:</text>
+      <rect x="1096" y="494" width="62" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1" style="stroke:#FFFFFF"/>
+      <text x="1127" y="512.74" font-size="13" text-anchor="middle" style="fill:#FFFFFF">Video</text>
+      <rect x="1164" y="494" width="76" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1202" y="512.74" font-size="13" text-anchor="middle">Shaders</text>
+      <rect x="1246" y="494" width="62" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1" style="stroke:#FFFFFF"/>
+      <text x="1277" y="512.74" font-size="13" text-anchor="middle" style="fill:#FFFFFF">Audio</text>
+      <rect x="1314" y="494" width="62" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1345" y="512.74" font-size="13" text-anchor="middle">Input</text>
+      <rect x="1382" y="494" width="90" height="28" rx="2" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+      <text x="1427" y="512.74" font-size="13" text-anchor="middle">Emulation</text>
+
+      <text x="1018" y="544" font-size="13" fill="#D3D8E0">Native-only: Load .pal (native only), Graphic EQ, Export config...,</text>
+      <text x="1032" y="564" font-size="13" fill="#D3D8E0">Gamepad grid, RetroArch preset import</text>
+      <text x="1018" y="586" font-size="13"><tspan font-weight="bold">TAStudio:</tspan> Save/Load buttons hidden on wasm</text>
+
+      <!-- Divider -->
+      <line x1="1018" y1="600" x2="1550" y2="600" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="1"/>
+
+      <!-- Absent on wasm32 list -->
+      <text x="1018" y="622" font-size="13" font-weight="bold">Absent on wasm32</text>
+      <text x="1018" y="644" font-size="13"><tspan font-weight="bold">File:</tspan> Open ROM..., New Multi-Disk Bundle…, Open Recent,</text>
+      <text x="1032" y="664" font-size="13">Take Screenshot, Copy Screenshot to Clipboard</text>
+      <text x="1018" y="686" font-size="13"><tspan font-weight="bold">Emulation:</tspan> Data Recorder — Load Tape (WAV)... / Save Tape (WAV)...</text>
+      <text x="1018" y="708" font-size="13"><tspan font-weight="bold">View:</tspan> Fullscreen, Window Size</text>
+      <text x="1018" y="730" font-size="13"><tspan font-weight="bold">Tools:</tspan> Movies Import/Export/Export subtitles, Record A/V,</text>
+      <text x="1032" y="750" font-size="13">Ghost Race, Virtual Pad, HD Pack, Netplay...,</text>
+      <text x="1032" y="770" font-size="13">RetroAchievements...</text>
+      <text x="1018" y="792" font-size="13"><tspan font-weight="bold">Debug:</tspan> Cartridge Info / Header Editor..., Symbols ▸</text>
+      <text x="1018" y="814" font-size="13"><tspan font-weight="bold">Help:</tspan> Documentation...</text>
+    </g>
+
+    <!-- =================================================================== -->
+    <!-- RIGHT COLUMN BOTTOM: BLUEPRINT TITLE BLOCK                          -->
+    <!-- =================================================================== -->
+    <g id="title-block">
+      <rect x="1004" y="850" width="560" height="110" fill="#0c2647" stroke="#FFFFFF" stroke-width="1.8" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <line x1="1004" y1="910" x2="1564" y2="910" stroke="#FFFFFF" stroke-width="1" style="stroke:#B5ADD2"/>
+      <line x1="1284" y1="910" x2="1284" y2="960" stroke="#FFFFFF" stroke-width="1" style="stroke:#B5ADD2"/>
+
+      <text x="1020" y="874" font-size="18" font-weight="bold" style="fill:#231E39">RustyNES — Browser build</text>
+      <text x="1020" y="897" font-size="13" fill="#D3D8E0" style="fill:#24242B">wasm32 (wgpu + egui)</text>
+
+      <text x="1020" y="930" font-size="13" font-weight="bold" style="fill:#24242B">Default: wasm-winit</text>
+      <text x="1020" y="950" font-size="13" fill="#D3D8E0" style="fill:#24242B">winit + wgpu + egui</text>
+
+      <text x="1300" y="930" font-size="13" font-weight="bold" style="fill:#24242B">Alternative: wasm-canvas</text>
+      <text x="1300" y="950" font-size="13" fill="#D3D8E0" style="fill:#24242B">canvas-2D embed</text>
+    </g>
+
+  </g>
+</svg>

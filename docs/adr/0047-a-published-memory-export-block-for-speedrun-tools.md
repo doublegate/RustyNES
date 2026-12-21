@@ -4,7 +4,7 @@ Date: 2026-10-20
 
 ## Status
 
-Accepted. `T-SPEEDRUN-MEMIF` (D33, `to-dos/plans/v3.5.0-plan.md` power-user
+Accepted. `T-SPEEDRUN-MEMIF` (D33, `to-dos/archive/plans/v3.0-v3.6/v3.5.0-plan.md` power-user
 rows). Normative description: `docs/memory-export-interface.md`.
 
 ## Context

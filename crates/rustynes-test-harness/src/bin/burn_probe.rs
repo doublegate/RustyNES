@@ -5,7 +5,7 @@
 //! Every nonzero row is a dispatch arm that still declares more cycles than
 //! it emits through the per-cycle helpers — the exact remaining
 //! busless-cycle surface the every-cycle-bus-access conversion (Workstream
-//! A2 of `to-dos/plans/v2.0.0-master-clock-plan.md`) must turn into dummy
+//! A2 of `to-dos/archive/plans/v2.x/v2.0.0-master-clock-plan.md`) must turn into dummy
 //! reads of the held address.
 //!
 //! Usage:

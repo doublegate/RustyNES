@@ -9,6 +9,12 @@ such expansion chips and sums each into the mix through the
 hardware). Each synth core lives in the **owning mapper crate**, not the 2A03
 APU crate, because it is cartridge hardware.
 
+A seventh chip, the **EPSM**'s YMF288 (v3.7.5), sits on the console's expansion port
+rather than on a cartridge: the bus owns it, and its sound joins after the console's
+filters through its own input (`docs/apu-2a03.md`, "The EPSM: expansion-port audio";
+spec in [`epsm.md`](epsm.md)). No page documents its level against the 2A03, so it is
+not in the chart below.
+
 ## Supported chips
 
 | Chip | Channels | Core | Clocking |
@@ -53,6 +59,13 @@ a 32-level, 1.5 dB/step table (`SUNSOFT5B_LOG_VOL32`) instead of truncating to
 the 4-bit, 3 dB/step approximation, matching nestopia / rustico; the fixed
 4-bit tone volume and the absolute 5B level are unchanged. See
 [`accuracy-ledger.md`](accuracy-ledger.md) § Expansion-audio levels.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/expansion-audio/levels-dark.svg"><img src="images/expansion-audio/levels-light.svg" alt="Grouped bars in decibels against the 2A03 square for VRC6, MMC5, Sunsoft 5B at volume 12, FDS, VRC7, Namco 163 in 1-channel mode and the APU triangle; each device has a left bar for the NESdev NSFe page&#x27;s default and a right bar for the level RustyNES v3.8.0 asserts. They agree at 0, 0, -1.3, +7 and +11 dB; Namco 163 is +15.6 dB here against +11 or +19 by game on the page, and the triangle +0.5 against -0.2"></picture>
+
+*Each chip's level at v3.8.0 against `nesdev_wiki/NSFe.xhtml` ("mixe"), from the
+table in `docs/apu-2a03.md`, "Expansion-audio levels". VRC6, MMC5 and Namco 163 are
+asserted as peak ratios (1.0, 1.0 and 6.02), the others in RMS decibels. Drawn by
+`images/expansion-audio/plots.py`.*
 
 Because a non-expansion mapper's `mix_audio()` returns `0`, the expansion mix is
 a **separate additive term** — the level corrections leave the base 2A03 mix

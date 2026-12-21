@@ -20,7 +20,7 @@ Region detection per NES 2.0 byte 12; iNES 1.0 fallback uses heuristics (file ex
 |---------|--------|-------|
 | Famicom (HVC-001) | Yes | Reference NTSC |
 | NES (NES-001) | Yes | Functionally identical CPU+PPU |
-| NES (NES-101 / "top loader") | Yes | Same internals |
+| NES (NES-101 / "top loader") | Yes | Same chips; its Reset button reaches only the CPU, as on a Famicom: choose "Famicom console" (v2.9.8; since v3.8.0 the default NES model also restarts the picture on Reset, `docs/ppu-2c02.md`) |
 | AV Famicom (HVC-101) | Yes | RGB output ignored; we emit composite-style anyway |
 | Famicom Disk System (FDS) | **Yes** | RAM adaptor (mapper 20) + user-supplied `disksys.rom` BIOS; see the FDS bullet below |
 | Vs. System (arcade) | **Game-verified** | RGB PPU (2C03/2C04/2C05) + 2C05 quirks + DIP/coin inputs; **mappers 99 + 151 game-verify in-game RGB** — Vs. Excitebike / Vs. Clu Clu Land + Vs. Castlevania / Vs. Pinball (clean-byte detection) boot through the 2C03 palette. See the Vs./PC10 bullet below |
@@ -212,10 +212,15 @@ discrete-logic boards and an aggressive best-effort (Tier-2) sweep of 27
 reference-ported multicart / Sachen / discrete boards. Subsequent best-effort
 sweeps continued the climb — **101** (v1.3.0 "Bedrock"), **113** (v1.4.0
 "Fidelity"), **123** (v1.5.0 "Lens"), **150** (v1.6.0 "Studio"), and **168**
-(v1.7.0 "Forge"). The count is 222 in v3.7.6 and 265 on `main` for v3.8.0; the
+(v1.7.0 "Forge"). The count is 265 since v3.8.0 (222 in v3.7.4 to v3.7.6); the
 later steps are in `docs/mappers.md`. The best-effort tier is register-decode
 unit-tested but **not** accuracy-gated; see `docs/mappers.md` §Mapper accuracy
 tiering and `docs/adr/0011-mapper-tiering.md`.
+
+Since v3.8.0 a cartridge whose board reports four screens (as a header with the
+four-screen bit makes most boards do; mapper 1 starts vertical instead)
+shows four distinct nametables whenever the board has no screen memory of its own
+(two of them mirrored the others before; `docs/mappers.md`, "Four-screen boards").
 
 **Resolved in v1.2.0 — mapper 89 (Sunsoft-2) bus conflict.** *Tenka no
 Goikenban: Mito Koumon* (the only iNES mapper-89 dump on hand) previously left its
@@ -254,9 +259,9 @@ edge-case 2 and `crates/rustynes-test-harness/src/bin/{repro_smb3,smb3_dma_trace
 | MMC5 (2 pulse + raw PCM) | **Landed** (`mapper-audio`, Track C2 / Phase 2.3) | Castlevania III JP, Just Breed, Laser Invasion |
 | VRC6 (3 channels) | **Landed** (`m024_vrc6.rs`, `Mapper::mix_audio`) | Akumajou Densetsu, Madara, Esper Dream 2 |
 | VRC7 (FM, 6 channels) | **Landed** — `emu2413` port (`crates/rustynes-apu/src/opll.rs`, MIT); ADR 0006 supersedes ADR 0004 | Lagrange Point (JP): its FM music is heard since v3.8.0. Every earlier release muted it (`$E000` bits 6 and 7 swapped). |
-| Sunsoft 5B (3 channels) | **Landed** (`m069_sunsoft_fme7.rs`, `Mapper::mix_audio`) | Gimmick! |
+| Sunsoft 5B (3 channels) | **Landed** (`m069_sunsoft_fme7.rs`, `Mapper::mix_audio`) | Gimmick! At NESdev's level since v3.8.0, 3.3 dB quieter than before (`docs/expansion-audio.md`). |
 | Namco 163 (1-8 channels) | **Landed** (`m019_namco163.rs`, `Mapper::mix_audio`) | Several Japanese RPGs |
-| FDS (wavetable + envelope) | **Landed** | 2C33 — 64-entry wavetable + 32-step modulation + envelopes + master volume; behind `mapper-audio` |
+| FDS (wavetable + envelope) | **Landed** | 2C33 — 64-entry wavetable + 32-step modulation + envelopes + master volume; behind `mapper-audio`. At NESdev's level since v3.8.0, 3.8 dB louder than before |
 | EPSM, expansion port (YMF288: 6 FM, 3 SSG, 6 drums) | **Landed** (v3.7.5, `rustynes_apu::ymf288`; [`docs/epsm.md`](epsm.md)); not behind `mapper-audio` | Homebrew and hacks with an NES 2.0 header naming the EPSM (extended console type `$4`). Drums need the user's rhythm ROM. Not in the MiSTer core. |
 
 ## Game compatibility goals (v1.0)

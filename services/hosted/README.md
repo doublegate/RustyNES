@@ -284,7 +284,7 @@ Do this first, so that a surprise is an email and not an invoice.
    limit makes further requests fail rather than bill; on Workers Paid, usage
    past the included amounts is billed
    ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
-   The plan's inference (`to-dos/plans/v3.4.0-plan.md` row 1) is about 22 MB
+   The plan's inference (`to-dos/archive/plans/v3.0-v3.6/v3.4.0-plan.md` row 1) is about 22 MB
    per player-hour, so 1,000 GB is roughly 45,000 relayed player-hours a month;
    only sessions that cannot connect directly use TURN at all.
 2. **Set the alert.** In the dashboard: **Manage Account > Billing > Billable
@@ -429,6 +429,13 @@ each needs the deployed service, real browsers or devices, or a real account.
   minutes (measured 2026-10-21: billed 5 s and 67 s after deletion, not 8 min
   after).
 - **Stop the RA proxy:** the same, with `RA_ENABLED` set to `false`.
+- **Prefer a switch to a rollback.** Turn off the one service that misbehaves
+  (`CHALLENGE_ENABLED`, `TURN_ENABLED`, `RA_ENABLED`) or set one /48 limit to `0`
+  ("Whom a limit counts"). Roll back only in an emergency: the versions before
+  deployment `f6f0f999` (2026-12-20) do not know the per-/48 day counts, so they
+  never delete them, and `PRIVACY.md` promises they are gone within an hour after the
+  day ends ("Rolling it back" under Challenges). After such a rollback, deploy the
+  current version again soon.
 - **Roll back a bad deploy:** `npx wrangler deployments list`, then
   `npx wrangler rollback <version-id>` (or the dashboard's Deployments tab).
   The Durable Objects keep their storage across versions. Cloudflare refuses a
@@ -621,7 +628,7 @@ address could vouch for their own.
 
 | Var or constant | Deployed | What it bounds | Test in `test/challenge.test.ts` |
 | --- | --- | --- | --- |
-| `CHALLENGE_ENABLED` | `false` | The kill switch. Only `true` turns challenges on; with any other value every route answers 503 `disabled`, before a Durable Object is reached. An allowed `OPTIONS` preflight still answers 204 | `the kill switch refuses every route and method ...` |
+| `CHALLENGE_ENABLED` | `true` (v3.8.0; `false` in the first deploy, `f6f0f999`) | The kill switch. Only `true` turns challenges on; with any other value every route answers 503 `disabled`, before a Durable Object is reached. An allowed `OPTIONS` preflight still answers 204 | `the kill switch refuses every route and method ...` |
 | `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
 | `CHALLENGE_RESULTS_PER_NET_PER_DAY` | 60 | Runs one source may send per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_KIB_PER_NET_PER_DAY` | 1,024 | KiB of runs one source may send per UTC day | the same |
@@ -661,8 +668,9 @@ There is no migration and no secret. The deploy adds the `/challenge` routes, th
 `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
 is in a new instance of that class named `challenge`, created on first use.
 
-It ships switched off (`CHALLENGE_ENABLED` is `"false"`). Deployed like that, the
-lobby, TURN, spectate and RetroAchievements routes behave as before for every IPv4
+It was first deployed switched off (`CHALLENGE_ENABLED` `"false"`, deployment
+`f6f0f999`, 2026-12-20), and `wrangler.jsonc` sets it to `"true"` from v3.8.0, when
+the service opens (maintainer, 2026-12-20). Deployed switched off, the lobby, TURN, spectate and RetroAchievements routes behave as before for every IPv4
 caller. What changes:
 
 - one IPv6 /48 may hold 128 lobby sockets and 50 viewers of a match, and spend a
@@ -692,9 +700,11 @@ Then, in order:
 
 1. `curl https://<base>/healthz` prints `ok`, and the lobby still answers
    (`hosted_lobby_live`, "Local development and tests" above).
-2. `curl https://<base>/challenge/daily` answers 503 `disabled`. Set
-   `CHALLENGE_ENABLED` to `true` in the dashboard when the service is to open (and in
-   `wrangler.jsonc`, or the next deploy closes it), and ask twice: the same id and seed both times.
+2. `curl https://<base>/challenge/daily` answers with today's id and seed:
+   `wrangler.jsonc` ships `CHALLENGE_ENABLED` as `"true"` since v3.8.0, and the
+   deploy applies it. Ask twice: the same id and seed both times. To deploy with
+   the service closed, set it to `"false"` in `wrangler.jsonc` before deploying;
+   this step then answers 503 `disabled`.
 3. The whole path, from creating a race to a checked result (it leaves one race
    with one result, "Live test", which expires by itself):
 
@@ -707,10 +717,14 @@ Then, in order:
 
 ### Rolling it back
 
+In this order: switch the feature off first, and roll the whole Worker back only in
+an emergency, because an older version never deletes the IPv6 /48 day counts
+(below).
+
 - **Stop it now:** `CHALLENGE_ENABLED` to `false` in the dashboard. Clients show
   the message and carry on with local racing.
 - **Lift one /48 limit:** its variable to `0` ("Whom a limit counts" above).
-- **Undo the deploy:** `npx wrangler rollback <version-id>`. It is allowed, because
+- **Undo the deploy, in an emergency only:** `npx wrangler rollback <version-id>`. It is allowed, because
   the deploy creates no Durable Object class. Two things are then left in storage that
   the older code does not delete. One is the day's counts for each IPv6 /48
   (`net:<day>:...`, pseudonymous), which `PRIVACY.md` says are gone within an hour
@@ -725,8 +739,9 @@ Then, in order:
   rolled back, stored runs are unreachable but are not deleted: the older code's alarm does not know about them.
   Nor does it keep their sweep going. If the service is not coming back, its runs
   still have to be deleted:
-  1. deploy this version again, and set `CHALLENGE_ENABLED` to `true`: it ships
-     `false`, and a request refused by the switch never reaches the store;
+  1. deploy this version again with `CHALLENGE_ENABLED` at `"true"`, as
+     `wrangler.jsonc` ships it (the service is open until step 3), because a
+     request refused by the switch never reaches the store;
   2. request `/challenge/daily` until it answers 200. That starts the hourly sweep;
   3. set the switch back to `false`. The sweep goes on by itself;
   4. leave this version deployed for 15 days. A race stays open for 7 days and is

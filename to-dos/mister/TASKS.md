@@ -1,6 +1,18 @@
 # RustyNES MiSTer core — task board
 
-Legend: `[ ]` open · `[~]` in progress · `[x]` done
+Legend: `[ ]` open · `[~]` in progress (built on a sibling branch, gates
+passing, not released) · `[x]` done
+
+> **Summary (v3.8.0, 2026-12-20).** Rungs 0 to 5 are closed, rung 7's banking
+> half is green, and rung 6 (hardware) is open: **no board has run any
+> bitstream** (ADR 0043). The released core is sibling v3.7.5 "Sideband"; the
+> v3.8.0 work (Phase F4c and the carried fixes) is built and listed under
+> "v3.8.0" below. What is next: the integration for the sibling's v3.8.0
+> release, then the v3.9.0 freeze (M29) and the board session (M16). Sprint
+> order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
+
+The verification ladder, rung by rung, is drawn in
+[`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md#the-verification-ladder-at-v380).
 
 ## v2.5.1 — the interrupt sweep (rung 2 completes)
 
@@ -384,6 +396,9 @@ something as blocked, check the blocker applies to the WHOLE item.**
       oracle, with the exception's mutant CAUGHT. No effect on the shipped
       bitstream; the exception follows the documented tick.
 - [ ] The remaining ~185 mapper families (191 in the emulator at v3.0.0, six in the core), as needed
+      *(2026-12-20: 265 families in the emulator at v3.8.0; 36 iNES mapper
+      numbers plus the FDS in the released v3.7.5 core, the sibling README's
+      table. Phases F1-F4 widened the core past the six; parity is M30.)*
       **DEFERRED — out of the approved scope**, which is the top six families
       and is now complete. Not a backlog item; a decision recorded in the
       programme plan.
@@ -543,7 +558,7 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
-## v3.8.0 — in development
+## v3.8.0 — the oracle cut 2026-12-20; the sibling's release follows
 
 The plan is the oracle's `to-dos/plans/v3.8.0-plan.md`, and each ticket's row in
 `to-dos/ROADMAP.md` has the evidence. "Built" means on a sibling branch with its
@@ -570,7 +585,8 @@ gates passing: not merged, not released, and run on no hardware.
       code and caught, and a stale row now fails. Which of
       `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS` and
       `T-MISTER-APU-MUTANT-MISSES` that closes is recorded when it merges.
-- [ ] **`T-MISTER-KI1-WRITEBACK-FINISH`**: open.
+- [x] **`T-MISTER-KI1-WRITEBACK-FINISH`**: closed, would do harm (maintainer,
+      2026-12-20); see the next section.
 - [ ] **Integration**: one branch, the pin moved to the released oracle, the
       goldens, both ladders, the seed sweep and the bitstream pair.
 
@@ -592,7 +608,7 @@ change and no new bitstreams.
 
 ## v3.7.4 "Mosaic" — waves 4 and 5 (released 2026-12-14)
 
-The plan is the oracle's `to-dos/plans/v3.7.4-plan.md` (waves 4 and 5, and
+The plan is the oracle's `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` (waves 4 and 5, and
 the "Wave 4 integration record" and "Wave 5 integration record" there); the
 sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
 
@@ -636,7 +652,10 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       and ledger 3.142 and in its CHANGELOG's Known issues; the comment is
       amended at the next `rtl/` edit, not before, so the v3.7.4 seed-11 pair
       stays built from exactly the RTL in the tree (`5a55660`).
-- [ ] **`T-MISTER-KI1-WRITEBACK-FINISH`**: let a battery write-back already
+- [x] **`T-MISTER-KI1-WRITEBACK-FINISH`** (closed 2026-12-20, would do harm:
+      the framework has switched the host file by the next mount, so the old
+      game's write-back would land in the next game's `.sav`; cut-both stays as
+      a known limit). It asked to let a battery write-back already
       under way finish at a cartridge swap and cancel only a load, as the
       plan's KI-1 row proposed (v3.7.4 ships cancel-both as known issue
       KI-1). A `save_ctl` / `save-gate` claim red first, a mutant, both

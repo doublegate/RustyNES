@@ -1,0 +1,270 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/modern-features/hosted-blueprint.png (v3.8.0). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (hosted-blueprint-facts.txt), written from the project's code and docs; every label checked against it. Render: rsvg-convert -w 1600 -h 900 hosted-blueprint.svg -o ../hosted-blueprint.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <title>THE HOSTED SERVICE</title>
+  <desc>one Cloudflare Worker for the RustyNES clients (since v3.4.0)</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrow--E3B341" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#E3B341"/>
+    </marker>
+    <style>
+      text {
+        font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+        fill: #FFFFFF;
+      }
+      .title {
+        font-size: 30px;
+        font-weight: 700;
+        letter-spacing: 2px;
+      }
+      .subtitle {
+        font-size: 16px;
+        font-weight: 400;
+        opacity: 0.92;
+      }
+      .panel-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 1px;
+      }
+      .hub-title {
+        font-size: 17px;
+        font-weight: 700;
+      }
+      .hub-sub {
+        font-size: 14px;
+        font-weight: 400;
+        opacity: 0.9;
+      }
+      .client-label {
+        font-size: 16px;
+        font-weight: 700;
+      }
+      .route-path {
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .route-desc {
+        font-size: 14px;
+        font-weight: 400;
+        opacity: 0.92;
+      }
+      .rule-text {
+        font-size: 14px;
+        font-weight: 400;
+      }
+      .rule-lead {
+        font-size: 14px;
+        font-weight: 700;
+      }
+    </style>
+  </defs>
+
+  <!-- Blueprint background and technical grid -->
+  <rect x="0" y="0" width="1600" height="900" fill="#0f2f57"/>
+  <rect x="0" y="0" width="1600" height="900" fill="url(#grid-major)"/>
+
+  <!-- Double outer blueprint frame -->
+  <rect x="24" y="24" width="1552" height="852" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+  <rect x="30" y="30" width="1540" height="840" fill="none" stroke="#FFFFFF" stroke-width="0.75" stroke-opacity="0.55"/>
+
+
+
+  <!-- Title Block -->
+  <g id="title-block">
+    <rect x="50" y="50" width="1500" height="92" fill="#0c2648" fill-opacity="0.6" stroke="#FFFFFF" stroke-width="1.25" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="50" y="50" width="6" height="92" fill="#FFFFFF" fill-opacity="0.85" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="76" y="92" class="title">THE HOSTED SERVICE</text>
+    <text x="76" y="124" class="subtitle">one Cloudflare Worker for the RustyNES clients (since v3.4.0)</text>
+  </g>
+
+  <!-- Panel 1: Clients -->
+  <g id="clients-panel">
+    <rect x="50" y="164" width="230" height="460" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="50" y="164" width="230" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="66" y="187.83" class="panel-title">Clients</text>
+
+    <!-- Client boxes -->
+    <g>
+      <rect x="76" y="234" width="178" height="68" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#E6E4F0;fill-opacity:1;stroke:#4F3C93"/>
+      <rect x="76" y="234" width="4" height="68" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <text x="165" y="273.83" text-anchor="middle" class="client-label" style="fill:#31255B">Desktop</text>
+    </g>
+    <g>
+      <rect x="76" y="330" width="178" height="68" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#E6E4F0;fill-opacity:1;stroke:#4F3C93"/>
+      <rect x="76" y="330" width="4" height="68" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <text x="165" y="369.83" text-anchor="middle" class="client-label" style="fill:#31255B">Browser</text>
+    </g>
+    <g>
+      <rect x="76" y="426" width="178" height="68" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#E6E4F0;fill-opacity:1;stroke:#4F3C93"/>
+      <rect x="76" y="426" width="4" height="68" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <text x="165" y="465.83" text-anchor="middle" class="client-label" style="fill:#31255B">Android</text>
+    </g>
+    <g>
+      <rect x="76" y="522" width="178" height="68" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#E6E4F0;fill-opacity:1;stroke:#4F3C93"/>
+      <rect x="76" y="522" width="4" height="68" fill="#FFFFFF" fill-opacity="0.6" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+      <text x="165" y="561.83" text-anchor="middle" class="client-label" style="fill:#31255B">iOS</text>
+    </g>
+  </g>
+
+  <!-- Flow Arrows: Clients -> Worker -->
+  <g id="clients-to-worker-flow" stroke="#FFFFFF" stroke-width="1.25" fill="none">
+    <line x1="254" y1="268" x2="315" y2="268" style="stroke:#B5ADD2"/>
+    <line x1="254" y1="364" x2="315" y2="364" style="stroke:#B5ADD2"/>
+    <line x1="254" y1="460" x2="315" y2="460" style="stroke:#B5ADD2"/>
+    <line x1="254" y1="556" x2="315" y2="556" style="stroke:#B5ADD2"/>
+    <line x1="315" y1="268" x2="315" y2="556"/>
+    <line x1="315" y1="412" x2="362" y2="412" marker-end="url(#arrow--E3B341)" style="stroke:#E3B341"/>
+    <circle cx="315" cy="268" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="315" cy="364" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="315" cy="460" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="315" cy="556" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="315" cy="412" r="3.2" fill="#FFFFFF" stroke="none"/>
+  </g>
+
+  <!-- Center Hub: one Cloudflare Worker -->
+  <g id="worker-hub">
+    <rect x="364" y="322" width="246" height="180" fill="#133a6b" fill-opacity="0.72" stroke="#FFFFFF" stroke-width="1.5" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+    <rect x="370" y="328" width="234" height="168" fill="none" stroke="#FFFFFF" stroke-width="0.75" stroke-opacity="0.55" style="stroke:#E3B341"/>
+    <text x="386" y="352.39" class="hub-title" style="fill:#24242B;text-anchor:start">One Cloudflare Worker</text>
+    <text x="386" y="380.39" class="hub-sub" style="fill:#24242B;text-anchor:start">(since v3.4.0)</text>
+  </g>
+
+  <!-- Panel 2: Routes -->
+  <g id="routes-panel">
+    <rect x="690" y="164" width="860" height="460" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="690" y="164" width="860" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="706" y="187.83" class="panel-title">Routes</text>
+
+    <!-- Route 1: /signal -->
+    <g>
+      <rect x="714" y="219" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
+      <rect x="714" y="219" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+      <text x="730" y="245.47" class="route-path" style="fill:#785F22">/signal</text>
+      <text x="730" y="269.47" class="route-desc" style="fill:#24242B">the netplay lobby (a Durable Object, WebSocket)</text>
+    </g>
+
+    <!-- Route 2: /turn-credentials -->
+    <g>
+      <rect x="714" y="299" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
+      <rect x="714" y="299" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+      <text x="730" y="325.47" class="route-path" style="fill:#785F22">/turn-credentials</text>
+      <text x="730" y="349.47" class="route-desc" style="fill:#24242B">short-lived TURN credentials</text>
+    </g>
+
+    <!-- Route 3: /ra/dorequest.php -->
+    <g>
+      <rect x="714" y="379" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
+      <rect x="714" y="379" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+      <text x="730" y="405.47" class="route-path" style="fill:#785F22">/ra/dorequest.php</text>
+      <text x="730" y="429.47" class="route-desc" style="fill:#24242B">the RetroAchievements proxy (allowlisted; off until RetroAchievements answers)</text>
+    </g>
+
+    <!-- Route 4: /spectate/(match) -->
+    <g>
+      <rect x="714" y="459" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
+      <rect x="714" y="459" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+      <text x="730" y="485.47" class="route-path" style="fill:#785F22">/spectate/(match)</text>
+      <text x="730" y="509.47" class="route-desc" style="fill:#24242B">one Durable Object per match; relays confirmed inputs only</text>
+    </g>
+
+    <!-- Route 5: /challenge/... -->
+    <g>
+      <rect x="714" y="539" width="812" height="66" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1.1" style="fill:#FBF4E4;fill-opacity:1;stroke:#E3B341"/>
+      <rect x="714" y="539" width="4" height="66" fill="#FFFFFF" fill-opacity="0.6" style="fill:#EFD495;fill-opacity:1;stroke:#E3B341;stroke-width:1.5"/>
+      <text x="730" y="565.47" class="route-path" style="fill:#785F22">/challenge/...</text>
+      <text x="730" y="589.47" class="route-desc" style="fill:#24242B">seeds, shared races, result boards (v3.8.0)</text>
+    </g>
+  </g>
+
+  <!-- Flow Arrows: Worker -> Routes -->
+  <g id="worker-to-routes-flow" stroke="#FFFFFF" stroke-width="1.25" fill="none">
+    <line x1="610" y1="412" x2="650" y2="412" style="stroke:#E3B341"/>
+    <line x1="650" y1="252" x2="650" y2="572"/>
+    <line x1="650" y1="252" x2="712" y2="252" marker-end="url(#arrow--E3B341)" style="stroke:#E3B341"/>
+    <line x1="650" y1="332" x2="712" y2="332" marker-end="url(#arrow--E3B341)" style="stroke:#E3B341"/>
+    <line x1="650" y1="412" x2="712" y2="412" marker-end="url(#arrow--E3B341)" style="stroke:#E3B341"/>
+    <line x1="650" y1="492" x2="712" y2="492" marker-end="url(#arrow--E3B341)" style="stroke:#E3B341"/>
+    <line x1="650" y1="572" x2="712" y2="572" marker-end="url(#arrow--E3B341)" style="stroke:#E3B341"/>
+    <circle cx="650" cy="252" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="650" cy="332" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="650" cy="412" r="3.2" fill="#FFFFFF" stroke="none"/>
+    <circle cx="650" cy="492" r="2.8" fill="#FFFFFF" stroke="none"/>
+    <circle cx="650" cy="572" r="2.8" fill="#FFFFFF" stroke="none"/>
+  </g>
+
+  <!-- Panel 3: Rules -->
+  <g id="rules-panel">
+    <rect x="50" y="646" width="1500" height="204" fill="#0c2648" fill-opacity="0.4" stroke="#FFFFFF" stroke-width="1.15" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="50" y="646" width="1500" height="36" fill="#133a6b" fill-opacity="0.75" stroke="#FFFFFF" stroke-width="1.15" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="66" y="669.83" class="panel-title">Rules</text>
+
+    <!-- Row 1 of Rules -->
+    <g>
+      <rect x="70" y="698" width="460" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="70" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="86" y="733.6" class="rule-text">The service is public, so every route has limits</text>
+    </g>
+
+    <g>
+      <rect x="548" y="698" width="490" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="548" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="564" y="722.6" class="rule-text">An IPv6 caller is counted by its network;</text>
+      <text x="564" y="744.6" class="rule-text">a whole /48 is bounded too</text>
+    </g>
+
+    <g>
+      <rect x="1056" y="698" width="474" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="1056" y="698" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="1072" y="722.6" class="rule-text">Daily counts are deleted within an hour</text>
+      <text x="1072" y="744.6" class="rule-text">after each UTC day ends</text>
+    </g>
+
+    <!-- Row 2 of Rules -->
+    <g>
+      <rect x="70" y="773" width="950" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="70" y="773" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="86" y="797.6" class="rule-text">The service holds no ROM and cannot replay a run:</text>
+      <text x="86" y="819.6" class="rule-text">every listed time is unverified until the player's own copy replays it (Check)</text>
+    </g>
+
+    <g>
+      <rect x="1038" y="773" width="492" height="61" fill="#0f2f57" fill-opacity="0.85" stroke="#FFFFFF" stroke-width="1" style="fill:#2B5D96;fill-opacity:1"/>
+      <rect x="1038" y="773" width="4" height="61" fill="#FFFFFF" fill-opacity="0.6" style="fill:#BFE3F7;fill-opacity:1"/>
+      <text x="1054" y="797.6" class="rule-lead">Kill Switches:</text>
+      <text x="1054" y="819.6" class="rule-text">TURN, the RetroAchievements proxy, challenges</text>
+    </g>
+  </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="859.2" y="90.0" width="12" height="12" fill="#A092D3" stroke="#4F3C93" stroke-width="1"/><text x="876.2" y="100.0" fill="#D3D8E0">Frontend</text><rect x="935.8" y="90.0" width="12" height="12" fill="#EFD495" stroke="#E3B341" stroke-width="1"/><text x="952.8" y="100.0" fill="#D3D8E0">Service</text></g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="1009.9" y="68.0" width="532.1" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="1009.9" y="68.0" width="79.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1018.9" y="91.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">PROJECT</text>
+    <text x="1018.9" y="110.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES</text>
+    <rect x="1089.2" y="68.0" width="114.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1098.2" y="91.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1098.2" y="110.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RNE-HOST-001</text>
+    <rect x="1203.5" y="68.0" width="141.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1212.5" y="91.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="1212.5" y="110.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1344.9" y="68.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1353.9" y="91.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1353.9" y="110.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1443.2" y="68.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1452.2" y="91.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1452.2" y="110.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
+</svg>

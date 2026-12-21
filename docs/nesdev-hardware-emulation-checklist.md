@@ -9,6 +9,15 @@ This document is intentionally not a wiki mirror. It is the project-facing
 control list: if a hardware behavior is relevant to this emulator, it should
 either be implemented, explicitly deferred, or covered by a TODO.
 
+> **Status refresh (v3.8.0, 2026-12-20).** The rows below were brought up to date
+> where they had fallen behind: the RGB PPUs of the Vs. System and PlayChoice-10 are
+> modelled (palette, no skipped dot, no palette reads), the internal data bus and the
+> PPU open-bus decay time are modelled, the input devices beyond the pads exist, and
+> the first frame after power-on has its full length. AccuracyCoin is 147/147. Each
+> cell names the release; `docs/STATUS.md` holds the counts and `to-dos/ROADMAP.md`
+> the forward work. The 2026-06-10 refresh below is kept as written, except that its
+> pointer to a private planning file is replaced by the roadmap.
+>
 > **Status refresh (2026-06-10).** The "Project status" cells below reflect that
 > the **R1 master-clock accuracy program is complete**
 > (AccuracyCoin **100.00% / 139**): the C1 IRQ trio, `$2007`/sprite-eval sub-cycle,
@@ -17,8 +26,8 @@ either be implemented, explicitly deferred, or covered by a TODO.
 > disks + 2C33 audio)** have landed. **What remains on this checklist:** the
 > DMC-controller-conflict model, the two `apu_reset` residuals, `mmc3_test_2/4` #3
 > (deferred), and the Vs./PlayChoice-10 RGB PPUs (a separate platform initiative).
-> The authoritative forward roadmap is the gap analysis
-> (`~/.claude/plans/toasty-noodling-scroll.md`).
+> The authoritative forward roadmap is the gap analysis (then a private planning
+> file; now `to-dos/ROADMAP.md`).
 
 ## Source Priority
 
@@ -66,7 +75,7 @@ Primary source clusters:
 | Power-up register state | A/X/Y normally 0 on tested hardware; RAM is unreliable; reset preserves most state | Deterministic test mode (default) + seeded randomized developer mode (`Nes::from_rom_with_power_on_seed`) both landed v1.5.0 (T-72-002) |
 | Unofficial opcodes | Implement all NMOS 6502 unofficial opcodes including unstable store family | Implemented; **SH\* pass 6/6 in AccuracyCoin under R1** — the deeper internal/external data-bus split is coarse but no test demands more |
 | Interrupt polling | NMI edge-sensitive, IRQ level-sensitive, BRK/IRQ/NMI vector hijacking | **Closed under the R1 master clock:** `cpu_interrupts_v2` 5/5 strict. The last residual, `mmc3_test_2/4` #3, closed in v3.0.0 (`T-MMC3-BG-A12`; `mmc3_test_2_4_scanline_timing_strict`) |
-| Dummy reads/writes | Preserve all documented dummy bus accesses and RMW double writes | Implemented for major suites; internal-vs-external bus modeling remains a v1.x TODO |
+| Dummy reads/writes | Preserve all documented dummy bus accesses and RMW double writes | Implemented for major suites. The internal CPU data bus is modelled apart from the external one (`internal_data_bus`, `docs/apu-2a03.md`, `$4015` bit 5; complete for cartridge space since v2.9.2) |
 | DMA halt eligibility | DMA can halt only on CPU read cycles | Implemented; continue to guard with DMC/OAM DMA tests |
 
 ## PPU Checklist
@@ -74,15 +83,15 @@ Primary source clusters:
 | Behavior | Required emulator treatment | Project status |
 |---|---|---|
 | Post-reset write mask | Ignore early writes to $2000/$2001/$2005/$2006 until first pre-render/vblank window | Implemented for NTSC/PAL timing; documented in `docs/ppu-2c02.md` |
-| Register latch/open bus | Model `_io_db` dynamic latch, write-only reads, and unused PPUSTATUS bits | Implemented with coarse decay; refine only if tests demand |
+| Register latch/open bus | Model `_io_db` dynamic latch, write-only reads, and unused PPUSTATUS bits | Implemented. The decay time is a hardware option, 38,400 NTSC CPU cycles by default, since v3.7.4 (AO-4; `docs/accuracy-ledger.md`) |
 | PPUDATA buffering | Non-palette reads return old buffer, palette reads bypass while updating buffer side effects | Implemented; the rendering-time `$2007` residual is **closed under R1** (`$2007` Stress 170/170 stable dots) |
 | Loopy v/t/x/w | Keep scroll latch behavior and render-time horizontal/vertical reload timing | Implemented; guarded by PPU tests and visual baselines |
 | Background fetch pipeline | Preserve all visible, prefetch, and extra nametable fetches | Implemented; Mesen2 trace tooling documents exact pipeline |
 | Sprite evaluation | Per-dot secondary-OAM clear, copy, overflow bug, and OAMADDR walk | Implemented; the sub-cycle flag-timing residuals **closed under R1** (AccuracyCoin sprite-eval 9/9) |
 | Sprite 0 hit | Set during rendering with left-edge, dot, and pre-render restrictions | Implemented. The stale-shifter item (ACC-04) was closed in v3.3.0 with nothing to attempt against: no test in the corpus fails here |
-| NTSC odd-frame skip | Skip dot on odd frames only when rendering is enabled | Implemented and tested by `ppu_vbl_nmi` |
+| NTSC odd-frame skip | Skip dot on odd frames only when rendering is enabled | Implemented and tested by `ppu_vbl_nmi`. Since v3.8.0 the first frame after power-on is the full-length one (`T-PPU-POWER-ON-PARITY`) and the RGB PPUs never skip |
 | Region variants | PAL and Dendy timing must not be inferred from NTSC constants | **Region-exact under the R1 master clock:** 3:1 NTSC/Dendy, hardware-true **3.2:1 PAL**; `region_timing` 4/4 |
-| PPU variants | 2C03/2C04/2C05/Vs. palettes and behavior are separate from stock 2C02 | Out of scope — a separate platform initiative (Vs. System / PlayChoice-10); load-time diagnostics only |
+| PPU variants | 2C03/2C04/2C05/Vs. palettes and behavior are separate from stock 2C02 | Implemented for the Vs. System and PlayChoice-10: the RGB palettes per PPU type, the 2C05 register quirks, no skipped dot and, since v3.8.0, no palette reads (AO-11). See `docs/compatibility.md` |
 
 ## APU, DMA, And Input Checklist
 
@@ -94,7 +103,7 @@ Primary source clusters:
 | Nonlinear mixer | Use nonlinear pulse and TND paths before console filtering | Implemented |
 | DMC load vs reload DMA | Model different scheduling phase, dummy cycle, and alignment cycle | Implemented; no AccuracyCoin residual (147/147 at upstream `a4807f1`, v3.7.3) |
 | DMA register-read bugs | Repeated halted reads must affect $2007/$4015/$4016/$4017 side-effect registers | Implemented; blargg's DMA suites pass and AccuracyCoin has no residual (147/147 at upstream `a4807f1`, v3.7.3) |
-| Controller strobe/read | $4016 low 3 bits latch OUT lines; $4016/$4017 reads clock device and return D0-D4 plus open bus | Standard pads + **Four Score** + **Arkanoid Vaus paddle + Zapper** via the opt-in per-port `InputDevice` overlay; microphone / other expansion devices remain deferred |
+| Controller strobe/read | $4016 low 3 bits latch OUT lines; $4016/$4017 reads clock device and return D0-D4 plus open bus | Standard pads + **Four Score** + **Arkanoid Vaus paddle + Zapper** via the opt-in per-port `InputDevice` overlay; the Famicom microphone since v2.2.0; the Hori Track, the Network Controller, the Data Recorder and the Power Pad gestures since v3.7.4 (`docs/input-devices.md`) |
 | DMC controller conflict | Reads can lose or duplicate joypad bits during DMC DMA | **Resolved (v1.4.0).** Modelled in `Bus::dmc_dma_read` (the `$4016`/`$4017` DMC-fetch conflict clocks the controller shift register, ORing open-bus high bits with the controller read; PAL / non-`$4000`-page guarded). Verified by the strict blargg `dmc_dma_during_read4/dma_4016_read`, `sprdma_and_dmc_dma` (+`_512`), and the `read_joy3/count_errors`/`count_errors_fast` conflict-stress smokes (`count_errors` renders "Conflicts: 149/1000", all compensated) — all green |
 
 ## Cartridge And Mapper Checklist
@@ -102,7 +111,7 @@ Primary source clusters:
 | Behavior | Required emulator treatment | Project status |
 |---|---|---|
 | iNES variants | Detect NES 2.0 before trusting upper header bytes; tolerate old dirty iNES padding carefully | Implemented; doc now calls out dirty-header risk |
-| NES 2.0 metadata | Preserve mapper, submapper, region, RAM/NVRAM, console type, and default device fields | Parser supports core fields; default-device/input integration is v1.x |
+| NES 2.0 metadata | Preserve mapper, submapper, region, RAM/NVRAM, console type, and default device fields | Parser supports every field (since v2.9.8); the default-device byte is parsed but does not select a device (`docs/cartridge-format.md`) |
 | Nametable layout naming | Prefer explicit CIRAM A10 behavior over ambiguous "horizontal/vertical mirroring" prose | Documented in `docs/mappers.md` and `docs/cartridge-format.md` |
 | Bus conflicts | For discrete boards, mapper sees CPU value AND PRG ROM byte at the written address | Implemented for supported conflict mappers |
 | MMC1 | Serial 5-write protocol, reset write, and consecutive-cycle write ignore behavior | Implemented |
@@ -115,14 +124,14 @@ Primary source clusters:
 
 | Area | Required coverage | Current action |
 |---|---|---|
-| CPU reset/power | `cpu_reset`, power-on unit tests, randomized RAM developer mode | Add missing external ROM fixture if license permits |
+| CPU reset/power | `cpu_reset`, power-on unit tests, randomized RAM developer mode | Add missing external ROM fixture if license permits. Since v3.8.0 `rustynes hazards` checks a ROM against several power-on states (`docs/hazards.md`) |
 | CPU instruction edges | `instr_test_v5`, `instr_misc`, `cpu_timing_test6`, dummy reads/writes | `instr_misc` (5) + `instr_timing` (2) + `cpu_reset` vendored + wired v1.5.0 (T-71-002/003) |
 | CPU interrupts | `cpu_interrupts_v2`, IRQ trace fixture, mapper IRQ tests | Passing; the C1 residual (`mmc3_test_2/4` #3) closed in v3.0.0 |
 | PPU vblank/open bus | `ppu_vbl_nmi`, `ppu_open_bus`, PPU state traces | Passing; keep traces for future changes |
 | Sprites/OAM | sprite hit/overflow, `oam_read`, `oam_stress`, AccuracyCoin | Passing |
 | APU/DMA | `apu_test`, `apu_mixer`, `dmc_dma_during_read4`, `sprdma_and_dmc_dma`, `read_joy3`, `pal_apu_tests`, `240pee` (240p suite) | Passing; no AccuracyCoin residual (147/147 at upstream `a4807f1`, v3.7.3). v1.4.0 added the `240pee` UxROM+BNROM render gates and confirmed the DMC-controller-conflict coverage |
 | Mapper timing | `mmc3_test_2`, `mmc3_irq_tests`, Holy Mapperel, mapper-specific ROMs | MMC3: all of `mmc3_test_2` strict (v3.0.0). VRC2/4: AWJ's `vrc24test` is still not in the corpus; coverage is `m22`'s CHR-bank walk (`tests/m22.rs`) and the local dumps in `tests/roms/external/` |
-| Input | Standard pads, DMC conflict, Four Score/Zapper/expansion devices | Standard pads only; expanded devices are v1.x |
+| Input | Standard pads, DMC conflict, Four Score/Zapper/expansion devices | Standard pads and the DMC conflict by test ROMs; the other devices by unit and bus tests, no public test ROM |
 | Commercial canaries | User-supplied external snapshots, never committed ROM bytes | 60-ROM oracle exists |
 
 ## Maintenance Rules

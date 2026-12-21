@@ -7,7 +7,7 @@ Date: 2026-08-23
 Accepted. Amends — narrowly and explicitly — the "the emulation core is
 untouched" contract of
 [ADR 0037](0037-mister-fpga-core-independent-hdl-implementation.md) and of
-`to-dos/plans/v2.5.0-fabric-plan.md`. Does not supersede ADR 0037; that ADR's
+`to-dos/archive/plans/v2.x/v2.5.0-fabric-plan.md`. Does not supersede ADR 0037; that ADR's
 provenance firewall, replay-not-lockstep design and rung ladder all stand
 unchanged.
 

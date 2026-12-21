@@ -28,7 +28,7 @@ only this analysis).
 >   `crates/rustynes-mappers/src/nsf_expansion.rs:170-177` clocks NSF envelopes
 >   and lengths separately, so the fix needs an NSF-specific gate as well.
 >
-> `to-dos/plans/v3.7.4-plan.md` is the live status.
+> `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` is the live status.
 
 Every RustyNES claim was re-checked against the working tree at `41630c23`
 (v3.7.2, `main`) and, where relevant, against the sibling `RustyNES_MiSTer`

@@ -131,7 +131,7 @@ pub static READ_PHI_BACKOFF: core::sync::atomic::AtomicU8 = core::sync::atomic::
 /// comment — and replacing a documented compensation with an undocumented one
 /// is worse than keeping it. The `phi2-write-sweep` feature keeps the knob so
 /// the next attempt re-measures rather than rebuilding the apparatus; see the
-/// *CLOSED* section of `to-dos/plans/v2.6.18-terminus-plan.md` for every
+/// *CLOSED* section of `to-dos/archive/plans/v2.x/v2.6.18-terminus-plan.md` for every
 /// number and the three conditions for reopening it.
 #[cfg(not(feature = "phi2-write-sweep"))]
 #[inline]

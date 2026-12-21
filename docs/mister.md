@@ -2,7 +2,7 @@
 
 **Spec, not history.** Update this file in the same change as any behaviour
 change to `crates/rustynes-cosim` or the golden formats it emits. It describes
-the boundary as it stands at v3.7.1 "Imprint". How each part of it was built,
+the boundary as it stands at v3.8.0 "Slipstream". How each part of it was built,
 release by release from v2.4.1 to v3.0.x, is in the frozen
 [`archive/mister-history-v2.5-to-v3.0.md`](archive/mister-history-v2.5-to-v3.0.md);
 per-release detail after that is in `CHANGELOG.md` and the release notes.
@@ -40,9 +40,62 @@ written from public hardware documentation**, in a sibling repository
 private), with **RustyNES as its verification oracle**. This document specifies
 the boundary between the two - the one part that lives in this repository.
 
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
+flowchart TB
+  PIN["tb/ORACLE_COMMIT and tb/golden-recipes.tsv"] -->|"fetch-goldens.sh:<br/>clone the pin, export each row"| EXP["nes_golden_export<br/>(crates/rustynes-cosim)"]
+  EXP -->|"writes"| G[("goldens/<br/>.ckpt .obs .fetch .apu .ext_audio .index_fb .ram")]
+  MUT["Mutation Tables (tb/mutate*.sh)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/ (SystemVerilog)"]
+  RTL --> SIM["Verilator Testbench (tb/)"]
+  G -->|"expected"| LAD{"The Ladder<br/>tb/regress.sh"}
+  SIM -->|"the DUT's traces"| LAD
+  LAD -->|"every stem: pass, fail<br/>or expected failure"| RES["The Release's Ladder Figures"]
+  LAD -.->|"a disagreement"| LED["ledger: the DUT, the oracle or the documentation?"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class EXP,RTL mister
+  style G fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
+```
+
+*The co-simulation loop. The golden exporter is the one part in this
+repository; the rest is the sibling. The sibling names the oracle commit and the
+recipes, the exporter writes the goldens from that commit, the ladder compares
+the simulated RTL's traces with them stem by stem, and every mutant of the RTL
+must make some gate fail. A disagreement is recorded before anything is changed
+("The oracle can be wrong", below).*
+
+![A dark-blue engineering blueprint of the MiSTer core in three panels and a
+title block. Panel A shows the two builds from one RTL tree: RustyNES, off the
+die, with cartridge memory in the SDRAM add-on, all 37 mapper numbers, the Disk
+System, the Vs. System's board, six expansion-sound chips including the VRC7's
+FM, seed 8 at +0.240 ns setup and +0.101 ns hold, 29,245 ALMs, 197 M10K and 52
+DSP; and RustyNES_Lite, on the die, with cartridge memory in M10K, 28 mapper
+numbers, the Sunsoft 5B, seed 3 at +0.400 and +0.108 ns, 24,730 ALMs, 476 M10K
+and 37 DSP. Panel B shows the co-simulation loop from the sibling's pin through
+the golden exporter to the ladder, the mutation tables editing the RTL, the
+ladder's verdicts, the ledger, and VERIFY=1 at 339 of 339 stems. Panel C draws
+the verification ladder, rungs 0 to 7, with rung 6, boots on hardware,
+highlighted as open. The title block reads v3.8.0 "Slipstream", 2026-12-20,
+release candidate, no hardware has run any bitstream.](images/mister/mister-blueprint.svg)
+
+*The v3.8.0 core at a glance. Drawn by agy from a fact sheet taken from the
+sibling's README, CHANGELOG and seed table
+([`images/mister/src/`](images/mister/src/HOW-MADE.md) holds the sheet and how
+it was made); every label was read back against the sheet.*
+
 The sibling holds a complete console: a cycle-exact 6502, the 2C02, the 2A03,
-the mappers it implements, the Famicom Disk System, save states and rewind, all
-wrapped in the MiSTer framework (`sys/`, vendored verbatim). Its `README.md` is
+the mappers it implements, the Famicom Disk System, the Vs. System, an NSF
+player, save states and rewind, all wrapped in the MiSTer framework (`sys/`, vendored verbatim). Its `README.md` is
 the current feature list. Each release compiles a pair of bitstreams from it
 and attaches them to the GitHub release of **both** repositories, as release
 candidates.
@@ -85,16 +138,19 @@ summary:
 |---|---|---|
 | Cartridge memory | off the die, in the SDRAM add-on (`USE_SDRAM` = 1) | on the die, in M10K (`USE_SDRAM` = 0) |
 | SDRAM add-on on a DE10-Nano | required | not required |
-| Boards | every mapper number the core implements, the **Famicom Disk System**, every expansion-audio block | the smaller set that fits on the die; the rest are refused as "Unsupported mapper" |
+| Boards (v3.8.0) | all 37 mapper numbers the core implements, the **Famicom Disk System**, the Vs. System's own board (99) | the 28 it had at v3.4.1; the rest are refused as "Unsupported mapper" |
+| Expansion sound (v3.8.0) | Sunsoft 5B, MMC5, VRC6, **VRC7 (FM)**, Namco 163, Disk System | Sunsoft 5B |
+| Vs. System (v3.8.0) | the cabinet on mappers 1, 2, 206 and 99 | the cabinet on mappers 1, 2 and 206 |
 | Size limit | bounded by the SDRAM | 256 KiB PRG / 128 KiB CHR |
 | More than eight sprites per line | no | yes |
 | `releases/` file | `RustyNES_YYYYMMDD.rbf` | `RustyNES_Lite_YYYYMMDD.rbf` |
 | GitHub release asset | `RustyNES_MiSTer-<tag>.rbf` | `RustyNES_MiSTer-<tag>-lite.rbf` |
 
-**The FDS is off-die only.** Do not save in a Disk System game on v3.7.0 to
-v3.7.5: the save fails and damages the game's `.sav` (the v3.7.6 release notes
-say how to recover). The correction is built, not yet released
-(`T-MISTER-FDS-SAVE`). Both builds keep the core name `RustyNES`, so they
+**The FDS is off-die only.** On the core's v3.7.0 to v3.7.5 a save in a Disk
+System game fails and damages the game's `.sav`; v3.8.0 corrects it
+(`T-MISTER-FDS-SAVE`: the real BIOS saves and reads back a file on each of 15
+disks, in simulation), and a `.sav` such a game left must be deleted (the v3.7.6
+and v3.8.0 release notes say so). Both builds keep the core name `RustyNES`, so they
 share `games/RustyNES/` and its saves; a save state is refused by a build whose
 chain layout or memory map differs (each state carries a fingerprint). The
 `releases/` name is the only form both MiSTer parsers accept, which is why the
@@ -124,6 +180,66 @@ is what stops a palette or mixer difference masquerading as a rendering or
 channel one - and its price is that those properties have no evidence behind
 them until a board runs the file. The palette itself is gated (`palette-gate`
 compares `palette.sv`'s output entry for entry).
+
+### The v3.8.0 pair
+
+> **Publication.** These are the figures of the pair compiled for v3.8.0. The
+> bitstreams are attached to the GitHub release of both repositories when the
+> sibling's v3.8.0 release is cut; until then the newest published pair is
+> v3.7.5's, and the sibling's `README.md` says which is current. Neither pair
+> has run on a board (ADR 0043).
+
+| Build | Fitter seed | `BUILD_DATE` | Setup / hold (ns, worst of four corners) | ALMs (of 41,910) | M10K (of 553) | DSP |
+|---|---|---|---|---|---|---|
+| `RustyNES` (off-die) | 8 | 261220 | +0.240 / +0.101 | 29,245 | 197 | 52 |
+| `RustyNES_Lite` (on-die) | 3 | 261220 | +0.400 / +0.108 | 24,730 | 476 | 37 |
+
+What the core gained in v3.8.0, in short (the sibling's `CHANGELOG.md` has the
+detail and the ledger rows):
+
+- **NSF playback** on both builds (the OSD's **Load NSF**), with each expansion
+  chip at the addresses the format's page lists; NSFe and the NSF2 features that
+  change playback are refused with a message (`T-MISTER-NSFE-NSF2`).
+- **The Vs. System**: the cabinet around mappers 1, 2 and 206 on both builds and
+  mapper 99 on the headline build, the nine PPU types with the four 2C04
+  palettes, DIP switches, **Coin** and **Service**. Not built: the DualSystem,
+  the Vs. light gun, mappers 67, 75 and 151, and the protection chips.
+- **The VRC7's FM sound** (headline build), written from Yamaha's and the NESdev
+  wiki's documents and equal to this emulator's sound sample for sample.
+- **A band-limited sound option**, off by default on both builds, until it has
+  been heard on a board; `Direct`, the default, is the earlier sound to the bit.
+- **Fixes:** Disk System saves (above), four-screen cartridges, and a stray
+  pixel in a top corner of the picture, as old as the published core (v2.6.7,
+  v2.6.11, v3.0.0 and v3.7.5, rebuilt for simulation, all draw it).
+- **Verification:** `VERIFY=1` against this repository's v3.8.0 release head
+  reproduced every stem byte for byte (339 of 339); the mutation tables are now
+  checked against the RTL before anything is built, so a row that no longer
+  edits the code fails instead of passing vacuously.
+
+**KI-1 stays a known limit.** A battery save that is still being written is cut
+short when another game is started before MiSTer's "Saving..." message has
+gone. MiSTer's menu offers no game until then by itself, so the advice is to
+wait for the message. The fix the v3.7.4 plan proposed, letting the write-back
+finish, would write the old game's RAM into the next game's `.sav`, because the
+framework has switched the file by then, so it is not built
+(`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the maintainer on 2026-12-20). This
+comes from reading MiSTer's framework, not from a board.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/builds-dark.svg"><img src="images/mister/builds-light.svg" alt="Two groups of bars per resource, ALMs, M10K blocks and DSP blocks, for the off-die and the on-die (Lite) build, comparing v3.7.5 with v3.8.0. ALMs fall from 33,536 to 29,245 off the die and from 30,126 to 24,730 on it, against a device total of 41,910; M10K rises from 184 to 197 and from 470 to 476, of 553; DSP rises from 47 to 52 and from 35 to 37."></picture>
+
+*The two builds' fitter resources, v3.7.5 against v3.8.0. Sources: the
+sibling's `README.md` (v3.7.4's table; v3.7.5 reused those bitstreams), its
+`RustyNES.qsf` seed table for v3.8.0, and the device totals in its
+`docs/rtl-subset-policy.md`. Drawn by
+[`images/mister/plots.py`](images/mister/plots.py).*
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/seed-sweep-dark.svg"><img src="images/mister/seed-sweep-light.svg" alt="A scatter of worst setup slack against worst hold slack for each fitter seed tried. A shaded corner marks the release bar, at least +0.20 ns setup and +0.10 ns hold. Of the v3.8.0 sweep, on-die seeds 1, 11 and 2 fall outside it and seed 3 (+0.400, +0.108) is inside and pinned; off-die seed 8 (+0.240, +0.101) is inside and pinned. Hollow markers show an earlier eight-seed study of an older RTL, most of whose seeds miss one of the two bars."></picture>
+
+*Why one seed per build: a compile on a new day is a new placement, and the
+margins move by tenths of a nanosecond from seed to seed. The sweep stopped each
+build at the first seed that met the bar; every miss was on `pll_hdmi`, in the
+framework's scaler, not in the console. Source: the sibling's `RustyNES.qsf`
+(v3.8.0 seed table and the superseded study of RTL `3be4462`).*
 
 ## The firewall applies to HDL
 
@@ -542,6 +658,7 @@ from a single take; the hazard is pinned by
 | per-dot PPU addresses (`.fetch.bin`) | **gate** | real pins, so a correct chip cannot differ |
 | `index_framebuffer` | **gate** | pre-palette, so palette cannot masquerade as rendering |
 | integer channel levels (`.apu.bin`) | **gate** | 0-15 per channel, 0-127 DMC |
+| cartridge expansion audio per CPU cycle (`.ext_audio.bin`) | **gate** | the board's own output code, before any mixer gain, compared without the oracle's level table (the VRC7's FM sound among them from v3.8.0) |
 | AccuracyCoin RAM status vector | **gate** | compared entry for entry, including `Skipped` / `NotRun` |
 | `ppu-state-trace` FSM fields | **diagnostic only** | encodes RustyNES's *modelling choices*, not hardware facts |
 | mixed `f32` audio output | **diagnostic only** | the non-linear mixer and BLEP resampler are software artifacts |
@@ -658,6 +775,17 @@ Double Dragon* among them. Three rules follow:
    oracle's limitation rather than the DUT's teaches the wrong lesson and
    eventually gets switched off.
 
+**It happened again in v3.8.0.** The core's VRC7 FM sound was written from
+Yamaha's and the NESdev wiki's documents, and where they and this emulator
+differed the core followed the documents: `$E000` bit 6 silences and clears the
+sound and bit 7 does nothing to it, and the chip sits 11 dB above a 2A03 pulse.
+This emulator had the two bits the other way round since v1.0.0, which silenced
+the FM music of every VRC7 game, and played the chip 19.3 dB too quietly; v3.8.0
+corrects both (the "Expansion-audio level — VRC7 FM" row of
+[`accuracy-ledger.md`](accuracy-ledger.md), and the sibling's ledger 3.150 and
+3.151). The levels of the Sunsoft 5B and the Disk System moved to their
+documented values in the same release, in both repositories.
+
 **A fix that greens the gate is not evidence the fix is right**, on an
 oracle-defined compare surface: a compensating delay outside the real cause can
 produce the same verdict. And **a green mutation catalog does not establish that
@@ -679,7 +807,7 @@ public documentation differed, which one won, and why:
 ## Rung status
 
 Strictly ordered: a rung may not start until the one below is green. This is the
-state at v3.7.1, from the sibling's `README.md` ("The verification ladder") and
+state at v3.8.0, from the sibling's `README.md` ("The verification ladder") and
 its `docs/rung*.md`; those are authoritative if they disagree with this table.
 
 | Rung | Gate | Independent oracle? | Status |
@@ -691,7 +819,7 @@ its `docs/rung*.md`; those are authoritative if they disagree with this table.
 | 4 · 2A03 | integer channel levels, **not** the mixed `f32`; bus equality on blargg's battery | **yes** - blargg's APU suites | closed |
 | 5 · NROM + AccuracyCoin | status vector identical **entry for entry** | no | closed |
 | 6 · MiSTer integration | boots on hardware from one `.rbf` | n/a | **open** - no board has run it; `docs/bringup.md` reads NOT RUN |
-| 7 · mappers + SDRAM | per-board bus and frame equality; SDRAM timing against a real part | no | banking green and shipped; the SDRAM path is unverified on hardware |
+| 7 · mappers + SDRAM | per-board bus and frame equality; SDRAM timing against a real part | no | banking green and shipped, with expansion audio, NSF and the Vs. System; the SDRAM path is unverified on hardware |
 
 Rungs 0-5 are pure simulation and need no hardware. Rung 7's SDRAM controller
 runs the headline build and its ladder, but its pin constraints are provisional

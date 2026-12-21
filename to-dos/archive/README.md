@@ -3,6 +3,25 @@
 These directories are kept for historical traceability only. They are **not**
 live work plans — do not pick tickets from them.
 
+## Layout
+
+| Folder | What it holds | Archived |
+|---|---|---|
+| [`plans/`](plans/README.md) | Every release plan for a release that has shipped, by line, plus the engine-lineage plans and the research dives. Its README is the historical plan index. | 2026-12-20 |
+| `plans/v1.x/` | The v1.0.0 synthesis to v1.9.x plans (11). | 2026-12-20 |
+| `plans/v2.x/` | The v2.0.0 to v2.9.x plans, the audit plans and the v2.9.4-to-v3.0.0 line plan (56). | 2026-12-20 |
+| `plans/v3.0-v3.6/` | The v3.0.0 "Cornerstone" to v3.6.2 plans (13). | 2026-12-20 |
+| `plans/v3.7.x/` | The v3.7.0 to v3.7.5 plans (6); v3.7.6 had no plan of its own. | 2026-12-20 |
+| `plans/engine-lineage/` | The upstream engine-lineage (`v2.x`) plans that produced the v1.0.0 core. | 2026-12-20 |
+| `plans/research/` | The per-release research dives and the v3.1-line surveys. Reference, kept verbatim. | 2026-12-20 |
+| `libretro/` | The libretro core's original task list and implementation plan: every box shipped at v1.10.0 "Arcade". The live libretro board is [`../libretro/SPRINT_PLAN.md`](../libretro/SPRINT_PLAN.md). | 2026-12-20 |
+| `phase-*/`, `v1.0.1-compat-hygiene/`, `v1.1.0-features/`, `legacy-v0.8-todos/`, the four report files | See the sections below. | 2026-06-15 |
+
+The current and forward plans (v3.8.0 onward and the line plans) stay in
+[`../plans/`](../plans/README.md). Everything under this folder is frozen: it
+is exempt from markdownlint (`.markdownlintignore`), file names are kept, and
+only relative links were adjusted when files moved.
+
 ### Engine-lineage phase plans (the v1.0.0 production core)
 
 These are the phase-and-sprint plans whose increments produced the v1.0.0

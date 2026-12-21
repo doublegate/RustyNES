@@ -19,6 +19,13 @@ loopback-verified); the reference signaling server (a deployable WebSocket relay
 behind a non-default feature); and the wasm-frontend WebRTC wiring
 (compile-verified).
 
+**Since then (current as of v3.8.0):** the maintainer's hosted service (§3.5)
+has run the lobby since v3.4.1, whose live gates passed on 2026-10-18 (health
+check, the lobby test against the live socket, the per-address limit, the kill
+switch); its TURN relay was switched off in v3.4.1 and v3.4.2 and is on again
+since v3.5.0. A live end-to-end browser session is still the maintainer's
+manual step (§5, "Pending").
+
 **References:** RFC 5389 (STUN), RFC 8445 (ICE), the WebRTC data-channel API
 (`RtcPeerConnection` / `RtcDataChannel`), and the existing transport-agnostic
 session core in `crates/rustynes-netplay` (`docs/`-adjacent — see the crate rustdoc).
@@ -208,8 +215,15 @@ ignores the `"RNE6"` magic as a foreign datagram and still times out on its
 side. Between two protocol-6 peers both sides name it: a mesh host answers a
 refused joiner's `Sync` with its own before returning the error, so the
 joiner reports `EmulatorMismatch` (or the ROM / configuration mismatch) as
-well (`epoch_mismatch_is_named_at_both_ends`). Signaling rooms still match by
-ROM only.
+well (`epoch_mismatch_is_named_at_both_ends`). **A two-player host does not
+answer** (measured 2026-12-20 over loopback between v3.7.6 and v3.8.0, both
+ways): `NetplayConnection::host`, which the desktop uses for two players, refuses
+the joiner's `Sync` with `EmulatorMismatch` naming both epochs, but sends nothing
+back, so the joiner, whether `MeshJoiner` (the desktop's) or
+`NetplayConnection::connect`, hears nothing and ends at its own handshake
+time-out (`HandshakeTimeout` after 10 s for the latter). The unit test
+`handshake_rejects_another_emulation_epoch` asserts only that one side names it.
+Signaling rooms still match by ROM only.
 **Who may refuse (v3.4.0).** The handshake is unsealed, so a refusing `Sync`
 counts only from the peer it concerns. A joiner acts on one only from the host
 it dialed, and a `NetplayConnection` with a known remote only from that remote;
@@ -563,7 +577,61 @@ The maintainer also runs the stack as a service, so players need not host
 anything: a Cloudflare Worker in `services/hosted/` (its `README.md` is the
 deploy runbook and design record). It is an **alternative** to §3.4's bundle,
 not a replacement; the reference server, the bundle and user-supplied URLs all
-keep working, and a stock build does not know the hosted service exists.
+keep working. A build from source does not know the hosted service exists:
+only builds compiled with `RUSTYNES_HOSTED_BASE` do, which this project's CI
+sets for the Pages build, the Android and iOS builds and the desktop release
+binaries (`.github/workflows/release.yml`, `web.yml`, `android.yml`,
+`ios.yml`), and a `hosted_base_url` in the config wins over it.
+
+The Worker has six routes (`services/hosted/src/index.ts`). This section
+covers the lobby and TURN; the spectate relay is
+[`netplay-session.md`](netplay-session.md) §5, the RetroAchievements proxy is
+[`cheevos-browser.md`](cheevos-browser.md), and the challenge routes are
+[`ghost-racing.md`](ghost-racing.md) ("Online challenges"). The figure shows
+the default limits each route applies (the values in
+`services/hosted/wrangler.jsonc`, falling back to the defaults in the source
+files named in each box); `services/hosted/README.md` has every variable.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
+flowchart TB
+  C["Clients with a<br/>Hosted Base Set"] --> W["Worker: src/index.ts<br/>Origin: Pages site<br/>or localhost"]
+  W --> L["/signal or /<br/>lobby.ts<br/>sockets: 8 per address,<br/>128 per /48,<br/>2,000 in all"]
+  W --> T["POST<br/>/turn-credentials<br/>turn.ts<br/>6 per address an hour,<br/>500 a day"]
+  W --> R["POST<br/>/ra/dorequest.php<br/>ra.ts<br/>Switched Off<br/>(RA_ENABLED)"]
+  W --> S["/spectate/(match)<br/>spectate.ts<br/>viewers: 8 per address,<br/>50 per /48,<br/>200 a match"]
+  W --> CH["/challenge/...<br/>challenge.ts<br/>v3.8.0: daily seed,<br/>races, boards"]
+  W --> H["GET /healthz"]
+  L ~~~ S
+  T ~~~ CH
+  R ~~~ H
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class C,W,L,T,R,S,H service
+```
+
+*The hosted service's six routes. Source: `services/hosted/src/index.ts` and
+the file named in each box; the limits are the deployed values in
+`services/hosted/wrangler.jsonc`, which equal the defaults in the source. An
+"address" is an IPv4 address or an IPv6 /64 (v3.8.0).*
+
+| Route | Default limits (source) |
+| --- | --- |
+| `/signal` (or `/`) | frames up to 16 KiB; a burst of 60 messages, then 20 a second, per socket; 8 sockets per address; 30 connection attempts and 10 new rooms per address a minute; 2,000 sockets in all; 128 sockets per IPv6 /48 (`lobby.ts`) |
+| `POST /turn-credentials` | credentials valid 3 h; 6 per address an hour; 500 a day in all, of which a /48 may take a quarter (`turn.ts`, `budget.ts`) |
+| `POST /ra/dorequest.php` | deployed switched off; body up to 64 KiB; 240 calls and 10 logins per address an hour; 50,000 a day in all, a quarter per /48 (`ra.ts`, `budget.ts`; [`cheevos-browser.md`](cheevos-browser.md)) |
+| `/spectate/<match>` | 200 viewers a match, 8 per address, 50 per /48; 30 connections per address a minute; 6 new matches per address an hour, 500 a day in all, a quarter per /48; frames up to 512 bytes, and a publisher burst of 60 then 30 a second; a log of at most 216,000 frames; the match kept 1 h after the publisher's last message (`spectate.ts`, `budget.ts`) |
+| `/challenge/...` | 60 reads per address a minute, 600 per /48; 5 new races and 10 results per address an hour; per network (IPv4 address or /48) a day: 20 races, 60 results, 1,024 KiB; 200 races and 1,000 results a day in all; 50 places a board, 3 per source; rows kept 7 days; 256 MiB stored in all (`challenge.ts`, `budget.ts`) |
 
 **Lobby.** `wss://<hosted base>/signal` (also `/`) speaks exactly the §3.2
 protocol. `services/hosted/src/protocol.ts` is a port of
@@ -594,19 +662,42 @@ documents the close as delivered after hibernation in production.
 
 **Boundary rules** the reference server lacks, for a public service: frames
 over 16 KiB refused, room codes `[A-Za-z0-9_-]{1,32}`, ROM hashes empty or up
-to 64 hex digits, a per-socket message bucket, per-IP socket cap (8),
-connection-attempt rate (30/min) and room-creation rate (10/min), a global
-socket cap (2000), and browsers from origins other than the Pages site and
-localhost refused. Refusals use the reference's `error`-then-close shape.
+to 64 hex digits, a per-socket message bucket (a burst of 60, then 20 a
+second), per-address socket cap (8), connection-attempt rate (30/min) and
+room-creation rate (10/min), a global socket cap (2000), and browsers from
+origins other than the Pages site and localhost refused. Refusals use the
+reference's `error`-then-close shape.
+
+**Who counts as one address (v3.8.0).** Every per-address limit of the Worker
+keys an IPv4 address as before, and an IPv6 address by its /64
+(`networkOf` in `services/hosted/src/limits.ts`): an IPv6 customer is given at
+least a /64, so keying each address let one caller take a fresh limit for
+every address it could use, and so use up the daily allowances everyone
+shares. A whole /48, which one customer is often given, is bounded too: 128
+lobby sockets (`LOBBY_MAX_CONNECTIONS_PER_V6_NET`), 50 viewers of one match
+(`SPECTATE_MAX_VIEWERS_PER_V6_NET`), and a quarter of each daily allowance
+(`V6_NET_DAILY_PERCENT`, 25). Only a plain `"0"` switches a /48 limit off. The
+keys are salted hashes, never the address (`ipKey`, `netKey`). Pinned by
+`services/hosted/test/limits.test.ts`, `lobby.test.ts`,
+`spectate.test.ts`, `turn.test.ts` and `challenge.test.ts`.
 
 **TURN.** `POST <hosted base>/turn-credentials` (empty body; a GET is
 refused, because a browser sends a GET without `Origin` from any page's
 `<img>`, which would let other sites spend the cap) mints Cloudflare Realtime TURN
 credentials from the TURN key held in Worker secrets, valid for 3 h (why 3 h:
-`services/hosted/src/turn.ts`), behind spend guards (per-IP limit, a daily
-global cap, a kill switch; `services/hosted/README.md` "Spend guards"). Port-53
-URLs are dropped (browsers block them). A refusal is JSON with a reason code,
-and the clients then connect with STUN only.
+`services/hosted/src/turn.ts`), behind spend guards (6 per address an hour,
+500 a day in all, a kill switch; `services/hosted/README.md` "Spend guards").
+Port-53 URLs are dropped (browsers block them). A refusal is JSON with a reason
+code, and the clients then connect with STUN only. The relay was deployed
+switched off in v3.4.1 and v3.4.2 and is on again since v3.5.0
+(`TURN_ENABLED`; the README has why).
+
+The daily counts live in the budget Durable Object, and an hourly alarm
+deletes the past days' counters. Until v3.8.0 an alarm that started just
+before midnight UTC read the time before its revocations, which can take
+seconds, and so deleted the counts of the day that had just begun; it now
+reads the time after them (`Budget.alarm`, pinned by `turn.test.ts`, "an alarm
+that runs past midnight keeps the new day's count").
 
 **Clients.** `rustynes_netplay::hosted` is the shared client half: base-URL
 resolution (`[netplay] hosted_base_url`, else the build-time
@@ -639,8 +730,12 @@ check, and the native blocking fetch.
   both the parser and the export. Host names are not judged (an invalid DNS
   name fails at resolution).
 - **Desktop:** native desktop netplay is direct UDP host/join (§2.4) with no
-  signalling or ICE, so there is nothing to wire; `hosted_base_url` is ignored
-  there.
+  signalling or ICE, so the lobby and TURN are not used there. The desktop
+  reads the hosted base for two other things: the spectate relay (v3.7.0,
+  `[netplay] edge_publish` / watching a match id;
+  [`netplay-session.md`](netplay-session.md) §5) and, when `[race] online` is
+  on (off by default), the daily challenge, shared races and result boards
+  (v3.8.0; [`ghost-racing.md`](ghost-racing.md)).
 
 **Traffic.** NES rollback traffic is about 22 MB per player-hour (an inference
 in the plan); the free 1,000 GB a month (shared with Realtime SFU) is then
@@ -825,6 +920,7 @@ rollback, so disabling it leaves every frame / checksum / rollback byte-identica
 | Peer-liveness RTT (`PeerLink` Live/Interrupted/TimedOut, `DisconnectReason::PeerTimeout`, `with_peer_timeouts`) (v2.2.0) | Unit tests (`connection`) — synced peer graded by `last_recv` against the 2 s / 5 s thresholds |
 | Hosted lobby is byte-compatible with the reference `Relay` (v3.4.0, §3.5) | `hosted_signaling_vectors` (Rust: the committed vectors equal the reference's output) + `services/hosted/test/conformance.test.ts` (TypeScript relay, Durable Object over WebSockets, and across hibernation) |
 | Hosted lobby boundary rules, TURN spend guards, TTL and expiry, refusal parsing (v3.4.0) | `services/hosted/test/{lobby,turn}.test.ts` (workerd, upstream mocked) + `rustynes_netplay::hosted` unit tests + `rustynes-mobile` `hosted_config` tests |
+| An IPv6 caller counted by its /64, a /48 bounded (128 lobby sockets, 50 viewers of a match, a quarter of each daily allowance), and the new day's counts kept across a midnight alarm (v3.8.0, §3.5) | `services/hosted/test/{limits,lobby,spectate,turn,challenge}.test.ts` (workerd) |
 | Netplay wire parsers never panic / OOM on hostile input (`NetMessage::from_bytes`, `SignalMessage::parse`) (v2.2.0) | `netplay_message` cargo-fuzz target (`fuzz/`) — tens of thousands of clean iterations |
 
 **Debugging aid (v1.3.0 Workstream G1).** When a session desyncs, the native
@@ -849,5 +945,5 @@ false desync banner.
 | Live mobile room-code play across two cellular devices (§2.5) | The hosted `deploy/` relay (the same signaling + coturn stack) + two real devices behind carrier NAT; live STUN through CGNAT + the punch are exercised against the *real* network, which CI cannot reproduce |
 | Live TURN relay play for symmetric-NAT pairs (§2.5) | A **live coturn** server + **two real symmetric-NAT devices**. The relay-transport hand-off itself is wired and mock-TURN-verified (`UdpTransport::from_relay` + `relay_loopback`, see Verified); only the live cross-network run — which CI/offline cannot reproduce — remains. Cone NAT works end-to-end without the relay. |
 | Full browser WebRTC netplay (2-4 players) | The deploy bundle **running** on a host/domain + N real browsers — cannot verify headlessly. Walk the checklist in `deploy/README.md` (2-tab → 2-machine → 4-player matrix + ops/DNS/TLS/TURN-bandwidth steps). |
-| Hosted lobby and TURN live (v3.4.0, §3.5) | The Worker deployed to the maintainer's account, then: a two-browser session through the hosted lobby, a relayed session across two NATs, credentials observed to expire, and the first month's measured traffic (`services/hosted/README.md`, "Verifying the live gates") |
+| Hosted lobby and TURN live (v3.4.0, §3.5) | The Worker is deployed to the maintainer's account, and the first live gates passed on 2026-10-18 (health check, the lobby test against the live socket, the per-address limit, the kill switch). Still to do: a two-browser session through the hosted lobby, a relayed session across two NATs, credentials observed to expire, and the first month's measured traffic (`services/hosted/README.md`, "Verifying the live gates") |
 | Host-side spectator broadcast/relay + live spectate (H8) | A spectator-aware host fanning the confirmed input stream to N spectators + the `deploy/` relay config running — the frontend driver + byte-identical replay are unit-tested, the live relay is the maintainer's manual run. |

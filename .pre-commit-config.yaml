@@ -21,7 +21,7 @@ repos:
       # this is the equivalent for the whitespace fixers, which had no exclusion
       # at all. Scope is deliberately narrower than `.markdownlintignore`: only
       # content we did not write (vendored / upstream / immutable reference).
-      # Frozen-but-ours trees (`docs/archive/`, `to-dos/plans/`, …) stay in
+      # Frozen-but-ours trees (`docs/archive/`, `to-dos/archive/`, `to-dos/plans/`, …) stay in
       # scope — they are our prose, and whitespace hygiene on them is harmless.
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]

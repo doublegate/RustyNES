@@ -3,7 +3,7 @@
 **Status: implemented in v3.7.5 "Sideband".** First written before any code
 (2026-12-15) and kept in step with it since. This is the spec the EPSM is
 built and tested against
-([`to-dos/plans/v3.7.5-plan.md`](../to-dos/plans/v3.7.5-plan.md), ticket
+([`to-dos/archive/plans/v3.7.x/v3.7.5-plan.md`](../to-dos/archive/plans/v3.7.x/v3.7.5-plan.md), ticket
 `T-EPSM-YM2608-RUST`). Every behaviour below is taken from public documentation
 and cited. Where the documentation is silent, the entry says **NOT STATED**,
 and either the gap is listed under [Open questions](#open-questions) or the

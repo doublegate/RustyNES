@@ -9,6 +9,25 @@
 
 Define the layered testing approach that takes the project from "compiles" to "passes the cycle-accuracy bar set by Mesen2 and ares". Tests are the primary specification — when written-down rules conflict, the test ROM behavior wins.
 
+The layers at v3.8.0, and where each runs (detail in the sections below; pass counts
+in `docs/STATUS.md`):
+
+| Layer | What it checks | Where it runs |
+|---|---|---|
+| 1. Unit tests | each crate's rules, register by register | CI, every pull request |
+| 2. nestest golden log | the CPU, instruction by instruction | CI |
+| 3. Test-ROM corpus | blargg, kevtris, AccuracyCoin (147/147), Holy Mapperel and the rest | CI, `--features test-roms` |
+| 4. Golden framebuffers and audio | `insta` snapshots; the expansion-audio decibel oracle | CI |
+| 4.5. Commercial-ROM oracle | 60 ROMs plus the coverage sweep of every staged dump | local only (dumps are never committed) |
+| 4.7. Co-simulation | the MiSTer core's RTL against RustyNES's goldens | by hand, in the sibling repository |
+| 5. Fuzzing | eleven `cargo-fuzz` targets | CI, 20,000 inputs each |
+| 6. Gating | fmt, clippy, rustdoc, coverage floor, provenance citations | CI |
+
+Homebrew authors get the same machinery for their own ROMs since v3.8.0:
+`rustynes test-rom` (Lua assertions and golden hashes pinned to an emulation epoch)
+and the `homebrew-ci` GitHub Action (`docs/homebrew-ci.md`), and `rustynes hazards`
+for power-on dependences (`docs/hazards.md`).
+
 ## Layer 1 — unit tests (per crate)
 
 Each crate has its own `#[test]` coverage in `src/` and `tests/`:
@@ -43,7 +62,7 @@ The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` 
 | CPU reset/power | `cpu_reset` (2) | **Closed (Phase 7 T-71-002):** power-on register dump asserted strictly; full interactive reset protocol `#[ignore]`'d (not headlessly driveable); semantics covered by `Cpu::power_on`/`Nes::reset` unit tests |
 | CPU timing | `cpu_timing_test6`, `instr_timing` (2) | **`instr_timing` closed (Phase 7 T-71-003):** both sub-ROMs strict-pass on the full `Nes` |
 | CPU branches | `branch_timing_tests/*` (3) | All |
-| CPU interrupts | `cpu_interrupts_v2/*` (5) | All except the 3 C1-axis residuals (`#[ignore]`'d, deferred under the ADR-0002 axis) |
+| CPU interrupts | `cpu_interrupts_v2/*` (5) | All, strictly, since v1.0.0 (`cpu_interrupts_v2.rs`; until v3.8.0 this row still listed three `#[ignore]`'d C1-axis residuals, which the master-clock scheduler closed) |
 | CPU dummy reads/writes | `cpu_dummy_reads`, `cpu_dummy_writes_*`, `instr_misc` (5) | **`instr_misc` closed (Phase 7 T-71-003):** all 5 strict-pass on the full `Nes` (incl. `04-dummy_reads_apu`) |
 | PPU VBL/NMI | `ppu_vbl_nmi/*` (10) | All |
 | PPU open bus | `ppu_open_bus` | Pass |
@@ -55,11 +74,15 @@ The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` 
 | MMC3 | `mmc3_test_2/*` (6), `mmc3_irq_tests/*` (6), `mmc3_test` v1 (6) | `mmc3_test_2` 1-5 strict, including `4-scanline_timing` (all 13 sub-tests since v3.0.0, T-MMC3-BG-A12), and `mmc3_test` v1 1-5 strict; v1 `6-MMC6` fails only at its alternate-revision assertion and `mmc3_test_2/6-MMC3_alt` tests the NEC revision, both by design (the project models the Sharp MMC3) |
 | TASVideos / extended (C1) | `dpcmletterbox` (DMC-IRQ raster split, visual smoke) | Frame-hash sentinel; committable corpus only — see below |
 | Mapper coverage | `holy_mapperel`, `holy_diver_battery_test`; `vrc24test` → in-tree VRC2/4 unit tests + `m22` baseline (T-71-005) | Pass for implemented mappers |
-| Input | standard-controller strobe/read tests (T-71-004); DMC-conflict / Four Score / Zapper documented in `compatibility.md` | Standard-pad path strict; expansion devices deferred |
-| Accuracy battery | `AccuracyCoin` (single ROM) | Pass-rate target ≥ 90% by v1.0 |
+| Input | standard-controller strobe/read tests (T-71-004); DMC-conflict (`dmc_dma_during_read4`, `read_joy3`); the devices' unit and bus tests (`docs/input-devices.md`, `compatibility.md`) | Standard-pad path strict; the DMC conflict strict; the other devices pinned by unit tests (no public test ROM drives them) |
+| Accuracy battery | `AccuracyCoin` (single ROM) | **147/147** at upstream `a4807f1` since v3.7.3 (the v1.0 target was ≥ 90%); `docs/STATUS.md` |
 | Battery save (v1.7.0 F1) | `battery_save.rs` (synthetic battery-backed NROM) | `$6000` PRG-RAM round-trips through `snapshot`/`restore`; restore is bit-identical |
 | Sub-v2.0 accuracy audit (v1.7.0 F2) | `f2_accuracy_audit.rs` | F2(a) length halt/reload race (`blargg_apu_2005/10`,`11`) strict; F2(b) DMC load even/odd defer (`dmc_tests/latency` audio sig + `sprdma_and_dmc_dma` strict) |
 | Extra-scanlines overclock (v1.7.0 F3) | `extra_scanlines.rs` | Byte-identical at `0`; first-frame image-invariant; CPU-cycle growth in band; deterministic |
+| Power-on hazards (v3.8.0) | `tests/roms/hazards/*.nes` (our own, CC0, `build.py`), `hazards.rs` and `power_on_hazard_hooks.rs` | Each of five ROMs reports exactly its planted hazard from `expected.txt` (uninitialised RAM and OAM, open bus, CPU/PPU alignment, DMA phase); `clean.nes` and `restart.nes` (a handler that never returns) report none |
+| Ghost racing (v3.8.0) | `tests/roms/ghost/ghost_demo.nes` and its map (CC0, `build.py`); `v3.7.5-run.rnm`, a run recorded on it with v3.7.5 | A ghost replays frame for frame beside a live run and changes nothing in it; an old-epoch recording is raced while its checkpoints match (ADR 0053) |
+| Four screens (v3.8.0) | `four_screen_tests` in `rustynes-core`'s `bus.rs`, over every mapper number | Every board that reports four screens for a header with the four-screen mark keeps four distinct nametables, unless it has screen memory of its own; boards that do not report four screens (mapper 1 starts vertical) are skipped |
+| Late 2A03 reload DMA (v3.8.0, ACC-10) | `dmc_stop_bug_tests` in `nes.rs`, and AccuracyCoin's *Implicit DMA Abort* | The page's three timelines over every output-cycle alignment; the default reports a pre-1990 CPU, the option a later one |
 
 **v1.7.0 "Forge" Workstream F — accuracy hardening (dot/CPU-cycle-granular).**
 F1 added the battery-save round-trip oracle (none existed) and audited the
@@ -180,7 +203,7 @@ commit is the missing piece that would automate them.
 
 ## Layer 5 — fuzz testing
 
-Ten `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (a standalone crate,
+Eleven `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (this said ten until v3.8.0; `epsm_registers` was the eleventh) (a standalone crate,
 nightly-only because libFuzzer needs it):
 
 - **`cartridge_parser`**: arbitrary `&[u8]` → `parse()`. Must not panic; errors typed.
@@ -247,6 +270,10 @@ fails if any job it aggregates failed):
   the `test` job.
 - **Also:** the no_std cross-build, the libretro buildbot targets, and the
   frame-time regression gate.
+- **Provenance citations (v3.8.0, `T-PROV-SCAN-EXTEND`):** in the `reuse` job,
+  `scripts/provenance/citation_scan.py --check` fails a change whose comment or
+  document cites another emulator's source without crediting it or triaging it in
+  `scripts/provenance/citation_reviewed.tsv`. It runs on docs-only changes too.
 - **Outside the required check:** `security.yml` (cargo-audit and cargo-deny),
   and `toolchain-canary.yml` (weekly; stable and beta, never blocking).
 
@@ -275,7 +302,9 @@ coverage checklist rather than the current repository contents. Gap status
   bit-order tests on both ports. Four Score, Zapper, Famicom expansion devices,
   microphone, and DMC-DMA controller-bit corruption are a documented decision
   in `docs/compatibility.md` (Sprint 4 T-74-005); they remain deferred unless
-  permissive fixtures and user demand surface.
+  permissive fixtures and user demand surface. *(Status as of v1.5.0. The DMC
+  conflict closed in v1.4.0, and the devices have since been emulated, with unit
+  and bus tests but still no public test ROM: `docs/input-devices.md`.)*
 - PAL/Dendy validation needs dedicated timing ROMs and golden snapshots rather
   than NTSC-derived expectations.
 - FDS, Vs. System, PlayChoice-10, and non-stock PPU palettes are out of v1.0
@@ -354,6 +383,6 @@ committable tests BEYOND the 139 AccuracyCoin battery. Findings (pinned
 
 ## Open questions
 
-- **Snapshot tests for chip state.** `insta` would let us snapshot CPU register state mid-run. Useful for debugging but adds CI noise. Defer until needed.
-- **TAS (tool-assisted) movie playback.** Replaying recorded controller inputs over many minutes is the highest-leverage compatibility test. Defer to Phase 5 frontend tooling.
+- **Snapshot tests for chip state.** `insta` would let us snapshot CPU register state mid-run. Useful for debugging but adds CI noise. Defer until needed. *(`insta` is now in use for framebuffer, cycle and audio hashes, layers 4 and 4.5; mid-run register snapshots are still not taken.)*
+- **TAS (tool-assisted) movie playback.** Replaying recorded controller inputs over many minutes is the highest-leverage compatibility test. Defer to Phase 5 frontend tooling. *Settled:* the console-verified TAS gate (v3.7.4, TI-2, above).
 - **Public dashboard of pass rates.** Auto-generate a markdown table of pass/fail for every test ROM and post to the README on each release. Good marketing; defer to v0.5.

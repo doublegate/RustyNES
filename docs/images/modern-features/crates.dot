@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 DoubleGate
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The RustyNES workspace crate graph (normal dependencies only), from
+// `cargo metadata --no-deps` at v3.8.0. Render (light and dark versions):
+// python3 ../render_graphs.py
+// An arrow points from a crate to a crate it depends on.
+digraph crates {
+  // concentrate merges parallel edges into shared trunks, and the hosts sit in
+  // one column, so the host -> core edges cross less. (splines=ortho was tried:
+  // Graphviz then overlapped the Hosts and Tools clusters.)
+  graph [rankdir=LR, fontname="DejaVu Sans", fontsize=13, bgcolor="#F8F9FB", fontcolor="#24242B", nodesep=0.14, ranksep=0.7,
+         labelloc=t, concentrate=true,
+         label=<<B>RustyNES v3.8.0 Workspace: An Arrow Points to a Dependency</B><BR/><FONT POINT-SIZE="10" COLOR="#55545E">node colors: the subjects in docs/images/STYLE.md</FONT>>];
+  node  [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=10,
+         fillcolor="#EFEFF1", color="#58575E", fontcolor="#24242B"];
+  edge  [color="#8E8D98", arrowsize=0.6];
+
+  subgraph cluster_chips {
+    label="no_std Chip Stack (core + alloc)"; labeljust=l; fontsize=11; style="rounded"; color="#24242B"; fontcolor="#24242B";
+    "rustynes-cpu"; "rustynes-ppu"; "rustynes-apu"; "rustynes-mappers"; "rustynes-core";
+  }
+  "rustynes-core" [fillcolor="#F1EFF9", color="#5C547E", penwidth=1.6];
+  "rustynes-cpu" [fillcolor="#F9E1E4", color="#D7263D"];
+  "rustynes-ppu" [fillcolor="#E2E9F7", color="#2D5FC4"];
+  "rustynes-apu" [fillcolor="#DFEEE6", color="#17874A"];
+  "rustynes-mappers" [fillcolor="#FDF4DF", color="#55545E"];
+  "rustynes-netplay" [fillcolor="#FBF4E4", color="#55545E"];
+  "rustynes-hdpack" [fillcolor="#E2E9F7", color="#2D5FC4"];
+  "rustynes-gfx-shaders" [fillcolor="#E2E9F7", color="#2D5FC4"];
+  "rustynes-ra" [fillcolor="#FBF4E4", color="#55545E"];
+  "rustynes-cheevos" [fillcolor="#FBF4E4", color="#55545E"];
+
+  subgraph cluster_tools {
+    label="Headless Tools over the Core"; labeljust=l; fontsize=11; style="rounded"; color="#58575E"; fontcolor="#55545E";
+    "rustynes-script"; "rustynes-mcp"; "rustynes-dap"; "rustynes-probe"; "rustynes-netplay";
+    "rustynes-gamedb"; "rustynes-test-harness";
+  }
+  subgraph cluster_hosts {
+    label="Hosts"; labeljust=l; fontsize=11; style="rounded"; color="#4F3C93"; fontcolor="#31255B";
+    {rank=same; "rustynes-frontend"; "rustynes-libretro"; "rustynes-mobile"}
+    "rustynes-frontend" [label="rustynes-frontend\n(binary: rustynes)", fillcolor="#E6E4F0", color="#4F3C93"];
+    "rustynes-libretro" [fillcolor="#E6E4F0", color="#4F3C93"]; "rustynes-mobile" [fillcolor="#E6E4F0", color="#4F3C93"]; "rustynes-android" [fillcolor="#E6E4F0", color="#4F3C93"]; "rustynes-ios" [fillcolor="#E6E4F0", color="#4F3C93"];
+    "rustynes-libretro"; "rustynes-mobile"; "rustynes-android"; "rustynes-ios";
+  }
+  "rustynes-cosim" [label="rustynes-cosim\n(outside the workspace)", style="rounded,dashed", fillcolor="#EFE0E2", color="#8E1F2F"];
+
+  "rustynes-mappers" -> "rustynes-apu";
+  "rustynes-core" -> {"rustynes-cpu" "rustynes-ppu" "rustynes-apu" "rustynes-mappers"};
+  "rustynes-hdpack" -> "rustynes-ppu";
+  "rustynes-ra" -> "rustynes-cheevos";
+  {"rustynes-script" "rustynes-netplay" "rustynes-probe" "rustynes-gamedb" "rustynes-test-harness" "rustynes-cosim"} -> "rustynes-core";
+  "rustynes-mcp" -> {"rustynes-core" "rustynes-script"};
+  "rustynes-dap" -> {"rustynes-core" "rustynes-script"};
+  "rustynes-libretro" -> {"rustynes-core" "rustynes-gamedb"};
+  "rustynes-mobile" -> {"rustynes-core" "rustynes-gamedb" "rustynes-hdpack" "rustynes-netplay" "rustynes-ra" "rustynes-script"};
+  "rustynes-android" -> {"rustynes-mobile" "rustynes-gfx-shaders"};
+  "rustynes-ios" -> {"rustynes-mobile" "rustynes-gfx-shaders"};
+  "rustynes-frontend" -> {"rustynes-core" "rustynes-cheevos" "rustynes-gamedb" "rustynes-gfx-shaders" "rustynes-hdpack" "rustynes-netplay" "rustynes-probe" "rustynes-ra" "rustynes-script"};
+}

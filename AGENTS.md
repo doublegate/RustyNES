@@ -41,7 +41,7 @@ Enforcement lives alongside the prose: `/ref-proj/` is gitignored/`.dockerignore
 
 RustyNES is a cycle-accurate Nintendo Entertainment System emulator written in pure Rust. The accuracy bar is Mesen2 / higan / ares: tight lockstep scheduling at PPU-dot resolution on a master-clock-precise timebase, sub-instruction PPU events visible to subsequent CPU code, and a lookup-table non-linear audio mixer with band-limited synthesis. The frontend is pure Rust (`winit` + `wgpu` + `cpal` + `egui`).
 
-**Current release: v3.7.6 "Readback"** (2026-12-19). **No hardware has run any MiSTer bitstream** (ADR 0043). What each release added, and the full release-line chain back to v3.0.0, are in `docs/agents/release-line.md`; suite counts, the mapper matrix and per-release detail live in `docs/STATUS.md`, `CHANGELOG.md` and the GitHub releases.
+**Current release: v3.8.0 "Slipstream"** (2026-12-20). **No hardware has run any MiSTer bitstream** (ADR 0043). What each release added, and the full release-line chain back to v3.0.0, are in `docs/agents/release-line.md`; suite counts, the mapper matrix and per-release detail live in `docs/STATUS.md`, `CHANGELOG.md` and the GitHub releases.
 
 Platform builds (Android sideload, iOS TestFlight, the libretro core), the 265-family mapper breadth and release automation: `docs/agents/release-line.md`.
 
@@ -147,7 +147,7 @@ These cross-cutting decisions span multiple files. Reading individual chip docs 
 - A chip-behavior change touches both the chip code and the chip's `docs/<subsystem>.md`. They drift apart easily; don't let them.
 - For accuracy work: pin the failing test ROM expectation first, then implement until it passes.
 - Hot paths (`Cpu::tick`, `Ppu::tick`, mapper register access): no allocations, profile before abstracting. Any optimization must be byte-identical and pass `scripts/perf/ab_check.sh` with a second independent run; the `≤ 2 ms/frame` figure is an aspiration, not a gate (`docs/agents/conventions.md`).
-- `unsafe` requires a `// SAFETY:` comment explaining the invariant. The chip stack is `#![no_std]` + `extern crate alloc;`; only `rustynes-frontend`, `rustynes-cheevos` (FFI) and `rustynes-script` (one block, behind its `lua-debug` feature, to load Lua's `debug` library for the DAP debugger; ADR 0052) carry `unsafe`.
+- `unsafe` requires a `// SAFETY:` comment explaining the invariant. The chip stack is `#![no_std]` + `extern crate alloc;` and forbids `unsafe`. Only these crates carry it, each at an OS or foreign-language boundary: `rustynes-frontend` (OS shared memory, thread priority, process environment), `rustynes-cheevos` (rcheevos FFI), `rustynes-libretro` (the libretro C API), `rustynes-android` (JNI and the Android surface), `rustynes-ios` (the C ABI Swift calls, Metal), `rustynes-cosim` (outside the workspace; the C ABI an HDL testbench calls) and `rustynes-script` (one block, behind its `lua-debug` feature, to load Lua's `debug` library for the DAP debugger; ADR 0052).
 - **Comprehensive rustdoc + comments (project rule).** Craft extensive `//!` crate/module preambles and `///` / `//` inline comments matching the quantity, quality, and technical depth of the existing `rustynes-*` crates — explain the *why* alongside the architectural detail, the memory-safety guarantees, and the lockstep-timing considerations.
 - **Comprehensive commit bodies (project rule).** Commit message bodies are robust, comprehensive, and technically detailed: go beyond a summary to explain architectural impact, the mathematical implementation, memory constraints, and the deep technical specifics (the maintainer's house style).
 - Code style: rustfmt defaults + the crate-level import grouping in `rustfmt.toml`; `.editorconfig` mandates UTF-8 / LF / a final newline and indentation of four spaces for Rust, two for Markdown / TOML / YAML. Justify any local `#[allow]`.
@@ -160,15 +160,15 @@ Measured findings live in topic files, verbatim, read on demand:
 
 | read when the task touches | file | bullets |
 |---|---|---|
-| GitHub Actions, workflows, the release ceremony, lint coverage | [`docs/agents/ci-and-release.md`](docs/agents/ci-and-release.md) | 38 |
-| a PR review — the ceremony, where findings hide, which claims recur | [`docs/agents/review-bots.md`](docs/agents/review-bots.md) | 17 |
+| GitHub Actions, workflows, the release ceremony, lint coverage | [`docs/agents/ci-and-release.md`](docs/agents/ci-and-release.md) | 44 |
+| a PR review — the ceremony, where findings hide, which claims recur | [`docs/agents/review-bots.md`](docs/agents/review-bots.md) | 18 |
 | the libretro core, the buildbot, the upstream `.info`, RetroArch | [`docs/agents/libretro.md`](docs/agents/libretro.md) | 21 |
-| the MiSTer sibling — the RTL, Quartus, the rungs, the bitstream | [`docs/agents/mister-cosim.md`](docs/agents/mister-cosim.md) | 45 |
-| accuracy work — AccuracyCoin, blargg, sub-tests, goldens, the PPU | [`docs/agents/accuracy-oracle.md`](docs/agents/accuracy-oracle.md) | 24 |
-| reading a result — what it does and does not prove | [`docs/agents/measurement-discipline.md`](docs/agents/measurement-discipline.md) | 23 |
-| the shell, `pre-commit`, `gh`, `/tmp`, long-running jobs | [`docs/agents/tooling-traps.md`](docs/agents/tooling-traps.md) | 30 |
+| the MiSTer sibling — the RTL, Quartus, the rungs, the bitstream | [`docs/agents/mister-cosim.md`](docs/agents/mister-cosim.md) | 48 |
+| accuracy work — AccuracyCoin, blargg, sub-tests, goldens, the PPU | [`docs/agents/accuracy-oracle.md`](docs/agents/accuracy-oracle.md) | 25 |
+| reading a result — what it does and does not prove | [`docs/agents/measurement-discipline.md`](docs/agents/measurement-discipline.md) | 24 |
+| the shell, `pre-commit`, `gh`, `/tmp`, long-running jobs | [`docs/agents/tooling-traps.md`](docs/agents/tooling-traps.md) | 31 |
 | a dependency bump, or why one is blocked | [`docs/agents/dependencies.md`](docs/agents/dependencies.md) | 11 |
-| a performance claim, or a debugger panel that outlives its `Nes` | [`docs/agents/perf-and-panels.md`](docs/agents/perf-and-panels.md) | 10 |
+| a performance claim, or a debugger panel that outlives its `Nes` | [`docs/agents/perf-and-panels.md`](docs/agents/perf-and-panels.md) | 11 |
 
 Moved from this file on 2026-11-14 (paragraphs, verbatim except the review corrections each file's header names):
 
@@ -191,10 +191,10 @@ that is a reason to add a new topic file — not a reason to grow this section b
 - `ref-docs/` is immutable. Research updates go in dated supplemental files.
 - ADRs go in `docs/adr/` (Michael Nygard format).
 - `rustynes-core` re-exports the public types from the chip crates; downstream consumers (`rustynes-frontend`, `rustynes-test-harness`) should depend on `rustynes-core` rather than the chip crates directly.
-- Engine-lineage "v2.x" narrative is upstream history, never a current RustyNES release version. The current release is **v3.7.6 "Readback"** (2026-12-19). **Never claim any version *later* than v3.7.6 is released.** The two distinct "v2.0"s are explained in `docs/agents/release-line.md`.
+- Engine-lineage "v2.x" narrative is upstream history, never a current RustyNES release version. The current release is **v3.8.0 "Slipstream"** (2026-12-20). **Never claim any version *later* than v3.8.0 is released.** The two distinct "v2.0"s are explained in `docs/agents/release-line.md`.
 - `to-dos/ROADMAP.md` is the planning entry point (detail: `docs/agents/conventions.md`).
-- The v1.0.0 release + GitHub Pages/CI + post-release record is in `docs/v1.0.0-synthesis-handoff-2026-06-13.md` — read it before touching CI, Pages, or release tooling. Full per-release history is in `CHANGELOG.md`.
-- **Markdownlint is a CI gate** (pinned `markdownlint-cli v0.50.1`): verify with `pre-commit run markdownlint --all-files`, and never lint or reformat the `.markdownlintignore` trees (the whitespace hooks still cover our own frozen trees, `docs/archive/` and `to-dos/plans/`, by design: `.pre-commit-config.yaml`). Keep the RetroAchievements User-Agent's leading `RustyNES/` token (`RA_USER_AGENT`, regression-tested). Detail: `docs/agents/conventions.md`.
+- The v1.0.0 release + GitHub Pages/CI + post-release record is in `docs/archive/v1.0.0-synthesis-handoff-2026-06-13.md` — read it before touching CI, Pages, or release tooling. Full per-release history is in `CHANGELOG.md`.
+- **Markdownlint is a CI gate** (pinned `markdownlint-cli v0.50.1`): verify with `pre-commit run markdownlint --all-files`, and never lint or reformat the `.markdownlintignore` trees (the whitespace hooks still cover our own frozen trees, `docs/archive/`, `to-dos/archive/` and `to-dos/plans/`, by design: `.pre-commit-config.yaml`). Keep the RetroAchievements User-Agent's leading `RustyNES/` token (`RA_USER_AGENT`, regression-tested). Detail: `docs/agents/conventions.md`.
 - **Symlinked Agent Configs:** Ensure symlinked agent files (like `GEMINI.md` -> `AGENTS.md`) are explicitly removed from `.gitignore` so they are correctly tracked by version control.
 
 <<< MC-PROJECT-END >>>

@@ -10,9 +10,63 @@
 
 ## Purpose
 
-Implement the cartridge subsystem in `crates/rustynes-mappers`: a `Mapper` trait, a `Cartridge` struct that owns the ROM/RAM banks and a boxed `dyn Mapper`, and concrete implementations of the top ~25 mappers (covering >95% of the licensed library).
+Implement the cartridge subsystem in `crates/rustynes-mappers`: a `Mapper` trait, a `Cartridge` struct that owns the ROM/RAM banks and a boxed `dyn Mapper`, and concrete implementations of the boards. The plan began with the top ~25 mappers (covering >95% of the licensed library); v3.8.0 implements **265 mapper families** (51 Core, 130 Curated, 84 BestEffort; "Mapper accuracy tiering" below).
+
+![Blueprint of the mapper subsystem: the board as one Box<dyn Mapper> owned by the system bus, with its CPU-side hooks (cpu_read and cpu_write for $4020-$FFFF, notify_cpu_cycle) and PPU-side hooks (ppu_read and ppu_write for $0000-$1FFF, nametable_fetch and nametable_write for $2000-$2FFF), its outputs irq_pending and mix_audio, the five nametable arrangements, the four IRQ counter families, the tier split 51 / 130 / 84 and the bus-conflict AND](images/mappers/mapper-blueprint.png)
+
+*The mapper subsystem at v3.8.0, as a blueprint. Drawn by the agy CLI from a fact
+sheet written from this document and `crates/rustynes-mappers/src/mapper.rs`; source
+and prompt in `images/mappers/src/`.*
+
+How a board sits between the chips, hook by hook:
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
+flowchart TB
+    CPU["CPU Bus Access<br/>(read, write, every cycle)"]
+    PPU["PPU Fetches<br/>(pattern, nametable, A12)"]
+    HC["cpu_read / cpu_write at $4020-$FFFF<br/>notify_cpu_cycle every CPU cycle"]
+    HP["ppu_read / ppu_write at $0000-$1FFF<br/>nametable_fetch / nametable_write at $2000-$2FFF<br/>notify_a12 on every A12 change"]
+    MAP["the board: Box&lt;dyn Mapper&gt;<br/>banking, mirroring, IRQ counter, audio"]
+    IRQ["irq_pending"]
+    MIX["mix_audio"]
+    OR["/IRQ = mapper OR APU frame/DMC OR<br/>Vs. cabinet OR EPSM timer"]
+    CPUIRQ["CPU samples irq_level once per cycle<br/>and takes it when I is clear"]
+    APUMIX["APU: added to the 2A03 mix<br/>before the filters"]
+    CPU --> HC --> MAP
+    PPU --> HP --> MAP
+    MAP --> IRQ --> OR --> CPUIRQ
+    MAP --> MIX --> APUMIX
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class CPU,CPUIRQ cpu
+  class PPU ppu
+  class MAP,OR cartridge
+  class APUMIX apu
+```
+
+The `/IRQ` line is the wired OR in `SystemBus::irq_level`
+(`crates/rustynes-core/src/bus.rs`); the hooks are the `Mapper` trait's, every one
+but the address decoders a default no-op.
 
 ## Interfaces
+
+An abridged sketch. The trait in `crates/rustynes-mappers/src/mapper.rs` has many
+more hooks than shown, each with a default: the nametable hooks of the diagram
+above (`serves_nametables`, `nametable_fetch`, `nametable_write`), the
+register-snooping ones (`notify_ppu_register_write`, `snoops_oam_dma`), the
+Vs. DualSystem shared-RAM ones, the FDS disk, NSF and barcode-reader ones, and the
+debugger's.
 
 ```rust
 pub trait Mapper: Send {
@@ -26,7 +80,7 @@ pub trait Mapper: Send {
     fn irq_pending(&self) -> bool { false }
     fn irq_acknowledge(&mut self) {}
 
-    fn mix_audio(&mut self) -> i16 { 0 }              // VRC6/7, MMC5, Sunsoft 5B, Namco 163, FDS
+    fn mix_audio(&mut self) -> i32 { 0 }              // VRC6/7, MMC5, Sunsoft 5B, Namco 163, FDS (i16 until v2.2.3)
 
     fn save_state(&self) -> Vec<u8>;
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError>;
@@ -297,6 +351,12 @@ A board's CHR bank outputs drive the address lines of whatever chip sits on the 
 ### Mirroring
 
 Most mappers expose a register that selects horizontal, vertical, single-screen A, or single-screen B. For `$2000-$3EFF` the PPU asks `nametable_fetch` / `nametable_write` first, and when the board declines it uses its own 2 KiB of CIRAM at `nametable_address`, which applies the mirroring. It never calls `ppu_read` / `ppu_write` there. Four-screen mode requires extra cart-side VRAM (typically 2 KB) on top of the console's 2 KB, so a four-screen board either answers the two hooks itself (such as 30, 77, 111, 218, 262, 595, 682 and mode 1 of 512) or just reports `FourScreen`, and the bus adds the second 2 KiB for `$2800-$2FFF` (v3.8.0, next section).
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mappers/nametables-dark.svg"><img src="images/mappers/nametables-light.svg" alt="Five 2 by 2 grids of the logical nametables $2000, $2400, $2800 and $2C00. Horizontal: page A, A, B, B. Vertical: A, B, A, B. Single-screen A: all A. Single-screen B: all B. Four screens: CIRAM pages A and B, then the first and second KiB of the four-screen RAM"></picture>
+
+*Which 1 KiB page each logical nametable reaches, from `Mirroring::physical_bank`
+(`crates/rustynes-mappers/src/cartridge.rs`) and, for four screens, the bus's
+`four_screen_ram`. Drawn by `images/mappers/plots.py`.*
 
 ### Four-screen boards (v3.8.0)
 
@@ -2075,6 +2135,17 @@ BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mappers/tiers-dark.svg"><img src="images/mappers/tiers-light.svg" alt="A horizontal bar of the 265 mapper families at v3.8.0: 51 Core and 130 Curated, together 181 accuracy-gated, then 84 BestEffort, which have register-decode and save-state round-trip tests only"></picture>
+
+*The tier split at v3.8.0: the lengths of `CORE_IDS`, `CURATED_IDS` and
+`BEST_EFFORT_IDS` in `crates/rustynes-mappers/src/tier.rs`. Drawn by
+`images/mappers/plots.py`.*
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/mapper-families-dark.svg"><img src="images/modern-features/mapper-families-light.svg" alt="A step plot of the number of mapper families by release, from 51 at v1.0.0 through 87, 101, 113, 123, 150, 168, 172, 174, 191, 208, 217 and 222 to 265 at v3.8.0"></picture>
+
+*The family count by release (`docs/STATUS.md`, "Engine-lineage note"); the same plot
+as in [`modern-features.md`](modern-features.md).*
 The remaining **84** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested, with no accuracy gate (a few, such
 as 183 since v3.7.4, also have a reference-only `external_coverage` snapshot

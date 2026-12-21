@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 /// Status labels that assert a version has NOT shipped yet.
 ///
 /// Deliberately labels, not loose phrasing. An earlier draft included "next
-/// release", which matched `to-dos/plans/v1.6.0-studio-plan.md` asking whether
+/// release", which matched `to-dos/archive/plans/v1.x/v1.6.0-studio-plan.md` asking whether
 /// to *defer* an item -- a question about a release, not a claim about its
 /// state. Measured: with these four, the whole tree yields exactly one match.
 const UNSHIPPED_LABELS: &[&str] = &["Next up", "In development", "Planned for", "Upcoming"];

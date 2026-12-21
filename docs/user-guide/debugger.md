@@ -1,13 +1,12 @@
-# Debugger overlay
+# Debugger
 
-Press `` ` `` (Backquote, the `~` key on US keyboards) at any time to
-toggle the egui debug overlay. It draws on top of the running game; the
-emulator continues to run while the overlay is open. The inspection
-panels are read-only — opening, scrolling, or interacting with them never
-advances emulator-visible state. (A few opt-in *editing* tools — the hex
-editor's write mode, the inline 6502 assembler, and the iNES / NES 2.0
-header editor — do write into emulator state when you ask them to; they
-are clearly separate from the read-only inspectors.)
+The chip inspectors open from the **Debug** menu, each in its own window.
+They draw on top of the running game; the emulator continues to run while
+they are open. The inspection panels are read-only — opening, scrolling, or
+interacting with them never advances emulator-visible state. (A few opt-in
+*editing* tools — the hex editor's write mode, the inline 6502 assembler,
+and the iNES / NES 2.0 header editor — do write into emulator state when you
+ask them to; they are clearly separate from the read-only inspectors.)
 
 The debugger is most useful if you're poking at a homebrew ROM, writing
 your own NES game, or chasing a compatibility issue. End-users who only
@@ -17,25 +16,31 @@ This page tours the core inspection panels. RustyNES also ships a
 Mesen2-class set of advanced debug tools — see
 [Advanced debug tools](#advanced-debug-tools) at the end.
 
-## Top toolbar
+## The Debug menu
 
-The toolbar across the top of the overlay shows:
+| Entry | Opens |
+|-------|-------|
+| Performance Monitor | Frame timing and pacing |
+| Chip State ▸ | CPU, PPU, APU, OAM, Mapper |
+| Memory ▸ | Memory (hex viewer and editor), Memory Compare |
+| Execution ▸ | Trace Logger, Watch / Breakpoints, Event Viewer, Lua Script |
+| Cartridge Info / Header Editor... | The iNES / NES 2.0 header editor (desktop only) |
+| Symbols ▸ | Load Symbols (.sym/.mlb/.nl)..., Clear Symbols (desktop only) |
 
-- **Panel toggles** — seven checkboxes (`CPU`, `PPU`, `OAM`, `APU`,
-  `Memory`, `Mapper`, `Input`). Each opens or closes one of the panels
-  documented below.
-- **Frame / cycle counter** — `frame=N cycle=M` reads from the PPU
-  frame counter and the cumulative CPU cycle counter.
-- **fps readout** — `fps: X.X`, a 60-frame rolling average of the
-  emulator's wall-clock production rate. With pacing working correctly
-  this reads ~60.1 on NTSC ROMs and ~50.0 on PAL/Dendy. Big deviations
-  are diagnostic — see [Troubleshooting](./troubleshooting.md).
+Each panel is an egui window — drag the title bar to move, drag the edges
+to resize. None is open by default.
+
+The fps readout lives in the bottom status bar (tick **Show FPS** in the
+View menu). With pacing working correctly the
+fps reads ~60.1 on NTSC ROMs and ~50.0 on PAL/Dendy. Big deviations are
+diagnostic — see [Troubleshooting](./troubleshooting.md).
+
+> **Before v1.7.0** the `` ` `` (Backquote) key toggled a debug overlay with
+> a toolbar of panel checkboxes. That overlay is gone. The key now switches
+> the status bar's RetroAchievements read-out between its short and long
+> forms.
 
 ## Panels
-
-The default open state is **CPU + PPU**; the others open on first click.
-Each panel is an egui window — drag the title bar to move, drag the
-edges to resize.
 
 ### CPU panel
 
@@ -54,7 +59,7 @@ opcodes render as `.byte $XX` rather than guessing at the mnemonic.
 
 ### PPU panel
 
-Four sub-tabs:
+Five sub-tabs:
 
 - **Registers** — current scanline / dot / frame; the four memory-mapped
   registers (`PPUCTRL`, `PPUMASK`, `PPUSTATUS`, `OAMADDR`); internal
@@ -64,10 +69,16 @@ Four sub-tabs:
   egui textures. Background palette 0 is used for the colors.
 - **Nametables** — pick one of NT0..NT3 with the radio buttons; the
   selected nametable is drawn at 384x360 with per-tile attribute palette.
+  On an MMC5 game that uses its vertical split, a **Split** button shows
+  the split region's own nametable (read only).
   When the current loopy-v points into the same nametable, yellow
   crosshairs mark the scroll cursor.
 - **Palette** — the 32 palette RAM bytes shown as 4x4 grids of color
   swatches with the NES color index in hex on each cell.
+- **Scanline trace** — tick **Record** to list the scroll- and
+  rendering-affecting register writes (`$2000`, `$2001`, `$2005`, `$2006`)
+  grouped by the scanline they landed on, which shows mid-frame scroll
+  splits.
 
 ### OAM panel
 
@@ -99,12 +110,16 @@ the panel halts the per-frame tap.
 
 ### Memory panel
 
-Hex viewer over both buses:
+Hex viewer over the console's address spaces:
 
-- **CPU bus / PPU bus tabs** — pick which 16-bit address space to view.
-- **Goto field** — type a hex address (`$1234` or `1234`) and press
+- **CPU bus / PPU bus / OAM / PRG-ROM / CHR-ROM tabs** — pick which space
+  to view. The ROM tabs are by offset in the ROM image and have nothing to
+  show for a board without that ROM (CHR-RAM, FDS, NSF).
+- **goto field** — type a hex address (`$1234` or `1234`) and press
   Enter to jump to a 16-byte-aligned origin near it.
-- **-256 / +256 buttons** — page backwards or forwards a row at a time.
+- **- / + buttons** — page backwards or forwards 256 bytes.
+- **find field** — search for a byte sequence (`DE AD BE EF`); **Access
+  heatmap** tints bytes read or written in the last frame.
 - **16x16 byte grid** — 256 bytes per redraw; each row shows the row
   address, 16 bytes in hex, then an ASCII column on the right.
 
@@ -129,44 +144,31 @@ The exact set of fields depends on the mapper. Empty sections are
 suppressed, so an NROM cartridge shows almost nothing while an MMC5
 cartridge fills the window.
 
-### Input panel
+### Input bindings
 
-The in-app rebind modal:
+Rebinding is no longer a debugger panel: open **View → Settings…** and
+select the **Input** tab. See [Controls](./controls.md#two-ways-to-rebind)
+for the full flow.
 
-- **Status line** — last action ("Rebound Player1 A -> KeyZ.", "Saved.",
-  "(cancelled)", etc.).
-- **Save to disk / Reset to defaults** buttons — persist or revert.
-- **15-row grid** — Player 1 D-pad + A/B/Select/Start + every system
-  action. Each row shows the action name, the current key, and a
-  **rebind** button.
-
-Click `rebind`, then press any key (or Esc to cancel). The captured key
-writes back into the in-memory config; "Save to disk" persists it. See
-[Controls](./controls.md) for the full flow.
-
-## Notes on overlay behavior
+## Notes on panel behavior
 
 - The inspection panels are **read-only**: opening, closing, or
   interacting with them never advances emulator-visible state. Snapshot
   APIs are designed so the inspection methods only peek; the determinism
   contract (same seed + ROM + input ⇒ bit-identical framebuffer) holds
-  whether the overlay is open or closed. The separate editing tools (hex
+  whether the panels are open or closed. The separate editing tools (hex
   write mode, the assembler, the header editor) do mutate state, but only
   on an explicit write.
-- The overlay redraws once per emulated frame. Heavy panels (Patterns,
+- The panels redraw once per emulated frame. Heavy panels (Patterns,
   Nametables, OAM grid, hex viewers) are bounded — pattern textures are
   cached and refreshed in place; the hex viewer reads exactly 256 bytes
   per redraw.
-- Keyboard input is gated: while the rebind modal is waiting for a key
-  capture, emulator input is suspended so the captured key isn't sent
-  to the running game. Once you release the capture (or it cancels via
-  Esc), normal input resumes.
 
 ## Advanced debug tools
 
 Beyond the core inspection panels above, RustyNES carries a Mesen2-class
 set of debugging and authoring tools, reachable from the **Tools** and
-**Debug** menus and from the debugger overlay:
+**Debug** menus:
 
 - **Breakpoints and watchpoints** — execute / read / write breakpoints,
   with full expression and conditional support.
@@ -193,20 +195,29 @@ set of debugging and authoring tools, reachable from the **Tools** and
 - **Palette / nametable / CHR / OAM editors** — graphical editors that can
   write back into PPU memory.
 - **Memory compare** — diff two snapshots to track what changed.
-- **TAStudio** — the piano-roll TAS editor (see [Controls → TAS
-  movies](./controls.md#tas-movies-record-and-playback)).
+- **TAStudio** (**Tools → Movies → TAStudio**) — the piano-roll TAS
+  editor (see [Controls → TAS
+  movies](./controls.md#tas-movies-record-and-playback)). Since v3.8.0 its
+  branches form a tree: **Branch** forks the current timeline, each branch
+  remembers the one it came from and can carry a name, **Diff** compares a
+  branch's input with the working timeline frame by frame, and **Merge
+  frames** copies a range of input frames from a branch into the working
+  timeline. The same is scriptable from Lua (`tastudio:addbranch`,
+  `diffbranches`, `mergebranch` and others). Projects are saved as
+  `.rnmproj` version 3: older projects still load, but an older RustyNES
+  cannot open a version-3 file.
 
 These are aimed at homebrew developers and TAS authors; you never need
 them to play a game.
 
 ## Pixel Provenance
 
-**Tools → Pixel Provenance** answers "why is this pixel this colour?" for any
+**Tools → Analysis → Pixel Provenance** answers "why is this pixel this colour?" for any
 pixel on screen, all the way back to the code that caused it.
 
 How to use it:
 
-1. Open **Tools → Pixel Provenance**.
+1. Open **Tools → Analysis → Pixel Provenance**.
 2. Tick **both** checkboxes — *Per-pixel provenance* and *Write attribution*.
    They are independent and both default off: the first records which bytes
    produced each pixel, the second records which instruction wrote those bytes.

@@ -12,6 +12,12 @@
 
 Implement the 2C02 PPU as a state machine that advances exactly one dot per `tick()`. The PPU maintains the framebuffer, generates NMI at the start of vertical blank, manages OAM and sprite evaluation, and exposes the eight CPU-facing registers `$2000-$2007` plus `$4014` (OAMDMA, handled by the bus but originating an OAM-DMA request).
 
+![Blueprint of the 2C02 PPU: the CPU-facing registers $2000-$2007 and $4014 with their access and function, the PPU address space from the pattern tables at $0000-$1FFF through the nametables at $2000-$2FFF to palette RAM at $3F00-$3F1F, OAM and secondary OAM, the NTSC frame of 262 lines of 341 dots with the dot ranges of a visible line, and the v, t, x and w internal registers](images/ppu-2c02/ppu-blueprint.png)
+
+*The 2C02 at v3.8.0, as a blueprint. Drawn by the agy CLI from a fact sheet written
+from this document; source and prompt in `images/ppu-2c02/src/`. The sections below
+are the specification.*
+
 ## Interfaces
 
 ```rust
@@ -113,11 +119,16 @@ Per `ref-docs/research-report.md` §Frame and scanline structure:
 | 241..=260 (NTSC) / 241..=310 (PAL) | 0..=340 | Vertical blank (VBL flag set at scanline 241 dot 1; /NMI asserted at dot 3 — see below) |
 | 261 (NTSC) / 311 (PAL) | 0..=340 | Pre-render |
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ppu-2c02/frame-timing-dark.svg"><img src="images/ppu-2c02/frame-timing-light.svg" alt="Two panels. A: one NTSC frame drawn to scale along the scanline axis: visible lines 0-239, post-render line 240, vertical blank 241-260 with the VBL flag set at line 241 dot 1, and the pre-render line 261. B: one rendered line along the dot axis in four lanes: pixels out on dots 1-256; PPU bus fetches of 32 tiles on dots 1-256, eight sprite slots on 257-320, the next line&#x27;s first two tiles on 321-336 and two nametable reads on 337-340; secondary OAM cleared on 1-64, sprite evaluation on 65-256 and OAMADDR held at 0 on 257-320; the v register&#x27;s coarse X increment every 8 dots, the Y increment at 256, the horizontal copy from t at 257 and, on the pre-render line, the vertical copy on 280-304"></picture>
+
+*The frame and one line, from the tables in this section and "Per-dot fetch
+sequencing" and "Sprite evaluation" below. Drawn by `images/ppu-2c02/plots.py`.*
+
 **VBL flag vs /NMI assertion timing.** The VBL bit (`PPUSTATUS` bit 7) is set at scanline 241 dot 1 per nesdev. Real hardware pulls /NMI low one PPU clock later (dot 2). In our scheduler, where `SystemBus::cpu_read`/`cpu_write` performs the bus access *before* the cycle's 3 PPU dots tick (vs. real hardware's mid-cycle bus access), we delay /NMI assertion by **2 additional PPU dots** (assert at scanline 241 dot 3) so that blargg's `ppu_vbl_nmi/05-nmi_timing` and `08-nmi_off_timing` sample the rising edge on the same CPU cycle a real 6502 would. The CPU samples the /NMI level (`Bus::nmi_level`, the PPU's `nmi_line`) once per CPU cycle and edge-detects it itself (`mc_prev_nmi_line` in `rustynes-cpu`); `ppu_vbl_nmi/07-nmi_on_timing` passes on that path. Before v2.0.0 a bus-side detector sampled the line between every PPU dot of `tick_one_cpu_cycle`, to latch a glitched edge inside one CPU cycle. It had no caller after v2.0.0's scheduler and was removed at v2.9.8 with the rest of that path (ADR 0042).
 
 Odd-frame skip on NTSC: the pre-render scanline of odd frames omits the final dot, jumping `(339, 261) → (0, 0)`. The parity is a toggle of its own (`odd_frame`), flipped at every frame boundary whether or not rendering is on (`PPU_frame_timing`). The first whole frame after power-on is an even one (`PPU_power_up_state`: "odd frame: no"; `Visual_2C02`: the powered-on chip's first pre-render line is an "even frame" one), so the first shortened frame is the second. Until v3.8.0 the skip read the low bit of the frame number, which starts whole frames at 1, and every skip came a frame early (`T-PPU-POWER-ON-PARITY`). **The RGB PPUs never skip** (v3.8.0): on the 2C03, the 2C04s and the RC2C05-01 to -04 every frame has 89,342 dots (`Vs._System`: they "never have the missing dot that the 2C02 does"; `PPU_variants`: "keeps 2C03 timing (no skipped dot)"). The Famicom Titler's RC2C05-99, which does skip, is not modelled. On the 2C02 the decision is taken on the transition out of dot 339 and gated on the rendering-enabled flag. The flag read by the dot-skip detector lags `mask` by **two PPU clocks** via a two-stage shift pipeline (`mask_for_skip_check` / `mask_skip_pipe1`), so a `$2001` write whose CPU cycle straddles dot 339 doesn't move the threshold by a full CPU cycle. This compensates for `SystemBus`'s atomic write-before-tick ordering (CPU PPUMASK write lands ~3 PPU dots earlier than real hardware's φ2 latch); two dots of delay align the visible threshold with blargg's `ppu_vbl_nmi/10-even_odd_timing` expectations. The pipeline is fed only from `mask` and does not affect background, sprite, or palette-greyscale paths, all of which keep using `mask` directly.
 
-**The skip moves scanline 0's first sprite pixel to X=0 (v2.9.5).** The sprite shifters are told to start counting on dot 339 and see that signal a dot late, at dot 340 (`forums.nesdev.org/viewtopic.php?t=26291`, from Visual2C02 analysis). When the skip removes dot 340, every loaded shifter starts scanline 0 still in the drawing state. It outputs its first pixel at X=0, shifts, and then counts one dot late, so pixels 1-7 land where they normally do. In the model, the skip puts the loaded slots back to `spr_halted`, and `emit_pixel` releases them after pixel 0 (`spr_rearm_deferred`, serialized in the `PPU_SNAPSHOT_VERSION` 11 tail because it lives across the frame boundary). AccuracyCoin's `Sprites On Scanline 0` reads this as a composite 2C02, code 1; without it the two frames agree and the ROM reports an RGB PPU, code 2. An X=0 sprite is unaffected.
+**The skip moves scanline 0's first sprite pixel to X=0 (v2.9.5).** The sprite shifters are told to start counting on dot 339 and see that signal a dot late, at dot 340 (`forums.nesdev.org/viewtopic.php?t=26291`, from Visual2C02 analysis). When the skip removes dot 340, every loaded shifter starts scanline 0 still in the drawing state. It outputs its first pixel at X=0, shifts, and then counts one dot late, so pixels 1-7 land where they normally do. In the model, the skip puts the loaded slots back to `spr_halted`, and `emit_pixel` releases them after pixel 0 (`spr_rearm_deferred`, serialized in the `PPU_SNAPSHOT_VERSION` 11 tail because it lives across the frame boundary). AccuracyCoin's `Sprites On Scanline 0` reads this as a composite 2C02, code 1; without it the two frames agree and the ROM reports an RGB PPU, code 2. An X=0 sprite is unaffected. Since v3.8.0 the RGB PPUs never skip, so on a Vs. System or PlayChoice-10 image the re-arm never happens and the ROM reads code 2, as on those PPUs.
 
 ### Extra-scanlines overclock (v1.7.0 F3)
 
@@ -751,10 +762,18 @@ configuration field, `every_config_field_survives_a_power_cycle`.
 
 Per `ref-docs/research-report.md` §Internal scroll registers:
 
-- **PPUSCROLL write 1** → `t` bits 4-0 = X[7:3]; `x` = X[2:0]; clear `w`.
-- **PPUSCROLL write 2** → `t` bits 14-12 = Y[2:0] (fine Y); `t` bits 9-5 = Y[7:3] (coarse Y); set `w`.
-- **PPUADDR write 1** → `t` bits 13-8 = value & 0x3F; `t` bit 14 = 0; clear `w`.
-- **PPUADDR write 2** → `t` bits 7-0 = value; copy `t` to `v`; set `w`.
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ppu-2c02/loopy-registers-dark.svg"><img src="images/ppu-2c02/loopy-registers-light.svg" alt="The 15-bit v and t registers: fine Y in bits 14-12, nametable in bits 11-10, coarse Y in bits 9-5 and coarse X in bits 4-0; beside them x, fine X in 3 bits, and w, the write toggle; below, what each $2005 and $2006 write does to t, x, v and w"></picture>
+
+*The layout of `v` and `t`, and the four writes, from `Ppu::cpu_write_register`
+(`crates/rustynes-ppu/src/ppu.rs`). Drawn by `images/ppu-2c02/plots.py`.*
+
+`w` is 0 before a pair's first write and 1 before its second (`PPU_scrolling`). Until
+v3.8.0 the list below had the two toggles the wrong way round; the code never did.
+
+- **PPUSCROLL write 1** (`w` = 0) → `t` bits 4-0 = X[7:3]; `x` = X[2:0]; set `w`.
+- **PPUSCROLL write 2** (`w` = 1) → `t` bits 14-12 = Y[2:0] (fine Y); `t` bits 9-5 = Y[7:3] (coarse Y); clear `w`.
+- **PPUADDR write 1** (`w` = 0) → `t` bits 13-8 = value & 0x3F; `t` bit 14 = 0; set `w`.
+- **PPUADDR write 2** (`w` = 1) → `t` bits 7-0 = value; copy `t` to `v` (after a short delay while rendering, "Per-dot fetch sequencing" above); clear `w`.
 - **PPUSTATUS read** → clear `w`.
 - **During rendering** at dot 256 of every visible scanline, `v` Y increments (with the 29→0 wrap-and-flip-nametable-Y quirk). **"During rendering" here means rendering as of TWO dots ago, not the one-dot-delayed gate the rest of the pipeline uses** (v2.6.18, `rendering_enabled_delayed2`): AccuracyCoin's `Frozen OAM2 Increment` test 2 states the rule outright — *"Rendering is enabled on dot 256, but the PPU's vertical scroll is NOT incremented"* — and that sentence only parses if the enable IS on dot 256. A `$2001` write whose effect lands during dot 255 is in force from the start of 256, so a one-dot gate fires the increment and hardware does not. The check is deliberately **not** conjoined with the shared gate: an `AND` of two delayed views takes its DISABLE edge from the shallower one, and that edge is what test 4 measures. At dot 257, horizontal bits of `v` reload from `t`. At dots 280..=304 of pre-render, vertical bits reload.
 - **Coarse X increment** at every 8th dot of fetch windows (dots 8, 16, ..., 256, 328, 336).

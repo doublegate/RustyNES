@@ -1,0 +1,32 @@
+# Fact sheet: RustyNES v3.8.0 layers and platforms (the only text for the drawing)
+
+Title: RUSTYNES: ONE CORE, EVERY PLATFORM
+Subtitle: v3.8.0 "Slipstream" - the layers, from the chips to the platforms
+
+## Layer 1: the chip crates (no_std + alloc)
+- rustynes-cpu: the 6502 core of the 2A03
+- rustynes-ppu: the 2C02 and the RGB PPUs
+- rustynes-apu: the five channels, the mixer, the VRC7 and EPSM synthesis
+- rustynes-mappers: 265 mapper families (uses the APU's sound chips)
+
+## Layer 2: the core (no_std + alloc)
+- rustynes-core: Nes, the SystemBus, the scheduler, save states, movies, rewind
+
+## Layer 3: tools over the headless core
+- rustynes-script (Lua 5.4), rustynes-netplay (rollback), rustynes-probe, rustynes-gamedb
+- rustynes-mcp (MCP server), rustynes-dap (DAP debugger, GDB stub)
+
+## Layer 4: hosts
+- rustynes-frontend: desktop app and browser build (winit, wgpu, cpal, egui)
+- rustynes-libretro: the RetroArch core
+- rustynes-mobile: the UniFFI bridge, with rustynes-android (JNI) and rustynes-ios (C ABI)
+
+## Layer 5: platforms
+- Windows, macOS, Linux (desktop app)
+- Web browser (WebAssembly)
+- Android (Jetpack Compose app)
+- iOS / iPadOS (SwiftUI app)
+- RetroArch (libretro core)
+
+## Beside the stack
+- MiSTer FPGA core: a separate SystemVerilog core, checked against golden traces from rustynes-cosim (outside the workspace); not built from the Rust code

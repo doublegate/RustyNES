@@ -430,7 +430,7 @@ fn run_measurement(state: &mut LatencyPanel, nes: Option<&mut Nes>) {
 ///
 /// A true wall-clock figure needs a single per-redraw end-to-end series recorded
 /// as one sample — an addition to `RenderPerf`, not arithmetic over what exists.
-/// See `to-dos/plans/v2.3.9-crucible-plan.md` item C.
+/// See `to-dos/archive/plans/v2.x/v2.3.9-crucible-plan.md` item C.
 fn end_to_end(
     ui: &mut egui::Ui,
     frames: u32,

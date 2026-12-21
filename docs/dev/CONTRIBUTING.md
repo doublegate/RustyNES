@@ -1,5 +1,14 @@
 # Contributing to RustyNES
 
+> **Authoritative reference:** the root [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
+> is the contribution guide: the quality gate, the licence terms (GPL-3.0-only
+> as a whole, per-file GPL-3.0-or-later; ADR 0036, ADR 0054) and the test-ROM
+> rules. Before any accuracy work read
+> [`../ai-emulator-provenance-guardrails.md`](../ai-emulator-provenance-guardrails.md):
+> other emulators are black-box oracles, and their source is never opened.
+> This page is an older developer summary kept for its examples; where the two
+> differ, the root file wins.
+
 Thank you for your interest in contributing to RustyNES! This document provides guidelines for contributing code, documentation, and bug reports.
 
 ## Table of Contents
@@ -30,9 +39,9 @@ Thank you for your interest in contributing to RustyNES! This document provides 
 
 ```bash
 # Fork on GitHub, then:
-git clone https://github.com/YOUR_USERNAME/rustynes.git
-cd rustynes
-git remote add upstream https://github.com/ORIGINAL_AUTHOR/rustynes.git
+git clone https://github.com/YOUR_USERNAME/RustyNES.git
+cd RustyNES
+git remote add upstream https://github.com/doublegate/RustyNES.git
 ```
 
 ### Build and Test
@@ -51,12 +60,12 @@ See [BUILD.md](BUILD.md) for detailed build instructions.
 ### Creating a Feature Branch
 
 ```bash
-git checkout -b feature/my-new-feature
+git switch -c feat/my-new-feature
 ```
 
-**Branch Naming**:
+**Branch Naming** (`<type>/<short-desc>`, the Conventional Commit type):
 
-- `feature/` - New features
+- `feat/` - New features
 - `fix/` - Bug fixes
 - `docs/` - Documentation
 - `refactor/` - Code refactoring
@@ -66,16 +75,16 @@ git checkout -b feature/my-new-feature
 
 1. **Write tests first** (TDD approach)
 2. **Implement feature/fix**
-3. **Run tests**: `cargo test`
-4. **Format code**: `cargo fmt`
-5. **Lint code**: `cargo clippy -- -D warnings`
+3. **Run tests**: `cargo test --workspace` (add `--features test-roms` for accuracy work)
+4. **Format code**: `cargo fmt --all`
+5. **Lint code**: `cargo clippy --workspace --all-targets -- -D warnings`
 6. **Update documentation** if needed
 
 ### Committing Changes
 
 ```bash
-git add .
-git commit -m "feat: Add MMC5 mapper support"
+git add <the files you changed>
+git commit -m "feat(mapper): add MMC5 mapper support"
 ```
 
 See [Commit Messages](#commit-messages) below.
@@ -176,6 +185,9 @@ pub fn step(&mut self) -> u8 {
 - **refactor**: Code refactoring
 - **test**: Adding/updating tests
 - **chore**: Build/tooling changes
+- **perf**, **build**, **ci**: performance, build system and CI changes
+
+The subject is imperative, at most 72 characters, with no trailing period.
 
 ### Examples
 
@@ -245,7 +257,7 @@ including page-crossing penalties.
 1. **Push branch**:
 
    ```bash
-   git push origin feature/my-new-feature
+   git push origin feat/my-new-feature
    ```
 
 2. **Create Pull Request** on GitHub
@@ -302,26 +314,21 @@ including page-crossing penalties.
 - 80%+ line coverage for new code
 - 100% coverage for critical paths (CPU, PPU core)
 
-**Check coverage**:
+**Check coverage** (the CI `coverage` job uses `cargo-llvm-cov`):
 
 ```bash
-cargo tarpaulin --out Html
-open tarpaulin-report.html
+cargo llvm-cov --workspace --html
 ```
 
 ### Test ROM Validation
 
-**For mapper changes**:
+**For mapper, CPU, PPU or APU changes** (the test-ROM suites live in
+`crates/rustynes-test-harness/tests/`):
 
 ```bash
-cargo test --test mapper_test_suite
-```
-
-**For CPU/PPU changes**:
-
-```bash
-cargo test --test nestest
-cargo test --test blargg_suite
+cargo test --workspace --features test-roms
+cargo test -p rustynes-test-harness --features test-roms --test nestest     # one test file
+cargo test -p rustynes-test-harness --features test-roms --test blargg_cpu
 ```
 
 ---
@@ -334,7 +341,7 @@ cargo test --test blargg_suite
 
 - Code documentation (rustdoc comments)
 - User-facing documentation (docs/ folder)
-- Examples in docs/examples/ (if applicable)
+- `CHANGELOG.md` `[Unreleased]` entry for any user-visible change
 
 **For bug fixes**:
 

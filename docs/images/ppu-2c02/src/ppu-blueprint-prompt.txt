@@ -1,0 +1,19 @@
+SPDX-FileCopyrightText: 2026 DoubleGate
+SPDX-License-Identifier: GPL-3.0-or-later
+
+The prompt given to the agy CLI (print mode) for src/ppu-blueprint.svg: a style block, then a fact sheet written from the code and docs.
+
+You are drawing ONE technical illustration as a single standalone SVG file. Output ONLY the SVG markup (starting with <svg and ending with </svg>), nothing before or after, no code fences, do not write any files, do not run any tools, do not read any files.
+
+Style (match exactly): a dark-blue engineering blueprint. Background #0b2444 with a faint square grid (minor 20 px lines #e8eef6 at opacity 0.07, major 100 px lines at opacity 0.14). Line work and text in #e8eef6, secondary text #c8dcf2, panel fills #123663 and #0f2f57, accent strokes #1a4a82. Font: font-family="DejaVu Sans, Arial, sans-serif"; monospace text font-family="DejaVu Sans Mono, monospace". All labels are real <text> elements (no paths for text). Title block in the bottom-right corner, engineering-drawing style, with the drawing title, "RustyNES v3.8.0", a drawing number given below, and "Not to scale" where stated.
+Size: width="1600" height="1000" viewBox="0 0 1600 1000". Minimum font size 13 px, titles 22-28 px.
+Hard rules: no text may be crossed, touched or covered by any line, arrow, box border or other text; leave at least 6 px clear around every label. Every arrow must start and end at the box it names. Do not invent any number, name or fact: use ONLY the facts below, word for word where a number is given; if something is not in the facts, leave it out. No logos, no game art, no company marks, no pictures of consoles or cartridges.
+Include <title> and <desc> elements.
+
+FACTS:
+Drawing title: "2C02 PPU: registers, address space and frame timing". Drawing number: RNE-PPU-001.
+Three panels.
+Panel 1 "CPU-facing registers" (a table): $2000 PPUCTRL (write): NMI enable, sprite size, pattern table selects, VRAM increment, base nametable. $2001 PPUMASK (write): show background/sprites, left-column clips, greyscale, colour emphasis. $2002 PPUSTATUS (read): bit 7 vblank flag, bit 6 sprite-0 hit, bit 5 sprite overflow, bits 4-0 open bus; a read clears the vblank flag and the write toggle w. $2003 OAMADDR (write). $2004 OAMDATA (read/write). $2005 PPUSCROLL (write x2). $2006 PPUADDR (write x2). $2007 PPUDATA (read/write; reads below $3F00 are buffered). $4014 OAMDMA (write; handled by the bus, copies 256 bytes into OAM).
+Panel 2 "PPU address space" (a vertical memory map, top = $0000): $0000-$0FFF pattern table 0 and $1000-$1FFF pattern table 1, both on the cartridge (CHR-ROM or CHR-RAM, banked by the mapper); $2000-$2FFF four nametables of 1 KiB each ($2000, $2400, $2800, $2C00), backed by the console's 2 KiB CIRAM through the cartridge's mirroring, or by cartridge RAM for four screens; $3000-$3EFF mirror of $2000-$2EFF; $3F00-$3F1F palette RAM, 32 bytes, inside the PPU; $3F20-$3FFF mirrors of the palette. Beside the map: "OAM: 256 bytes, 64 sprites x 4 bytes", "Secondary OAM: 32 bytes, 8 sprites".
+Panel 3 "Frame timing (NTSC)": 262 scanlines of 341 dots. Lines 0-239 visible, line 240 post-render, lines 241-260 vertical blank, line 261 pre-render. Vblank flag set at line 241 dot 1. On a visible line: dots 1-256 background fetches and one pixel per dot; dots 1-64 clear secondary OAM; dots 65-256 sprite evaluation; dots 257-320 sprite fetches for the next line; dots 321-336 the next line's first two tiles; dots 337-340 two nametable reads. On the pre-render line of every second frame, with rendering on, dot 340 is skipped (from v3.8.0 the first frame after power-on is full length). PAL and Dendy: 312 lines. The RGB PPUs of the Vs. System and PlayChoice-10 never skip the dot.
+Internal registers note: v and t (15 bits: fine Y bits 14-12, nametable bits 11-10, coarse Y bits 9-5, coarse X bits 4-0), x fine X (3 bits), w write toggle.

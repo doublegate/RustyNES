@@ -8,8 +8,20 @@ authenticated (v3.4.0, `T-NETPLAY-DATAGRAM-AUTH`, protocol 9, section 2,
 and the two protocol-10 additions of v3.7.0 (Sync magic `"RN10"`): desync
 forensics (section 4) and edge-relayed spectating (section 5). Protocol 10
 changes nothing in sections 1 to 3; it adds messages, so a protocol-9 peer is
-refused at the handshake. Transport, NAT traversal, WebRTC and the lobby are in
+refused at the handshake. v3.8.0 keeps protocol 10 and adds the frontend's
+check that the cartridge save is written before a session begins (section 6);
+its emulation epoch is 14 (`EMULATION_EPOCH` in
+`crates/rustynes-core/src/hardware_options.rs`). Transport, NAT traversal,
+WebRTC, the lobby and the hosted service's limits are in
 [`netplay-webrtc.md`](netplay-webrtc.md).
+
+![Blueprint drawing in two panels. Panel A: Peer A and Peer B, each with local input, RollbackSession and emulator core, send each other their inputs every frame; a frame timeline shows confirmed frames, a misprediction at frame m, predicted frames up to the present, the rollback to the snapshot of frame m and the re-run to the present. Panel B: the host's EdgePublisher sends a Sync of 89 bytes, then ConfirmedInputs (tag 10) in batches of 8 frames, to the relay at /spectate/(match), one Durable Object per match, which fans the log out to up to 200 EdgeSpectator viewers that run their own core from power-on.](images/netplay-session/rollback-spectate.svg)
+
+*Rollback between peers, and edge spectating. Drawn by agy from a fact sheet
+of values checked in `crates/rustynes-netplay`, `rustynes-core` and
+`services/hosted/src/spectate.ts`
+([`images/netplay-session/src/`](images/netplay-session/src/HOW-MADE.md) has
+the sheet and how it was made). Sections 1 and 5 below are the spec.*
 
 Netplay is on the frontend side of the determinism contract: nothing here
 changes a frame, a sample or a bus cycle. The emulator only ever runs frames on
@@ -34,6 +46,52 @@ every frame below it ran on every player's real input, so it is the machine
 every peer reaches.
 
 ### 1.2 What a tick does
+
+One call of `RollbackSession::advance` (`crates/rustynes-netplay/src/session.rs`;
+the step numbers are the comments in that function):
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 600, "curve": "basis"}}}%%
+flowchart LR
+  subgraph S1["Steps 1 to 3b"]
+    direction TB
+    A(["advance: one tick"]) --> I["1. Ingest peer inputs;<br/>m = the earliest frame<br/>a real input contradicts"]
+    I --> C["2. Extend the<br/>confirmed prefix"]
+    C --> Q{"m before<br/>the current<br/>frame?"}
+    Q -- yes --> R["3. Restore entry m,<br/>re-run to the present,<br/>re-predicting"]
+    Q -- no --> P["3b. Promote confirmed<br/>frames: keep digests,<br/>drop entries"]
+    R --> P
+  end
+  S1 --> S2
+  subgraph S2["Steps 4 to 9"]
+    direction TB
+    T{"Too far<br/>ahead of<br/>confirmed?"}
+    T -- yes --> ST(["Stalled:<br/>no frame this tick"])
+    T -- no --> PR["4. Predict remote<br/>inputs for frame f"]
+    PR --> RUN["5. Run f, record<br/>the entry for f + 1"]
+    RUN --> E["6 to 9. Send input,<br/>advance the clock,<br/>checksum, prune"]
+  end
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class I service
+  class E bus
+```
+
+*The rollback loop: predict, confirm, roll back and re-simulate. Source:
+`RollbackSession::advance` and `replay_from` in
+`crates/rustynes-netplay/src/session.rs`; steps 3c and 3d (resolving
+checksums, resending un-acknowledged local inputs) run before the stall test
+and are left out of the figure.*
 
 - **Forward run.** Before frame 0 the session records the entry for frame 0;
   after running any frame `f` it records the entry for `f + 1`.
@@ -427,6 +485,33 @@ has the limits, the cost, the deploy and the live gates).
 
 ### 5.1 The stream
 
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
+sequenceDiagram
+  participant H as Host (EdgePublisher)
+  participant R as Relay: /spectate/(match),<br/>one Durable Object
+  participant V as Viewer (EdgeSpectator)
+  %% style: PAPER behind the messages (docs/images/STYLE.md)
+  rect rgb(248, 249, 251)
+    H->>R: Sync: ROM, configuration, epoch ("RN10", 89 bytes)
+    loop every 8 newly confirmed frames
+      H->>R: ConfirmedInputs (tag 10): the 8 frames
+      Note over R: kept if it continues the log
+    end
+    V->>R: connect
+    R->>V: the identity, then the whole log from frame 0
+    R->>V: the live feed
+    Note over V: runs the core from power-on,<br/>predicts nothing, never rolls back
+    H->>R: flush: the last, shorter batch<br/>when the session ends
+  %% style: PAPER behind the messages (docs/images/STYLE.md)
+  end
+```
+
+*The edge spectate relay carries inputs only. Source:
+`crates/rustynes-netplay/src/edge.rs` (`BATCH_FRAMES` 8) and
+`services/hosted/src/spectate.ts` (`SYNC_LEN` 89; a batch of up to 64 frames
+is accepted, `MAX_CONFIRMED_BATCH`).*
+
 The host's `EdgePublisher` copies each newly confirmed frame out of the
 session and sends them as `ConfirmedInputs` (tag 10) in batches of
 `BATCH_FRAMES` (8): the player count, the first frame, and every port's input
@@ -500,6 +585,35 @@ a mid-session viewer gets the backlog then the live feed; inputs only (a
 checkpoint, a checksum, a per-player input, a text frame and a second identity
 are dropped, five in all, and only the next valid batch is forwarded); the log
 survives eviction; only the claiming key may publish, one at a time; the
-per-IP viewer and match limits; the kill switch at the Worker and in the
-object. `tests/edge_live.rs` is the same mid-session join against a running
+per-address viewer and match limits; since v3.8.0 an IPv6 /64 counted as one
+address and the viewers of one /48 capped at 50
+(`SPECTATE_MAX_VIEWERS_PER_V6_NET`; [`netplay-webrtc.md`](netplay-webrtc.md)
+§3.5); the kill switch at the Worker and in the object. `tests/edge_live.rs` is the same mid-session join against a running
 relay (`#[ignore]`d; the deploy's live gate).
+
+## 6. The cartridge save before a session (v3.8.0)
+
+A netplay session runs every peer from the same deterministic power-on with
+cleared save RAM, so it replaces the game's save memory, and nothing the game
+saves during the session is kept. Before v3.8.0 a session started even when
+the save file could not be written first (a full disk, a read-only folder),
+and the progress since the last save was lost. Earlier releases are affected.
+
+Now every desktop session begins in `claim_for_netplay`
+(`crates/rustynes-frontend/src/emu.rs`), in the one order that cannot lose the
+save: stop the emulation thread, then, under the lock, write the save and read
+the session identity. A frame run between the write and the stop could have
+saved the game once more, which is why the thread stops first. If the write
+fails, nothing changes, the thread runs on, and the status bar says
+"Netplay refused: the game's save could not be written, and this would lose
+it" (`SAVE_UNWRITTEN`); the save stays in memory until it can be written. A
+connecting session that later finds the save unwritten leaves before it clears
+the save RAM (`leave_netplay_for_unwritten_save`). The browser build writes the
+save before it connects in the same way. While a session holds the console,
+the status bar keeps "Saving is off: load the game again" up until the game is
+loaded again.
+
+This is frontend behaviour: it changes no frame, sample or bus cycle, and the
+protocol is unchanged. Gates (`crates/rustynes-frontend/src/emu_thread.rs`):
+`a_save_that_cannot_be_written_stops_a_netplay_session` and
+`no_frame_comes_between_the_save_and_a_netplay_session`.

@@ -27,36 +27,60 @@ Use `rustfmt` with default settings:
 cargo fmt --all
 ```
 
-Configuration in `rustfmt.toml`:
+The whole of `rustfmt.toml` (everything else is a rustfmt default, such as
+`max_width = 100`):
 
 ```toml
-edition = "2024"
-max_width = 100
-use_small_heuristics = "Default"
+edition = "2021"
+newline_style = "Unix"
 ```
+
+The `edition` key here is the edition rustfmt formats with; the crates
+themselves compile as edition 2024 (`Cargo.toml`). `.editorconfig` adds UTF-8,
+LF, a final newline, four-space indentation for Rust and two spaces for
+Markdown, TOML and YAML.
 
 ### Linting
 
-Enable strict lints in `Cargo.toml`:
+The lints are set once in the root `Cargo.toml` (`[workspace.lints]`) and
+inherited with `[lints] workspace = true` by every workspace crate except
+`rustynes-cheevos`, which sets its own `[lints]` for its FFI:
 
 ```toml
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "warn"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-# Allow specific patterns used in emulation
-cast_possible_truncation = "allow"
-cast_sign_loss = "allow"
-cast_lossless = "allow"
+nursery  = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+
+module_name_repetitions = "allow"
+similar_names = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
 ```
 
-Run clippy:
+The chip crates (`rustynes-cpu`, `-ppu`, `-apu`, `-mappers`, `-core`) and
+`rustynes-netplay` also carry `#![forbid(unsafe_code)]`. Justify any local
+`#[allow]` in a comment beside it.
+
+Run clippy as CI does, warnings as errors. Never `--all-features`: the
+`scripting` (mlua) and `script-wasm` (piccolo) backends are mutually exclusive.
+CI lints explicit feature sets:
 
 ```bash
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p rustynes-frontend --all-targets --features scripting -- -D warnings
+cargo clippy -p rustynes-frontend --all-targets --features scripting,hd-pack -- -D warnings
+cargo clippy -p rustynes-frontend --all-targets --features retroachievements -- -D warnings
 ```
+
+After `cargo clippy --fix`, re-run every feature combination: `--fix` compiles
+only the active feature set.
 
 ## Naming Conventions
 
@@ -433,29 +457,11 @@ mod tests {
 
 ### Integration Tests
 
-```rust
-// tests/nestest.rs
-use rustynes_core::Emulator;
-use std::fs;
-
-#[test]
-fn test_nestest_rom() {
-    let rom_data = fs::read("tests/roms/nestest/nestest.nes").unwrap();
-    let mut emu = Emulator::from_rom_data(&rom_data).unwrap();
-
-    // Run in automated mode
-    emu.cpu_mut().set_pc(0xC000);
-
-    // Run until test completion
-    for _ in 0..30_000 {
-        emu.step();
-    }
-
-    // Check result at $0002 and $0003
-    assert_eq!(emu.peek(0x0002), 0x00, "Official opcodes failed");
-    assert_eq!(emu.peek(0x0003), 0x00, "Unofficial opcodes failed");
-}
-```
+Integration tests live in `crates/rustynes-test-harness/tests/`, one file per
+suite, and the test-ROM ones are gated with `#![cfg(feature = "test-roms")]`.
+`nestest.rs` is a short real example: it starts the CPU at `$C000` and
+compares every instruction with the golden log. Depend on `rustynes-core`
+(which re-exports the chip crates), not on the chip crates directly.
 
 ### Property-Based Tests
 
@@ -544,11 +550,21 @@ let coarse_y = ((addr >> 5) & 0x001F) as u8;
 
 ### When Allowed
 
-Unsafe code is permitted only for:
+Unsafe code is permitted only at FFI and platform boundaries, never for
+speed:
 
-- FFI (rcheevos, platform APIs)
-- Performance-critical paths with proven safety
-- Hardware register simulation
+- `rustynes-cheevos` (the vendored `rcheevos` C library)
+- `rustynes-frontend` (native platform hooks such as thread priority and
+  shared memory)
+- `rustynes-script`, one block behind its `lua-debug` feature, to load Lua's
+  `debug` library for the DAP debugger (ADR 0052)
+- the platform hosts, whose C ABIs are FFI by nature: `rustynes-libretro`,
+  `rustynes-android`, `rustynes-ios`
+
+The chip stack (`rustynes-cpu`, `-ppu`, `-apu`, `-mappers`, `-core`) is
+`#![forbid(unsafe_code)]`, so hot-path code there cannot use the unchecked
+pattern below; it is shown only to illustrate the documentation a `SAFETY`
+comment needs.
 
 ### Documentation Requirements
 
@@ -593,6 +609,7 @@ Follow conventional commits:
 [optional footer]
 ```
 
+The subject is imperative, at most 72 characters, with no trailing period.
 Types:
 
 - `feat`: New feature
@@ -603,6 +620,7 @@ Types:
 - `perf`: Performance improvement
 - `test`: Adding or correcting tests
 - `chore`: Maintenance tasks
+- `build`, `ci`: build system and CI changes
 
 Examples:
 

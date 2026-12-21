@@ -80,6 +80,12 @@ ROM, or simply **drag and drop** a `.nes` / `.fds` file onto the window.
 The browser version accepts a dropped ROM too (since v3.5.0), as well as a
 `.rnm` movie and, in the full web build only, the FDS `disksys.rom` (the
 lightweight canvas embed has no FDS support).
+From v3.8.0 the browser version asks the server for the current release
+before using its offline copy, so a visit after a release runs the new version
+(it falls back to the offline copy when the server takes more than three
+seconds or you are offline). The first visit after you upgrade from an older
+copy can still show the old one: load the page again, or force a reload
+(Ctrl+Shift+R, Cmd+Shift+R on a Mac). This was tried in Chromium only.
 On a brand-new install a one-time Welcome modal greets you with a
 quick-start shortcut list.
 
@@ -107,21 +113,28 @@ without speeding up.
 
 From here you can:
 
-- open **View → Settings…** for the tabbed Display / Audio / Input / Advanced
-  dialog (theme, 8:7 pixel aspect, NTSC filter, sample rate, rebinding),
+- open **View → Settings…** for the tabbed Video / Shaders / Audio / Input /
+  Emulation dialog (theme, 8:7 pixel aspect, NTSC filter, sample rate,
+  rebinding, accuracy options),
 - press `F11` (or **View → Fullscreen**) to go borderless fullscreen, and
   `Esc` to leave it,
-- pick a theme under **View → Theme** (Light / Dark / System), and
+- pick a theme under **View → Theme** (Light / Dark / System / High Contrast /
+  Colorblind-Safe),
+- race a recorded run as a ghost, or take a same-seed challenge, from
+  **Tools → Ghost Race** (v3.8.0, desktop only; see
+  [Ghost racing](../ghost-racing.md)), and
 - hide the menu bar with `M` if you want a clean view (press `M` again to
   bring it back).
 
 If something doesn't work — silent audio, a black screen, wrong colors —
 jump to [Troubleshooting](./troubleshooting.md).
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/user-guide/play-session-dark.svg"><img src="../images/user-guide/play-session-light.svg" alt="Illustration of a play session in six steps: open a game with File, Open ROM or F12, or by dragging a ROM onto the window; play with the keyboard or a gamepad; save a state with F1 and load it with F4; hold F5 to rewind and Tab to fast-forward; race yourself from Tools, Ghost Race; and the status-bar note &quot;Saving is off: load the game again&quot; after a movie, TAStudio or a race."></picture>
+
 ## What's next
 
 - [Controls](./controls.md) — change keys, set up two-player
 - [Menu reference](./menus.md) — what every menu does
 - [Save states and rewind](./save-states-and-rewind.md) — F1 / F4 / F5
-- [Debugger](./debugger.md) — press `~` once a game is running
+- [Debugger](./debugger.md) — the panels in the Debug menu
 - [Configuration](./configuration.md) — full `config.toml` reference

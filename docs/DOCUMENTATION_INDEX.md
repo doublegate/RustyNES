@@ -31,6 +31,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | Document | Topic |
 |----------|-------|
 | [STATUS.md](STATUS.md) | **Single source of truth** — per-suite test pass counts, mapper matrix, feature flags, version policy |
+| [modern-features.md](modern-features.md) | The platform around the core, feature by feature (v3.8.0): how each is built, its limits and status, how it differs from other emulators, with diagrams and plots |
 | [testing-strategy.md](testing-strategy.md) | The six testing layers; test ROMs as the spec |
 | [performance.md](performance.md) | Performance targets, measured baselines, optimization landings, PGO recipe |
 | [benchmarks.md](benchmarks.md) | Full reproducible benchmark record (R1 master clock A/B, performance-pass baselines) |
@@ -46,7 +47,15 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | [hazards.md](hazards.md) | `rustynes hazards`: the first read that depends on the power-on state (uninitialised RAM, open bus, clock alignment) |
 | [homebrew-ci.md](homebrew-ci.md) | `rustynes test-rom` and the homebrew CI GitHub Action: Lua assertions and goldens pinned to an emulation epoch |
 | [ghost-racing.md](ghost-racing.md) | Ghost races, same-seed challenges and the online half: use, the ghost-map format, the file formats, what is checked (ADR 0053) |
+| [creator-tools.md](creator-tools.md) | The tools for TAS authors, ROM hackers and homebrew developers, with a pointer to each one's page |
+| [latency-oracle.md](latency-oracle.md) | The Latency Oracle: how many frames pass from a button press to the picture changing |
+| [ram-atlas.md](ram-atlas.md) | The RAM Atlas: what each work-RAM address is used for, from the reads and writes that touch it |
+| [pixel-provenance.md](pixel-provenance.md) | Pixel provenance: from one pixel back to the tile, palette entry and CPU writes that made it |
+| [divergence-lens.md](divergence-lens.md) | The Divergence Lens: where two runs of a game first differ, and why |
+| [live-patch-recorder.md](live-patch-recorder.md) | The live patch recorder: ROM edits made while the game runs, kept as a BPS patch (`rustynes patch-regress` replays one) |
+| [dump-check.md](dump-check.md) | `rustynes dump-check`: whether a ROM file is the dump it claims to be |
 | [ppu-trace-tooling.md](ppu-trace-tooling.md) | PPU state-trace diagnostic tooling |
+| [archive/hd-pack-troubleshooting-2026-06.md](archive/hd-pack-troubleshooting-2026-06.md) | A dated HD-pack troubleshooting record for one game (archived; kept as a record) |
 | [ra-integration-request.md](ra-integration-request.md) | RetroAchievements allowlisting request template |
 | [cheevos-browser.md](cheevos-browser.md) | Casual-mode browser RetroAchievements scaffolding (the off-by-default `browser-cheevos` feature, ADR 0015) |
 
@@ -79,6 +88,7 @@ RustyNES is distributed under **GPL version 3 (GPL-3.0-only)**, a derivative wor
 | [user-guide/](user-guide/) | End-user docs — getting started, controls, configuration, debugger, save states/rewind, display/audio, file locations, compatibility, troubleshooting. |
 | [archive/legacy-v0.8-docs/features/](archive/legacy-v0.8-docs/features/) | Legacy v0.8 design docs per feature (debugger, expansion audio, RetroAchievements, rewind, TAS, video filters, WASM) — historical; the shipped features are documented in the v1.0.0 docs above. |
 | [dev/](dev/) | Developer guides — build, contributing, debugging, testing, style guide, architecture decisions, glossary. |
+| [images/](images/STYLE.md) | Generated figures (blueprints, plots, graphs) and [`STYLE.md`](images/STYLE.md), the one color palette and type style every figure and Mermaid diagram follows. |
 | [testing/](testing/) | Test-ROM catalogs, nestest golden-log methodology, PPU/game-ROM testing strategy, baselines audit. |
 | [archive/legacy-v0.8-docs/](archive/legacy-v0.8-docs/) | The pre-synthesis documentation set (historical; superseded by the docs above). |
 

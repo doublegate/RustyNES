@@ -8,8 +8,8 @@ Accepted. Decided by the maintainer. Amends the MAJOR-bump rule in
 `VERSION-PLAN.md` §"Versioning guidelines". Amends — does not supersede —
 [ADR 0037](0037-mister-fpga-core-independent-hdl-implementation.md), whose
 "v2.6-v2.9 programme" now ends at v3.0.0. Supersedes the version assignment (not
-the content) of `to-dos/plans/v2.7.0-shakedown-plan.md` and
-`to-dos/plans/v2.7.0-mister-core-plan.md`. Leaves ADR 0003 and ADR 0028 untouched.
+the content) of `to-dos/archive/plans/v2.x/v2.7.0-shakedown-plan.md` and
+`to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md`. Leaves ADR 0003 and ADR 0028 untouched.
 
 ## Context
 

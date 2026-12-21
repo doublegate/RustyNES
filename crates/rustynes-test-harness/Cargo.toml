@@ -176,7 +176,7 @@ path = "src/bin/frame_probe.rs"
 # v2.0.0 beta.2 (A2 scoping) — burn-loop histogram probe: prints the
 # per-opcode busless-cycle counts (`Cpu::burn_histogram`) that the
 # every-cycle-bus-access conversion must turn into dummy reads. See
-# `to-dos/plans/v2.0.0-master-clock-plan.md` Workstream A2.
+# `to-dos/archive/plans/v2.x/v2.0.0-master-clock-plan.md` Workstream A2.
 [[bin]]
 name = "burn_probe"
 path = "src/bin/burn_probe.rs"

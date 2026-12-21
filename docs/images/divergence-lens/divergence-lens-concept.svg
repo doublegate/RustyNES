@@ -1,0 +1,290 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- v3.8.0. Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet src/FACTS-lens.txt and the style sheets in src/, nothing else; every label checked against the fact sheet, corrections by hand. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="840" viewBox="0 0 1400 840" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+  <title>The Divergence Lens</title>
+  <desc>Concept drawing of the Divergence Lens in RustyNES v3.8.0: snapshotting one running console, running a baseline run and a perturbed run with one work-RAM byte written, comparing 64-bit per-frame palette-index picture digests to find frame n, branching to Identical, Inconclusive, or Differs, and re-running through frame n to report differing pixel count, first differing pixel, bounding box, and pixel provenance explanation.</desc>
+
+  <defs>
+    <!-- Blueprint grid: 20px minor (1px), 100px major (2px) in #1d4a75 -->
+    <pattern id="minor-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
+    </pattern>
+    <pattern id="major-grid" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#minor-grid)"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
+    </pattern>
+
+    <!-- Diagonal hatch for differing digest / region (pattern + colour, not colour alone) -->
+    <pattern id="diff-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#ffd27f" stroke-width="1.5"/>
+    </pattern>
+
+    <!-- Arrowhead markers -->
+    <marker id="arrow-light" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 Z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 Z" fill="#D5D0EE"/>
+    </marker>
+    <marker id="arrow-cyan--6C8FD6" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 Z" fill="#6C8FD6"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 Z" fill="#FFFFFF"/>
+    </marker>
+    <marker id="arrow-amber--6C8FD6" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 Z" fill="#6C8FD6"/>
+    </marker>
+  </defs>
+
+  <!-- Background and blueprint grid -->
+  <rect x="0" y="0" width="1400" height="840" fill="#0F2F57"/>
+  <rect x="0" y="0" width="1400" height="840" fill="url(#major-grid)"/>
+
+  <!-- Outer blueprint sheet border -->
+  <rect x="20" y="20" width="1360" height="800" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+
+  <!-- Header band -->
+  <text x="48" y="64" fill="#FFFFFF" font-size="24" font-weight="700" letter-spacing="1">THE DIVERGENCE LENS</text>
+
+  <text x="48" y="94" fill="#FFFFFF" font-size="15" font-weight="500">Question: If one byte of work RAM were different, where would the game's picture first differ, and why?</text>
+  <line x1="20" y1="114" x2="1380" y2="114" stroke="#FFFFFF" stroke-width="1.5"/>
+
+  <!-- ===================================================================== -->
+  <!-- COLUMN 1: RUNNING GAME, SNAPSHOT, RESTORE                             -->
+  <!-- ===================================================================== -->
+  <g id="col-snapshot">
+    <!-- Box 1: Running Game -->
+    <rect x="48" y="148" width="224" height="110" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="64" y="182.47" fill="#D5D0EE" font-size="15" font-weight="700">RUNNING GAME</text>
+    <text x="64" y="210.47" fill="#FFFFFF" font-size="14">One console</text>
+    <text x="64" y="234.47" fill="#FFFFFF" font-size="14">Snapshotted first</text>
+
+    <!-- Arrow: Running Game -> Console Snapshot -->
+    <line x1="160" y1="258" x2="160" y2="304" stroke="#D5D0EE" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+
+    <!-- Box 2: Console Snapshot -->
+    <rect x="48" y="306" width="224" height="96" fill="#0F2F57" stroke="#D5D0EE" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="64" y="335.47" fill="#D5D0EE" font-size="15" font-weight="700">CONSOLE SNAPSHOT</text>
+    <text x="64" y="361.47" fill="#FFFFFF" font-size="13">Same starting point</text>
+    <text x="64" y="383.47" fill="#FFFFFF" font-size="13">for both runs</text>
+
+    <!-- Arrow: Console Snapshot -> Put Back -->
+    <line x1="160" y1="402" x2="160" y2="460" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#arrow-amber)"/>
+    <text x="172" y="436" fill="#FFFFFF" font-size="13">Afterwards</text>
+
+    <!-- Box 3: Put Back / Restore -->
+    <rect x="48" y="462" width="224" height="114" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="6,4" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="64" y="490.47" fill="#FFFFFF" font-size="15" font-weight="700">PUT BACK</text>
+    <text x="64" y="516.47" fill="#FFFFFF" font-size="13">Snapshot restored</text>
+    <text x="64" y="538.47" fill="#FFFFFF" font-size="13">Game's own state</text>
+    <text x="64" y="558.47" fill="#FFFFFF" font-size="13">is untouched</text>
+
+    <!-- Return loop from Put Back to Running Game along left margin -->
+    <polyline points="48,519 34,519 34,203 46,203" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#arrow-amber)"/>
+  </g>
+
+  <!-- Fork arrows: Console Snapshot -> Baseline Run & Perturbed Run -->
+  <g id="fork-arrows">
+    <polyline points="272,354 293,354 293,224 312,224" fill="none" stroke="#D5D0EE" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+    <polyline points="272,354 293,354 293,460 312,460" fill="none" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- COLUMN 2: TWO RUNS FROM THE SAME POINT                                -->
+  <!-- ===================================================================== -->
+  <g id="col-runs">
+    <!-- Box 2A: Baseline Run -->
+    <rect x="314" y="148" width="280" height="156" fill="#0F2F57" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="330" y="170.94" fill="#D5D0EE" font-size="15" font-weight="700">BASELINE RUN</text>
+    <text x="330" y="194.94" fill="#FFFFFF" font-size="13">From snapshot, unchanged</text>
+
+    <!-- Per-frame 64-bit digest blocks (Baseline) -->
+    <rect x="334" y="218" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="384" y="218" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="434" y="218" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="484" y="218" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="534" y="218" width="40" height="26" fill="#16426e" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+
+    <text x="334" y="272" fill="#FFFFFF" font-size="13">64-bit digest per frame</text>
+    <text x="334" y="292" fill="#FFFFFF" font-size="13">(palette-index picture)</text>
+
+    <!-- Box 2B: Perturbed Run -->
+    <rect x="314" y="348" width="280" height="228" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="330" y="370.94" fill="#FFFFFF" font-size="15" font-weight="700">PERTURBED RUN</text>
+    <text x="330" y="394.94" fill="#FFFFFF" font-size="13">One work-RAM byte written</text>
+
+    <!-- Work-RAM byte strip schematic -->
+    <rect x="334" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="359" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="384" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="409" y="416" width="22" height="20" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="434" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="459" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="484" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="509" y="416" width="22" height="20" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="542" y="431" fill="#FFFFFF" font-size="13" font-weight="600">RAM</text>
+
+    <!-- Per-frame 64-bit digest blocks (Perturbed) -->
+    <rect x="334" y="464" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="384" y="464" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="434" y="464" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="484" y="464" width="40" height="26" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="534" y="464" width="40" height="26" fill="url(#diff-hatch)" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+
+    <text x="334" y="520" fill="#FFFFFF" font-size="13">64-bit digest of every frame's</text>
+    <text x="334" y="540" fill="#FFFFFF" font-size="13" style="fill:#A7BCE6">palette-index picture</text>
+  </g>
+
+  <!-- Merge arrows: Baseline Run & Perturbed Run -> Detect -->
+  <g id="merge-arrows">
+    <polyline points="594,224 615,224 615,254 634,254" fill="none" stroke="#D5D0EE" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+    <polyline points="594,460 615,460 615,288 634,288" fill="none" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- COLUMN 3: DETECT & OUTCOMES                                           -->
+  <!-- ===================================================================== -->
+  <g id="col-detect">
+    <!-- Box 3A: Detect -->
+    <rect x="636" y="198" width="290" height="144" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="652" y="233.47" fill="#D5D0EE" font-size="15" font-weight="700">DETECT</text>
+    <text x="652" y="261.47" fill="#FFFFFF" font-size="13">Compare 64-bit digests</text>
+    <text x="652" y="283.47" fill="#FFFFFF" font-size="13">frame by frame</text>
+    <text x="652" y="317.47" fill="#FFFFFF" font-size="13" font-weight="600">First differing frame is frame n</text>
+
+    <!-- Vertical outcome distribution bus -->
+    <line x1="664" y1="342" x2="664" y2="587" stroke="#FFFFFF" stroke-width="1.5"/>
+    <line x1="664" y1="414" x2="684" y2="414" stroke="#D5D0EE" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+    <line x1="664" y1="498" x2="684" y2="498" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+    <line x1="664" y1="587" x2="684" y2="587" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
+
+    <!-- Outcome 1: Identical -->
+    <rect x="686" y="382" width="240" height="64" fill="#0F2F57" stroke="#D5D0EE" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="702" y="408.1" fill="#D5D0EE" font-size="14" font-weight="700">IDENTICAL</text>
+    <text x="702" y="430.1" fill="#FFFFFF" font-size="13">No frame differs</text>
+
+    <!-- Outcome 2: Inconclusive -->
+    <rect x="686" y="466" width="240" height="64" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="5,3" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="702" y="492.1" fill="#FFFFFF" font-size="14" font-weight="700">INCONCLUSIVE</text>
+    <text x="702" y="514.1" fill="#FFFFFF" font-size="13">Too few frames to tell</text>
+
+    <!-- Outcome 3: Differs -->
+    <rect x="686" y="550" width="240" height="74" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="702" y="580.1" fill="#FFFFFF" font-size="14" font-weight="700">DIFFERS</text>
+    <text x="702" y="604.1" fill="#FFFFFF" font-size="13">First difference at frame n</text>
+  </g>
+
+  <!-- Arrow: Differs -> Re-run & Measure -->
+  <polyline points="926,587 947,587 947,260 966,260" fill="none" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-amber--6C8FD6)" style="stroke:#6C8FD6"/>
+
+  <!-- ===================================================================== -->
+  <!-- COLUMN 4: FOR DIFFERS (RE-RUN, PICTURES, PROVENANCE EXPLANATION)      -->
+  <!-- ===================================================================== -->
+  <g id="col-differs">
+    <!-- Box 4A: Re-run and Picture Diff -->
+    <rect x="968" y="148" width="384" height="284" fill="#0F2F57" stroke="#FFFFFF" stroke-width="1.5" style="fill:#E2E9F7;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5;stroke-dasharray:none"/>
+    <text x="984" y="170.94" fill="#FFFFFF" font-size="15" font-weight="700" style="fill:#1C3B7A">FOR DIFFERS: RE-RUN &amp; READ</text>
+    <text x="984" y="194.94" fill="#FFFFFF" font-size="13" style="fill:#24242B">Both runs run again through frame n;</text>
+    <text x="984" y="214.94" fill="#FFFFFF" font-size="13" style="fill:#24242B">both pictures are read.</text>
+
+    <!-- Abstract Baseline picture schematic -->
+    <rect x="988" y="242" width="96" height="74" fill="#10365c" stroke="#D5D0EE" stroke-width="1.5" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+    <line x1="1020" y1="242" x2="1020" y2="316" stroke="#1d4a75" stroke-width="1"/>
+    <line x1="1052" y1="242" x2="1052" y2="316" stroke="#1d4a75" stroke-width="1"/>
+    <line x1="988" y1="267" x2="1084" y2="267" stroke="#1d4a75" stroke-width="1"/>
+    <line x1="988" y1="291" x2="1084" y2="291" stroke="#1d4a75" stroke-width="1"/>
+    <rect x="1012" y="260" width="38" height="26" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+    <text x="1036" y="336" fill="#D5D0EE" font-size="13" text-anchor="middle" style="fill:#24242B">Baseline</text>
+
+    <!-- Abstract Perturbed picture schematic -->
+    <rect x="1104" y="242" width="96" height="74" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+    <line x1="1136" y1="242" x2="1136" y2="316" stroke="#1d4a75" stroke-width="1"/>
+    <line x1="1168" y1="242" x2="1168" y2="316" stroke="#1d4a75" stroke-width="1"/>
+    <line x1="1104" y1="267" x2="1200" y2="267" stroke="#1d4a75" stroke-width="1"/>
+    <line x1="1104" y1="291" x2="1200" y2="291" stroke="#1d4a75" stroke-width="1"/>
+    <rect x="1128" y="260" width="38" height="26" fill="url(#diff-hatch)" stroke="#FFFFFF" stroke-width="1.5" style="fill:#BFE3F7;fill-opacity:1"/>
+    <text x="1152" y="336" fill="#FFFFFF" font-size="13" text-anchor="middle" style="fill:#24242B">Perturbed</text>
+
+    <!-- Connector arrow to Diff Box schematic -->
+    <line x1="1206" y1="279" x2="1229" y2="279" stroke="#FFFFFF" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+
+    <!-- Abstract Diff Box schematic -->
+    <rect x="1234" y="242" width="96" height="74" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" style="fill:#FFFFFF;fill-opacity:1;stroke:#8E8D98;stroke-width:1"/>
+    <!-- Bounding box around differing pixels -->
+    <rect x="1256" y="258" width="42" height="30" fill="url(#diff-hatch)" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="4,2" style="fill:#BFE3F7;fill-opacity:1"/>
+    <!-- First differing pixel crosshair -->
+    <circle cx="1262" cy="264" r="3" fill="#D5D0EE" stroke="#0F2F57" stroke-width="1"/>
+    <line x1="1252" y1="264" x2="1258" y2="264" stroke="#D5D0EE" stroke-width="1.5"/>
+    <line x1="1262" y1="254" x2="1262" y2="260" stroke="#D5D0EE" stroke-width="1.5"/>
+    <text x="1282" y="336" fill="#FFFFFF" font-size="13" text-anchor="middle" style="fill:#24242B">Diff result</text>
+
+    <!-- Result items -->
+    <text x="988" y="366" fill="#FFFFFF" font-size="13" style="fill:#24242B">- How many pixels differ</text>
+    <text x="988" y="388" fill="#FFFFFF" font-size="13" style="fill:#24242B">- First differing pixel</text>
+    <text x="988" y="410" fill="#FFFFFF" font-size="13" style="fill:#24242B">- Box around differing pixels</text>
+
+    <!-- Arrow down to Explanation -->
+    <line x1="1160" y1="432" x2="1160" y2="472" stroke="#D5D0EE" stroke-width="1.5" marker-end="url(#arrow-cyan--6C8FD6)" style="stroke:#6C8FD6"/>
+
+    <!-- Box 4B: Explanation / Pixel Provenance -->
+    <rect x="968" y="474" width="384" height="170" fill="#0F2F57" stroke="#D5D0EE" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="984" y="496.94" fill="#D5D0EE" font-size="15" font-weight="700">WITH AN EXPLANATION</text>
+    <text x="984" y="522.93" fill="#FFFFFF" font-size="13">Pixel provenance from both runs</text>
+    <text x="984" y="544.93" fill="#FFFFFF" font-size="13">names the fields that differ.</text>
+
+    <rect x="988" y="568" width="344" height="58" fill="#10365c" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="4,3" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+    <text x="1004" y="591.74" fill="#FFFFFF" font-size="13" style="fill:#1A2845">Example: Tile or Palette Entry</text>
+    <text x="1004" y="611.74" fill="#FFFFFF" font-size="13" style="fill:#24242B">behind the first differing pixel</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM-LEFT: DESKTOP APP MENU PATH                                    -->
+  <!-- ===================================================================== -->
+  <g id="desktop-location">
+    <rect x="48" y="716" width="546" height="76" fill="#0F2F57" stroke="#D5D0EE" stroke-width="1.5" style="fill:#A092D3;fill-opacity:1;stroke:#4F3C93;stroke-width:1.5"/>
+    <text x="64" y="744.74" fill="#D5D0EE" font-size="13" font-weight="700" style="fill:#231E39">DESKTOP APP</text>
+    <text x="64" y="772.74" fill="#FFFFFF" font-size="15" style="fill:#24242B">Tools  &gt;  Analysis  &gt;  Divergence Lens</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM-RIGHT: BLUEPRINT TITLE BLOCK                                   -->
+  <!-- ===================================================================== -->
+  <g id="title-block">
+
+
+
+
+
+
+
+
+
+
+
+
+  </g>
+  <!-- Color key (docs/images/STYLE.md) -->
+  <g id="color-key" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif" font-size="11"><rect x="1210.0" y="84.0" width="12" height="12" fill="#89A5DE" stroke="#2D5FC4" stroke-width="1"/><text x="1227.0" y="94.0" fill="#D3D8E0">PPU</text><rect x="1262.2" y="84.0" width="12" height="12" fill="#A092D3" stroke="#4F3C93" stroke-width="1"/><text x="1279.2" y="94.0" fill="#D3D8E0">Frontend</text></g>
+  <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
+    <rect x="960.0" y="676.0" width="412.0" height="136.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:2;stroke-dasharray:none"/>
+    <rect x="960.0" y="676.0" width="412.0" height="24.0" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.2;stroke-dasharray:none"/>
+    <text x="972.0" y="692.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:1px;fill:#FFFFFF;opacity:1">TITLE BLOCK</text>
+    <rect x="960.0" y="700.0" width="274.4" height="54.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="971.0" y="717.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING</text>
+    <text x="971.0" y="733.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RustyNES: The Divergence Lens</text>
+    <rect x="1234.4" y="700.0" width="137.6" height="54.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1245.4" y="717.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DRAWING NO</text>
+    <text x="1245.4" y="735.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:16px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">RNE-LENS-001</text>
+    <rect x="960.0" y="754.5" width="171.2" height="57.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="971.0" y="771.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
+    <text x="971.0" y="787.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <rect x="1131.2" y="754.5" width="117.3" height="57.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1142.2" y="771.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
+    <text x="1142.2" y="787.5" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <rect x="1248.5" y="754.5" width="123.5" height="57.5" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
+    <text x="1259.5" y="771.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
+    <text x="1259.5" y="787.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:14px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>
+  </g>
+</svg>

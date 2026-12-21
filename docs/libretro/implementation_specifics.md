@@ -56,6 +56,24 @@ test, the test is named; the tests are the spec.
   frontend accepts v0. Keys never change once shipped; the v3.5.0 key,
   `rustynes_four_score` (`disabled|enabled`), keeps its v0 string byte for
   byte (`core_options_v2_with_a_v0_fallback_keep_every_key`).
+  The table at v3.8.0 (`OPTIONS` in `options.rs`, 15 entries, in menu order):
+
+  | Key | Category | Values (default first) | Since |
+  | --- | --- | --- | --- |
+  | `rustynes_four_score` | Input | `disabled`, `enabled` | v2.8.1 |
+  | `rustynes_cpu_overclock` | Emulation | `1` (x1, stock) to `4` | v3.6.0 |
+  | `rustynes_remove_sprite_limit` | Emulation | `disabled`, `enabled` | v3.6.0 |
+  | `rustynes_game_corrections` | Emulation | `enabled`, `disabled` | v3.6.2 |
+  | `rustynes_open_bus_decay` | Emulation | `21` (ms, a cold 2C02G), `4`, `8`, `12`, `30`, `559` (v3.7.3 and earlier) | v3.7.4 |
+  | `rustynes_dmc_unexpected_reload` | Emulation | `disabled`, `enabled` | v3.8.0 |
+  | `rustynes_mmc5a` | Emulation | `disabled`, `enabled` | v3.8.0 |
+  | `rustynes_vs_dip_1` .. `rustynes_vs_dip_8` | Vs. System | `database`, `off`, `on` | v3.6.0 |
+
+  Every Emulation and Vs. System option is recorded in a save state (below).
+  There is no option for the mirroring: a cartridge whose header lacks the
+  four-screen mark cannot be given four screens here, as the desktop's ROM
+  Database editor can (`T-MIRRORING-SETTING-HOSTS`, a v3.8.0 known issue).
+
 * **Disk control:** registered, for FDS side swapping.
 
 ## Game Loading (`retro_load_game`)
@@ -79,6 +97,47 @@ test, the test is named; the tests are the spec.
 4. A parse error returns `false` to the frontend.
 
 ## The Frame (`retro_run`)
+
+One frame, as `on_run`, `run_single` and `run_dual` in `lib.rs` do it at
+v3.8.0:
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
+flowchart TB
+  A["retro_run: input polled once, then on_run inside contained()"] --> C{"Vs. DualSystem?"}
+  subgraph ONE["One Console"]
+    direction TB
+    D["options, pads, Zapper, Vs. coin and service"]
+    D --> F["Nes::run_frame()<br/>(FDS disk saved a second after a write)"]
+    F --> H["Swap R and B, draw_frame 256x240"]
+  end
+  subgraph TWO["Vs. DualSystem Cabinet"]
+    direction TB
+    P["Options, Coins, Four Pads"]
+    P --> Q["VsDualSystem::run_frame()<br/>(both consoles)"]
+    Q --> R["compose_dual, draw_frame 512x240"]
+  end
+  C -- "no" --> D
+  C -- "yes" --> P
+  H --> S["Drain the Audio<br/>(Main Console Only on a Cabinet)"]
+  R --> S
+  S --> T{"fast-forward?"}
+  T -- "no" --> U["send it: float callback if offered, else int16"]
+  T -- "yes" --> V["Drop It"]
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class S apu
+```
 
 ### Input
 
@@ -145,11 +204,21 @@ AUD-17; `no_serialize_reallocates_the_buffer_sized_at_load`).
 
 **The options record (v3.6.0, `T-LIBRETRO-EMU-OPTIONS`).** The last 16 bytes
 of every state the core writes record the options that change what the
-console does: `RNLROPTS`, a layout version (1), a flags byte (bit 0 Four
-Score, bit 1 sprite limit removed, bit 2 per-game corrections off), the CPU
-overclock (1-4), the Vs. DIP switches forced and their positions, three zero
-bytes
-(`options::OptionValues::trailer`). `retro_serialize_size` includes them. The
+console does (`options::OptionValues::trailer`):
+
+| Bytes | Content |
+| --- | --- |
+| 0-7 | `RNLROPTS` |
+| 8 | layout version, 1 |
+| 9 | flags: bit 0 Four Score, bit 1 sprite limit removed, bit 2 per-game corrections off (v3.6.2), bit 3 the late 2A03's repeated sample fetch, bit 4 the MMC5A (both v3.8.0); the other bits 0 |
+| 10 | CPU overclock, 1-4 |
+| 11 | Vs. DIP switches forced (mask) |
+| 12 | their positions, within the mask |
+| 13 | open-bus decay, a code from `OPEN_BUS_DECAY_RECORD_CODES` (v3.7.4; 0 is the 559 ms every earlier record ran at) |
+| 14-15 | 0 |
+
+Until v3.8.0 this paragraph listed bits 0-2 and three zero bytes; byte 13 has
+carried the decay since v3.7.4. `retro_serialize_size` includes the record. The
 desktop records the same options in a movie's header and a netplay
 handshake (`HardwareOptions`, `config_digest`); a libretro frontend replays a
 movie from a state and starts a netplay peer from the host's state, so the

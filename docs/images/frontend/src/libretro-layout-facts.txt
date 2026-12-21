@@ -1,0 +1,53 @@
+# libretro core options (RetroArch Quick Menu > Core Options) -- fact sheet
+
+Source: crates/rustynes-libretro/src/options.rs
+(`CATEGORIES` lines 153-169, `OPTIONS` lines 211-280, value tables 73-88, 177-189).
+15 options, 3 categories. Default = first value in each list (options.rs 146-149).
+Declared with SET_CORE_OPTIONS_V2 (categories, sublabels, value labels); v0/v1
+frontends get a flat list without categories, showing the stored values
+(disabled|enabled etc.) rather than the labels (options.rs 11-27, 678-692).
+Shown as: Display name -> values (label shown; stored value in brackets). * = default.
+
+## Category "Input"  (key input)                                       (154-158)
+Sublabel: "Controllers and adapters plugged into the console."
+- Four Score (players 3 and 4)                                         (214-223)
+  Off* [disabled], On [enabled]
+  Sublabel: "Plugs in the Four Score adapter, so controllers 3 and 4 reach the game. Off by default, as on the console: a game that does not expect the adapter can read its signature."
+
+## Category "Emulation"  (key emulation)                               (159-163)
+Sublabel: "Changes to what the console does. A save state records them, so a loaded state, a netplay peer and a replay run with the setting it was made with."
+- CPU Overclock                                                        (224-231)
+  x1 (stock)* [1], x2 [2], x3 [3], x4 [4]                              (184-189)
+- Remove Sprite Limit                                                  (232-239)
+  Off (8 per line)* [disabled], On [enabled]
+- Per-Game Picture Corrections                                         (240-247)
+  On* [enabled], Off (as the console) [disabled]
+- PPU Open-Bus Decay                                                   (248-255)
+  21 ms (cold 2C02G, default)* [21], 4 ms (warm console) [4],
+  8 ms (warm console) [8], 12 ms (warm console) [12],
+  30 ms (the wiki's upper bound) [30], 559 ms (v3.7.3 and earlier) [559]   (73-88)
+- Late 2A03: Repeated Sample Fetch                                     (256-263)
+  Off* [disabled], On [enabled]
+- MMC5A (Mapper 5)                                                     (264-271)
+  Off* [disabled], On [enabled]
+(each has a one-sentence-or-more sublabel; text at the cited lines)
+
+## Category "Vs. System"  (key vs_system)                              (164-168)
+Sublabel: "The arcade cabinet's DIP switches. Only Vs. System games read them."
+- DIP Switch 1 ... DIP Switch 8  (inside the category)                  (272-279)
+  Flat (uncategorized) names: "Vs. DIP Switch 1" ... "Vs. DIP Switch 8"
+  Values each: Game default* [database], Off [off], On [on]            (177-181)
+  Sublabel (all eight): "What each switch does depends on the game (its manual or operator card lists them). A game may read the switches only when it starts, so restart it after a change."  (206)
+
+## Notes
+- Inside categories the display name is `desc_categorized`; for every non-DIP option
+  it equals `desc`. Only the DIP switches differ ("DIP Switch N" vs "Vs. DIP Switch N").
+- Keys: rustynes_four_score, rustynes_cpu_overclock, rustynes_remove_sprite_limit,
+  rustynes_game_corrections, rustynes_open_bus_decay, rustynes_dmc_unexpected_reload,
+  rustynes_mmc5a, rustynes_vs_dip_1..8 (54-125).
+- Category order in RetroArch's menu is decided by the frontend; the array order is
+  Input, Emulation, Vs. System.
+
+## Unresolved
+- None in options.rs. How RetroArch orders categories vs. options is frontend behaviour,
+  not stated in this crate.

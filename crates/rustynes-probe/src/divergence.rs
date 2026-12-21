@@ -41,7 +41,7 @@
 //! but `localise_explained` answers *which causal input differs* rather than
 //! *at which cycle they parted*, which is the question a rendering bug actually
 //! poses. Cycle bisection remains the fallback and the only route without
-//! `debug-hooks`. See `to-dos/plans/v2.3.8-parallax-plan.md` item B.
+//! `debug-hooks`. See `to-dos/archive/plans/v2.x/v2.3.8-parallax-plan.md` item B.
 //!
 //! # The `input` closure must be a pure function of the frame index
 //!

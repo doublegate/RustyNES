@@ -12,6 +12,12 @@
 
 Implement the 2A03 APU in `crates/rustynes-apu`: five sound channels (pulse 1, pulse 2, triangle, noise, DMC), the 4-step or 5-step frame counter that drives sub-channel events, the nonlinear mixer, and the analog-style high-pass / low-pass filter chain. Output is band-limited (blip_buf-style) to a configurable host sample rate (typically 44.1 or 48 kHz).
 
+![Blueprint of the 2A03 APU: the signal path from pulse 1 and 2 through pulse_table and from triangle, noise and DMC through tnd_table, summed with the cartridge's expansion audio once per CPU cycle, through the band-limited resampler and the filter model to the output, with the EPSM's board audio joining after the filters; the registers $4000-$4017; the NTSC frame counter's 4-step and 5-step sequences; and the DMC DMA steps](images/apu-2a03/apu-blueprint.png)
+
+*The 2A03's audio unit at v3.8.0, as a blueprint. Drawn by the agy CLI from a fact
+sheet written from this document and `crates/rustynes-apu/src`; source and prompt in
+`images/apu-2a03/src/`. The sections below are the specification.*
+
 ## Interfaces
 
 The implementation that landed in Phase 3 polled the bus differently from
@@ -68,7 +74,7 @@ considered but never wired in production — the polling shape is simpler
 and avoids the trait-object indirection on the DMA-read hot path. The trait
 itself survived, unimplemented, until v2.9.8 removed it (ADR 0042).
 
-The APU is clocked by the master scheduler at CPU cadence (every other PPU dot triple on NTSC). The triangle wave timer runs at CPU clock; pulses, noise, and DMC timer-divide at half CPU clock. The frame counter divides further to ~240 Hz.
+The APU is clocked by the master scheduler at CPU cadence (once per CPU cycle: every third PPU dot on NTSC and Dendy, every 3.2 on PAL). The triangle wave timer runs at CPU clock; pulses, noise, and DMC timer-divide at half CPU clock. The frame counter divides further to ~240 Hz.
 
 ## State
 
@@ -182,10 +188,16 @@ Per `ref-docs/research-report.md` §APU:
 
 Per `ref-docs/research-report.md` §Frame counter:
 
-- 4-step (mode 0): clocks envelope+linear at every step, length+sweep at steps 2 and 4, frame IRQ at step 4 (if not inhibited). Total 14914 CPU cycles per loop NTSC.
-- 5-step (mode 1): clocks envelope+linear at steps 1,2,3,5; length+sweep at 2 and 5; never sets frame IRQ. Total 18640 CPU cycles per loop NTSC.
+- 4-step (mode 0): clocks envelope+linear at every step, length+sweep at steps 2 and 4, frame IRQ at step 4 (if not inhibited). The loop is 29,830 CPU cycles on NTSC (about 14,915 APU cycles; this line said "14914 CPU cycles" until v3.8.0, an APU-cycle figure).
+- 5-step (mode 1): clocks envelope+linear at steps 1,2,3,5; length+sweep at 2 and 5; never sets frame IRQ. The loop is 37,282 CPU cycles on NTSC (it said "18640").
+
 - Writing `$4017` resets the counter with a 3- or 4-CPU-cycle delay (depending on whether the write happened on an even or odd CPU cycle); if mode 1 selected, immediately clocks the half-frame and quarter-frame events.
 - **The write's clock and the sequencer's step can be one pulse (v2.9.5).** A mode-1 write whose reset matures on the CPU cycle after the sequencer fired a quarter- or half-frame step does not clock that unit again. The triggers are emitted on APU-cycle boundaries, and both land in the same one. `FrameCounter::prev_tick_step` derives "the previous tick fired a step" from the sequencer position, so no state is added. The spec is blargg's `tests/roms/extra/apu/apu_test_{1..10}`: 1, 2, 5 and 6 require one decrement at deltas 29830/29831 (4-step) and 37282/37283 (5-step), and 3, 4, 7 and 8 require two, one cycle later (`apu_frame_clock_coincidence.rs`). Only the half-frame side is observed by those ROMs; the quarter-frame side follows the same mechanism.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/apu-2a03/frame-counter-dark.svg"><img src="images/apu-2a03/frame-counter-light.svg" alt="Two timelines in CPU cycles after the sequencer resets. 4-step: quarter frames at 7,457 and 22,371, quarter and half frames at 14,913 and 29,829, the frame IRQ flag at 29,828 to 29,830, wrapping to 0 at 29,830. 5-step: quarter frames at 7,457 and 22,371, quarter and half frames at 14,913 and 37,281, no IRQ, wrapping to 0 at 37,282"></picture>
+
+*The NTSC and Dendy step positions `crates/rustynes-apu/src/frame_counter.rs`
+clocks. Drawn by `images/apu-2a03/plots.py`.*
 
 Nesdev's frame-counter timing is expressed in APU get/put cycle terms:
 the reset side effects occur 3 CPU clocks after the `$4017` write if the write
@@ -345,6 +357,14 @@ black-box per-cycle comparison with TriCNES's output at the test's
 `STA $5000`: before the fix the CPU ran the opcode fetch the hardware spends
 halted, one cycle ahead from then on.
 
+**The late 2A03's repeated sample fetch (v3.8.0, ACC-10).** On the RP2A03H
+and RP2A03G chips from some time in 1990, a one-byte sample whose playback ends one CPU
+cycle before the reload's halt attempt is fetched and played a second time. It is
+an option, `Nes::set_dmc_unexpected_reload`, off by default and then
+byte-identical; the timeline and its tests are in `docs/scheduler.md`,
+"Unexpected reload DMA". The frontend sets it from `[emulation]
+dmc_unexpected_reload`, and a movie records it.
+
 ### Mixer
 
 Per `ref-docs/research-report.md` §APU Mixer, two implementations:
@@ -364,6 +384,42 @@ output = pulse_table[(pulse1 + pulse2) as usize]
 
 After mixing, apply: 90 Hz first-order high-pass, 14 kHz first-order low-pass.
 
+The whole path, as `Apu::tick_with_external` and `blip.rs` run it:
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
+flowchart TB
+    P["Pulse 1 + Pulse 2<br/>(0-15 Each)"]
+    T["3 x triangle + 2 x noise + DMC<br/>(DMC 0-127)"]
+    PT["pulse_table[n] = 95.52 / (8128 / n + 100)"]
+    TT["tnd_table[n] = 163.67 / (24329 / n + 100)"]
+    SUM["Sum, Once per CPU Cycle"]
+    EXT["Cartridge Expansion Audio<br/>Mapper::mix_audio, Scaled per Chip"]
+    BLEP["band-limited resampler<br/>blip.rs: 32 phases x 32 taps, to the host rate"]
+    FILT["filter model<br/>NES: 90 Hz high-pass, 14 kHz low-pass<br/>Famicom: 37 Hz high-pass, 14 kHz low-pass<br/>Clean: 10 Hz DC block, 14 kHz low-pass"]
+    EPSM["EPSM board input (BoardInput)<br/>own 10 Hz DC block, joins after the filters"]
+    OUT["Host Samples"]
+    P --> PT --> SUM
+    T --> TT --> SUM
+    EXT --> SUM
+    SUM --> BLEP --> FILT --> OUT
+    EPSM --> OUT
+  %% style: subject classes (docs/images/STYLE.md)
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
+  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
+  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class P,T,PT,TT,SUM,BLEP,FILT,OUT apu
+  class EXT,EPSM cartridge
+```
+
 Because the tables are concave, two channels together are quieter than the two
 alone added up. `rustynes stems` (v3.6.0, [`audio-stems.md`](audio-stems.md))
 renders each channel alone through this mixer and writes the difference as an
@@ -372,7 +428,7 @@ interaction track, so its stems sum to the mix; the APU itself is unchanged.
 **Filter model (v2.1.3, corrected in v3.7.6).** The chain above is the **NES
 front-loader** circuit and the default (`FilterModel::NesRf`). `Apu::set_filter_model`
 also offers **`Famicom`** (a ~37 Hz high-pass, the nesdev Famicom figure) and
-**`Clean`** (only a ~10 Hz DC block, the fullest low end). The model is tonal only:
+**`Clean`** (only a ~10 Hz DC block for the low end, the fullest; the 14 kHz low-pass stays in all three models, `FilterModel` in `mixer.rs`). The model is tonal only:
 channel content is identical. The selection itself is not saved, but a save state
 carries the built chain's coefficients, so a loaded state keeps the filter it was
 saved with until the selector is used or the ROM is reloaded. Frontend selector: **Settings → Audio → Filter
@@ -415,7 +471,11 @@ Naive sample-rate conversion produces aliasing. Use a blip-buf-style ring buffer
 - The buffer convolves each step against a windowed-sinc kernel into the host-sample-rate output buffer.
 - `drain_samples()` returns finalized samples; the buffer slides forward in time.
 
-Implementation: `blip_buf-rs` crate or hand-rolled equivalent (~200 LOC).
+Implementation: hand-rolled, in this crate (`blip.rs`, with the kernel in
+`blip_kernel.rs`): a polyphase windowed-sinc kernel of 32 phases by 32 taps, derived
+from Shay Green's `blip_buf` (LGPL-2.1-or-later, attributed in the file header,
+`NOTICE` and `docs/originality-and-provenance.md`). The crate depends on no
+resampling library.
 
 ### `$4015` semantics
 
@@ -562,6 +622,11 @@ EXP6 / EXP9 mix.
 
 ### Expansion-audio levels (v2.1.6 "Expansion Audio")
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/expansion-audio/levels-dark.svg"><img src="images/expansion-audio/levels-light.svg" alt="Grouped bars in decibels against the 2A03 square for VRC6, MMC5, Sunsoft 5B at volume 12, FDS, VRC7, Namco 163 in 1-channel mode and the APU triangle; each device has a left bar for the NESdev NSFe page&#x27;s default and a right bar for the level RustyNES v3.8.0 asserts. They agree at 0, 0, -1.3, +7 and +11 dB; Namco 163 is +15.6 dB here against +11 or +19 by game on the page, and the triangle +0.5 against -0.2"></picture>
+
+*The "Page / Here" table at the end of this section, as a chart. Drawn by
+`images/expansion-audio/plots.py`.*
+
 Each chip's `mix_audio()` is scaled so its full-volume square sits at the **relative loudness the hardware produces vs the 2A03 pulse**, calibrated against the reference-emulator field (Mesen2 was RustyNES's historical accuracy bar, but VRC6 was recalibrated *away* from it in v2.2.7 — Mesen2 is the loud outlier for VRC6; see the v2.2.7 note below), measured by the bbbradsmith `db_*` decibel-comparison ROMs. The reference is Mesen2 `NesSoundMixer::GetOutputVolume` (2A03 pulse peak `95.88*5000/(8128/15+100) ≈ 746.9`; linear expansion weights VRC6 `×5`·internally-`×15`, MMC5 `×43`, N163 `×20`, 5B `×15`, VRC7 `×1`; the VRC7's level no longer comes from there, see below), cross-checked against nestopia / puNES / fceux / tetanes. **v2.2.7 "Timbre II" re-corrected the VRC6 target away from that Mesen2 weighting** — a NESdev-forum reviewer flagged VRC6 as too loud, and a cross-reference across the eleven reference emulators surveyed as oracles plus the NESdev wiki confirmed Mesen2's `×5` is the outlier, not the field: the wiki states that "at maximum volume, the pulse channels of the VRC6 are roughly equivalent to the pulse channels of the 2A03," and rustico / tetanes / BizHawk each encode a VRC6 pulse as *exactly* a 2A03 pulse (ares / higan / nestopia reach the same figure via a `sum/61` normalization). MMC5 / N163 keep their Mesen2-derived targets, which the same cross-reference corroborates; so did the 5B until v3.8.0. The `crates/rustynes-test-harness/tests/audio_expansion.rs` `level_db_*` oracle asserts the measured expansion-vs-reference ratio from each ROM's rendered waveform:
 
 | Chip (ROM)        | Target ratio vs APU square | RustyNES scale (`mix_audio`)         | Status |
@@ -620,5 +685,5 @@ A classic `.nsf` may declare expansion audio in the `$07B` bitfield (bit 0 VRC6,
 
 ## Open questions
 
-- **Sample-rate conversion**: blip_buf-rs vs. hand-rolled. blip_buf-rs is a thin wrapper; we may inline it for fewer dependencies.
+- **Sample-rate conversion**: *settled* — hand-rolled in `blip.rs` (see "Band-limited sample emission"); kept here as the question it was.
 - **Audio API choice in cpal**: `f32` vs `i16` output streams. cpal supports both; default device choice depends on platform. Architecture: emit i16 internally, convert to f32 in the cpal callback if needed.

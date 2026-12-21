@@ -1,0 +1,137 @@
+# iOS app (SwiftUI) -- UI fact sheet
+
+Source: ios/RustyNES/ (paths below are relative to it).
+Localization: Localizable.xcstrings uses the English source string as the key (sourceLanguage "en"),
+so every label below IS the English text. Quoted = exact string in code. [computed] = runtime value.
+[a11y] = VoiceOver label only (icon button, no visible text).
+
+## Navigation shell (ContentView.swift:20-101)
+- No game running -> LibraryScreen; game running -> GameView (ContentView.swift:22-29).
+- Settings opens as a sheet from the library (ContentView.swift:62-64).
+- First run: full-screen OnboardingView cover (ContentView.swift:68-77).
+- Single alert titled "RustyNES", button "OK" (ContentView.swift:85-101).
+- ROM picker (Files): .zip, .nes, .fds, .nsf, .nsfe (ContentView.swift:111-117).
+- Second picker for the FDS BIOS when a disk needs it (ContentView.swift:34-47).
+
+## Library screen (ContentView.swift:121-257)
+- Nav title: "RustyNES" (:173)
+- Toolbar left: gear icon [a11y "Settings"] (:181-186); toolbar right: "+" icon [a11y "Import ROM"] (:175-180)
+- Grid: adaptive columns, min width 140, spacing 16 (:129, :138)
+- Tile (LibraryCell :211-257): square art box (cached box art, else "tv" SF symbol placeholder);
+  yellow star top-right if favorite [a11y "Favorite"]; name [computed] (1 line);
+  caption "Mapper <n> - <region>" [computed; region = "NTSC" / "PAL" / "Dendy", ROMLibrary.swift:274-278] (:250-254)
+- Tile long-press context menu (:147-166): "Favorite" / "Unfavorite" [toggles], "Find box art", "Remove" (destructive)
+- Empty state (:191-206): gamecontroller icon; "No games yet";
+  "Import a .nes ROM you own from Files to start playing."; button "Import ROM" (prominent)
+
+## Game screen (GameView.swift:38-250)
+Layer stack, back to front (ZStack :39-147):
+1. Black background; Metal picture fills the screen, NES image pillarboxed to aspect (:43-52)
+2. ExternalDisplayCard covers the picture when output is on an external display (:57)
+3. On-screen NES pad, bottom-anchored, full width, aspect 123:53 (:65-77; ControlPadLayout.swift:70)
+4. Top bar (when menuVisible) (:81-86, topBar :209-249), left to right:
+   chevron.left [a11y "Close game"]; game title [computed, fallback "RustyNES"]; spacer;
+   arrow.counterclockwise [a11y "Reset"]; tray.and.arrow.down [a11y "Save states"];
+   speaker icon [a11y "Mute" / "Unmute"]
+5. Pill menu (when menuVisible), trailing edge, vertically centred (:91-136)
+6. Overlays: RetroAchievements toasts at top (:142); netplay status chip bottom-left, 90pt up (:143, :276-295);
+   controller count chip top-right: gamecontroller icon + count [a11y "<n> controllers connected"] (:146, :297-323)
+- Netplay chip text [computed] (:415-421): "Desync" / "Re-syncing" / "Netplay" / "Connecting" /
+  "Negotiating" / "Disconnected" / "Idle", plus "<ping>ms" (:387)
+- Tapping the red MENU pill on the pad toggles the top bar + pill menu (menuVisible) (:68, :24-26)
+- Status bar hidden; home indicator hidden; bottom-edge system gesture deferred (:193-200)
+- Sheets opened from the game: Save States, Settings, Movies (MoviePanelView), Netplay, Achievements
+  (with "Done"), Lua console, Cheats, TAStudio, Debugger (:149-183)
+
+## Touch controls -- MultiTouchControlPad (NES-001 controller art)
+Drawn labels (MultiTouchControlPad.swift:316-327), NES red, "Nes Controller" font:
+- "SELECT", "START" (on grey stripe above the two white pills)
+- "B", "A" (below/right of the two buttons)
+- "M E N U" (red racetrack pill, top-right above A/B; this is the menu toggle; ControlPadLayout.swift:130-140)
+- Wordmark "RustyNES" ("Press Start 2P" font) on grey stripe centred over SELECT/START
+Controls (ControlPadLayout.swift:118-127, a11y names :46-53):
+- D-pad cross, left side (centre x 0.165w, y 0.59h): Up/Down/Left/Right, no visible glyph
+  [a11y "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right"]
+- SELECT, START pills, centre (x 0.393w / 0.530w, y 0.708h) [a11y "Select", "Start"]
+- B, A circles, right (x 0.703w / 0.831w, y 0.707h) [a11y "B button", "A button"]
+- Order left->right: D-pad | SELECT START | B A
+Note: TouchControlsOverlay.swift is SUPERSEDED (v1.9.0 single-touch pad, glyphs "A","B","SEL","STA"); GameView uses MultiTouchControlPad.
+
+## Pill menu (PillMenu.swift:297-361)
+Vertical capsule of 44x44 icon buttons; visible label is the SF Symbol only; text below is the a11y label.
+Container [a11y "Game menu"]. Order:
+1. rectangle.stack "Library"
+2. tray.full "Save states"
+3. film "TAS / Movies"
+4. wifi "Netplay"
+5. trophy "Achievements"
+6. curlybraces "Lua console"
+7. wand.and.stars "Cheats"
+8. pianokeys "TAStudio"
+9. ladybug "Debugger" -- ONLY on FOSS/TestFlight build (BuildChannel.isFoss), :318-321
+10. record.circle "Record screen" / stop.circle "Stop recording" (red while recording)
+11. gearshape "Settings"
+12. arrow.counterclockwise "Reset"
+13. power "Power cycle"
+Conditional (only when the loaded image supports it; GameView.swift:122-129):
+14. opticaldisc "Flip disk" (FDS)
+15. forward.end "Next track" (NSF)
+16. rectangle.split.2x1 "Swap screen" (Vs. dual system)
+17. centsign.circle "Insert coin" (Vs. System)
+
+## Settings sheet (SettingsView.swift:20-190)
+Nav title "Settings", toolbar "Done". Form sections in order (header -> rows):
+1. "Video": Picker "Filter" = "None" / "Scanlines" / "CRT" / "NTSC" / "Bisqwit NTSC" (EmulatorCore.swift:41-48);
+   + filter sliders: Scanlines -> "Scanline intensity"; CRT -> "Scanline intensity", "Aperture mask";
+   NTSC -> "Saturation", "Sharpness", "Tint", "Phase"; None/Bisqwit -> none (:203-219)
+2. "Palette": "Default (built-in)", imported palettes [computed names], "Import .pal" (:611-632)
+3. "Audio": Toggle "Mute" (:45-51)
+4. "Audio depth": Toggle "Enable audio depth"; when on: band sliders [computed labels e.g. "60 Hz"],
+   "Pan", "Reverb mix", "Reverb room", "Crossfeed", button "Reset to flat" (:258-284)
+5. "Equalizer": Toggle "Show the 20-band EQ"; 20 band sliders [computed]; button "Flat (off)" (:299-323)
+6. "Picture": Toggle "Per-game picture corrections" (:61-67)
+7. "Controls": Toggle "Haptic feedback", Toggle "Cancel opposite directions" (:69-84)
+8. "Controllers": "No controllers connected. Pair an MFi / Xbox / PlayStation controller in Settings."
+   or per controller Picker "Player" = "P1".."P4"; NavigationLink "Button mapping" (:347-381)
+   -> "Button Mapping" screen: section "Buttons" (pickers per physical button [computed]), "Reset to defaults" (:555-578)
+9. "RetroAchievements": row "RetroAchievements" -> value [computed: display name / "Signed in" / "On" / "Off"] (:89-104)
+10. "Netplay": row "Netplay" -> value "Configured" / "Setup needed" (:107-120)
+    -> Netplay settings: "Signaling relay (optional)"/"(required)", "STUN servers (optional)",
+       "TURN relay (optional)" (fields "TURN username", "TURN secret") (:401-452)
+11. "Save-state sync": Toggle "Sync save states via iCloud"; "iCloud account" = "Available"/"Unavailable" (:528-545)
+12. "Game Center": Toggle "Enable Game Center" (:463-483)
+13. "Screen recording": Toggle "Record screen" (:497-512)
+14. "Developer": button "Lua console" (disabled with no game) (:131-142)
+15. "Per-game settings" (only while a game is running): row "This game" -> "Custom" / "Global defaults" (:145-161)
+    -> GameSettingsView (title = game name, fallback "This Game"): Toggle "Custom settings for this game",
+       "Video" Filter picker + sliders, Palette, "HD-pack" ("None", packs, "Import HD-pack (.zip)"),
+       "Reset to global defaults" (:678-801)
+16. "Diagnostics": Toggle "Crash reporting"; link "Crash logs" (:163-174)
+17. (no header): row "About" -> value = app marketing version [computed] (:176-181)
+
+## TAStudio sheet (TAStudioView.swift:47-223)
+Nav title "TAStudio" (inline), toolbar "Done". Vertical layout: control bar / divider / header row / piano roll.
+- Control bar row 1 (:84-99): "Add 30" (+), "Clear" (trash, destructive), spacer, "<n> frames" [computed]
+- Control bar row 2 (:100-125): "Play" (play.fill, prominent), "Stop" (stop.fill), spacer, "Save .rnm" (square.and.arrow.down)
+- Caption: "Saving restarts the game to record from power-on." (:129)
+- While exporting: "Recording the playback to a movie…" (red, record.circle) (:132-136)
+- Header row: "Frame" then column glyphs (:143-147)
+- Piano roll: one row per frame: frame number, then 8 toggle cells showing the glyph when on (:171-190)
+  Columns in order (:29-33): "A", "B", "Se", "St", "↑", "↓", "←", "→"
+  [a11y per cell "Frame <i>, <glyph>", value "On"/"Off"]
+- Starts with 30 empty frames. P1 only. NO branch list / branch tree in the iOS TAStudio.
+
+## Other sheets (main controls only)
+- Netplay (NetplayView.swift): title "Netplay", "Done"; segmented Picker "Mode" = "Same Wi-Fi" / "Room code" (:23-26, :46-49)
+  Same Wi-Fi: "Host" section -> "Host a session"; "Join" section -> field "host ip:port (e.g. 192.168.1.50:7000)", "Join session"
+  Room code: "Host" -> "Host a room", "Share room code"; "Join" -> field "room code", "Join room"
+  In session: "Leave session"; "Session" section shows "Connected via relay (TURN)", "Desync detected", "Re-syncing..." (:42, :89-226)
+  No spectate control found in iOS NetplayView.
+- Save States (SaveStatesView.swift): title "Save States", "Done"; rows "Slot 1".."Slot 4" each with "Save", "Load", delete (:59-166)
+
+## Portrait / landscape
+- Info.plist:52-64: iPhone supports Portrait, LandscapeLeft, LandscapeRight; iPad adds PortraitUpsideDown.
+- No orientation-specific layout in the Swift code (no size-class / orientation checks found by grep).
+  The same ZStack is used in both: pad is width-driven at fixed 123:53 aspect and bottom-anchored,
+  so in landscape it overlays the lower part of the picture (inference from GameView.swift:65-77; not tested on device).
+- ControlPadLayout.swift:99-101: layout is idiom-independent (same on iPhone and iPad).

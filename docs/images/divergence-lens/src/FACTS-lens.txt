@@ -1,0 +1,14 @@
+# Fact sheet: the Divergence Lens (v3.8.0)
+Drawing title: "The Divergence Lens". Concept drawing.
+Question it answers: if one byte of work RAM were different, where would the game's picture first differ, and why?
+- Starts from the running game: one console, snapshotted first and put back afterwards (the game's own state
+  is untouched).
+- Two runs from the same point: a baseline run, and a perturbed run in which one work-RAM byte is written.
+- Detect: each run gives a 64-bit digest of every frame's palette-index picture. The first frame whose digests
+  differ is frame n.
+- Outcomes: Identical (no frame differs), Inconclusive (too few frames to tell), or Differs.
+- For Differs: both runs are run again through frame n and both pictures are read; the result is how many
+  pixels differ, the first one, and the box around them.
+- With an explanation: pixel provenance from both runs names the fields that differ (for example the tile
+  or palette entry behind the first differing pixel).
+- Found in the desktop app under Tools > Analysis > Divergence Lens.

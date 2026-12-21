@@ -46,7 +46,7 @@ Three facts shaped the answer:
    Whether that release is a MINOR (v3.1.0) or its own MAJOR is decided when
    it is planned. ADR 0041's "new deliverable class" trigger is available to it.
 3. **The line from v2.9.4 to v3.0.0** follows
-   [`to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md`](../../to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md):
+   [`to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md`](../../to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md):
    records and CI (v2.9.4), accuracy (v2.9.5), mappers (v2.9.6), targeted
    platform features (v2.9.7), performance and the SDRAM arbiter (v2.9.8), the
    release candidate (v2.9.9), then v3.0.0.
@@ -87,7 +87,7 @@ The Consequence that "`to-dos/plans/v3.0.0-superstation-core-plan.md` is
 rewritten" is carried out as a split. The old file, with its bring-up gate, is
 renamed [`v3.x-hardware-verification-plan.md`](../../to-dos/plans/v3.x-hardware-verification-plan.md),
 the starting point for the hardware-verification release. v3.0.0's own plan
-is [`v3.0.0-cornerstone-plan.md`](../../to-dos/plans/v3.0.0-cornerstone-plan.md).
+is [`v3.0.0-cornerstone-plan.md`](../../to-dos/archive/plans/v3.0-v3.6/v3.0.0-cornerstone-plan.md).
 
 The maintainer's decisions for v3.0.0 (2026-10-05):
 

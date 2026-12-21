@@ -14,13 +14,13 @@ tests/roms/audio-tests/UPSTREAM_README.md
 tests/roms/holy_mapperel/README.md
 
 # Frozen archived docs / to-dos — exempt going forward (lint living docs only)
+# (to-dos/archive/ also holds the shipped release plans, the engine-lineage plans
+# and the research dives under to-dos/archive/plans/, moved there 2026-12-20.)
 docs/archive/
 to-dos/archive/
 
-# Release-plan copies (v1.0.0 synthesis .. v1.6.0 + the engine-lineage v2.x
-# plans), the v1.7.0 .. v2.0.0 forward plans, and the per-release research dives
-# that fed them — reference, not maintained prose, kept exactly as authored
-# (like ref-docs/).
+# The current and forward release plans (v3.8.0 onward, the v3.1-to-v4.0 and
+# v4.x line plans) — kept exactly as authored once written (like ref-docs/).
 to-dos/plans/
 
 # The v2.9.0 re-audit reports: AI-written audit records kept EXACTLY as the

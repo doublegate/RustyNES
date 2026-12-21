@@ -1,0 +1,237 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/frontend/mister-layout.png (v3.8.0). A wireframe drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (mister-layout-facts.txt), which lists every label as the code has it, with its source; labels were checked against it and corrected by hand where needed. The game area is an empty placeholder. Render: rsvg-convert -w 1600 -h 1000 mister-layout.svg -o ../mister-layout.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <title>MiSTer core OSD (RustyNES_MiSTer) Wireframe</title>
+  <desc>Blueprint-style wireframe of the RustyNES MiSTer core OSD interface: main menu page, empty game picture frame, screen states, Define Buttons, keyboard shortcuts, Vs. System sub-page, and OSD info messages.</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path stroke="#E8EEF6" stroke-opacity="0.07" stroke-width="0.5" d="M 20 0 L 0 0 0 20" fill="none"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path stroke="#E8EEF6" stroke-opacity="0.14" stroke-width="0.8" d="M 100 0 L 0 0 0 100" fill="none"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#FFFFFF"/>
+    </marker>
+    <style>
+      text {
+        font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+        fill: #FFFFFF;
+      }
+      .title-main { font-size: 20px; font-weight: 700; letter-spacing: 0.4px; }
+      .title-sub  { font-size: 14px; fill: #D3D8E0; }
+      .hdr        { font-size: 15px; font-weight: 700; letter-spacing: 0.3px; }
+      .hdr-sub    { font-size: 13px; fill: #D3D8E0; }
+      .item       { font-size: 13px; }
+      .dim        { font-size: 13px; fill: #D3D8E0; }
+      .placeholder { font-size: 16px; fill: #FFFFFF; }
+      .frame      { fill: #0f2f57; fill-opacity: 0.72; stroke: #FFFFFF; stroke-width: 1.25; }
+      .frame-hdr  { fill: #153c6c; stroke: #FFFFFF; stroke-width: 1.25; }
+      .outer      { fill: none; stroke: #FFFFFF; stroke-width: 1.5; }
+      .sep        { stroke: #D3D8E0; stroke-width: 1; stroke-dasharray: 4 3; }
+      .btn-solid  { fill: #133866; stroke: #FFFFFF; stroke-width: 1.2; }
+      .btn-dash   { fill: #11325c; stroke: #D3D8E0; stroke-width: 1.2; stroke-dasharray: 4 3; }
+      .game-box   { fill: #0c2647; stroke: #FFFFFF; stroke-width: 1.4; }
+      .connector  { fill: none; stroke: #FFFFFF; stroke-width: 1.25; }
+    </style>
+  </defs>
+
+  <!-- Blueprint background & grid -->
+  <rect x="0" y="0" width="1600" height="1000" fill="#0f2f57"/>
+  <rect x="0" y="0" width="1600" height="1000" fill="url(#grid-major)"/>
+
+  <!-- Outer drawing border -->
+  <rect x="20" y="20" width="1560" height="960" class="outer"/>
+
+  <!-- Title block -->
+  <g id="title-block">
+    <rect x="36" y="32" width="1528" height="54" class="frame-hdr" style="fill:#1A4475;fill-opacity:1"/>
+    <text x="52" y="66" class="title-main">MiSTer core OSD (RustyNES_MiSTer)</text>
+    <text x="1548" y="64" text-anchor="end" class="title-sub">Core name: RustyNES  |  Builds: headline (off-die), Lite (on-die)</text>
+  </g>
+
+  <!-- COLUMN 1: Main page menu panel (x=36..560, w=524, y=104..964) -->
+  <g id="main-page">
+    <rect x="36" y="104" width="524" height="860" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="36" y="104" width="524" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="52" y="126.47" class="hdr">Main page</text>
+    <text x="546" y="126.47" text-anchor="end" class="hdr-sub">RustyNES</text>
+
+    <!-- Group 1: Loaders & FDS -->
+    <text x="52" y="162" class="item">1.  [file] NES ("Load *.NES")</text>
+    <text x="52" y="192" class="item">2.  [file] Load FDS (ext FDS)  [headline only]</text>
+    <text x="52" y="222" class="item">3.  [file] Load FDS BIOS (ext ROMBIN)  [headline only]</text>
+    <text x="52" y="252" class="item">4.  Disk side: 1A, 1B, 2A, 2B  [headline only]</text>
+    <text x="52" y="282" class="item">5.  [file] Load NSF (ext NSF)</text>
+
+    <line x1="50" y1="297" x2="546" y2="297" class="sep"/>
+
+    <!-- Group 2: Video & Palette -->
+    <text x="52" y="318" class="item">6.  Aspect ratio: Original, Full Screen, [ARC1], [ARC2]</text>
+    <text x="52" y="348" class="item">7.  Scandoubler Fx: None, HQ2x, CRT 25%, CRT 50%</text>
+    <text x="52" y="378" class="item">8.  Scale: Normal, V-Integer, Narrower HV-Integer, Wider HV-Integer</text>
+    <text x="52" y="408" class="item">9.  Vertical crop: No, Yes (224 lines)</text>
+    <text x="52" y="438" class="item">10. Palette: Smooth (FBX), 2C03 RGB, Custom</text>
+    <text x="52" y="468" class="item">11. [file] Load Palette (ext PAL)</text>
+    <text x="52" y="498" class="dim">12. Sprites per line: 8 (stock), 64  [greyed out: headline]</text>
+
+    <line x1="50" y1="513" x2="546" y2="513" class="sep"/>
+
+    <!-- Group 3: System, Audio, Input, Cheats, Vs. System -->
+    <text x="52" y="534" class="item">13. Region: Auto, NTSC, PAL, Dendy</text>
+    <text x="52" y="564" class="item">14. Audio: Direct, Band-limited</text>
+    <text x="52" y="594" class="item">15. Controllers: Gamepads, Four Score, Arkanoid (port 2),</text>
+    <text x="72" y="615" class="item">Zapper (port 2), Power Pad (port 2), Family BASIC keyboard</text>
+    <text x="52" y="645" class="item">16. Cheats  -&gt;  Cheats menu</text>
+    <text x="52" y="675" class="item">17. Cheats: Enabled, Disabled</text>
+    <text x="52" y="705" class="item">18. Vs. System  -&gt;  sub-page</text>
+
+    <line x1="50" y1="720" x2="546" y2="720" class="sep"/>
+
+    <!-- Group 4: Savestates & Rewind -->
+    <text x="52" y="741" class="item">19. Savestate slot: 1, 2, 3, 4</text>
+    <text x="52" y="771" class="item">20. Save state (Alt+F1-F4)  [action]</text>
+    <text x="52" y="801" class="item">21. Load state (F1-F4)  [action]</text>
+    <text x="52" y="831" class="item">22. Rewind: Off, On</text>
+    <text x="52" y="861" class="item">23. Rewind (Backspace)  [action]</text>
+
+    <line x1="50" y1="876" x2="546" y2="876" class="sep"/>
+
+    <!-- Group 5: Reset & Version -->
+    <text x="52" y="897" class="dim">24. Reset  [action; greyed out while held in reset]</text>
+    <text x="52" y="927" class="item">25. Version line: "v" + build date</text>
+  </g>
+
+  <!-- COLUMN 2 (x=584..1030, w=446) -->
+
+  <!-- Screen Output with EMPTY game picture placeholder box (y=104..470) -->
+  <g id="screen-output">
+    <rect x="584" y="104" width="446" height="366" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="584" y="104" width="446" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="600" y="126.47" class="hdr">Screen Output</text>
+
+    <rect data-role="game-area" x="617" y="156" width="380" height="296" class="game-box" style="fill-opacity:1;fill:none;stroke-dasharray:none"/>
+    <rect class="game-screen" x="617" y="161.5" width="380" height="285" fill="#24242B" stroke="#8E8D98" stroke-width="1"/>
+    <text x="807" y="309.83" text-anchor="middle" class="placeholder" style="fill:#D3D8E0">game picture</text>
+  </g>
+
+  <!-- Screen States & Indicators (y=490..666) -->
+  <g id="screen-states">
+    <rect x="584" y="490" width="446" height="176" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="584" y="490" width="446" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="600" y="512.47" class="hdr">Screen States &amp; Indicators</text>
+
+    <text x="600" y="548" class="item">NSF: screen of title, artist and track</text>
+    <text x="614" y="572" class="item">Pad Left/Right: change track  |  Up/Down: by ten</text>
+    <text x="614" y="596" class="item">Start: replays</text>
+    <text x="600" y="624" class="item">Zapper: red crosshair marks the aim</text>
+    <text x="600" y="650" class="item">Menu shows "Saving..." while a save is written</text>
+  </g>
+
+  <!-- Define Buttons (y=686..846) -->
+  <g id="define-buttons">
+    <rect x="584" y="686" width="446" height="160" class="frame" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF"/>
+    <rect x="584" y="686" width="446" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF"/>
+    <text x="600" y="708.47" class="hdr" style="fill:#FFFFFF">Define Buttons</text>
+    <text x="1014" y="708.47" text-anchor="end" class="hdr-sub" style="fill:#D3D8E0">pad button names, in order</text>
+
+    <!-- Mapped by default (solid) -->
+    <rect x="600" y="738" width="36" height="32" rx="3" class="btn-solid" style="fill-opacity:1;fill:#D7263D;stroke:#851826"/>
+    <text x="618" y="758.74" text-anchor="middle" class="item" style="fill:#FFFFFF">A</text>
+
+    <rect x="646" y="738" width="36" height="32" rx="3" class="btn-solid" style="fill-opacity:1;fill:#D7263D;stroke:#851826"/>
+    <text x="664" y="758.74" text-anchor="middle" class="item" style="fill:#FFFFFF">B</text>
+
+    <rect x="692" y="738" width="62" height="32" rx="3" class="btn-solid" style="fill-opacity:1;fill:#58575E;stroke:#58575E"/>
+    <text x="723" y="758.74" text-anchor="middle" class="item" style="fill:#FFFFFF">Select</text>
+
+    <rect x="764" y="738" width="54" height="32" rx="3" class="btn-solid" style="fill-opacity:1;fill:#58575E;stroke:#58575E"/>
+    <text x="791" y="758.74" text-anchor="middle" class="item" style="fill:#FFFFFF">Start</text>
+
+    <!-- Unmapped by default (dashed) -->
+    <rect x="828" y="738" width="44" height="32" rx="3" class="btn-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
+    <text x="850" y="758.74" text-anchor="middle" class="dim" style="fill:#24242B">Mic</text>
+
+    <rect x="882" y="738" width="50" height="32" rx="3" class="btn-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
+    <text x="907" y="758.74" text-anchor="middle" class="dim" style="fill:#24242B">Coin</text>
+
+    <rect x="942" y="738" width="72" height="32" rx="3" class="btn-dash" style="fill:#D0CFD4;fill-opacity:1;stroke:#8E8D98"/>
+    <text x="978" y="758.74" text-anchor="middle" class="dim" style="fill:#24242B">Service</text>
+
+    <text x="600" y="802" class="item" style="fill:#FFFFFF">Default mapping: A, B, Select, Start</text>
+    <text x="600" y="828" class="dim" style="fill:#D3D8E0">Unmapped: Mic, Coin, Service</text>
+  </g>
+
+  <!-- Keyboard Shortcuts (y=866..964) -->
+  <g id="keyboard-shortcuts">
+    <rect x="584" y="866" width="446" height="98" class="frame" style="fill:#BFE3F7;fill-opacity:1"/>
+    <rect x="584" y="866" width="446" height="34" class="frame-hdr" style="fill:#E8F5FC;fill-opacity:1"/>
+    <text x="600" y="888.47" class="hdr" style="fill:#24242B">Keyboard Shortcuts</text>
+
+    <text x="600" y="924" class="item" style="fill:#24242B">Alt+F1-F4 : Save state</text>
+    <text x="818" y="924" class="item" style="fill:#24242B">F1-F4 : Load state</text>
+    <text x="600" y="948" class="item" style="fill:#24242B">Backspace : Rewind</text>
+  </g>
+
+  <!-- COLUMN 3 (x=1054..1564, w=510) -->
+
+  <!-- Vs. System sub-page (y=104..470) -->
+  <g id="vs-system">
+    <rect x="1054" y="104" width="510" height="366" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1054" y="104" width="510" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="1070" y="126.47" class="hdr">Vs. System (sub-page)</text>
+
+    <text x="1070" y="160" class="dim">(all entries greyed out unless a Vs. game is loaded)</text>
+
+    <text x="1070" y="188" class="dim">PPU: Auto, 2C03, 2C04-0001, 2C04-0002, 2C04-0003,</text>
+    <text x="1098" y="209" class="dim">2C04-0004, 2C05-01, 2C05-02, 2C05-03, 2C05-04</text>
+    <text x="1070" y="237" class="dim">Player 1 stick: Right ($4016), Left ($4017)</text>
+
+    <line x1="1068" y1="252" x2="1550" y2="252" class="sep"/>
+
+    <text x="1070" y="274" class="dim">DIP switch 1: Off, On</text>
+    <text x="1070" y="299" class="dim">DIP switch 2: Off, On</text>
+    <text x="1070" y="324" class="dim">DIP switch 3: Off, On</text>
+    <text x="1070" y="349" class="dim">DIP switch 4: Off, On</text>
+    <text x="1070" y="374" class="dim">DIP switch 5: Off, On</text>
+    <text x="1070" y="399" class="dim">DIP switch 6: Off, On</text>
+    <text x="1070" y="424" class="dim">DIP switch 7: Off, On</text>
+    <text x="1070" y="449" class="dim">DIP switch 8: Off, On</text>
+  </g>
+
+  <!-- OSD Info Messages (y=490..846) -->
+  <g id="osd-info-messages">
+    <rect x="1054" y="490" width="510" height="356" class="frame" style="fill:#1A4475;fill-opacity:1"/>
+    <rect x="1054" y="490" width="510" height="34" class="frame-hdr" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="1070" y="512.47" class="hdr">OSD Info Messages</text>
+    <text x="1548" y="512.47" text-anchor="end" class="hdr-sub">popped up on load</text>
+
+    <text x="1070" y="548" class="item">1.  Cartridge loaded</text>
+    <text x="1070" y="575" class="item">2.  Unsupported mapper - boards: see docs/rung7-mappers.md</text>
+    <text x="1070" y="602" class="item">3.  ROM too large - this build holds 1M PRG / 1M CHR  [headline]</text>
+    <text x="1090" y="624" class="item">ROM too large - this build holds 256K PRG / 128K CHR  [Lite]</text>
+    <text x="1070" y="651" class="item">4.  MMC1 over 8K PRG-RAM (SOROM/SXROM) is not supported</text>
+    <text x="1070" y="678" class="item">5.  ROMs with a trainer are not supported</text>
+    <text x="1070" y="705" class="item">6.  NES 2.0 board variant (submapper) not supported</text>
+    <text x="1070" y="732" class="item">7.  Not an NSF tune or the file is damaged</text>
+    <text x="1070" y="759" class="item">8.  NSFe files are not supported - use the NSF</text>
+    <text x="1070" y="786" class="item">9.  NSF2 tune needs a feature that is not supported</text>
+    <text x="1070" y="813" class="item">10. This build has not got the tune's sound chip</text>
+  </g>
+
+  <!-- Legend (y=866..964) -->
+  <g id="legend">
+    <rect x="1054" y="866" width="510" height="98" class="frame" style="fill:#1A4475;fill-opacity:1;stroke-dasharray:none"/>
+    <rect x="1054" y="866" width="510" height="34" class="frame-hdr" style="fill:#E8F5FC;fill-opacity:1"/>
+    <text x="1070" y="888.47" class="hdr" style="fill:#24242B">Legend</text>
+
+    <text x="1070" y="924" class="item">[headline only] = headline (off-die) build (needs SDRAM)</text>
+    <text x="1070" y="948" class="item">First choice = default  |  Dimmed = greyed out conditionally</text>
+  </g>
+
+  <!-- Orthogonal connector from Main page #18 (Vs. System) to Vs. System sub-page -->
+  <polyline points="560,700 572,700 572,480 1042,480 1042,121 1052,121" class="connector" marker-end="url(#arrow)"/>
+</svg>
