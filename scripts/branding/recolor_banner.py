@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Recolour the banner's near-black background to a target grey, leaving the logo alone.
+"""Make the banner's near-black background transparent (or a solid grey), leaving the logo alone.
 
 Background = near-black pixels connected to the image border, plus enclosed near-black
 regions inside the lettering (counters of R, e, S, a, ...). Enclosed near-black regions inside
@@ -9,16 +9,26 @@ the background are blended by how close each pixel is to the background colour, 
 ring is left around them; a glow pixel is blended only when it is nearer the filled background
 than any kept cartridge interior, so nothing inside the cartridge's outline is touched.
 
-usage: recolor_banner.py <in.png> <out.png> <mask.png> <#rrggbb>
+usage: recolor_banner.py <in.png> <out.png> <mask.png> <#rrggbb | card:#rrggbb | transparent>
+
+card:#rrggbb: the solid-colour version with rounded corners (radius CARD_RADIUS px, the
+corners transparent), for a light page where a transparent banner's glow reads as haze.
+
+transparent: the background gets alpha 0 and each glow-edge pixel the smallest alpha (colour
+to alpha) whose colour, composited over the original background, gives the original pixel
+back. The banner then sits on any page colour without a box.
 
 The input is the ORIGINAL near-black banner, not this script's output (the background colour is
 read from the image's edge). The committed banner was made with
   git show 83992c09:assets/RustyNES_Icon_Pack/branding/rustynes-banner-1500x500.png > in.png
-  python3 scripts/branding/recolor_banner.py in.png out.png mask.png '#212830'
-which reproduced it byte for byte with Pillow 13.0.0, NumPy 2.5.5 and SciPy 1.18.1 (PNG output
-depends on the Pillow/zlib build; the pixels do not). Verified on 2026-12-21: 0 pixels of the logo's colours and 0 of
-the cartridge's 19,955 enclosed dark pixels change; the 587,135 background pixels become exactly
-the target; 11,896 glow-edge pixels are lifted in proportion to their darkness.
+  python3 scripts/branding/recolor_banner.py in.png out.png mask.png transparent
+and its light-mode twin (rustynes-banner-1500x500-light.png) with
+  python3 scripts/branding/recolor_banner.py in.png out.png mask.png 'card:#212830'
+(Pillow 13.0.0, NumPy 2.5.5, SciPy 1.18.1; PNG bytes depend on the Pillow/zlib build, the
+pixels do not). Verified on 2026-12-21: the 587,135 background pixels get alpha 0; 10,033
+glow-edge pixels are partly transparent and recomposite over the original background to
+within 0.58 of a level (rounding); 152,832 pixels stay opaque, and none of them changed
+colour, the cartridge's enclosed dark areas included.
 """
 
 import re
@@ -31,9 +41,18 @@ from scipy import ndimage
 if len(sys.argv) != 5:
     sys.exit(__doc__)
 src, out, mask_out, hexcol = sys.argv[1:5]
-if not re.fullmatch(r"#[0-9A-Fa-f]{6}", hexcol):
-    sys.exit(f"colour must be #rrggbb, got {hexcol!r}")
-target = np.array([int(hexcol[i : i + 2], 16) for i in (1, 3, 5)], dtype=np.float64)
+transparent = hexcol == "transparent"
+card = hexcol.startswith("card:")
+if card:
+    hexcol = hexcol[len("card:") :]
+CARD_RADIUS = 36
+if not transparent and not re.fullmatch(r"#[0-9A-Fa-f]{6}", hexcol):
+    sys.exit(f"colour must be #rrggbb or transparent, got {hexcol!r}")
+target = (
+    np.zeros(3)
+    if transparent
+    else np.array([int(hexcol[i : i + 2], 16) for i in (1, 3, 5)], dtype=np.float64)
+)
 
 img = np.asarray(Image.open(src).convert("RGB")).astype(np.float64)
 h, w, _ = img.shape
@@ -102,11 +121,35 @@ weight = np.zeros((h, w))
 weight[fill] = 1.0
 weight[soft] = np.clip((EDGE - dist[soft]) / (EDGE - CORE), 0.0, 1.0)
 
-# Lift: add (target - bg) scaled by the weight, so a glow keeps its own colour on top.
-outimg = img + weight[..., None] * (target - bg)
-outimg[fill] = target  # the background itself: exactly the target colour
-outimg = np.clip(np.rint(outimg), 0, 255).astype(np.uint8)
-Image.fromarray(outimg).save(out, optimize=True)
+if transparent:
+    # Colour-to-alpha on the glow: each edge pixel gets the SMALLEST alpha that reproduces it
+    # over the original background, original = a*colour + (1-a)*bg with colour in 0..255, so
+    # nothing clips and compositing over bg gives the original pixel back. Background a = 0.
+    room = np.where(img >= bg, 255.0 - bg, bg)  # how far each channel can move from bg
+    need = np.abs(img - bg) / np.where(room > 0, room, 1.0)
+    alpha = np.clip(need.max(axis=2), 0.0, 1.0)
+    alpha[weight == 0] = 1.0  # the logo itself: opaque and unchanged
+    alpha[fill] = 0.0
+    safe = np.where(alpha > 0, alpha, 1.0)[..., None]
+    rgb = bg + (img - bg) / safe
+    rgb[alpha == 0] = 0.0
+    rgba = np.dstack([np.clip(np.rint(rgb), 0, 255), np.rint(alpha * 255)]).astype(np.uint8)
+    Image.fromarray(rgba, "RGBA").save(out, optimize=True)
+else:
+    # Lift: add (target - bg) scaled by the weight, so a glow keeps its own colour on top.
+    outimg = img + weight[..., None] * (target - bg)
+    outimg[fill] = target  # the background itself: exactly the target colour
+    outimg = np.clip(np.rint(outimg), 0, 255).astype(np.uint8)
+    if card:
+        from PIL import ImageDraw
+
+        corner = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(corner).rounded_rectangle([0, 0, w - 1, h - 1], radius=CARD_RADIUS, fill=255)
+        rgba = Image.fromarray(outimg).convert("RGBA")
+        rgba.putalpha(corner)
+        rgba.save(out, optimize=True)
+    else:
+        Image.fromarray(outimg).save(out, optimize=True)
 Image.fromarray((weight * 255).astype(np.uint8)).save(mask_out)
 
 print(f"bg={'#%02x%02x%02x' % tuple(int(v) for v in bg)} target={hexcol}")

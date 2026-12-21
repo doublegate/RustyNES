@@ -1,7 +1,10 @@
 # RustyNES
 
 <p align="center">
-  <img src="assets/RustyNES_Icon_Pack/branding/rustynes-banner-1500x500.png" alt="RustyNES banner: Precise. Pure. Powerful." width="800">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/RustyNES_Icon_Pack/branding/rustynes-banner-1500x500-light.png">
+    <img src="assets/RustyNES_Icon_Pack/branding/rustynes-banner-1500x500.png" alt="RustyNES banner: Precise. Pure. Powerful." width="800">
+  </picture>
 </p>
 
 <p align="center">

@@ -71,12 +71,18 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Changed
 
-- **The README banner sits on GitHub's dark grey.** Its near-black background
-  (`#000313`) is now `#212830`, the counters inside the lettering included, and the
-  glows fade into the new ground without a dark ring. The logo is untouched: no
-  pixel of its colours, and none of the cartridge's enclosed dark areas, changed.
-  `scripts/branding/recolor_banner.py` reproduces its pixels exactly (and its
-  bytes, with the same Pillow and zlib).
+- **The README banner has a transparent background**, so it sits on GitHub's
+  default dark, dark-dimmed and light pages without a box. Its near-black
+  background (`#000313`), the counters inside the lettering included, is fully
+  transparent; the glow edges are partly transparent, each with the smallest
+  alpha that reproduces it over the original black (colour to alpha), so on a
+  dark page they look as before. The logo is untouched: no opaque pixel, and
+  none of the cartridge's enclosed dark areas, changed.
+  In light mode the README shows a twin instead
+  (`rustynes-banner-1500x500-light.png`): the same banner on a `#212830` card
+  with rounded corners, because on white the transparent glow reads as haze.
+  `scripts/branding/recolor_banner.py` makes both (`transparent` and
+  `card:#212830`).
 - **Dependencies refreshed (2026-12-21)**, one change in place of Dependabot's
   #802-#806. Rust crates: `rmcp` 3.16.0, `libc` 0.2.192, egui / egui-wgpu /
   egui-winit 0.38.1, `tokio` 1.55.0, `zip` 9.10.0, `cc` 1.15.0, `jni` 0.22.5,
