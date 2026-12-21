@@ -91,11 +91,19 @@ jobs:
           freed=0
           closed=0
           open=0
+          errors=0
           for pr in $prs; do
             # `state` is `open` or `closed` (a merged PR is `closed`). A PR
-            # number that does not resolve fails the step: it means the
-            # listing and the API disagree, which is worth a look, not a guess.
-            state=$(gh api "repos/$GH_REPO/pulls/$pr" --jq '.state')
+            # number that does not resolve (a PR GitHub removed, say) is an
+            # error, but the loop goes on, so one bad lookup cannot keep the
+            # other PRs' caches (Antigravity on #808); the step fails at the end.
+            # stdout only: some `gh` versions print hints on stderr, which
+            # must not become part of the state compared below.
+            if ! state=$(gh api "repos/$GH_REPO/pulls/$pr" --jq '.state' 2>"$RUNNER_TEMP/lookup.err"); then
+              echo "::error::looking up PR #$pr failed: $(cat "$RUNNER_TEMP/lookup.err")"
+              errors=$((errors + 1))
+              continue
+            fi
             if [ "$state" != "closed" ]; then
               open=$((open + 1))
               continue
@@ -108,7 +116,8 @@ jobs:
               # A cache can be evicted between the list and the delete; that is
               # the outcome wanted, so a 404 is not a failure. Anything else (a
               # 403 from a permission change, a 429, a 5xx) fails the job rather
-              # than reading as a deletion (Antigravity on #658).
+              # than reading as a deletion (Antigravity on #658), once the
+              # remaining caches have been tried.
               if err=$(gh api -X DELETE "repos/$GH_REPO/actions/caches/$id" 2>&1); then
                 n=$((n + 1))
                 freed=$((freed + size))
@@ -117,7 +126,7 @@ jobs:
                 gone=$((gone + 1))
               else
                 echo "::error::deleting cache $id ($ref) failed: $err"
-                exit 1
+                errors=$((errors + 1))
               fi
             done <<< "$all"
           done
@@ -125,3 +134,7 @@ jobs:
           echo "deleted $n cache(s) of closed PRs, $freed bytes ($gone already gone)" | tee -a "$GITHUB_STEP_SUMMARY"
           after=$(usage)
           echo "repository usage after (approximate, may not reflect this run yet): $after" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$errors" -gt 0 ]; then
+            echo "::error::$errors lookup or delete error(s); see above" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

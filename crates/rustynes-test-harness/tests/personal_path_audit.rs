@@ -59,11 +59,14 @@
 //! state of that local worktree was not kept, so which form it read is not
 //! established: rerun in a fresh worktree at 0a2e9bab, directly and through
 //! `scripts/ci/isolated-home.sh`, this test fails on that line, as CI did. So
-//! the test now also reads, from `HEAD`, every file `git diff HEAD` names
-//! (modified, deleted or type-changed on disk relative to the last commit), and
-//! reports a finding in either form. A clean tree reads exactly the files and
-//! the bytes CI reads; a dirty one reads both what is about to be committed and
-//! what was.
+//! the test now also reads two more forms of a file whose disk form differs
+//! from them (modified, deleted or type-changed): the committed one, from
+//! `HEAD` (what a push carries), and the staged one, from the index (what the
+//! next commit carries, so a path staged and then edited away on disk is still
+//! seen; Antigravity on #808). A finding in any form is reported, labelled with
+//! the form. Submodules are skipped (`--ignore-submodules=all`): a gitlink has
+//! no text, and this repository has none. A clean tree reads exactly the files
+//! and the bytes CI reads.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -115,11 +118,12 @@ fn is_exempt(rel: &str) -> bool {
     EXEMPT_PREFIXES.iter().any(|p| rel.starts_with(p))
 }
 
-/// The `HEAD` text of every non-exempt file whose working-tree form differs
-/// from its committed form (modified, deleted or type-changed), skipping
-/// binary and non-UTF-8 blobs as the disk walk does. Empty in a clean tree,
-/// and on a repository with no commit yet (nothing has been pushed to read).
-fn committed_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
+/// The committed (`HEAD`) and staged (index) text of every non-exempt file
+/// whose form there differs from its working-tree form, each labelled with the
+/// form it came from, skipping binary and non-UTF-8 blobs as the disk walk
+/// does. Empty in a clean tree. The `HEAD` pass is skipped on a repository with
+/// no commit yet.
+fn other_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
     let git = |args: &[&str]| {
         Command::new("git")
             .arg("-C")
@@ -128,44 +132,51 @@ fn committed_forms_of_changed_files(root: &Path) -> Vec<(String, String)> {
             .output()
             .expect("`git` must be available: this audit reads the tracked file list")
     };
-    if !git(&["rev-parse", "--verify", "--quiet", "HEAD"])
+    let has_head = git(&["rev-parse", "--verify", "--quiet", "HEAD"])
         .status
-        .success()
-    {
-        return Vec::new();
+        .success();
+    // (the revision `git show` reads, the extra `git diff` argument, the label)
+    let mut forms = vec![(":", None, "as staged")];
+    if has_head {
+        forms.insert(0, ("HEAD:", Some("HEAD"), "as committed in HEAD"));
     }
-    // `--no-renames` keeps a rename as a deletion of the old path, whose
-    // committed form is then read; `D`, `M` and `T` are the statuses with a
-    // committed form at all (an added file has none in `HEAD`).
-    let changed = git(&[
-        "diff",
-        "--name-only",
-        "-z",
-        "--no-renames",
-        "--diff-filter=DMT",
-        "HEAD",
-        "--",
-    ]);
-    assert!(
-        changed.status.success(),
-        "`git diff HEAD` failed in {}: {}",
-        root.display(),
-        String::from_utf8_lossy(&changed.stderr)
-    );
     let mut out = Vec::new();
-    for rel in changed.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        let rel = String::from_utf8_lossy(rel).into_owned();
-        if is_exempt(&rel) {
-            continue;
-        }
-        let blob = git(&["show", &format!("HEAD:{rel}")]);
+    for (rev, against, label) in forms {
+        // `--no-renames` keeps a rename as a deletion of the old path, whose
+        // other form is then read; `D`, `M` and `T` are the statuses that have
+        // one at all (an added file has no committed form).
+        let mut args = vec![
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "--diff-filter=DMT",
+        ];
+        args.extend(against);
+        args.push("--");
+        let changed = git(&args);
         assert!(
-            blob.status.success(),
-            "`git show HEAD:{rel}` failed: {}",
-            String::from_utf8_lossy(&blob.stderr)
+            changed.status.success(),
+            "`git {}` failed in {}: {}",
+            args.join(" "),
+            root.display(),
+            String::from_utf8_lossy(&changed.stderr)
         );
-        if let Ok(text) = String::from_utf8(blob.stdout) {
-            out.push((rel, text));
+        for rel in changed.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            let rel = String::from_utf8_lossy(rel).into_owned();
+            if is_exempt(&rel) {
+                continue;
+            }
+            let blob = git(&["show", &format!("{rev}{rel}")]);
+            assert!(
+                blob.status.success(),
+                "`git show {rev}{rel}` failed: {}",
+                String::from_utf8_lossy(&blob.stderr)
+            );
+            if let Ok(text) = String::from_utf8(blob.stdout) {
+                out.push((format!("{rel} ({label})"), text));
+            }
         }
     }
     out
@@ -250,11 +261,10 @@ fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
         scan(&rel, &text);
     }
 
-    // The committed form of every file whose disk form differs from `HEAD`
+    // The committed and staged forms of every file whose disk form differs
     // (see the module docs): what CI reads, whatever this working tree holds.
-    let committed = committed_forms_of_changed_files(&root);
-    for (rel, text) in &committed {
-        scan(&format!("{rel} (as committed in HEAD)"), text);
+    for (label, text) in &other_forms_of_changed_files(&root) {
+        scan(label, text);
     }
 
     // A walk that read nothing would pass vacuously.
@@ -269,6 +279,75 @@ fn no_tracked_file_names_a_home_directory_or_agent_scratch_tree() {
         bad.len(),
         bad.join("\n  ")
     );
+}
+
+/// The committed and staged forms are read when the disk differs from them,
+/// in a scratch repository (`CARGO_TARGET_TMPDIR`, under `target/`): a path
+/// committed and edited away on disk, a path staged and edited away on disk,
+/// and a file deleted from disk. A file whose three forms agree yields nothing.
+#[test]
+fn the_committed_and_staged_forms_of_a_changed_file_are_read() {
+    let repo = Path::new(env!("CARGO_TARGET_TMPDIR")).join("personal-path-forms");
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).expect("scratch repository");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args([
+                "-c",
+                "user.name=audit-test",
+                "-c",
+                "user.email=audit-test@invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .expect("`git` must be available");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let write = |name: &str, text: &str| std::fs::write(repo.join(name), text).expect("write");
+    // Assembled at run time, as in the matcher test below.
+    let marked = format!("see /{}/{}/Code\n", "home", "alice");
+
+    git(&["init", "-q"]);
+    write("committed.txt", &marked);
+    write("deleted.txt", &marked);
+    write("same.txt", &marked);
+    write("staged.txt", "clean\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "fixture"]);
+    // Committed with the path, then edited away on disk only.
+    write("committed.txt", "clean\n");
+    // Deleted from disk only.
+    std::fs::remove_file(repo.join("deleted.txt")).expect("remove");
+    // Staged with the path, then edited away on disk.
+    write("staged.txt", &marked);
+    git(&["add", "staged.txt"]);
+    write("staged.txt", "clean\n");
+
+    let mut labels: Vec<String> = other_forms_of_changed_files(&repo)
+        .into_iter()
+        .filter(|(_, text)| !findings(text).is_empty())
+        .map(|(label, _)| label)
+        .collect();
+    labels.sort();
+    assert_eq!(
+        labels,
+        [
+            "committed.txt (as committed in HEAD)",
+            "committed.txt (as staged)",
+            "deleted.txt (as committed in HEAD)",
+            "deleted.txt (as staged)",
+            "staged.txt (as staged)",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]

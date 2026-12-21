@@ -340,3 +340,34 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::diff_record;
+    use rustynes_core::rustynes_ppu::state_trace::{PpuStateRecord, RECORD_SIZE};
+
+    fn zero_record() -> PpuStateRecord {
+        PpuStateRecord::from_bytes(&[0u8; RECORD_SIZE]).expect("a zeroed record parses")
+    }
+
+    /// Schemas 2 and 3 added `oam_bus_copybuffer` and `data_buffer` to the
+    /// record; until v3.8.1 the comparator never looked at them
+    /// (`T-PPU-TRACE-LUA-V4`). Each is reported by name, and `--skip-fields`
+    /// silences it. `cpu_cycle` is deliberately not compared.
+    #[test]
+    fn the_schema_2_to_4_fields_are_compared_except_cpu_cycle() {
+        let reference = zero_record();
+        let mut actual = zero_record();
+        actual.oam_bus_copybuffer = 0x5A;
+        actual.data_buffer = 0xB7;
+        actual.cpu_cycle = 12_345;
+        let names: Vec<&str> = diff_record(&reference, &actual, &[])
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect();
+        assert_eq!(names, ["oam_bus_copybuffer", "data_buffer"]);
+
+        let skip = ["oam_bus_copybuffer".to_owned(), "data_buffer".to_owned()];
+        assert_eq!(diff_record(&reference, &actual, &skip), Vec::new());
+    }
+}

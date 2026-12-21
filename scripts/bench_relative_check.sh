@@ -273,13 +273,16 @@ PY
 }
 
 failed=()
+missing=0
 # Compare one A/B (two saved baselines). Sets `rc` (1 = a bench failed),
-# `contended` (1 = either run was too noisy to resolve the effect) and
-# `failed` (each failing bench with its delta).
+# `contended` (1 = either run was too noisy to resolve the effect), `missing`
+# (1 = criterion wrote no estimate for a bench) and `failed` (each bench over
+# the limit with its delta).
 compare_ab() {
     local base_bl="$1" head_bl="$2"
     rc=0
     contended=0
+    missing=0
     failed=()
     printf '\n%-32s %11s %11s %9s %9s %8s\n' \
         "bench" "base (ms)" "head (ms)" "delta" "outliers" "noise"
@@ -291,6 +294,7 @@ compare_ab() {
         if [[ "${base_ns}" == "MISSING" || "${head_ns}" == "MISSING" ]]; then
             echo "FAIL: ${id}: criterion estimates missing (base=${base_ns} head=${head_ns})"
             rc=1
+            missing=1
             continue
         fi
 
@@ -358,15 +362,31 @@ PY
 
 compare_ab relgate_base relgate_head
 
-# One rerun of both commits when the first A/B failed (see the header).
-if (( rc != 0 )) && [[ "${RETRY}" == "1" ]]; then
-    first_failed=("${failed[@]}")
-    echo "==> First A/B over the limit (${first_failed[*]}); benching both commits once more."
+# One rerun of both commits when the first A/B failed (see the header). Only a
+# bench over the limit earns it: a missing estimate is a broken harness, not a
+# slow runner, and fails at once (Antigravity on #808). The `${arr[@]+...}`
+# forms keep `set -u` quiet on an empty array under bash 3.2 (macOS).
+retried=0
+if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
+    retried=1
+    first_failed=(${failed[@]+"${failed[@]}"})
+    first_list="$(IFS=,; echo "${first_failed[*]+"${first_failed[*]}"}")"
+    first_list="${first_list//,/, }"
+    echo "==> First A/B over the limit (${first_list}); benching both commits once more."
     echo "    Only the second A/B decides: a real regression is slow on both."
     bench_both "_retry"
     compare_ab relgate_base_retry relgate_head_retry
-    if (( rc == 0 )); then
-        note="the first A/B read ${first_failed[*]} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed"
+    # A contended rerun is not a pass: it falls through to NO VERDICT below,
+    # and the report says the rerun could not decide (Antigravity on #808).
+    if (( rc == 0 && contended )); then
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide"
+        echo "NOTE: ${note}."
+        echo "::warning title=Relative frame-time gate::${note} (no verdict)"
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
+        fi
+    elif (( rc == 0 )); then
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed"
         echo "NOTE: ${note}."
         echo "::warning title=Relative frame-time gate::${note} (one slow run, not a regression)"
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -380,7 +400,7 @@ if (( rc != 0 )); then
 ==> Relative frame-time gate FAILED.
 
 A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
-not runner noise$( [[ "${RETRY}" == "1" ]] && echo ', and it held on a second A/B of both commits' ).
+not runner noise$( (( retried )) && echo ', and it held on a second A/B of both commits' ).
 Reproduce locally:
 
     cargo bench -p rustynes-core --bench full_frame -- --save-baseline base

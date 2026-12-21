@@ -1035,18 +1035,13 @@ mod tests {
         let mut future = blob.clone();
         future[0] = SAVE_STATE_VERSION.wrapping_add(1);
         future.extend_from_slice(&[0; 16]);
+        let res = live.load_state(&future);
         assert!(
             matches!(
-                live.load_state(&future),
+                res,
                 Err(MapperError::UnsupportedVersion(v)) if v == SAVE_STATE_VERSION.wrapping_add(1)
             ),
-            "a longer blob of a newer version must be UnsupportedVersion, got {:?}",
-            live.load_state(&future)
-        );
-        assert_eq!(
-            live.save_state(),
-            before,
-            "future: a refused load changed the board"
+            "a longer blob of a newer version must be UnsupportedVersion, got {res:?}"
         );
         assert_eq!(
             live.save_state(),

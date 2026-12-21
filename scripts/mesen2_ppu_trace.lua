@@ -91,7 +91,9 @@
 --   from the flat key "cpu.cycleCount" when the state table has it,
 --   else zero-filled; that key name has not been checked against a
 --   running Mesen2 (v3.8.1 checked only the byte layout, with a
---   stubbed `emu` table), so skip `cpu_cycle` too if it reads zero.
+--   stubbed `emu` table). `ppu_trace_diff` does not compare `cpu_cycle`
+--   (it locates a record), so a zero there changes no verdict; it only
+--   loses the locator.
 
 local CONFIG = {
     OUT_PATH    = os.getenv("MESEN2_PPU_TRACE_OUT") or "/tmp/mesen2_ppu_trace.bin",
