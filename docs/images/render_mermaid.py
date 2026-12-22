@@ -224,6 +224,21 @@ def _svg_size(svg: str) -> str:
     return svg[: root.start()] + tag + svg[root.end() :]
 
 
+def _visible_labels(svg: str) -> str:
+    """Let a label run past its box rather than be cut off.
+
+    Mermaid sizes each label's ``<foreignObject>`` to the text as DejaVu Sans
+    measured it, and a foreignObject clips what overflows. A reader without
+    DejaVu Sans (no font is embedded) gets the next family in ``FONT_SANS``;
+    one 6% wider cut the last characters off a label in a test, and with this
+    rule they show (``docs/images/STYLE.md``, "Mermaid").
+    """
+    m = re.search(r'<svg\b[^>]*\bid="([^"]+)"', svg)
+    if not m or "<style>" not in svg:
+        raise ValueError("not a Mermaid SVG: no root id or no <style>")
+    return svg.replace("<style>", f"<style>#{m.group(1)} foreignObject{{overflow:visible}}", 1)
+
+
 def mmdc() -> list[str]:
     override = os.environ.get("RUSTYNES_MMDC")
     if override:
@@ -284,7 +299,7 @@ def render(src: Path, theme: str, out: Path, work: Path, cli: list[str]) -> None
         raise SystemExit(f"{src} ({theme}): mmdc failed\n{res.stdout}\n{res.stderr}")
     if res.stderr.strip():
         print(f"{src.relative_to(ROOT)} ({theme}): {res.stderr.strip()}", file=sys.stderr)
-    svg = _svg_size(raw.read_text(encoding="utf-8"))
+    svg = _visible_labels(_svg_size(raw.read_text(encoding="utf-8")))
     svg = "\n".join(ln.rstrip() for ln in svg.rstrip("\n").split("\n")) + "\n"
     out.write_text(svg, encoding="utf-8")
 

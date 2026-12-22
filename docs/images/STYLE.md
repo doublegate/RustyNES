@@ -555,6 +555,10 @@ read).
   stadiums came out different on every render), and the script replaces only
   Mermaid's `width="100%"` with the drawing's pixel size (so GitHub shows it at its size instead of
   stretching it to the column) and strips trailing spaces.
+  No font is embedded (DejaVu Sans would add about 190 KB to every SVG), so a reader without it
+  sees the next family in `FONT_SANS`; each SVG lets its labels overflow their measured box
+  (`foreignObject{overflow:visible}`) so a wider face runs a few pixels past the text box instead
+  of losing its last letters.
 - **Labels are HTML** (`htmlLabels`, Mermaid's default, drawn in a `foreignObject`): browsers show
   them inside an `<img>`, `<br/>` and `<b>` work, and the text wraps at `wrappingWidth`. In a label,
   `#` is written `#35;` and a semicolon in a sequence diagram's message ends the statement.

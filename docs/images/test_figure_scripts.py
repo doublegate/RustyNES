@@ -405,6 +405,11 @@ class MermaidDark(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.RM._svg_size('<svg width="100%"><marker viewBox="0 0 10 10"/></svg>')
 
+    def test_labels_may_overflow_their_box(self) -> None:
+        svg = '<svg id="d-x-light" width="10"><style>#d-x-light{}</style></svg>'
+        out = self.RM._visible_labels(svg)
+        self.assertIn("<style>#d-x-light foreignObject{overflow:visible}#d-x-light{}", out)
+
     def test_a_render_left_without_its_source_is_reported(self) -> None:
         with tempfile.TemporaryDirectory(dir=HERE) as t:
             d = Path(t)
