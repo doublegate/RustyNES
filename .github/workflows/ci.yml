@@ -1674,8 +1674,8 @@ jobs:
         # the hook and this job cannot drift apart. `git ls-files` so build
         # output and untracked scratch are never linted; the patterns are the
         # hook's `markdown` type, any case (none but `.md` is tracked today),
-        # and tracked symlinks (CLAUDE.md, GEMINI.md -> AGENTS.md) are left out
-        # as pre-commit leaves them out. The list goes through a file so a
+        # and only regular files are linted: tracked symlinks (CLAUDE.md,
+        # GEMINI.md -> AGENTS.md) are left out as pre-commit leaves them out. The list goes through a file so a
         # failing `git ls-files` fails the step rather than leaving a short list.
         run: |
           ver=$(awk '/^[[:space:]]*-[[:space:]]*repo:[[:space:]]*https:\/\/github\.com\/igorshubovych\/markdownlint-cli[[:space:]]*$/ {f=1; next}
@@ -1686,7 +1686,7 @@ jobs:
           git ls-files -z -- ':(icase)*.md' ':(icase)*.markdown' ':(icase)*.mdown' ':(icase)*.mkd' ':(icase)*.mkdn' > "$RUNNER_TEMP/md-files"
           mapfile -d '' listed < "$RUNNER_TEMP/md-files"
           files=()
-          for f in "${listed[@]}"; do [ -L "$f" ] || files+=("$f"); done
+          for f in "${listed[@]}"; do if [ -f "$f" ] && [ ! -L "$f" ]; then files+=("$f"); fi; done
           echo "${#files[@]} tracked Markdown files (${#listed[@]} listed, symlinks left out)"
           test "${#files[@]}" -gt 0
           npx --yes "markdownlint-cli@$ver" --config .markdownlint.json -- "${files[@]}"

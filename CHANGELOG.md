@@ -250,8 +250,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Documents that disagreed with the code now follow it** (`T-DOCS-PROSE-VS-CODE`,
   from the v3.8.1 diagram audit):
   - `docs/architecture.md` and `docs/frontend.md`: netplay and RetroAchievements
-    drive the core from the window thread, but their network traffic runs on the
-    `netplay-signal`, `netplay-edge`, `ra-http` and `ra-badge` worker threads.
+    drive the core from the window thread, which also owns the netplay peer's UDP
+    socket, but their HTTPS and WebSocket traffic runs on the `netplay-signal`,
+    `netplay-edge`, `ra-http` and `ra-badge` worker threads.
   - `docs/modern-features.md`: `rustynes hazards` also exits 1 on an error
     (and 2, clap's, on a usage error).
   - `docs/divergence-lens.md`: what an inconclusive answer means, in the panel's
