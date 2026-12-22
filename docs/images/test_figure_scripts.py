@@ -428,6 +428,12 @@ class MermaidDark(unittest.TestCase):
             )
             _, cfg, _ = self.RM.build(src, "dark")
             self.assertEqual(cfg["themeVariables"]["fontSize"], "18px")
+            for bad in ('"textColor": "#000"', '"lineColor": "red"', '"textColor": "rgb(0, 0, 0)"'):
+                src.write_text(
+                    '%% config: {"themeVariables": {' + bad + "}}\nflowchart TB\n", encoding="utf-8"
+                )
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    self.RM.build(src, "dark")
             src.write_text("%% config: {nope}\nflowchart TB\n", encoding="utf-8")
             with self.assertRaises(SystemExit):
                 self.RM.build(src, "light")
@@ -448,6 +454,16 @@ class MermaidDark(unittest.TestCase):
         )
         opens = [n for n, _, o in self.RM._markdown_lines(text) if o and self.RM.FENCE_RE.match(_)]
         self.assertEqual(opens, [9])
+        # A `<!--` inside a code example opens no comment: the live block after it counts.
+        text2 = "\n".join(
+            ["```text", "<!-- not a comment", "```", "```mermaid", "A --> B", "```", "-->"]
+        )
+        live = [
+            n for n, ln, o in self.RM._markdown_lines(text2) if o and self.RM.FENCE_RE.match(ln)
+        ]
+        self.assertEqual(live, [4])
+        # A prose line starting with inline code opens no fence.
+        self.assertFalse(any(o for _, _, o in self.RM._markdown_lines("```mermaid``` in prose")))
         pic = '<picture><source media="(prefers-color-scheme: dark)" srcset="a-dark.svg"><img src="a-light.svg" alt=""></picture>'
         inside = "\n".join(
             ln for _, ln, o in self.RM._markdown_lines(f"```html\n{pic}\n```") if not o

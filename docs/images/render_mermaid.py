@@ -157,6 +157,20 @@ def dark_source(text: str, unknown: set[str], kind: str = "sequenceDiagram") -> 
     return "\n".join(out)
 
 
+COLOR_KEY_RE = re.compile(r"(color|bkg|background|border|fill|line|stroke)", re.IGNORECASE)
+COLOR_VALUE_RE = re.compile(r"^\s*(#|(rgb|rgba|hsl|hsla)\s*\()", re.IGNORECASE)
+
+
+def _dark_theme_value(key: str, value: object, unknown: set[str]) -> object:
+    if not isinstance(value, str):
+        return value
+    if HEX_RE.fullmatch(value):
+        return _dark_hex(value, unknown)
+    if COLOR_VALUE_RE.match(value) or COLOR_KEY_RE.search(key):
+        unknown.add(f"{key}={value}")
+    return value
+
+
 def _merge(base: dict, extra: dict) -> dict:
     out = dict(base)
     for k, v in extra.items():
@@ -200,11 +214,9 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     background = P.PAPER
     if theme == "dark":
         unknown: set[str] = set()
-        # Only color values map (a theme variable can be a size or a font).
-        tv = {
-            k: _dark_hex(v, unknown) if isinstance(v, str) and HEX_RE.fullmatch(v) else v
-            for k, v in tv.items()
-        }
+        # Only color values map (a theme variable can be a size or a font); a
+        # color written any other way than #RRGGBB is refused, not passed through.
+        tv = {k: _dark_theme_value(k, v, unknown) for k, v in tv.items()}
         text = dark_source(text, unknown, kind)
         if unknown:
             raise SystemExit(f"{src}: colors outside the palette: {sorted(unknown)}")
@@ -331,33 +343,49 @@ def _living_markdown() -> list[str]:
 OPEN_FENCE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})")
 
 
-def _uncommented(text: str) -> str:
-    """The text with each HTML comment blanked, its line breaks kept."""
-    return re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
-
-
 def _markdown_lines(text: str) -> list[tuple[int, str, bool]]:
     """(line number, line, opens a fence) for every line outside fenced code and comments.
 
     A fence's opening line is kept (it says what the block is); the lines inside it
     and its closing line are not, so a fence quoted inside a longer one is example
-    text, not a diagram.
+    text, not a diagram. HTML comments are recognized only outside fences (a `<!--`
+    in a code example opens nothing) and are blanked, line by line.
     """
     out: list[tuple[int, str, bool]] = []
     fence: str | None = None
-    for n, ln in enumerate(_uncommented(text).split("\n"), 1):
+    in_comment = False
+    for n, raw in enumerate(text.split("\n"), 1):
+        if fence is not None:
+            m = OPEN_FENCE_RE.match(raw)
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not raw[m.end() :].strip()
+            ):
+                fence = None
+            continue
+        ln, rest = "", raw
+        while rest:
+            if in_comment:
+                end = rest.find("-->")
+                if end < 0:
+                    rest = ""
+                else:
+                    in_comment, rest = False, rest[end + 3 :]
+            else:
+                start = rest.find("<!--")
+                if start < 0:
+                    ln, rest = ln + rest, ""
+                else:
+                    ln, rest, in_comment = ln + rest[:start], rest[start + 4 :], True
         m = OPEN_FENCE_RE.match(ln)
-        if fence is None:
-            if m:
-                fence = m.group(1)
-            out.append((n, ln, bool(m)))
-        elif (
-            m
-            and m.group(1)[0] == fence[0]
-            and len(m.group(1)) >= len(fence)
-            and not ln[m.end() :].strip()
-        ):
-            fence = None
+        # A backtick fence's info string holds no backtick (CommonMark).
+        if m and m.group(1)[0] == "`" and "`" in ln[m.end() :]:
+            m = None
+        if m:
+            fence = m.group(1)
+        out.append((n, ln, bool(m)))
     return out
 
 
