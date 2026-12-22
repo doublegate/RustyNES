@@ -29,6 +29,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const post = (body) => fetch('/__result?token=' + encodeURIComponent(token), {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
 
@@ -97,12 +98,12 @@
     try {
       body = await run();
     } catch (e) {
-      body = { tag, fatal: String(e), errors: errors.slice(0, 5) };
+      body = { tag, ua: navigator.userAgent, fatal: String(e), errors: errors.slice(0, 5) };
     }
     try {
       await post(body);
     } finally {
-      if (q.get('close')) setTimeout(() => w.close(), 500);
+      if (q.get('close') === '1') setTimeout(() => w.close(), 500);
     }
   });
 })();

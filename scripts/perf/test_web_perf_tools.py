@@ -208,12 +208,42 @@ class SelfBenchHelpers(unittest.TestCase):
         row = self_bench.finish({"span_s": 0, "produced_n": 5}, True, "1", "1", {})
         self.assertIsNone(row["produced_hz"])
 
+    def test_resolve_browser_uses_path_like_popen(self):
+        self.assertTrue(os.path.isabs(self_bench.resolve_browser("sh")))
+        self.assertEqual(self_bench.resolve_browser(sys.executable), sys.executable)
+        with tempfile.TemporaryDirectory() as d:
+            for bad in [os.path.join(d, "missing"), d]:
+                with self.assertRaises(SystemExit, msg=bad):
+                    self_bench.resolve_browser(bad)
+
     def test_failure_reasons(self):
         self.assertEqual(self_bench.failure_reasons({"clean_exit": True}), [])
         self.assertEqual(
             self_bench.failure_reasons({"fatal": "x", "clean_exit": False}),
             ["fatal", "clean_exit false"],
         )
+
+    def test_finish_refuses_non_numeric_counts(self):
+        for bad in ["10", True, None, [1]]:
+            row = self_bench.finish({"span_s": bad, "produced_n": 5}, True, "1", "1", {})
+            self.assertIn("span_s", row["fatal"], bad)
+            self.assertNotIn("produced_hz", row)
+        row = self_bench.finish({}, False, "1", "1", {}, exited_early=True)
+        self.assertEqual((row["timed_out"], row["browser_exited_early"]), (False, True))
+
+    def test_check_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            work, dist = os.path.join(d, "work"), os.path.join(d, "dist")
+            rom, out = os.path.join(d, "r.nes"), os.path.join(d, "o.jsonl")
+            self_bench.check_paths(work, dist, rom, out)
+            for args in [
+                (work, os.path.join(work, "profile"), rom, out),
+                (os.path.join(dist, "w"), dist, rom, out),
+                (work, dist, os.path.join(work, "site", "r.nes"), out),
+                (work, dist, rom, os.path.join(work, "o.jsonl")),
+            ]:
+                with self.assertRaises(SystemExit, msg=args):
+                    self_bench.check_paths(*args)
 
     def test_run_failed(self):
         self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": None}))
@@ -307,7 +337,12 @@ class SelfBenchEndpoint(unittest.TestCase):
     def post(self, path, body, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:
-            conn.request("POST", path, body=body, headers=headers or {})
+            conn.request(
+                "POST",
+                path,
+                body=body,
+                headers={"Content-Type": "application/json", **(headers or {})},
+            )
             return conn.getresponse().status
         finally:
             conn.close()
@@ -338,14 +373,37 @@ class SelfBenchEndpoint(unittest.TestCase):
             ("/__result?token=tok", b"not json", 400),
             ("/__result?token=tok", b"\xff\xfe", 400),
             ("/__result?token=%C3%A9", b"{}", 403),
+            ("/__result?token=tok", b'{"span_s": NaN}', 400),
+            ("/__result?token=tok", b'{"span_s": Infinity}', 400),
         ]
         for path, body, want in cases:
             self.assertEqual(self.post(path, body), want, (path, body))
         self.assertEqual(self.post("/__result?token=tok", b"", {"Content-Length": "0"}), 400)
         too_big = str(self_bench.MAX_RESULT_BYTES + 1)
         self.assertEqual(self.post("/__result?token=tok", b"{}", {"Content-Length": too_big}), 413)
+        # A text/plain or form post (what another site can send without a
+        # preflight) and a cross-site fetch are refused before the token.
+        self.assertEqual(
+            self.post("/__result?token=tok", b"{}", {"Content-Type": "text/plain"}), 415
+        )
+        self.assertEqual(
+            self.post("/__result?token=tok", b"{}", {"Sec-Fetch-Site": "cross-site"}), 403
+        )
         self.assertFalse(self.done.is_set())
         self.assertEqual(self.result, {})
+
+    def test_served_files_refuse_other_origins(self):
+        with open(os.path.join(self.tmp.name, "x.js"), "w") as f:
+            f.write("1")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", "/x.js")
+            r = conn.getresponse()
+            r.read()
+            self.assertEqual(r.getheader("Cross-Origin-Resource-Policy"), "same-origin")
+            self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+        finally:
+            conn.close()
 
 
 class ProfileMath(unittest.TestCase):

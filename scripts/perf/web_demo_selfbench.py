@@ -182,7 +182,9 @@ def page_url(port: int, warm: float, secs: float, ready: float, tag: str, close:
     return f"http://127.0.0.1:{port}/RustyNES/?{urllib.parse.urlencode(q)}"
 
 
-def finish(result: dict, ok: bool, la0: str, la1: str, extra: dict) -> dict:
+def finish(
+    result: dict, ok: bool, la0: str, la1: str, extra: dict, exited_early: bool = False
+) -> dict:
     """The row written to ``--out``: the driver's counts plus what the script knows.
 
     A run that never posted keeps ``timed_out`` true and no rates, so it cannot
@@ -190,14 +192,41 @@ def finish(result: dict, ok: bool, la0: str, la1: str, extra: dict) -> dict:
     keys, so ``tag`` is the script's own even when the page posted nothing.
     """
     row = dict(result)
-    row.update({"timed_out": not ok, "loadavg_start": la0, "loadavg_end": la1})
+    row.update(
+        {
+            # A browser that died at once did not time out.
+            "timed_out": not ok and not exited_early,
+            "browser_exited_early": exited_early,
+            "loadavg_start": la0,
+            "loadavg_end": la1,
+        }
+    )
     row.update(extra)
     if ok and not row.get("fatal"):
+        bad = [k for k in COUNT_KEYS if k in row and not is_number(row[k])]
+        if bad:
+            row["fatal"] = "the driver posted non-numeric " + ", ".join(bad)
+            for k in bad:
+                row[k] = None
+            return row
         span = row.get("span_s") or 0
         for k in ("present", "raf", "produced"):
             n = row.get(f"{k}_n")
             row[f"{k}_hz"] = round(n / span, 2) if span > 0 and n is not None else None
     return row
+
+
+COUNT_KEYS = ("span_s", "present_n", "raf_n", "produced_n")
+
+
+def reject_constant(name: str) -> None:
+    """``json.loads`` hook: NaN and Infinity are not JSON, and not a count."""
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def is_number(x: object) -> bool:
+    """A finite int or float, and not a bool (which is an int in Python)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def run_failed(row: dict) -> bool:
@@ -210,6 +239,15 @@ def failure_reasons(row: dict) -> list[str]:
     out = [k for k in ("timed_out", "fatal", "browser_exited_early") if row.get(k)]
     out += [f"{k} false" for k in ("clean_exit", "profile_written") if row.get(k) is False]
     return out
+
+
+def resolve_browser(name: str) -> str:
+    """The browser executable: a path, or a bare name looked up on PATH as
+    ``Popen`` would (``firefox``), so a missing one fails before the run."""
+    found = shutil.which(name)
+    if found is None:
+        raise SystemExit(f"--firefox: {name} is not an executable file or a command on PATH")
+    return found
 
 
 def loadavg() -> str:
@@ -245,6 +283,21 @@ def probe_script(token: str, driver: str) -> str:
     return f"window.__selfbenchToken = {json.dumps(token)};\n{load_init_js()};\n{driver}"
 
 
+def check_paths(work: str, dist: str, rom: str, out: str) -> None:
+    """Refuse a layout in which the run would write into, or delete, its inputs.
+
+    The run replaces ``<work>/site`` and ``<work>/profile`` and writes a lock
+    file into ``--work``, so ``--work`` and ``--dist`` must not contain each
+    other, and neither the ROM nor ``--out`` may lie inside ``--work``.
+    """
+    if overlaps(work, dist):
+        raise SystemExit("--work and --dist must not contain each other")
+    real_work = os.path.realpath(work)
+    for name, path in (("--rom", rom), ("--out", out)):
+        if os.path.commonpath([real_work, os.path.realpath(path)]) == real_work:
+            raise SystemExit(f"{name} must not lie inside --work")
+
+
 def prepare_site(dist: str, site: str, token: str) -> None:
     """Copy ``dist`` to ``site`` and add the probes and driver as the first script."""
     index = os.path.join(dist, "RustyNES", "index.html")
@@ -266,16 +319,19 @@ def prepare_site(dist: str, site: str, token: str) -> None:
         os.open(js, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w", encoding="utf-8"
     ) as f:
         f.write(probe_script(token, driver))
+    os.chmod(js, 0o600)  # O_CREAT keeps an existing file's mode
 
 
 def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: threading.Event):
     """Serve ``site`` and the ROM at ``/__rom``; take one result at ``/__result``.
 
-    The result must carry this run's token (``?token=``, from the injected
-    script), so a POST from any
+    The result must be a same-origin ``application/json`` POST carrying this
+    run's token (``?token=``, from the injected script), so a POST from any
     other page on the host is refused, and must be one JSON object of at most
     ``MAX_RESULT_BYTES``. The first accepted result wins; the lock makes the
-    check-and-store atomic across the server's threads.
+    check-and-store atomic across the server's threads. This guards a run
+    against other web pages in a browser on the host; it does not guard
+    against another local user, who can fetch the token over loopback.
     """
     lock = threading.Lock()
 
@@ -294,6 +350,10 @@ def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: thre
 
         def end_headers(self):
             self.send_header("Cache-Control", "no-store")
+            # Another site's page may not load these (the token is in
+            # selfbench.js) or sniff them into another type.
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("X-Content-Type-Options", "nosniff")
             super().end_headers()
 
         def do_GET(self):
@@ -311,6 +371,16 @@ def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: thre
             if parts.path != "/__result":
                 self.send_error(404)
                 return
+            # The driver's request is same-origin with a JSON body: anything
+            # else (a form or text/plain post from another site) is refused
+            # before the token is even looked at.
+            if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                self.send_error(403)
+                return
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                self.send_error(415)
+                return
             got = urllib.parse.parse_qs(parts.query).get("token", [""])[0]
             if not secrets.compare_digest(got.encode(), token.encode()):
                 self.send_error(403)
@@ -327,8 +397,8 @@ def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: thre
                 self.send_error(413)
                 return
             try:
-                body = json.loads(self.rfile.read(n))
-            except (json.JSONDecodeError, UnicodeDecodeError):
+                body = json.loads(self.rfile.read(n), parse_constant=reject_constant)
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
                 body = None
             if not isinstance(body, dict):
                 self.send_error(400, "expected one JSON object")
@@ -386,7 +456,9 @@ def stop(proc: subprocess.Popen) -> None:
         proc.wait()
     # A launcher that exits while its children run on leaves them in the group.
     if signal_group(proc.pid, signal.SIGTERM):
-        time.sleep(5)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and signal_group(proc.pid, 0):
+            time.sleep(0.2)
         signal_group(proc.pid, signal.SIGKILL)
 
 
@@ -403,11 +475,12 @@ def work_lock(work: str):
             f"{path} exists: another run is using --work (remove it if none is)"
         ) from None
     try:
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
+        with os.fdopen(fd, "w") as f:
+            f.write(str(os.getpid()))
         yield
     finally:
-        os.unlink(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
 
 
 def profile_outcome(env_extra: dict, started: float) -> bool | None:
@@ -453,17 +526,17 @@ def main() -> int:
         raise SystemExit(
             "--timeout must exceed --ready + --warm + --secs (the WebGL2 path waits --ready)"
         )
-    if not 1 <= a.port <= 65535:
-        raise SystemExit("--port: 1 to 65535")
+    if not 0 <= a.port <= 65535:
+        raise SystemExit("--port: 0 (any free port) to 65535")
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
-    if not (os.path.isfile(a.firefox) and os.access(a.firefox, os.X_OK)):
-        raise SystemExit(f"--firefox: {a.firefox} is not an executable")
+    resolve_browser(a.firefox)  # fail before any work, not after it
     out_dir = os.path.dirname(os.path.abspath(a.out))
     if not os.path.isdir(out_dir) or not os.access(out_dir, os.W_OK):
         raise SystemExit(f"--out: {out_dir} is not a writable directory")
     if os.path.exists(a.out) and not (os.path.isfile(a.out) and os.access(a.out, os.W_OK)):
         raise SystemExit(f"--out: {a.out} exists and is not a writable file")
+    check_paths(a.work, a.dist, a.rom, a.out)
     prefs = {**BASE_PREFS, **parse_kv(a.pref, "--pref", as_pref=True)}
     if a.close:
         prefs["dom.allow_scripts_to_close_windows"] = True
@@ -489,10 +562,11 @@ def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
     result: dict = {}
     done = threading.Event()
     httpd = serve(site, a.port, rom, token, result, done)
-    cmd = [a.firefox, "-no-remote", "-new-instance", "-profile", profile]
+    cmd = [resolve_browser(a.firefox), "-no-remote", "-new-instance", "-profile", profile]
     if a.headless:
         cmd.append("-headless")
-    cmd.append(page_url(a.port, a.warm, a.secs, a.ready, a.tag, a.close))
+    port = httpd.server_address[1]  # the bound one, so --port 0 works
+    cmd.append(page_url(port, a.warm, a.secs, a.ready, a.tag, a.close))
     la0 = la1 = loadavg()
     started = time.time()
     ok = exited_early = False
@@ -535,16 +609,14 @@ def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
             "env_extra": a.env,
             "headless": a.headless,
             "firefox": os.path.basename(a.firefox),
-            "browser_exited_early": exited_early,
-            # A browser that died at once did not time out.
-            "timed_out": not ok and not exited_early,
             "clean_exit": clean_exit,
             "returncode": returncode,
             "profile_written": profile_outcome(env_extra, started),
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
+        exited_early=exited_early,
     )
-    line = json.dumps(row)
+    line = json.dumps(row, allow_nan=False)
     print(line, flush=True)
     with open(a.out, "a", encoding="utf-8") as f:
         f.write(line + "\n")
