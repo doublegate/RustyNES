@@ -95,8 +95,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
     Playwright's build (148, so the version differs too) on the same loaded
     machine. Its profile has the same shape as Chrome's. Nothing in the demo
     needed a fix for that. One point stays open, in
-    `T-WEB-FIREFOX-WEBGL-CADENCE`: on the WebGL2 path, Firefox's default on
-    Linux, the browser's frame callbacks ran only 31 to 44 times a second
+    `T-WEB-FIREFOX-WEBGL-CADENCE`: on the WebGL2 path, which Firefox took on
+    the Linux test machine, the browser's frame callbacks ran only 31 to 44 times a second
     while the demo emulated 59; whether fewer pictures reach the screen needs
     a quiet machine.
     `docs/performance.md` says how Firefox's speed must be measured instead,

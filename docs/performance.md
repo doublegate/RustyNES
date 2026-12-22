@@ -2154,7 +2154,7 @@ page could end the run. Each configuration
 ran twice, interleaved. The figures below are emulated frames a second, one
 per round:
 
-| Browser (unautomated, headed unless noted) | WebGL2 (the Linux default) | WebGPU (`dom.webgpu.enabled`) | Headless, WebGL2 | Baseline compiler only (headed, WebGL2) |
+| Browser (unautomated, headed unless noted) | WebGL2 (the default on this host) | WebGPU (`dom.webgpu.enabled`) | Headless, WebGL2 | Baseline compiler only (headed, WebGL2) |
 | --- | --- | --- | --- | --- |
 | Mozilla Firefox 162.0.1 | 59.29 / 59.28 | 60.74 / 58.70 | 59.30 / 59.64 | 51.89 / 52.32 |
 | Playwright's Firefox 148.0.2 | 17.22 / 19.46 | 24.82 / 15.87 | 17.69 / 20.18 | 17.33 / 19.31 |
@@ -2171,9 +2171,9 @@ makes it slow: the build is slow without it.
 **The build has no optimising WebAssembly compiler.** With the baseline compiler
 turned off (`javascript.options.wasm_baselinejit` false), which leaves only the
 optimising one (Ion), Mozilla's Firefox ran the demo at 53.33 frames a second.
-That was a single run, at load 18-19, and was not repeated; whether its gap to
-the default's 59.3 is load or Ion compiling every function up front was not
-separated. Playwright's build failed to start it: `no WebAssembly compiler available`.
+That was a single run, at load 18-19, and was not repeated, so its gap to
+the default's 59.3 is not explained; compiling every function up front ends
+before the warm-up, so it is not that, and load noise was not ruled out. Playwright's build failed to start it: `no WebAssembly compiler available`.
 That happened driven by Playwright and unautomated alike. Turning the optimising
 compiler off (`javascript.options.wasm_optimizingjit` false) changed nothing in
 Playwright's build (the last column). In Mozilla's Firefox it cut the rate from
@@ -2254,8 +2254,11 @@ probe counts callbacks, not pictures, and was taken at load 14-20. Whether a
 user sees fewer than 60 pictures a second on Firefox's WebGL2 path needs an
 idle host. That point is outside this ticket.
 
-**WebGPU in Firefox.** Firefox 162 on Linux does not offer WebGPU by default
-(`navigator.gpu` was absent), so a Linux user of Firefox gets the WebGL2 path.
+**WebGPU in Firefox.** On this Linux host, Firefox 162 with default
+preferences did not offer WebGPU (`navigator.gpu` was absent), so the demo took
+the WebGL2 path. Whether that is Firefox's Linux default or a block for this
+GPU and driver was not checked; either way a Linux user of Firefox may get the
+WebGL2 path.
 Mozilla shipped WebGPU on Windows first, in Firefox 141
 ([intent to ship](https://groups.google.com/a/mozilla.org/g/dev-platform/c/21W7YWSvYIM)),
 and has since announced it for macOS on ARM64. With `dom.webgpu.enabled`
