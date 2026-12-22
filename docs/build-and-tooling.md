@@ -269,6 +269,78 @@ python3 -m http.server -d site 8000   # http://localhost:8000/ (the footer links
 `zensical build --strict`: a broken link or a missing image fails the build. CI runs the same
 script in `web.yml`.
 
+### Figure viewer
+
+A figure, plot or graph clicked on a handbook page opens in a full-window view that zooms (mouse
+wheel, pinch, `+` / `-`, double-click) and pans (drag, arrow keys); `0` or **Fit** resets it, and
+Esc, the close button or a click beside the figure closes it (T-DOCS-FIGURE-LIGHTBOX, v3.8.1). It
+is our own script and stylesheet, `docs/javascripts/figure-zoom.js` and
+`docs/stylesheets/figure-zoom.css`, listed in `mkdocs.yml` (`extra_javascript`, `extra_css`) and
+served with the site; nothing is fetched from another host.
+
+- **Which images.** Images inside the page's article whose path lies under `images/`
+  (`docs/images/**`), unless inside a link or marked with the class `no-zoom`. The header logo,
+  favicons, emoji icons and badges are outside that set.
+- **Light and dark.** Of a figure's two files the theme shows one (`#only-light` / `#only-dark`,
+  `scripts/site_theme_images.py`); a hidden image can be neither clicked nor focused, and the
+  viewer shows the file of the image that was clicked, so the enlarged figure matches the palette.
+  The viewer's colours are the theme's variables.
+- **Instant navigation.** Each page's figures are bound from Zensical's `document$` observable
+  (the page-change signal of `navigation.instant`), and a viewer still open is closed when the page
+  changes.
+- **Accessibility.** Each figure is a focusable button (`role="button"`, `tabindex="0"`, an
+  `aria-label` built from its alt text; Enter or Space opens it). The viewer is a modal
+  `<dialog>`: focus stays inside, the page behind is inert, Esc closes it and focus returns to the
+  figure. Binding moves nothing on the page.
+
+Why not a library (researched 2026-12-21 against Zensical 0.1.7):
+
+| Option | Outcome |
+| --- | --- |
+| Zensical's GLightbox integration (the `glightbox` Markdown extension; its theme bundle loads GLightbox 3) | Rejected. GLightbox zooms by a click only, only up to the file's natural size, and never with the wheel (pinch on touch screens only); the figures are SVGs drawn at the size they are shown, so there is nothing to zoom into. Its loader also fetches GLightbox from `unpkg.com` at run time. |
+| PhotoSwipe 5 (MIT) | Meets the gestures, but needs every image's pixel size in the page beforehand, ships as ES modules, and is about 60 KB of third-party code to vendor and keep current. |
+| medium-zoom plus a pan library | Two libraries for what one dialog does; medium-zoom has no zoom beyond fit. |
+| Our own `<dialog>` (chosen) | About 500 lines of script and 140 of CSS under the project's licence. The platform dialog supplies focus trapping, inertness and Esc; an SVG is redrawn at each zoom step (layout size, not a scale transform), so it stays sharp. |
+
+`scripts/build_docs_site.py` also fails the build if a page carries a `.glightbox` anchor while the
+theme bundle would load GLightbox from `unpkg.com`, so switching the extension on unnoticed cannot
+add a third-party fetch that no page's HTML shows.
+
+## The API documentation's theme
+
+The rustdoc at `/api/` wears the handbook's look (T-DOCS-API-THEME, v3.8.1): indigo and red, the
+handbook's light (`default`) and dark (`slate`) colours, Inter and JetBrains Mono, and the RustyNES
+emblem and favicon. Only the Pages build applies it: `web.yml` runs
+`cargo doc --workspace --no-deps` with the two flags `scripts/rustdoc_theme.py flags` prints,
+
+- `--extend-css assets/rustdoc/rustynes-theme.css` (rustdoc copies it to `api/theme.css` and links
+  it after its own stylesheet), and
+- `--html-in-header assets/rustdoc/rustynes-head.html` (swaps rustdoc's favicon for the handbook's),
+
+and `scripts/rustdoc_theme.py assemble _site` then places the logo, the favicon and
+`rustynes-fonts.css` (an import of the handbook's self-hosted font stylesheet) in `_site/api/`.
+`ci.yml`'s gate (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`) and a local
+`cargo doc` are unchanged and keep rustdoc's own look.
+
+The stylesheet re-colours rustdoc's built-in `light` and `dark` themes rather than adding two of
+its own. A custom theme becomes the default only through `--default-theme`, which also switches off
+rustdoc's "use system theme", and naming the preferred light and dark themes takes
+`--default-setting`, which is unstable (`-Z unstable-options`) and refused on the pinned toolchain.
+Re-coloured, rustdoc's default still follows the reader's system setting, and the theme picker
+keeps working (`light` and `dark` are the RustyNES colours, `ayu` stays rustdoc's own).
+
+Rustdoc's CSS variables and selectors are not a stable interface, so `web.yml` runs
+`scripts/rustdoc_theme.py check` on every build, pull requests included: it documents a one-line
+crate with the pinned rustdoc and the same flags, and fails if a variable the theme sets is not one
+rustdoc defines, a class, id or custom element its selectors name is not one rustdoc styles, or a selector or page element
+it relies on is gone (`scripts/test_rustdoc_theme.py` covers it). With JavaScript off, rustdoc
+picks dark by the system setting in its `noscript.css`; the theme repeats its dark colours for that
+case, and a test keeps the two dark blocks equal. A missing font stylesheet at assembly only warns.
+
+What does not match exactly: rustdoc still preloads its own fonts (it names them in every page, and
+Chrome then reports them unused), and Inter's semibold is drawn from the weights the handbook self-hosts. The sidebar's crate block
+stands in for the handbook's indigo header; rustdoc has no page-wide header bar to colour.
+
 ## Open questions
 
 - **MSRV bumps.** Plan: bump only when a dependency requires it; document in `CHANGELOG.md`.

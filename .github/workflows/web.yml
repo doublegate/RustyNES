@@ -44,6 +44,10 @@ on:
       - "scripts/site_theme_images.py"
       - "scripts/test_build_docs_site.py"
       - "scripts/docs-site-requirements.txt"
+      # The API documentation's theme (T-DOCS-API-THEME).
+      - "assets/rustdoc/**"
+      - "scripts/rustdoc_theme.py"
+      - "scripts/test_rustdoc_theme.py"
       - "PRIVACY.md"
       - "scripts/render_privacy.py"
       - "LICENSE"
@@ -72,6 +76,10 @@ on:
       - "scripts/site_theme_images.py"
       - "scripts/test_build_docs_site.py"
       - "scripts/docs-site-requirements.txt"
+      # The API documentation's theme (T-DOCS-API-THEME).
+      - "assets/rustdoc/**"
+      - "scripts/rustdoc_theme.py"
+      - "scripts/test_rustdoc_theme.py"
       - "PRIVACY.md"
       - "scripts/render_privacy.py"
       - "LICENSE"
@@ -192,12 +200,31 @@ jobs:
             test -f "${name}" || { echo "::error::index.html names ${name}, which is not in dist/"; exit 1; }
           done <<< "${names}"
 
+      # The API documentation wears the handbook's colours, fonts and logo
+      # (T-DOCS-API-THEME, v3.8.1; assets/rustdoc/). Its stylesheet names
+      # rustdoc's CSS variables and selectors, which are not a stable
+      # interface, so this checks them against the pinned rustdoc on every
+      # run, pull requests included: it documents a one-line crate (about a
+      # second, nothing compiled) instead of the workspace.
+      - name: Check the API documentation's theme against this rustdoc
+        # The tests skip their live check where no rustdoc is installed, so
+        # the check also runs on its own and fails loudly instead.
+        run: |
+          python3 -B scripts/test_rustdoc_theme.py
+          python3 -B scripts/rustdoc_theme.py check
+
       - name: Build the workspace API docs (rustdoc)
         if: env.IS_PR != 'true'
         # --no-deps keeps it to our own crates. No -D warnings here: the lint
         # job in ci.yml already gates rustdoc, so the Pages build only needs the
-        # HTML and must not fail the deploy on a doc nit.
-        run: cargo doc --workspace --no-deps
+        # HTML and must not fail the deploy on a doc nit. The theme's two flags
+        # (`--extend-css`, `--html-in-header`; scripts/rustdoc_theme.py flags)
+        # apply here only: ci.yml's gate and a local `cargo doc` keep rustdoc's
+        # own look.
+        run: |
+          RUSTDOCFLAGS="$(python3 -B scripts/rustdoc_theme.py flags)"
+          export RUSTDOCFLAGS
+          cargo doc --workspace --no-deps
 
       # The handbook is built by Zensical (T-DOCS-ZENSICAL, v3.8.1; Material
       # for MkDocs until then, which reaches end of life on 2027-05-05). Its
@@ -284,6 +311,12 @@ jobs:
           <title>RustyNES API documentation</title>
           <a href="rustynes_core/index.html">RustyNES API documentation</a>
           HTML
+          # The files the API theme's stylesheet refers to: the handbook's
+          # header logo and favicon, and an import of its self-hosted fonts
+          # (named by a content hash, so found here). Fails if the rustdoc was
+          # built without the theme; a missing font stylesheet only warns, so
+          # it cannot hold back the deploy.
+          python3 -B scripts/rustdoc_theme.py assemble _site
 
       - name: Upload Pages artifact (demo + docs)
         if: env.IS_PR != 'true'

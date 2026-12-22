@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pathspec
@@ -226,6 +227,33 @@ _FETCHING_LINK = re.compile(
 )
 
 
+# Any remote URL naming GLightbox (its script or its stylesheet, on any host).
+_REMOTE_GLIGHTBOX = re.compile(r"""(?:https?:)?//[^"'`\s)]*glightbox""", re.IGNORECASE)
+
+
+class _ClassFinder(HTMLParser):
+    def __init__(self, name: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.name = name
+        self.found = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if key == "class" and value and self.name in value.split():
+                self.found = True
+
+
+def _has_class(html: str, name: str) -> bool:
+    """True when some element's class attribute holds the token ``name``.
+
+    Parsed as HTML, so any quoting counts, and markup shown as text (a code
+    block's escaped ``&lt;a class=...&gt;``, a comment) does not."""
+    finder = _ClassFinder(name)
+    finder.feed(html)
+    finder.close()
+    return finder.found
+
+
 def third_party_assets(site: Path) -> list[str]:
     """Every asset a built page would fetch from another host, as ``page: host``.
 
@@ -247,10 +275,26 @@ def third_party_assets(site: Path) -> list[str]:
         for p in site.rglob("*.html")
     ):
         found.append("assets/javascripts: no theme bundle found to check Mermaid in")
+    # The theme bundle also loads GLightbox from unpkg.com at run time, on any
+    # page holding a `.glightbox` anchor (Zensical's `glightbox` extension
+    # writes them). The handbook's figure viewer is its own
+    # (docs/javascripts/figure-zoom.js), so such an anchor means the extension
+    # was switched on, and the fetch would not show in any page's HTML.
+    lightbox = [
+        p.relative_to(site).as_posix()
+        for p in sorted(site.rglob("*.html"))
+        if _has_class(p.read_text(encoding="utf-8", errors="replace"), "glightbox")
+    ]
     for bundle in bundles:
+        rel = bundle.relative_to(site).as_posix()
         text = bundle.read_text(encoding="utf-8", errors="replace")
         if "mermaid.min.js" in text and "assets/external/unpkg.com/mermaid" not in text:
-            found.append(f"{bundle.relative_to(site).as_posix()}: Mermaid not self-hosted")
+            found.append(f"{rel}: Mermaid not self-hosted")
+        # Its script and its stylesheet are two URLs, each localized or not.
+        if lightbox and _REMOTE_GLIGHTBOX.search(text):
+            found.append(f"{rel}: GLightbox not self-hosted (used by {lightbox[0]})")
+    if lightbox and not bundles:
+        found.append(f"assets/javascripts: no theme bundle found to check GLightbox in ({lightbox[0]})")
     return found
 
 

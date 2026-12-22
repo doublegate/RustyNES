@@ -171,6 +171,23 @@ Each release section opens with a theme in its heading, and the longest ones wit
   plot's, so the cartridge yellow no longer sits next to the current release's
   orange point; `docs/images/STYLE.md` states it as a rule for release-progress
   series instead of an exception (S5.12).
+- **A handbook figure opens in a zoomable view when clicked**
+  (`T-DOCS-FIGURE-LIGHTBOX`, maintainer, 2026-12-21). The mouse wheel, a pinch,
+  `+` / `-` or a double-click zooms; dragging or the arrow keys pan; Esc, the
+  close button or a click beside the figure closes it. The view shows the light
+  or the dark file of a figure, whichever the page shows, in the page's colours,
+  and keeps working across the handbook's instant page changes. It is the
+  project's own small script on the platform's `<dialog>`, served with the site;
+  Zensical's GLightbox integration zooms neither with the wheel nor past a
+  file's own size, and loads from another host (`docs/build-and-tooling.md`,
+  "Figure viewer").
+- **The API documentation wears the handbook's look** (`T-DOCS-API-THEME`):
+  its light and dark colours, indigo and red, Inter and JetBrains Mono, and the
+  RustyNES emblem and favicon, following the reader's system setting as before
+  (rustdoc's picker still offers `light`, `dark` and `ayu`). Only the Pages
+  build applies it; `cargo doc` elsewhere is unchanged. `web.yml` checks the
+  stylesheet against the pinned rustdoc on every pull request
+  (`scripts/rustdoc_theme.py`).
 
 ### Fixed
 
