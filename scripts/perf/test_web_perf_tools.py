@@ -87,6 +87,13 @@ class BenchMath(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 bench.parse_variants([f"a={d}", f"a={d}"])
 
+    def test_speed_note_only_for_playwright_firefox(self):
+        note = bench.speed_note("firefox")
+        self.assertIsNotNone(note)
+        self.assertIn("T-WEB-FIREFOX-SLOW", note)
+        self.assertIsNone(bench.speed_note("chrome"))
+        self.assertIsNone(bench.speed_note("chromium"))
+
     def test_cpu_deltas_per_process(self):
         before = {("renderer", 1): 10.0, ("renderer", 2): 5.0, ("gpu", 3): 1.0}
         # Renderer 2 exited inside the window; renderer 4 started in it.

@@ -40,6 +40,15 @@ What it does NOT prove
   (the adapter is printed: ``nvidia|ampere`` is real, ``google|swiftshader``
   is not).
 * Playwright's Firefox is its own build of Firefox, not the one users run.
+  Its 148.0.2 build (measured 2026-12-22) runs WebAssembly without the
+  optimising compiler, with or without automation attached, and slower still
+  than Mozilla's Firefox does with that compiler turned off (why was not
+  established). On one loaded host (load 14-28) it gave about a third of the
+  frame rate of Mozilla's Firefox 162, with a core that cost about 4.9 times
+  as much per frame (T-WEB-FIREFOX-SLOW, ``docs/performance.md``).
+  ``--browser firefox`` figures describe page behaviour (errors, configure
+  calls, canvas size), not speed. Re-check this if Playwright's Firefox
+  changes version.
 * One machine. No comparison between two runs at different load levels is
   valid on the wall-time columns.
 
@@ -65,6 +74,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 
@@ -197,6 +207,21 @@ def cpu_deltas(before: dict, after: dict) -> dict:
 def is_error_message(kind: str, text: str) -> bool:
     """A console message worth reporting: an error, or a Rust panic's text."""
     return kind == "error" or "panicked at" in text
+
+
+def speed_note(browser: str) -> str | None:
+    """The warning printed for a browser whose frame rates are not its users'.
+
+    Playwright's Firefox runs WebAssembly without the optimising compiler
+    (T-WEB-FIREFOX-SLOW), so its rates describe that build, not Firefox.
+    """
+    if browser == "firefox":
+        return (
+            "note: Playwright's Firefox (148.0.2 when measured) runs WebAssembly "
+            "without its optimising compiler, and slower than that alone explains; "
+            "its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)"
+        )
+    return None
 
 
 def parse_variants(specs: list[str]) -> list[tuple[str, str]]:
@@ -395,6 +420,10 @@ def main() -> None:
         os.makedirs(a.profile_dir, exist_ok=True)
     # Imported here so --help and the argument checks work without Playwright.
     from playwright.sync_api import sync_playwright
+
+    note = speed_note(a.browser)
+    if note:
+        print(note, file=sys.stderr)
 
     servers = {}
     try:

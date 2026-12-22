@@ -85,6 +85,23 @@ Each release section opens with a theme in its heading, and the longest ones wit
   - The demo before v3.8.1 did not draw a picture in Chrome, so there is no
     faster older version to go back to.
   - All of these figures were taken on a heavily loaded machine.
+  - **Firefox emulates the demo at full speed** (`T-WEB-FIREFOX-SLOW`). The 10
+    frames a second first measured in Firefox came from the Firefox build that
+    Playwright installs. That build runs WebAssembly without its optimising
+    compiler, with or without automation attached, and about three times
+    slower than Mozilla's Firefox does with that compiler turned off (why was
+    not established). Mozilla's Firefox 162 ran the demo at 58.7 to 60.7
+    emulated frames a second on WebGL2 and on WebGPU, against 15.9 to 24.8 for
+    Playwright's build (148, so the version differs too) on the same loaded
+    machine. Its profile has the same shape as Chrome's. Nothing in the demo
+    needed a fix for that. One point stays open, in
+    `T-WEB-FIREFOX-WEBGL-CADENCE`: on the WebGL2 path, which Firefox took on
+    the Linux test machine, the browser's frame callbacks ran only 31 to 44 times a second
+    while the demo emulated 59; whether fewer pictures reach the screen needs
+    a quiet machine.
+    `docs/performance.md` says how Firefox's speed must be measured instead,
+    and `web_demo_bench.py --browser firefox` now notes that its frame rates
+    are not Firefox's.
 
 ### Changed
 

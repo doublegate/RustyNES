@@ -438,8 +438,8 @@ z
    <g id="patch_11">
     <path d="M 300.827092 276.202359
 L 323.264155 276.202359
-L 323.264155 160.937275
-L 300.827092 160.937275
+L 323.264155 156.820664
+L 300.827092 156.820664
 z
 " clip-path="url(#p5c530a856b)" style="fill: #17874a"/>
    </g>
@@ -604,10 +604,10 @@ z
 " clip-path="url(#p5c530a856b)" style="fill: url(#h2319a148d9); stroke: #58575e; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_32">
-    <path d="M 300.827092 160.937275
-L 323.264155 160.937275
-L 323.264155 84.779986
-L 300.827092 84.779986
+    <path d="M 300.827092 156.820664
+L 323.264155 156.820664
+L 323.264155 80.663376
+L 300.827092 80.663376
 z
 " clip-path="url(#p5c530a856b)" style="fill: url(#h2319a148d9); stroke: #58575e; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
@@ -702,8 +702,8 @@ z
    <g id="patch_44">
     <path d="M 637.383036 259.735919
 L 659.820099 259.735919
-L 659.820099 189.753546
-L 637.383036 189.753546
+L 659.820099 187.695241
+L 637.383036 187.695241
 z
 " clip-path="url(#p5c530a856b)" style="fill: url(#h2319a148d9); stroke: #58575e; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
@@ -742,7 +742,7 @@ L 688.988281 276.202359
     <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="283.999295" y="57.283819" transform="rotate(-0 283.999295 57.283819)">97/105</text>
    </g>
    <g id="text_39">
-    <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="312.045624" y="81.98348" transform="rotate(-0 312.045624 81.98348)">56/93</text>
+    <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="312.045624" y="77.86687" transform="rotate(-0 312.045624 77.86687)">58/95</text>
    </g>
    <g id="text_40">
     <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="340.091953" y="263.114327" transform="rotate(-0 340.091953 263.114327)">0/5</text>
@@ -778,10 +778,10 @@ L 688.988281 276.202359
     <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="620.555239" y="269.289243" transform="rotate(-0 620.555239 269.289243)">0/2</text>
    </g>
    <g id="text_51">
-    <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="648.601568" y="186.957039" transform="rotate(-0 648.601568 186.957039)">8/42</text>
+    <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="648.601568" y="184.898734" transform="rotate(-0 648.601568 184.898734)">8/43</text>
    </g>
    <g id="text_52">
-    <text style="font-weight: 700; font-size: 10.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="47.288281" y="15.178359" transform="rotate(-0 47.288281 15.178359)">to-dos/ROADMAP.md: 326 Ticket Rows by Release Slot (Label: Done/Total)</text>
+    <text style="font-weight: 700; font-size: 10.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #24242b" x="47.288281" y="15.178359" transform="rotate(-0 47.288281 15.178359)">to-dos/ROADMAP.md: 329 Ticket Rows by Release Slot (Label: Done/Total)</text>
    </g>
    <g id="legend_1">
     <g id="patch_47">
