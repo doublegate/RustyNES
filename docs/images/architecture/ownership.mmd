@@ -1,17 +1,17 @@
 %% SPDX-FileCopyrightText: 2026 DoubleGate
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/architecture.md, "Ownership". Render: python3 docs/images/render_mermaid.py
-%% config: {"flowchart": {"wrappingWidth": 400}}
+%% config: {"flowchart": {"wrappingWidth": 220}}
 flowchart TB
 NES["Nes"] --> CPU["Cpu<br/>(registers, master_clock)"]
 NES --> BUS["SystemBus<br/>(cycle counter, open bus, DMA engine)"]
 BUS --> PPU["Ppu"]
 BUS --> APU["Apu"]
-BUS --> MAP["Box&lt;dyn Mapper&gt;<br/>(cartridge, PRG/CHR, IRQ counters)"]
-BUS --> RAM["2 KiB Work RAM"]
-BUS --> CTL["Controllers and<br/>Expansion Devices"]
+BUS --> MAP["Box&lt;dyn Mapper&gt;<br/>(cartridge, PRG/CHR,<br/>IRQ counters)"]
+BUS --> RAM["2 KiB<br/>Work RAM"]
+BUS --> CTL["Controllers<br/>and Expansion<br/>Devices"]
 CPU -. "borrows &mut SystemBus<br/>for each instruction" .-> BUS
-PPU -. "PpuBus: CHR, nametables,<br/>A12 / scanline / vblank hooks" .-> MAP
+PPU -. "PpuBus: CHR,<br/>nametables,<br/>A12 / scanline /<br/>vblank hooks" .-> MAP
 %% style: subject classes and areas (docs/images/STYLE.md)
 class NES,BUS bus
 class CPU cpu

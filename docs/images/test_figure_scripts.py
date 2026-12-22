@@ -514,5 +514,71 @@ class MermaidDark(unittest.TestCase):
         self.assertFalse(unknown)
 
 
+class EmbeddedFont(unittest.TestCase):
+    """embed_font.py and the checks render_mermaid.py adds with it (T-DOCS-MERMAID-FONTS)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.RM = _load("render_mermaid", HERE / "render_mermaid.py")
+        cls.EF = cls.RM.EF
+
+    SVG = '<svg id="d-x-light" width="10"><style>#d-x-light{}</style><p>Ab</p></svg>'
+
+    def test_a_face_is_embedded_only_where_the_diagram_draws_it(self) -> None:
+        calls = []
+
+        def fake(face: str, chars: str) -> bytes:
+            calls.append((face, "".join(sorted(set(chars)))))
+            return face.encode()
+
+        with mock.patch.object(self.EF, "subset", fake):
+            out = self.EF.embed(self.SVG, {"regular": "Ab", "bold": "b", "families": []})
+        self.assertEqual(calls, [("regular", "Ab"), ("bold", "b")])  # fixed order
+        self.assertTrue(out.startswith('<svg id="d-x-light" width="10"><style>@font-face{'))
+        self.assertEqual(out.count("@font-face{"), 2)
+        self.assertIn('font-family:"DejaVu Sans";font-style:normal;font-weight:700', out)
+        self.assertIn("data:font/woff2;base64,", out)
+
+    def test_a_label_in_another_family_or_a_second_embed_is_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.EF.embed(self.SVG, {"regular": "A", "families": ["sans-serif"]})
+        with mock.patch.object(self.EF, "subset", lambda f, c: b"x"):
+            once = self.EF.embed(self.SVG, {"regular": "A", "families": ['"DejaVu Sans", Verdana']})
+            with self.assertRaises(ValueError):
+                self.EF.embed(once, {"regular": "A"})
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("fontTools")
+        and (HERE / "mermaid-cli/fonts/DejaVuSans.ttf").is_file(),
+        "needs fontTools and embed_font.py --fetch",
+    )
+    def test_the_subset_is_deterministic_and_keeps_the_notices(self) -> None:
+        import io
+
+        from fontTools.ttLib import TTFont
+
+        a = self.EF.subset("regular", "Hello, NES")
+        self.assertEqual(a, self.EF.subset("regular", "NES ,olleH"))
+        font = TTFont(io.BytesIO(a))
+        names = {r.nameID for r in font["name"].names}
+        self.assertTrue({0, 1, 13, 14} <= names)
+        self.assertNotIn("FFTM", font)
+        self.assertEqual(str(font["name"].getDebugName(1)), "DejaVu Sans")
+
+    def test_a_render_wider_than_the_column_or_unlicensed_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            svg = Path(d) / "x.svg"
+            svg.write_text(
+                '<svg id="a" width="831" height="5" viewBox="0 0 831 5">', encoding="utf-8"
+            )
+            self.assertGreater(self.RM.svg_width(svg), self.RM.MAX_WIDTH)
+        toml = (
+            '[[annotations]]\npath = [\n  "docs/images/a/b-dark.svg",\n]\n'
+            'SPDX-License-Identifier = "GPL-3.0-or-later AND Bitstream-Vera"\n'
+        )
+        self.assertEqual(self.RM.font_licensed(toml), {"docs/images/a/b-dark.svg"})
+        self.assertEqual(self.RM.font_licensed(toml.replace("Bitstream-Vera", "MIT")), set())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

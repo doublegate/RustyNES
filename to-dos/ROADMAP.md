@@ -1889,6 +1889,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-MERMAID-BROWSER-CHECK` | Mermaid on the mkdocs site in a networked browser | S5.26 | v3.8.1 (done) |
 | `T-DOCS-ZENSICAL` | Move the documentation site from Material for MkDocs (end of life 2027-05-05) to Zensical; the two MkDocs hooks become a pre-build step | S5.30 | v3.8.1 (done) |
 | `T-DOCS-MERMAID-IMAGES` | Every Mermaid diagram rendered to a light and a dark SVG (dark ground `#212830`) and embedded with a `<picture>`; sources, pinned renderer and CI drift check; each diagram audited against the code at v3.8.0; the plain-text box drawings converted | S5.31 | v3.8.1 (done) |
+| `T-DOCS-MERMAID-FONTS` | Every Mermaid diagram SVG embeds a deterministic subset of DejaVu Sans (the glyphs it draws), measured in the same pinned faces, so labels keep their metrics in any viewer; every render at most 830 px wide, checked in CI; the sibling's NSF diagram re-laid out and checked against its RTL | S5.34 | v3.8.1 |
 | `T-DOCS-FIGURE-LIGHTBOX` | A handbook figure opens in a zoomable, pannable view when clicked | S5.32 | v3.8.1 (done) |
 | `T-DOCS-API-THEME` | The API documentation (rustdoc) wears the handbook's colours, fonts and logo | S5.33 | v3.8.1 (done) |
 | `T-MISTER-DOCS-V380-CONTRADICTIONS` | Two sibling documents that contradict the code | S5.27 | v3.8.1 |

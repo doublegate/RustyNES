@@ -8,14 +8,14 @@ participant S as Server
 B->>W: open the page
 W->>S: fetch the page (no-cache)
 Note over W: meanwhile, look up the last<br/>complete version in its cache
-Note over B,S: No complete version cached yet: wait for the server
-S-->>W: the current page, however long it takes
-W-->>B: the current page (offline: an error)
-Note over B,S: Case 1: a complete version cached, the server answers within 3 s
+Note over B,S: No complete version cached yet:<br/>wait for the server
+S-->>W: the current page,<br/>however long it takes
+W-->>B: the current page<br/>(offline: an error)
+Note over B,S: Case 1: a complete version cached,<br/>the server answers within 3 s
 S-->>W: the current page
 W-->>B: the current page
 Note over W: cache this version once<br/>all its files are in
-Note over B,S: Case 2: a complete version cached, and offline, an error, or more than 3 s
+Note over B,S: Case 2: a complete version cached, and<br/>offline, an error, or more than 3 s
 W-->>B: the stored page
 S-->>W: a late answer
 Note over W: kept ready for the next visit

@@ -510,7 +510,8 @@ to `<name>-light.svg` and `<name>-dark.svg` beside it and embedded with the same
 `<picture>` as the plots ("Light and dark versions"), under an HTML comment that names the source.
 `render_mermaid.py --check` (the `mermaid` job in CI) renders every source again and fails on any
 SVG that differs from its commit, a source no `<picture>` embeds by a path that resolves from its
-document, a rendered pair whose source is gone, or a living Markdown file that still holds an
+document, a rendered pair whose source is gone, a render wider than 830 px or missing from
+`REUSE.toml`'s embedded-font annotation, or a living Markdown file that still holds an
 inline block (the frozen trees, `docs/archive/`, `to-dos/archive/` and `to-dos/plans/`, are not
 read).
 
@@ -544,10 +545,14 @@ read).
   `@mermaid-js/mermaid-cli` 12.2.0 with Mermaid 12.3.0 (an `overrides` entry), and the headless
   Chrome its Puppeteer 25.19.0 pins (158.0.8127.88). Install with `npm ci --prefix
   docs/images/mermaid-cli --ignore-scripts` and `docs/images/mermaid-cli/node_modules/.bin/puppeteer
-  browsers install chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. Text is measured in the
-  font the browser finds for `FONT_SANS`, so the fonts installed decide the layout: render with
-  DejaVu Sans installed, as CI does (`fonts-dejavu-core`). The rendering settings that change a
-  text's measured box come from [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) (unhinted,
+  browsers install chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. The
+  font is pinned as well: `python3 docs/images/embed_font.py --fetch` downloads the upstream DejaVu
+  2.37 release into `mermaid-cli/fonts/` (checked by SHA-256), and
+  [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) makes those four faces the only fonts the
+  renderer sees, so the text is measured in the outlines each SVG then embeds, on any machine (the
+  machine's own DejaVu is not used: Arch ships a later snapshot whose bytes differ from Ubuntu's).
+  `pip install -r docs/images/requirements.txt` installs the pinned fontTools and Brotli. The
+  rendering settings that change a text's measured box also come from that file (unhinted,
   greyscale), not the machine: with Ubuntu's default hinting the CPU-cycle sequence diagram came
   out 14 px taller on the CI runner. A render that takes over 180 s is given up and named. Two renders on one machine are byte for
   byte the same: each SVG's id is fixed (`<document>-<name>-<theme>`), rough.js, which Mermaid 12 uses
@@ -555,10 +560,34 @@ read).
   stadiums came out different on every render), and the script replaces only
   Mermaid's `width="100%"` with the drawing's pixel size (so GitHub shows it at its size instead of
   stretching it to the column) and strips trailing spaces.
-  No font is embedded (DejaVu Sans would add about 190 KB to every SVG), so a reader without it
-  sees the next family in `FONT_SANS`; each SVG lets its labels overflow their measured box
-  (`foreignObject{overflow:visible}`) so a wider face runs a few pixels past the text box instead
-  of losing its last letters.
+- **The font is embedded** (v3.8.1, `T-DOCS-MERMAID-FONTS`), so a label has the metrics it was
+  laid out with in any viewer. [`embed_font.py`](embed_font.py) adds to each SVG's `<style>` one
+  `@font-face` per face the diagram draws: a WOFF2 subset of DejaVu Sans holding only its glyphs,
+  base64 in a `data:` URL, about 7 KB a face. The bold face is added only where a label is bold (a
+  `<b>`, or a state diagram's state titles), the oblique only where one is oblique;
+  [`mermaid-cli/glyphs.mjs`](mermaid-cli/glyphs.mjs) reads which characters each face draws from
+  the computed style of every text node in the pinned Chrome. The face is declared under the name
+  every label asks for first, `DejaVu Sans`: a font defined by `@font-face` is matched before an
+  installed font of the same name, so every rule naming the stack (Mermaid's CSS, its `style`
+  attributes, a sequence diagram's `font-family` attributes) draws with the subset, and nothing
+  else in the SVG is rewritten. A sequence diagram's autonumber digits, drawn in a bare
+  `sans-serif`, are given the figure stack. The subset is deterministic: fontTools and Brotli are
+  pinned, the `head` dates are the source font's (`recalc_timestamp` off), hinting and the
+  FontForge timestamp table are dropped, and glyphs keep the source's order. Licence: DejaVu's
+  Bitstream Vera licence (and its Arev twin) allows embedding a modified copy that keeps the
+  notices and is not named with "Bitstream", "Vera" or "Arev", so the subset keeps the `name`
+  table's copyright and licence records (IDs 0, 13, 14); `REUSE.toml` labels every render
+  `GPL-3.0-or-later AND Bitstream-Vera AND LicenseRef-Arev-Fonts` (the texts are in `LICENSES/`),
+  and `NOTICE` lists the font. The `foreignObject{overflow:visible}` rule stays, for a viewer that
+  ignores `@font-face` in an SVG: a wider face then runs a few pixels past the text box instead of
+  losing its last letters.
+- **At most 830 px wide.** GitHub shows an image at its own size in its content column (about
+  830-880 px beside a repository's sidebar) and scales a wider one down, text and all, so a render
+  wider than 830 px fails `--check`. Narrow a diagram by breaking its labels with `<br/>` (a
+  sequence diagram's participants, messages and notes set its lifeline spacing), lowering its
+  `wrappingWidth`, turning a long `LR` row into `TB`, or stacking parallel branches with an
+  invisible link (`A ~~~ B`). Keep a parenthesis on one line: the title-case check reads a
+  label line by line.
 - **Labels are HTML** (`htmlLabels`, Mermaid's default, drawn in a `foreignObject`): browsers show
   them inside an `<img>`, `<br/>` and `<b>` work, and the text wraps at `wrappingWidth`. In a label,
   `#` is written `#35;` and a semicolon in a sequence diagram's message ends the statement.

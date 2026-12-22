@@ -2,22 +2,22 @@
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/architecture.md, "Concurrency model". Render: python3 docs/images/render_mermaid.py
 flowchart TB
-W["Window thread (winit)<br/>events, egui, wgpu present,<br/>netplay, RetroAchievements"]
-E["Emulation Thread<br/>Pacing, Run-Ahead, Nes::run_frame"]
-H["EmuHandle<br/>Arc&lt;Mutex&lt;EmuCore&gt;&gt;"]
+W["Window thread (winit)<br/>events, egui,<br/>wgpu present, netplay,<br/>RetroAchievements"]
+E["Emulation Thread<br/>Pacing, Run-Ahead,<br/>Nes::run_frame"]
+H["EmuHandle<br/>Arc&lt;Mutex&lt;<br/>EmuCore&gt;&gt;"]
 R["Lock-Free SPSC<br/>Sample Ring"]
-A["Audio Callback (cpal)"]
+A["Audio Callback<br/>(cpal)"]
 P["Netplay Peer"]
-N["Workers: netplay-signal,<br/>netplay-edge, ra-http"]
+N["Workers:<br/>netplay-signal,<br/>netplay-edge, ra-http"]
 S["Hosted service<br/>lobby, TURN, spectate,<br/>challenges, RA proxy"]
-W -- "brief lock: input,<br/>commands, framebuffer copy" --> H
+W -- "brief lock: input,<br/>commands,<br/>framebuffer copy" --> H
 E -- "lock for each<br/>frame produce" --> H
 E -- "EmuFrame event" --> W
 E -- "samples" --> R
 R --> A
-W <-- "UDP or WebRTC" --> P
+W <-- "UDP or<br/>WebRTC" --> P
 W <-- "channels" --> N
-N <-- "HTTPS or WebSocket" --> S
+N <-- "HTTPS or<br/>WebSocket" --> S
 %% style: subject classes and areas (docs/images/STYLE.md)
 class W,N frontend
 class R,A apu

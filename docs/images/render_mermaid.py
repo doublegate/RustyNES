@@ -7,9 +7,10 @@ Usage (from anywhere):
     python3 docs/images/render_mermaid.py              render every docs/images/**/*.mmd
     python3 docs/images/render_mermaid.py --check      re-render into a scratch folder and
                                                        fail if a committed SVG differs, a
-                                                       source has no pair or no <picture>, or
-                                                       a living Markdown file holds an inline
-                                                       ```mermaid block
+                                                       source has no pair or no <picture>, a
+                                                       render is over 830 px wide or not in
+                                                       REUSE.toml, or a living Markdown file
+                                                       holds an inline ```mermaid block
     python3 docs/images/render_mermaid.py --only x     only sources whose path contains x
 
 GitHub draws an inline ```mermaid block in its own frame and ignores the
@@ -44,12 +45,19 @@ The renderer is pinned: ``@mermaid-js/mermaid-cli`` and Mermaid itself in
 Chrome Puppeteer downloads. Install it once with
 ``npm ci --prefix docs/images/mermaid-cli --ignore-scripts`` and
 ``docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell``
-(CI does both). Text is measured in the font the browser finds for the stack,
-so the fonts installed decide the layout: CI installs DejaVu (``fonts-dejavu-core``),
-the stack's first face. Two renders on one machine are byte-identical (the
-SVG id is fixed per file); post-processing only sets a pixel width and height
-in place of Mermaid's ``width="100%"`` (so GitHub shows the diagram at its
-size instead of stretching it to the column) and strips trailing spaces.
+(CI does both), then ``pip install -r docs/images/requirements.txt`` and
+``python3 docs/images/embed_font.py --fetch``. The text is measured in the
+pinned DejaVu 2.37 faces that fetch puts in ``mermaid-cli/fonts/``, the only
+fonts ``mermaid-cli/fonts.conf`` lets the renderer see, and each SVG then
+embeds a subset of the same faces holding the glyphs it draws (v3.8.1,
+T-DOCS-MERMAID-FONTS; ``embed_font.py``), so a label keeps its measured size in
+any viewer. Two renders are byte-identical (the SVG id is fixed per file, the
+subset is deterministic); post-processing sets a pixel width and height in
+place of Mermaid's ``width="100%"`` (so GitHub shows the diagram at its size
+instead of stretching it to the column), gives a sequence diagram's autonumber
+digits the figure stack, embeds the font and strips trailing spaces. A render
+wider than ``MAX_WIDTH`` (830 px, GitHub's content column) fails ``--check``,
+as does one missing from ``REUSE.toml``'s embedded-font annotation.
 """
 
 from __future__ import annotations
@@ -65,6 +73,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -102,6 +111,11 @@ def _load(name: str):
 
 P = _load("palette")
 AMS = _load("apply_mermaid_style")
+EF = _load("embed_font")
+# The widest a render may be: GitHub shows an image at its own size in its
+# content column (about 830-880 px wide beside the repository's sidebar) and
+# scales a wider one down, text and all (docs/images/STYLE.md, "Mermaid").
+MAX_WIDTH = 830
 
 
 def sources(only: str | None = None) -> list[Path]:
@@ -252,10 +266,12 @@ def _visible_labels(svg: str) -> str:
     """Let a label run past its box rather than be cut off.
 
     Mermaid sizes each label's ``<foreignObject>`` to the text as DejaVu Sans
-    measured it, and a foreignObject clips what overflows. A reader without
-    DejaVu Sans (no font is embedded) gets the next family in ``FONT_SANS``;
-    one 6% wider cut the last characters off a label in a test, and with this
-    rule they show (``docs/images/STYLE.md``, "Mermaid").
+    measured it, and a foreignObject clips what overflows. The embedded subset
+    (``embed_font.py``) makes the reader's face the measured one; this rule
+    stays for a viewer that ignores ``@font-face`` in an SVG, which gets the
+    next family in ``FONT_SANS``: one 6% wider cut the last characters off a
+    label in a test, and with this rule they show (``docs/images/STYLE.md``,
+    "Mermaid").
     """
     m = re.search(r'<svg\b[^>]*\bid="([^"]+)"', svg)
     if not m or "<style>" not in svg:
@@ -316,7 +332,9 @@ def render(src: Path, theme: str, out: Path, work: Path, cli: list[str]) -> None
     # sequence diagram 14 px taller in CI than on a machine with hinting off.
     env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=RENDER_TIMEOUT_S)
+        res = subprocess.run(
+            cmd, capture_output=True, text=True, env=env, timeout=RENDER_TIMEOUT_S, check=False
+        )
     except subprocess.TimeoutExpired:
         raise SystemExit(f"{src} ({theme}): mmdc gave no answer in {RENDER_TIMEOUT_S} s") from None
     if res.returncode != 0 or not raw.exists():
@@ -324,8 +342,49 @@ def render(src: Path, theme: str, out: Path, work: Path, cli: list[str]) -> None
     if res.stderr.strip():
         print(f"{src.relative_to(ROOT)} ({theme}): {res.stderr.strip()}", file=sys.stderr)
     svg = _visible_labels(_svg_size(raw.read_text(encoding="utf-8")))
+    # A sequence diagram's autonumber digits are drawn in a bare `sans-serif`
+    # (a presentation attribute no CSS rule overrides): the renderer resolves it
+    # to DejaVu Sans, a reader's browser to its own face. The figure stack puts
+    # them in the embedded face too.
+    svg = svg.replace('font-family="sans-serif"', f'font-family="{P.FONT_SANS}"')
     svg = "\n".join(ln.rstrip() for ln in svg.rstrip("\n").split("\n")) + "\n"
     out.write_text(svg, encoding="utf-8")
+
+
+def glyphs(svgs: list[Path]) -> dict[str, dict]:
+    """The characters each SVG draws, per face, read in the pinned Chrome (glyphs.mjs)."""
+    if not svgs:
+        return {}
+    env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
+    cmd = ["node", str(CLI_DIR / "glyphs.mjs"), *map(str, svgs)]
+    try:
+        res = subprocess.run(
+            cmd, capture_output=True, text=True, env=env, timeout=RENDER_TIMEOUT_S, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"glyphs.mjs gave no answer in {RENDER_TIMEOUT_S} s") from None
+    if res.returncode != 0:
+        raise SystemExit(f"glyphs.mjs failed\n{res.stdout}\n{res.stderr}")
+    return json.loads(res.stdout)
+
+
+def embed_fonts(svgs: list[Path], jobs: int) -> None:
+    """Embed in each SVG the subset of DejaVu Sans it draws (embed_font.py)."""
+    found: dict[str, dict] = {}
+    # One browser per batch: a launch costs more than reading a page.
+    batch = max(1, -(-len(svgs) // max(1, jobs)))
+    parts = [svgs[i : i + batch] for i in range(0, len(svgs), batch)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+        for res in ex.map(glyphs, parts):
+            found.update(res)
+    for svg in svgs:
+        faces = found[str(svg)]
+        svg.write_text(EF.embed(svg.read_text(encoding="utf-8"), faces), encoding="utf-8")
+
+
+def svg_width(svg: Path) -> int:
+    m = re.search(r'<svg\b[^>]*\bwidth="(\d+)"', svg.read_text(encoding="utf-8")[:4000])
+    return int(m.group(1)) if m else 0
 
 
 # A Mermaid fence at any indentation, inside a block quote too, in any case, with
@@ -437,6 +496,34 @@ def unembedded(srcs: list[Path]) -> list[str]:
     return bad
 
 
+def font_licensed(reuse_toml: str) -> set[str]:
+    """The paths REUSE.toml labels with the embedded font's licence (Bitstream-Vera)."""
+    listed: set[str] = set()
+    for ann in tomllib.loads(reuse_toml).get("annotations", []):
+        if "Bitstream-Vera" in str(ann.get("SPDX-License-Identifier", "")):
+            paths = ann.get("path", [])
+            listed.update([paths] if isinstance(paths, str) else paths)
+    return listed
+
+
+def unlicensed(srcs: list[Path]) -> list[str]:
+    """Renders REUSE.toml does not label with the embedded font's licences.
+
+    Each render carries a subset of DejaVu Sans (embed_font.py), so it is
+    GPL-3.0-or-later AND Bitstream-Vera AND LicenseRef-Arev-Fonts; the
+    annotation lists every render by name, as a glob would also catch the
+    plots, which embed no font.
+    """
+    listed = font_licensed((ROOT / "REUSE.toml").read_text(encoding="utf-8"))
+    bad = []
+    for s in srcs:
+        for theme in ("light", "dark"):
+            rel = s.with_name(f"{s.stem}-{theme}.svg").relative_to(ROOT).as_posix()
+            if rel not in listed:
+                bad.append(f"{rel}: not in REUSE.toml's embedded-font annotation")
+    return bad
+
+
 def orphans(srcs: list[Path]) -> list[str]:
     """Rendered pairs whose .mmd source is gone (a source deleted, its SVGs left)."""
     stems = {(s.parent, s.stem) for s in srcs}
@@ -458,21 +545,24 @@ def _is_mermaid(svg: Path, stem: str, theme: str) -> bool:
 
 
 def _check_font() -> None:
-    """Refuse to render when DejaVu Sans is not the face text is measured in."""
+    """Refuse to render unless text is measured in the pinned DejaVu Sans (fonts.conf)."""
+    EF.verify()  # the fetched faces and the pinned fontTools and Brotli
     if shutil.which("fc-match") is None:
         print("warning: no fc-match, so DejaVu Sans could not be confirmed", file=sys.stderr)
         return
     env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
-    fam = subprocess.run(
-        ["fc-match", "-f", "%{family}", "DejaVu Sans"],
+    got = subprocess.run(
+        ["fc-match", "-f", "%{family}\t%{file}", "DejaVu Sans"],
         capture_output=True,
         text=True,
         env=env,
         check=False,
     ).stdout
-    if fam.split(",")[0] != "DejaVu Sans":
+    fam, _, file = got.partition("\t")
+    if fam.split(",")[0] != "DejaVu Sans" or Path(file) != EF.FONT_DIR / "DejaVuSans.ttf":
         raise SystemExit(
-            f"DejaVu Sans is not installed (fontconfig gives {fam!r}): renders would not match CI"
+            f"fontconfig gives {got!r}, not the pinned {EF.FONT_DIR / 'DejaVuSans.ttf'}: "
+            "renders would not match CI"
         )
 
 
@@ -505,8 +595,15 @@ def main(argv: list[str]) -> int:
                 f.result()
         finally:
             ex.shutdown(wait=True, cancel_futures=True)
+        embed_fonts([o for _, _, o, _ in jobs], args.jobs)
         for s, theme, out, final in jobs:
             rel = final.relative_to(ROOT)
+            width = svg_width(out)
+            if width > MAX_WIDTH:
+                problems.append(
+                    f"{rel}: {width} px wide, over the {MAX_WIDTH} px a GitHub page shows "
+                    'unscaled (re-lay it out: docs/images/STYLE.md, "Mermaid")'
+                )
             if not args.check:
                 print(f"wrote {rel}")
                 continue
@@ -522,7 +619,7 @@ def main(argv: list[str]) -> int:
                     f"{rel}: differs from a fresh render\n  " + "\n  ".join(list(diff)[:12])
                 )
         if args.check and args.only is None:
-            problems += inline_blocks() + unembedded(srcs) + orphans(srcs)
+            problems += inline_blocks() + unembedded(srcs) + orphans(srcs) + unlicensed(srcs)
     finally:
         try:
             if args.check and args.out is not None and (work / "out").exists():

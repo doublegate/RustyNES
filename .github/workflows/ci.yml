@@ -1549,9 +1549,11 @@ jobs:
   # package-lock.json: @mermaid-js/mermaid-cli 12.2.0, Mermaid 12.3.0, and the
   # headless Chrome its Puppeteer pins) and fails if a committed SVG differs
   # byte for byte, a source has no <picture>, or a living Markdown file still
-  # holds an inline block. Text is measured in the font the browser finds, so
-  # the job installs DejaVu (the first face of palette.FONT_SANS), the font the
-  # renders were made with. Like `reuse`, not gated on `changes`: a docs-only
+  # holds an inline block, or a render is wider than GitHub's column (830 px)
+  # or missing from REUSE.toml's embedded-font annotation. Every render embeds
+  # a subset of DejaVu Sans (docs/images/embed_font.py), and the text is
+  # measured in the same pinned faces, fetched by SHA-256; fontTools and Brotli
+  # are pinned too. Like `reuse`, not gated on `changes`: a docs-only
   # PR is the change that edits a diagram. Typical: ~3 min (npm ci, the browser
   # download, the renders).
   mermaid:
@@ -1567,14 +1569,19 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: docs/images/mermaid-cli/package-lock.json
-      - name: Fonts the renders were measured in
-        run: |
-          dpkg -s fonts-dejavu-core >/dev/null 2>&1 || {
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends fonts-dejavu-core
-          }
-          # fc-match exits 0 on a fallback too: the family must be DejaVu Sans itself.
-          test "$(fc-match -f '%{family}' "DejaVu Sans")" = "DejaVu Sans"
+      # fontTools and Brotli subset the font each SVG embeds; both pinned
+      # exactly (docs/images/requirements.txt), since their output is compared
+      # byte for byte (v3.8.1, T-DOCS-MERMAID-FONTS).
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install the pinned font tools
+        run: pip install -r docs/images/requirements.txt
+      # The fonts the renders are measured in and embed: the upstream DejaVu 2.37
+      # release, checked by SHA-256 (embed_font.py), not the runner's own copy;
+      # mermaid-cli/fonts.conf makes them the only fonts the renderer sees.
+      - name: Fetch the pinned DejaVu fonts
+        run: python3 -IB docs/images/embed_font.py --fetch
       # The headless Chrome that Puppeteer pins, cached by the lockfile that pins it.
       - uses: actions/cache@v6
         with:
