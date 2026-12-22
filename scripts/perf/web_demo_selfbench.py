@@ -37,7 +37,7 @@ rate (``raf_hz``), the WebGPU present rate (``present_hz``: one
 emulated in each whole second after the ROM load (``per_sec_from_rom``, binned
 from the frame timestamps), the browser's user agent, the 1-minute load
 average at the start and end, ``--tag``, what was set (``prefs_extra``,
-``env_extra``) and how the run ended (``timed_out``, ``browser_exited_early``,
+``env_extra``, values included: pass no secret with ``--env``) and how the run ended (``timed_out``, ``browser_exited_early``,
 ``clean_exit``, ``returncode``, and ``profile_written`` when a Gecko profile
 was asked for). A page that counted no emulated frame at all after the ROM
 load posts ``fatal`` instead of a zero rate (the ROM was refused, or the audio
@@ -205,9 +205,9 @@ def finish(
     )
     row.update(extra)
     if ok and not row.get("fatal"):
-        bad = [k for k in COUNT_KEYS if not is_number(row.get(k))]
+        bad = [k for k in COUNT_KEYS if not is_number(row.get(k)) or row[k] < 0]
         if bad:
-            row["fatal"] = "the driver posted no finite number for " + ", ".join(bad)
+            row["fatal"] = "the driver posted no finite count >= 0 for " + ", ".join(bad)
             for k in bad:
                 row[k] = None
             return row
@@ -370,11 +370,10 @@ def prepare_site(dist: str, site: str, token: str) -> None:
     with open(DRIVER, encoding="utf-8") as f:
         driver = f.read()
     js = os.path.join(site, "RustyNES", "selfbench.js")
-    with open(
-        os.open(js, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w", encoding="utf-8"
-    ) as f:
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(js)  # a fresh file, so it is 0600 before the token is in it
+    with open(os.open(js, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as f:
         f.write(probe_script(token, driver))
-    os.chmod(js, 0o600)  # O_CREAT keeps an existing file's mode
 
 
 class ResultBox:
@@ -480,7 +479,7 @@ def serve(site: str, port: int, rom: bytes, token: str, box: ResultBox):
                 return
             try:
                 body = json.loads(self.rfile.read(n), parse_constant=reject_constant)
-            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
                 body = None
             if not isinstance(body, dict):
                 self.send_error(400, "expected one JSON object")
@@ -565,20 +564,30 @@ def work_lock(work: str):
             os.unlink(path)
 
 
-def profile_outcome(env_extra: dict, started: float) -> bool | None:
+def file_state(path: str | None) -> tuple | None:
+    """(inode, size, mtime_ns) of ``path``, or None if there is no such file."""
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def profile_outcome(env_extra: dict, before: tuple | None) -> bool | None:
     """Whether a requested Gecko shutdown profile was written by this run.
 
-    ``None`` when none was requested; otherwise True only if the file exists
-    and was modified after the browser started, so an old file does not count.
+    ``None`` when none was requested. Otherwise True only if the file is
+    non-empty and differs from what was there before the browser started
+    (``before``, from ``file_state``), so a previous run's file at the same
+    path never counts, however recent.
     """
     path = env_extra.get("MOZ_PROFILER_SHUTDOWN")
     if not path:
         return None
-    try:
-        # One second of slack for filesystems with coarse timestamps.
-        return os.path.getmtime(path) >= started - 1
-    except OSError:
-        return False
+    after = file_state(path)
+    return after is not None and after[1] > 0 and after != before
 
 
 def main() -> int:
@@ -655,7 +664,7 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
     port = httpd.server_address[1]  # the bound one, so --port 0 works
     cmd.append(page_url(port, a.warm, a.secs, a.ready, a.tag, a.close))
     la0 = la1 = loadavg()
-    started = time.time()
+    profile_before = file_state(env_extra.get("MOZ_PROFILER_SHUTDOWN"))
     ok = exited_early = False
     result = None
     clean_exit = None
@@ -677,15 +686,11 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
             exited_early = exited_early and not ok
             la1 = loadavg()
             if a.close and ok:
-                try:
-                    # The page closes its window; let the browser exit, and count
-                    # only a zero status as clean (a crash while writing a
-                    # profile is not).
-                    # The group has to empty too: a launcher's exit is not the
-                    # browser's, and stopping it early loses the profile.
-                    clean_exit = wait_group(proc, 120) and proc.returncode == 0
-                except subprocess.TimeoutExpired:
-                    clean_exit = False
+                # The page closes its window; let the browser exit. Only a zero
+                # status counts as clean (a crash while writing a profile is
+                # not), and the group has to empty too: a launcher's exit is
+                # not the browser's, and stopping it early loses the profile.
+                clean_exit = wait_group(proc, 120) and proc.returncode == 0
     finally:
         box.close()
         if proc is not None:
@@ -702,12 +707,13 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
         {
             "tag": a.tag,
             "prefs_extra": a.pref,
+            # Values too: they are what was set. Do not pass secrets with --env.
             "env_extra": a.env,
             "headless": a.headless,
             "firefox": browser,  # the resolved path: two builds stay apart
             "clean_exit": clean_exit,
             "returncode": returncode,
-            "profile_written": profile_outcome(env_extra, started),
+            "profile_written": profile_outcome(env_extra, profile_before),
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
         exited_early=exited_early,

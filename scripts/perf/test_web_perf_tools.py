@@ -233,7 +233,7 @@ class SelfBenchHelpers(unittest.TestCase):
         )
 
     def test_finish_refuses_non_numeric_counts(self):
-        for bad in ["10", True, None, [1]]:
+        for bad in ["10", True, None, [1], -1]:
             row = self_bench.finish({"span_s": bad, "produced_n": 5}, True, "1", "1", {})
             self.assertIn("span_s", row["fatal"], bad)
             self.assertNotIn("produced_hz", row)
@@ -279,16 +279,20 @@ class SelfBenchHelpers(unittest.TestCase):
             self.assertFalse(os.path.exists(lock))
 
     def test_profile_outcome(self):
-        self.assertIsNone(self_bench.profile_outcome({}, 0))
+        self.assertIsNone(self_bench.profile_outcome({}, None))
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "p.json")
-            self.assertFalse(self_bench.profile_outcome({"MOZ_PROFILER_SHUTDOWN": path}, 0))
+            env = {"MOZ_PROFILER_SHUTDOWN": path}
+            self.assertFalse(self_bench.profile_outcome(env, None))  # never written
             with open(path, "w") as f:
                 f.write("{}")
-            mtime = os.path.getmtime(path)
-            env = {"MOZ_PROFILER_SHUTDOWN": path}
-            self.assertTrue(self_bench.profile_outcome(env, mtime - 1))
-            self.assertFalse(self_bench.profile_outcome(env, mtime + 60))  # an old file
+            self.assertTrue(self_bench.profile_outcome(env, None))  # new since the start
+            before = self_bench.file_state(path)
+            # The previous run's file, untouched, however recent: not this run's.
+            self.assertFalse(self_bench.profile_outcome(env, before))
+            with open(path, "w") as f:
+                f.write("")
+            self.assertFalse(self_bench.profile_outcome(env, before))  # empty
 
     def test_init_js_is_the_benchs_own(self):
         self.assertEqual(self_bench.load_init_js(), bench.INIT_JS)
@@ -346,18 +350,18 @@ class SelfBenchHelpers(unittest.TestCase):
 
     def test_wait_for_waits_out_a_launcher_whose_child_runs_on(self):
         done = threading.Event()
-        proc = subprocess.Popen(["sh", "-c", "sleep 2 & exit 0"], start_new_session=True)
+        proc = subprocess.Popen(["sh", "-c", "sleep 0.6 & exit 0"], start_new_session=True)
         t = time.monotonic()
         self.assertEqual(self_bench.wait_for(done, proc, 30), (False, True))
-        self.assertGreater(time.monotonic() - t, 1.5)  # not at the launcher's exit
+        self.assertGreater(time.monotonic() - t, 0.4)  # not at the launcher's exit
 
     def test_wait_group_waits_for_the_whole_group(self):
-        proc = subprocess.Popen(["sh", "-c", "sleep 2 & exit 0"], start_new_session=True)
+        proc = subprocess.Popen(["sh", "-c", "sleep 0.6 & exit 0"], start_new_session=True)
         t = time.monotonic()
         self.assertTrue(self_bench.wait_group(proc, 30))
-        self.assertGreater(time.monotonic() - t, 1.5)  # past the launcher's exit
-        proc = subprocess.Popen(["sh", "-c", "sleep 5 & exit 0"], start_new_session=True)
-        self.assertFalse(self_bench.wait_group(proc, 1))
+        self.assertGreater(time.monotonic() - t, 0.4)  # past the launcher's exit
+        proc = subprocess.Popen(["sh", "-c", "sleep 3 & exit 0"], start_new_session=True)
+        self.assertFalse(self_bench.wait_group(proc, 0.5))
         self_bench.stop(proc, grace=1)
 
     def test_huge_integers_and_posted_rates_are_not_counts(self):

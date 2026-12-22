@@ -29,7 +29,7 @@
   // throws every frame must not grow this list for the whole run.
   const note = (m) => { if (errors.length < 5) errors.push(m); };
   w.addEventListener('error', (e) => note('error: ' + e.message));
-  w.addEventListener('unhandledrejection', (e) => note('rejection: ' + e.reason));
+  w.addEventListener('unhandledrejection', (e) => note('rejection: ' + String(e.reason)));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const post = (body) => fetch('/__result?token=' + encodeURIComponent(token), {
     method: 'POST',
