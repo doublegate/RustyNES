@@ -75,6 +75,9 @@
       return false;
     }
     var src = img.getAttribute("src") || "";
+    if (!src) {
+      return false;
+    }
     var path;
     try {
       path = new URL(src, document.baseURI).pathname;
@@ -90,6 +93,12 @@
   }
 
   function bind() {
+    if (dialog && !dialog.isConnected) {
+      // The page swap took the dialog with it, open or not: drop it, and
+      // the page lock with it (its close event may never come).
+      dialog = null;
+      document.documentElement.classList.remove("rn-zoom-open");
+    }
     if (dialog && dialog.open) {
       dialog.close();
     }
@@ -178,6 +187,9 @@
     view.addEventListener("pointermove", onMove);
     view.addEventListener("pointerup", onUp);
     view.addEventListener("pointercancel", onUp);
+    // Capture lost without a pointerup (focus moved, the window switched):
+    // forget the pointer, or the next drag would be read as a pinch.
+    view.addEventListener("lostpointercapture", onUp);
     view.addEventListener("dblclick", onDouble);
     dialog.addEventListener("keydown", onKey);
     dialog.addEventListener("close", onClose);
@@ -185,9 +197,22 @@
 
   // Once for the page's life: build() runs again when instant navigation
   // has removed the dialog, and must not add a listener each time.
+  // A view at fit is refitted; a zoomed one keeps its zoom and is only
+  // kept on screen (a phone's address bar showing or hiding resizes the
+  // window, and must not throw the reader's zoom away).
   window.addEventListener("resize", function () {
-    if (dialog && dialog.isConnected && dialog.open) {
+    if (!(dialog && dialog.isConnected && dialog.open)) {
+      return;
+    }
+    var atFit = s <= fit * 1.001;
+    var vw = view.clientWidth;
+    var vh = view.clientHeight;
+    var refit = Math.min(vw / nw, vh / nh);
+    if (atFit || !(refit > 0) || s < refit) {
       reset();
+    } else {
+      fit = refit;
+      draw();
     }
   });
 
@@ -213,13 +238,18 @@
     // currentSrc is the file actually shown (the light or the dark one). Its
     // #only-light / #only-dark fragment is dropped: the theme hides images by
     // it, and the open view must not vanish if the palette changes.
-    picture.src = (img.currentSrc || img.src).split("#")[0];
+    var next = (img.currentSrc || img.src).split("#")[0];
+    var same = picture.src === next;
+    picture.src = next;
     document.documentElement.classList.add("rn-zoom-open");
-    dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+    }
     view.focus({ preventScroll: true });
-    // A cached file is complete at once and fires no load event. An SVG
-    // without width and height may report naturalWidth 0; measure() copes.
-    if (picture.complete) {
+    // A new URL always ends in a load or an error event, and until then
+    // `complete` and the size may still describe the previous figure; only
+    // the same file, already loaded, is shown at once.
+    if (same && picture.complete) {
       picture.onload();
     }
   }
@@ -238,8 +268,9 @@
     trigger = null;
   }
 
-  // The image's own size. An SVG without width/height reports 0 (some
-  // browsers) or 150 x 300; fall back to the size it had on the page.
+  // The image's own size. An SVG without width and height can report 0;
+  // then the size it had on the page stands in. (Every handbook figure
+  // carries its size, so this is a guard, not the usual path.)
   function measure() {
     nw = picture.naturalWidth || (trigger && trigger.width) || 1;
     nh = picture.naturalHeight || (trigger && trigger.height) || 1;
@@ -346,10 +377,14 @@
     if (pointers.size >= 2) {
       return;
     }
-    view.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId, local(event));
+    try {
+      view.setPointerCapture(event.pointerId);
+    } catch (e) {
+      return; // the pointer is already gone
+    }
+    var p = local(event);
+    pointers.set(event.pointerId, p);
     if (pointers.size === 1) {
-      var p = local(event);
       gesture = { kind: "pan", x: p.x, y: p.y, moved: 0, onImage: event.target === picture };
     } else if (pointers.size === 2) {
       var m = pair();
@@ -362,9 +397,9 @@
     if (!pointers.has(event.pointerId) || !gesture) {
       return;
     }
-    pointers.set(event.pointerId, local(event));
+    var p = local(event);
+    pointers.set(event.pointerId, p);
     if (gesture.kind === "pan" && pointers.size === 1) {
-      var p = local(event);
       tx += p.x - gesture.x;
       ty += p.y - gesture.y;
       gesture.moved += Math.abs(p.x - gesture.x) + Math.abs(p.y - gesture.y);

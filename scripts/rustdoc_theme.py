@@ -188,7 +188,8 @@ def check(rustdoc: str = "rustdoc") -> int:
         ):
             if needle not in page:
                 found.append(f"the crate page lacks {what}")
-        version = subprocess.run([rustdoc, "--version"], capture_output=True, text=True).stdout
+        ver = subprocess.run([rustdoc, "--version"], capture_output=True, text=True, check=False)
+        version = ver.stdout if ver.returncode == 0 else f"{rustdoc} (version unknown)"
         if found:
             print(f"API theme against {version.strip()}:", file=sys.stderr)
             for f in found:

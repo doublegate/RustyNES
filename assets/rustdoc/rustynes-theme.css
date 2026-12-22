@@ -271,5 +271,6 @@
 :root[data-theme="light"] .sidebar-crate h2 .version,
 :root:not([data-theme]) .sidebar-crate h2 .version,
 :root[data-theme="dark"] .sidebar-crate h2 .version {
-  color: rgba(255, 255, 255, 0.7);
+  /* 0.82 white on the indigo: 5.2:1 (0.7 was 4.3:1, under AA). */
+  color: rgba(255, 255, 255, 0.82);
 }

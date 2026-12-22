@@ -306,6 +306,11 @@ class ThirdPartyAssets(unittest.TestCase):
         self.assertTrue(BUILD._has_class("<a class=glightbox>", "glightbox"))
         self.assertFalse(BUILD._has_class('<p class="glightbox-caption">', "glightbox"))
         self.assertFalse(BUILD._has_class('<p data-class="glightbox">', "glightbox"))
+        # Markup shown as text, as a code block renders it, is not markup.
+        self.assertFalse(
+            BUILD._has_class("<code>&lt;a class=&quot;glightbox&quot;&gt;</code>", "glightbox")
+        )
+        self.assertFalse(BUILD._has_class('<!-- <a class="glightbox"> -->', "glightbox"))
 
 
 class Main(unittest.TestCase):

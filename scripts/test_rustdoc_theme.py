@@ -94,10 +94,19 @@ class Problems(unittest.TestCase):
             css,
             re.S,
         )
-        assert dark and nojs
+        light = re.search(
+            r':root\[data-theme="light"\],:root:not\(\[data-theme\]\) \{(.*?)\}', css, re.S
+        )
+        self.assertIsNotNone(dark)
+        self.assertIsNotNone(nojs)
+        self.assertIsNotNone(light)
         decls = lambda body: [line.strip() for line in body.strip().splitlines()]  # noqa: E731
         self.assertEqual(decls(dark.group(1)), decls(nojs.group(1)))
         self.assertGreater(len(decls(dark.group(1))), 40)
+        # Every variable the light block sets, the dark block sets too:
+        # otherwise a light value would leak into the no-JavaScript dark look.
+        names = lambda body: set(re.findall(r"(--[\w-]+)\s*:", body))  # noqa: E731
+        self.assertLessEqual(names(light.group(1)), names(dark.group(1)))
 
     def test_the_real_themes_own_variables(self) -> None:
         # The variables the check exempts (not rustdoc's) are exactly these;

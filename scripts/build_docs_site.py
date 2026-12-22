@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pathspec
@@ -226,17 +227,31 @@ _FETCHING_LINK = re.compile(
 )
 
 
-_CLASS_ATTR = re.compile(r"""(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.IGNORECASE)
-_REMOTE_GLIGHTBOX = re.compile(r"(?:https?:)?//unpkg\.com/glightbox@", re.IGNORECASE)
+# Any remote URL naming GLightbox (its script or its stylesheet, on any host).
+_REMOTE_GLIGHTBOX = re.compile(r"""(?:https?:)?//[^"'`\s)]*glightbox""", re.IGNORECASE)
+
+
+class _ClassFinder(HTMLParser):
+    def __init__(self, name: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.name = name
+        self.found = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if key == "class" and value and self.name in value.split():
+                self.found = True
 
 
 def _has_class(html: str, name: str) -> bool:
-    """True when some element's class attribute holds the token ``name`` (any quoting)."""
-    for m in _CLASS_ATTR.finditer(html):
-        value = next(g for g in m.groups() if g is not None)
-        if name in value.split():
-            return True
-    return False
+    """True when some element's class attribute holds the token ``name``.
+
+    Parsed as HTML, so any quoting counts, and markup shown as text (a code
+    block's escaped ``&lt;a class=...&gt;``, a comment) does not."""
+    finder = _ClassFinder(name)
+    finder.feed(html)
+    finder.close()
+    return finder.found
 
 
 def third_party_assets(site: Path) -> list[str]:
