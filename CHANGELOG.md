@@ -114,8 +114,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   Four box drawings in plain text became diagrams too (`android.md`, `ios.md`,
   `cheevos-browser.md`, the NAT states in `netplay-webrtc.md`). Every diagram was
   checked against the code at v3.8.0 and corrected where it had drifted, among them:
-  the menu bar (BasicBot under Analysis), the release gates (no CI job runs
-  markdownlint; Auto Release makes the tag, and the site deploys on a push to main that
+  the menu bar (BasicBot under Analysis), the release gates (no CI job ran
+  markdownlint then, see below; Auto Release makes the tag, and the site deploys on a push to main that
   touches the site or the code), the MCP server's tool lists (`resume` is no longer
   shown among the calls allowed while a run is going), the browser's
   battery-save states, the service worker's first visit, the netplay tick's steps
@@ -240,6 +240,28 @@ Each release section opens with a theme in its heading, and the longest ones wit
   build applies it; `cargo doc` elsewhere is unchanged. `web.yml` checks the
   stylesheet against the pinned rustdoc on every pull request
   (`scripts/rustdoc_theme.py`).
+- **Markdownlint runs in CI** (`T-DOCS-PROSE-VS-CODE`). `AGENTS.md` called it a
+  CI gate, but only the local pre-commit hook ran it. A new `markdownlint` job
+  in `ci.yml`, required by `CI success`, lints every tracked Markdown file with
+  the hook's pin (`markdownlint-cli` 0.50.1) and `.markdownlint.json`, and
+  honours `.markdownlintignore`. The tree measured clean before the job was
+  added: 784 files, no findings.
+- **Documents that disagreed with the code now follow it** (`T-DOCS-PROSE-VS-CODE`,
+  from the v3.8.1 diagram audit):
+  - `docs/architecture.md` and `docs/frontend.md`: netplay and RetroAchievements
+    drive the core from the window thread, but their network traffic runs on the
+    `netplay-signal`, `netplay-edge`, `ra-http` and `ra-badge` worker threads.
+  - `docs/modern-features.md`: `rustynes hazards` also exits 1 on an error.
+  - `docs/divergence-lens.md`: what an inconclusive answer means, in the panel's
+    own section, and the audio path's three extra reasons.
+  - `docs/mister.md`: the mutation tables are JSON, most run by
+    `run_mutants.py` on a copy of the tree; the in-place mutators are the older
+    path.
+  - `to-dos/mister/IMPLEMENTATION_PLAN.md`: the MiSTer core's v3.8.0 is
+    released, it has 37 mapper numbers (9 off the die), and the ladder figure's
+    caption describes how the figure is drawn.
+  - The hosted service's router header, `package.json` description and README
+    list all five services, not the v3.4.0 three.
 
 ### Fixed
 

@@ -1891,6 +1891,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-MERMAID-IMAGES` | Every Mermaid diagram rendered to a light and a dark SVG (dark ground `#212830`) and embedded with a `<picture>`; sources, pinned renderer and CI drift check; each diagram audited against the code at v3.8.0; the plain-text box drawings converted | S5.31 | v3.8.1 (done) |
 | `T-DOCS-FIGURE-LIGHTBOX` | A handbook figure opens in a zoomable, pannable view when clicked | S5.32 | v3.8.1 (done) |
 | `T-DOCS-API-THEME` | The API documentation (rustdoc) wears the handbook's colours, fonts and logo | S5.33 | v3.8.1 (done) |
+| `T-DOCS-PROSE-VS-CODE` | The prose the diagram audit found disagreeing with the code corrected; markdownlint made a real CI gate | S5.35 | v3.8.1 |
 | `T-MISTER-DOCS-V380-CONTRADICTIONS` | Two sibling documents that contradict the code | S5.27 | v3.8.1 |
 | `T-DOCS-800-QUALIFIERS` | CodeRabbit's unanswered qualifiers on #800 | S5.28 | v3.8.1 (done) |
 | `T-DOCS-MD060-TABLES` | MD060 (`table-column-style`) was never live: its configured style `leading_and_trailing` is an MD055 value, so the rule could not report (found 2026-12-21; now `"MD060": false` in both repositories). Normalise the tables (3,438 findings in 149 oracle files, 1,662 in 23 sibling files with style `any`, mostly `\|---\|` delimiters), then turn MD060 on with a valid style and show it failing on a planted table | dependency sweep, 2026-12-21 | v3.9.0 |

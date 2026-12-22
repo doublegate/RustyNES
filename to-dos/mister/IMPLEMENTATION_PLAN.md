@@ -8,7 +8,7 @@
 > | F1 (cheap breadth) | v3.2.0 | Released (sibling v3.2.0) |
 > | F2 (memory platform) | v3.3.0 | Released in sibling v3.4.0 |
 > | F3 (big boards, audio) | v3.4.0-v3.5.0 | Released (sibling v3.4.0, v3.5.0); the VRC7's FM moved to F4c |
-> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c built, sibling v3.8.0 release pending |
+> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c released (sibling v3.8.0, 2026-12-20) |
 > | Freeze | v3.9.0 | Next |
 > | H (hardware) | the last v3.9.x | Planned; no board has run any bitstream |
 > | Parity | v4.0.0 | Planned |
@@ -18,8 +18,10 @@
 <!-- Diagram source: ../../docs/images/mister/verification-ladder.mmd (both versions: python3 docs/images/render_mermaid.py) -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="../../docs/images/mister/verification-ladder-dark.svg"><img src="../../docs/images/mister/verification-ladder-light.svg" alt="The verification ladder from the bottom: rung 0, harness, closed; rung 1, 6502 functional, closed by v2.5.0; rung 2, 6502 cycle-exact, closed v2.5.1; rung 3, 2C02, closed v2.5.8; rung 4, 2A03, closed v2.6.2; rung 5, NROM plus AccuracyCoin, closed v2.6.5; above it rung 6, hardware boot, open, no board has run it, and rung 7, mappers plus SDRAM, banking green, SDRAM not run on a board"></picture>
 
-*The co-simulation verification ladder as of v3.8.0 (solid border: closed;
-dashed: open, in vermilion where nothing has run it at all). Sources: the rung table
+*The co-simulation verification ladder as of v3.8.0. Every border is solid
+(a dash marks only a refused path): each box says whether its rung is closed,
+and rung 6, which nothing has run at all, is the MiSTer maroon with a heavier
+border. Sources: the rung table
 in the sibling's README ("The verification ladder") and the CHANGELOG entries
 that record each close (rung 2 v2.5.1, rung 3 v2.5.8, rung 4 v2.6.2, rung 5
 v2.6.5). Rung 7 is drawn beside rung 6 because its simulation gates run
@@ -35,23 +37,23 @@ the end of v3.9.x**, after every feature phase, so the board verifies the most
 complete core; the phase table below is in the new order. The narrative for the hardware release is
 [`v3.x-hardware-verification-plan.md`](../plans/v3.x-hardware-verification-plan.md).
 
-### Where the core actually is (released v3.7.5; v3.8.0 built)
+### Where the core actually is (released v3.8.0)
 
 <!-- Present tense, so it goes stale silently. Update it in the same change as
      the thing it describes, or delete the row. Source for every row: the
-     sibling README's Status section at v3.7.5, and the T-MISTER-* rows of
-     to-dos/ROADMAP.md for the built v3.8.0 work. -->
+     sibling README's Status section at v3.8.0 (released 2026-12-20), and
+     the T-MISTER-* rows of to-dos/ROADMAP.md. -->
 
 | Component | State |
 |---|---|
 | Rungs 0-5 | Closed: a cycle-exact 6502, the 2C02, the 2A03 and a whole console running AccuracyCoin identically to the oracle across all 147 scored entries |
 | Rung 7 | The banking half verified and shipped; the SDRAM controller passes every off-die gate in simulation, but no board has run it (pins provisional) |
 | Rung 6 (hardware) | **Open.** **No hardware has run any bitstream** (ADR 0043) |
-| Mappers | 28 iNES mapper numbers on both builds and 8 more on the off-die (headline) build, 36 in all, plus the FDS (headline build only) |
-| Expansion audio | The Sunsoft 5B on both builds; MMC5, VRC6, Namco 163 and the FDS wavetable on the headline build. Not released: the VRC7's FM (built for v3.8.0) and the EPSM (`T-MISTER-EPSM`, unscheduled) |
+| Mappers | 28 iNES mapper numbers on both builds and 9 more on the off-die (headline) build, 37 in all (mapper 99, the Vs. System's own board, is new in v3.8.0), plus the FDS (headline build only) |
+| Expansion audio | The Sunsoft 5B on both builds; MMC5, VRC6, Namco 163, the FDS wavetable and (new in v3.8.0) the VRC7's FM on the headline build. Not built: the EPSM (`T-MISTER-EPSM`, unscheduled) |
 | Platform | DDR3 save states (four slots) and rewind; NTSC, PAL and Dendy; battery saves and FDS disk writes to `.sav` |
 | Input | Two pads, the Four Score, the Zapper, the Arkanoid controller, the Family BASIC keyboard, the Power Pad, the microphone; Game Genie cheats |
-| Built for v3.8.0, not yet released | NSF playback, the Vs. UniSystem, the band-limited output option, the VRC7's FM, four-screen boards, Disk System saves that answer `00`, the power-on frame and what Reset leaves the PPU (Phase F4c and the carried fixes; `TASKS.md`, "v3.8.0") |
+| New in v3.8.0 | NSF playback, the Vs. UniSystem, the band-limited output option, the VRC7's FM, four-screen boards, Disk System saves that answer `00`, the power-on frame and what Reset leaves the PPU (Phase F4c and the carried fixes; `TASKS.md`, "v3.8.0") |
 | Absent | NSFe and the NSF2 playback features (`T-MISTER-NSFE-NSF2`), the Vs. boards and guns beyond FB-15 (`T-MISTER-VS-BOARDS`, `-VS-GUN`, `-VS-PROTECTION`), the EPSM |
 | CI | The module gates and the pinned-oracle rung-1 gates in CI; the full ladder runs from a frozen worktree, pooled (`T-MISTER-LADDER-PARALLEL`) |
 

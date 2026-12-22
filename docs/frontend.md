@@ -219,7 +219,11 @@ not the winit thread:
 - **Netplay runs synchronously on the winit thread** (it owns the
   `UdpSocket`); while a session is active the emu thread is paused so the two
   never both drive the core. **RetroAchievements stays on the winit thread**
-  (`rc_client` is single-threaded C).
+  (`rc_client` is single-threaded C). Their network traffic does not: the
+  lobby signalling, the spectate relay, `rc_client`'s server calls and the
+  badge downloads run on the `netplay-signal`, `netplay-edge`, `ra-http` and
+  `ra-badge` worker threads, reached by channel
+  ([`architecture.md`](architecture.md#concurrency-model)).
 - **A loaded console is configured before it is installed (v2.9.8).** The emu
   thread produces whenever it can take the lock while `has_rom` is set, and on a
   ROM-to-ROM load `has_rom` is still set from the previous game. So every

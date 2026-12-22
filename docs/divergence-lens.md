@@ -17,7 +17,10 @@ Each configuration is replayed for 30 frames (`WINDOW_FRAMES`) from the current
 moment, once as it is and once with the byte set before frame 0; the emulator is
 paused briefly and left exactly where it was. The result is one of three
 visibly different answers: where it differs (pixels, or a CPU cycle for audio),
-identical, or inconclusive.
+identical, or inconclusive. Inconclusive means the Lens could not tell, never
+that the runs agree: its trial budget ran out, a run stopped short, or the
+frame-level check and the pixel (or per-cycle) comparison disagreed
+([the full list](#three-answers-and-the-third-is-the-point)).
 
 The buttons are disabled with no ROM loaded and during netplay or a movie being
 recorded or played (TAS record and replay), because the Lens replays and pokes
@@ -69,7 +72,15 @@ the caller acts on it.
 - a trial returned fewer frames than asked, so "they agreed as far as we looked"
   cannot be distinguished from "they agreed";
 - the coarse detector and the fine localiser disagree — the detector found a
-  diverging frame and the pixel or cycle diff found nothing in it.
+  diverging frame and the pixel or cycle diff found nothing in it;
+- on the audio path only, a re-run kept no mix trace, or the two traces do not
+  start on the same CPU cycle or one was truncated (the two untested guards
+  [below](#two-guards-that-are-not-tested-and-are-kept-anyway)).
+
+Each case is a `return ...::Inconclusive` in `crates/rustynes-probe/src/divergence.rs`
+(`localise`, `localise_audio`, `localise_explained`). A trial asked for after
+the budget is spent returns nothing (`Probe::run` in
+`crates/rustynes-probe/src/lib.rs`), which also ends in `Inconclusive`.
 
 That last case is worth stating plainly: two measurements disagreeing is a fact
 about the run, not an answer about the ROM, and picking a winner would be
