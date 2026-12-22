@@ -40,13 +40,15 @@ What it does NOT prove
   (the adapter is printed: ``nvidia|ampere`` is real, ``google|swiftshader``
   is not).
 * Playwright's Firefox is its own build of Firefox, not the one users run.
-  Its WebAssembly runs without the optimising compiler, with or without
-  automation attached, and slower still than Mozilla's Firefox does with that
-  compiler turned off (why was not established): on one loaded host (load 14-28), about a third of the
+  Its 148.0.2 build (measured 2026-12-22) runs WebAssembly without the
+  optimising compiler, with or without automation attached, and slower still
+  than Mozilla's Firefox does with that compiler turned off (why was not
+  established). On one loaded host (load 14-28) it gave about a third of the
   frame rate of Mozilla's Firefox 162, with a core that cost about 4.9 times
-  as much per frame (T-WEB-FIREFOX-SLOW, ``docs/performance.md``). ``--browser firefox``
-  figures describe page behaviour (errors, configure calls, canvas size),
-  not speed.
+  as much per frame (T-WEB-FIREFOX-SLOW, ``docs/performance.md``).
+  ``--browser firefox`` figures describe page behaviour (errors, configure
+  calls, canvas size), not speed. Re-check this if Playwright's Firefox
+  changes version.
 * One machine. No comparison between two runs at different load levels is
   valid on the wall-time columns.
 
@@ -215,9 +217,9 @@ def speed_note(browser: str) -> str | None:
     """
     if browser == "firefox":
         return (
-            "note: Playwright's Firefox runs WebAssembly without its optimising "
-            "compiler, and slower than that alone explains; its frame rates are "
-            "not Firefox's (T-WEB-FIREFOX-SLOW)"
+            "note: Playwright's Firefox (148.0.2 when measured) runs WebAssembly "
+            "without its optimising compiler, and slower than that alone explains; "
+            "its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)"
         )
     return None
 

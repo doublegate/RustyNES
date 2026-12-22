@@ -2109,7 +2109,7 @@ build. Ticket `T-WEB-FIREFOX-SLOW`, diagnosed in the
 [next section](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build):
 the slow Firefox is Playwright's build, which runs WebAssembly without the
 optimising compiler, and three times slower than Mozilla's baseline-only figure
-even so; Mozilla's Firefox runs the demo at full speed.
+even so; Mozilla's Firefox emulates the demo at full speed.
 
 **Headless Chromium is not a measurement of drawing.** On this host it has no
 GPU: WebGPU falls back to SwiftShader (`google|swiftshader`), which runs every
@@ -2123,8 +2123,9 @@ GPU pass on the CPU. The earlier headless figures from #814 (p50 8.4 ms, p99
 The section above measured about 10 emulated frames a second in Firefox. That
 figure belongs to the Firefox build Playwright installs (148.0.2, Playwright's
 patched build), not to Firefox. Mozilla's Firefox 162.0.1, as a Linux
-distribution ships it, runs the same page at the full 60 frames a second on the
-same loaded host. Measured on 2026-12-22 between 04:03 and 04:31 UTC on the host of
+distribution ships it, emulates the same page at the full 60 frames a second
+on the same loaded host (how many pictures reach the screen on its WebGL2 path
+is the open point below). Measured on 2026-12-22 between 04:03 and 04:31 UTC on the host of
 the section above. **All of it was measured under load:** the 1-minute load
 average was 14 to 28 throughout. The build was main's demo at `7b3e35d6`, plus
 the profiling build of the section above for the profiles. The ROM was
