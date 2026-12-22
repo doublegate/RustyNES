@@ -191,7 +191,7 @@ noted; its text is left as recorded.
 | v3.8.0 | [v3.8.0 release tree — the counters repeat the release cut; cycles and `ab_check.sh` give no verdict (the host never got quiet)](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet) | no verdict; accepted | +0.30% to +0.78% instructions; boards median +0.73% | repeats the release cut on `4439531c` |
 | v3.8.0 | [v3.8.0 release cut — counters against v3.7.6, and `ab_check.sh` four times (no verdict; nothing slower than about 2% reproduces)](#v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces) | no verdict; accepted | +0.30% to +0.78% instructions |  |
 | v3.8.0 | [v3.8.0 — the window waits for the emulator lock no longer (#799, decision: ADOPTED)](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) | adopted | longest wait 20.1 s -> 1 to 4 turns |  |
-| v3.8.1 | [v3.8.1 — the web demo in the browser (T-WEB-PERF, decision: FINDING, no code change)](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change) | finding | core 80.4% of the main thread; wasm about 1.3-1.6x native CPU per frame | all under load 22-49 |
+| v3.8.1 | [v3.8.1 — the web demo in the browser (T-WEB-PERF, decision: FINDING, no code change)](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change) | finding | core 78.7% of the main thread; renderer 1.55-1.74x native CPU per frame (core alone about 1.22-1.37x) | all under load 22-49 |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2046,31 +2046,38 @@ frame: no run logged a `GPUCanvasContext.configure` inside the measurement
 window.
 
 **Where the main thread goes.** A profiling build (wasm name section kept,
-`data-keep-debug` plus wasm-opt `-g`) was sampled for 10 s by
-`scripts/perf/web_profile_breakdown.py`. The main thread was 98.6% busy:
+`data-keep-debug` plus wasm-opt `-g`) was sampled for 10 s at load 46, and
+`scripts/perf/web_profile_breakdown.py` weighted each sample by its time delta,
+as DevTools does. The main thread was 98.56% busy:
 
-| Inclusive share of the busy samples | |
+| Inclusive share of the busy time | |
 | --- | --- |
-| `EmuCore::produce_one_frame` | 84.2% |
-| of which `Nes::run_frame` (the core) | 80.4% |
-| egui (`Context::run_pass_dyn`) | 2.9% |
-| audio (`wasm_audio::push_samples`, `postMessage`) | 1.9% |
-| `Queue::write_texture` (the frame upload) | 0.9% |
-| `PerfStats::view` (the sorted windows) | 0.3% |
+| `EmuCore::produce_one_frame` | 82.57% |
+| of which `Nes::run_frame` (the core) | 78.66% |
+| egui (`Context::run_pass_dyn`) | 2.77% |
+| audio (`wasm_audio::push_samples`, `postMessage`) | 2.05% |
+| `Queue::write_texture` (the frame upload) | 0.81% |
+| `PerfStats::view` (the sorted windows) | 0.30% |
 
-The self time is the core's ordinary hot path: `run_ppu_to` 27.2%, `cpu_clock`
-9.7%, `emit_pixel` 6.5%, `end_cycle` 5.1%, `tick_oam_bus` 5.0% and
-`tick_sprite_eval_per_dot` 4.8%. The frontend is not where the time goes.
+The self time is the core's ordinary hot path: `run_ppu_to` 26.56%, `cpu_clock`
+9.31%, `emit_pixel` 6.39%, `end_cycle` 5.03%, `tick_oam_bus` 4.74% and
+`tick_sprite_eval_per_dot` 4.52%. The frontend is not where the time goes.
 
 **CPU per frame, wasm against native, at the same load.** The browser's renderer
-process spent 14.1-15.8 ms of CPU per emulated frame at load 42-49 (CDP
-`SystemInfo.getProcessInfo` over 10 s, divided by the frames the producer
-posted). The shipped v3.8.0 native binary, headless on the same ROM
-(`rustynes test-rom --frames 3000`), spent 9.1 ms of user CPU per frame at load
-43-47, against about 4 ms in the idle-host figures above. So the load roughly
-doubles the CPU a frame costs, and the wasm build costs about 1.3-1.6x native,
-which is normal for WebAssembly. On a quiet machine the demo should fit its
-16.64 ms frame. That prediction was not measured.
+process spent 14.1-15.8 ms of CPU (user plus system) per emulated frame at load
+42-49. That is CDP `SystemInfo.getProcessInfo` over 10 s, divided by the
+frames the producer posted. The shipped v3.8.0 native binary, headless on the
+same ROM (`rustynes test-rom --frames 3000`, which also hashes its output),
+spent 9.1 ms of user CPU per frame at load 43-47. On an idle host the same
+figure is about 4 ms, so the load roughly doubles the CPU a frame costs.
+
+The whole renderer costs 1.55-1.74x the native binary (14.1 / 9.1 and
+15.8 / 9.1). The renderer also runs egui, wgpu, the audio push and the browser's
+own work. Scaled by the core's 78.66% share, the core alone comes to 11.1-12.4 ms
+a frame, or about 1.22-1.37x native, which is normal for WebAssembly. The two
+measures are not exact counterparts: the native figure is user time only, and
+its binary does work the page does not. On a quiet machine the demo should fit
+its 16.64 ms frame. That prediction was not measured.
 
 **Measured and not adopted:**
 
@@ -2090,8 +2097,10 @@ which is normal for WebAssembly. On a quiet machine the demo should fit its
 **Firefox is the open item.** Playwright's Firefox emulated only about 10 frames
 a second, with main and `9d22eb72` alike, on WebGPU (9.7 and 10.6 Hz) and with
 WebGPU off on the WebGL2 path (9.5 Hz). So the cost is on the CPU side, not in
-the GPU backend. Whether a user's Firefox behaves the same was not measured:
-Playwright drives its own Firefox build.
+the GPU backend. Firefox hides its adapter details (`requestAdapter` returns one
+with an empty `info`), so whether it used the GPU is not known. Whether a user's
+Firefox behaves the same was not measured: Playwright drives its own Firefox
+build. Ticket `T-WEB-FIREFOX-SLOW`.
 
 **Headless Chromium is not a measurement of drawing.** On this host it has no
 GPU: WebGPU falls back to SwiftShader (`google|swiftshader`), which runs every

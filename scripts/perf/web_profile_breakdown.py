@@ -10,9 +10,13 @@ add ``data-keep-debug`` to the ``<link data-trunk rel="rust">`` in
 ``data-wasm-opt-params`` for a profiling build (never for the deployed one: it
 adds about 1.6 MB to the wasm).
 
-Prints the share of the busy (non-idle) samples by category (self time), the
-top functions by self time, and the inclusive share of the frame-loop entry
-points (``run_frame``, ``produce_one_frame``, egui, wgpu, the perf view).
+Prints the share of the busy (non-idle) time by category (self time), the top
+functions by self time, and the inclusive share of the frame-loop entry points
+(``run_frame``, ``produce_one_frame``, egui, wgpu, the perf view).
+
+Each sample is weighted by its ``timeDeltas`` entry when the profile has them
+(as DevTools does): under load the sampling interval stretches, and a raw
+sample count would weight a long gap the same as a short one.
 
 usage: web_profile_breakdown.py <file.cpuprofile> [top-N]
 """
@@ -24,76 +28,118 @@ import json
 import re
 import sys
 
+IDLE = "(idle)"
+
+# First match wins, so the specific frontend patterns come before the crate
+# names their generic instantiations also mention (`EmuCore::snapshot<...core...>`).
 CATS = [
+    ("frontend.runahead/snapshot", r"rustynes_frontend.*(runahead|RunAhead|snapshot|restore)"),
+    ("egui", r"egui|epaint|emath|ecolor"),
+    ("wgpu", r"wgpu|naga"),
     ("core.cpu", r"rustynes_cpu"),
     ("core.ppu", r"rustynes_ppu"),
     ("core.apu", r"rustynes_apu"),
     ("core.mappers", r"rustynes_mappers"),
     ("core.other", r"rustynes_core"),
-    ("frontend.runahead/snapshot", r"runahead|snapshot|restore"),
-    ("egui", r"egui|epaint|emath|ecolor"),
-    ("wgpu", r"wgpu|naga"),
     ("frontend", r"rustynes_frontend"),
     ("alloc/mem", r"dlmalloc|memcpy|memmove|memset|__rust_alloc|__rust_dealloc|realloc"),
-    ("(idle)", r"^\(idle\)$"),
+    (IDLE, r"^\(idle\)$"),
     ("(program)", r"^\(program\)$"),
     ("(gc)", r"^\(garbage collector\)$"),
 ]
 
+ENTRY_POINTS = re.compile(
+    r"run_frame|produce|snapshot|restore|render|present|egui.*run_pass|run_ui|tessellat"
+    r"|write_texture|configure|get_current_texture|PerfStats.*view|push_samples|publish_live|upload"
+)
 
-def cat(name):
-    for c, rx in CATS:
+
+def category(name: str) -> str:
+    """The first ``CATS`` entry whose pattern matches ``name``."""
+    for cat, rx in CATS:
         if re.search(rx, name):
-            return c
+            return cat
     return "other-js/wasm"
 
 
-def main(path, top=40):
-    p = json.load(open(path))
-    nodes = {n["id"]: n for n in p["nodes"]}
-    parent = {}
-    for n in p["nodes"]:
-        for c in n.get("children", []):
-            parent[c] = n["id"]
-    hits = collections.Counter()
-    for s in p["samples"]:
-        hits[s] += 1
-    total = sum(hits.values())
-    selft = collections.Counter()
-    catt = collections.Counter()
-    incl = collections.Counter()
-    for nid, h in hits.items():
-        name = (
-            nodes[nid]["callFrame"]["functionName"]
-            or "(anon " + nodes[nid]["callFrame"]["url"][-30:] + ")"
-        )
-        selft[name] += h
-        catt[cat(name)] += h
+def breakdown(profile: dict) -> dict:
+    """Busy time, per-category self time, per-function self and inclusive time.
+
+    All times are in the profile's units (microseconds of ``timeDeltas``, or a
+    count of samples when the profile has none). ``(idle)`` is excluded from
+    ``busy`` and from the per-function tables.
+    """
+    nodes = {n["id"]: n for n in profile.get("nodes", [])}
+    parent = {c: n["id"] for n in profile.get("nodes", []) for c in n.get("children", [])}
+    samples = profile.get("samples") or []
+    deltas = profile.get("timeDeltas") or []
+    weights: collections.Counter = collections.Counter()
+    for i, nid in enumerate(samples):
+        # timeDeltas[i] is the gap BEFORE sample i; the next gap is the time
+        # sample i stood for. Fall back to 1 per sample without deltas.
+        if len(deltas) == len(samples):
+            w = deltas[i + 1] if i + 1 < len(deltas) else 0
+            weights[nid] += max(w, 0)
+        else:
+            weights[nid] += 1
+    total = sum(weights.values())
+    self_t: collections.Counter = collections.Counter()
+    cat_t: collections.Counter = collections.Counter()
+    incl: collections.Counter = collections.Counter()
+    for nid, w in weights.items():
+        frame = nodes[nid]["callFrame"]
+        name = frame["functionName"] or "(anon " + frame["url"][-30:] + ")"
+        cat_t[category(name)] += w
+        if name == IDLE:
+            continue
+        self_t[name] += w
         seen = set()
         cur = nid
         while cur is not None:
             nm = nodes[cur]["callFrame"]["functionName"]
             if nm and nm not in seen:
-                incl[nm] += h
+                incl[nm] += w
                 seen.add(nm)
             cur = parent.get(cur)
-    busy = total - catt["(idle)"]
-    print(f"samples {total}, busy {busy} ({100 * busy / total:.1f}%)")
-    print("\n== category share of busy samples (self time) ==")
-    for c, h in catt.most_common():
-        if c != "(idle)":
-            print(f"{100 * h / busy:6.2f}%  {c}")
+    return {
+        "total": total,
+        "busy": total - cat_t[IDLE],
+        "categories": cat_t,
+        "self": self_t,
+        "inclusive": incl,
+    }
+
+
+def share(part: float, whole: float) -> str:
+    """``part`` as a percentage of ``whole``, or ``n/a`` when ``whole`` is 0."""
+    return f"{100 * part / whole:6.2f}%" if whole else "   n/a"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+        return 2
+    with open(argv[1]) as f:
+        b = breakdown(json.load(f))
+    top = int(argv[2]) if len(argv) > 2 else 40
+    total, busy = b["total"], b["busy"]
+    print(f"weight {total}, busy {busy} ({share(busy, total).strip()})")
+    if not busy:
+        print("no busy samples")
+        return 1
+    print("\n== category share of busy time (self) ==")
+    for cat, w in b["categories"].most_common():
+        if cat != IDLE:
+            print(f"{share(w, busy)}  {cat}")
     print(f"\n== top {top} self ==")
-    for n, h in selft.most_common(top):
-        print(f"{100 * h / busy:6.2f}%  {n[:150]}")
-    print("\n== selected inclusive ==")
-    for n, h in incl.most_common(400):
-        if re.search(
-            r"run_frame|produce|run_frame_ahead|snapshot|restore|render|present|egui|run_ui|tessellat|write_texture|configure|get_current_texture|perf.*view|stats|latch|publish_live|audio|push_samples|blit|upload",
-            n,
-        ):
-            print(f"{100 * h / busy:6.2f}%  {n[:150]}")
+    for name, w in b["self"].most_common(top):
+        print(f"{share(w, busy)}  {name[:150]}")
+    print("\n== frame-loop entry points (inclusive) ==")
+    for name, w in b["inclusive"].most_common():
+        if ENTRY_POINTS.search(name):
+            print(f"{share(w, busy)}  {name[:150]}")
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 40)
+    sys.exit(main(sys.argv))

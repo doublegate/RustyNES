@@ -15,10 +15,13 @@ cost. This script drives the demo from outside, in a real browser, and records
 * ``raf``: the browser's own ``requestAnimationFrame`` cadence, from a probe
   loop, which is what the page's main thread can sustain;
 * ``produced``: every ``postMessage`` on the ``AudioWorkletNode``'s port, one
-  per emulated frame (the producer posts each frame's audio batch);
-* long tasks (``PerformanceObserver``), the canvas's drawing-buffer size, the
-  number of ``GPUCanvasContext.configure`` calls inside the window, and the
-  WebGPU adapter;
+  per emulated frame (the producer posts each frame's audio batch; the page
+  sends nothing else to the worklet, which posts its own health counters the
+  other way, on the worklet side of the port);
+* long tasks (``PerformanceObserver``; ``None`` where the browser has no Long
+  Tasks API, as in Firefox), the canvas's drawing-buffer size, the number of
+  ``GPUCanvasContext.configure`` calls inside the window, and the WebGPU
+  adapter;
 * (Chromium) the renderer process's CPU seconds over the window, from
   ``SystemInfo.getProcessInfo``, divided by the produced frames. CPU time is
   far less sensitive to other load on the machine than wall time, so it is the
@@ -50,6 +53,7 @@ Usage (from the repository root, after ``trunk build --release --public-url
 run; ``scripts/perf/web_profile_breakdown.py`` summarises one. Requires the
 ``playwright`` Python package and its browsers (``playwright install``).
 Use only a ROM you may share: the default demo ROM above is CC0-1.0.
+``scripts/perf/test_web_perf_tools.py`` tests the arithmetic of both scripts.
 """
 
 from __future__ import annotations
@@ -59,17 +63,16 @@ import functools
 import http.server
 import json
 import os
+import re
 import threading
 import time
-
-from playwright.sync_api import sync_playwright
 
 # Installed before any page script runs. Wraps the three browser entry points
 # the app uses once per frame, and starts a rAF probe loop.
 INIT_JS = r"""
 (() => {
   const w = window;
-  w.__bench = { presents: [], raf: [], produced: [], longtasks: [], cfgs: [] };
+  w.__bench = { presents: [], raf: [], produced: [], longtasks: [], cfgs: [], longtaskApi: false };
   const gp = w.GPUCanvasContext && GPUCanvasContext.prototype;
   if (gp) {
     const orig = gp.getCurrentTexture;
@@ -90,9 +93,11 @@ INIT_JS = r"""
   };
   if (w.AudioWorkletNode) {
     const desc = Object.getOwnPropertyDescriptor(AudioWorkletNode.prototype, 'port');
-    Object.defineProperty(AudioWorkletNode.prototype, 'port', {
-      get() { const p = desc.get.call(this); p.__nes = true; return p; },
-      configurable: true });
+    if (desc && desc.get) {
+      Object.defineProperty(AudioWorkletNode.prototype, 'port', {
+        get() { const p = desc.get.call(this); p.__nes = true; return p; },
+        configurable: true });
+    }
   }
   const loop = (t) => { w.__bench.raf.push(t); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
@@ -100,11 +105,15 @@ INIT_JS = r"""
     new PerformanceObserver((l) => {
       for (const e of l.getEntries()) w.__bench.longtasks.push([e.startTime, e.duration]);
     }).observe({ type: 'longtask', buffered: true });
+    // Firefox accepts the call and ignores the type without throwing, so
+    // ask which entry types the browser actually reports.
+    w.__bench.longtaskApi = (PerformanceObserver.supportedEntryTypes || []).includes('longtask');
   } catch (e) {}
 })();
 """
 
-ADAPTER_JS = """async () => { try { const a = await navigator.gpu.requestAdapter();
+ADAPTER_JS = """async () => { try { if (!navigator.gpu) return 'no-webgpu';
+  const a = await navigator.gpu.requestAdapter();
   if (!a) return 'no-adapter'; const i = a.info || {};
   return [i.vendor, i.architecture, i.device, i.description].join('|'); }
   catch (e) { return 'err ' + e; } }"""
@@ -112,9 +121,12 @@ ADAPTER_JS = """async () => { try { const a = await navigator.gpu.requestAdapter
 CANVAS_JS = """(() => { const c = document.querySelector('#nes-canvas') || document.querySelector('canvas');
   return c ? [c.width, c.height, c.clientWidth, c.clientHeight, devicePixelRatio] : null; })()"""
 
+BROWSERS = ("chrome", "chromium", "firefox")
+VARIANT_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+
 
 def percentile(xs: list[float], p: float) -> float:
-    """Linear-interpolated percentile of ``xs`` (``p`` in 0..100)."""
+    """Linear-interpolated percentile of a non-empty ``xs`` (``p`` in 0..100)."""
     s = sorted(xs)
     k = (len(s) - 1) * p / 100.0
     f = int(k)
@@ -122,25 +134,62 @@ def percentile(xs: list[float], p: float) -> float:
     return s[f] + (s[c] - s[f]) * (k - f)
 
 
-def intervals(ts: list[float], t0: float, t1: float) -> list[float]:
-    """Successive differences of the timestamps inside ``[t0, t1]``."""
-    ts = [t for t in ts if t0 <= t <= t1]
+def window(ts: list[float], t0: float, t1: float) -> list[float]:
+    """The timestamps inside ``[t0, t1]``, in order."""
+    return [t for t in ts if t0 <= t <= t1]
+
+
+def intervals(ts: list[float]) -> list[float]:
+    """Successive differences of ``ts``."""
     return [b - a for a, b in zip(ts, ts[1:])]
 
 
-def summarize(name: str, iv: list[float], secs: float) -> dict:
-    """Rate, percentiles and long-interval counts of one interval series."""
+def summarize(name: str, ts: list[float], secs: float) -> dict:
+    """Event count and rate, and interval percentiles, of the events ``ts``.
+
+    The rate is events per second (``len(ts) / secs``, the same count the
+    CPU-per-frame column divides by); the interval columns need two events
+    and are ``None`` with fewer.
+    """
+    iv = intervals(ts)
+    out = {f"{name}_n": len(ts), f"{name}_hz": round(len(ts) / secs, 2) if secs > 0 else None}
+    keys = ("p50", "p95", "p99", "max", "gt20", "gt33")
     if not iv:
-        return {f"{name}_n": 0}
-    return {
-        f"{name}_hz": round(len(iv) / secs, 2),
-        f"{name}_p50": round(percentile(iv, 50), 2),
-        f"{name}_p95": round(percentile(iv, 95), 2),
-        f"{name}_p99": round(percentile(iv, 99), 2),
-        f"{name}_max": round(max(iv), 2),
-        f"{name}_gt20": sum(1 for x in iv if x > 20),
-        f"{name}_gt33": sum(1 for x in iv if x > 33.4),
-    }
+        out.update({f"{name}_{k}": None for k in keys})
+        return out
+    out.update(
+        {
+            f"{name}_p50": round(percentile(iv, 50), 2),
+            f"{name}_p95": round(percentile(iv, 95), 2),
+            f"{name}_p99": round(percentile(iv, 99), 2),
+            f"{name}_max": round(max(iv), 2),
+            f"{name}_gt20": sum(1 for x in iv if x > 20),
+            f"{name}_gt33": sum(1 for x in iv if x > 33.4),
+        }
+    )
+    return out
+
+
+def is_error_message(kind: str, text: str) -> bool:
+    """A console message worth reporting: an error, or a Rust panic's text."""
+    return kind == "error" or "panicked at" in text
+
+
+def parse_variants(specs: list[str]) -> list[tuple[str, str]]:
+    """``name=DIR`` pairs; names unique and path-safe, each DIR serving RustyNES/."""
+    out: list[tuple[str, str]] = []
+    for spec in specs:
+        name, sep, directory = spec.partition("=")
+        if not sep or not name or not directory:
+            raise SystemExit(f"--variants: expected name=DIR, got {spec!r}")
+        if not VARIANT_NAME.match(name) or name in (".", ".."):
+            raise SystemExit(f"--variants: name {name!r} must match {VARIANT_NAME.pattern}")
+        if any(name == n for n, _ in out):
+            raise SystemExit(f"--variants: name {name!r} given twice")
+        if not os.path.isfile(os.path.join(directory, "RustyNES", "index.html")):
+            raise SystemExit(f"--variants: {directory}/RustyNES/index.html does not exist")
+        out.append((name, directory))
+    return out
 
 
 def serve(directory: str, port: int) -> http.server.ThreadingHTTPServer:
@@ -188,8 +237,8 @@ def launch(pw, kind: str, headless: bool, extra: list[str]):
         *extra,
     ]
     kw = {"headless": headless, "args": args}
-    if kind != "chromium":
-        kw["channel"] = kind  # e.g. "chrome": the installed Google Chrome
+    if kind == "chrome":
+        kw["channel"] = "chrome"  # the installed Google Chrome, not Playwright's build
     return pw.chromium.launch(**kw)
 
 
@@ -199,11 +248,23 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
     try:
         ctx = browser.new_context(viewport={"width": 1280, "height": 1000}, service_workers="block")
         page = ctx.new_page()
-        logs: list[str] = []
-        page.on("console", lambda m: logs.append(m.text))
+        errors: list[str] = []
+        page.on(
+            "console",
+            lambda m: errors.append(m.text) if is_error_message(m.type, m.text) else None,
+        )
+        page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.add_init_script(INIT_JS)
-        page.goto(url, wait_until="load")
-        page.wait_for_timeout(2500)
+        response = page.goto(url, wait_until="load")
+        if response is None or not response.ok:
+            status = response.status if response else "no response"
+            raise SystemExit(f"{url}: HTTP {status}")
+        # Ready when the app has configured its surface (WebGPU) or, on the
+        # WebGL2 path where configure is not visible, after a fixed wait.
+        try:
+            page.wait_for_function("window.__bench.cfgs.length > 0", timeout=a.ready_timeout * 1000)
+        except Exception:  # noqa: BLE001 - Playwright's TimeoutError; fall through
+            pass
         page.set_input_files("#rom-input", a.rom)
         page.wait_for_timeout(int(a.warm * 1000))
         chromium = a.browser != "firefox"
@@ -234,23 +295,26 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         res = {
             "loadavg_start": la0,
             "loadavg_end": la1,
-            "adapter": page.evaluate(ADAPTER_JS) if chromium else "n/a",
+            "adapter": page.evaluate(ADAPTER_JS),
             "canvas": page.evaluate(CANVAS_JS),
             "configures_in_window": sum(1 for c in data["cfgs"] if t0 <= c[0] <= t1),
         }
-        res.update(summarize("present", intervals(data["presents"], t0, t1), span))
-        res.update(summarize("raf", intervals(data["raf"], t0, t1), span))
-        res.update(summarize("produced", intervals(data["produced"], t0, t1), span))
-        produced = sum(1 for t in data["produced"] if t0 <= t <= t1)
+        produced = window(data["produced"], t0, t1)
+        res.update(summarize("present", window(data["presents"], t0, t1), span))
+        res.update(summarize("raf", window(data["raf"], t0, t1), span))
+        res.update(summarize("produced", produced, span))
         for k, v in cpu1.items():
             res[f"cpu_{k}_s"] = round(v - cpu0.get(k, 0.0), 3)
         if produced and "renderer" in cpu1:
             res["renderer_cpu_ms_per_frame"] = round(
-                1000 * (cpu1["renderer"] - cpu0.get("renderer", 0.0)) / produced, 3
+                1000 * (cpu1["renderer"] - cpu0.get("renderer", 0.0)) / len(produced), 3
             )
-        lt = [d for (s, d) in data["longtasks"] if t0 <= s <= t1]
-        res["longtasks"], res["longtask_ms"] = len(lt), round(sum(lt), 1)
-        res["errors"] = [m for m in logs if "rror" in m or "panic" in m][:3]
+        if data["longtaskApi"]:
+            lt = [d for (s, d) in data["longtasks"] if t0 <= s <= t1]
+            res["longtasks"], res["longtask_ms"] = len(lt), round(sum(lt), 1)
+        else:
+            res["longtasks"] = res["longtask_ms"] = None
+        res["errors"] = errors[:3]
         return res
     finally:
         browser.close()
@@ -266,39 +330,53 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--seconds", type=float, default=10)
     ap.add_argument("--warm", type=float, default=5)
-    ap.add_argument("--browser", default="chrome", help="chrome | chromium | firefox")
+    ap.add_argument("--ready-timeout", type=float, default=15, help="seconds to wait for the app")
+    ap.add_argument("--browser", default="chrome", choices=BROWSERS)
     ap.add_argument("--headed", action="store_true", help="a real window, and so the real GPU")
     ap.add_argument("--profile-dir", default=None)
     ap.add_argument("--port", type=int, default=18800)
     ap.add_argument("--arg", action="append", default=[], help="extra Chromium switch")
     a = ap.parse_args()
-    variants = [v.split("=", 1) for v in a.variants]
-    servers = {name: (serve(d, a.port + i), a.port + i) for i, (name, d) in enumerate(variants)}
-    with sync_playwright() as pw, open(a.out, "a") as out:
-        for r in range(a.rounds):
-            order = variants if r % 2 == 0 else list(reversed(variants))
-            for name, _ in order:
-                url = f"http://127.0.0.1:{servers[name][1]}/RustyNES/"
-                prof = (
-                    os.path.join(a.profile_dir, f"{name}-r{r}.cpuprofile")
-                    if a.profile_dir
-                    else None
-                )
-                res = run_once(pw, a, url, prof)
-                res.update(
-                    {
-                        "variant": name,
-                        "round": r,
-                        "browser": a.browser,
-                        "headed": a.headed,
-                        "time": time.strftime("%H:%M:%S"),
-                    }
-                )
-                line = json.dumps(res)
-                print(line, flush=True)
-                out.write(line + "\n")
-    for httpd, _ in servers.values():
-        httpd.shutdown()
+    if not os.path.isfile(a.rom):
+        raise SystemExit(f"--rom: {a.rom} does not exist")
+    variants = parse_variants(a.variants)
+    if a.profile_dir:
+        os.makedirs(a.profile_dir, exist_ok=True)
+    # Imported here so --help and the argument checks work without Playwright.
+    from playwright.sync_api import sync_playwright
+
+    servers = {}
+    try:
+        for i, (name, d) in enumerate(variants):
+            servers[name] = (serve(d, a.port + i), a.port + i)
+        with sync_playwright() as pw, open(a.out, "a") as out:
+            for r in range(a.rounds):
+                order = variants if r % 2 == 0 else list(reversed(variants))
+                for name, _ in order:
+                    url = f"http://127.0.0.1:{servers[name][1]}/RustyNES/"
+                    prof = (
+                        os.path.join(a.profile_dir, f"{name}-r{r}.cpuprofile")
+                        if a.profile_dir
+                        else None
+                    )
+                    res = run_once(pw, a, url, prof)
+                    res.update(
+                        {
+                            "variant": name,
+                            "round": r,
+                            "browser": a.browser,
+                            "headed": a.headed,
+                            "time": time.strftime("%H:%M:%S"),
+                        }
+                    )
+                    line = json.dumps(res)
+                    print(line, flush=True)
+                    out.write(line + "\n")
+                    out.flush()
+    finally:
+        for httpd, _ in servers.values():
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

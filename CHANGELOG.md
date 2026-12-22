@@ -79,8 +79,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
   `scripts/perf/web_profile_breakdown.py` sums up a profile of the page by
   crate.
   - The first measurements are in `docs/performance.md`. The emulator core
-    takes 80% of the page's main thread, and the WebAssembly build costs about
-    1.3 to 1.6 times the native CPU per frame.
+    takes 79% of the page's main thread.
+  - The whole page costs 1.55 to 1.74 times the native CPU per frame. The
+    core alone costs about 1.2 to 1.4 times native.
   - The demo before v3.8.1 did not draw a picture in Chrome, so there is no
     faster older version to go back to.
   - All of these figures were taken on a heavily loaded machine.
