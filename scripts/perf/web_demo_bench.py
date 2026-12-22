@@ -41,9 +41,9 @@ What it does NOT prove
   is not).
 * Playwright's Firefox is its own build of Firefox, not the one users run.
   Its WebAssembly runs without the optimising compiler, with or without
-  automation attached: about a third of Mozilla's Firefox's frame rate, and
-  its core costs about 4.9 times as much per frame
-  (T-WEB-FIREFOX-SLOW, ``docs/performance.md``). ``--browser firefox``
+  automation attached: on one loaded host (load 14-28), about a third of the
+  frame rate of Mozilla's Firefox 162, with a core that cost about 4.9 times
+  as much per frame (T-WEB-FIREFOX-SLOW, ``docs/performance.md``). ``--browser firefox``
   figures describe page behaviour (errors, configure calls, canvas size),
   not speed.
 * One machine. No comparison between two runs at different load levels is
@@ -204,6 +204,20 @@ def cpu_deltas(before: dict, after: dict) -> dict:
 def is_error_message(kind: str, text: str) -> bool:
     """A console message worth reporting: an error, or a Rust panic's text."""
     return kind == "error" or "panicked at" in text
+
+
+def speed_note(browser: str) -> str | None:
+    """The warning printed for a browser whose frame rates are not its users'.
+
+    Playwright's Firefox runs WebAssembly without the optimising compiler
+    (T-WEB-FIREFOX-SLOW), so its rates describe that build, not Firefox.
+    """
+    if browser == "firefox":
+        return (
+            "note: Playwright's Firefox runs WebAssembly without its optimising "
+            "compiler; its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)"
+        )
+    return None
 
 
 def parse_variants(specs: list[str]) -> list[tuple[str, str]]:
@@ -398,12 +412,9 @@ def main() -> None:
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
     variants = parse_variants(a.variants)
-    if a.browser == "firefox":
-        print(
-            "note: Playwright's Firefox runs WebAssembly without its optimising "
-            "compiler; its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)",
-            file=sys.stderr,
-        )
+    note = speed_note(a.browser)
+    if note:
+        print(note, file=sys.stderr)
     if a.profile_dir:
         os.makedirs(a.profile_dir, exist_ok=True)
     # Imported here so --help and the argument checks work without Playwright.

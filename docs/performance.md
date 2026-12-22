@@ -2147,7 +2147,9 @@ to keep prompts off the screen, `browser.shell.checkDefaultBrowser`,
 `app.update.disabledForTesting` true,
 `browser.startup.homepage_override.mstone` `"ignore"`, and
 `startup.homepage_welcome_url` and `startup.homepage_first_run_url`
-`"about:blank"`. Nothing else differed from the defaults. Each configuration
+`"about:blank"`. Nothing else differed from the defaults, except that the
+profiled runs below also set `dom.allow_scripts_to_close_windows` true so the
+page could end the run. Each configuration
 ran twice, interleaved. The figures below are emulated frames a second, one
 per round:
 
@@ -2176,11 +2178,15 @@ Playwright's build (the last column). In Mozilla's Firefox it cut the rate from
 to the display and the main thread has time to spare, while at 52.1 it is
 saturated (rAF fell to 19-21 a second). A saturated thread at 52.1 frames
 spends about 19.2 ms a frame on everything (1,000 / 52.1), the browser's own
-work and the load's contention included. The default spends about 14.7 ms a
-frame on the main-thread items the profile below names (85.25% of 10 s over
-579 frames). The per-frame penalty of losing Ion is therefore roughly 30%,
-more than the 13% the rates show; it is a rough estimate from two different
-measures, since the 19.2 ms includes work the 14.7 ms leaves out.
+work and the load's contention included. The default spends about 14.3 ms a
+frame on the main-thread items the profile below names: their union is 83.36%
+of 10 s over 579 frames, less than the 85.25% their inclusive shares add up to
+because the audio push runs inside `produce_one_frame`. The per-frame penalty
+of losing Ion is therefore roughly a third, more than the 13% the rates show.
+It is a rough estimate from two different measures: the 19.2 ms includes work
+the 14.3 ms leaves out, and the 14.3 ms comes from a profiled run of the
+profiling build while the 52.1 comes from unprofiled runs of the release
+build.
 
 So Playwright's build runs the demo's WebAssembly without Ion. **That is only
 part of its gap:** it also runs about three times slower than Mozilla's own
