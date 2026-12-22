@@ -432,6 +432,37 @@ class MermaidDark(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.RM.build(src, "light")
 
+    def test_fenced_examples_and_comments_are_not_diagrams_or_embeds(self) -> None:
+        text = "\n".join(
+            [
+                "````markdown",
+                "```mermaid",
+                "flowchart TB",
+                "```",
+                "````",
+                "<!--",
+                "```mermaid",
+                "-->",
+                "```mermaid",
+            ]
+        )
+        opens = [n for n, _, o in self.RM._markdown_lines(text) if o and self.RM.FENCE_RE.match(_)]
+        self.assertEqual(opens, [9])
+        pic = '<picture><source media="(prefers-color-scheme: dark)" srcset="a-dark.svg"><img src="a-light.svg" alt=""></picture>'
+        inside = "\n".join(
+            ln for _, ln, o in self.RM._markdown_lines(f"```html\n{pic}\n```") if not o
+        )
+        self.assertNotIn("<picture>", inside)
+
+    def test_a_style_after_a_semicolon_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            src.write_text("flowchart TB\n  A; style A fill:#123456\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.RM.build(src, "dark")
+            src.write_text('flowchart TB\n  A["a; style b"]\n', encoding="utf-8")
+            self.RM.build(src, "light")  # inside a label it is text
+
     def test_labels_may_overflow_their_box(self) -> None:
         svg = '<svg id="d-x-light" width="10"><style>#d-x-light{}</style></svg>'
         out = self.RM._visible_labels(svg)

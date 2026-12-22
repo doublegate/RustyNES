@@ -17,7 +17,7 @@ subgraph GATES["Gates"]
 end
 GATES --> M["Merge to Main"]
 M --> REL["Auto Release: Notes, Tag, Binaries"]
-M --> WEB["Pages: docs site and web build<br/>(every push to main)"]
+M --> WEB["Pages: docs site and web build<br/>(pushes to main that touch<br/>the site or the code)"]
 REL --> SIB["Sibling: re-pin, VERIFY=1, ladders, bitstreams"]
 %% style: subject classes and areas (docs/images/STYLE.md)
 class REL release

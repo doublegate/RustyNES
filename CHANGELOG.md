@@ -80,9 +80,10 @@ Each release section opens with a theme in its heading, and the longest ones wit
   Four box drawings in plain text became diagrams too (`android.md`, `ios.md`,
   `cheevos-browser.md`, the NAT states in `netplay-webrtc.md`). Every diagram was
   checked against the code at v3.8.0 and corrected where it had drifted, among them:
-  the menu bar (Ghost Race sits under Movies & Recording; BasicBot under Analysis),
-  the release gates (no CI job runs markdownlint; Auto Release makes the tag, and the
-  site deploys on every push to main), the MCP server's tool lists, the browser's
+  the menu bar (BasicBot under Analysis), the release gates (no CI job runs
+  markdownlint; Auto Release makes the tag, and the site deploys on a push to main that
+  touches the site or the code), the MCP server's tool lists (`resume` is refused
+  while a run is going), the browser's
   battery-save states, the service worker's first visit, the netplay tick's steps
   2b, 3c and 3d, the DMC abort on a put cycle, the hazard finder's patterns, and the
   network threads behind the window thread. `python3 docs/images/render_mermaid.py`

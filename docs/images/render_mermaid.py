@@ -176,6 +176,10 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     """(diagram text, mmdc configuration, background) for one theme of one source."""
     text = src.read_text(encoding="utf-8")
     for n, ln in enumerate(text.split("\n"), 1):
+        # One statement per line: `A; style A fill:...` would hide a style from the
+        # color checks, which read a line's start.
+        if re.search(r";\s*(style|classDef|linkStyle|class)\s", re.sub(r'"[^"]*"', "", ln)):
+            raise SystemExit(f"{src}:{n}: one statement per line (a style after `;`)")
         if SOURCE_FORBIDDEN_RE.match(ln):
             raise SystemExit(
                 f"{src}:{n}: a source carries no init directive, front matter or classDef "
@@ -324,12 +328,50 @@ def _living_markdown() -> list[str]:
     return [f for f in files if f and not f.startswith(FROZEN) and (ROOT / f).is_file()]
 
 
+OPEN_FENCE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})")
+
+
+def _uncommented(text: str) -> str:
+    """The text with each HTML comment blanked, its line breaks kept."""
+    return re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
+
+
+def _markdown_lines(text: str) -> list[tuple[int, str, bool]]:
+    """(line number, line, opens a fence) for every line outside fenced code and comments.
+
+    A fence's opening line is kept (it says what the block is); the lines inside it
+    and its closing line are not, so a fence quoted inside a longer one is example
+    text, not a diagram.
+    """
+    out: list[tuple[int, str, bool]] = []
+    fence: str | None = None
+    for n, ln in enumerate(_uncommented(text).split("\n"), 1):
+        m = OPEN_FENCE_RE.match(ln)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+            out.append((n, ln, bool(m)))
+        elif (
+            m
+            and m.group(1)[0] == fence[0]
+            and len(m.group(1)) >= len(fence)
+            and not ln[m.end() :].strip()
+        ):
+            fence = None
+    return out
+
+
+def _top_level_fences(f: str) -> set[int]:
+    text = (ROOT / f).read_text(encoding="utf-8")
+    return {n for n, _, opens in _markdown_lines(text) if opens}
+
+
 def inline_blocks() -> list[str]:
     """Living Markdown files that still hold an inline ```mermaid block."""
     bad = []
     for f in _living_markdown():
         for n, ln in enumerate((ROOT / f).read_text(encoding="utf-8").split("\n"), 1):
-            if FENCE_RE.match(ln):
+            if FENCE_RE.match(ln) and n in _top_level_fences(f):
                 bad.append(f"{f}:{n}: inline Mermaid block (move it to a .mmd source)")
     return bad
 
@@ -345,8 +387,10 @@ def embedded_pairs() -> set[tuple[Path, Path]]:
     pairs = set()
     for f in _living_markdown():
         doc = ROOT / f
-        # A <picture> inside an HTML comment embeds nothing.
-        text = re.sub(r"<!--.*?-->", "", doc.read_text(encoding="utf-8"), flags=re.DOTALL)
+        # A <picture> in an HTML comment or in fenced code embeds nothing.
+        text = "\n".join(
+            ln for _, ln, opens in _markdown_lines(doc.read_text(encoding="utf-8")) if not opens
+        )
         for m in PICTURE_RE.finditer(text):
             dark, light = (Path(os.path.normpath(doc.parent / g)) for g in m.groups())
             pairs.add((dark, light))
