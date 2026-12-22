@@ -57,6 +57,7 @@ def _load(name: str):
 
 P = _load("palette")
 TC = _load("title_case")
+MD_CHANGED: list[Path] = []  # Markdown files whose blocks styling would change
 CHANGES: list[str] = []  # title-case changes, printed for review
 TITLES_ONLY = "--titles-only" in sys.argv  # for blocks styled by hand
 RB = _load("recolor_blueprint")
@@ -448,10 +449,15 @@ def process_mmd(path: Path, write: bool) -> tuple[list[str], bool]:
     """Style one .mmd source in place; its leading %% header lines are kept."""
     text = path.read_text()
     lines = text.rstrip("\n").split("\n")
+    if any(INIT_RE.match(ln) for ln in lines):
+        raise SystemExit(f"{path}: a source carries no %%{{init}}%% (render_mermaid.py adds it)")
     k = 0
-    while k < len(lines) and lines[k].startswith("%%"):
+    while k < len(lines) and (lines[k].startswith("%%") or not lines[k].strip()):
         k += 1
-    key = path.resolve().relative_to(HERE).as_posix()
+    try:
+        key = path.resolve().relative_to(HERE).as_posix()
+    except ValueError:
+        raise SystemExit(f"{path}: a Mermaid source lives under {HERE}") from None
     new, found = style_block(lines[k:], key, 0, mmd=True)
     res = "\n".join(lines[:k] + new) + "\n"
     changed = res != text
@@ -495,6 +501,8 @@ def process(path: Path, write: bool) -> list[str]:
             out.append(lines[i])
         i += 1
     res = "\n".join(out)
+    if res != text:
+        MD_CHANGED.append(path)
     if write and res != text:
         path.write_text(res)
     return notes
@@ -512,6 +520,7 @@ def main(argv: list[str]) -> int:
             changed |= ch
         else:
             notes = process(path, write)
+            changed |= path in MD_CHANGED
         for n in notes:
             print(n)
     for c in CHANGES:

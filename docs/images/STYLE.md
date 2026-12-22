@@ -528,8 +528,10 @@ still holds an inline block (the frozen trees, `docs/archive/`, `to-dos/archive/
 - **The dark version is the same source with its colors mapped**, not a second drawing: every color
   in the theme and on a `style`, `classDef`, `linkStyle` or `rect rgb()` line goes through
   `palette.MERMAID_DARK_MAP`, except on a line whose fill is a pastel box (a subject box fill, a 200
-  or 300 tint, a light 500, WHITE; `palette.MERMAID_KEEP_FILLS`), which keeps its light colors whole,
-  as the plots keep their tints. PAPER becomes the dark ground, INK `DARK_INK`, gray 50 `DARK_PANEL`,
+  or 300 tint, a light 500, WHITE; `palette.MERMAID_KEEP_FILLS`), which keeps its fill and text, as
+  the plots keep their tints, while its border maps, since it sits against the ground (the wine
+  MiSTer box's maroon 700 would be 1.08:1 on the dark ground). A value that is not a 6-digit hex on
+  such a line (a 3- or 8-digit hex, `rgb()`, a named color) stops the run. PAPER becomes the dark ground, INK `DARK_INK`, gray 50 `DARK_PANEL`,
   a 50 tint the dark ramp's 50 band, a 500, 700 or 900 the dark ramp's step. A color in neither table
   stops the run.
 - **The dark ground is `#212830`** (`palette.MERMAID_DARK`), GitHub's darker gray, not the plots'
@@ -542,7 +544,10 @@ still holds an inline block (the frozen trees, `docs/archive/`, `to-dos/archive/
   docs/images/mermaid-cli` and `npx --prefix docs/images/mermaid-cli puppeteer browsers install
   chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. Text is measured in the
   font the browser finds for `FONT_SANS`, so the fonts installed decide the layout: render with
-  DejaVu Sans installed, as CI does (`fonts-dejavu-core`). Two renders on one machine are byte for
+  DejaVu Sans installed, as CI does (`fonts-dejavu-core`). The rendering settings that change a
+  text's measured box come from [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) (unhinted,
+  greyscale), not the machine: with Ubuntu's default hinting the CPU-cycle sequence diagram came
+  out 14 px taller on the CI runner. A render that takes over 180 s is given up and named. Two renders on one machine are byte for
   byte the same: each SVG's id is fixed (`<document>-<name>-<theme>`), rough.js, which Mermaid 12 uses
   for some shapes (the stadium), is seeded (`handDrawnSeed`: unseeded, the netplay tick's two
   stadiums came out different on every render), and the script replaces only
@@ -914,26 +919,37 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | mermaid dark: gray-700 border on the ground (`#94939D` on `#212830`) | 4.90 | 3 | pass |
 | mermaid light: gray-500 edge on PAPER (`#8E8D98` on `#F8F9FB`) | 3.11 | 3 | pass |
 | mermaid dark: red-500 border on the ground (`#DA374D` on `#212830`) | 3.29 | 3 | pass |
+| mermaid dark: red-700 border on the ground (`#E5707F` on `#212830`) | 4.93 | 3 | pass |
 | mermaid dark: DARK_INK on red-50 area (`#E6EDF3` on `#3B2B37`) | 11.20 | 4.5 | pass |
 | mermaid dark: yellow-500 border on the ground (`#F2B21C` on `#212830`) | 7.91 | 3 | pass |
+| mermaid dark: yellow-700 border on the ground (`#F2B21C` on `#212830`) | 7.91 | 3 | pass |
 | mermaid dark: DARK_INK on yellow-50 area (`#E6EDF3` on `#3E3C33`) | 9.36 | 4.5 | pass |
 | mermaid dark: blue-500 border on the ground (`#4874CC` on `#212830`) | 3.29 | 3 | pass |
+| mermaid dark: blue-700 border on the ground (`#7294D7` on `#212830`) | 4.91 | 3 | pass |
 | mermaid dark: DARK_INK on blue-50 area (`#E6EDF3` on `#273247`) | 10.88 | 4.5 | pass |
 | mermaid dark: green-500 border on the ground (`#17874A` on `#212830`) | 3.26 | 3 | pass |
+| mermaid dark: green-700 border on the ground (`#4FA475` on `#212830`) | 4.89 | 3 | pass |
 | mermaid dark: DARK_INK on green-50 area (`#E6EDF3` on `#243738`) | 10.59 | 4.5 | pass |
 | mermaid dark: purple-500 border on the ground (`#7B6DAE` on `#212830`) | 3.29 | 3 | pass |
+| mermaid dark: purple-700 border on the ground (`#998EC0` on `#212830`) | 4.95 | 3 | pass |
 | mermaid dark: DARK_INK on purple-50 area (`#E6EDF3` on `#2B2E41`) | 11.32 | 4.5 | pass |
 | mermaid dark: lavender-500 border on the ground (`#9C8FD6` on `#212830`) | 5.18 | 3 | pass |
+| mermaid dark: lavender-700 border on the ground (`#9C8FD6` on `#212830`) | 5.18 | 3 | pass |
 | mermaid dark: DARK_INK on lavender-50 area (`#E6EDF3` on `#343849`) | 9.83 | 4.5 | pass |
 | mermaid dark: maroon-500 border on the ground (`#AE5E69` on `#212830`) | 3.26 | 3 | pass |
+| mermaid dark: maroon-700 border on the ground (`#C1848D` on `#212830`) | 4.93 | 3 | pass |
 | mermaid dark: DARK_INK on maroon-50 area (`#E6EDF3` on `#322A35`) | 11.71 | 4.5 | pass |
 | mermaid dark: gold-500 border on the ground (`#E3B341` on `#212830`) | 7.65 | 3 | pass |
+| mermaid dark: gold-700 border on the ground (`#E3B341` on `#212830`) | 7.65 | 3 | pass |
 | mermaid dark: DARK_INK on gold-50 area (`#E6EDF3` on `#3D3C37`) | 9.35 | 4.5 | pass |
 | mermaid dark: vermilion-500 border on the ground (`#F26B2D` on `#212830`) | 4.90 | 3 | pass |
+| mermaid dark: vermilion-700 border on the ground (`#F26B2D` on `#212830`) | 4.90 | 3 | pass |
 | mermaid dark: DARK_INK on vermilion-50 area (`#E6EDF3` on `#3E3435`) | 10.17 | 4.5 | pass |
 | mermaid dark: gray-500 border on the ground (`#8E8D98` on `#212830`) | 4.55 | 3 | pass |
+| mermaid dark: gray-700 border on the ground (`#94939D` on `#212830`) | 4.90 | 3 | pass |
 | mermaid dark: DARK_INK on gray-50 area (`#E6EDF3` on `#323842`) | 9.98 | 4.5 | pass |
 | mermaid dark: orange-500 border on the ground (`#F5891F` on `#212830`) | 6.01 | 3 | pass |
+| mermaid dark: orange-700 border on the ground (`#F5891F` on `#212830`) | 6.01 | 3 | pass |
 | mermaid dark: DARK_INK on orange-50 area (`#E6EDF3` on `#3F3733`) | 9.84 | 4.5 | pass |
 
 ## Light and dark versions

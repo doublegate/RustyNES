@@ -1573,11 +1573,20 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-dejavu-core
           }
-          fc-match "DejaVu Sans"
+          # fc-match exits 0 on a fallback too: the family must be DejaVu Sans itself.
+          test "$(fc-match -f '%{family}' "DejaVu Sans")" = "DejaVu Sans"
+      # The headless Chrome that Puppeteer pins, cached by the lockfile that pins it.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ hashFiles('docs/images/mermaid-cli/package-lock.json') }}
+      # `--ignore-scripts`: no package's install script runs (Puppeteer's would
+      # download a full Chrome the render does not use); the one browser the
+      # renderer needs is installed by name, with the locked Puppeteer's own CLI.
       - name: Install the pinned renderer
         run: |
-          npm ci --prefix docs/images/mermaid-cli --no-audit --no-fund
-          npx --prefix docs/images/mermaid-cli puppeteer browsers install chrome-headless-shell
+          npm ci --prefix docs/images/mermaid-cli --ignore-scripts --no-audit --no-fund
+          docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell
       # Ubuntu's AppArmor policy refuses the unprivileged user namespaces
       # Chrome's sandbox needs on hosted runners; the renderer loads only the
       # repository's own diagram sources, so it runs without it here.
@@ -1586,7 +1595,15 @@ jobs:
           RUSTYNES_MMDC_PUPPETEER: ${{ runner.temp }}/puppeteer.json
         run: |
           echo '{"args": ["--no-sandbox"]}' > "$RUSTYNES_MMDC_PUPPETEER"
-          python3 -IB docs/images/render_mermaid.py --check
+          python3 -IB docs/images/render_mermaid.py --check --out "$RUNNER_TEMP/mermaid-renders"
+      # On a failure, the fresh renders, to compare with the committed SVGs.
+      - name: Keep the fresh renders
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mermaid-renders
+          path: ${{ runner.temp }}/mermaid-renders
+          retention-days: 7
 
   # REUSE 3.3 compliance (2026-11-15): every tracked file must state its
   # copyright holder and licence, in its own SPDX header or in REUSE.toml, and

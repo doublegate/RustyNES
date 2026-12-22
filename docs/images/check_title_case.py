@@ -115,12 +115,15 @@ def mermaid_rows() -> list[tuple[str, str, str, str]]:
     # The diagram sources (v3.8.1: one .mmd per diagram, T-DOCS-MERMAID-IMAGES), and
     # any Markdown file that still holds an inline block.
     sources = subprocess.check_output(["git", "ls-files", "*.mmd"], text=True).split()
-    inline = subprocess.run(
+    grep = subprocess.run(
         ["git", "grep", "-l", "```mermaid", "--", "*.md"],
         check=False,
         text=True,
         capture_output=True,
-    ).stdout.split()
+    )
+    if grep.returncode not in (0, 1):  # 1 is git grep's "nothing matched"
+        raise SystemExit(f"git grep failed: {grep.stderr.strip()}")
+    inline = grep.stdout.split()
     for f in sources + [m for m in inline if not m.endswith("STYLE.md")]:
         inside = f.endswith(".mmd")
         for ln in Path(f).read_text().split("\n"):

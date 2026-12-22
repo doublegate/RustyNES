@@ -663,8 +663,9 @@ MERMAID_DARK_MAP.update(
 )
 MERMAID_DARK_MAP = {k.upper(): v.upper() for k, v in MERMAID_DARK_MAP.items()}
 
-# A Mermaid line whose fill is one of these keeps all its colors in the dark
-# version: a pastel box with dark text reads on both grounds.
+# A Mermaid line whose fill is one of these keeps its fill and text color in the
+# dark version (a pastel box with dark text reads on both grounds); only its
+# border maps, since the border sits against the ground.
 MERMAID_KEEP_FILLS: set[str] = {
     *(f.upper() for f in BOX.values()),
     *(RAMP[n][s].upper() for n in RAMP for s in (200, 300)),
@@ -688,6 +689,7 @@ def mermaid_dark_pairs() -> list[tuple[str, str, str, str, float]]:
         d = DARK_RAMP[name]
         pairs += [
             (f"mermaid dark: {name}-500 border on the ground", "500", d[500], g, 3.0),
+            (f"mermaid dark: {name}-700 border on the ground", "700", d[700], g, 3.0),
             (f"mermaid dark: DARK_INK on {name}-50 area", "DARK_INK", DARK_INK, d[50], 4.5),
         ]
     return pairs

@@ -75,7 +75,15 @@ FROZEN = ("docs/archive/", "to-dos/archive/", "to-dos/plans/")
 CONFIG_RE = re.compile(r"^%%\s*config:\s*(\{.*\})\s*$")
 HEX_RE = re.compile(r"#([0-9A-Fa-f]{6})\b")
 RGB_RE = re.compile(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
-FILL_RE = re.compile(r"(?:^|[\s,])fill:\s*(#[0-9A-Fa-f]{6})\b")
+FILL_RE = re.compile(r"(?:^|[\s,])fill:\s*(#[0-9A-Fa-f]{6})\b", re.IGNORECASE)
+# Every color value on a style line: a value that is not a 6-digit hex (3- or
+# 8-digit hex, rgb()/rgba(), a named color) is refused, since the dark mapping
+# could not change it.
+VALUE_RE = re.compile(r"(?:fill|stroke|color)\s*:\s*([^,;\s]+)", re.IGNORECASE)
+SIX_HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
+STROKE_RE = re.compile(r"(stroke\s*:\s*)(#[0-9A-Fa-f]{6})", re.IGNORECASE)
+# One render may take this long before it is given up (a wedged browser).
+RENDER_TIMEOUT_S = 180
 COLOR_LINE_RE = re.compile(r"^\s*(style|classDef|linkStyle)\s")
 RECT_RE = re.compile(r"^\s*rect\s+rgb")
 
@@ -111,9 +119,17 @@ def dark_source(text: str, unknown: set[str]) -> str:
     out = []
     for ln in text.split("\n"):
         if COLOR_LINE_RE.match(ln):
+            for v in VALUE_RE.findall(ln):
+                if not SIX_HEX_RE.fullmatch(v) and v.lower() not in ("none", "transparent"):
+                    unknown.add(v)
             fill = FILL_RE.search(ln)
             if not (fill and fill.group(1).upper() in P.MERMAID_KEEP_FILLS):
                 ln = HEX_RE.sub(lambda m: _dark_hex(m.group(0), unknown), ln)
+            else:
+                # A pastel box keeps its fill and text, but its border sits against
+                # the ground, so the border maps (the wine MiSTer box's maroon 700
+                # would be 1.08:1 on the dark ground; its dark 700 is not).
+                ln = STROKE_RE.sub(lambda m: m.group(1) + _dark_hex(m.group(2), unknown), ln)
         elif RECT_RE.match(ln):
 
             def rgb(m: re.Match[str]) -> str:
@@ -152,7 +168,7 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     kind = diagram_kind(text)
     if kind in ("flowchart", "graph") or kind.startswith("stateDiagram"):
         text = text.rstrip("\n") + "\n" + "\n".join(f"  {c}" for c in AMS.classdefs()) + "\n"
-    tv = dict(AMS.THEME_VARIABLES)
+    tv = {**AMS.THEME_VARIABLES, **own.pop("themeVariables", {})}
     background = P.PAPER
     if theme == "dark":
         unknown: set[str] = set()
@@ -177,11 +193,11 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
 def _svg_size(svg: str) -> str:
     """Mermaid's ``width="100%"`` and max-width style -> a fixed pixel width and height."""
     m = re.search(r'viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"', svg)
-    if not m:
-        return svg
+    if not m or 'width="100%"' not in svg:
+        raise ValueError('not a Mermaid SVG: no viewBox or no width="100%"')
     w, h = (round(float(x)) for x in m.groups())
     svg = svg.replace('width="100%"', f'width="{w}" height="{h}"', 1)
-    return re.sub(r"max-width: [\d.]+px; ", "", svg, count=1)
+    return re.sub(r"max-width: [\d.]+px;\s*", "", svg, count=1)
 
 
 def mmdc() -> list[str]:
@@ -195,14 +211,18 @@ def mmdc() -> list[str]:
             f"`npx --prefix {CLI_DIR.relative_to(ROOT)} puppeteer browsers install "
             'chrome-headless-shell` (docs/images/STYLE.md, "Mermaid")'
         )
-    pinned = json.loads((CLI_DIR / "package.json").read_text())["overrides"]["mermaid"]
-    have = json.loads((CLI_DIR / "node_modules" / "mermaid" / "package.json").read_text())
-    if have["version"] != pinned:
-        raise SystemExit(f"Mermaid {have['version']} installed, {pinned} pinned: run npm ci")
+    manifest = json.loads((CLI_DIR / "package.json").read_text())
+    for name, pinned in (
+        ("mermaid", manifest["overrides"]["mermaid"]),
+        ("@mermaid-js/mermaid-cli", manifest["dependencies"]["@mermaid-js/mermaid-cli"]),
+    ):
+        have = json.loads((CLI_DIR / "node_modules" / name / "package.json").read_text())
+        if have["version"] != pinned:
+            raise SystemExit(f"{name} {have['version']} installed, {pinned} pinned: run npm ci")
     return [str(local)]
 
 
-def render(src: Path, theme: str, out: Path, work: Path) -> None:
+def render(src: Path, theme: str, out: Path, work: Path, cli: list[str]) -> None:
     text, config, background = build(src, theme)
     stem = f"{src.stem}-{theme}"
     tmp = work / src.parent.relative_to(HERE).as_posix().replace("/", "__")
@@ -211,7 +231,7 @@ def render(src: Path, theme: str, out: Path, work: Path) -> None:
     (tmp / f"{stem}.json").write_text(json.dumps(config, indent=1), encoding="utf-8")
     raw = tmp / f"{stem}.svg"
     cmd = [
-        *mmdc(),
+        *cli,
         "--quiet",
         "--input", str(tmp / f"{stem}.mmd"),
         "--output", str(raw),
@@ -223,7 +243,14 @@ def render(src: Path, theme: str, out: Path, work: Path) -> None:
     # CI sets a Puppeteer configuration (Chrome's sandbox off on hosted runners).
     if os.environ.get("RUSTYNES_MMDC_PUPPETEER"):
         cmd += ["--puppeteerConfigFile", os.environ["RUSTYNES_MMDC_PUPPETEER"]]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    # The font settings that change a text's measured box (hinting) come from
+    # mermaid-cli/fonts.conf, not the machine: Ubuntu's hintslight made a
+    # sequence diagram 14 px taller in CI than on a machine with hinting off.
+    env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=RENDER_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{src} ({theme}): mmdc gave no answer in {RENDER_TIMEOUT_S} s") from None
     if res.returncode != 0 or not raw.exists():
         raise SystemExit(f"{src} ({theme}): mmdc failed\n{res.stdout}\n{res.stderr}")
     if res.stderr.strip():
@@ -233,39 +260,54 @@ def render(src: Path, theme: str, out: Path, work: Path) -> None:
     out.write_text(svg, encoding="utf-8")
 
 
-def inline_blocks() -> list[str]:
-    """Living Markdown files that still hold an inline ```mermaid block."""
+# A Mermaid fence at any indentation, inside a block quote too, in any case, with
+# or without attributes after the info string.
+FENCE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})[ \t]*\{?\.?mermaid\b", re.IGNORECASE)
+
+
+def _living_markdown() -> list[str]:
     files = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "*.md"], capture_output=True, text=True, check=True
     ).stdout.split("\n")
+    return [f for f in files if f and not f.startswith(FROZEN) and (ROOT / f).is_file()]
+
+
+def inline_blocks() -> list[str]:
+    """Living Markdown files that still hold an inline ```mermaid block."""
     bad = []
-    for f in files:
-        if not f or f.startswith(FROZEN) or not (ROOT / f).is_file():
-            continue
+    for f in _living_markdown():
         for n, ln in enumerate((ROOT / f).read_text(encoding="utf-8").split("\n"), 1):
-            if re.match(r"^ {0,3}(`{3,}|~{3,})\s*mermaid\s*$", ln):
+            if FENCE_RE.match(ln):
                 bad.append(f"{f}:{n}: inline Mermaid block (move it to a .mmd source)")
     return bad
 
 
+PICTURE_RE = re.compile(
+    r'<picture><source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">'
+    r'<img src="([^"]+)" alt="[^"]*"></picture>'
+)
+
+
+def embedded_pairs() -> set[tuple[Path, Path]]:
+    """Every (dark, light) pair a living Markdown file embeds, resolved from that file."""
+    pairs = set()
+    for f in _living_markdown():
+        doc = ROOT / f
+        for m in PICTURE_RE.finditer(doc.read_text(encoding="utf-8")):
+            dark, light = (Path(os.path.normpath(doc.parent / g)) for g in m.groups())
+            pairs.add((dark, light))
+    return pairs
+
+
 def unembedded(srcs: list[Path]) -> list[str]:
-    """Sources whose light/dark pair no Markdown file embeds."""
-    md = "\n".join(
-        (ROOT / f).read_text(encoding="utf-8")
-        for f in subprocess.run(
-            ["git", "-C", str(ROOT), "ls-files", "*.md"], capture_output=True, text=True, check=True
-        ).stdout.split("\n")
-        if f and (ROOT / f).is_file()
-    )
+    """Sources whose light/dark pair no living Markdown file embeds by a path that resolves."""
+    pairs = embedded_pairs()
     bad = []
     for s in srcs:
-        light, dark = f"{s.stem}-light.svg", f"{s.stem}-dark.svg"
-        pair = re.compile(
-            rf'srcset="[^"]*{s.parent.name}/{re.escape(dark)}"><img src="[^"]*'
-            rf'{s.parent.name}/{re.escape(light)}"'
-        )
-        if not pair.search(md):
-            bad.append(f"{s.relative_to(ROOT)}: no <picture> embeds {light} and {dark}")
+        light = s.with_name(f"{s.stem}-light.svg")
+        dark = s.with_name(f"{s.stem}-dark.svg")
+        if (dark, light) not in pairs:
+            bad.append(f"{s.relative_to(ROOT)}: no <picture> embeds {light.name} and {dark.name}")
     return bad
 
 
@@ -274,11 +316,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--only")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--out", type=Path, help="with --check: keep every fresh render here")
     args = ap.parse_args(argv)
     srcs = sources(args.only)
     if not srcs:
         raise SystemExit("no .mmd source matched")
-    mmdc()  # fail early on a missing or unpinned renderer
+    cli = mmdc()  # fails early on a missing or unpinned renderer
     work = Path(tempfile.mkdtemp(prefix="rustynes-mermaid-"))
     problems: list[str] = []
     try:
@@ -290,7 +333,7 @@ def main(argv: list[str]) -> int:
                 out.parent.mkdir(parents=True, exist_ok=True)
                 jobs.append((s, theme, out, final))
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-            list(ex.map(lambda j: render(j[0], j[1], j[2], work / "tmp"), jobs))
+            list(ex.map(lambda j: render(j[0], j[1], j[2], work / "tmp", cli), jobs))
         for s, theme, out, final in jobs:
             rel = final.relative_to(ROOT)
             if not args.check:
@@ -310,6 +353,8 @@ def main(argv: list[str]) -> int:
         if args.check and args.only is None:
             problems += inline_blocks() + unembedded(srcs)
     finally:
+        if args.check and args.out is not None and (work / "out").exists():
+            shutil.copytree(work / "out", args.out, dirs_exist_ok=True)
         shutil.rmtree(work, ignore_errors=True)
     for p in problems:
         print(p, file=sys.stderr)
