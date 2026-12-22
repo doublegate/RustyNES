@@ -84,7 +84,7 @@ VALUE_RE = re.compile(r"(?:^|[\s,;])(?:fill|stroke|color)\s*:\s*([^,;\s]+)", re.
 # A source carries neither: the theme and the classes are the render's.
 SOURCE_FORBIDDEN_RE = re.compile(r"^\s*(%%\s*\{|classDef\s|---\s*$)")
 SIX_HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
-STROKE_RE = re.compile(r"(stroke\s*:\s*)(#[0-9A-Fa-f]{6})", re.IGNORECASE)
+STROKE_RE = re.compile(r"((?:^|[\s,;])stroke\s*:\s*)(#[0-9A-Fa-f]{6})\b", re.IGNORECASE)
 # One render may take this long before it is given up (a wedged browser).
 RENDER_TIMEOUT_S = 180
 COLOR_LINE_RE = re.compile(r"^\s*(style|classDef|linkStyle)\s")
@@ -185,7 +185,10 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     for ln in text.split("\n"):
         m = CONFIG_RE.match(ln.strip())
         if m:
-            own = _merge(own, json.loads(m.group(1)))
+            try:
+                own = _merge(own, json.loads(m.group(1)))
+            except json.JSONDecodeError as e:
+                raise SystemExit(f"{src}: its %% config: line is not JSON ({e})") from None
     kind = diagram_kind(text)
     if kind in ("flowchart", "graph") or kind.startswith("stateDiagram"):
         text = text.rstrip("\n") + "\n" + "\n".join(f"  {c}" for c in AMS.classdefs()) + "\n"
@@ -193,7 +196,11 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     background = P.PAPER
     if theme == "dark":
         unknown: set[str] = set()
-        tv = {k: _dark_hex(v, unknown) if isinstance(v, str) else v for k, v in tv.items()}
+        # Only color values map (a theme variable can be a size or a font).
+        tv = {
+            k: _dark_hex(v, unknown) if isinstance(v, str) and HEX_RE.fullmatch(v) else v
+            for k, v in tv.items()
+        }
         text = dark_source(text, unknown, kind)
         if unknown:
             raise SystemExit(f"{src}: colors outside the palette: {sorted(unknown)}")
@@ -219,7 +226,8 @@ def _svg_size(svg: str) -> str:
     if not root or not m or 'width="100%"' not in root.group(0):
         raise ValueError('not a Mermaid SVG: its <svg> has no viewBox or no width="100%"')
     w, h = (round(float(x)) for x in m.groups())
-    tag = root.group(0).replace('width="100%"', f'width="{w}" height="{h}"', 1)
+    tag = re.sub(r'\sheight="[^"]*"', "", root.group(0), count=1)  # never two heights
+    tag = tag.replace('width="100%"', f'width="{w}" height="{h}"', 1)
     tag = re.sub(r"max-width: [\d.]+px;\s*", "", tag, count=1)
     return svg[: root.start()] + tag + svg[root.end() :]
 

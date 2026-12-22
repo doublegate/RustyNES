@@ -1596,6 +1596,8 @@ jobs:
           RUSTYNES_MMDC_PUPPETEER: ${{ runner.temp }}/puppeteer.json
         run: |
           echo '{"args": ["--no-sandbox"]}' > "$RUSTYNES_MMDC_PUPPETEER"
+          # The sources keep the class and style rules (no render needed for this).
+          python3 -IB docs/images/apply_mermaid_style.py --check
           python3 -IB docs/images/render_mermaid.py --check --out "$RUNNER_TEMP/mermaid-renders"
       # On a failure, the fresh renders, to compare with the committed SVGs.
       - name: Keep the fresh renders

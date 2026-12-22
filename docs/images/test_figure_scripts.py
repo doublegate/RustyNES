@@ -383,7 +383,7 @@ class MermaidDark(unittest.TestCase):
 
     def test_the_style_script_reads_past_a_blank_header_line_and_refuses_init(self) -> None:
         ams = self.RM.AMS
-        with tempfile.TemporaryDirectory(dir=HERE) as t:
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(ams, "HERE", Path(t)):
             src = Path(t) / "x.mmd"
             src.write_text('%% SPDX\n\nflowchart TB\n  A["CPU"] --> B\n', encoding="utf-8")
             _, changed = ams.process_mmd(src, True)
@@ -397,6 +397,12 @@ class MermaidDark(unittest.TestCase):
         svg = '<svg id="x" width="100%" style="max-width: 168px; " viewBox="4 4 168.4 167">'
         out = self.RM._svg_size(svg)
         self.assertIn('width="168" height="167"', out)
+        self.assertEqual(
+            self.RM._svg_size(svg.replace(' width="100%"', ' height="9" width="100%"', 1)).count(
+                "height="
+            ),
+            1,
+        )
         self.assertNotIn("100%", out)
         self.assertNotIn("max-width", out)
         with self.assertRaises(ValueError):
@@ -405,14 +411,34 @@ class MermaidDark(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.RM._svg_size('<svg width="100%"><marker viewBox="0 0 10 10"/></svg>')
 
+    def test_a_non_color_theme_variable_and_bad_config_json(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            src.write_text(
+                '%% config: {"themeVariables": {"fontSize": "18px"}}\nflowchart TB\n',
+                encoding="utf-8",
+            )
+            _, cfg, _ = self.RM.build(src, "dark")
+            self.assertEqual(cfg["themeVariables"]["fontSize"], "18px")
+            src.write_text("%% config: {nope}\nflowchart TB\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.RM.build(src, "light")
+
     def test_labels_may_overflow_their_box(self) -> None:
         svg = '<svg id="d-x-light" width="10"><style>#d-x-light{}</style></svg>'
         out = self.RM._visible_labels(svg)
         self.assertIn("<style>#d-x-light foreignObject{overflow:visible}#d-x-light{}", out)
 
     def test_a_render_left_without_its_source_is_reported(self) -> None:
-        with tempfile.TemporaryDirectory(dir=HERE) as t:
-            d = Path(t)
+        with tempfile.TemporaryDirectory() as root:
+            d = Path(root) / "figs"
+            d.mkdir()
+            patch_here = mock.patch.object(self.RM, "HERE", Path(root))
+            patch_root = mock.patch.object(self.RM, "ROOT", Path(root))
+            patch_here.start()
+            patch_root.start()
+            self.addCleanup(patch_here.stop)
+            self.addCleanup(patch_root.stop)
             (d / "x-light.svg").write_text(f'<svg id="{d.name}-x-light">', encoding="utf-8")
             (d / "plot-light.svg").write_text('<svg id="plot">', encoding="utf-8")  # a plot
             (d / "y-dark.svg").write_text(f'<svg id="{d.name}-y-dark">', encoding="utf-8")
