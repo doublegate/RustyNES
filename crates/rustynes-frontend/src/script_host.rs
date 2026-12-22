@@ -419,9 +419,12 @@ impl ScriptHost {
         // per message would let `ws_pending` fall under the budget partway
         // through, so the socket thread could resume reading and keep this
         // loop popping what it reads, with no bound on what a single call
-        // collects against a fast peer (Antigravity on #815). Deferred, one
-        // call returns at most what was held when it started plus anything
-        // already counted and in flight; reading resumes once it returns.
+        // collects against a fast peer. Deferred, `ws_pending` cannot fall
+        // while the loop runs, and the socket thread reads only while it is
+        // at or under the budget, so one call returns at most the larger of
+        // the backlog it started with and `WS_INBOUND_BUDGET` plus one
+        // message (the read that crosses the budget). Reading resumes once it
+        // returns.
         let mut released = 0usize;
         while let Ok(r) = self.result_rx.try_recv() {
             if let CommResult::WsState {
