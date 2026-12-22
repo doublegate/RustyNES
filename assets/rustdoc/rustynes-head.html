@@ -1,0 +1,20 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The API documentation's tab icon (T-DOCS-API-THEME): the handbook's
+     favicon in place of rustdoc's. Added by web.yml's Pages build with
+     `html-in-header`, which rustdoc places at the end of <head>, after its own
+     icon links. The path is the page's rustdoc root (its rustdoc-vars meta),
+     so it is right at any depth; web.yml copies the file there. -->
+<script>
+(function () {
+  var vars = document.querySelector('meta[name="rustdoc-vars"]');
+  if (!vars) { return; }
+  var links = document.querySelectorAll('link[rel~="icon"]');
+  for (var i = 0; i < links.length; i++) { links[i].remove(); }
+  var icon = document.createElement("link");
+  icon.rel = "icon";
+  icon.type = "image/png";
+  icon.href = (vars.getAttribute("data-root-path") || "./") + "rustynes-favicon.png";
+  document.head.appendChild(icon);
+})();
+</script>

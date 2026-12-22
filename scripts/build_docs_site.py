@@ -247,10 +247,23 @@ def third_party_assets(site: Path) -> list[str]:
         for p in site.rglob("*.html")
     ):
         found.append("assets/javascripts: no theme bundle found to check Mermaid in")
+    # The theme bundle also loads GLightbox from unpkg.com at run time, on any
+    # page holding a `.glightbox` anchor (Zensical's `glightbox` extension
+    # writes them). The handbook's figure viewer is its own
+    # (docs/javascripts/figure-zoom.js), so such an anchor means the extension
+    # was switched on, and the fetch would not show in any page's HTML.
+    lightbox = [
+        p.relative_to(site).as_posix()
+        for p in sorted(site.rglob("*.html"))
+        if re.search(r'class="[^"]*\bglightbox\b', p.read_text(encoding="utf-8", errors="replace"))
+    ]
     for bundle in bundles:
+        rel = bundle.relative_to(site).as_posix()
         text = bundle.read_text(encoding="utf-8", errors="replace")
         if "mermaid.min.js" in text and "assets/external/unpkg.com/mermaid" not in text:
-            found.append(f"{bundle.relative_to(site).as_posix()}: Mermaid not self-hosted")
+            found.append(f"{rel}: Mermaid not self-hosted")
+        if lightbox and "glightbox.min.js" in text and "assets/external/unpkg.com/glightbox" not in text:
+            found.append(f"{rel}: GLightbox not self-hosted (used by {lightbox[0]})")
     return found
 
 

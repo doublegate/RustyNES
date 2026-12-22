@@ -254,6 +254,38 @@ class ThirdPartyAssets(unittest.TestCase):
                 ],
             )
 
+    def test_glightbox_counts_only_where_a_page_uses_it(self) -> None:
+        # The theme bundle names unpkg's GLightbox whether or not any page uses
+        # it; the run-time fetch happens only on a page with a .glightbox
+        # anchor, so only then is it a third-party asset.
+        with tempfile.TemporaryDirectory() as t:
+            site = Path(t)
+            (site / "assets" / "javascripts").mkdir(parents=True)
+            bundle = site / "assets" / "javascripts" / "bundle.1.min.js"
+            bundle.write_text(
+                'pt("https://unpkg.com/glightbox@3/dist/js/glightbox.min.js")', encoding="utf-8"
+            )
+            (site / "index.html").write_text(
+                '<img src="images/x.svg" data-rn-zoom>', encoding="utf-8"
+            )
+            self.assertEqual(BUILD.third_party_assets(site), [])
+            (site / "fig.html").write_text(
+                '<a class="glightbox" href="images/x.svg"><img src="images/x.svg"></a>',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                BUILD.third_party_assets(site),
+                [
+                    "assets/javascripts/bundle.1.min.js: GLightbox not self-hosted"
+                    " (used by fig.html)"
+                ],
+            )
+            bundle.write_text(
+                'pt("assets/external/unpkg.com/glightbox@3/dist/js/glightbox.min.js")',
+                encoding="utf-8",
+            )
+            self.assertEqual(BUILD.third_party_assets(site), [])
+
 
 class Main(unittest.TestCase):
     def test_builds_with_a_stub_zensical(self) -> None:

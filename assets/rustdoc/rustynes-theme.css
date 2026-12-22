@@ -1,0 +1,211 @@
+/*
+ * SPDX-FileCopyrightText: 2026 DoubleGate
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The API documentation's look (T-DOCS-API-THEME, v3.8.1): the rustdoc at
+ * https://doublegate.github.io/RustyNES/api/ drawn in the handbook's colours
+ * and fonts, so the two halves of the site read as one.
+ *
+ * How it is applied: web.yml's Pages build runs `cargo doc` with
+ * `--extend-css` naming this file (rustdoc copies it to `api/theme.css` and
+ * links it from every page after its own stylesheet). Nothing else builds
+ * with it: the CI gate (`RUSTDOCFLAGS="-D warnings" cargo doc`, ci.yml) and a
+ * local `cargo doc` keep rustdoc's own look.
+ *
+ * Why the built-in themes are re-coloured instead of adding two of our own
+ * (`--theme`): a custom theme can be the default only through
+ * `--default-theme`, which also switches off rustdoc's "use system theme",
+ * and naming the preferred light and dark themes needs `--default-setting`,
+ * which is unstable (`-Z unstable-options`; refused on the pinned stable
+ * toolchain). Re-colouring `light` and `dark` keeps rustdoc's default, which
+ * follows the reader's system setting, picks RustyNES's light or dark look by
+ * it, and leaves the theme picker working: its `light` and `dark` are these
+ * colours, and `ayu` stays rustdoc's own.
+ *
+ * The values are the handbook's (Zensical's classic theme, mkdocs.yml:
+ * primary indigo, accent red; the `default` scheme for light and `slate`,
+ * hue 225deg, for dark), read from its built stylesheets. Each rustdoc item
+ * kind keeps a colour of its own, taken from the handbook's code-highlight
+ * palette. The selectors below are rustdoc 1.100.1's own; a toolchain move
+ * that renames one is caught by `scripts/rustdoc_theme.py check` (web.yml).
+ */
+
+/* The handbook's fonts (Inter, JetBrains Mono), as the handbook serves them.
+   web.yml writes rustynes-fonts.css beside this file at assembly; it imports
+   the handbook's self-hosted font stylesheet. Without it (a local build) the
+   fonts fall back to rustdoc's own, which it serves itself. */
+@import url("rustynes-fonts.css");
+
+:root {
+  --font-family: "Inter", "Fira Sans", Arial, NanumBarunGothic, sans-serif;
+  --font-family-code: "JetBrains Mono", "Source Code Pro", monospace;
+  --rustynes-primary: #4051b5;
+  --rustynes-primary-dark: #303fa1;
+  --rustynes-accent: #ff1a47;
+}
+
+/* rustdoc's "Use sans serif fonts" setting: the same font, by design. */
+:root.sans-serif-fonts {
+  --font-family: "Inter", "Fira Sans", Arial, NanumBarunGothic, sans-serif;
+}
+
+#crate-search,h1,h2,h3,h4,h5,h6,.sidebar,rustdoc-topbar,.search-input,.search-results .result-name,.item-table dt>a,.out-of-band,.sub-heading,span.since,a.src,rustdoc-toolbar,summary.hideme,.scraped-example-list,.rustdoc-breadcrumbs,.search-switcher,ul.all-items,.deprecated-count {
+  font-family: var(--font-family);
+}
+
+/* Light: the handbook's `default` scheme. */
+:root[data-theme="light"],:root:not([data-theme]) {
+  --main-background-color: #fff;
+  --main-color: rgba(0, 0, 0, 0.87);
+  --settings-input-color: #4051b5;
+  --settings-button-border-focus: #4051b5;
+  --sidebar-background-color: #f5f5f5;
+  --sidebar-background-color-hover: #e8eaf6;
+  --sidebar-border-color: #e0e0e0;
+  --code-block-background-color: #f5f5f5;
+  --headings-border-bottom-color: #e0e0e0;
+  --search-input-focused-border-color: #4051b5;
+  --type-link-color: #6e59d9;
+  --trait-link-color: #a846b9;
+  --assoc-item-link-color: #4051b5;
+  --function-link-color: #1c7d4d;
+  --macro-link-color: #db1457;
+  --keyword-link-color: #4051b5;
+  --attribute-link-color: #4051b5;
+  --mod-link-color: #4051b5;
+  --link-color: #4051b5;
+  --sidebar-link-color: #303fa1;
+  --sidebar-current-link-background-color: #fff;
+  --search-result-link-focus-background-color: #e8eaf6;
+  --search-tab-button-selected-border-top-color: #ff1a47;
+  --code-highlight-kw-color: #3f6ec6;
+  --code-highlight-kw-2-color: #6e59d9;
+  --code-highlight-lifetime-color: #a846b9;
+  --code-highlight-prelude-color: #6e59d9;
+  --code-highlight-prelude-val-color: #d52a2a;
+  --code-highlight-number-color: #d52a2a;
+  --code-highlight-string-color: #1c7d4d;
+  --code-highlight-literal-color: #d52a2a;
+  --code-highlight-attribute-color: #a846b9;
+  --code-highlight-self-color: #db1457;
+  --code-highlight-macro-color: #a846b9;
+  --code-highlight-question-mark-color: #db1457;
+  --code-highlight-comment-color: rgba(0, 0, 0, 0.54);
+  --code-highlight-doc-comment-color: #36464e;
+  --src-line-numbers-span-color: rgba(0, 0, 0, 0.54);
+  --src-sidebar-background-hover: #e8eaf6;
+  --codeblock-link-background: #f5f5f5;
+}
+
+/* Dark: the handbook's `slate` scheme (hue 225deg). */
+:root[data-theme="dark"] {
+  --main-background-color: #1e2129;
+  --main-color: rgba(226, 228, 233, 0.82);
+  --settings-input-color: #5488e8;
+  --settings-button-border-focus: #5488e8;
+  --sidebar-background-color: #23262f;
+  --sidebar-background-color-hover: #303441;
+  --sidebar-border-color: #343946;
+  --code-block-background-color: #272a35;
+  --scrollbar-track-background-color: #23262f;
+  --scrollbar-thumb-background-color: rgba(226, 228, 233, 0.32);
+  --scrollbar-color: rgba(226, 228, 233, 0.32) #23262f;
+  --headings-border-bottom-color: #343946;
+  --border-color: #4a5060;
+  --right-side-color: rgba(226, 228, 233, 0.56);
+  --search-input-focused-border-color: #5488e8;
+  --type-link-color: #9383e2;
+  --trait-link-color: #c973d9;
+  --assoc-item-link-color: #5488e8;
+  --function-link-color: #2fb170;
+  --macro-link-color: #f06090;
+  --keyword-link-color: #5488e8;
+  --attribute-link-color: #5488e8;
+  --mod-link-color: #5488e8;
+  --link-color: #5488e8;
+  --sidebar-link-color: #7aa2ee;
+  --sidebar-current-link-background-color: #303441;
+  --search-result-link-focus-background-color: #303441;
+  --search-error-code-background-color: #303441;
+  --search-tab-button-not-selected-border-top-color: #272a35;
+  --search-tab-button-not-selected-background: #272a35;
+  --search-tab-button-selected-border-top-color: #ff1a47;
+  --search-tab-button-selected-background: #1e2129;
+  --code-highlight-kw-color: #6791e0;
+  --code-highlight-kw-2-color: #9383e2;
+  --code-highlight-lifetime-color: #c973d9;
+  --code-highlight-prelude-color: #9383e2;
+  --code-highlight-prelude-val-color: #e6695b;
+  --code-highlight-number-color: #e6695b;
+  --code-highlight-string-color: #2fb170;
+  --code-highlight-literal-color: #e6695b;
+  --code-highlight-attribute-color: #c973d9;
+  --code-highlight-self-color: #f06090;
+  --code-highlight-macro-color: #c973d9;
+  --code-highlight-question-mark-color: #f06090;
+  --code-highlight-comment-color: rgba(226, 228, 233, 0.56);
+  --code-highlight-doc-comment-color: rgba(226, 228, 233, 0.72);
+  --src-line-numbers-span-color: rgba(226, 228, 233, 0.56);
+  --src-sidebar-background-selected: #303441;
+  --src-sidebar-background-hover: #272a35;
+  --table-alt-row-background-color: #23262f;
+  --codeblock-link-background: #272a35;
+  --scrape-example-code-wrapper-background-start: rgba(30, 33, 41, 1);
+  --scrape-example-code-wrapper-background-end: rgba(30, 33, 41, 0);
+}
+
+/* Links turn the accent colour under the pointer, as in the handbook. */
+:root[data-theme="light"] .docblock a:hover,
+:root:not([data-theme]) .docblock a:hover,
+:root[data-theme="dark"] .docblock a:hover {
+  color: var(--rustynes-accent);
+}
+
+/* The crate block at the top of the sidebar is the handbook's header: the
+   indigo band with the RustyNES emblem (web.yml copies the handbook's header
+   logo beside this file as rustynes-logo.png) and the crate name in white.
+   In the light and dark looks only; ayu keeps rustdoc's own sidebar. */
+:root[data-theme="light"] .sidebar-crate,
+:root:not([data-theme]) .sidebar-crate,
+:root[data-theme="dark"] .sidebar-crate {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem 0.6rem;
+  background: var(--rustynes-primary);
+  flex-direction: column;
+}
+
+:root[data-theme="light"] .sidebar-crate::before,
+:root:not([data-theme]) .sidebar-crate::before,
+:root[data-theme="dark"] .sidebar-crate::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 3.2rem;
+  background: url("rustynes-logo.png") no-repeat left center / contain;
+}
+
+/* rustdoc's own pages (settings, help) carry the Rust logo there: no second. */
+:root[data-theme="light"] .sidebar-crate:has(.logo-container)::before,
+:root:not([data-theme]) .sidebar-crate:has(.logo-container)::before,
+:root[data-theme="dark"] .sidebar-crate:has(.logo-container)::before {
+  display: none;
+}
+
+:root[data-theme="light"] .sidebar-crate h2 a,
+:root:not([data-theme]) .sidebar-crate h2 a,
+:root[data-theme="dark"] .sidebar-crate h2 a {
+  color: #fff;
+  text-align: center;
+}
+
+:root[data-theme="light"] .sidebar-crate h2 a:hover,
+:root:not([data-theme]) .sidebar-crate h2 a:hover,
+:root[data-theme="dark"] .sidebar-crate h2 a:hover {
+  background-color: var(--rustynes-primary-dark);
+}
+
+:root[data-theme="light"] .sidebar-crate h2 .version,
+:root:not([data-theme]) .sidebar-crate h2 .version,
+:root[data-theme="dark"] .sidebar-crate h2 .version {
+  color: rgba(255, 255, 255, 0.7);
+}

@@ -1,0 +1,143 @@
+/*
+ * SPDX-FileCopyrightText: 2026 DoubleGate
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The handbook's figure viewer (docs/javascripts/figure-zoom.js;
+ * T-DOCS-FIGURE-LIGHTBOX, v3.8.1). Every colour is a theme variable, so the
+ * viewer follows the palette toggle: the light scheme's white ground and
+ * dark text, or the slate scheme's dark ground and light text, which are the
+ * grounds the light and dark figure files are drawn for.
+ */
+
+/* The figure on the page: a zoom cursor, and a focus ring for the keyboard.
+   Nothing here changes its size or position, so binding moves no layout. */
+.md-typeset img[data-rn-zoom] {
+  cursor: zoom-in;
+}
+
+.md-typeset img[data-rn-zoom]:focus-visible {
+  outline: 0.15rem solid var(--md-accent-fg-color);
+  outline-offset: 0.15rem;
+}
+
+/* The page behind the open viewer does not scroll. The theme reserves the
+   scrollbar's gutter (`scrollbar-gutter: stable`), which would otherwise
+   leave a strip of the page beside the viewer: it is released while the
+   viewer covers the page, and comes back, with the page unmoved, on close. */
+html.rn-zoom-open {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.rn-zoom {
+  /* The whole window, over the theme's header and drawer. */
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  display: none;
+  flex-direction: column;
+}
+
+.rn-zoom[open] {
+  display: flex;
+}
+
+.rn-zoom::backdrop {
+  background: var(--md-default-bg-color);
+}
+
+.rn-zoom__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+  font-family: var(--md-text-font-family);
+}
+
+.rn-zoom__hint {
+  flex: 1;
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.3;
+  color: var(--md-primary-bg-color--light);
+}
+
+.rn-zoom__button {
+  min-width: 2.2rem;
+  height: 2.2rem;
+  padding: 0 0.5rem;
+  border: 0.05rem solid var(--md-primary-bg-color--light);
+  border-radius: 0.2rem;
+  background: transparent;
+  color: var(--md-primary-bg-color);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rn-zoom__button:hover,
+.rn-zoom__button:focus-visible {
+  background: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+  color: var(--md-accent-bg-color);
+  outline: none;
+}
+
+.rn-zoom__view {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  cursor: grab;
+  /* The script handles every touch: no browser pan or pinch-zoom. */
+  touch-action: none;
+  user-select: none;
+}
+
+.rn-zoom__view:focus-visible {
+  outline: 0.15rem solid var(--md-accent-fg-color);
+  outline-offset: -0.15rem;
+}
+
+.rn-zoom__view--dragging {
+  cursor: grabbing;
+}
+
+.rn-zoom__img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  transform-origin: 0 0;
+  pointer-events: auto;
+}
+
+@media (max-width: 44.9375em) {
+  /* Narrow screens: the hint would wrap over three lines, so it is hidden
+     from view but kept for screen readers (the view's description). */
+  .rn-zoom__hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .rn-zoom__bar {
+    justify-content: flex-end;
+  }
+}
