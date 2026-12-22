@@ -169,10 +169,23 @@ class SelfBenchHelpers(unittest.TestCase):
 
     def test_page_url(self):
         self.assertEqual(
-            self_bench.page_url(18900, 5, 10.0, 15, "a b", False, "t0k"),
-            "http://127.0.0.1:18900/RustyNES/?warm=5&secs=10.0&ready=15&tag=a+b&token=t0k",
+            self_bench.page_url(18900, 5, 10.0, 15, "a b", False),
+            "http://127.0.0.1:18900/RustyNES/?warm=5&secs=10.0&ready=15&tag=a+b",
         )
-        self.assertTrue(self_bench.page_url(1, 0, 1, 1, "", True, "t").endswith("&close=1"))
+        self.assertTrue(self_bench.page_url(1, 0, 1, 1, "", True).endswith("&close=1"))
+
+    def test_token_is_in_the_script_not_the_url(self):
+        js = self_bench.probe_script("ab12", "DRIVER()")
+        self.assertTrue(js.startswith('window.__selfbenchToken = "ab12";\n'))
+        self.assertIn(bench.INIT_JS + ";\n", js)
+        self.assertTrue(js.endswith("DRIVER()"))
+        self.assertNotIn("token", self_bench.page_url(1, 0, 1, 1, "t", True))
+
+    def test_overlaps_both_ways(self):
+        self.assertTrue(self_bench.overlaps("/a/b", "/a/b/c"))
+        self.assertTrue(self_bench.overlaps("/a/b/c", "/a/b"))
+        self.assertTrue(self_bench.overlaps("/a/b", "/a/b"))
+        self.assertFalse(self_bench.overlaps("/a/b", "/a/bc"))
 
     def test_finish_computes_rates_from_counts(self):
         raw = {"span_s": 10.0, "present_n": 0, "raf_n": 388, "produced_n": 594, "tag": "page"}
@@ -195,16 +208,48 @@ class SelfBenchHelpers(unittest.TestCase):
         row = self_bench.finish({"span_s": 0, "produced_n": 5}, True, "1", "1", {})
         self.assertIsNone(row["produced_hz"])
 
+    def test_failure_reasons(self):
+        self.assertEqual(self_bench.failure_reasons({"clean_exit": True}), [])
+        self.assertEqual(
+            self_bench.failure_reasons({"fatal": "x", "clean_exit": False}),
+            ["fatal", "clean_exit false"],
+        )
+
     def test_run_failed(self):
         self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": None}))
         self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": True}))
+        self.assertFalse(self_bench.run_failed({"profile_written": None}))
         for bad in [
             {"timed_out": True},
             {"fatal": "x"},
             {"browser_exited_early": True},
             {"clean_exit": False},
+            {"profile_written": False},
         ]:
             self.assertTrue(self_bench.run_failed(bad), bad)
+
+    def test_work_lock_is_exclusive_and_released(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, ".selfbench.lock")
+            with self_bench.work_lock(d):
+                self.assertTrue(os.path.exists(lock))
+                with self.assertRaises(SystemExit):
+                    with self_bench.work_lock(d):
+                        pass
+                self.assertTrue(os.path.exists(lock))  # the refused run left it alone
+            self.assertFalse(os.path.exists(lock))
+
+    def test_profile_outcome(self):
+        self.assertIsNone(self_bench.profile_outcome({}, 0))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.json")
+            self.assertFalse(self_bench.profile_outcome({"MOZ_PROFILER_SHUTDOWN": path}, 0))
+            with open(path, "w") as f:
+                f.write("{}")
+            mtime = os.path.getmtime(path)
+            env = {"MOZ_PROFILER_SHUTDOWN": path}
+            self.assertTrue(self_bench.profile_outcome(env, mtime - 1))
+            self.assertFalse(self_bench.profile_outcome(env, mtime + 60))  # an old file
 
     def test_init_js_is_the_benchs_own(self):
         self.assertEqual(self_bench.load_init_js(), bench.INIT_JS)
@@ -216,17 +261,23 @@ class SelfBenchHelpers(unittest.TestCase):
             with open(os.path.join(dist, "RustyNES", "index.html"), "w") as f:
                 f.write("<html><head><script>app()</script></head></html>")
             site = os.path.join(d, "work", "site")
-            self_bench.prepare_site(dist, site)
+            self_bench.prepare_site(dist, site, "tok")
             with open(os.path.join(site, "RustyNES", "index.html")) as f:
                 self.assertIn('<head><script src="/RustyNES/selfbench.js">', f.read())
             with open(os.path.join(site, "RustyNES", "selfbench.js")) as f:
                 js = f.read()
-            self.assertTrue(js.startswith(bench.INIT_JS))
+            self.assertTrue(js.startswith('window.__selfbenchToken = "tok";'))
             self.assertIn("/__result?token=", js)
+            mode = os.stat(os.path.join(site, "RustyNES", "selfbench.js")).st_mode & 0o777
+            self.assertEqual(mode, 0o600)
             with self.assertRaises(SystemExit):
-                self_bench.prepare_site(dist, os.path.join(dist, "site"))
+                self_bench.prepare_site(dist, os.path.join(dist, "site"), "tok")
+            # --dist inside the site would be deleted by the copy: refused, kept.
             with self.assertRaises(SystemExit):
-                self_bench.prepare_site(os.path.join(d, "missing"), site)
+                self_bench.prepare_site(site, os.path.dirname(site), "tok")
+            self.assertTrue(os.path.isfile(os.path.join(site, "RustyNES", "index.html")))
+            with self.assertRaises(SystemExit):
+                self_bench.prepare_site(os.path.join(d, "missing"), site, "tok")
 
     def test_wait_for_ends_when_the_browser_exits_early(self):
         done = threading.Event()
@@ -286,10 +337,11 @@ class SelfBenchEndpoint(unittest.TestCase):
             ("/__result?token=tok", b"123", 400),
             ("/__result?token=tok", b"not json", 400),
             ("/__result?token=tok", b"\xff\xfe", 400),
+            ("/__result?token=%C3%A9", b"{}", 403),
         ]
         for path, body, want in cases:
             self.assertEqual(self.post(path, body), want, (path, body))
-        self.assertEqual(self.post("/__result?token=tok", b"", {"Content-Length": "0"}), 413)
+        self.assertEqual(self.post("/__result?token=tok", b"", {"Content-Length": "0"}), 400)
         too_big = str(self_bench.MAX_RESULT_BYTES + 1)
         self.assertEqual(self.post("/__result?token=tok", b"{}", {"Content-Length": too_big}), 413)
         self.assertFalse(self.done.is_set())

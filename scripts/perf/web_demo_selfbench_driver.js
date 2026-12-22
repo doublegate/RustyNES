@@ -5,22 +5,24 @@
 // web_demo_bench.py's INIT_JS probes (which fill window.__bench) and injected
 // as the page's first script, so the page drives itself with no automation
 // attached: wait for the app, load /__rom through #rom-input, warm up, count,
-// POST the counts to /__result with this run's token. The rates are computed
+// POST the counts to /__result with this run's token (set ahead of this
+// script by web_demo_selfbench.py). The rates are computed
 // by the Python side from the counts and the span. Every outcome posts once,
 // a failure included (as `fatal`), and with `close` set the window closes
 // after the post either way, so the browser can exit.
 (() => {
   const w = window;
   const q = new URLSearchParams(location.search);
-  const WARM = Number(q.get('warm') || 5) * 1000;
-  const SECS = Number(q.get('secs') || 10) * 1000;
+  const WARM = Number(q.get('warm') ?? 5) * 1000;
+  const SECS = Number(q.get('secs') ?? 10) * 1000;
   // How long to wait for a WebGPU configure call before going on; the WebGL2
   // path makes none, so it always waits this long.
-  const READY = Number(q.get('ready') || 15) * 1000;
+  const READY = Number(q.get('ready') ?? 15) * 1000;
   // How long the app may take to put its file input on the page at all.
   const MOUNT = READY + 30000;
   const tag = q.get('tag') || '';
-  const token = q.get('token') || '';
+  // Written into this script by web_demo_selfbench.py, not taken from the URL.
+  const token = w.__selfbenchToken || '';
   const errors = [];
   w.addEventListener('error', (e) => errors.push('error: ' + e.message));
   w.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + e.reason));
@@ -55,6 +57,14 @@
     await sleep(SECS);
     const t1 = performance.now();
     const b = w.__bench;
+    // No emulated frame at all since the ROM load is a failed run, not a
+    // zero-rate one: the app refused the ROM, the change event was lost, or
+    // the audio fell back to a ScriptProcessorNode, which posts nothing on a
+    // worklet port and so cannot be counted by this probe.
+    if (!b.produced.some((t) => t >= tRom)) {
+      throw new Error('no emulated frame was counted after the ROM load ' +
+        '(ROM refused, event lost, or no AudioWorklet: the ScriptProcessor fallback is not counted)');
+    }
     const inWindow = (a) => a.filter((t) => t >= t0 && t <= t1).length;
     // Frames emulated in each whole second after the ROM load, binned from
     // the frame timestamps (a timer would drift on a busy main thread), to

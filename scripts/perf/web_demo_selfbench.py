@@ -17,7 +17,8 @@ letting the page drive itself:
    probes plus ``web_demo_selfbench_driver.js``;
 2. it serves that copy on 127.0.0.1 together with the ROM (``/__rom``) and a
    result endpoint (``/__result``) that accepts one JSON object carrying this
-   run's random token, and nothing else;
+   run's random token (written into the injected script, never onto the
+   command line), and nothing else;
 3. it starts the browser with a fresh, throw-away profile (``-no-remote
    -new-instance -profile``) whose ``user.js`` allows sound without a click and
    silences first-run prompts, plus any ``--pref``; the browser's own output
@@ -37,14 +38,19 @@ emulated in each whole second after the ROM load (``per_sec_from_rom``, binned
 from the frame timestamps), the browser's user agent, the 1-minute load
 average at the start and end, ``--tag``, what was set (``prefs_extra``,
 ``env_extra``) and how the run ended (``timed_out``, ``browser_exited_early``,
-``clean_exit``, ``returncode``). A run that never posted has no rates, so it
+``clean_exit``, ``returncode``, and ``profile_written`` when a Gecko profile
+was asked for). A page that counted no emulated frame at all after the ROM
+load posts ``fatal`` instead of a zero rate (the ROM was refused, or the audio
+fell back to a ScriptProcessorNode, which the AudioWorklet probe cannot see). A run that never posted has no rates, so it
 cannot be mistaken for one that measured zero; the script then exits 1.
 
 ``--close`` makes the page close its own window after posting, so the browser
 can exit cleanly; a Gecko profile requested with ``--env
 MOZ_PROFILER_STARTUP=1 --env MOZ_PROFILER_SHUTDOWN=<file>`` is written only on
 a clean exit (a SIGTERM wrote none). If the browser has to be stopped instead,
-the row says ``clean_exit: false`` and the script exits 1.
+the row says ``clean_exit: false`` and the script exits 1, as it does when
+the requested profile file was not written by this run. ``--work`` is held by a
+lock file for the run, so two invocations cannot share it.
 
 What it does NOT prove
 ----------------------
@@ -71,6 +77,7 @@ helpers and the result endpoint.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import http.server
 import importlib.util
@@ -167,11 +174,9 @@ def inject_probes(html: str, src: str = PROBE_SRC) -> str:
     return HEAD_TAG.sub(lambda m: f'{m.group(0)}<script src="{src}"></script>', html, count=1)
 
 
-def page_url(
-    port: int, warm: float, secs: float, ready: float, tag: str, close: bool, token: str
-) -> str:
+def page_url(port: int, warm: float, secs: float, ready: float, tag: str, close: bool) -> str:
     """The demo's URL with the driver's settings in its query string."""
-    q = {"warm": warm, "secs": secs, "ready": ready, "tag": tag, "token": token}
+    q = {"warm": warm, "secs": secs, "ready": ready, "tag": tag}
     if close:
         q["close"] = 1
     return f"http://127.0.0.1:{port}/RustyNES/?{urllib.parse.urlencode(q)}"
@@ -187,7 +192,7 @@ def finish(result: dict, ok: bool, la0: str, la1: str, extra: dict) -> dict:
     row = dict(result)
     row.update({"timed_out": not ok, "loadavg_start": la0, "loadavg_end": la1})
     row.update(extra)
-    if ok and "fatal" not in row:
+    if ok and not row.get("fatal"):
         span = row.get("span_s") or 0
         for k in ("present", "raf", "produced"):
             n = row.get(f"{k}_n")
@@ -197,12 +202,14 @@ def finish(result: dict, ok: bool, la0: str, la1: str, extra: dict) -> dict:
 
 def run_failed(row: dict) -> bool:
     """Whether the row is not a measurement (the script then exits 1)."""
-    return bool(
-        row.get("timed_out")
-        or row.get("fatal")
-        or row.get("browser_exited_early")
-        or row.get("clean_exit") is False
-    )
+    return bool(failure_reasons(row))
+
+
+def failure_reasons(row: dict) -> list[str]:
+    """What made the row not a measurement, for the stderr line."""
+    out = [k for k in ("timed_out", "fatal", "browser_exited_early") if row.get(k)]
+    out += [f"{k} false" for k in ("clean_exit", "profile_written") if row.get(k) is False]
+    return out
 
 
 def loadavg() -> str:
@@ -222,14 +229,29 @@ def remove_tree(path: str) -> None:
         shutil.rmtree(path)
 
 
-def prepare_site(dist: str, site: str) -> None:
+def overlaps(a: str, b: str) -> bool:
+    """Whether one path is, or lies inside, the other (after resolving links)."""
+    ra, rb = os.path.realpath(a), os.path.realpath(b)
+    return os.path.commonpath([ra, rb]) in (ra, rb)
+
+
+def probe_script(token: str, driver: str) -> str:
+    """The injected script: this run's token, the bench's probes, then the driver.
+
+    The token lives here rather than in the page URL, so it never appears on
+    the browser's command line (``ps``). Each part ends in ``;`` so no part
+    can be parsed as a call on the one before it.
+    """
+    return f"window.__selfbenchToken = {json.dumps(token)};\n{load_init_js()};\n{driver}"
+
+
+def prepare_site(dist: str, site: str, token: str) -> None:
     """Copy ``dist`` to ``site`` and add the probes and driver as the first script."""
     index = os.path.join(dist, "RustyNES", "index.html")
     if not os.path.isfile(index):
         raise SystemExit(f"--dist: {index} does not exist")
-    real_dist, real_site = os.path.realpath(dist), os.path.realpath(site)
-    if os.path.commonpath([real_dist, real_site]) == real_dist:
-        raise SystemExit("--work must not be inside --dist")
+    if overlaps(dist, site):
+        raise SystemExit("--work and --dist must not contain each other")
     remove_tree(site)
     shutil.copytree(dist, site)
     path = os.path.join(site, "RustyNES", "index.html")
@@ -239,14 +261,18 @@ def prepare_site(dist: str, site: str) -> None:
         f.write(inject_probes(html))
     with open(DRIVER, encoding="utf-8") as f:
         driver = f.read()
-    with open(os.path.join(site, "RustyNES", "selfbench.js"), "w", encoding="utf-8") as f:
-        f.write(load_init_js() + "\n" + driver)
+    js = os.path.join(site, "RustyNES", "selfbench.js")
+    with open(
+        os.open(js, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w", encoding="utf-8"
+    ) as f:
+        f.write(probe_script(token, driver))
 
 
 def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: threading.Event):
     """Serve ``site`` and the ROM at ``/__rom``; take one result at ``/__result``.
 
-    The result must carry this run's token (``?token=``), so a POST from any
+    The result must carry this run's token (``?token=``, from the injected
+    script), so a POST from any
     other page on the host is refused, and must be one JSON object of at most
     ``MAX_RESULT_BYTES``. The first accepted result wins; the lock makes the
     check-and-store atomic across the server's threads.
@@ -286,7 +312,7 @@ def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: thre
                 self.send_error(404)
                 return
             got = urllib.parse.parse_qs(parts.query).get("token", [""])[0]
-            if not secrets.compare_digest(got, token):
+            if not secrets.compare_digest(got.encode(), token.encode()):
                 self.send_error(403)
                 return
             try:
@@ -294,7 +320,10 @@ def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: thre
             except ValueError:
                 self.send_error(411)
                 return
-            if not 0 < n <= MAX_RESULT_BYTES:
+            if n <= 0:
+                self.send_error(400, "empty body")
+                return
+            if n > MAX_RESULT_BYTES:
                 self.send_error(413)
                 return
             try:
@@ -331,22 +360,69 @@ def wait_for(done: threading.Event, proc: subprocess.Popen, timeout: float) -> t
     return done.is_set(), False
 
 
+def signal_group(pgid: int, sig: int) -> bool:
+    """Send ``sig`` to the process group; False once the group is empty."""
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+
+
 def stop(proc: subprocess.Popen) -> None:
     """Stop the browser this script started: the parent first (so it can exit
-    cleanly and stop its own children), then its process group if it lingers."""
+    cleanly and stop its own children), then whatever is left of the process
+    group it was started in (``start_new_session``), which holds only it and
+    its descendants."""
     if proc.poll() is None:
         try:
             os.kill(proc.pid, signal.SIGTERM)
         except ProcessLookupError:
-            return
+            pass
     try:
         proc.wait(90)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        signal_group(proc.pid, signal.SIGKILL)
         proc.wait()
+    # A launcher that exits while its children run on leaves them in the group.
+    if signal_group(proc.pid, signal.SIGTERM):
+        time.sleep(5)
+        signal_group(proc.pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def work_lock(work: str):
+    """Hold ``<work>/.selfbench.lock`` for the run, so a second invocation on the
+    same --work cannot replace the site or profile a live run is serving."""
+    os.makedirs(work, exist_ok=True)
+    path = os.path.join(work, ".selfbench.lock")
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        raise SystemExit(
+            f"{path} exists: another run is using --work (remove it if none is)"
+        ) from None
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield
+    finally:
+        os.unlink(path)
+
+
+def profile_outcome(env_extra: dict, started: float) -> bool | None:
+    """Whether a requested Gecko shutdown profile was written by this run.
+
+    ``None`` when none was requested; otherwise True only if the file exists
+    and was modified after the browser started, so an old file does not count.
+    """
+    path = env_extra.get("MOZ_PROFILER_SHUTDOWN")
+    if not path:
+        return None
+    try:
+        return os.path.getmtime(path) >= started
+    except OSError:
+        return False
 
 
 def main() -> int:
@@ -381,20 +457,28 @@ def main() -> int:
         raise SystemExit("--port: 1 to 65535")
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
-    if not os.access(a.firefox, os.X_OK):
+    if not (os.path.isfile(a.firefox) and os.access(a.firefox, os.X_OK)):
         raise SystemExit(f"--firefox: {a.firefox} is not an executable")
     out_dir = os.path.dirname(os.path.abspath(a.out))
     if not os.path.isdir(out_dir) or not os.access(out_dir, os.W_OK):
         raise SystemExit(f"--out: {out_dir} is not a writable directory")
+    if os.path.exists(a.out) and not (os.path.isfile(a.out) and os.access(a.out, os.W_OK)):
+        raise SystemExit(f"--out: {a.out} exists and is not a writable file")
     prefs = {**BASE_PREFS, **parse_kv(a.pref, "--pref", as_pref=True)}
     if a.close:
         prefs["dom.allow_scripts_to_close_windows"] = True
     env_extra = parse_kv(a.env, "--env", as_pref=False)
 
-    os.makedirs(a.work, exist_ok=True)
+    with work_lock(a.work):
+        return run(a, prefs, env_extra)
+
+
+def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
+    """One measured run, with ``--work`` held by the caller."""
     site = os.path.join(a.work, "site")
     profile = os.path.join(a.work, "profile")
-    prepare_site(a.dist, site)
+    token = secrets.token_hex(16)
+    prepare_site(a.dist, site, token)
     remove_tree(profile)
     os.makedirs(profile)
     with open(os.path.join(profile, "user.js"), "w", encoding="utf-8") as f:
@@ -402,15 +486,15 @@ def main() -> int:
     with open(a.rom, "rb") as f:
         rom = f.read()
 
-    token = secrets.token_hex(16)
     result: dict = {}
     done = threading.Event()
     httpd = serve(site, a.port, rom, token, result, done)
     cmd = [a.firefox, "-no-remote", "-new-instance", "-profile", profile]
     if a.headless:
         cmd.append("-headless")
-    cmd.append(page_url(a.port, a.warm, a.secs, a.ready, a.tag, a.close, token))
+    cmd.append(page_url(a.port, a.warm, a.secs, a.ready, a.tag, a.close))
     la0 = la1 = loadavg()
+    started = time.time()
     ok = exited_early = False
     clean_exit = None
     returncode = None
@@ -428,8 +512,10 @@ def main() -> int:
             la1 = loadavg()
             if a.close and ok:
                 try:
-                    proc.wait(120)  # the page closes its window; let the browser exit
-                    clean_exit = True
+                    # The page closes its window; let the browser exit, and count
+                    # only a zero status as clean (a crash while writing a
+                    # profile is not).
+                    clean_exit = proc.wait(120) == 0
                 except subprocess.TimeoutExpired:
                     clean_exit = False
     finally:
@@ -450,8 +536,11 @@ def main() -> int:
             "headless": a.headless,
             "firefox": os.path.basename(a.firefox),
             "browser_exited_early": exited_early,
+            # A browser that died at once did not time out.
+            "timed_out": not ok and not exited_early,
             "clean_exit": clean_exit,
             "returncode": returncode,
+            "profile_written": profile_outcome(env_extra, started),
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
     )
@@ -462,8 +551,7 @@ def main() -> int:
     if run_failed(row):
         print(
             f"run failed (see {os.path.join(a.work, 'browser.log')}): "
-            + ", ".join(k for k in ("timed_out", "fatal", "browser_exited_early") if row.get(k))
-            + (" clean_exit false" if row.get("clean_exit") is False else ""),
+            + ", ".join(failure_reasons(row)),
             file=sys.stderr,
         )
         return 1
