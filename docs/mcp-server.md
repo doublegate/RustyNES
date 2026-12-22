@@ -44,30 +44,8 @@ describe neither.
 
 Who reaches the console, and how:
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
-flowchart TB
-  C["MCP Client (An AI Agent)"] <-- "JSON-RPC over stdio" --> RT["rustynes-mcp: a tokio<br/>runtime on one thread"]
-  RT -- "each tools/call runs<br/>in spawn_blocking" --> L{{"Mutex&lt;Session&gt;"}}
-  RT -- "resume starts" --> RTT["thread mcp-realtime:<br/>locks once a frame,<br/>sleeps unlocked"]
-  RTT -- "one frame<br/>at a time" --> L
-  L --> S["Session: its own headless<br/>Nes, forks, breakpoints"]
-  S --> RO["Read-only tools:<br/>info, read_memory, cpu_state,<br/>screenshot, nametable, oam,<br/>observe, breakpoint_list,<br/>fork_diff, movie_export"]
-  S --> MU["Change the machine, refused<br/>while it runs in real time:<br/>reset, step_frames,<br/>step_instructions,<br/>write_ram, fork_adopt"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class MU refused
-```
+<!-- Diagram source: images/mcp-server/threads.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mcp-server/threads-dark.svg"><img src="images/mcp-server/threads-light.svg" alt="Threads of rustynes-mcp: the MCP client (an AI agent) speaks JSON-RPC over stdio to a tokio runtime on one thread; each tools/call runs in spawn_blocking and takes the Mutex&lt;Session&gt;; resume starts thread mcp-realtime, which locks once a frame and sleeps unlocked. The Session has its own headless Nes, forks and breakpoints. Observation tools: info, read_memory, cpu_state, screenshot, nametable, oam, observe, breakpoint_list, fork_diff, movie_export, movie_verify, lua_eval. Allowed while it runs: pause, resume, set_input, breakpoint_add, breakpoint_remove, fork_create, fork_run, fork_delete. Refused while it runs in real time, because they change the machine: reset, step_frames, step_instructions, write_ram, fork_adopt, and profile start with the profiler"></picture>
 
 Every tool call takes the one session lock; while the machine runs in real time the tools that would change it are refused, so a reading always sees a whole frame (`crates/rustynes-mcp/src/main.rs`, `host.rs`, `session.rs`). The console is the server's own, never the one in a `rustynes` window.
 

@@ -1,0 +1,22 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/scripting.md, "`tastudio` — control the piano-roll editor (B1)". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 500}}
+flowchart TB
+W["Timeline 0: The Working Timeline<br/>(The One You Edit)"]
+A["addbranch: a fork at the cursor<br/>that keeps its input, markers,<br/>cursor and state; a child<br/>of the current branch"]
+W --> A --> B1
+subgraph Tree[" "]
+  direction TB
+  B1["Branch 1 (A Root)"]
+  B2["Branch 2, Child of 1"]
+  B3["Branch 3, Child of 1"]
+  B4["Branch 4, Child of 3"]
+  B1 --> B2
+  B1 --> B3
+  B3 --> B4
+end
+B2 -.- D["diffbranches(2, 4):<br/>the runs of frames<br/>in which they differ"]
+B4 -.- D
+B4 ==> MG["mergebranch(4, 0, first, last):<br/>input frames first to last<br/>of branch 4 copied into<br/>timeline 0, which replays<br/>from the first changed frame"]
+%% style: subject classes and areas (docs/images/STYLE.md)

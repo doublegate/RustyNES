@@ -1,0 +1,15 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/scheduler.md, "The DMA engine". Render: python3 docs/images/render_mermaid.py
+stateDiagram-v2
+[*] --> Halt: DMC request, on a read cycle
+Halt --> Dummy
+Dummy --> Align: wrong phase
+Dummy --> Read: phase right
+Align --> Read
+Read --> [*]: byte to the DMC
+[*] --> Abort: stop 2-3 cycles before the reload's halt
+Abort --> [*]: one halted cycle on a get, none on a put
+[*] --> Reload: stop 1 cycle before, unexpected-reload option on (NTSC)
+Reload --> Halt: a whole reload DMA
+%% style: subject classes and areas (docs/images/STYLE.md)

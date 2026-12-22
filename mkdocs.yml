@@ -250,7 +250,8 @@ nav:
 # the frozen dev/testing/tooling trees, the agents' working notes (`agents/`),
 # the AI-written audit reports with their disposition ledgers (`audits/`), the
 # research digests (`digests/`) and the figures' working notes (`images/**/*.md`:
-# STYLE.md and the HOW-MADE / FACTS notes beside each drawing).
+# STYLE.md and the HOW-MADE / FACTS notes beside each drawing), and the pinned
+# Mermaid renderer's manifest (`images/mermaid-cli/`), which is not a page.
 # Links INTO any of these from a published page are rewritten to GitHub URLs
 # by `scripts/site_repo_links.py`, so they resolve instead of dying.
 exclude_docs: |
@@ -269,6 +270,7 @@ exclude_docs: |
   ra-integration-request.md
   digests/
   images/**/*.md
+  images/mermaid-cli/
 
 # Built (so cross-links resolve) but intentionally kept out of the curated nav:
 # deep-dive engineering notes and the libretro sub-pages beyond the overview.

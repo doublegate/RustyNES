@@ -1,0 +1,23 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/ios.md, "Architecture" (from the ASCII drawing, v3.8.1). Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 360}}
+flowchart TB
+subgraph APP["ios/ (SwiftUI App, Native)"]
+  direction TB
+  V["RustyNESApp · ContentView · MetalGameView ·<br/>ROMLibrary · SettingsView · TouchControlsOverlay ·<br/>GameControllerManager · AudioSession (AVAudioSession)"]
+  NC["NesController<br/>(UniFFI-Generated Swift)"]
+  H["rustynes_ios.h (extern &quot;C&quot;)"]
+  V -- "drives the core via" --> NC
+  V -- "hot glue via the C ABI" --> H
+end
+MOB["rustynes-mobile (the UniFFI bridge)"]
+IOS["rustynes-ios: wgpu → Metal,<br/>cpal CoreAudio"]
+CORE["rustynes-core<br/>(no_std + alloc, byte-identical)"]
+NC --> MOB
+H --> IOS
+IOS --> MOB
+MOB --> CORE
+%% style: subject classes and areas (docs/images/STYLE.md)
+class MOB,IOS frontend
+class CORE bus

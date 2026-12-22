@@ -1,0 +1,27 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/crt-composite.md, "The shader ladder (v2.1.2 "Prism")". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 520}}
+flowchart TB
+  FB["The PPU's Frame"]
+  S{"Shader stack<br/>with a pass on?"}
+  C{"CRT toggle on?"}
+  B{"NTSC filter<br/>composite-rt?"}
+  N{"NTSC filter<br/>composite, rgb?"}
+  RS["The Stack Draws"]
+  RC["The CRT Pass Draws"]
+  RB["The Bisqwit Pass Draws"]
+  RN["The NTSC Pass Draws"]
+  BL["Direct Blit"]
+  FB --> S
+  S -- "yes" --> RS
+  S -- "no" --> C
+  C -- "yes" --> RC
+  C -- "no" --> B
+  B -- "yes" --> RB
+  B -- "no" --> N
+  N -- "yes" --> RN
+  N -- "no" --> BL
+%% style: subject classes and areas (docs/images/STYLE.md)
+class FB ppu
+class RS,RC,RB,RN,BL frontend

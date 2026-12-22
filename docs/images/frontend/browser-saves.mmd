@@ -1,0 +1,13 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/frontend.md, "Battery saves in the browser (`IndexedDB`, wasm-winit, v2.9.7)". Render: python3 docs/images/render_mermaid.py
+stateDiagram-v2
+[*] --> Off
+Off --> Pending: a battery cartridge loads
+Pending --> Armed: a stored save is read and accepted, or there is none
+Pending --> Off: unreadable or wrong length
+Pending --> Off: a cartridge without a battery, or a session starts
+Armed --> Armed: write when the bytes changed
+Armed --> Pending: another battery cartridge loads
+Armed --> Off: a cartridge without a battery, or a session starts
+%% style: subject classes and areas (docs/images/STYLE.md)

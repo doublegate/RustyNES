@@ -1,0 +1,19 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% README.md, "Architecture". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"nodeSpacing": 30, "wrappingWidth": 450}}
+flowchart TB
+CORE["One Deterministic Core<br/>(rustynes-core: CPU, PPU, APU, mappers)"]
+CORE --> D["Desktop App<br/>Windows,<br/>macOS, Linux"]
+CORE --> W["Browser<br/>(WebAssembly)"]
+CORE --> M["Android and<br/>iOS Apps"]
+CORE --> L["RetroArch Core<br/>(libretro)"]
+CORE --> T["Tools: MCP server,<br/>DAP debugger,<br/>hazard finder, test-rom"]
+CORE -. "golden traces" .-> F["MiSTer FPGA Core<br/>(Checked Cycle<br/>by Cycle)"]
+D ~~~ L
+W ~~~ T
+M ~~~ F
+%% style: subject classes and areas (docs/images/STYLE.md)
+class CORE bus
+class D,W,M,L frontend
+class F mister

@@ -1,0 +1,18 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/performance.md, "How to measure". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+subgraph STEPS[" "]
+  direction LR
+  Q["A question: is X slow,<br/>or would Y be faster?"] --> P["Profile First:<br/>frame_breakdown.sh, Perf, Counters"]
+  P --> C["Make One Change"]
+end
+STEPS --> B{"Byte-identical?"}
+B -- no --> R1["Not an optimization"]
+B -- yes --> A1["ab_check.sh against the reference,<br/>with its self-control"]
+A1 --> A2["ab_check.sh again, independently"]
+A2 --> D{"Both runs:<br/>a gain beyond<br/>the control?"}
+D -- yes --> ADOPT["Adopt; record the section<br/>and the number here"]
+D -- no --> REJ["Reject; record the section<br/>and the number here"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+style STEPS fill:#F8F9FB,stroke:#F8F9FB

@@ -263,13 +263,8 @@ I/O. The caller drives it once per tick (the mobile bridge does this inside
 `np_advance_frame`) until `Synced`,
 then takes the ready `NetplayConnection` with `into_connection()`:
 
-```text
-Registering ─ connect to signaling + Join/host the room ──────────▶ Discovering
-Discovering ─ STUN: learn our public reflexive addr (§2.1) ───────▶ Exchanging
-Exchanging  ─ send/receive PublicAddr over signaling ─────────────▶ Punching
-Punching    ─ send Sync packets at the peer's public addr (§2.2) ─▶ Synced
-              └─ (symmetric NAT: punch times out, TURN configured) ▶ Relaying ─▶ Synced
-```
+<!-- Diagram source: images/netplay-webrtc/nat-connect.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/netplay-webrtc/nat-connect-dark.svg"><img src="images/netplay-webrtc/nat-connect-light.svg" alt="NatConnect states: Registering (connect to signaling, join or host the room) to Discovering (STUN: learn our public reflexive address) to Exchanging (send and receive PublicAddr over signaling) to Punching (send Sync packets at the peer&#x27;s public address) to Synced; on a symmetric NAT the punch times out and, with TURN configured, Punching goes to Relaying and then Synced"></picture>
 
 Key properties:
 
@@ -592,33 +587,8 @@ the default limits each route applies (the values in
 `services/hosted/wrangler.jsonc`, falling back to the defaults in the source
 files named in each box); `services/hosted/README.md` has every variable.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
-flowchart TB
-  C["Clients with a<br/>Hosted Base Set"] --> W["Worker: src/index.ts<br/>Origin: Pages site<br/>or localhost"]
-  W --> L["/signal or /<br/>lobby.ts<br/>sockets: 8 per address,<br/>128 per /48,<br/>2,000 in all"]
-  W --> T["POST<br/>/turn-credentials<br/>turn.ts<br/>6 per address an hour,<br/>500 a day"]
-  W --> R["POST<br/>/ra/dorequest.php<br/>ra.ts<br/>Switched Off<br/>(RA_ENABLED)"]
-  W --> S["/spectate/(match)<br/>spectate.ts<br/>viewers: 8 per address,<br/>50 per /48,<br/>200 a match"]
-  W --> CH["/challenge/...<br/>challenge.ts<br/>v3.8.0: daily seed,<br/>races, boards"]
-  W --> H["GET /healthz"]
-  L ~~~ S
-  T ~~~ CH
-  R ~~~ H
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class C,W,L,T,R,S,H service
-```
+<!-- Diagram source: images/netplay-webrtc/hosted-lobby.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/netplay-webrtc/hosted-lobby-dark.svg"><img src="images/netplay-webrtc/hosted-lobby-light.svg" alt="The hosted lobby and TURN: clients with a hosted base set reach the Worker (src/index.ts; origin: the Pages site or localhost), which routes /signal or / to lobby.ts (sockets: 8 per address, 128 per /48, 2,000 in all), POST /turn-credentials to turn.ts (6 per address an hour, 500 a day), POST /ra/dorequest.php to ra.ts (switched off by RA_ENABLED), /spectate/(match) to spectate.ts (viewers: 8 per address, 50 per /48, 200 a match), /challenge/... to challenge.ts (v3.8.0: daily seed, races, boards) and GET /healthz"></picture>
 
 *The hosted service's six routes. Source: `services/hosted/src/index.ts` and
 the file named in each box; the limits are the deployed values in

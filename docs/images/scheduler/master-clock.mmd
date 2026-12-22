@@ -1,0 +1,24 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/scheduler.md, "The master clock". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+subgraph Dendy["Dendy: 26.601712 MHz"]
+  direction LR
+  MD["Master Clock"] -- "/ 15" --> CD["CPU 1.773447 MHz"]
+  MD -- "/ 5" --> PD["PPU 5.320342 MHz<br/>3 dots per CPU cycle"]
+end
+subgraph PAL["PAL: 26.601712 MHz"]
+  direction LR
+  MP["Master Clock"] -- "/ 16" --> CP["CPU 1.662607 MHz"]
+  MP -- "/ 5" --> PP["PPU 5.320342 MHz<br/>3.2 dots per CPU cycle"]
+end
+subgraph NTSC["NTSC: 21.477272 MHz"]
+  direction LR
+  MN["Master Clock"] -- "/ 12" --> CN["CPU 1.789773 MHz"]
+  MN -- "/ 4" --> PN["PPU 5.369318 MHz<br/>3 dots per CPU cycle"]
+end
+NTSC ~~~ PAL ~~~ Dendy
+%% style: subject classes and areas (docs/images/STYLE.md)
+class MD,MP,MN bus
+class CD,CP,CN cpu
+class PD,PP,PN ppu

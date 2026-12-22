@@ -1,0 +1,19 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/android.md, "Architecture" (from the ASCII drawing, v3.8.1). Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 360}}
+flowchart TB
+subgraph APP["android/ (Gradle Module)"]
+  UI["Jetpack Compose shell (Kotlin):<br/>SAF ROM picker, touch overlay, settings,<br/>save-state manager; drives the emulator<br/>through the UniFFI-generated NesController"]
+end
+MOB["rustynes-mobile (shared):<br/>typed control surface,<br/>load_rom / run_frame /<br/>set_button / save_state,<br/>#35;[uniffi::export]"]
+AND["rustynes-android:<br/>hot glue UniFFI can't do,<br/>ANativeWindow → wgpu<br/>(audio: Kotlin AudioTrack),<br/>android_main (spike)"]
+CORE["rustynes-core (+ cpu/ppu/apu/...):<br/>the byte-identical cycle-accurate core,<br/>never touched"]
+UI -- "generated Kotlin bindings (UniFFI)" --> MOB
+UI -- "JNI (surface)" --> AND
+AND --> MOB
+MOB --> CORE
+%% style: subject classes and areas (docs/images/STYLE.md)
+class MOB,AND frontend
+class CORE bus
+style APP fill:#E6E4F0,stroke:#4F3C93,color:#24242B

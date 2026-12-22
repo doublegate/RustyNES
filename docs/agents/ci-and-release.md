@@ -17,38 +17,8 @@ this file and in [`mister-cosim.md`](mister-cosim.md),
 been done for any release. The list under the chart names the bullet that carries
 each step's evidence.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
-flowchart TD
-    A["1. Feature PRs: draft, bots answered, ready, merge gate"]
-    B["2. Release PR from release/vX.Y.Z"]
-    C["3. Epoch raised if output moved; last_release_epoch set"]
-    D["4. Local-only gates: commercial suites, EPSM G3"]
-    E["5. MiSTer: VERIFY=1, both ladders, seed sweep, rbf checks"]
-    F["6. Merge; Auto Release tags main's green CI run"]
-    G["7. Check the release's assets"]
-    H["8. Sibling: signed tag, bitstreams by hand, md5 checked"]
-    I["9. Hosted Worker: compare variables, deploy, switch on"]
-    J["10. libretro .info upstream at vX.Y.0 or a licence change"]
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class D cartridge
-  class E,H mister
-  class F release
-  class I service
-  class J frontend
-```
+<!-- Diagram source: ../images/agents/release-sequence.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/agents/release-sequence-dark.svg"><img src="../images/agents/release-sequence-light.svg" alt="The release sequence in ten steps, in two columns. Up to the merge: 1 feature PRs (draft, bots answered, ready, merge gate); 2 the release PR from release/vX.Y.Z; 3 the epoch raised if output moved, last_release_epoch set; 4 the local-only gates, commercial suites and EPSM G3; 5 MiSTer: VERIFY=1, both ladders, seed sweep, rbf checks. The merge and after: 6 merge, and Auto Release tags main&#x27;s green CI run; 7 check the release&#x27;s assets; 8 the sibling&#x27;s signed tag and bitstreams by hand, md5 checked; 9 the hosted Worker: compare variables, deploy, switch on; 10 the libretro .info upstream at vX.Y.0 or a licence change"></picture>
 
 1. "OPEN A PR AS A DRAFT, WORK THE REVIEW BOTS" and "MERGE RULE" below (the gate
    is `scripts/ci/pr-merge-ready.sh`).

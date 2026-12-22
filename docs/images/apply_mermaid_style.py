@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 DoubleGate
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Give every Mermaid diagram in the given Markdown files the figure style.
+"""Give every Mermaid diagram source the figure style.
 
-Usage: python3 apply_mermaid_style.py FILE.md [FILE.md ...]      (rewrites in place)
-       python3 apply_mermaid_style.py --check FILE.md ...          (report only)
+Usage: python3 apply_mermaid_style.py [--check] [SOURCE ...]
+       (no SOURCE: every docs/images/**/*.mmd; --check reports and changes nothing,
+       and exits 1 if a source would change)
 
-For each ```mermaid block (docs/images/STYLE.md, "Mermaid"):
+Since v3.8.1 (T-DOCS-MERMAID-IMAGES) each diagram is a ``.mmd`` source beside
+its light and dark SVG, and ``render_mermaid.py`` gives it the theme: the init
+directive and the eleven classDef lines are added at render time, in light and
+dark versions, and are no longer written into the source. This script keeps
+the rest, step 2 below without the classDef lines. A Markdown file still holding
+a ```mermaid block is styled the old way, all three steps (``render_mermaid.py
+--check`` refuses such a block in a living document).
+
+For each diagram (docs/images/STYLE.md, "Mermaid"):
 
 1. The first line becomes the one init directive: theme "base" with the
    palette's themeVariables and the flowchart spacing of FLOWCHART; options
@@ -94,6 +103,10 @@ THEME_VARIABLES = {
     "stateBkg": R["gray"][50],
     "transitionColor": R["gray"][500],
     "transitionLabelColor": P.INK,
+    # The autonumber disc is filled with signalColor (gray 500): its number is
+    # INK_ON_TINT on both grounds (5.2:1), not the page text, which would turn
+    # light on the dark version (2.6:1).
+    "sequenceNumberColor": P.INK_ON_TINT,
 }
 
 
@@ -142,13 +155,18 @@ FLOWCHART = {
     "nodeSpacing": 40,
     "rankSpacing": 48,
     "padding": 12,
-    "wrappingWidth": 220,
+    # 280, not the 220 of the inline blocks: the renders measure text in
+    # DejaVu Sans (palette.FONT_SANS), about a quarter wider than the
+    # "trebuchet ms" GitHub's renderer used, so a line written to fit kept
+    # breaking in two (v3.8.1, T-DOCS-MERMAID-IMAGES).
+    "wrappingWidth": 280,
     "curve": "basis",
 }
 
 
 MARK = "%% style:"  # Mermaid comments must stand on their own line
-CLASSES = f"{MARK} subject classes (docs/images/STYLE.md)"
+CLASSES = f"{MARK} subject classes and areas (docs/images/STYLE.md)"
+OLD_CLASSES = f"{MARK} subject classes (docs/images/STYLE.md)"
 RECT = f"{MARK} PAPER behind the messages (docs/images/STYLE.md)"
 INIT_RE = re.compile(r"^\s*%%\{\s*init\s*:\s*(\{.*\})\s*\}%%\s*$")
 NODE_RE = re.compile(
@@ -158,68 +176,101 @@ NODE_RE = re.compile(
 SUBGRAPH_RE = re.compile(r"^\s*subgraph\s+([A-Za-z_]\w*)\s*(?:\[\s*\"?(.*?)\"?\s*\])?\s*$")
 OVERRIDES = {**RB.OVERRIDES["*"]}
 # Per-diagram decisions the keywords get wrong: {(file name, node id): subject or None}.
-# "file.md#n" scopes a decision to the file's n-th diagram (counted from 0).
+# The file is the source's path under docs/images ("dir/name.mmd"); a Markdown
+# file name, or "file.md#n" for its n-th inline block, still works for a block
+# not yet moved to a source.
 NODE_OVERRIDES: dict[tuple[str, str], str | None] = {
-    ("apu-2a03.md", "SUM"): "apu",  # the mixer's sum: the APU's, not the CPU's
-    ("mappers.md", "CPUIRQ"): "cpu",  # the CPU takes the IRQ
-    ("performance.md", "REJ"): None,  # a decision, not a refusal
-    ("menus.md", "V3"): None,  # menu entries are not subjects
-    ("menus.md", "T3"): None,
+    ("apu-2a03/mixer-chain.mmd", "SUM"): "apu",  # the mixer's sum: the APU's, not the CPU's
+    ("mappers/mapper-hooks.mmd", "CPUIRQ"): "cpu",  # the CPU takes the IRQ
+    ("performance/measure-steps.mmd", "REJ"): None,  # a decision, not a refusal
+    ("user-guide/menu-bar.mmd", "V3"): None,  # menu entries are not subjects
+    ("user-guide/menu-bar.mmd", "T3"): None,
     # ART-DIRECTION 4.5: every node with a subject takes a class.
-    ("README.md", "CORE"): "bus",  # rustynes-core
-    ("ci-and-release.md", "F"): "release",  # step 6 is the release itself
-    **{("apu-2a03.md", n): "apu" for n in ("P", "T", "PT", "TT", "SUM", "BLEP", "FILT", "OUT")},
-    ("apu-2a03.md", "EPSM"): "cartridge",  # the EPSM board's audio, like the cartridge's
-    ("architecture.md", "NES"): "bus",  # Nes owns the CPU and the bus
-    ("cpu-6502.md", "D"): "bus",  # the DMA runs on the bus
-    ("modern-features.md#2", "RA"): "service",
-    ("netplay-webrtc.md", "R"): "service",
-    ("netplay-webrtc.md", "H"): "service",
+    ("readme/architecture.mmd", "CORE"): "bus",  # rustynes-core
+    ("agents/release-sequence.mmd", "F"): "release",  # step 6 is the release itself
+    **{
+        ("apu-2a03/mixer-chain.mmd", n): "apu"
+        for n in ("P", "T", "PT", "TT", "SUM", "BLEP", "FILT", "OUT")
+    },
+    (
+        "apu-2a03/mixer-chain.mmd",
+        "EPSM",
+    ): "cartridge",  # the EPSM board's audio, like the cartridge's
+    ("architecture/ownership.mmd", "NES"): "bus",  # Nes owns the CPU and the bus
+    ("cpu-6502/cycle-execution.mmd", "D"): "bus",  # the DMA runs on the bus
+    ("modern-features/hosted-service.mmd", "RA"): "service",
+    ("netplay-webrtc/hosted-lobby.mmd", "R"): "service",
+    ("netplay-webrtc/hosted-lobby.mmd", "H"): "service",
     # Three hazard causes, one look (neutral) in both diagrams.
-    **{("modern-features.md#5", n): "neutral" for n in ("V1", "V2", "V3")},
-    **{("hazards.md", n): "neutral" for n in ("RAM", "OB", "AL")},
-    **{("hazards.md", n): None for n in ("O2", "A1", "A2")},  # probes, not chips
+    **{("modern-features/hazard-finder.mmd", n): "neutral" for n in ("V1", "V2", "V3")},
+    **{("hazards/hazard-finder.mmd", n): "neutral" for n in ("RAM", "OB", "AL")},
+    **{("hazards/hazard-finder.mmd", n): None for n in ("O2", "A1", "A2")},  # probes, not chips
     # Goldens stores: drawn maroon-50 by NODE_STYLES, not as a subject box.
-    ("mister.md", "G"): None,
-    ("modern-features.md#8", "G"): None,
-    ("modern-features.md#9", "REL"): "release",
+    ("mister/golden-flow.mmd", "G"): None,
+    ("modern-features/mister-cosim.mmd", "G"): None,
+    ("modern-features/release-gates.mmd", "REL"): "release",
     # frontend.md: the video path is the frontend's (purple), the audio path the APU's.
     **{
-        ("frontend.md#0", n): "frontend"
+        ("frontend/threading.mmd", n): "frontend"
         for n in ("EV", "SI", "LATCH", "PACE", "COPY", "SH", "PRES", "IN", "VID")
     },
-    **{("frontend.md#0", n): "apu" for n in ("RING", "CB", "AUD")},
-    ("frontend.md#0", "RUN"): "bus",
-    **{("frontend.md#1", n): "apu" for n in ("APU", "DR", "RS", "Q", "CB")},
+    **{("frontend/threading.mmd", n): "apu" for n in ("RING", "CB", "AUD")},
+    ("frontend/threading.mmd", "RUN"): "bus",
+    **{("frontend/audio-path.mmd", n): "apu" for n in ("APU", "DR", "RS", "Q", "CB")},
     # The verification ladder (2.8): rung colors in both repositories.
-    ("IMPLEMENTATION_PLAN.md", "R0"): "neutral",
-    ("IMPLEMENTATION_PLAN.md", "R1"): "cpu",
-    ("IMPLEMENTATION_PLAN.md", "R2"): "cpu",
-    ("IMPLEMENTATION_PLAN.md", "R3"): "ppu",
-    ("IMPLEMENTATION_PLAN.md", "R4"): "apu",
-    ("IMPLEMENTATION_PLAN.md", "R5"): "cartridge",
-    ("IMPLEMENTATION_PLAN.md", "R6"): "mister",
-    ("IMPLEMENTATION_PLAN.md", "R7"): "cartridge",
+    ("mister/verification-ladder.mmd", "R0"): "neutral",
+    ("mister/verification-ladder.mmd", "R1"): "cpu",
+    ("mister/verification-ladder.mmd", "R2"): "cpu",
+    ("mister/verification-ladder.mmd", "R3"): "ppu",
+    ("mister/verification-ladder.mmd", "R4"): "apu",
+    ("mister/verification-ladder.mmd", "R5"): "cartridge",
+    ("mister/verification-ladder.mmd", "R6"): "mister",
+    ("mister/verification-ladder.mmd", "R7"): "cartridge",
     # ROADMAP.md: the classes its nodes name with ":::".
-    ("ROADMAP.md", "A"): "release",
-    ("ROADMAP.md", "B"): "mister",
-    ("ROADMAP.md", "C"): "mister",
-    ("ROADMAP.md", "D"): "frontend",
-    ("ROADMAP.md", "E"): "neutral",
-    ("ROADMAP.md", "F"): "bus",
-    ("ROADMAP.md", "G"): "frontend",
-    ("ROADMAP.md", "H"): "service",
+    ("roadmap/at-a-glance.mmd", "A"): "release",
+    ("roadmap/at-a-glance.mmd", "B"): "mister",
+    ("roadmap/at-a-glance.mmd", "C"): "mister",
+    ("roadmap/at-a-glance.mmd", "D"): "frontend",
+    ("roadmap/at-a-glance.mmd", "E"): "neutral",
+    ("roadmap/at-a-glance.mmd", "F"): "bus",
+    ("roadmap/at-a-glance.mmd", "G"): "frontend",
+    ("roadmap/at-a-glance.mmd", "H"): "service",
+    # v3.8.1 visual audit (T-DOCS-MERMAID-IMAGES): nodes the keywords missed.
+    ("cpu-6502/cycle-execution.mmd", "S"): "bus",  # start_cycle: the clock and the bus
+    **{("crt-composite/shader-ladder.mmd", n): "frontend" for n in ("RS", "RC", "RB", "RN", "BL")},
+    ("netplay-webrtc/hosted-lobby.mmd", "CH"): "service",  # a Worker route like the others
+    **{("pixel-provenance/question-flow.mmd", n): "cpu" for n in ("P1", "P2")},
+    **{("pixel-provenance/question-flow.mmd", n): "ppu" for n in ("W", "F", "X")},
+    **{("scheduler/frame.mmd", n): "ppu" for n in ("PR", "V", "PO", "VB")},  # PPU lines
+    **{("modern-features/hosted-service.mmd", n): "service" for n in ("CH", "HZ")},
+    ("architecture/concurrency.mmd", "N"): "frontend",  # the frontend's worker threads
+    ("modern-features/release-gates.mmd", "WEB"): "frontend",  # the web build and site
+    ("ios/app-layers.mmd", "IOS"): "frontend",  # a platform host, not the APU
+    # An area that holds labelled edges stays PAPER: a label box on a tint shows as a patch.
+    ("ios/app-layers.mmd", "APP"): None,
 }
 
 
 # Per-node styles that no class covers: {(file name, node id): CSS}. A goldens
 # store is MiSTer data, drawn maroon-50 (ART-DIRECTION 4.5), not a subject box.
 GOLDENS = f"fill:{R['maroon'][50]},stroke:{R['maroon'][500]},stroke-width:1.5px,color:{P.INK}"
+WRAPPER = f"fill:{P.PAPER},stroke:{P.PAPER}"
 NODE_STYLES: dict[tuple[str, str], str] = {
-    ("mister.md", "G"): GOLDENS,
-    ("modern-features.md#8", "G"): GOLDENS,
+    ("mister/golden-flow.mmd", "G"): GOLDENS,
+    ("modern-features/mister-cosim.mmd", "G"): GOLDENS,
     # An open hardware rung: MiSTer, a heavier border, never dashed (2.8).
-    ("IMPLEMENTATION_PLAN.md", "R6"): "stroke-width:2.5px",
+    ("mister/verification-ladder.mmd", "R6"): "stroke-width:2.5px",
+    # Layout-only wrappers (a row of boxes): drawn in the ground color, so invisible.
+    **{
+        (f, n): WRAPPER
+        for f, ids in (
+            ("user-guide/menu-bar.mmd", ("TOP", "BOTTOM")),
+            ("performance/measure-steps.mmd", ("STEPS",)),
+            ("modern-features/release-gates.mmd", ("ROW1", "ROW2")),
+            ("modern-features/netplay.mmd", ("ROW",)),
+        )
+        for n in ids
+    },
 }
 
 
@@ -300,7 +351,7 @@ def _scoped(table: dict, fname: str, bidx: int, ident: str, default=None):
 
 
 def style_block(
-    lines: list[str], fname: str = "", bidx: int = 0
+    lines: list[str], fname: str = "", bidx: int = 0, mmd: bool = False
 ) -> tuple[list[str], dict[str, list[str]]]:
     # Undo a previous run: our marked lines and the sequence rect indentation.
     body: list[str] = []
@@ -310,7 +361,7 @@ def style_block(
         if skip_next:
             skip_next = False
             continue
-        if CLASSES in ln:
+        if CLASSES in ln or OLD_CLASSES in ln:
             break  # everything after the marker was generated
         if RECT in ln:
             skip_next = True  # the rect line or its end
@@ -366,17 +417,18 @@ def style_block(
         for ln in body[1:]:
             for m in re.finditer(r"(?:^\s*|-->\s*)([A-Za-z_]\w*)", ln):
                 add(_classify(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", m.group(1))), m.group(1))
-    out = [head, *body]
+    out = body if mmd else [head, *body]
+    pad = "" if mmd else "  "
     if kind in ("flowchart", "graph") or kind.startswith("stateDiagram"):
-        out += [f"  {CLASSES}"] + [f"  {c}" for c in classdefs()]
-        out += [f"  class {','.join(ids)} {subj}" for subj, ids in found.items()]
-        out += [f"  style {ident} {subgraph_style(subj)}" for ident, subj in subgraphs.items()]
+        out += [f"{pad}{CLASSES}"] + ([] if mmd else [f"  {c}" for c in classdefs()])
+        out += [f"{pad}class {','.join(ids)} {subj}" for subj, ids in found.items()]
+        out += [f"{pad}style {ident} {subgraph_style(subj)}" for ident, subj in subgraphs.items()]
         out += [
-            f"  style {ident} {css}"
+            f"{pad}style {ident} {css}"
             for (fn, ident), css in NODE_STYLES.items()
             if fn in (fname, f"{fname}#{bidx}")
         ]
-    elif kind == "sequenceDiagram":
+    elif kind == "sequenceDiagram" and not mmd:
         i = 2
         while i < len(out) and re.match(r"\s*(participant|actor|autonumber)\b", out[i]):
             i += 1
@@ -390,6 +442,22 @@ def style_block(
             + [f"  {RECT}", "  end"]
         )
     return out, found
+
+
+def process_mmd(path: Path, write: bool) -> tuple[list[str], bool]:
+    """Style one .mmd source in place; its leading %% header lines are kept."""
+    text = path.read_text()
+    lines = text.rstrip("\n").split("\n")
+    k = 0
+    while k < len(lines) and lines[k].startswith("%%"):
+        k += 1
+    key = path.resolve().relative_to(HERE).as_posix()
+    new, found = style_block(lines[k:], key, 0, mmd=True)
+    res = "\n".join(lines[:k] + new) + "\n"
+    changed = res != text
+    if write and changed:
+        path.write_text(res)
+    return [f"{key}: {dict(found) or '-'}{' (changed)' if changed else ''}"], changed
 
 
 def process(path: Path, write: bool) -> list[str]:
@@ -434,13 +502,21 @@ def process(path: Path, write: bool) -> list[str]:
 
 def main(argv: list[str]) -> int:
     write = "--check" not in argv
-    for a in argv:
-        if not a.startswith("--"):
-            for n in process(Path(a), write):
-                print(n)
+    paths = [Path(a) for a in argv if not a.startswith("--")]
+    if not paths:
+        paths = sorted(p for p in HERE.rglob("*.mmd") if "node_modules" not in p.parts)
+    changed = False
+    for path in paths:
+        if path.suffix == ".mmd":
+            notes, ch = process_mmd(path, write)
+            changed |= ch
+        else:
+            notes = process(path, write)
+        for n in notes:
+            print(n)
     for c in CHANGES:
         print("    title:", c)
-    return 0
+    return 1 if changed and not write else 0
 
 
 if __name__ == "__main__":

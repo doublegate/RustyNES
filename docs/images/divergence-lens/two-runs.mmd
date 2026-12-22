@@ -1,0 +1,16 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/divergence-lens.md, "Using the panel". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 500}}
+flowchart TB
+A["The Running Game: One Nes,<br/>Snapshotted First"] --> B["Two runs from the same point:<br/>a baseline, and one with a<br/>work-RAM byte written"]
+B --> C["Detect: a 64-bit digest of<br/>each frame's palette-index<br/>picture, per run"]
+C --> D{"First frame whose<br/>digests differ?"}
+D -- "none" --> I["Identical"]
+D -- "trial budget spent,<br/>or not comparable" --> N["Inconclusive"]
+D -- "frame n" --> E["Re-run both through<br/>frame n, read both pictures"]
+E --> F["Differs: how many pixels,<br/>the first one, the box<br/>around them"]
+F --> G["With an explanation: pixel<br/>provenance from both runs<br/>names the fields that differ"]
+A -. "afterwards" .-> R["The game's own state<br/>is put back"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class F ppu

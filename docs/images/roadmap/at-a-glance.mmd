@@ -1,0 +1,23 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% to-dos/ROADMAP.md, "At a glance (v3.8.0, 2026-12-20)". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+  A["<b>v3.8.0</b> <b>Slipstream</b><br/>current, 2026-12-20"]:::release
+  B["MiSTer Core v3.8.0:<br/>Phase F4c, Shipped 2026-12-21"]:::mister
+  V["v3.8.1: remediation, both repos:<br/>MiSTer FDS races and RTL fixes,<br/>CI, figures, docs"]:::mister
+  C["v3.9.0: RTL freeze,<br/>parity measure, the RC pair"]:::mister
+  D["v3.9.x: distribution, signed<br/>leaderboards, v4.0 prep"]:::frontend
+  E["Hardware release (last v3.9.x):<br/>board session, device runs"]:::neutral
+  F["<b>v4.0.0</b>: enums non_exhaustive,<br/>MiSTer parity"]:::bus
+  G["v4.1-v4.5:<br/>power-user line (D33)"]:::frontend
+  H["v4.6-v4.9:<br/>agents and scale (D34)"]:::service
+  A --> B --> V --> C --> E --> F
+  A --> D --> E
+  F --> G --> H
+%% style: subject classes and areas (docs/images/STYLE.md)
+class A release
+class B,C mister
+class D,G frontend
+class E neutral
+class F bus
+class H service

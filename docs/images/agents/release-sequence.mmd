@@ -1,0 +1,30 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/agents/ci-and-release.md, "CI, workflows and release automation". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 330}}
+flowchart LR
+  subgraph PRE["Up to the Merge"]
+    direction TB
+    A["1. Feature PRs: draft, bots answered, ready, merge gate"]
+    B["2. Release PR from release/vX.Y.Z"]
+    C["3. Epoch raised if output moved; last_release_epoch set"]
+    D["4. Local-only gates: commercial suites, EPSM G3"]
+    E["5. MiSTer: VERIFY=1, both ladders, seed sweep, rbf checks"]
+    A --> B --> C --> D --> E
+  end
+  subgraph POST["The Merge and After"]
+    direction TB
+    F["6. Merge; Auto Release tags main's green CI run"]
+    G["7. Check the release's assets"]
+    H["8. Sibling: signed tag, bitstreams by hand, md5 checked"]
+    I["9. Hosted Worker: compare variables, deploy, switch on"]
+    J["10. libretro .info upstream at vX.Y.0 or a licence change"]
+    F --> G --> H --> I --> J
+  end
+  PRE --> POST
+%% style: subject classes and areas (docs/images/STYLE.md)
+class D cartridge
+class E,H mister
+class F release
+class I service
+class J frontend

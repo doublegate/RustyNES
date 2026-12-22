@@ -19,21 +19,8 @@ constraints that the design works around honestly rather than papering over.
 
 ## Architecture
 
-```text
-  ┌─────────────────────────┐        ┌──────────────────────────┐
-  │ Rust frontend (.wasm)    │        │ Emscripten rcheevos       │
-  │ wasm32-unknown-unknown   │  JS    │ side module (.wasm + .js) │
-  │ src/wasm_cheevos.rs      │◀──────▶│ web/cheevos/rcheevos.*     │
-  │  BrowserRaSession        │ ra_glue│ (rc_client_* exports,      │
-  │  (no hardcore API)       │  .js   │  hardcore toggle UNEXPORTED)│
-  └─────────────┬───────────┘        └──────────────────────────┘
-                │ fetch (RA server calls)
-                ▼
-       ┌─────────────────────┐  inject User-Agent   ┌────────────────────┐
-       │ auth proxy           │ ───────────────────▶ │ retroachievements.org│
-       │ (maintainer-hosted)  │  refuse hardcore     └────────────────────┘
-       └─────────────────────┘
-```
+<!-- Diagram source: images/cheevos-browser/architecture.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/cheevos-browser/architecture-dark.svg"><img src="images/cheevos-browser/architecture-light.svg" alt="Browser RetroAchievements: the Rust frontend in wasm32-unknown-unknown (src/wasm_cheevos.rs, BrowserRaSession, with no hardcore API) talks through ra_glue.js to the Emscripten rcheevos side module (web/cheevos/rcheevos.*, rc_client_* exports, the hardcore toggle not exported), and sends the RA server calls by fetch to the maintainer-hosted auth proxy, which injects the User-Agent, refuses hardcore and forwards them to retroachievements.org"></picture>
 
 - **`scripts/cheevos/build_rcheevos_wasm.sh`** compiles rcheevos to the side
   module with `emcc` (same sources/defines as the native `build.rs`). Output is

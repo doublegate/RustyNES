@@ -1,0 +1,27 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/libretro/implementation_specifics.md, "The Frame (`retro_run`)". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 520}}
+flowchart TB
+A["retro_run: input polled once, then on_run inside contained()"] --> C{"Vs. DualSystem?"}
+subgraph ONE["One Console"]
+  direction TB
+  D["options, pads, Zapper, Vs. coin and service"]
+  D --> F["Nes::run_frame()<br/>(FDS disk saved a second after a write)"]
+  F --> H["Swap R and B, draw_frame 256x240"]
+end
+subgraph TWO["Vs. DualSystem Cabinet"]
+  direction TB
+  P["Options, Coins, Four Pads"]
+  P --> Q["VsDualSystem::run_frame()<br/>(both consoles)"]
+  Q --> R["compose_dual, draw_frame 512x240"]
+end
+C -- "no" --> ONE
+C -- "yes" --> TWO
+H --> S["Drain the Audio<br/>(Main Console Only on a Cabinet)"]
+R --> S
+S --> T{"fast-forward?"}
+T -- "no" --> U["send it: float callback if offered, else int16"]
+T -- "yes" --> V["Drop It"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class S apu

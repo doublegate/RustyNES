@@ -269,6 +269,26 @@ python3 -m http.server -d site 8000   # http://localhost:8000/ (the footer links
 `zensical build --strict`: a broken link or a missing image fails the build. CI runs the same
 script in `web.yml`.
 
+## Diagrams
+
+Every Mermaid diagram is a source, `docs/images/<document>/<name>.mmd`, rendered to
+`<name>-light.svg` and `<name>-dark.svg` beside it and embedded with a `<picture>`, so it follows
+the page theme on GitHub and in the handbook (v3.8.1, `T-DOCS-MERMAID-IMAGES`; the rules are in
+[`images/STYLE.md`](images/STYLE.md), "Mermaid"). The renderer is pinned in
+`docs/images/mermaid-cli/package-lock.json` and installed beside it; text is measured in DejaVu
+Sans, so have it installed (`fonts-dejavu-core` on Debian or Ubuntu):
+
+```bash
+npm ci --prefix docs/images/mermaid-cli
+npx --prefix docs/images/mermaid-cli puppeteer browsers install chrome-headless-shell
+python3 docs/images/apply_mermaid_style.py          # class and style lines of every source
+python3 docs/images/render_mermaid.py               # both SVGs of every source
+python3 docs/images/render_mermaid.py --check       # what CI's `mermaid` job runs
+```
+
+`--check` fails on an SVG that differs from a fresh render, a source no `<picture>` embeds, or an
+inline ```` ```mermaid ```` block in a living Markdown file.
+
 ## Open questions
 
 - **MSRV bumps.** Plan: bump only when a dependency requires it; document in `CHANGELOG.md`.

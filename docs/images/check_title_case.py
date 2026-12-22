@@ -112,19 +112,24 @@ def dot_rows() -> list[tuple[str, str, str, str]]:
 
 def mermaid_rows() -> list[tuple[str, str, str, str]]:
     rows = []
-    for f in subprocess.check_output(
-        ["git", "grep", "-l", "```mermaid", "--", "*.md"], text=True
-    ).split():
-        if f.endswith("STYLE.md"):
-            continue
-        inside = False
+    # The diagram sources (v3.8.1: one .mmd per diagram, T-DOCS-MERMAID-IMAGES), and
+    # any Markdown file that still holds an inline block.
+    sources = subprocess.check_output(["git", "ls-files", "*.mmd"], text=True).split()
+    inline = subprocess.run(
+        ["git", "grep", "-l", "```mermaid", "--", "*.md"],
+        check=False,
+        text=True,
+        capture_output=True,
+    ).stdout.split()
+    for f in sources + [m for m in inline if not m.endswith("STYLE.md")]:
+        inside = f.endswith(".mmd")
         for ln in Path(f).read_text().split("\n"):
             if ln.strip() == "```mermaid":
                 inside = True
                 continue
             if inside and ln.strip() == "```":
                 inside = False
-            if not inside:
+            if not inside or ln.lstrip().startswith("%%"):
                 continue
             labels = [m.group(2) for m in AMS.QUOTED_RE.finditer(ln)]
             sg = AMS.SUBGRAPH_RE.match(ln)

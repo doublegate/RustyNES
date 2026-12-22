@@ -1,0 +1,15 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/mcp-server.md, "Running it". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 500}}
+flowchart TB
+C["MCP Client (An AI Agent)"] <-- "JSON-RPC over stdio" --> RT["rustynes-mcp: a tokio<br/>runtime on one thread"]
+RT -- "each tools/call runs<br/>in spawn_blocking" --> L{{"Mutex&lt;Session&gt;"}}
+RT -- "resume starts" --> RTT["thread mcp-realtime:<br/>locks once a frame,<br/>sleeps unlocked"]
+RTT -- "one frame<br/>at a time" --> L
+L --> S["Session: its own headless<br/>Nes, forks, breakpoints"]
+S --> RO["Observation tools:<br/>info, read_memory, cpu_state,<br/>screenshot, nametable, oam,<br/>observe, breakpoint_list,<br/>fork_diff, movie_export,<br/>movie_verify, lua_eval"]
+S --> OK["Allowed while it runs:<br/>pause, resume, set_input,<br/>breakpoint_add, breakpoint_remove,<br/>fork_create, fork_run, fork_delete"]
+S --> MU["Change the machine, refused<br/>while it runs in real time:<br/>reset, step_frames,<br/>step_instructions,<br/>write_ram, fork_adopt<br/>(and profile start, with the profiler)"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class MU refused

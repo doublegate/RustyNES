@@ -1,0 +1,15 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/cheevos-browser.md, "Architecture" (from the ASCII drawing, v3.8.1). Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 480}}
+flowchart TB
+RS["Rust Frontend (.wasm), wasm32-unknown-unknown:<br/>src/wasm_cheevos.rs, BrowserRaSession<br/>(No Hardcore API)"]
+RC["Emscripten rcheevos Side Module (.wasm + .js):<br/>web/cheevos/rcheevos.*<br/>(rc_client_* exports, hardcore toggle UNEXPORTED)"]
+PX["Auth Proxy (Maintainer-Hosted)"]
+RA["retroachievements.org"]
+RS <-- "JS: ra_glue.js" --> RC
+RS -- "fetch (RA server calls)" --> PX
+PX -- "inject User-Agent,<br/>refuse hardcore" --> RA
+%% style: subject classes and areas (docs/images/STYLE.md)
+class RS,RC frontend
+class PX service

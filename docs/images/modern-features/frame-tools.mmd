@@ -1,0 +1,12 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/modern-features.md, "Tools that explain a frame". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+S["Snapshot at Frame N"] --> A["Run A: as is"]
+S --> B["Run B: One Thing Changed"]
+A --> H{"Frame hashes equal?"}
+B --> H
+H -- "differ at frame M" --> P["Lens: which pixel"]
+P --> PP["Pixel Provenance: Which Write"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class P,PP ppu

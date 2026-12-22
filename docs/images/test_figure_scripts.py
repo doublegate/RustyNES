@@ -249,5 +249,51 @@ class PictureRewrite(unittest.TestCase):
         self.assertNotIn("<script>", out)
 
 
+class MermaidDark(unittest.TestCase):
+    """v3.8.1 (T-DOCS-MERMAID-IMAGES): the dark version of a Mermaid source."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.RM = _load("render_mermaid", HERE / "render_mermaid.py")
+
+    def test_an_area_maps_to_the_dark_ground_and_band(self) -> None:
+        unknown: set[str] = set()
+        line = "style X fill:#F9E1E4,stroke:#D7263D,color:#24242B"
+        out = self.RM.dark_source(line, unknown)
+        self.assertEqual(
+            out,
+            f"style X fill:{P.DARK_RAMP['red'][50]},stroke:{P.DARK_RAMP['red'][500]},"
+            f"color:{P.DARK_INK}",
+        )
+        self.assertFalse(unknown)
+
+    def test_a_pastel_box_keeps_its_light_colors(self) -> None:
+        line = "classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922"
+        self.assertEqual(self.RM.dark_source(line, set()), line)
+
+    def test_paper_becomes_the_mermaid_ground_not_the_plots(self) -> None:
+        out = self.RM.dark_source("style W fill:#F8F9FB,stroke:#F8F9FB", set())
+        self.assertEqual(out, f"style W fill:{P.MERMAID_DARK},stroke:{P.MERMAID_DARK}")
+        self.assertEqual(P.MERMAID_DARK, "#212830")
+        self.assertNotEqual(P.MERMAID_DARK, P.DARK_PAPER)
+
+    def test_a_color_outside_the_palette_is_reported(self) -> None:
+        unknown: set[str] = set()
+        self.RM.dark_source("style X fill:#123456", unknown)
+        self.assertEqual(unknown, {"#123456"})
+
+    def test_every_theme_variable_has_a_dark_value(self) -> None:
+        for name, value in self.RM.AMS.THEME_VARIABLES.items():
+            with self.subTest(name=name):
+                self.assertIn(value.upper(), P.MERMAID_DARK_MAP)
+
+    def test_the_svg_gets_its_pixel_size(self) -> None:
+        svg = '<svg id="x" width="100%" style="max-width: 168px; " viewBox="4 4 168.4 167">'
+        out = self.RM._svg_size(svg)
+        self.assertIn('width="168" height="167"', out)
+        self.assertNotIn("100%", out)
+        self.assertNotIn("max-width", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

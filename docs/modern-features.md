@@ -75,41 +75,8 @@ picture stored with the run. It is a **second console** that replays the
 recording, frame-locked to yours, and its player's sprites are drawn translucently
 over your picture where your camera would see them.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  subgraph You["Your Console"]
-    direction TB
-    P["Controller Input"] --> N1["Nes (Main)"]
-    N1 --> F1["Framebuffer"]
-  end
-  subgraph Ghost["Ghost Console"]
-    direction TB
-    M[".rnm input, frame N"] --> N2["Nes (Ghost)"]
-    N2 --> H["RAM Hash, Every 30 Frames"]
-    N2 --> O2["Ghost Sprites"]
-  end
-  H --> C{"Matches the .race.toml record?"}
-  C -- no --> S["Stop the Ghost, Say Why"]
-  C -- yes --> D["Draw Ghost Sprites"]
-  O2 --> D
-  G["Ghost Map: Player Sprites, Camera, Goal"] --> D
-  F1 --> X["Your Frame + Translucent Ghost"]
-  D --> X
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class F1,O2,D,G ppu
-```
+<!-- Diagram source: images/modern-features/ghost-racing.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/ghost-racing-dark.svg"><img src="images/modern-features/ghost-racing-light.svg" alt="Ghost racing: your console runs controller input through Nes (main) to its framebuffer; the ghost console runs the .rnm input, frame N, through Nes (ghost), which gives a RAM hash every 30 frames and the ghost sprites. If the hash matches the .race.toml record, the ghost sprites are drawn, placed by the ghost map (player sprites, camera, goal); if not, the ghost stops and says why. Your frame and the translucent ghost are shown together"></picture>
 
 ![Blueprint of ghost racing: your console (controller input, Nes main, your frame) and the ghost console (.rnm recording, Nes ghost stepped once for each of your frames, its player sprites) feeding a composite; the ghost map's three fields; the run record with a RAM hash every 30 frames that decides whether the ghost is drawn; personal bests; and the cost, about 4.4 ms a frame plain and 9.2 ms with a ghost against a 16.6 ms frame](images/modern-features/ghost-blueprint.png)
 
@@ -161,26 +128,8 @@ daily seed per UTC day, shared races with an id, and result boards of up to 50
 runs. The service has no ROM, so it cannot replay a run. Every listed time is
 marked **unverified** until **Check** replays it on the player's own copy.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-sequenceDiagram
-  autonumber
-  participant A as Player A (RustyNES)
-  participant S as Hosted service
-  participant B as Player B (RustyNES)
-  %% style: PAPER behind the messages (docs/images/STYLE.md)
-  rect rgb(248, 249, 251)
-    A->>S: Fetch today's seed
-    Note over A: Race from the seed to the goal,<br/>then replay the run and check it
-    A->>S: Send run (input, ROM hash, epoch, frames)
-    Note over S: Checks the shape only,<br/>at most 3 places per network
-    B->>S: Show results
-    S-->>B: Times, each marked unverified
-    B->>S: Download A's run
-    Note over B: Replays it on B's own copy:<br/>checked, or refused with the reason
-  %% style: PAPER behind the messages (docs/images/STYLE.md)
-  end
-```
+<!-- Diagram source: images/modern-features/daily-challenge.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/daily-challenge-dark.svg"><img src="images/modern-features/daily-challenge-light.svg" alt="Daily challenge sequence: 1, player A fetches today&#x27;s seed from the hosted service, races from the seed to the goal, then replays the run and checks it; 2, A sends the run (input, ROM hash, epoch, frames), and the service checks only its shape, at most 3 places per network; 3, player B asks for the results; 4, the service sends the times, each marked unverified; 5, B downloads A&#x27;s run and replays it on B&#x27;s own copy: checked, or refused with the reason"></picture>
 
 What is never checked: whether a person played the run (a tool-assisted run
 passes) or who sent it (a display name is what its sender typed).
@@ -202,32 +151,8 @@ spectate relay and the challenges.
 
 ![Blueprint of the hosted service: desktop, browser, Android and iOS clients reach one Cloudflare Worker with five routes (/signal, /turn-credentials, /ra/dorequest.php, /spectate/(match), /challenge/...), and its rules: public with limits, IPv6 counted by network and /48, daily counts deleted within an hour, no ROM and no replay on the service, and the kill switches](images/modern-features/hosted-blueprint.png)
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  C["RustyNES Clients"] --> W["Cloudflare Worker<br/>(Limits on Every Route)"]
-  W --> L["/signal<br/>netplay lobby"]
-  W --> T["/turn-credentials<br/>TURN"]
-  W --> RA["/ra/dorequest.php<br/>RA proxy (switched off)"]
-  W --> SP["/spectate/(match)<br/>inputs only"]
-  W --> CH["/challenge/...<br/>seeds, races, boards"]
-  L ~~~ SP
-  T ~~~ CH
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class W,L,T,RA,SP service
-  class CH cartridge
-```
+<!-- Diagram source: images/modern-features/hosted-service.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/hosted-service-dark.svg"><img src="images/modern-features/hosted-service-light.svg" alt="The hosted service: RustyNES clients reach a Cloudflare Worker that checks the origin on every route; its routes are /signal (the netplay lobby), /turn-credentials (TURN), /ra/dorequest.php (the RA proxy, switched off), /spectate/(match) (inputs only), /challenge/... (seeds, races, boards) and /healthz (liveness)"></picture>
 
 The service is public, so every route has limits. An IPv6 caller is counted by
 its network (a whole /48 is bounded too), and the daily counts are deleted within
@@ -251,38 +176,8 @@ makes the re-simulation exact. Every native datagram carries a per-session secre
 ([ADR 0046](adr/0046-a-per-session-secret-authenticates-every-netplay-datagram.md)),
 and protocol 10 adds desync forensics and spectating through the edge relay.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  subgraph PeerA["Peer A"]
-    direction TB
-    IA["Local Input"] --> RA1["RollbackSession<br/>(Snapshot Ring)"]
-    RA1 --> EA["Nes"]
-  end
-  subgraph PeerB["Peer B"]
-    direction TB
-    IB["Local Input"] --> RB1["RollbackSession<br/>(Snapshot Ring)"]
-    RB1 --> EB["Nes"]
-  end
-  RA1 <-- "UDP or WebRTC, authenticated" --> RB1
-  RA1 -- "confirmed inputs" --> REL["Edge Spectate Relay"]
-  REL -- "inputs only" --> V1["Viewer: replays locally"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class REL service
-  style PeerA fill:#FBF4E4,stroke:#E3B341,color:#24242B
-  style PeerB fill:#FBF4E4,stroke:#E3B341,color:#24242B
-```
+<!-- Diagram source: images/modern-features/netplay.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/netplay-dark.svg"><img src="images/modern-features/netplay-light.svg" alt="Netplay: peer A and peer B each feed local input into a RollbackSession (a snapshot ring) that runs a Nes; the two sessions exchange inputs over UDP or WebRTC, authenticated; peer A sends confirmed inputs to the edge spectate relay, which sends inputs only to a viewer that replays them locally"></picture>
 
 A viewer receives inputs, not video, and runs its own emulator; a viewer that
 falls behind catches up from a checkpoint. Netplay refuses a peer of another
@@ -303,27 +198,8 @@ copied from one into another, in the panel and from Lua (`tastudio:addbranch`,
 and `setbranchtext`, which now works). Projects are saved as `.rnmproj` version
 3; an edit that would grow a project past 1 GiB in memory is refused.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  R["Root: power-on"] --> A["Branch 1: Any%"]
-  A --> B["Branch 2: Skip Attempt"]
-  A --> C["Branch 3: Safe Route"]
-  B -. "diffbranches: first differing frame" .- C
-  B -- "mergebranch: a range of frames" --> C
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-```
+<!-- Diagram source: images/modern-features/tastudio-branches.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/tastudio-branches-dark.svg"><img src="images/modern-features/tastudio-branches-light.svg" alt="A TAStudio branch tree: addbranch on timeline 0, the working timeline, makes branch 1, Any%; branch 1 has two children, branch 2, Skip Attempt, and branch 3, Safe Route; diffbranches gives the runs of frames in which branches 2 and 3 differ, and mergebranch copies a range of frames from branch 2 into branch 3"></picture>
 
 **Elsewhere.** FCEUX's TAS Editor has a branches tree over ten bookmark slots, and
 BizHawk's TAStudio has branches that Lua can read and load. Neither documents a
@@ -350,34 +226,8 @@ program counter, frame and cycle, as text, JSON or both (exit 0 clean, 4 hazard,
   one, not a proven one, and when no read explains the difference the write is
   reported instead, marked so.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  ROM["ROM, Optional Movie"] --> REF["Reference Run"]
-  ROM --> V1["RAM Filled:<br/>$00, $FF, Seeds"]
-  ROM --> V2["Open-Bus Bits<br/>Flipped"]
-  ROM --> V3["Clock<br/>Alignments"]
-  REF --> CMP{"Do the runs part?"}
-  V1 --> CMP
-  V2 --> CMP
-  V3 --> CMP
-  CMP -- no --> OK["No Dependence Found"]
-  CMP -- yes --> LOC["Locate: change one read, re-run"]
-  LOC --> REP["Report: address, PC, frame, cycle"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class V1,V2,V3 neutral
-```
+<!-- Diagram source: images/modern-features/hazard-finder.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/hazard-finder-dark.svg"><img src="images/modern-features/hazard-finder-light.svg" alt="The hazard finder in short: a ROM and an optional movie give a reference run and three variants, RAM filled with $FF and seeds (against zeroed RAM), open-bus bits flipped and clock alignments; if the runs part, it locates the cause by replaying with fewer changes, or by comparing the writes, and reports address, PC, frame and cycle; if not, no dependence is found"></picture>
 
 Reads that come to nothing (dummy reads, masked bits, a byte saved and put back)
 are not reported. About 22 consoles run for the length given. The finder steps
@@ -428,29 +278,8 @@ from a snapshot with one thing changed.
 | Pixel provenance | v2.3.2, fixed v2.3.6 | Why is this pixel this colour? | Dot, tile, sprite, and the CPU write behind each byte |
 | Divergence lens | v2.3.6, v2.3.8 | Where do two configurations of one ROM part? | First differing frame by hash, then the pixel |
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  S["Snapshot at Frame N"] --> A["Run A: as is"]
-  S --> B["Run B: One Thing Changed"]
-  A --> H{"Frame hashes equal?"}
-  B --> H
-  H -- "differ at frame M" --> P["Lens: which pixel"]
-  P --> PP["Pixel Provenance: Which Write"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class P,PP ppu
-```
+<!-- Diagram source: images/modern-features/frame-tools.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/frame-tools-dark.svg"><img src="images/modern-features/frame-tools-light.svg" alt="Tools that explain a frame: from a snapshot at frame N, run A as is and run B with one thing changed; if their frame hashes differ at frame M, the Lens finds which pixel and Pixel Provenance finds which write"></picture>
 
 **Elsewhere.** RetroArch documents a manual procedure for the latency number;
 Mesen2's event viewer, PPU viewers and memory counters observe what the RAM Atlas
@@ -466,29 +295,8 @@ GDB stub v3.6.0 ([`dap-debugger.md`](dap-debugger.md),
 the debugger v3.7.4 ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md));
 Lua scripting since v1.1.0 ([`scripting.md`](scripting.md)).*
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  AI["MCP client:<br/>an agent or a test script"] -- "stdio" --> MCP["rustynes-mcp"]
-  ED["Editor:<br/>any DAP client"] -- "DAP" --> DAP["rustynes-dap"]
-  GDB["gdb or lldb"] -- "GDB RSP, loopback" --> DAP
-  DBG["cc65 .dbg or<br/>llvm-mos DWARF"] --> DAP
-  MCP --> CORE["rustynes-core: headless Nes<br/>rustynes-script: Lua 5.4"]
-  DAP --> CORE
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class CORE bus
-```
+<!-- Diagram source: images/modern-features/agent-tools.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/agent-tools-dark.svg"><img src="images/modern-features/agent-tools-light.svg" alt="Agents and editors: an MCP client (an agent or a test script) uses rustynes-mcp over stdio; an editor (any DAP client) uses rustynes-dap over DAP, gdb or lldb over the GDB remote protocol on loopback, and rustynes-dap reads cc65 .dbg or llvm-mos DWARF; both drive rustynes-core, a headless Nes, with rustynes-script for Lua 5.4"></picture>
 
 - **MCP** serves one ROM to a Model Context Protocol client: step frames or
   instructions, read memory without side effects, screenshots, nametables, OAM,
@@ -519,35 +327,8 @@ does not become a bitstream. `crates/rustynes-cosim` (outside the workspace)
 exports golden traces; a Verilator testbench writes the same formats from the
 RTL; diff tools compare them.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  PIN["Pinned RustyNES Commit"] --> EXP["nes_golden_export"]
-  EXP --> G["Goldens: bus per cycle, PPU fetches, frames, APU levels"]
-  RTL["SystemVerilog Core"] --> VER["Verilator Testbench"]
-  VER --> T["Same Formats from the RTL"]
-  G --> D{"Byte-equal?"}
-  T --> D
-  D -- yes --> NEXT["Next Rung"]
-  D -- no --> FIX["Locate and Fix"]
-  MUT["Mutant RTL"] --> CHK{"Gate goes red?"}
-  CHK -- "caught" --> TRUST["Gate Trusted"]
-  CHK -- "not caught" --> STIM["Gate or Stimulus Too Weak"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class RTL,T,MUT mister
-  style G fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
-```
+<!-- Diagram source: images/modern-features/mister-cosim.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/mister-cosim-dark.svg"><img src="images/modern-features/mister-cosim-light.svg" alt="Co-simulation: a pinned RustyNES commit runs nes_golden_export to make goldens (bus per cycle, PPU fetches, frames, APU levels); the SystemVerilog core runs in the Verilator testbench, giving the same formats from the RTL; if they are byte-equal, on to the next rung, else locate and fix. A mutant RTL must turn the gate red: caught means the gate is trusted, not caught means the gate or the stimulus is too weak"></picture>
 
 Each gate is shown by mutation to fail before it is trusted. `VERIFY=1`
 regenerates the goldens elsewhere and passes only if every artifact reproduces
@@ -615,41 +396,8 @@ Ghost racing is desktop-only in v3.8.0.
 *Detail: [`agents/ci-and-release.md`](agents/ci-and-release.md),
 [`testing-strategy.md`](testing-strategy.md).*
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  PR["Pull Request"] --> GATES
-  subgraph GATES["Gates"]
-    direction TB
-    subgraph ROW1[" "]
-      direction LR
-      G1["Fmt, Clippy -D Warnings per Feature Set"] ~~~ G2["Unit, Integration and Test-ROM Battery"] ~~~ G3["Rustdoc -D Warnings, Markdownlint"]
-    end
-    subgraph ROW2[" "]
-      direction LR
-      G4["no_std build for thumbv7em"] ~~~ G5["Provenance Audits, REUSE, Cargo-Deny"] ~~~ G6["Bot Reviews"]
-    end
-    ROW1 ~~~ ROW2
-  end
-  GATES --> M["Merge"]
-  M --> TAG["Tag"]
-  TAG --> REL["Release: binaries, docs site, web build"]
-  REL --> SIB["Sibling: re-pin, VERIFY=1, ladders, bitstreams"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class REL release
-  class SIB mister
-```
+<!-- Diagram source: images/modern-features/release-gates.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/release-gates-dark.svg"><img src="images/modern-features/release-gates-light.svg" alt="The release gates: a pull request passes the gates (fmt and clippy -D warnings per feature set; unit, integration and test-ROM battery; rustdoc -D warnings; the no_std build for thumbv7em; provenance audits, REUSE and cargo-deny; bot reviews) and merges to main. Auto Release then makes the notes, the tag and the binaries, and the sibling re-pins and runs VERIFY=1, the ladders and the bitstreams; every push to main also deploys the docs site and the web build to Pages"></picture>
 
 A frame, a sample or a bus cycle that moves against the last release raises the
 emulation epoch in the same change, so recordings are refused rather than played
@@ -661,7 +409,7 @@ All figures are in `docs/images/modern-features/`, each with its source beside i
 
 | Figure | Made with |
 | --- | --- |
-| Mermaid diagrams on this page | Written by hand; each block rendered with `mmdc` (mermaid-cli) in a light and a dark theme and looked at before commit |
+| The ten diagrams (`ghost-racing`, `daily-challenge`, `hosted-service`, `netplay`, `tastudio-branches`, `hazard-finder`, `frame-tools`, `agent-tools`, `mister-cosim`, `release-gates`; each `.mmd`, `-light.svg` and `-dark.svg`) | Mermaid, written by hand; `python3 ../render_mermaid.py` renders each source with the pinned `mmdc` (mermaid-cli) in a light and a dark theme, and every pair was looked at before commit |
 | `crates-light.svg`, `crates-dark.svg` | Graphviz: `python3 ../render_graphs.py` (`dot -Tsvg crates.dot`, then the palette's dark mapping); the edges come from `cargo metadata --no-deps` at v3.8.0 |
 | `mapper-families`, `accuracycoin-catalog`, `race-frame-cost` (each `-light.svg` and `-dark.svg`) | `python3 plots.py` (matplotlib), both versions from the one drawing; the numbers are copied from `STATUS.md`, the AccuracyCoin test and `ghost-racing.md`, and the script names each source |
 | `ghost-race-concept.svg` | Drawn as SVG by the `agy` CLI from a text description only: invented shapes, no game art, no logos. A concept, not a screenshot |
