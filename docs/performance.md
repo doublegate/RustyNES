@@ -2158,6 +2158,8 @@ per round:
 | Mozilla Firefox 162.0.1 | 59.29 / 59.28 | 60.74 / 58.70 | 59.30 / 59.64 | 51.89 / 52.32 |
 | Playwright's Firefox 148.0.2 | 17.22 / 19.46 | 24.82 / 15.87 | 17.69 / 20.18 | 17.33 / 19.31 |
 
+Playwright's build gave about 10 in the section above at load 39-42 and 16 to 25
+here at load 14-20: a build bound by its CPU follows the load.
 Mozilla's Firefox kept 56 to 63 frames in every whole second from the first
 second after the ROM loaded, so there is no slow start while the optimising
 compiler catches up. Driven by Playwright (`web_demo_bench.py --browser firefox
@@ -2178,20 +2180,22 @@ Playwright's build (the last column). In Mozilla's Firefox it cut the rate from
 to the display and the main thread has time to spare, while at 52.1 it is
 saturated (rAF fell to 19-21 a second). A saturated thread at 52.1 frames
 spends about 19.2 ms a frame on everything (1,000 / 52.1), the browser's own
-work and the load's contention included. The default spends about 14.3 ms a
+work and the load's contention included. The default spends about 14.4 ms a
 frame on the main-thread items the profile below names: their union is 83.36%
 of 10 s over 579 frames, less than the 85.25% their inclusive shares add up to
 because the audio push runs inside `produce_one_frame`. The per-frame penalty
-of losing Ion is therefore roughly a third, more than the 13% the rates show.
+of losing Ion is therefore roughly a third, more than the 12% drop in the rate
+shows.
 It is a rough estimate from two different measures: the 19.2 ms includes work
-the 14.3 ms leaves out, and the 14.3 ms comes from a profiled run of the
+the 14.4 ms leaves out, and the 14.4 ms comes from a profiled run of the
 profiling build while the 52.1 comes from unprofiled runs of the release
 build.
 
 So Playwright's build runs the demo's WebAssembly without Ion. **That is only
 part of its gap:** it also runs about three times slower than Mozilla's own
 baseline-only figure, and why was not established (debug-mode code, the build
-or the version; see below). Firefox compiles WebAssembly in a slower, baseline-only debug mode while a debugger
+or the version; see below). Firefox compiles WebAssembly in a slower,
+baseline-only debug mode while a debugger
 observes it: the same `no WebAssembly compiler available` error then appears
 with the baseline compiler off ([bug 1719615](https://bugzilla.mozilla.org/show_bug.cgi?id=1719615)
 limited that mode to an open debugger). That is the likely reason, given that
@@ -2259,7 +2263,8 @@ presented frames a second (`getCurrentTexture` calls, the bench's `present`
 count, not the rAF probe).
 
 **What this changes.** No emulator or frontend change: there is nothing in the
-frontend or the build to fix for Firefox. The core is the cost there, as in Chrome, and its
+frontend or the build to fix for Firefox. The core is the cost there, as in
+Chrome, and its
 optimisation is the later core track. `web_demo_bench.py --browser firefox`
 measures Playwright's build, whose WebAssembly runs without Ion, and now says
 so on stderr. Use its Firefox figures for page behaviour (configure calls,

@@ -41,7 +41,8 @@ What it does NOT prove
   is not).
 * Playwright's Firefox is its own build of Firefox, not the one users run.
   Its WebAssembly runs without the optimising compiler, with or without
-  automation attached: on one loaded host (load 14-28), about a third of the
+  automation attached, and slower still than Mozilla's Firefox does with that
+  compiler turned off (why was not established): on one loaded host (load 14-28), about a third of the
   frame rate of Mozilla's Firefox 162, with a core that cost about 4.9 times
   as much per frame (T-WEB-FIREFOX-SLOW, ``docs/performance.md``). ``--browser firefox``
   figures describe page behaviour (errors, configure calls, canvas size),
@@ -215,7 +216,8 @@ def speed_note(browser: str) -> str | None:
     if browser == "firefox":
         return (
             "note: Playwright's Firefox runs WebAssembly without its optimising "
-            "compiler; its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)"
+            "compiler, and slower than that alone explains; its frame rates are "
+            "not Firefox's (T-WEB-FIREFOX-SLOW)"
         )
     return None
 
@@ -412,13 +414,14 @@ def main() -> None:
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
     variants = parse_variants(a.variants)
-    note = speed_note(a.browser)
-    if note:
-        print(note, file=sys.stderr)
     if a.profile_dir:
         os.makedirs(a.profile_dir, exist_ok=True)
     # Imported here so --help and the argument checks work without Playwright.
     from playwright.sync_api import sync_playwright
+
+    note = speed_note(a.browser)
+    if note:
+        print(note, file=sys.stderr)
 
     servers = {}
     try:
