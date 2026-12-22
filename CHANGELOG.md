@@ -69,6 +69,22 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Added
+
+- **A benchmark for the web version** (`T-WEB-PERF`).
+  `scripts/perf/web_demo_bench.py` runs builds of the demo in a real browser,
+  alternating between them so that machine load hits both alike. It records
+  how often the page presents a frame, the browser's own frame cadence, the
+  emulated frame rate, long tasks, and the CPU each frame costs.
+  `scripts/perf/web_profile_breakdown.py` sums up a profile of the page by
+  crate.
+  - The first measurements are in `docs/performance.md`. The emulator core
+    takes 80% of the page's main thread, and the WebAssembly build costs about
+    1.3 to 1.6 times the native CPU per frame.
+  - The demo before v3.8.1 did not draw a picture in Chrome, so there is no
+    faster older version to go back to.
+  - All of these figures were taken on a heavily loaded machine.
+
 ### Changed
 
 - **The README banner has a transparent background**, so it sits on GitHub's

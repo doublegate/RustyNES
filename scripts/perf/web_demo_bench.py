@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Interleaved A/B frame-pacing benchmark of the WebAssembly demo (T-WEB-PERF).
+
+Why this exists
+---------------
+The browser build had no instrument of its own. The debugger's Performance
+panel reports what the app thinks it did; it cannot say whether the browser
+presented a frame, how busy the main thread was, or how much CPU a frame
+cost. This script drives the demo from outside, in a real browser, and records
+
+* ``present``: every ``GPUCanvasContext.getCurrentTexture()`` call, one per
+  frame the app draws on the WebGPU path (none on the WebGL2 fallback);
+* ``raf``: the browser's own ``requestAnimationFrame`` cadence, from a probe
+  loop, which is what the page's main thread can sustain;
+* ``produced``: every ``postMessage`` on the ``AudioWorkletNode``'s port, one
+  per emulated frame (the producer posts each frame's audio batch);
+* long tasks (``PerformanceObserver``), the canvas's drawing-buffer size, the
+  number of ``GPUCanvasContext.configure`` calls inside the window, and the
+  WebGPU adapter;
+* (Chromium) the renderer process's CPU seconds over the window, from
+  ``SystemInfo.getProcessInfo``, divided by the produced frames. CPU time is
+  far less sensitive to other load on the machine than wall time, so it is the
+  number to compare between two machines or two load levels; a busy host
+  still inflates it (shared cores, lower clocks), so record the load.
+
+Variants run interleaved (A, B, B, A, A, B, ...), each in a fresh browser with a
+fresh profile, so that a change in machine load lands on both. The 1-minute
+load average is recorded at the start and end of every run.
+
+What it does NOT prove
+----------------------
+* Headless Chromium has no GPU on most Linux hosts: WebGPU falls back to
+  SwiftShader, a CPU rasteriser, which turns every GPU pass into main-process
+  CPU work. Use ``--headed`` for numbers that mean anything about drawing
+  (the adapter is printed: ``nvidia|ampere`` is real, ``google|swiftshader``
+  is not).
+* Playwright's Firefox is its own build of Firefox, not the one users run.
+* One machine. No comparison between two runs at different load levels is
+  valid on the wall-time columns.
+
+Usage (from the repository root, after ``trunk build --release --public-url
+/RustyNES/`` of each variant, each ``dist/`` copied under ``<dir>/RustyNES/``)::
+
+    python3 scripts/perf/web_demo_bench.py --rom tests/roms/ghost/ghost_demo.nes \\
+        --variants base=<dir-a> cand=<dir-b> --rounds 4 --headed --out ab.jsonl
+
+``--profile-dir`` also writes a CDP sampling profile (``.cpuprofile``) of each
+run; ``scripts/perf/web_profile_breakdown.py`` summarises one. Requires the
+``playwright`` Python package and its browsers (``playwright install``).
+Use only a ROM you may share: the default demo ROM above is CC0-1.0.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import http.server
+import json
+import os
+import threading
+import time
+
+from playwright.sync_api import sync_playwright
+
+# Installed before any page script runs. Wraps the three browser entry points
+# the app uses once per frame, and starts a rAF probe loop.
+INIT_JS = r"""
+(() => {
+  const w = window;
+  w.__bench = { presents: [], raf: [], produced: [], longtasks: [], cfgs: [] };
+  const gp = w.GPUCanvasContext && GPUCanvasContext.prototype;
+  if (gp) {
+    const orig = gp.getCurrentTexture;
+    gp.getCurrentTexture = function () {
+      w.__bench.presents.push(performance.now());
+      return orig.apply(this, arguments);
+    };
+    const oc = gp.configure;
+    gp.configure = function (c) {
+      w.__bench.cfgs.push([performance.now(), this.canvas.width, this.canvas.height]);
+      return oc.apply(this, arguments);
+    };
+  }
+  const opm = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function () {
+    if (this.__nes) w.__bench.produced.push(performance.now());
+    return opm.apply(this, arguments);
+  };
+  if (w.AudioWorkletNode) {
+    const desc = Object.getOwnPropertyDescriptor(AudioWorkletNode.prototype, 'port');
+    Object.defineProperty(AudioWorkletNode.prototype, 'port', {
+      get() { const p = desc.get.call(this); p.__nes = true; return p; },
+      configurable: true });
+  }
+  const loop = (t) => { w.__bench.raf.push(t); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+  try {
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) w.__bench.longtasks.push([e.startTime, e.duration]);
+    }).observe({ type: 'longtask', buffered: true });
+  } catch (e) {}
+})();
+"""
+
+ADAPTER_JS = """async () => { try { const a = await navigator.gpu.requestAdapter();
+  if (!a) return 'no-adapter'; const i = a.info || {};
+  return [i.vendor, i.architecture, i.device, i.description].join('|'); }
+  catch (e) { return 'err ' + e; } }"""
+
+CANVAS_JS = """(() => { const c = document.querySelector('#nes-canvas') || document.querySelector('canvas');
+  return c ? [c.width, c.height, c.clientWidth, c.clientHeight, devicePixelRatio] : null; })()"""
+
+
+def percentile(xs: list[float], p: float) -> float:
+    """Linear-interpolated percentile of ``xs`` (``p`` in 0..100)."""
+    s = sorted(xs)
+    k = (len(s) - 1) * p / 100.0
+    f = int(k)
+    c = min(f + 1, len(s) - 1)
+    return s[f] + (s[c] - s[f]) * (k - f)
+
+
+def intervals(ts: list[float], t0: float, t1: float) -> list[float]:
+    """Successive differences of the timestamps inside ``[t0, t1]``."""
+    ts = [t for t in ts if t0 <= t <= t1]
+    return [b - a for a, b in zip(ts, ts[1:])]
+
+
+def summarize(name: str, iv: list[float], secs: float) -> dict:
+    """Rate, percentiles and long-interval counts of one interval series."""
+    if not iv:
+        return {f"{name}_n": 0}
+    return {
+        f"{name}_hz": round(len(iv) / secs, 2),
+        f"{name}_p50": round(percentile(iv, 50), 2),
+        f"{name}_p95": round(percentile(iv, 95), 2),
+        f"{name}_p99": round(percentile(iv, 99), 2),
+        f"{name}_max": round(max(iv), 2),
+        f"{name}_gt20": sum(1 for x in iv if x > 20),
+        f"{name}_gt33": sum(1 for x in iv if x > 33.4),
+    }
+
+
+def serve(directory: str, port: int) -> http.server.ThreadingHTTPServer:
+    """Serve ``directory`` on 127.0.0.1 (a secure context, so WebGPU is exposed)."""
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        extensions_map = {
+            **http.server.SimpleHTTPRequestHandler.extensions_map,
+            ".wasm": "application/wasm",
+            ".js": "text/javascript",
+        }
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", port), functools.partial(Quiet, directory=directory)
+    )
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+def loadavg() -> str:
+    """The 1-minute load average (Linux); ``n/a`` elsewhere."""
+    try:
+        with open("/proc/loadavg") as f:
+            return f.read().split()[0]
+    except OSError:
+        return "n/a"
+
+
+def launch(pw, kind: str, headless: bool, extra: list[str]):
+    """Start one browser with autoplay allowed and no background throttling."""
+    if kind == "firefox":
+        return pw.firefox.launch(
+            headless=headless,
+            firefox_user_prefs={"media.autoplay.default": 0, "dom.webgpu.enabled": True},
+        )
+    args = [
+        "--autoplay-policy=no-user-gesture-required",
+        "--enable-unsafe-webgpu",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        *extra,
+    ]
+    kw = {"headless": headless, "args": args}
+    if kind != "chromium":
+        kw["channel"] = kind  # e.g. "chrome": the installed Google Chrome
+    return pw.chromium.launch(**kw)
+
+
+def run_once(pw, a, url: str, profile_path: str | None) -> dict:
+    """One fresh browser: load, warm up, measure ``a.seconds``, close."""
+    browser = launch(pw, a.browser, not a.headed, a.arg)
+    try:
+        ctx = browser.new_context(viewport={"width": 1280, "height": 1000}, service_workers="block")
+        page = ctx.new_page()
+        logs: list[str] = []
+        page.on("console", lambda m: logs.append(m.text))
+        page.add_init_script(INIT_JS)
+        page.goto(url, wait_until="load")
+        page.wait_for_timeout(2500)
+        page.set_input_files("#rom-input", a.rom)
+        page.wait_for_timeout(int(a.warm * 1000))
+        chromium = a.browser != "firefox"
+        cdp = ctx.new_cdp_session(page) if chromium and profile_path else None
+        if cdp:
+            cdp.send("Profiler.enable")
+            cdp.send("Profiler.setSamplingInterval", {"interval": 200})
+            cdp.send("Profiler.start")
+        bcdp = browser.new_browser_cdp_session() if chromium else None
+
+        def proc_cpu() -> dict:
+            out: dict = {}
+            if bcdp:
+                for pi in bcdp.send("SystemInfo.getProcessInfo")["processInfo"]:
+                    out[pi["type"]] = out.get(pi["type"], 0.0) + pi["cpuTime"]
+            return out
+
+        cpu0, la0 = proc_cpu(), loadavg()
+        t0 = page.evaluate("performance.now()")
+        page.wait_for_timeout(int(a.seconds * 1000))
+        t1 = page.evaluate("performance.now()")
+        cpu1, la1 = proc_cpu(), loadavg()
+        data = page.evaluate("window.__bench")
+        if cdp:
+            with open(profile_path, "w") as f:
+                json.dump(cdp.send("Profiler.stop")["profile"], f)
+        span = (t1 - t0) / 1000.0
+        res = {
+            "loadavg_start": la0,
+            "loadavg_end": la1,
+            "adapter": page.evaluate(ADAPTER_JS) if chromium else "n/a",
+            "canvas": page.evaluate(CANVAS_JS),
+            "configures_in_window": sum(1 for c in data["cfgs"] if t0 <= c[0] <= t1),
+        }
+        res.update(summarize("present", intervals(data["presents"], t0, t1), span))
+        res.update(summarize("raf", intervals(data["raf"], t0, t1), span))
+        res.update(summarize("produced", intervals(data["produced"], t0, t1), span))
+        produced = sum(1 for t in data["produced"] if t0 <= t <= t1)
+        for k, v in cpu1.items():
+            res[f"cpu_{k}_s"] = round(v - cpu0.get(k, 0.0), 3)
+        if produced and "renderer" in cpu1:
+            res["renderer_cpu_ms_per_frame"] = round(
+                1000 * (cpu1["renderer"] - cpu0.get("renderer", 0.0)) / produced, 3
+            )
+        lt = [d for (s, d) in data["longtasks"] if t0 <= s <= t1]
+        res["longtasks"], res["longtask_ms"] = len(lt), round(sum(lt), 1)
+        res["errors"] = [m for m in logs if "rror" in m or "panic" in m][:3]
+        return res
+    finally:
+        browser.close()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument(
+        "--variants", nargs="+", required=True, help="name=DIR, DIR holding RustyNES/index.html"
+    )
+    ap.add_argument("--rom", required=True)
+    ap.add_argument("--out", required=True, help="JSON lines, appended")
+    ap.add_argument("--rounds", type=int, default=3)
+    ap.add_argument("--seconds", type=float, default=10)
+    ap.add_argument("--warm", type=float, default=5)
+    ap.add_argument("--browser", default="chrome", help="chrome | chromium | firefox")
+    ap.add_argument("--headed", action="store_true", help="a real window, and so the real GPU")
+    ap.add_argument("--profile-dir", default=None)
+    ap.add_argument("--port", type=int, default=18800)
+    ap.add_argument("--arg", action="append", default=[], help="extra Chromium switch")
+    a = ap.parse_args()
+    variants = [v.split("=", 1) for v in a.variants]
+    servers = {name: (serve(d, a.port + i), a.port + i) for i, (name, d) in enumerate(variants)}
+    with sync_playwright() as pw, open(a.out, "a") as out:
+        for r in range(a.rounds):
+            order = variants if r % 2 == 0 else list(reversed(variants))
+            for name, _ in order:
+                url = f"http://127.0.0.1:{servers[name][1]}/RustyNES/"
+                prof = (
+                    os.path.join(a.profile_dir, f"{name}-r{r}.cpuprofile")
+                    if a.profile_dir
+                    else None
+                )
+                res = run_once(pw, a, url, prof)
+                res.update(
+                    {
+                        "variant": name,
+                        "round": r,
+                        "browser": a.browser,
+                        "headed": a.headed,
+                        "time": time.strftime("%H:%M:%S"),
+                    }
+                )
+                line = json.dumps(res)
+                print(line, flush=True)
+                out.write(line + "\n")
+    for httpd, _ in servers.values():
+        httpd.shutdown()
+
+
+if __name__ == "__main__":
+    main()
