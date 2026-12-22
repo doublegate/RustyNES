@@ -41,7 +41,8 @@ What it does NOT prove
   is not).
 * Playwright's Firefox is its own build of Firefox, not the one users run.
   Its WebAssembly runs without the optimising compiler, with or without
-  automation attached, at about a third of the speed of Mozilla's Firefox
+  automation attached: about a third of Mozilla's Firefox's frame rate, and
+  its core costs about 4.9 times as much per frame
   (T-WEB-FIREFOX-SLOW, ``docs/performance.md``). ``--browser firefox``
   figures describe page behaviour (errors, configure calls, canvas size),
   not speed.
@@ -394,15 +395,15 @@ def main() -> None:
         raise SystemExit(
             "--profile-dir and --arg are Chromium-only (CDP and command-line switches)"
         )
+    if not os.path.isfile(a.rom):
+        raise SystemExit(f"--rom: {a.rom} does not exist")
+    variants = parse_variants(a.variants)
     if a.browser == "firefox":
         print(
             "note: Playwright's Firefox runs WebAssembly without its optimising "
             "compiler; its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)",
             file=sys.stderr,
         )
-    if not os.path.isfile(a.rom):
-        raise SystemExit(f"--rom: {a.rom} does not exist")
-    variants = parse_variants(a.variants)
     if a.profile_dir:
         os.makedirs(a.profile_dir, exist_ok=True)
     # Imported here so --help and the argument checks work without Playwright.

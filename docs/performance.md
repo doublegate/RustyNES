@@ -2136,13 +2136,20 @@ build with the bench's probes injected as the page's first script. It started
 the browser binary with a fresh, throw-away profile (`-no-remote`, preferences in
 `user.js`). The page loaded the ROM itself through the same `#rom-input` change
 event, warmed up 5 s, counted 10 s and posted its counts back. The harness
-measured Playwright's binary the same way, as a control. On top of the
-bench's own two (`media.autoplay.default` 0, and `dom.webgpu.enabled` where
-noted), `user.js` set `media.autoplay.blocking_policy` 0 and turned off the
-first-run, default-browser, telemetry, update and session-restore prompts;
-nothing else changed from the defaults. Each configuration
-ran twice, interleaved. The figures below are emulated frames a second, one per
-round:
+measured Playwright's binary the same way, as a control. `user.js` set
+`media.autoplay.default` 0 and `media.autoplay.blocking_policy` 0 (sound
+starts without a click), `dom.webgpu.enabled` true only where noted, and,
+to keep prompts off the screen, `browser.shell.checkDefaultBrowser`,
+`browser.aboutwelcome.enabled`, `datareporting.policy.dataSubmissionEnabled`,
+`datareporting.healthreport.uploadEnabled`,
+`toolkit.telemetry.reportingpolicy.firstRun`,
+`browser.sessionstore.resume_from_crash` and `browser.tabs.warnOnClose` false,
+`app.update.disabledForTesting` true,
+`browser.startup.homepage_override.mstone` `"ignore"`, and
+`startup.homepage_welcome_url` and `startup.homepage_first_run_url`
+`"about:blank"`. Nothing else differed from the defaults. Each configuration
+ran twice, interleaved. The figures below are emulated frames a second, one
+per round:
 
 | Browser (unautomated, headed unless noted) | WebGL2 (the Linux default) | WebGPU (`dom.webgpu.enabled`) | Headless, WebGL2 | Baseline compiler only (headed, WebGL2) |
 | --- | --- | --- | --- | --- |
@@ -2168,15 +2175,17 @@ Playwright's build (the last column). In Mozilla's Firefox it cut the rate from
 59.3 to 52.1, but that understates Ion's worth: at 59.3 the frame loop is paced
 to the display and the main thread has time to spare, while at 52.1 it is
 saturated (rAF fell to 19-21 a second). A saturated thread at 52.1 frames
-spends about 19 ms a frame on everything (1,000 / 52.1). The default spends
-about 13.4 ms a frame producing it (`produce_one_frame`, in the profile below),
-so the per-frame CPU penalty of losing Ion is nearer 40% than 13%, an estimate
-from two different measures. So
-Playwright's build runs the demo's WebAssembly without Ion. **That is only part
-of its gap:** it also runs about three times slower than Mozilla's own
+spends about 19.2 ms a frame on everything (1,000 / 52.1), the browser's own
+work and the load's contention included. The default spends about 14.7 ms a
+frame on the main-thread items the profile below names (85.25% of 10 s over
+579 frames). The per-frame penalty of losing Ion is therefore roughly 30%,
+more than the 13% the rates show; it is a rough estimate from two different
+measures, since the 19.2 ms includes work the 14.7 ms leaves out.
+
+So Playwright's build runs the demo's WebAssembly without Ion. **That is only
+part of its gap:** it also runs about three times slower than Mozilla's own
 baseline-only figure, and why was not established (debug-mode code, the build
-or the version; see below). Firefox
-compiles WebAssembly in a slower, baseline-only debug mode while a debugger
+or the version; see below). Firefox compiles WebAssembly in a slower, baseline-only debug mode while a debugger
 observes it: the same `no WebAssembly compiler available` error then appears
 with the baseline compiler off ([bug 1719615](https://bugzilla.mozilla.org/show_bug.cgi?id=1719615)
 limited that mode to an open debugger). That is the likely reason, given that
@@ -2227,8 +2236,10 @@ headed and headless give the same emulated rate. Note one open point: on the
 WebGL2 path, Mozilla's Firefox fired `requestAnimationFrame` only 31 to 44
 times a second while it emulated 59, where on WebGPU it fired 60.3 to 64.1
 times (and the app called `getCurrentTexture`, one per presented frame, 60.4
-to 64.2 times; the WebGL2 path has no such count).
-The probe counts callbacks, not pictures, and was taken at load 14-20. Whether a
+to 64.2 times; the WebGL2 path has no such count). The two are separate
+probes counted over the same window, so one more of one than the other (0.1 a
+second over 10 s) is a call at the window's edge, not a mismatch. The rAF
+probe counts callbacks, not pictures, and was taken at load 14-20. Whether a
 user sees fewer than 60 pictures a second on Firefox's WebGL2 path needs an
 idle host. That point is outside this ticket.
 
@@ -2236,12 +2247,13 @@ idle host. That point is outside this ticket.
 (`navigator.gpu` was absent), so a Linux user of Firefox gets the WebGL2 path.
 Mozilla shipped WebGPU on Windows first, in Firefox 141
 ([intent to ship](https://groups.google.com/a/mozilla.org/g/dev-platform/c/21W7YWSvYIM)),
-and has since announced it for macOS on ARM64. With `dom.webgpu.enabled` set, the demo ran on
-WebGPU at 58.7-60.7 emulated frames and 60.4-64.2 presented frames a second
-(`getCurrentTexture` calls, the bench's `present` count, not the rAF probe).
+and has since announced it for macOS on ARM64. With `dom.webgpu.enabled`
+set, the demo ran on WebGPU at 58.7-60.7 emulated frames and 60.4-64.2
+presented frames a second (`getCurrentTexture` calls, the bench's `present`
+count, not the rAF probe).
 
-**What this changes.** No code change: there is nothing in the frontend or the
-build to fix for Firefox. The core is the cost there, as in Chrome, and its
+**What this changes.** No emulator or frontend change: there is nothing in the
+frontend or the build to fix for Firefox. The core is the cost there, as in Chrome, and its
 optimisation is the later core track. `web_demo_bench.py --browser firefox`
 measures Playwright's build, whose WebAssembly runs without Ion, and now says
 so on stderr. Use its Firefox figures for page behaviour (configure calls,
@@ -2252,7 +2264,10 @@ build; start `firefox -no-remote -new-instance -profile <fresh dir> <url>`
 with the `user.js` above; have the page fetch the ROM, set it on
 `#rom-input` through a `DataTransfer` and fire `change`; count the probes over
 the window and post them back. For a profile, add the environment variables
-`MOZ_PROFILER_STARTUP=1` and `MOZ_PROFILER_SHUTDOWN=<file>`, and let the page
+`MOZ_PROFILER_STARTUP=1`, `MOZ_PROFILER_SHUTDOWN=<file>`,
+`MOZ_PROFILER_STARTUP_INTERVAL=1`, `MOZ_PROFILER_STARTUP_FEATURES=js,stackwalk,cpu`,
+`MOZ_PROFILER_STARTUP_FILTERS=GeckoMain,Compositor,Renderer,AudioIPC` and
+`MOZ_PROFILER_STARTUP_ENTRIES=20000000` (the profiles above), and let the page
 end with `window.close()` (`dom.allow_scripts_to_close_windows`), because the
 profile is written only at a clean exit and a SIGTERM did not write one. That
 harness is not in the tree.
