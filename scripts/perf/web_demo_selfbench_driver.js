@@ -24,8 +24,11 @@
   // Written into this script by web_demo_selfbench.py, not taken from the URL.
   const token = w.__selfbenchToken || '';
   const errors = [];
-  w.addEventListener('error', (e) => errors.push('error: ' + e.message));
-  w.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + e.reason));
+  // Only the first five are posted, so only five are kept: a page that
+  // throws every frame must not grow this list for the whole run.
+  const note = (m) => { if (errors.length < 5) errors.push(m); };
+  w.addEventListener('error', (e) => note('error: ' + e.message));
+  w.addEventListener('unhandledrejection', (e) => note('rejection: ' + e.reason));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const post = (body) => fetch('/__result?token=' + encodeURIComponent(token), {
     method: 'POST',
@@ -51,8 +54,9 @@
     const dt = new DataTransfer();
     dt.items.add(new File([buf], 'demo.nes'));
     input.files = dt.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    // Taken before the event, so frames the handler starts at once count.
     const tRom = performance.now();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(WARM);
     const t0 = performance.now();
     await sleep(SECS);

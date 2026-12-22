@@ -203,16 +203,22 @@ def finish(
     )
     row.update(extra)
     if ok and not row.get("fatal"):
-        bad = [k for k in COUNT_KEYS if k in row and not is_number(row[k])]
+        bad = [k for k in COUNT_KEYS if not is_number(row.get(k))]
         if bad:
-            row["fatal"] = "the driver posted non-numeric " + ", ".join(bad)
+            row["fatal"] = "the driver posted no finite number for " + ", ".join(bad)
             for k in bad:
                 row[k] = None
             return row
-        span = row.get("span_s") or 0
-        for k in ("present", "raf", "produced"):
-            n = row.get(f"{k}_n")
-            row[f"{k}_hz"] = round(n / span, 2) if span > 0 and n is not None else None
+        span = row["span_s"]
+        if span <= 0:
+            row["fatal"] = f"span_s {span} is not a positive span"
+            return row
+        rates = {k: row[f"{k}_n"] / span for k in ("present", "raf", "produced")}
+        if not all(math.isfinite(r) for r in rates.values()):
+            row["fatal"] = "a rate is not finite"
+            return row
+        for k, r in rates.items():
+            row[f"{k}_hz"] = round(r, 2)
     return row
 
 
@@ -283,6 +289,14 @@ def probe_script(token: str, driver: str) -> str:
     return f"window.__selfbenchToken = {json.dumps(token)};\n{load_init_js()};\n{driver}"
 
 
+def make_writable(root: str) -> None:
+    """Give the owner write access throughout ``root`` (a copy this script made)."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in [dirpath, *(os.path.join(dirpath, f) for f in filenames)]:
+            mode = os.stat(name).st_mode
+            os.chmod(name, mode | 0o200 | (0o100 if name == dirpath else 0))
+
+
 def check_paths(work: str, dist: str, rom: str, out: str) -> None:
     """Refuse a layout in which the run would write into, or delete, its inputs.
 
@@ -307,6 +321,7 @@ def prepare_site(dist: str, site: str, token: str) -> None:
         raise SystemExit("--work and --dist must not contain each other")
     remove_tree(site)
     shutil.copytree(dist, site)
+    make_writable(site)  # a read-only build output is copied read-only
     path = os.path.join(site, "RustyNES", "index.html")
     with open(path, encoding="utf-8") as f:
         html = f.read()
@@ -322,18 +337,45 @@ def prepare_site(dist: str, site: str, token: str) -> None:
     os.chmod(js, 0o600)  # O_CREAT keeps an existing file's mode
 
 
-def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: threading.Event):
+class ResultBox:
+    """The one result of a run, shared by the server's threads and the run.
+
+    ``offer`` stores the first object it is given while the box is open;
+    ``close`` shuts it and returns what was stored (or None). Both hold the
+    lock, so a POST that arrives while the run is giving up can neither land
+    half-way into a row nor change it after ``close``.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.done = threading.Event()
+        self.result: dict | None = None
+        self.closed = False
+
+    def offer(self, body: dict) -> bool:
+        with self.lock:
+            if self.closed or self.result is not None:
+                return False
+            self.result = dict(body)
+            self.done.set()
+            return True
+
+    def close(self) -> dict | None:
+        with self.lock:
+            self.closed = True
+            return None if self.result is None else dict(self.result)
+
+
+def serve(site: str, port: int, rom: bytes, token: str, box: ResultBox):
     """Serve ``site`` and the ROM at ``/__rom``; take one result at ``/__result``.
 
     The result must be a same-origin ``application/json`` POST carrying this
     run's token (``?token=``, from the injected script), so a POST from any
     other page on the host is refused, and must be one JSON object of at most
-    ``MAX_RESULT_BYTES``. The first accepted result wins; the lock makes the
-    check-and-store atomic across the server's threads. This guards a run
+    ``MAX_RESULT_BYTES``. The first accepted result wins (``ResultBox``). This guards a run
     against other web pages in a browser on the host; it does not guard
     against another local user, who can fetch the token over loopback.
     """
-    lock = threading.Lock()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         extensions_map = {
@@ -403,10 +445,7 @@ def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: thre
             if not isinstance(body, dict):
                 self.send_error(400, "expected one JSON object")
                 return
-            with lock:
-                if not done.is_set():
-                    result.update(body)
-                    done.set()
+            box.offer(body)
             self.send_response(204)
             self.end_headers()
 
@@ -419,13 +458,16 @@ def wait_for(done: threading.Event, proc: subprocess.Popen, timeout: float) -> t
     """Wait for the result or the browser's exit, whichever comes first.
 
     Returns (posted, exited_early): a browser that fails to start (no display,
-    a bad flag) ends the wait at once instead of after ``timeout``.
+    a bad flag) ends the wait at once instead of after ``timeout``. A launcher
+    that exits while its children run on does not count as an exit.
     """
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if done.wait(0.5):
             return True, False
-        if proc.poll() is not None:
+        # A launcher may exit and leave the browser running in its group;
+        # only an empty group is a browser that died.
+        if proc.poll() is not None and not signal_group(proc.pid, 0):
             return done.is_set(), not done.is_set()
     return done.is_set(), False
 
@@ -439,7 +481,7 @@ def signal_group(pgid: int, sig: int) -> bool:
         return False
 
 
-def stop(proc: subprocess.Popen) -> None:
+def stop(proc: subprocess.Popen, grace: float = 90) -> None:
     """Stop the browser this script started: the parent first (so it can exit
     cleanly and stop its own children), then whatever is left of the process
     group it was started in (``start_new_session``), which holds only it and
@@ -450,7 +492,7 @@ def stop(proc: subprocess.Popen) -> None:
         except ProcessLookupError:
             pass
     try:
-        proc.wait(90)
+        proc.wait(grace)
     except subprocess.TimeoutExpired:
         signal_group(proc.pid, signal.SIGKILL)
         proc.wait()
@@ -518,6 +560,9 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=18900)
     ap.add_argument("--timeout", type=float, default=180, help="seconds to wait for the result")
     a = ap.parse_args()
+    # A SIGTERM to this script runs the finally blocks (stop the browser,
+    # release the lock) instead of killing it in place.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     if not all(math.isfinite(x) for x in (a.ready, a.warm, a.secs, a.timeout)):
         raise SystemExit("--ready, --warm, --secs and --timeout must be finite numbers")
     if a.ready <= 0 or a.warm < 0 or a.secs <= 0:
@@ -530,12 +575,14 @@ def main() -> int:
         raise SystemExit("--port: 0 (any free port) to 65535")
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
-    resolve_browser(a.firefox)  # fail before any work, not after it
-    out_dir = os.path.dirname(os.path.abspath(a.out))
-    if not os.path.isdir(out_dir) or not os.access(out_dir, os.W_OK):
-        raise SystemExit(f"--out: {out_dir} is not a writable directory")
-    if os.path.exists(a.out) and not (os.path.isfile(a.out) and os.access(a.out, os.W_OK)):
-        raise SystemExit(f"--out: {a.out} exists and is not a writable file")
+    browser = resolve_browser(a.firefox)  # fail before any work, not after it
+    if os.path.exists(a.out):
+        if os.path.isdir(a.out) or not os.access(a.out, os.W_OK):
+            raise SystemExit(f"--out: {a.out} exists and is not writable")
+    else:
+        out_dir = os.path.dirname(os.path.abspath(a.out))
+        if not os.path.isdir(out_dir) or not os.access(out_dir, os.W_OK):
+            raise SystemExit(f"--out: {out_dir} is not a writable directory")
     check_paths(a.work, a.dist, a.rom, a.out)
     prefs = {**BASE_PREFS, **parse_kv(a.pref, "--pref", as_pref=True)}
     if a.close:
@@ -543,10 +590,10 @@ def main() -> int:
     env_extra = parse_kv(a.env, "--env", as_pref=False)
 
     with work_lock(a.work):
-        return run(a, prefs, env_extra)
+        return run(a, browser, prefs, env_extra)
 
 
-def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
+def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> int:
     """One measured run, with ``--work`` held by the caller."""
     site = os.path.join(a.work, "site")
     profile = os.path.join(a.work, "profile")
@@ -559,10 +606,9 @@ def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
     with open(a.rom, "rb") as f:
         rom = f.read()
 
-    result: dict = {}
-    done = threading.Event()
-    httpd = serve(site, a.port, rom, token, result, done)
-    cmd = [resolve_browser(a.firefox), "-no-remote", "-new-instance", "-profile", profile]
+    box = ResultBox()
+    httpd = serve(site, a.port, rom, token, box)
+    cmd = [browser, "-no-remote", "-new-instance", "-profile", profile]
     if a.headless:
         cmd.append("-headless")
     port = httpd.server_address[1]  # the bound one, so --port 0 works
@@ -570,6 +616,7 @@ def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
     la0 = la1 = loadavg()
     started = time.time()
     ok = exited_early = False
+    result = None
     clean_exit = None
     returncode = None
     proc = None
@@ -582,7 +629,11 @@ def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,  # its own process group, so stop() reaches only it
             )
-            ok, exited_early = wait_for(done, proc, a.timeout)
+            ok, exited_early = wait_for(box.done, proc, a.timeout)
+            # Shut the box now: a late POST cannot change the row after this.
+            result = box.close()
+            ok = result is not None
+            exited_early = exited_early and not ok
             la1 = loadavg()
             if a.close and ok:
                 try:
@@ -593,13 +644,15 @@ def run(a: argparse.Namespace, prefs: dict, env_extra: dict) -> int:
                 except subprocess.TimeoutExpired:
                     clean_exit = False
     finally:
+        box.close()
         if proc is not None:
-            stop(proc)
+            # A browser that already failed to close itself gets a short grace.
+            stop(proc, grace=10 if clean_exit is False else 90)
             returncode = proc.returncode
         httpd.shutdown()
         httpd.server_close()
     row = finish(
-        result,
+        result or {},
         ok,
         la0,
         la1,

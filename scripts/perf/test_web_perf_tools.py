@@ -205,8 +205,17 @@ class SelfBenchHelpers(unittest.TestCase):
         self.assertNotIn("produced_hz", row)
         row = self_bench.finish({"fatal": "boom"}, True, "1", "1", {})
         self.assertNotIn("produced_hz", row)
-        row = self_bench.finish({"span_s": 0, "produced_n": 5}, True, "1", "1", {})
-        self.assertIsNone(row["produced_hz"])
+        full = {"span_s": 10.0, "present_n": 0, "raf_n": 1, "produced_n": 5}
+        for broken in [
+            {k: v for k, v in full.items() if k != "produced_n"},  # a count missing
+            {**full, "span_s": 0},
+            {**full, "span_s": -1.0},
+            {**full, "span_s": 1e-320, "produced_n": 1e308},  # a rate that overflows
+        ]:
+            row = self_bench.finish(broken, True, "1", "1", {})
+            self.assertTrue(row.get("fatal"), broken)
+            self.assertNotIn("produced_hz", row)
+            self.assertTrue(self_bench.run_failed(row))
 
     def test_resolve_browser_uses_path_like_popen(self):
         self.assertTrue(os.path.isabs(self_bench.resolve_browser("sh")))
@@ -309,6 +318,37 @@ class SelfBenchHelpers(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self_bench.prepare_site(os.path.join(d, "missing"), site, "tok")
 
+    def test_result_box_takes_one_and_nothing_after_close(self):
+        box = self_bench.ResultBox()
+        self.assertTrue(box.offer({"a": 1}))
+        self.assertFalse(box.offer({"a": 2}))
+        self.assertEqual(box.close(), {"a": 1})
+        late = self_bench.ResultBox()
+        self.assertIsNone(late.close())
+        self.assertFalse(late.offer({"a": 3}))  # a POST after the run gave up
+        self.assertIsNone(late.close())
+        self.assertFalse(late.done.is_set())
+
+    def test_make_writable(self):
+        with tempfile.TemporaryDirectory() as d:
+            sub = os.path.join(d, "s")
+            os.makedirs(sub)
+            f = os.path.join(sub, "f")
+            with open(f, "w") as fh:
+                fh.write("x")
+            os.chmod(f, 0o444)
+            os.chmod(sub, 0o555)
+            self_bench.make_writable(d)
+            self.assertTrue(os.stat(f).st_mode & 0o200)
+            self.assertTrue(os.stat(sub).st_mode & 0o200)
+
+    def test_wait_for_waits_out_a_launcher_whose_child_runs_on(self):
+        done = threading.Event()
+        proc = subprocess.Popen(["sh", "-c", "sleep 2 & exit 0"], start_new_session=True)
+        t = time.monotonic()
+        self.assertEqual(self_bench.wait_for(done, proc, 30), (False, True))
+        self.assertGreater(time.monotonic() - t, 1.5)  # not at the launcher's exit
+
     def test_wait_for_ends_when_the_browser_exits_early(self):
         done = threading.Event()
         proc = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -324,9 +364,8 @@ class SelfBenchEndpoint(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.result: dict = {}
-        self.done = threading.Event()
-        self.httpd = self_bench.serve(self.tmp.name, 0, b"ROM", "tok", self.result, self.done)
+        self.box = self_bench.ResultBox()
+        self.httpd = self_bench.serve(self.tmp.name, 0, b"ROM", "tok", self.box)
         self.port = self.httpd.server_address[1]
 
     def tearDown(self):
@@ -358,9 +397,9 @@ class SelfBenchEndpoint(unittest.TestCase):
 
     def test_one_object_with_the_token_is_taken_once(self):
         self.assertEqual(self.post("/__result?token=tok", b'{"produced_n": 5}'), 204)
-        self.assertTrue(self.done.is_set())
+        self.assertTrue(self.box.done.is_set())
         self.assertEqual(self.post("/__result?token=tok", b'{"produced_n": 9}'), 204)
-        self.assertEqual(self.result, {"produced_n": 5})
+        self.assertEqual(self.box.close(), {"produced_n": 5})
 
     def test_refusals_leave_the_run_waiting(self):
         cases = [
@@ -389,8 +428,8 @@ class SelfBenchEndpoint(unittest.TestCase):
         self.assertEqual(
             self.post("/__result?token=tok", b"{}", {"Sec-Fetch-Site": "cross-site"}), 403
         )
-        self.assertFalse(self.done.is_set())
-        self.assertEqual(self.result, {})
+        self.assertFalse(self.box.done.is_set())
+        self.assertIsNone(self.box.close())
 
     def test_served_files_refuse_other_origins(self):
         with open(os.path.join(self.tmp.name, "x.js"), "w") as f:
