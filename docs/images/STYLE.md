@@ -509,11 +509,13 @@ a source, `docs/images/<document>/<name>.mmd`, rendered by [`render_mermaid.py`]
 to `<name>-light.svg` and `<name>-dark.svg` beside it and embedded with the same one-line
 `<picture>` as the plots ("Light and dark versions"), under an HTML comment that names the source.
 `render_mermaid.py --check` (the `mermaid` job in CI) renders every source again and fails on any
-SVG that differs from its commit, a source no `<picture>` embeds, or a living Markdown file that
-still holds an inline block (the frozen trees, `docs/archive/`, `to-dos/archive/` and
-`to-dos/plans/`, are not read).
+SVG that differs from its commit, a source no `<picture>` embeds by a path that resolves from its
+document, a rendered pair whose source is gone, or a living Markdown file that still holds an
+inline block (the frozen trees, `docs/archive/`, `to-dos/archive/` and `to-dos/plans/`, are not
+read).
 
-- **The source carries no init directive.** `render_mermaid.py` gives it the theme through the
+- **The source carries no init directive, front matter or `classDef`** (the render refuses one).
+  `render_mermaid.py` gives it the theme through the
   renderer's configuration file: theme `base`, the classic look (Mermaid 12 otherwise draws `neo`,
   with drop shadows), the `themeVariables` below, the flowchart spacing
   `{"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 280, "curve": "basis"}`,
@@ -916,7 +918,6 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | mermaid dark: DARK_INK_SOFT on the ground (`#9DA7B3` on `#212830`) | 6.10 | 4.5 | pass |
 | mermaid dark: DARK_INK on DARK_PANEL (`#E6EDF3` on `#2E333D`) | 10.73 | 4.5 | pass |
 | mermaid dark: gray-500 edge on the ground (`#8E8D98` on `#212830`) | 4.55 | 3 | pass |
-| mermaid dark: gray-700 border on the ground (`#94939D` on `#212830`) | 4.90 | 3 | pass |
 | mermaid light: gray-500 edge on PAPER (`#8E8D98` on `#F8F9FB`) | 3.11 | 3 | pass |
 | mermaid dark: red-500 border on the ground (`#DA374D` on `#212830`) | 3.29 | 3 | pass |
 | mermaid dark: red-700 border on the ground (`#E5707F` on `#212830`) | 4.93 | 3 | pass |

@@ -308,6 +308,7 @@ class MermaidDark(unittest.TestCase):
             "classDef x FILL:#F9E1E4,stroke:#D7263D80",
             "rect rgba(248, 249, 251, 0.5)",
             "rect #F8F9FB",
+            "classDef cpu fill:#E98592,stroke:#D7263D,color:#123456",  # off-palette text
         ):
             with self.subTest(line=line):
                 unknown: set[str] = set()
@@ -334,6 +335,21 @@ class MermaidDark(unittest.TestCase):
             )
             with self.assertRaises(SystemExit):
                 self.RM.build(src, "dark")
+
+    def test_a_source_with_an_init_directive_or_a_classdef_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            for body in (
+                '%%{init: {"theme": "dark"}}%%\nflowchart TB\n',
+                "flowchart TB\n  classDef a fill:#FFFFFF\n",
+            ):
+                with self.subTest(body=body):
+                    src.write_text(body, encoding="utf-8")
+                    with self.assertRaises(SystemExit):
+                        self.RM.build(src, "light")
+
+    def test_background_color_is_not_read_as_color(self) -> None:
+        self.assertEqual(self.RM.VALUE_RE.findall("style X background-color:red"), [])
 
     def test_inline_fences_in_every_spelling_are_found(self) -> None:
         for ln in ("```mermaid", "    ```mermaid", "> ```Mermaid", "~~~ mermaid", "```{.mermaid}"):
@@ -385,6 +401,20 @@ class MermaidDark(unittest.TestCase):
         self.assertNotIn("max-width", out)
         with self.assertRaises(ValueError):
             self.RM._svg_size('<svg width="300">')
+        # A marker's viewBox is not the drawing's.
+        with self.assertRaises(ValueError):
+            self.RM._svg_size('<svg width="100%"><marker viewBox="0 0 10 10"/></svg>')
+
+    def test_a_render_left_without_its_source_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory(dir=HERE) as t:
+            d = Path(t)
+            (d / "x-light.svg").write_text(f'<svg id="{d.name}-x-light">', encoding="utf-8")
+            (d / "plot-light.svg").write_text('<svg id="plot">', encoding="utf-8")  # a plot
+            bad = self.RM.orphans([])
+            self.assertTrue(any("x-light.svg" in b for b in bad))
+            self.assertFalse(any("plot-light.svg" in b for b in bad))
+            (d / "x.mmd").write_text("flowchart TB\n", encoding="utf-8")
+            self.assertFalse(any(d.name in b for b in self.RM.orphans([d / "x.mmd"])))
 
 
 if __name__ == "__main__":

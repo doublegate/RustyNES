@@ -104,8 +104,8 @@ THEME_VARIABLES = {
     "transitionColor": R["gray"][500],
     "transitionLabelColor": P.INK,
     # The autonumber disc is filled with signalColor (gray 500): its number is
-    # INK_ON_TINT on both grounds (5.2:1), not the page text, which would turn
-    # light on the dark version (2.6:1).
+    # INK_ON_TINT on both grounds (4.65:1 on the gray-500 badge), not the page
+    # text, which would turn light on the dark version (2.77:1).
     "sequenceNumberColor": P.INK_ON_TINT,
 }
 
@@ -458,6 +458,8 @@ def process_mmd(path: Path, write: bool) -> tuple[list[str], bool]:
         key = path.resolve().relative_to(HERE).as_posix()
     except ValueError:
         raise SystemExit(f"{path}: a Mermaid source lives under {HERE}") from None
+    if k == len(lines):
+        raise SystemExit(f"{path}: no diagram after the header comments")
     new, found = style_block(lines[k:], key, 0, mmd=True)
     res = "\n".join(lines[:k] + new) + "\n"
     changed = res != text

@@ -286,8 +286,9 @@ python3 docs/images/render_mermaid.py               # both SVGs of every source
 python3 docs/images/render_mermaid.py --check       # what CI's `mermaid` job runs
 ```
 
-`--check` fails on an SVG that differs from a fresh render, a source no `<picture>` embeds, or an
-inline ```` ```mermaid ```` block in a living Markdown file.
+`--check` fails on an SVG that differs from a fresh render, a source no `<picture>` embeds, a
+rendered pair whose source is gone, or an inline ```` ```mermaid ```` block in a living Markdown
+file; on a failure CI keeps the fresh renders as the `mermaid-renders` artifact.
 
 ## Open questions
 

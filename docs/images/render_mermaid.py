@@ -75,11 +75,13 @@ FROZEN = ("docs/archive/", "to-dos/archive/", "to-dos/plans/")
 CONFIG_RE = re.compile(r"^%%\s*config:\s*(\{.*\})\s*$")
 HEX_RE = re.compile(r"#([0-9A-Fa-f]{6})\b")
 RGB_RE = re.compile(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
-FILL_RE = re.compile(r"(?:^|[\s,])fill:\s*(#[0-9A-Fa-f]{6})\b", re.IGNORECASE)
+FILL_RE = re.compile(r"(?:^|[\s,;])fill\s*:\s*(#[0-9A-Fa-f]{6})\b", re.IGNORECASE)
 # Every color value on a style line: a value that is not a 6-digit hex (3- or
 # 8-digit hex, rgb()/rgba(), a named color) is refused, since the dark mapping
 # could not change it.
-VALUE_RE = re.compile(r"(?:fill|stroke|color)\s*:\s*([^,;\s]+)", re.IGNORECASE)
+VALUE_RE = re.compile(r"(?:^|[\s,;])(?:fill|stroke|color)\s*:\s*([^,;\s]+)", re.IGNORECASE)
+# A source carries neither: the theme and the classes are the render's.
+SOURCE_FORBIDDEN_RE = re.compile(r"^\s*(%%\s*\{|classDef\s|---\s*$)")
 SIX_HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 STROKE_RE = re.compile(r"(stroke\s*:\s*)(#[0-9A-Fa-f]{6})", re.IGNORECASE)
 # One render may take this long before it is given up (a wedged browser).
@@ -126,6 +128,10 @@ def dark_source(text: str, unknown: set[str]) -> str:
             if not (fill and fill.group(1).upper() in P.MERMAID_KEEP_FILLS):
                 ln = HEX_RE.sub(lambda m: _dark_hex(m.group(0), unknown), ln)
             else:
+                for h in HEX_RE.findall(ln):
+                    key = f"#{h}".upper()
+                    if key not in P.MERMAID_KEEP_FILLS and key not in P.MERMAID_DARK_MAP:
+                        unknown.add(key)
                 # A pastel box keeps its fill and text, but its border sits against
                 # the ground, so the border maps (the wine MiSTer box's maroon 700
                 # would be 1.08:1 on the dark ground; its dark 700 is not).
@@ -133,6 +139,9 @@ def dark_source(text: str, unknown: set[str]) -> str:
         elif RECT_RE.match(ln):
 
             def rgb(m: re.Match[str]) -> str:
+                if any(int(g) > 255 for g in m.groups()):
+                    unknown.add(m.group(0))
+                    return m.group(0)
                 h = "#" + "".join(f"{int(g):02X}" for g in m.groups())
                 d = _dark_hex(h, unknown)
                 return "rgb(" + ", ".join(str(int(d[k : k + 2], 16)) for k in (1, 3, 5)) + ")"
@@ -163,6 +172,12 @@ def diagram_kind(text: str) -> str:
 def build(src: Path, theme: str) -> tuple[str, dict, str]:
     """(diagram text, mmdc configuration, background) for one theme of one source."""
     text = src.read_text(encoding="utf-8")
+    for n, ln in enumerate(text.split("\n"), 1):
+        if SOURCE_FORBIDDEN_RE.match(ln):
+            raise SystemExit(
+                f"{src}:{n}: a source carries no init directive, front matter or classDef "
+                '(the render adds both: docs/images/STYLE.md, "Mermaid")'
+            )
     own: dict = {}
     for ln in text.split("\n"):
         m = CONFIG_RE.match(ln.strip())
@@ -196,11 +211,15 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
 def _svg_size(svg: str) -> str:
     """Mermaid's ``width="100%"`` and max-width style -> a fixed pixel width and height."""
     m = re.search(r'viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"', svg)
-    if not m or 'width="100%"' not in svg:
-        raise ValueError('not a Mermaid SVG: no viewBox or no width="100%"')
+    # Only the root <svg> tag: a <marker> has a viewBox of its own.
+    root = re.search(r"<svg\b[^>]*>", svg)
+    m = root and re.search(r'viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"', root.group(0))
+    if not root or not m or 'width="100%"' not in root.group(0):
+        raise ValueError('not a Mermaid SVG: its <svg> has no viewBox or no width="100%"')
     w, h = (round(float(x)) for x in m.groups())
-    svg = svg.replace('width="100%"', f'width="{w}" height="{h}"', 1)
-    return re.sub(r"max-width: [\d.]+px;\s*", "", svg, count=1)
+    tag = root.group(0).replace('width="100%"', f'width="{w}" height="{h}"', 1)
+    tag = re.sub(r"max-width: [\d.]+px;\s*", "", tag, count=1)
+    return svg[: root.start()] + tag + svg[root.end() :]
 
 
 def mmdc() -> list[str]:
@@ -319,6 +338,26 @@ def unembedded(srcs: list[Path]) -> list[str]:
     return bad
 
 
+def orphans(srcs: list[Path]) -> list[str]:
+    """Rendered pairs whose .mmd source is gone (a source deleted, its SVGs left)."""
+    stems = {(s.parent, s.stem) for s in srcs}
+    bad = []
+    for svg in sorted(HERE.rglob("*-light.svg")):
+        if "node_modules" in svg.parts:
+            continue
+        stem = svg.name[: -len("-light.svg")]
+        if (svg.parent, stem) not in stems and _is_mermaid(svg):
+            bad.append(f"{svg.relative_to(ROOT)}: a Mermaid render with no {stem}.mmd")
+    return bad
+
+
+def _is_mermaid(svg: Path) -> bool:
+    # Every render's root id is fixed by --svgId: <folder>-<name>-<theme>.
+    stem = svg.name[: -len("-light.svg")]
+    head = svg.read_text(encoding="utf-8")[:600]
+    return f'id="{svg.parent.name}-{stem}-light"' in head
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true")
@@ -340,8 +379,13 @@ def main(argv: list[str]) -> int:
                 out = (work / "out" / final.relative_to(HERE)) if args.check else final
                 out.parent.mkdir(parents=True, exist_ok=True)
                 jobs.append((s, theme, out, final))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-            list(ex.map(lambda j: render(j[0], j[1], j[2], work / "tmp", cli), jobs))
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
+        try:
+            futures = [ex.submit(render, s, th, o, work / "tmp", cli) for s, th, o, _ in jobs]
+            for f in concurrent.futures.as_completed(futures):
+                f.result()
+        finally:
+            ex.shutdown(wait=True, cancel_futures=True)
         for s, theme, out, final in jobs:
             rel = final.relative_to(ROOT)
             if not args.check:
@@ -359,7 +403,7 @@ def main(argv: list[str]) -> int:
                     f"{rel}: differs from a fresh render\n  " + "\n  ".join(list(diff)[:12])
                 )
         if args.check and args.only is None:
-            problems += inline_blocks() + unembedded(srcs)
+            problems += inline_blocks() + unembedded(srcs) + orphans(srcs)
     finally:
         try:
             if args.check and args.out is not None and (work / "out").exists():
