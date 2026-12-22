@@ -12,8 +12,8 @@
 // {"<file>": {"<face>": "<characters>", ...}, ...}, the faces named
 // "regular", "bold", "oblique" and "bold-oblique", with "families" listing
 // every computed font-family stack met (embed_font.py refuses a stack that
-// does not start with DejaVu Sans). The text of <style>, <title>, <desc> and
-// <script> is not drawn and is skipped.
+// does not start with DejaVu Sans). Text inside <style>, <title>, <desc>,
+// <script> or <metadata> is not drawn and is skipped.
 //
 // The same Puppeteer configuration file the renders use is honoured
 // (RUSTYNES_MMDC_PUPPETEER: CI turns Chrome's sandbox off there).
@@ -35,11 +35,12 @@ try {
     out[f] = await page.evaluate(() => {
       const faces = {};
       const families = new Set();
-      const skip = new Set(["style", "title", "desc", "script"]);
+      const skip = "style, title, desc, script, metadata";
       const walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
         const el = n.parentElement;
-        if (!el || skip.has(el.localName) || !n.data.trim()) continue;
+        // A space between two styled words is a text node of its own: kept.
+        if (!el || el.closest(skip) || !n.data) continue;
         const cs = getComputedStyle(el);
         const bold = parseInt(cs.fontWeight, 10) >= 600;
         const oblique = cs.fontStyle !== "normal";

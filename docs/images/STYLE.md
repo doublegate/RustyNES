@@ -586,8 +586,8 @@ read).
   wider than 830 px fails `--check`. Narrow a diagram by breaking its labels with `<br/>` (a
   sequence diagram's participants, messages and notes set its lifeline spacing), lowering its
   `wrappingWidth`, turning a long `LR` row into `TB`, or stacking parallel branches with an
-  invisible link (`A ~~~ B`). Keep a parenthesis on one line: the title-case check reads a
-  label line by line.
+  invisible link (`A ~~~ B`). In a label written as a name (title case), keep a parenthesis
+  on one line: the title-case check reads such a label line by line.
 - **Labels are HTML** (`htmlLabels`, Mermaid's default, drawn in a `foreignObject`): browsers show
   them inside an `<img>`, `<br/>` and `<b>` work, and the text wraps at `wrappingWidth`. In a label,
   `#` is written `#35;` and a semicolon in a sequence diagram's message ends the statement.

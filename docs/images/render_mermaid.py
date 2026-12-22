@@ -357,12 +357,14 @@ def glyphs(svgs: list[Path]) -> dict[str, dict]:
         return {}
     env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
     cmd = ["node", str(CLI_DIR / "glyphs.mjs"), *map(str, svgs)]
+    # A browser launch, then one page per SVG: the limit grows with the batch.
+    limit = RENDER_TIMEOUT_S + 10 * len(svgs)
     try:
         res = subprocess.run(
-            cmd, capture_output=True, text=True, env=env, timeout=RENDER_TIMEOUT_S, check=False
+            cmd, capture_output=True, text=True, env=env, timeout=limit, check=False
         )
     except subprocess.TimeoutExpired:
-        raise SystemExit(f"glyphs.mjs gave no answer in {RENDER_TIMEOUT_S} s") from None
+        raise SystemExit(f"glyphs.mjs gave no answer in {limit} s") from None
     if res.returncode != 0:
         raise SystemExit(f"glyphs.mjs failed\n{res.stdout}\n{res.stderr}")
     return json.loads(res.stdout)
@@ -383,8 +385,12 @@ def embed_fonts(svgs: list[Path], jobs: int) -> None:
 
 
 def svg_width(svg: Path) -> int:
-    m = re.search(r'<svg\b[^>]*\bwidth="(\d+)"', svg.read_text(encoding="utf-8")[:4000])
-    return int(m.group(1)) if m else 0
+    """The root <svg>'s pixel width (``_svg_size`` writes it); refused when it is not one."""
+    root = re.search(r"<svg\b[^>]*>", svg.read_text(encoding="utf-8"))
+    m = root and re.search(r'\swidth="(\d+)"', root.group(0))
+    if not m:
+        raise SystemExit(f"{svg}: its <svg> has no pixel width")
+    return int(m.group(1))
 
 
 # A Mermaid fence at any indentation, inside a block quote too, in any case, with
@@ -496,11 +502,16 @@ def unembedded(srcs: list[Path]) -> list[str]:
     return bad
 
 
+# The licence expression of a render: our drawing and the embedded font's two.
+FONT_LICENSES = ("GPL-3.0-or-later", "Bitstream-Vera", "LicenseRef-Arev-Fonts")
+
+
 def font_licensed(reuse_toml: str) -> set[str]:
-    """The paths REUSE.toml labels with the embedded font's licence (Bitstream-Vera)."""
+    """The paths REUSE.toml labels with all of ``FONT_LICENSES``."""
     listed: set[str] = set()
     for ann in tomllib.loads(reuse_toml).get("annotations", []):
-        if "Bitstream-Vera" in str(ann.get("SPDX-License-Identifier", "")):
+        expr = str(ann.get("SPDX-License-Identifier", ""))
+        if all(lic in expr.split() for lic in FONT_LICENSES):
             paths = ann.get("path", [])
             listed.update([paths] if isinstance(paths, str) else paths)
     return listed
@@ -559,7 +570,8 @@ def _check_font() -> None:
         check=False,
     ).stdout
     fam, _, file = got.partition("\t")
-    if fam.split(",")[0] != "DejaVu Sans" or Path(file) != EF.FONT_DIR / "DejaVuSans.ttf":
+    pinned = (EF.FONT_DIR / "DejaVuSans.ttf").resolve()
+    if fam.split(",")[0] != "DejaVu Sans" or not file or Path(file).resolve() != pinned:
         raise SystemExit(
             f"fontconfig gives {got!r}, not the pinned {EF.FONT_DIR / 'DejaVuSans.ttf'}: "
             "renders would not match CI"

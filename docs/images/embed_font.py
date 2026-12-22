@@ -63,6 +63,7 @@ import io
 import re
 import sys
 import tarfile
+import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -101,6 +102,8 @@ FACES = {
         "oblique",
     ),
 }
+# The release tarball is 5.4 MB; a download much larger is not it.
+MAX_DOWNLOAD = 16 * 1024 * 1024
 LICENSE_FILE = ("LICENSE", "7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93")
 # The name records kept: family and style (1-6) plus the notices the licence
 # requires in every copy (0 copyright, 13 licence, 14 licence URL).
@@ -114,22 +117,37 @@ def _sha256(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def _pinned_files() -> list[tuple[str, str]]:
+    return [(name, sha) for name, sha, *_ in FACES.values()] + [LICENSE_FILE]
+
+
+def _fonts_ok() -> bool:
+    return all((FONT_DIR / n).is_file() and _sha256(FONT_DIR / n) == s for n, s in _pinned_files())
+
+
 def fetch() -> None:
-    """Download the pinned release and unpack the four faces and the LICENSE."""
+    """Download the pinned release and unpack the four faces and the LICENSE.
+
+    Nothing is downloaded when the files already match their pins.
+    """
+    if _fonts_ok():
+        return
     FONT_DIR.mkdir(parents=True, exist_ok=True)
     with urllib.request.urlopen(RELEASE_URL, timeout=120) as r:  # a pinned https URL
-        data = r.read()
+        data = r.read(MAX_DOWNLOAD + 1)
+    if len(data) > MAX_DOWNLOAD:
+        raise SystemExit(f"{RELEASE_URL}: larger than {MAX_DOWNLOAD} bytes, not the pinned file")
     got = hashlib.sha256(data).hexdigest()
     if got != RELEASE_SHA256:
         raise SystemExit(f"{RELEASE_URL}: SHA-256 {got}, pinned {RELEASE_SHA256}")
-    wanted = {name: sha for name, sha, *_ in FACES.values()}
-    wanted[LICENSE_FILE[0]] = LICENSE_FILE[1]
+    wanted = dict(_pinned_files())
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:bz2") as tar:
         for member in tar.getmembers():
             name = member.name.rsplit("/", 1)[-1]
             if name in wanted and member.isfile():
                 blob = tar.extractfile(member)
-                assert blob is not None
+                if blob is None:
+                    raise SystemExit(f"{member.name}: not readable in the release")
                 body = blob.read()
                 if hashlib.sha256(body).hexdigest() != wanted[name]:
                     raise SystemExit(f"{member.name}: SHA-256 differs from the pin")
@@ -139,9 +157,9 @@ def fetch() -> None:
         raise SystemExit(f"not in the release: {sorted(wanted)}")
 
 
-def verify() -> None:
-    """Refuse to subset with a font file or a package other than the pinned ones."""
-    for name, sha in [(n, s) for n, s, *_ in FACES.values()] + [LICENSE_FILE]:
+def verify_fonts() -> None:
+    """Refuse a font file other than the pinned ones."""
+    for name, sha in _pinned_files():
         p = FONT_DIR / name
         if not p.is_file():
             raise SystemExit(
@@ -150,11 +168,22 @@ def verify() -> None:
             )
         if _sha256(p) != sha:
             raise SystemExit(f"{p}: SHA-256 differs from the pin (run --fetch again)")
+
+
+def requirement_pins(text: str) -> dict[str, str]:
+    """``name==version`` pins of a requirements file; comments and options ignored."""
     pins = {}
-    for ln in (HERE / "requirements.txt").read_text(encoding="utf-8").split("\n"):
-        m = re.match(r"^([A-Za-z0-9_.-]+)==(\S+)$", ln.strip())
+    for ln in text.split("\n"):
+        m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s#;\\]+)", ln.split("#", 1)[0].strip())
         if m:
             pins[m.group(1).lower()] = m.group(2)
+    return pins
+
+
+def verify() -> None:
+    """Refuse to subset with a font file or a package other than the pinned ones."""
+    verify_fonts()
+    pins = requirement_pins((HERE / "requirements.txt").read_text(encoding="utf-8"))
     try:
         import brotli
         import fontTools
@@ -170,8 +199,28 @@ def verify() -> None:
             )
 
 
+def codepoints(chars: str) -> list[int]:
+    """The code points a face must hold to draw ``chars`` as HTML lays them out.
+
+    White space the layout collapses (a newline, a tab) is drawn as a space,
+    and a face that draws anything gets a space, which may stand between two
+    of its words in separate text nodes.
+    """
+    out = {0x20}
+    for c in chars:
+        if c in "\n\r\t\f":
+            continue
+        if c.isprintable() or unicodedata.category(c).startswith("Z"):
+            out.add(ord(c))
+    return sorted(out)
+
+
 def subset(face: str, chars: str) -> bytes:
-    """A WOFF2 subset of one face holding the glyphs for ``chars``, deterministically."""
+    """A WOFF2 subset of one face holding the glyphs for ``chars``, deterministically.
+
+    A character the face has no glyph for stops the run: it would be drawn in a
+    fallback face, the thing embedding exists to prevent.
+    """
     from fontTools import subset as ftsubset
     from fontTools.ttLib import TTFont
 
@@ -183,13 +232,18 @@ def subset(face: str, chars: str) -> bytes:
     opts.notdef_outline = True  # a missing glyph shows as a box, not as nothing
     opts.recalc_timestamp = False
     opts.drop_tables = [*opts.drop_tables, "FFTM"]
-    font = TTFont(FONT_DIR / FACES[face][0], recalcTimestamp=False)
-    sub = ftsubset.Subsetter(options=opts)
-    sub.populate(unicodes=sorted({ord(c) for c in chars if c.isprintable() or c == "\u00a0"}))
-    sub.subset(font)
-    font.flavor = "woff2"
-    buf = io.BytesIO()
-    font.save(buf, reorderTables=True)
+    wanted = codepoints(chars)
+    with TTFont(FONT_DIR / FACES[face][0], recalcTimestamp=False) as font:
+        cmap = font.getBestCmap()
+        missing = [f"U+{u:04X}" for u in wanted if u not in cmap]
+        if missing:
+            raise SystemExit(f"DejaVu Sans ({face}) has no glyph for {', '.join(missing)}")
+        sub = ftsubset.Subsetter(options=opts)
+        sub.populate(unicodes=wanted)
+        sub.subset(font)
+        font.flavor = "woff2"
+        buf = io.BytesIO()
+        font.save(buf, reorderTables=True)
     return buf.getvalue()
 
 
@@ -218,6 +272,10 @@ def embed(svg: str, faces: dict[str, str | list[str]]) -> str:
     if "<style>" not in svg:
         raise ValueError("not a Mermaid SVG: no <style>")
     css = font_face_css({k: v for k, v in faces.items() if isinstance(v, str)})
+    if not css:
+        # Every diagram has text; none found means the reading broke, not that
+        # the diagram needs no font.
+        raise SystemExit("no text found to embed a font for (glyphs.mjs read nothing)")
     return svg.replace("<style>", "<style>" + css, 1)
 
 
@@ -228,7 +286,10 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.fetch:
         fetch()
-    if args.fetch or args.verify:
+        verify_fonts()  # the packages may come after (docs/build-and-tooling.md)
+        print(f"{FONT_DIR}: the pinned DejaVu 2.37 faces")
+        return 0
+    if args.verify:
         verify()
         print(f"{FONT_DIR}: the pinned DejaVu 2.37 faces; fontTools and Brotli as pinned")
         return 0

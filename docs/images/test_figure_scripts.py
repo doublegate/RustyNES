@@ -565,6 +565,26 @@ class EmbeddedFont(unittest.TestCase):
         self.assertNotIn("FFTM", font)
         self.assertEqual(str(font["name"].getDebugName(1)), "DejaVu Sans")
 
+    def test_the_renderer_sees_only_the_pinned_fonts(self) -> None:
+        # A parse error (a `--` in a comment, say) makes fontconfig fall back to
+        # the machine's fonts without a word: the file must stay well-formed.
+        import xml.etree.ElementTree as ET
+
+        root = ET.parse(HERE / "mermaid-cli" / "fonts.conf").getroot()
+        self.assertEqual([d.text for d in root.iter("dir")], ["fonts"])
+        self.assertEqual(list(root.iter("include")), [])
+
+    def test_spaces_are_always_kept_and_collapsed_white_space_is_not_a_glyph(self) -> None:
+        self.assertEqual(self.EF.codepoints("ab"), [0x20, ord("a"), ord("b")])
+        self.assertEqual(self.EF.codepoints("a\nb\t"), [0x20, ord("a"), ord("b")])
+        self.assertIn(0x202F, self.EF.codepoints("1\u202f000"))  # a narrow no-break space
+
+    def test_no_text_is_refused_and_pins_ignore_comments(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.EF.embed(self.SVG, {"regular": "   ", "families": []})
+        pins = self.EF.requirement_pins("# x\nfonttools==4.69.1  # pinned\nbrotli==1.2.1 \\\n")
+        self.assertEqual(pins, {"fonttools": "4.69.1", "brotli": "1.2.1"})
+
     def test_a_render_wider_than_the_column_or_unlicensed_is_found(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             svg = Path(d) / "x.svg"
@@ -572,12 +592,16 @@ class EmbeddedFont(unittest.TestCase):
                 '<svg id="a" width="831" height="5" viewBox="0 0 831 5">', encoding="utf-8"
             )
             self.assertGreater(self.RM.svg_width(svg), self.RM.MAX_WIDTH)
+            svg.write_text('<svg id="a" width="100%" viewBox="0 0 831 5">', encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.RM.svg_width(svg)  # a width it cannot read is not a pass
         toml = (
             '[[annotations]]\npath = [\n  "docs/images/a/b-dark.svg",\n]\n'
             'SPDX-License-Identifier = "GPL-3.0-or-later AND Bitstream-Vera"\n'
         )
-        self.assertEqual(self.RM.font_licensed(toml), {"docs/images/a/b-dark.svg"})
-        self.assertEqual(self.RM.font_licensed(toml.replace("Bitstream-Vera", "MIT")), set())
+        self.assertEqual(self.RM.font_licensed(toml), set())  # no Arev licence
+        full = toml.replace("Bitstream-Vera", "Bitstream-Vera AND LicenseRef-Arev-Fonts")
+        self.assertEqual(self.RM.font_licensed(full), {"docs/images/a/b-dark.svg"})
 
 
 if __name__ == "__main__":
