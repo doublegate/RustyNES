@@ -1653,7 +1653,7 @@ jobs:
   # dependency tree (npm resolves that at run time; lifecycle scripts are off),
   # and the job holds a read-only token and no secret. Typical: ~30 s.
   markdownlint:
-    name: markdownlint (every tracked .md)
+    name: markdownlint (every tracked Markdown file)
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -1668,18 +1668,26 @@ jobs:
       - name: markdownlint-cli at the pre-commit pin, every tracked Markdown file
         env:
           NPM_CONFIG_IGNORE_SCRIPTS: "true"
-        # The version is read from .pre-commit-config.yaml, so the hook and this
-        # job cannot drift apart. `git ls-files` so build output and untracked
-        # scratch are never linted; the patterns are the hook's `markdown` type
-        # (none but `.md` is tracked today). The list goes through a file so a
+        # The version is read from .pre-commit-config.yaml (the uncommented
+        # `rev:` right after the uncommented `- repo:` line for
+        # markdownlint-cli, quotes stripped, and it must look like x.y.z), so
+        # the hook and this job cannot drift apart. `git ls-files` so build
+        # output and untracked scratch are never linted; the patterns are the
+        # hook's `markdown` type, any case (none but `.md` is tracked today),
+        # and tracked symlinks (CLAUDE.md, GEMINI.md -> AGENTS.md) are left out
+        # as pre-commit leaves them out. The list goes through a file so a
         # failing `git ls-files` fails the step rather than leaving a short list.
         run: |
-          ver=$(awk '/igorshubovych\/markdownlint-cli/ {f=1; next} f && /rev:/ {sub(/^v/, "", $2); print $2; exit}' .pre-commit-config.yaml)
-          test -n "$ver"
+          ver=$(awk '/^[[:space:]]*-[[:space:]]*repo:[[:space:]]*https:\/\/github\.com\/igorshubovych\/markdownlint-cli[[:space:]]*$/ {f=1; next}
+                     f && /^[[:space:]]*rev:/ {v=$2; gsub(/["\047]/, "", v); sub(/^v/, "", v); print v; exit}
+                     f && /^[[:space:]]*-[[:space:]]*repo:/ {exit}' .pre-commit-config.yaml)
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no markdownlint-cli rev in .pre-commit-config.yaml (got '$ver')"; exit 1; }
           echo "markdownlint-cli $ver (from .pre-commit-config.yaml)"
-          git ls-files -z -- '*.md' '*.MD' '*.markdown' '*.mdown' '*.mkd' '*.mkdn' > "$RUNNER_TEMP/md-files"
-          mapfile -d '' files < "$RUNNER_TEMP/md-files"
-          echo "${#files[@]} tracked Markdown files"
+          git ls-files -z -- ':(icase)*.md' ':(icase)*.markdown' ':(icase)*.mdown' ':(icase)*.mkd' ':(icase)*.mkdn' > "$RUNNER_TEMP/md-files"
+          mapfile -d '' listed < "$RUNNER_TEMP/md-files"
+          files=()
+          for f in "${listed[@]}"; do [ -L "$f" ] || files+=("$f"); done
+          echo "${#files[@]} tracked Markdown files (${#listed[@]} listed, symlinks left out)"
           test "${#files[@]}" -gt 0
           npx --yes "markdownlint-cli@$ver" --config .markdownlint.json -- "${files[@]}"
 

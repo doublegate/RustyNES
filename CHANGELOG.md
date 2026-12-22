@@ -243,15 +243,17 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Markdownlint runs in CI** (`T-DOCS-PROSE-VS-CODE`). `AGENTS.md` called it a
   CI gate, but only the local pre-commit hook ran it. A new `markdownlint` job
   in `ci.yml`, required by `CI success`, lints every tracked Markdown file with
-  the hook's pin (`markdownlint-cli` 0.50.1) and `.markdownlint.json`, and
-  honours `.markdownlintignore`. The tree measured clean before the job was
+  the hook's pin (`markdownlint-cli` 0.50.1, read from
+  `.pre-commit-config.yaml`) and `.markdownlint.json`, and honours
+  `.markdownlintignore`. The tree measured clean before the job was
   added: 784 files, no findings.
 - **Documents that disagreed with the code now follow it** (`T-DOCS-PROSE-VS-CODE`,
   from the v3.8.1 diagram audit):
   - `docs/architecture.md` and `docs/frontend.md`: netplay and RetroAchievements
     drive the core from the window thread, but their network traffic runs on the
     `netplay-signal`, `netplay-edge`, `ra-http` and `ra-badge` worker threads.
-  - `docs/modern-features.md`: `rustynes hazards` also exits 1 on an error.
+  - `docs/modern-features.md`: `rustynes hazards` also exits 1 on an error
+    (and 2, clap's, on a usage error).
   - `docs/divergence-lens.md`: what an inconclusive answer means, in the panel's
     own section, and the audio path's three extra reasons.
   - `docs/mister.md`: the mutation tables are JSON, most run by
