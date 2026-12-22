@@ -57,7 +57,6 @@ def _load(name: str):
 
 P = _load("palette")
 TC = _load("title_case")
-MD_CHANGED: list[Path] = []  # Markdown files whose blocks styling would change
 CHANGES: list[str] = []  # title-case changes, printed for review
 TITLES_ONLY = "--titles-only" in sys.argv  # for blocks styled by hand
 RB = _load("recolor_blueprint")
@@ -236,6 +235,7 @@ NODE_OVERRIDES: dict[tuple[str, str], str | None] = {
     ("roadmap/at-a-glance.mmd", "F"): "bus",
     ("roadmap/at-a-glance.mmd", "G"): "frontend",
     ("roadmap/at-a-glance.mmd", "H"): "service",
+    ("roadmap/at-a-glance.mmd", "V"): "mister",  # v3.8.1, on the MiSTer line
     # v3.8.1 visual audit (T-DOCS-MERMAID-IMAGES): nodes the keywords missed.
     ("cpu-6502/cycle-execution.mmd", "S"): "bus",  # start_cycle: the clock and the bus
     **{("crt-composite/shader-ladder.mmd", n): "frontend" for n in ("RS", "RC", "RB", "RN", "BL")},
@@ -447,12 +447,12 @@ def style_block(
 
 def process_mmd(path: Path, write: bool) -> tuple[list[str], bool]:
     """Style one .mmd source in place; its leading %% header lines are kept."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     lines = text.rstrip("\n").split("\n")
     if any(INIT_RE.match(ln) for ln in lines):
         raise SystemExit(f"{path}: a source carries no %%{{init}}%% (render_mermaid.py adds it)")
     k = 0
-    while k < len(lines) and (lines[k].startswith("%%") or not lines[k].strip()):
+    while k < len(lines) and (lines[k].lstrip().startswith("%%") or not lines[k].strip()):
         k += 1
     try:
         key = path.resolve().relative_to(HERE).as_posix()
@@ -462,12 +462,13 @@ def process_mmd(path: Path, write: bool) -> tuple[list[str], bool]:
     res = "\n".join(lines[:k] + new) + "\n"
     changed = res != text
     if write and changed:
-        path.write_text(res)
+        path.write_text(res, encoding="utf-8")
     return [f"{key}: {dict(found) or '-'}{' (changed)' if changed else ''}"], changed
 
 
-def process(path: Path, write: bool) -> list[str]:
-    text = path.read_text()
+def process(path: Path, write: bool) -> tuple[list[str], bool]:
+    """Style the inline blocks of a Markdown file: (notes, whether it changed)."""
+    text = path.read_text(encoding="utf-8")
     lines = text.split("\n")
     out: list[str] = []
     notes: list[str] = []
@@ -501,11 +502,9 @@ def process(path: Path, write: bool) -> list[str]:
             out.append(lines[i])
         i += 1
     res = "\n".join(out)
-    if res != text:
-        MD_CHANGED.append(path)
     if write and res != text:
-        path.write_text(res)
-    return notes
+        path.write_text(res, encoding="utf-8")
+    return notes, res != text
 
 
 def main(argv: list[str]) -> int:
@@ -517,15 +516,15 @@ def main(argv: list[str]) -> int:
     for path in paths:
         if path.suffix == ".mmd":
             notes, ch = process_mmd(path, write)
-            changed |= ch
+            changed |= ch and not write
         else:
-            notes = process(path, write)
-            changed |= path in MD_CHANGED
+            notes, ch = process(path, write)
+            changed |= ch and not write
         for n in notes:
             print(n)
     for c in CHANGES:
         print("    title:", c)
-    return 1 if changed and not write else 0
+    return 1 if changed else 0
 
 
 if __name__ == "__main__":

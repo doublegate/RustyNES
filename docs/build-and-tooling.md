@@ -279,8 +279,8 @@ the page theme on GitHub and in the handbook (v3.8.1, `T-DOCS-MERMAID-IMAGES`; t
 Sans, so have it installed (`fonts-dejavu-core` on Debian or Ubuntu):
 
 ```bash
-npm ci --prefix docs/images/mermaid-cli
-npx --prefix docs/images/mermaid-cli puppeteer browsers install chrome-headless-shell
+npm ci --prefix docs/images/mermaid-cli --ignore-scripts
+docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell
 python3 docs/images/apply_mermaid_style.py          # class and style lines of every source
 python3 docs/images/render_mermaid.py               # both SVGs of every source
 python3 docs/images/render_mermaid.py --check       # what CI's `mermaid` job runs

@@ -306,6 +306,8 @@ class MermaidDark(unittest.TestCase):
             "style X fill:rgba(1,2,3,0.5)",
             "style X stroke:red",
             "classDef x FILL:#F9E1E4,stroke:#D7263D80",
+            "rect rgba(248, 249, 251, 0.5)",
+            "rect #F8F9FB",
         ):
             with self.subTest(line=line):
                 unknown: set[str] = set()

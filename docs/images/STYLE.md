@@ -541,8 +541,8 @@ still holds an inline block (the frozen trees, `docs/archive/`, `to-dos/archive/
 - **The renderer is pinned** in [`mermaid-cli/package-lock.json`](mermaid-cli/package-lock.json):
   `@mermaid-js/mermaid-cli` 12.2.0 with Mermaid 12.3.0 (an `overrides` entry), and the headless
   Chrome its Puppeteer 25.19.0 pins (158.0.8127.88). Install with `npm ci --prefix
-  docs/images/mermaid-cli` and `npx --prefix docs/images/mermaid-cli puppeteer browsers install
-  chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. Text is measured in the
+  docs/images/mermaid-cli --ignore-scripts` and `docs/images/mermaid-cli/node_modules/.bin/puppeteer
+  browsers install chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. Text is measured in the
   font the browser finds for `FONT_SANS`, so the fonts installed decide the layout: render with
   DejaVu Sans installed, as CI does (`fonts-dejavu-core`). The rendering settings that change a
   text's measured box come from [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) (unhinted,

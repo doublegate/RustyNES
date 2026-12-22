@@ -126,7 +126,7 @@ def mermaid_rows() -> list[tuple[str, str, str, str]]:
     inline = grep.stdout.split()
     for f in sources + [m for m in inline if not m.endswith("STYLE.md")]:
         inside = f.endswith(".mmd")
-        for ln in Path(f).read_text().split("\n"):
+        for ln in Path(f).read_text(encoding="utf-8").split("\n"):
             if ln.strip() == "```mermaid":
                 inside = True
                 continue

@@ -41,8 +41,8 @@ A source carries no ``%%{init}%%`` directive. This script gives it the theme:
 The renderer is pinned: ``@mermaid-js/mermaid-cli`` and Mermaid itself in
 ``docs/images/mermaid-cli/package-lock.json``, and with them the headless
 Chrome Puppeteer downloads. Install it once with
-``npm ci --prefix docs/images/mermaid-cli`` and
-``npx --prefix docs/images/mermaid-cli puppeteer browsers install chrome-headless-shell``
+``npm ci --prefix docs/images/mermaid-cli --ignore-scripts`` and
+``docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell``
 (CI does both). Text is measured in the font the browser finds for the stack,
 so the fonts installed decide the layout: CI installs DejaVu (``fonts-dejavu-core``),
 the stack's first face. Two renders on one machine are byte-identical (the
@@ -85,7 +85,7 @@ STROKE_RE = re.compile(r"(stroke\s*:\s*)(#[0-9A-Fa-f]{6})", re.IGNORECASE)
 # One render may take this long before it is given up (a wedged browser).
 RENDER_TIMEOUT_S = 180
 COLOR_LINE_RE = re.compile(r"^\s*(style|classDef|linkStyle)\s")
-RECT_RE = re.compile(r"^\s*rect\s+rgb")
+RECT_RE = re.compile(r"^\s*rect\s+(.+?)\s*$", re.IGNORECASE)
 
 
 def _load(name: str):
@@ -137,6 +137,9 @@ def dark_source(text: str, unknown: set[str]) -> str:
                 d = _dark_hex(h, unknown)
                 return "rgb(" + ", ".join(str(int(d[k : k + 2], 16)) for k in (1, 3, 5)) + ")"
 
+            color = RECT_RE.match(ln).group(1)  # type: ignore[union-attr]
+            if not RGB_RE.fullmatch(color):  # rgba(), a hex, a name: refused
+                unknown.add(color)
             ln = RGB_RE.sub(rgb, ln)
         out.append(ln)
     return "\n".join(out)
@@ -172,7 +175,7 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     background = P.PAPER
     if theme == "dark":
         unknown: set[str] = set()
-        tv = {k: _dark_hex(v, unknown) for k, v in tv.items()}
+        tv = {k: _dark_hex(v, unknown) if isinstance(v, str) else v for k, v in tv.items()}
         text = dark_source(text, unknown)
         if unknown:
             raise SystemExit(f"{src}: colors outside the palette: {sorted(unknown)}")
@@ -207,16 +210,21 @@ def mmdc() -> list[str]:
     local = CLI_DIR / "node_modules" / ".bin" / "mmdc"
     if not local.exists():
         raise SystemExit(
-            f"{local} not found: run `npm ci --prefix {CLI_DIR.relative_to(ROOT)}` and "
-            f"`npx --prefix {CLI_DIR.relative_to(ROOT)} puppeteer browsers install "
-            'chrome-headless-shell` (docs/images/STYLE.md, "Mermaid")'
+            f"{local} not found: run `npm ci --prefix docs/images/mermaid-cli --ignore-scripts` and "
+            '`docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell` (docs/images/STYLE.md, "Mermaid")'
         )
-    manifest = json.loads((CLI_DIR / "package.json").read_text())
+    manifest = json.loads((CLI_DIR / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((CLI_DIR / "package-lock.json").read_text(encoding="utf-8"))
     for name, pinned in (
         ("mermaid", manifest["overrides"]["mermaid"]),
         ("@mermaid-js/mermaid-cli", manifest["dependencies"]["@mermaid-js/mermaid-cli"]),
+        # Puppeteer pins the headless Chrome, which measures the text.
+        ("puppeteer", lock["packages"]["node_modules/puppeteer"]["version"]),
     ):
-        have = json.loads((CLI_DIR / "node_modules" / name / "package.json").read_text())
+        installed = CLI_DIR / "node_modules" / name / "package.json"
+        if not installed.is_file():
+            raise SystemExit(f"{name} is not installed: run `npm ci` (see above)")
+        have = json.loads(installed.read_text(encoding="utf-8"))
         if have["version"] != pinned:
             raise SystemExit(f"{name} {have['version']} installed, {pinned} pinned: run npm ci")
     return [str(local)]
@@ -353,9 +361,11 @@ def main(argv: list[str]) -> int:
         if args.check and args.only is None:
             problems += inline_blocks() + unembedded(srcs)
     finally:
-        if args.check and args.out is not None and (work / "out").exists():
-            shutil.copytree(work / "out", args.out, dirs_exist_ok=True)
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            if args.check and args.out is not None and (work / "out").exists():
+                shutil.copytree(work / "out", args.out, dirs_exist_ok=True)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
     for p in problems:
         print(p, file=sys.stderr)
     if args.check:

@@ -1579,7 +1579,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/puppeteer
-          key: puppeteer-${{ runner.os }}-${{ hashFiles('docs/images/mermaid-cli/package-lock.json') }}
+          key: puppeteer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docs/images/mermaid-cli/package-lock.json') }}
       # `--ignore-scripts`: no package's install script runs (Puppeteer's would
       # download a full Chrome the render does not use); the one browser the
       # renderer needs is installed by name, with the locked Puppeteer's own CLI.
@@ -1591,6 +1591,7 @@ jobs:
       # Chrome's sandbox needs on hosted runners; the renderer loads only the
       # repository's own diagram sources, so it runs without it here.
       - name: Render every diagram and compare with the committed SVGs
+        id: render
         env:
           RUSTYNES_MMDC_PUPPETEER: ${{ runner.temp }}/puppeteer.json
         run: |
@@ -1598,7 +1599,7 @@ jobs:
           python3 -IB docs/images/render_mermaid.py --check --out "$RUNNER_TEMP/mermaid-renders"
       # On a failure, the fresh renders, to compare with the committed SVGs.
       - name: Keep the fresh renders
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.render.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
           name: mermaid-renders
