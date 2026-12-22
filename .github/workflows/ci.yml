@@ -1656,6 +1656,8 @@ jobs:
     name: markdownlint (every tracked .md)
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:

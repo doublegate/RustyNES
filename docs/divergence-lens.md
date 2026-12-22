@@ -82,7 +82,7 @@ Each case is a `return ...::Inconclusive` in `crates/rustynes-probe/src/divergen
 the budget is spent returns nothing (`Probe::run` in
 `crates/rustynes-probe/src/lib.rs`), which also ends in `Inconclusive`.
 
-That last case is worth stating plainly: two measurements disagreeing is a fact
+The detector-against-localiser case is worth stating plainly: two measurements disagreeing is a fact
 about the run, not an answer about the ROM, and picking a winner would be
 inventing one.
 
