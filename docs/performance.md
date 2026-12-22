@@ -2106,7 +2106,8 @@ the profiling build of the section above for the profiles. The ROM was
 `tests/roms/ghost/ghost_demo.nes`.
 
 **Method.** `web_demo_bench.py` can only drive Playwright's Firefox. So a second
-harness ran each Firefox with no automation attached. It served a copy of the
+harness ran each Firefox with no automation attached (since committed as
+`scripts/perf/web_demo_selfbench.py`). It served a copy of the
 build with the bench's probes injected as the page's first script. It started
 the browser binary with a fresh, throw-away profile (`-no-remote`, preferences in
 `user.js`). The page loaded the ROM itself through the same `#rom-input` change
@@ -2247,19 +2248,21 @@ optimisation is the later core track. `web_demo_bench.py --browser firefox`
 measures Playwright's build, whose WebAssembly runs without Ion, and now says
 so on stderr. Use its Firefox figures for page behaviour (configure calls,
 errors, canvas size) and not for speed. Measure Firefox's speed in Mozilla's
-Firefox with no automation attached, as the method above does. The steps
-are: put the bench's `INIT_JS` and a driver in the page's first script; serve the
-build; start `firefox -no-remote -new-instance -profile <fresh dir> <url>`
-with the `user.js` above; have the page fetch the ROM, set it on
-`#rom-input` through a `DataTransfer` and fire `change`; count the probes over
-the window and post them back. For a profile, add the environment variables
-`MOZ_PROFILER_STARTUP=1`, `MOZ_PROFILER_SHUTDOWN=<file>`,
+Firefox with no automation attached, with `scripts/perf/web_demo_selfbench.py`
+(one run per invocation; interleave the variants yourself). It injects the
+bench's `INIT_JS` and `web_demo_selfbench_driver.js` as the page's first script,
+serves the build, starts `<firefox> -no-remote -new-instance -profile <fresh
+dir> <url>` with the `user.js` above, and the page loads the ROM through
+`#rom-input` (a `DataTransfer` and a `change` event), counts the probes over the
+window and posts them back; every row carries the user agent and the load. For
+a profile like the ones above, run it with `--close` (the page ends with
+`window.close()`, setting `dom.allow_scripts_to_close_windows`, because the
+profile is written only at a clean exit and a SIGTERM did not write one) and
+`--env` for `MOZ_PROFILER_STARTUP=1`, `MOZ_PROFILER_SHUTDOWN=<file>`,
 `MOZ_PROFILER_STARTUP_INTERVAL=1`, `MOZ_PROFILER_STARTUP_FEATURES=js,stackwalk,cpu`,
 `MOZ_PROFILER_STARTUP_FILTERS=GeckoMain,Compositor,Renderer,AudioIPC` and
-`MOZ_PROFILER_STARTUP_ENTRIES=20000000` (the profiles above), and let the page
-end with `window.close()` (`dom.allow_scripts_to_close_windows`), because the
-profile is written only at a clean exit and a SIGTERM did not write one. That
-harness is not in the tree.
+`MOZ_PROFILER_STARTUP_ENTRIES=20000000`. `web_demo_bench.py`'s rows now also
+name the browser build they launched (`browser_name`, `browser_version`).
 
 <a id="v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet"></a>
 
