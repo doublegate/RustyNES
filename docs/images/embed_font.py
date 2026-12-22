@@ -106,11 +106,12 @@ FACES = {
 MAX_DOWNLOAD = 16 * 1024 * 1024
 LICENSE_FILE = ("LICENSE", "7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93")
 # The name records kept: family and style (1-6) plus the notices the licence
-# requires in every copy (0 copyright, 13 licence, 14 licence URL).
-NAME_IDS = [0, 1, 2, 3, 4, 5, 6, 13, 14]
+# requires in every copy (0 copyright, 7 trademark where the font has one,
+# 13 licence, 14 licence URL).
+NAME_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 13, 14]
 # The first family of every computed font-family stack a diagram may use.
 STACK_RE = re.compile(r"""^\s*["']?DejaVu Sans["']?\s*(,|$)""")
-FONT_FACE_RE = re.compile(r"@font-face\{")
+FONT_FACE_RE = re.compile(r"@font-face\b", re.IGNORECASE)
 
 
 def _sha256(p: Path) -> str:

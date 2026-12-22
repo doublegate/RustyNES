@@ -6,7 +6,7 @@ flowchart TB
 ROM["ROM and Its Input<br/>(frames, or a movie)"]
 subgraph RAM["Uninitialised<br/>RAM<br/>(One Thread)"]
   direction TB
-  R1["Reference Run:<br/>RAM Zeroed"] --- R2["Same run with<br/>RAM filled:<br/>$FF, then<br/>seeded noise<br/>(--seeds: patterns<br/>in all, default 4)"]
+  R1["Reference Run:<br/>RAM Zeroed"] --- R2["Same run with<br/>RAM filled:<br/>$FF, then<br/>seeded noise<br/>(--seeds patterns<br/>in all, default 4)"]
   R2 --> R3["Runs part:<br/>narrow down to<br/>the bytes<br/>that matter"]
 end
 subgraph OB["Open Bus<br/>(One Thread)"]

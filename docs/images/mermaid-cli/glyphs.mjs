@@ -46,18 +46,22 @@ try {
       }
       const faces = {};
       const families = new Set();
-      const skip = "style, title, desc, script, metadata";
+      const skip = "style, title, desc, script, metadata, defs";
       const walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
         const el = n.parentElement;
         // A space between two styled words is a text node of its own: kept.
         if (!el || el.closest(skip) || !n.data) continue;
+        // Hidden text is not drawn (display: none on it or an ancestor, or
+        // visibility: hidden): it needs no glyph and names no family.
+        if (!el.checkVisibility({ visibilityProperty: true })) continue;
         const cs = getComputedStyle(el);
         const bold = parseInt(cs.fontWeight, 10) >= 600;
         const oblique = cs.fontStyle !== "normal";
         const face = bold && oblique ? "bold-oblique" : bold ? "bold" : oblique ? "oblique" : "regular";
         faces[face] = (faces[face] || "") + n.data;
-        families.add(cs.fontFamily);
+        // Formatting white space between containers draws nothing.
+        if (n.data.trim()) families.add(cs.fontFamily);
       }
       return { ...faces, families: [...families].sort() };
     });

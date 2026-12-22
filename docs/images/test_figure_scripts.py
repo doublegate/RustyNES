@@ -551,10 +551,13 @@ class EmbeddedFont(unittest.TestCase):
 
     @unittest.skipUnless(
         importlib.util.find_spec("fontTools")
+        and importlib.util.find_spec("brotli")
         and (HERE / "mermaid-cli/fonts/DejaVuSans.ttf").is_file(),
         "needs fontTools and embed_font.py --fetch",
     )
     def test_the_subset_is_deterministic_and_keeps_the_notices(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.EF.subset("regular", "\u4e00")  # a CJK ideograph: no glyph, refused
         import io
 
         from fontTools.ttLib import TTFont
@@ -566,6 +569,21 @@ class EmbeddedFont(unittest.TestCase):
         self.assertTrue({0, 1, 13, 14} <= names)
         self.assertNotIn("FFTM", font)
         self.assertEqual(str(font["name"].getDebugName(1)), "DejaVu Sans")
+
+    def test_a_stray_or_changed_font_file_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            fonts = Path(d)
+            for name, *_ in self.EF.FACES.values():
+                (fonts / name).write_bytes(b"not the font")
+            (fonts / "LICENSE").write_bytes(b"x")
+            with mock.patch.object(self.EF, "FONT_DIR", fonts):
+                with self.assertRaises(SystemExit) as e:
+                    self.EF.verify_fonts()
+                self.assertIn("SHA-256", str(e.exception))
+                (fonts / "Stray.ttf").write_bytes(b"x")
+                with self.assertRaises(SystemExit) as e:
+                    self.EF.verify_fonts()
+                self.assertIn("Stray.ttf", str(e.exception))
 
     def test_the_renderer_sees_only_the_pinned_fonts(self) -> None:
         # A parse error (a `--` in a comment, say) makes fontconfig fall back to

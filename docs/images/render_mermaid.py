@@ -65,6 +65,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import difflib
+import html
 import importlib.util
 import json
 import os
@@ -346,7 +347,8 @@ def render(src: Path, theme: str, out: Path, work: Path, cli: list[str]) -> None
     # (a presentation attribute no CSS rule overrides): the renderer resolves it
     # to DejaVu Sans, a reader's browser to its own face. The figure stack puts
     # them in the embedded face too.
-    svg = svg.replace('font-family="sans-serif"', f'font-family="{P.FONT_SANS}"')
+    stack = html.escape(P.FONT_SANS, quote=True)
+    svg = svg.replace('font-family="sans-serif"', f'font-family="{stack}"')
     svg = "\n".join(ln.rstrip() for ln in svg.rstrip("\n").split("\n")) + "\n"
     out.write_text(svg, encoding="utf-8")
 
@@ -376,14 +378,18 @@ def embed_fonts(svgs: list[Path], jobs: int) -> None:
     # One browser per batch: a launch costs more than reading a page.
     batch = max(1, -(-len(svgs) // max(1, jobs)))
     parts = [svgs[i : i + batch] for i in range(0, len(svgs), batch)]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs))
+    try:
         for res in ex.map(glyphs, parts):
             found.update(res)
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
     for svg in svgs:
         try:
             embedded = EF.embed(svg.read_text(encoding="utf-8"), found[str(svg)])
         except (SystemExit, ValueError) as e:
-            raise SystemExit(f"{svg.name}: {e}") from None
+            # The scratch path ends <document>__.../<name>-<theme>.svg: name both.
+            raise SystemExit(f"{svg.parent.name}/{svg.name}: {e}") from None
         svg.write_text(embedded, encoding="utf-8")
 
 
@@ -569,13 +575,16 @@ def _check_font() -> None:
         # silently ignored, and the machine's fonts measure the text).
         raise SystemExit("no fc-match (fontconfig): the pinned fonts could not be confirmed")
     env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
-    got = subprocess.run(
+    res = subprocess.run(
         ["fc-match", "-f", "%{family}\t%{file}", "DejaVu Sans"],
         capture_output=True,
         text=True,
         env=env,
         check=False,
-    ).stdout
+    )
+    if res.returncode != 0:
+        raise SystemExit(f"fc-match failed ({res.returncode}): {res.stderr.strip()}")
+    got = res.stdout
     fam, _, file = got.partition("\t")
     pinned = (EF.FONT_DIR / "DejaVuSans.ttf").resolve()
     if fam.split(",")[0] != "DejaVu Sans" or not file or Path(file).resolve() != pinned:
