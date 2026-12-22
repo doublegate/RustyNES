@@ -1,0 +1,25 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/modern-features.md, "Netplay: rollback, WebRTC and spectating". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+subgraph ROW[" "]
+  direction LR
+  subgraph PeerA["Peer A"]
+    direction TB
+    IA["Local Input"] --> RA1["RollbackSession<br/>(Snapshot Ring)"]
+    RA1 --> EA["Nes"]
+  end
+  subgraph PeerB["Peer B"]
+    direction TB
+    IB["Local Input"] --> RB1["RollbackSession<br/>(Snapshot Ring)"]
+    RB1 --> EB["Nes"]
+  end
+  PeerA <-- "UDP or WebRTC,<br/>authenticated" --> PeerB
+end
+ROW -- "Peer A's confirmed inputs" --> REL["Edge Spectate Relay"]
+REL -- "inputs only" --> V1["Viewer: replays locally"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class REL service
+style PeerA fill:#FBF4E4,stroke:#E3B341,color:#24242B
+style PeerB fill:#FBF4E4,stroke:#E3B341,color:#24242B
+style ROW fill:#F8F9FB,stroke:#F8F9FB

@@ -1,0 +1,40 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/user-guide/menus.md, "Menu bar". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+subgraph TOP[" "]
+  direction LR
+  subgraph File
+    direction TB
+    F1["Open Recent"] ~~~ F2["Save States:<br/>Active Slot, Save to Slot,<br/>Load from Slot"]
+  end
+  subgraph Emulation
+    direction TB
+    E1["Run-Ahead"] ~~~ E2["Speed"] ~~~ E3["Famicom Disk System,<br/>Multicart (For Games<br/>That Use Them)"] ~~~ E4["Data Recorder"]
+  end
+  subgraph View
+    direction TB
+    V1["Settings..."] ~~~ V2["Theme"] ~~~ V3["Window Size"]
+  end
+  File ~~~ Emulation ~~~ View
+end
+subgraph BOTTOM[" "]
+  direction LR
+  subgraph Tools
+    direction TB
+    T1["Movies & Recording:<br/>Replay / TAS, TAStudio"] ~~~ T2["Ghost Race"] ~~~ T3["Audio, Input"] ~~~ T4["Game Data:<br/>ROM Info, ROM Database"] ~~~ T5["Analysis:<br/>Latency Oracle, RAM Atlas,<br/>Pixel and Audio Provenance,<br/>Divergence Lens, BasicBot"] ~~~ T6["HD Pack"]
+  end
+  subgraph Debug
+    direction TB
+    D1["Chip State"] ~~~ D2["Memory"] ~~~ D3["Execution"] ~~~ D4["Symbols"]
+  end
+  subgraph Help
+    direction TB
+    H1["Documentation..."] ~~~ H2["Keyboard Shortcuts"] ~~~ H3["About"]
+  end
+  Tools ~~~ Debug ~~~ Help
+end
+TOP ~~~ BOTTOM
+%% style: subject classes and areas (docs/images/STYLE.md)
+style TOP fill:#F8F9FB,stroke:#F8F9FB
+style BOTTOM fill:#F8F9FB,stroke:#F8F9FB

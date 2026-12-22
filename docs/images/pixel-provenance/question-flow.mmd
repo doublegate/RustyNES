@@ -1,0 +1,28 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/pixel-provenance.md, "What the feature answers". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 500}}
+flowchart TB
+subgraph CPU["CPU Side"]
+  direction LR
+  P1["Each instruction: its PC<br/>and cycle become the<br/>write context"]
+  P2["$4014 freezes the<br/>context for the OAM DMA"]
+end
+subgraph PPU["PPU Side"]
+  direction LR
+  W["Each store is stamped with<br/>who wrote it: nametable and<br/>attribute RAM, palette, OAM"]
+  F["Background fetches carry<br/>their tile and attribute<br/>addresses"]
+  X["Each Dot Emitted: A<br/>Provenance Record (When<br/>the Frame Is Armed)"]
+  W --> X
+  F --> X
+end
+P1 --> W
+P2 --> W
+X --> FR[("The Frame's<br/>Provenance Records")]
+FR --> PAN["Pixel Provenance panel:<br/>click a pixel, or type<br/>its coordinates"]
+PAN --> OUT["Tile, palette entry, and<br/>the CPU writes behind them"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class P1,P2 cpu
+class W,F,X,PAN,OUT ppu
+style CPU fill:#F9E1E4,stroke:#D7263D,color:#24242B
+style PPU fill:#E2E9F7,stroke:#2D5FC4,color:#24242B

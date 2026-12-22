@@ -249,5 +249,270 @@ class PictureRewrite(unittest.TestCase):
         self.assertNotIn("<script>", out)
 
 
+class MermaidDark(unittest.TestCase):
+    """v3.8.1 (T-DOCS-MERMAID-IMAGES): the dark version of a Mermaid source."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.RM = _load("render_mermaid", HERE / "render_mermaid.py")
+
+    def test_an_area_maps_to_the_dark_ground_and_band(self) -> None:
+        unknown: set[str] = set()
+        line = "style X fill:#F9E1E4,stroke:#D7263D,color:#24242B"
+        out = self.RM.dark_source(line, unknown)
+        self.assertEqual(
+            out,
+            f"style X fill:{P.DARK_RAMP['red'][50]},stroke:{P.DARK_RAMP['red'][500]},"
+            f"color:{P.DARK_INK}",
+        )
+        self.assertFalse(unknown)
+
+    def test_a_pastel_box_keeps_its_fill_and_text_and_maps_its_border(self) -> None:
+        line = "classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922"
+        want = line.replace("#D7263D", P.DARK_RAMP["red"][500])
+        self.assertEqual(self.RM.dark_source(line, set()), want)
+        # The wine MiSTer box: its maroon 700 border would vanish on the dark ground.
+        line = "classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF"
+        out = self.RM.dark_source(line, set())
+        self.assertIn("fill:#A3334A", out)
+        self.assertIn("color:#FFFFFF", out)
+        self.assertGreaterEqual(P.contrast(P.DARK_RAMP["maroon"][700], P.MERMAID_DARK), 3.0)
+        self.assertIn(f"stroke:{P.DARK_RAMP['maroon'][700]}", out)
+
+    def test_paper_becomes_the_mermaid_ground_not_the_plots(self) -> None:
+        out = self.RM.dark_source("style W fill:#F8F9FB,stroke:#F8F9FB", set())
+        self.assertEqual(out, f"style W fill:{P.MERMAID_DARK},stroke:{P.MERMAID_DARK}")
+        self.assertEqual(P.MERMAID_DARK, "#212830")
+        self.assertNotEqual(P.MERMAID_DARK, P.DARK_PAPER)
+
+    def test_a_color_outside_the_palette_is_reported(self) -> None:
+        unknown: set[str] = set()
+        self.RM.dark_source("style X fill:#123456", unknown)
+        self.assertEqual(unknown, {"#123456"})
+
+    def test_every_theme_variable_has_a_dark_value(self) -> None:
+        for name, value in self.RM.AMS.THEME_VARIABLES.items():
+            with self.subTest(name=name):
+                self.assertIn(value.upper(), P.MERMAID_DARK_MAP)
+
+    def test_a_sequence_rect_maps_to_the_ground(self) -> None:
+        out = self.RM.dark_source("rect rgb(248, 249, 251)", set())
+        g = P.MERMAID_DARK
+        self.assertEqual(out, f"rect rgb({int(g[1:3], 16)}, {int(g[3:5], 16)}, {int(g[5:7], 16)})")
+
+    def test_a_color_the_mapping_cannot_change_is_refused(self) -> None:
+        for line in (
+            "style X fill:#abc",
+            "style X fill:rgba(1,2,3,0.5)",
+            "style X stroke:red",
+            "classDef x FILL:#F9E1E4,stroke:#D7263D80",
+            "rect rgba(248, 249, 251, 0.5)",
+            "rect #F8F9FB",
+            "classDef cpu fill:#E98592,stroke:#D7263D,color:#123456",  # off-palette text
+        ):
+            with self.subTest(line=line):
+                unknown: set[str] = set()
+                self.RM.dark_source(line, unknown)
+                self.assertTrue(unknown)
+
+    def test_a_sources_own_theme_variables_are_mapped_too(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            src.write_text(
+                '%% config: {"themeVariables": {"lineColor": "#F8F9FB"}, '
+                '"flowchart": {"wrappingWidth": 400}}\nflowchart TB\n  A --> B\n',
+                encoding="utf-8",
+            )
+            text, cfg, bg = self.RM.build(src, "dark")
+            self.assertEqual(cfg["themeVariables"]["lineColor"], P.MERMAID_DARK)
+            self.assertEqual(cfg["flowchart"]["wrappingWidth"], 400)
+            self.assertEqual(cfg["flowchart"]["nodeSpacing"], 40)  # the default kept
+            self.assertEqual(bg, P.MERMAID_DARK)
+            self.assertIn("classDef cpu", text)  # the classes are added at render time
+            src.write_text(
+                '%% config: {"themeVariables": {"lineColor": "#123456"}}\nflowchart TB\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(SystemExit):
+                self.RM.build(src, "dark")
+
+    def test_a_source_with_an_init_directive_or_a_classdef_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            for body in (
+                '%%{init: {"theme": "dark"}}%%\nflowchart TB\n',
+                "flowchart TB\n  classDef a fill:#FFFFFF\n",
+            ):
+                with self.subTest(body=body):
+                    src.write_text(body, encoding="utf-8")
+                    with self.assertRaises(SystemExit):
+                        self.RM.build(src, "light")
+
+    def test_background_color_is_not_read_as_color(self) -> None:
+        self.assertEqual(self.RM.VALUE_RE.findall("style X background-color:red"), [])
+
+    def test_inline_fences_in_every_spelling_are_found(self) -> None:
+        for ln in ("```mermaid", "    ```mermaid", "> ```Mermaid", "~~~ mermaid", "```{.mermaid}"):
+            with self.subTest(ln=ln):
+                self.assertTrue(self.RM.FENCE_RE.match(ln))
+        for ln in ("```text", "a ```mermaid in prose`", "```mermaidish"):
+            with self.subTest(ln=ln):
+                self.assertFalse(self.RM.FENCE_RE.match(ln))
+
+    def test_a_picture_counts_only_where_its_paths_resolve(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "docs" / "images" / "d").mkdir(parents=True)
+            src = root / "docs" / "images" / "d" / "x.mmd"
+            pic = (
+                '<picture><source media="(prefers-color-scheme: dark)" '
+                'srcset="{p}/d/x-dark.svg"><img src="{p}/d/x-light.svg" alt="X"></picture>'
+            )
+            (root / "docs" / "good.md").write_text(pic.format(p="images"), encoding="utf-8")
+            (root / "README.md").write_text(pic.format(p="images"), encoding="utf-8")  # wrong
+            with (
+                mock.patch.object(self.RM, "ROOT", root),
+                mock.patch.object(self.RM, "_living_markdown", return_value=["README.md"]),
+            ):
+                self.assertTrue(self.RM.unembedded([src]))
+            with (
+                mock.patch.object(self.RM, "ROOT", root),
+                mock.patch.object(self.RM, "_living_markdown", return_value=["docs/good.md"]),
+            ):
+                self.assertEqual(self.RM.unembedded([src]), [])
+            (root / "docs" / "good.md").write_text(
+                "<!-- " + pic.format(p="images") + " -->", encoding="utf-8"
+            )
+            with (
+                mock.patch.object(self.RM, "ROOT", root),
+                mock.patch.object(self.RM, "_living_markdown", return_value=["docs/good.md"]),
+            ):
+                self.assertTrue(self.RM.unembedded([src]))  # commented out: not embedded
+
+    def test_the_style_script_reads_past_a_blank_header_line_and_refuses_init(self) -> None:
+        ams = self.RM.AMS
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(ams, "HERE", Path(t)):
+            src = Path(t) / "x.mmd"
+            src.write_text('%% SPDX\n\nflowchart TB\n  A["CPU"] --> B\n', encoding="utf-8")
+            _, changed = ams.process_mmd(src, True)
+            self.assertTrue(changed)
+            self.assertIn("class A cpu", src.read_text(encoding="utf-8"))
+            src.write_text('%%{init: {"theme": "base"}}%%\nflowchart TB\n', encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                ams.process_mmd(src, True)
+
+    def test_the_svg_gets_its_pixel_size(self) -> None:
+        svg = '<svg id="x" width="100%" style="max-width: 168px; " viewBox="4 4 168.4 167">'
+        out = self.RM._svg_size(svg)
+        self.assertIn('width="168" height="167"', out)
+        self.assertEqual(
+            self.RM._svg_size(svg.replace(' width="100%"', ' height="9" width="100%"', 1)).count(
+                "height="
+            ),
+            1,
+        )
+        self.assertNotIn("100%", out)
+        self.assertNotIn("max-width", out)
+        with self.assertRaises(ValueError):
+            self.RM._svg_size('<svg width="300">')
+        # A marker's viewBox is not the drawing's.
+        with self.assertRaises(ValueError):
+            self.RM._svg_size('<svg width="100%"><marker viewBox="0 0 10 10"/></svg>')
+
+    def test_a_non_color_theme_variable_and_bad_config_json(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            src.write_text(
+                '%% config: {"themeVariables": {"fontSize": "18px"}}\nflowchart TB\n',
+                encoding="utf-8",
+            )
+            _, cfg, _ = self.RM.build(src, "dark")
+            self.assertEqual(cfg["themeVariables"]["fontSize"], "18px")
+            for bad in ('"textColor": "#000"', '"lineColor": "red"', '"textColor": "rgb(0, 0, 0)"'):
+                src.write_text(
+                    '%% config: {"themeVariables": {' + bad + "}}\nflowchart TB\n", encoding="utf-8"
+                )
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    self.RM.build(src, "dark")
+            src.write_text("%% config: {nope}\nflowchart TB\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.RM.build(src, "light")
+
+    def test_fenced_examples_and_comments_are_not_diagrams_or_embeds(self) -> None:
+        text = "\n".join(
+            [
+                "````markdown",
+                "```mermaid",
+                "flowchart TB",
+                "```",
+                "````",
+                "<!--",
+                "```mermaid",
+                "-->",
+                "```mermaid",
+            ]
+        )
+        opens = [n for n, _, o in self.RM._markdown_lines(text) if o and self.RM.FENCE_RE.match(_)]
+        self.assertEqual(opens, [9])
+        # A `<!--` inside a code example opens no comment: the live block after it counts.
+        text2 = "\n".join(
+            ["```text", "<!-- not a comment", "```", "```mermaid", "A --> B", "```", "-->"]
+        )
+        live = [
+            n for n, ln, o in self.RM._markdown_lines(text2) if o and self.RM.FENCE_RE.match(ln)
+        ]
+        self.assertEqual(live, [4])
+        # A prose line starting with inline code opens no fence.
+        self.assertFalse(any(o for _, _, o in self.RM._markdown_lines("```mermaid``` in prose")))
+        pic = '<picture><source media="(prefers-color-scheme: dark)" srcset="a-dark.svg"><img src="a-light.svg" alt=""></picture>'
+        inside = "\n".join(
+            ln for _, ln, o in self.RM._markdown_lines(f"```html\n{pic}\n```") if not o
+        )
+        self.assertNotIn("<picture>", inside)
+
+    def test_a_style_after_a_semicolon_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "x.mmd"
+            src.write_text("flowchart TB\n  A; style A fill:#123456\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.RM.build(src, "dark")
+            src.write_text('flowchart TB\n  A["a; style b"]\n', encoding="utf-8")
+            self.RM.build(src, "light")  # inside a label it is text
+
+    def test_labels_may_overflow_their_box(self) -> None:
+        svg = '<svg id="d-x-light" width="10"><style>#d-x-light{}</style></svg>'
+        out = self.RM._visible_labels(svg)
+        self.assertIn("<style>#d-x-light foreignObject{overflow:visible}#d-x-light{}", out)
+
+    def test_a_render_left_without_its_source_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            d = Path(root) / "figs"
+            d.mkdir()
+            patch_here = mock.patch.object(self.RM, "HERE", Path(root))
+            patch_root = mock.patch.object(self.RM, "ROOT", Path(root))
+            patch_here.start()
+            patch_root.start()
+            self.addCleanup(patch_here.stop)
+            self.addCleanup(patch_root.stop)
+            (d / "x-light.svg").write_text(f'<svg id="{d.name}-x-light">', encoding="utf-8")
+            (d / "plot-light.svg").write_text('<svg id="plot">', encoding="utf-8")  # a plot
+            (d / "y-dark.svg").write_text(f'<svg id="{d.name}-y-dark">', encoding="utf-8")
+            bad = self.RM.orphans([])
+            self.assertTrue(any("x-light.svg" in b for b in bad))
+            self.assertFalse(any("plot-light.svg" in b for b in bad))
+            self.assertTrue(any("y-dark.svg" in b for b in bad))  # a dark one alone
+            (d / "x.mmd").write_text("flowchart TB\n", encoding="utf-8")
+            (d / "y.mmd").write_text("flowchart TB\n", encoding="utf-8")
+            srcs = [d / "x.mmd", d / "y.mmd"]
+            self.assertFalse(any(d.name in b for b in self.RM.orphans(srcs)))
+
+    def test_a_flowchart_node_named_rect_is_not_a_shaded_region(self) -> None:
+        unknown: set[str] = set()
+        self.assertEqual(
+            self.RM.dark_source("  rect --> next", unknown, "flowchart"), "  rect --> next"
+        )
+        self.assertFalse(unknown)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

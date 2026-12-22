@@ -1,0 +1,19 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% to-dos/mister/IMPLEMENTATION_PLAN.md, "The verification ladder at v3.8.0". Render: python3 docs/images/render_mermaid.py
+flowchart BT
+  R0["Rung 0: Harness<br/>CLOSED"] --> R1["Rung 1: 6502 Functional<br/>CLOSED by v2.5.0"]
+  R1 --> R2["Rung 2: 6502 Cycle-Exact<br/>CLOSED v2.5.1"]
+  R2 --> R3["Rung 3: 2C02<br/>CLOSED v2.5.8"]
+  R3 --> R4["Rung 4: 2A03<br/>CLOSED v2.6.2"]
+  R4 --> R5["Rung 5: NROM + AccuracyCoin<br/>CLOSED v2.6.5"]
+  R5 --> R6["Rung 6: hardware boot<br/>OPEN: no board has run it"]
+  R5 --> R7["Rung 7: mappers + SDRAM<br/>banking green; SDRAM not run on a board"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class R0 neutral
+class R1,R2 cpu
+class R3 ppu
+class R4 apu
+class R5,R7 cartridge
+class R6 mister
+style R6 stroke-width:2.5px

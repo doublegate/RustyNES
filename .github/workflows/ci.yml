@@ -1541,6 +1541,73 @@ jobs:
         if: ${{ !cancelled() && env.CC65_HOME != '' }}
         run: python3 tests/roms/epsm/build.py --check
 
+  # v3.8.1 (`T-DOCS-MERMAID-IMAGES`): every Mermaid diagram is a `.mmd`
+  # source under docs/images/ with a committed light and dark SVG, embedded with
+  # a <picture> like the plots, because GitHub draws an inline ```mermaid block
+  # in its own frame and ignores the diagram's background. This job renders
+  # every source again with the PINNED renderer (docs/images/mermaid-cli/
+  # package-lock.json: @mermaid-js/mermaid-cli 12.2.0, Mermaid 12.3.0, and the
+  # headless Chrome its Puppeteer pins) and fails if a committed SVG differs
+  # byte for byte, a source has no <picture>, or a living Markdown file still
+  # holds an inline block. Text is measured in the font the browser finds, so
+  # the job installs DejaVu (the first face of palette.FONT_SANS), the font the
+  # renders were made with. Like `reuse`, not gated on `changes`: a docs-only
+  # PR is the change that edits a diagram. Typical: ~3 min (npm ci, the browser
+  # download, the renders).
+  mermaid:
+    name: Mermaid figures (render drift)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: docs/images/mermaid-cli/package-lock.json
+      - name: Fonts the renders were measured in
+        run: |
+          dpkg -s fonts-dejavu-core >/dev/null 2>&1 || {
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          }
+          # fc-match exits 0 on a fallback too: the family must be DejaVu Sans itself.
+          test "$(fc-match -f '%{family}' "DejaVu Sans")" = "DejaVu Sans"
+      # The headless Chrome that Puppeteer pins, cached by the lockfile that pins it.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docs/images/mermaid-cli/package-lock.json') }}
+      # `--ignore-scripts`: no package's install script runs (Puppeteer's would
+      # download a full Chrome the render does not use); the one browser the
+      # renderer needs is installed by name, with the locked Puppeteer's own CLI.
+      - name: Install the pinned renderer
+        run: |
+          npm ci --prefix docs/images/mermaid-cli --ignore-scripts --no-audit --no-fund
+          docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell
+      # Ubuntu's AppArmor policy refuses the unprivileged user namespaces
+      # Chrome's sandbox needs on hosted runners; the renderer loads only the
+      # repository's own diagram sources, so it runs without it here.
+      - name: Render every diagram and compare with the committed SVGs
+        id: render
+        env:
+          RUSTYNES_MMDC_PUPPETEER: ${{ runner.temp }}/puppeteer.json
+        run: |
+          echo '{"args": ["--no-sandbox"]}' > "$RUSTYNES_MMDC_PUPPETEER"
+          # The sources keep the class and style rules (no render needed for this).
+          python3 -IB docs/images/apply_mermaid_style.py --check
+          python3 -IB docs/images/render_mermaid.py --check --out "$RUNNER_TEMP/mermaid-renders"
+      # On a failure, the fresh renders, to compare with the committed SVGs.
+      - name: Keep the fresh renders
+        if: ${{ failure() && steps.render.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mermaid-renders
+          path: ${{ runner.temp }}/mermaid-renders
+          retention-days: 7
+
   # REUSE 3.3 compliance (2026-11-15): every tracked file must state its
   # copyright holder and licence, in its own SPDX header or in REUSE.toml, and
   # every licence named must have its text under LICENSES/. Deliberately NOT
@@ -1573,7 +1640,7 @@ jobs:
   ci-success:
     name: CI success
     if: ${{ always() }}
-    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse]
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse, mermaid]
     runs-on: ubuntu-26.04
     # Typical: instant. Bounded so a hung job cannot hold the
     # concurrency group -- see the block comment above `concurrency`.
@@ -1619,6 +1686,13 @@ jobs:
         run: |
           echo "reuse: ${{ needs.reuse.result }}"
           echo "The REUSE 3.3 licence check did not succeed, so the tree's licensing was not verified."
+          exit 1
+      # v3.8.1: `mermaid`, like `reuse`, runs on every event, so only `success` passes.
+      - name: Fail unless the Mermaid render check ran and passed
+        if: ${{ needs.mermaid.result != 'success' }}
+        run: |
+          echo "mermaid: ${{ needs.mermaid.result }}"
+          echo "The Mermaid figures were not checked against their sources."
           exit 1
       - name: All required jobs succeeded
         run: echo "CI success."

@@ -40,32 +40,8 @@ written from public hardware documentation**, in a sibling repository
 private), with **RustyNES as its verification oracle**. This document specifies
 the boundary between the two - the one part that lives in this repository.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
-flowchart TB
-  PIN["tb/ORACLE_COMMIT and tb/golden-recipes.tsv"] -->|"fetch-goldens.sh:<br/>clone the pin, export each row"| EXP["nes_golden_export<br/>(crates/rustynes-cosim)"]
-  EXP -->|"writes"| G[("goldens/<br/>.ckpt .obs .fetch .apu .ext_audio .index_fb .ram")]
-  MUT["Mutation Tables (tb/mutate*.sh)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/ (SystemVerilog)"]
-  RTL --> SIM["Verilator Testbench (tb/)"]
-  G -->|"expected"| LAD{"The Ladder<br/>tb/regress.sh"}
-  SIM -->|"the DUT's traces"| LAD
-  LAD -->|"every stem: pass, fail<br/>or expected failure"| RES["The Release's Ladder Figures"]
-  LAD -.->|"a disagreement"| LED["ledger: the DUT, the oracle or the documentation?"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class EXP,RTL mister
-  style G fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
-```
+<!-- Diagram source: images/mister/golden-flow.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/golden-flow-dark.svg"><img src="images/mister/golden-flow-light.svg" alt="The co-simulation flow: tb/ORACLE_COMMIT and tb/golden-recipes.tsv drive fetch-goldens.sh, which clones the pinned oracle and exports each row with nes_golden_export (crates/rustynes-cosim) into goldens/ (.ckpt .obs .fetch .apu .ext_audio .index_fb .ram). The rtl/ SystemVerilog runs in the Verilator testbench (tb/); the ladder, tb/regress.sh, compares the expected goldens with the DUT&#x27;s traces and gives every stem pass, fail, expected failure or skip, which become the release&#x27;s ladder figures; a disagreement goes to the ledger: the DUT, the oracle or the documentation? Mutation tables (tb/*_mutations.json, run_mutants.py) edit the RTL one change at a time, and the ladder must fail each"></picture>
 
 *The co-simulation loop. The golden exporter is the one part in this
 repository; the rest is the sibling. The sibling names the oracle commit and the

@@ -91,6 +91,9 @@ pnpm-lock.yaml
 # The hosted services are deployed from CI-tested code, so `npm ci` must
 # reproduce the tree the tests ran against: their lockfile is tracked.
 !/services/hosted/package-lock.json
+# The same for the pinned Mermaid renderer (docs/images/render_mermaid.py): CI's
+# drift check must render with the tree the committed SVGs were made with.
+!/docs/images/mermaid-cli/package-lock.json
 # wrangler's local dev state and `wrangler dev` secrets.
 /services/hosted/.wrangler/
 /services/hosted/.dev.vars

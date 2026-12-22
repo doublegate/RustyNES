@@ -150,7 +150,9 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
     for old in (staged_docs, stage_dir / "site"):
         if old.exists():
             shutil.rmtree(old)
-    shutil.copytree(src_docs, staged_docs)
+    # `node_modules` is the Mermaid renderer's install (docs/images/mermaid-cli/,
+    # untracked): hundreds of megabytes of third-party files, none of them a page.
+    shutil.copytree(src_docs, staged_docs, ignore=shutil.ignore_patterns("node_modules"))
     staged_config = stage_dir / config_path.name
     shutil.copyfile(config_path, staged_config)
 

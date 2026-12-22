@@ -1,0 +1,10 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/modern-features.md, "TAStudio and its branch tree". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+R["Timeline 0: The Working Timeline"] -- "addbranch" --> A["Branch 1: Any%"]
+A --> B["Branch 2: Skip Attempt"]
+A --> C["Branch 3: Safe Route"]
+B -. "diffbranches: the runs of frames that differ" .- C
+B -- "mergebranch: a range of frames" --> C
+%% style: subject classes and areas (docs/images/STYLE.md)

@@ -65,34 +65,8 @@ relative same-runner check (10%), described under
 
 ## How to measure
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  subgraph STEPS[" "]
-    direction LR
-    Q["A question: is X slow,<br/>or would Y be faster?"] --> P["Profile First:<br/>frame_breakdown.sh, Perf, Counters"]
-    P --> C["Make One Change"]
-  end
-  STEPS --> B{"Byte-identical?"}
-  B -- no --> R1["Not an optimization"]
-  B -- yes --> A1["ab_check.sh against the reference,<br/>with its self-control"]
-  A1 --> A2["ab_check.sh again, independently"]
-  A2 --> D{"Both runs:<br/>a gain beyond<br/>the control?"}
-  D -- yes --> ADOPT["Adopt; record the section<br/>and the number here"]
-  D -- no --> REJ["Reject; record the section<br/>and the number here"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-```
+<!-- Diagram source: images/performance/measure-steps.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/measure-steps-dark.svg"><img src="images/performance/measure-steps-light.svg" alt="How to measure: a question (is X slow, or would Y be faster?), profile first (frame_breakdown.sh, perf, counters), make one change; if the output is not byte-identical it is not an optimization; if it is, run ab_check.sh against the reference with its self-control and again independently; if both runs show a gain beyond the control, adopt it, otherwise reject it, recording the section and the number here either way"></picture>
 
 - Instruction counts (`perf stat -e instructions:u`) do not depend on host load
   and settle "did the work grow"; timings answer "is it slower", and need a quiet

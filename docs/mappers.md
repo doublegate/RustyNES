@@ -20,40 +20,8 @@ and prompt in `images/mappers/src/`.*
 
 How a board sits between the chips, hook by hook:
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
-flowchart TB
-    CPU["CPU Bus Access<br/>(read, write, every cycle)"]
-    PPU["PPU Fetches<br/>(pattern, nametable, A12)"]
-    HC["cpu_read / cpu_write at $4020-$FFFF<br/>notify_cpu_cycle every CPU cycle"]
-    HP["ppu_read / ppu_write at $0000-$1FFF<br/>nametable_fetch / nametable_write at $2000-$2FFF<br/>notify_a12 on every A12 change"]
-    MAP["the board: Box&lt;dyn Mapper&gt;<br/>banking, mirroring, IRQ counter, audio"]
-    IRQ["irq_pending"]
-    MIX["mix_audio"]
-    OR["/IRQ = mapper OR APU frame/DMC OR<br/>Vs. cabinet OR EPSM timer"]
-    CPUIRQ["CPU samples irq_level once per cycle<br/>and takes it when I is clear"]
-    APUMIX["APU: added to the 2A03 mix<br/>before the filters"]
-    CPU --> HC --> MAP
-    PPU --> HP --> MAP
-    MAP --> IRQ --> OR --> CPUIRQ
-    MAP --> MIX --> APUMIX
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class CPU,CPUIRQ cpu
-  class PPU ppu
-  class MAP,OR cartridge
-  class APUMIX apu
-```
+<!-- Diagram source: images/mappers/mapper-hooks.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mappers/mapper-hooks-dark.svg"><img src="images/mappers/mapper-hooks-light.svg" alt="Mapper hooks: CPU bus accesses (read, write, every cycle) reach the board through cpu_read and cpu_write at $4020-$FFFF and notify_cpu_cycle every CPU cycle; PPU fetches (pattern, nametable, A12) reach it through ppu_read and ppu_write at $0000-$1FFF, nametable_fetch and nametable_write at $2000-$2FFF, and notify_a12 on every A12 change. The board, Box&lt;dyn Mapper&gt;, does banking, mirroring, the IRQ counter and audio. Its irq_pending joins /IRQ = mapper OR APU frame/DMC OR Vs. cabinet OR EPSM timer, which the CPU samples once per cycle and takes when I is clear; its mix_audio is added to the 2A03 mix before the filters"></picture>
 
 The `/IRQ` line is the wired OR in `SystemBus::irq_level`
 (`crates/rustynes-core/src/bus.rs`); the hooks are the `Mapper` trait's, every one

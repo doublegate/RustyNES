@@ -11,40 +11,8 @@ v3.9.x line, then v4.0.0, then the v4.x lines. **Not established:** no hardware 
 (ADR 0043). Every forward item below carries a stable ticket ID; the Status
 section further down is the release-by-release record.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-    A["<b>v3.8.0</b> <b>Slipstream</b><br/>current, 2026-12-20"]:::release
-    B["MiSTer core v3.8.0:<br/>Phase F4c, shipped 2026-12-21"]:::mister
-    V["v3.8.1: MiSTer FDS<br/>same-cycle races fixed"]:::mister
-    C["v3.9.0: RTL freeze,<br/>parity measure, the RC pair"]:::mister
-    D["v3.9.x: distribution, signed<br/>leaderboards, v4.0 prep"]:::frontend
-    E["Hardware release (last v3.9.x):<br/>board session, device runs"]:::neutral
-    F["<b>v4.0.0</b>: enums non_exhaustive,<br/>MiSTer parity"]:::bus
-    G["v4.1-v4.5:<br/>power-user line (D33)"]:::frontend
-    H["v4.6-v4.9:<br/>agents and scale (D34)"]:::service
-    A --> B --> V --> C --> E --> F
-    A --> D --> E
-    F --> G --> H
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class A release
-  class B,V,C mister
-  class D,G frontend
-  class E neutral
-  class F bus
-  class H service
-```
+<!-- Diagram source: ../docs/images/roadmap/at-a-glance.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/roadmap/at-a-glance-dark.svg"><img src="../docs/images/roadmap/at-a-glance-light.svg" alt="The roadmap at a glance: v3.8.0 Slipstream, current, released 2026-12-20; on the MiSTer line, MiSTer core v3.8.0 (phase F4c, shipped 2026-12-21), then v3.8.1 (remediation in both repositories: MiSTer FDS races and RTL fixes, CI, figures, docs), then v3.9.0 (RTL freeze, parity measure, the RC pair); beside it v3.9.x (distribution, signed leaderboards, v4.0 prep); both lead to the hardware release (the last v3.9.x: a board session, device runs), then v4.0.0 (enums non_exhaustive, MiSTer parity), v4.1-v4.5 (the power-user line, D33) and v4.6-v4.9 (agents and scale, D34)"></picture>
 
 *What comes after v3.8.0, from [`plans/README.md`](plans/README.md) and the
 line plans; no plan gives dates, so none are drawn.*
@@ -1920,6 +1888,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-MKDOCS-NAV` | mkdocs pages outside the nav; the Material banner | S5.26 | v3.8.1 (done) |
 | `T-DOCS-MERMAID-BROWSER-CHECK` | Mermaid on the mkdocs site in a networked browser | S5.26 | v3.8.1 (done) |
 | `T-DOCS-ZENSICAL` | Move the documentation site from Material for MkDocs (end of life 2027-05-05) to Zensical; the two MkDocs hooks become a pre-build step | S5.30 | v3.8.1 (done) |
+| `T-DOCS-MERMAID-IMAGES` | Every Mermaid diagram rendered to a light and a dark SVG (dark ground `#212830`) and embedded with a `<picture>`; sources, pinned renderer and CI drift check; each diagram audited against the code at v3.8.0; the plain-text box drawings converted | S5.31 | v3.8.1 (done) |
 | `T-DOCS-FIGURE-LIGHTBOX` | A handbook figure opens in a zoomable, pannable view when clicked | S5.32 | v3.8.1 (done) |
 | `T-DOCS-API-THEME` | The API documentation (rustdoc) wears the handbook's colours, fonts and logo | S5.33 | v3.8.1 (done) |
 | `T-MISTER-DOCS-V380-CONTRADICTIONS` | Two sibling documents that contradict the code | S5.27 | v3.8.1 |

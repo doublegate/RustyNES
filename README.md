@@ -460,35 +460,8 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 | `rustynes-test-harness` | Integration tests and the accuracy oracles |
 | `rustynes-cosim` | The co-simulation oracle for the MiSTer core (outside the workspace) |
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 30, "rankSpacing": 48, "padding": 12, "wrappingWidth": 360, "curve": "basis"}}}%%
-flowchart TB
-  CORE["One Deterministic Core<br/>(rustynes-core: CPU, PPU, APU, mappers)"]
-  CORE --> D["Desktop App<br/>Windows,<br/>macOS, Linux"]
-  CORE --> W["Browser<br/>(WebAssembly)"]
-  CORE --> M["Android and<br/>iOS Apps"]
-  CORE --> L["RetroArch Core<br/>(libretro)"]
-  CORE --> T["Tools: MCP server,<br/>DAP debugger,<br/>hazard finder, test-rom"]
-  CORE -. "golden traces" .-> F["MiSTer FPGA Core<br/>(Checked Cycle<br/>by Cycle)"]
-  D ~~~ L
-  W ~~~ T
-  M ~~~ F
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class CORE bus
-  class D,W,M,L frontend
-  class F mister
-```
+<!-- Diagram source: docs/images/readme/architecture.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/architecture-dark.svg"><img src="docs/images/readme/architecture-light.svg" alt="One deterministic core, rustynes-core with the CPU, PPU, APU and mappers, feeds six hosts: the desktop app for Windows, macOS and Linux; the browser build in WebAssembly; the Android and iOS apps; the RetroArch core through libretro; the tools (MCP server, DAP debugger, hazard finder, test-rom); and, by golden traces, the MiSTer FPGA core, checked cycle by cycle"></picture>
 
 ---
 

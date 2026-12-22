@@ -1,0 +1,12 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/scheduler.md, "A frame". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 520}}
+flowchart TB
+PR["Pre-Render Line (261 NTSC, 311 PAL/Dendy)"] --> V["Visible Lines 0 to 239"]
+V --> PO["Post-Render Line 240"]
+PO --> VB["Vblank set: line 241 (291 on Dendy), dot 1;<br/>NMI if enabled"]
+VB --> PR
+PR -. "NTSC, 2C02, rendering on, odd frame:<br/>dot 339 jumps to the next frame" .-> V
+%% style: subject classes and areas (docs/images/STYLE.md)
+class PR,V,PO,VB ppu

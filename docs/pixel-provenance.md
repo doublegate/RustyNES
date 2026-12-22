@@ -27,43 +27,8 @@ code did". It is the reason this subsystem exists.
 
 Where the answer comes from:
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
-flowchart TB
-  subgraph CPU["CPU Side"]
-    direction LR
-    P1["Each instruction: its PC<br/>and cycle become the<br/>write context"]
-    P2["$4014 freezes the<br/>context for the OAM DMA"]
-  end
-  subgraph PPU["PPU Side"]
-    direction LR
-    W["Each store is stamped with<br/>who wrote it: nametable and<br/>attribute RAM, palette, OAM"]
-    F["Background fetches carry<br/>their tile and attribute<br/>addresses"]
-    X["Each Dot Emitted: A<br/>Provenance Record (When<br/>the Frame Is Armed)"]
-    W --> X
-    F --> X
-  end
-  P1 --> W
-  P2 --> W
-  X --> FR[("The Frame's<br/>Provenance Records")]
-  FR --> PAN["Pixel Provenance panel:<br/>click a pixel, or type<br/>its coordinates"]
-  PAN --> OUT["Tile, palette entry, and<br/>the CPU writes behind them"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class P2,PAN,OUT ppu
-  style CPU fill:#F9E1E4,stroke:#D7263D,color:#24242B
-  style PPU fill:#E2E9F7,stroke:#2D5FC4,color:#24242B
-```
+<!-- Diagram source: images/pixel-provenance/question-flow.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/pixel-provenance/question-flow-dark.svg"><img src="images/pixel-provenance/question-flow-light.svg" alt="Pixel provenance. CPU side: each instruction&#x27;s PC and cycle become the write context, and $4014 freezes the context for the OAM DMA. PPU side: each store is stamped with who wrote it (nametable and attribute RAM, palette, OAM) and background fetches carry their tile and attribute addresses, so each dot emitted gives a provenance record when the frame is armed. The frame&#x27;s provenance records feed the Pixel Provenance panel: click a pixel or type its coordinates to get the tile, the palette entry and the CPU writes behind them"></picture>
 
 Source: `Ppu::set_attrib_context` (the write context), the store sites in `crates/rustynes-ppu/src/ppu.rs` (`write_vram`, `write_palette`, `oam_dma_write`), `emit_pixel`, and the panel in `crates/rustynes-frontend/src/debugger/provenance_panel.rs`. The phases below describe each stage.
 

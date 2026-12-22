@@ -76,31 +76,8 @@ the project; the protocol it relies on is what the tests drive.
 
 The two front ends, and the threads they run on:
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 400, "curve": "basis"}}}%%
-flowchart TB
-  ED["Editor (A DAP Client)"] -- "requests on stdin" --> RD["Thread dap-reader"]
-  RD -- "by channel" --> SE["thread dap-session:<br/>owns the Engine and its<br/>own Nes; looks for requests<br/>every frame and at each hook"]
-  SE -- "replies and events,<br/>channel bounded at 1,024" --> WR["calling thread:<br/>numbers and writes<br/>each message"]
-  WR -- "on stdout" --> ED2["The Same Editor"]
-  GC["GDB Client"] -- "remote protocol,<br/>loopback TCP only" --> GR["Thread gdb-reader"]
-  GR -- "by channel" --> ST["GDB stub on the<br/>calling thread: owns the<br/>Engine and its own Nes"]
-  SE --> RUN["Both change only the<br/>run state: run, pause,<br/>step, breakpoints"]
-  ST --> RUN
-  ST --> RO["Memory and register<br/>writes (G, P, M, X)<br/>answer E01"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-```
+<!-- Diagram source: images/dap-debugger/threads.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/dap-debugger/threads-dark.svg"><img src="images/dap-debugger/threads-light.svg" alt="Threads of rustynes-dap. An editor (a DAP client) sends requests on stdin to thread dap-reader, which passes them by channel to thread dap-session; dap-session owns the Engine and its own Nes, looks for requests every frame and at each hook, and sends replies and events over a channel bounded at 1,024 to the calling thread, which numbers and writes each message to the same editor on stdout. A GDB client speaks the remote protocol over loopback TCP only to thread gdb-reader, which passes it by channel to the GDB stub on the calling thread, which owns the Engine and its own Nes. Both change only the run state (run, pause, step, breakpoints); the GDB stub answers memory and register writes (G, P, M, X) with E01"></picture>
 
 Each owns its own console; neither reaches a `rustynes` window. Source: `crates/rustynes-dap/src/dap.rs` (`OUT_QUEUE`, the `dap-reader` and `dap-session` threads) and `gdb.rs` (the `gdb-reader` thread, the loopback check).
 

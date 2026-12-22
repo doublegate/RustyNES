@@ -414,16 +414,29 @@ impl ScriptHost {
     #[must_use]
     pub fn drain_results(&self) -> Vec<CommResult> {
         let mut out = Vec::new();
+        // CR-01: the drained messages' bytes go back to the socket thread's
+        // inbound budget in ONE subtraction, after the loop. Returning them
+        // per message would let `ws_pending` fall under the budget partway
+        // through, so the socket thread could resume reading and keep this
+        // loop popping what it reads, with no bound on what a single call
+        // collects against a fast peer. Deferred, `ws_pending` cannot fall
+        // while the loop runs, and the socket thread reads only while it is
+        // at or under the budget, so one call returns at most the larger of
+        // the backlog it started with and `WS_INBOUND_BUDGET` plus one
+        // message (the read that crosses the budget). Reading resumes once it
+        // returns.
+        let mut released = 0usize;
         while let Ok(r) = self.result_rx.try_recv() {
-            // CR-01: hand the drained message's bytes back to the socket
-            // thread's inbound budget.
             if let CommResult::WsState {
                 message: Some(m), ..
             } = &r
             {
-                self.ws_pending.fetch_sub(m.len(), Ordering::AcqRel);
+                released += m.len();
             }
             out.push(r);
+        }
+        if released > 0 {
+            self.ws_pending.fetch_sub(released, Ordering::AcqRel);
         }
         out
     }
@@ -1820,8 +1833,17 @@ mod tests {
             url: format!("ws://127.0.0.1:{port}/"),
         })
         .unwrap();
-        // Do not drain for a while: let the socket thread run into the budget.
-        std::thread::sleep(Duration::from_millis(1500));
+        // Do not drain: let the socket thread run into the budget. Wait for
+        // it rather than for a fixed time, so a loaded runner still reaches
+        // the parked state the exact comparison below depends on.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while host.ws_pending.load(Ordering::Acquire) <= WS_INBOUND_BUDGET {
+            assert!(Instant::now() < deadline, "the budget was never reached");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Parked: give a read that would wrongly continue past the budget
+        // the time to show up before measuring.
+        std::thread::sleep(Duration::from_millis(200));
         let held = host.ws_pending.load(Ordering::Acquire);
         assert!(
             held <= WS_INBOUND_BUDGET + 64 * 1024,
@@ -1839,6 +1861,11 @@ mod tests {
                 _ => None,
             })
             .sum();
+        // Exactly what was held: `drain_results` returns the bytes to the
+        // budget only after its loop, so the parked socket thread cannot
+        // resume and add to this drain while it runs. When the bytes went
+        // back per message, this raced: a read resumed mid-drain was popped
+        // too, one 64 KiB chunk over.
         assert_eq!(first, held);
         std::thread::sleep(Duration::from_millis(300));
         assert!(

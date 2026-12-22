@@ -1,0 +1,11 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/frontend.md, "Audio architecture (the performance-pass audio engine)". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 750}}
+flowchart TB
+APU["APU: band-limited samples"] --> DR["Nes::drain_audio, once per frame (with run-ahead: the shown frame's audio)"]
+DR --> RS["Hermite resampler; ratio nudged by the queue's fill (±1%)"]
+RS --> Q["Lock-Free SPSC Ring"]
+Q --> CB["cpal Callback (start-gate, resync)"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class APU,DR,RS,Q,CB apu

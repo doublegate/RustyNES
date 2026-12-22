@@ -105,6 +105,24 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Changed
 
+- **Every diagram follows the page's light or dark theme** (`T-DOCS-MERMAID-IMAGES`).
+  GitHub draws an inline Mermaid block in its own frame and ignores the diagram's
+  background, so on a dark page the diagrams showed light nodes in a box. The 43
+  diagrams in 25 documents are now Mermaid sources (`docs/images/<document>/<name>.mmd`)
+  rendered to a light and a dark SVG and embedded with a `<picture>`, as the plots are;
+  the dark version sits on GitHub's darker gray, `#212830` (the plots keep `#262C36`).
+  Four box drawings in plain text became diagrams too (`android.md`, `ios.md`,
+  `cheevos-browser.md`, the NAT states in `netplay-webrtc.md`). Every diagram was
+  checked against the code at v3.8.0 and corrected where it had drifted, among them:
+  the menu bar (BasicBot under Analysis), the release gates (no CI job runs
+  markdownlint; Auto Release makes the tag, and the site deploys on a push to main that
+  touches the site or the code), the MCP server's tool lists (`resume` is no longer
+  shown among the calls allowed while a run is going), the browser's
+  battery-save states, the service worker's first visit, the netplay tick's steps
+  2b, 3c and 3d, the DMC abort on a put cycle, the hazard finder's patterns, and the
+  network threads behind the window thread. `python3 docs/images/render_mermaid.py`
+  renders them with a pinned renderer (`docs/images/mermaid-cli/`), and a new CI job
+  fails if a committed SVG differs from a fresh render or an inline block comes back.
 - **The README banner has a transparent background**, so it sits on GitHub's
   default dark and dark-dimmed pages without a box. Its near-black
   background (`#000313`), the counters inside the lettering included, is fully
@@ -225,6 +243,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Fixed
 
+- **A script's WebSocket inbox stays inside its 4 MiB budget while it is
+  drained.** The frame thread handed each drained message's bytes back to the
+  budget one at a time, so partway through a drain the socket thread could resume
+  reading and the same drain kept collecting what it read, with no bound against a
+  fast server. The bytes now go back once, after the drain. This also made a
+  frontend test flaky on macOS CI (it drained one 64 KiB message more than it had
+  measured as held); the test now waits for the budget instead of sleeping a fixed
+  time, and checks the drain exactly again.
 - **The web demo drew no picture in Chrome's WebGPU.** The display shader
   (and the NTSC, hqx and xBRZ shaders) called `textureSample` after the
   per-pixel letterbox return, which WGSL allows only in uniform control flow:

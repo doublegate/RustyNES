@@ -179,6 +179,21 @@ class Stage(unittest.TestCase):
             self.assertIn("![F](f-light.svg#only-light)![F](f-dark.svg#only-dark)", out)
             self.assertEqual(config.read_text(), (root / "mkdocs.yml").read_text())
 
+    def test_the_renderers_node_modules_is_not_staged(self) -> None:
+        # v3.8.1: `npm ci --prefix docs/images/mermaid-cli` installs the Mermaid
+        # renderer under docs/; its demo pages fetch from CDNs and would fail the
+        # third-party-asset check, and the copy alone was hundreds of megabytes.
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            docs = root / "docs"
+            _tree(docs, ["index.md", "images/mermaid-cli/node_modules/x/demo.md"])
+            (docs / "images/mermaid-cli/package.json").write_text("{}\n", encoding="utf-8")
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            BUILD.stage(root / "mkdocs.yml", root / "stage")
+            staged = root / "stage" / "docs" / "images" / "mermaid-cli"
+            self.assertTrue((staged / "package.json").exists())
+            self.assertFalse((staged / "node_modules").exists())
+
     def test_refuses_a_config_that_sets_site_dir(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)

@@ -1,0 +1,24 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/mappers.md, "Purpose". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 520}}
+flowchart TB
+  CPU["CPU Bus Access<br/>(read, write, every cycle)"]
+  PPU["PPU Fetches<br/>(pattern, nametable, A12)"]
+  HC["cpu_read / cpu_write at $4020-$FFFF<br/>notify_cpu_cycle every CPU cycle"]
+  HP["ppu_read / ppu_write at $0000-$1FFF<br/>nametable_fetch / nametable_write at $2000-$2FFF<br/>notify_a12 on every A12 change"]
+  MAP["the board: Box&lt;dyn Mapper&gt;<br/>banking, mirroring, IRQ counter, audio"]
+  IRQ["irq_pending"]
+  MIX["mix_audio"]
+  OR["/IRQ = mapper OR APU frame/DMC OR<br/>Vs. cabinet OR EPSM timer"]
+  CPUIRQ["CPU samples irq_level once per cycle<br/>and takes it when I is clear"]
+  APUMIX["APU: added to the 2A03 mix<br/>before the filters"]
+  CPU --> HC --> MAP
+  PPU --> HP --> MAP
+  MAP --> IRQ --> OR --> CPUIRQ
+  MAP --> MIX --> APUMIX
+%% style: subject classes and areas (docs/images/STYLE.md)
+class CPU,CPUIRQ cpu
+class PPU ppu
+class MAP,OR cartridge
+class APUMIX apu

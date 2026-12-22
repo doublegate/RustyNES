@@ -282,46 +282,8 @@ releases it; the closure works on the copy. A guard held across the egui pass
 would block the emulation thread for the whole UI build and, because the mutex is
 not reentrant, deadlock as soon as a panel called a helper that locks.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  subgraph IN["Input"]
-    direction LR
-    EV["Window Thread:<br/>Input Events, Gamepad Pump"] --> SI["SharedInput<br/>(Lock-Free)"]
-    SI --> LATCH["Emulation Thread:<br/>Late Input Latch"]
-    PACE["Emulation Thread:<br/>Pacer"] --> LATCH
-  end
-  IN --> RUN["Nes::run_frame (+ run-ahead),<br/>under the EmuHandle lock"]
-  subgraph VID["Video Path"]
-    direction TB
-    COPY["Window Thread:<br/>Short Lock, Copy the Framebuffer"] --> SH["Shader passes,<br/>egui shell on the copy"]
-    SH --> PRES["Present"]
-  end
-  subgraph AUD["Audio Path"]
-    direction TB
-    RING["Sample Ring (SPSC)"] --> CB["cpal Callback"]
-  end
-  RUN -- "EmuFrame event" --> VID
-  RUN --> AUD
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class EV,SI,LATCH,PACE,COPY,SH,PRES frontend
-  class RUN bus
-  class RING,CB apu
-  style IN fill:#E6E4F0,stroke:#4F3C93,color:#24242B
-  style VID fill:#E6E4F0,stroke:#4F3C93,color:#24242B
-  style AUD fill:#DFEEE6,stroke:#17874A,color:#24242B
-```
+<!-- Diagram source: images/frontend/threading.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/threading-dark.svg"><img src="images/frontend/threading-light.svg" alt="The native threading model. Input: the window thread&#x27;s input events and gamepad pump write SharedInput (lock-free), which the emulation thread latches late, paced by its pacer. Nes::run_frame (plus run-ahead) runs under the EmuHandle lock; an EmuFrame event starts the video path (the window thread takes a short lock and copies the framebuffer, shader passes and the egui shell draw on the copy, then present) and the audio path is the SPSC sample ring read by the cpal callback"></picture>
 
 A frame's path: the window thread publishes input to `SharedInput`; the
 emulation thread, paced, latches it as late as it can, runs the frame (and any
@@ -407,27 +369,8 @@ is `request_redraw()` → `RedrawRequested` on rAF.)
 
 ## Audio architecture (the performance-pass audio engine)
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 600, "curve": "basis"}}}%%
-flowchart TB
-  APU["APU: band-limited samples"] --> DR["Nes::drain_audio, once per frame (with run-ahead: the shown frame's audio)"]
-  DR --> RS["Hermite resampler; ratio nudged by the queue's fill (±1%)"]
-  RS --> Q["Lock-Free SPSC Ring"]
-  Q --> CB["cpal Callback (start-gate, resync)"]
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class APU,DR,RS,Q,CB apu
-```
+<!-- Diagram source: images/frontend/audio-path.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/audio-path-dark.svg"><img src="images/frontend/audio-path-light.svg" alt="The audio path: the APU&#x27;s band-limited samples; Nes::drain_audio once per frame (with run-ahead, the shown frame&#x27;s audio); a Hermite resampler whose ratio is nudged by the queue&#x27;s fill, within 1%; a lock-free SPSC ring; the cpal callback with its start gate and resync"></picture>
 
 - cpal opens an output stream at the configured `[audio] sample_rate` when
   the device supports it (falling back to the device default).
@@ -2985,28 +2928,8 @@ and since v3.8.0 a movie, TAStudio or netplay leaves the player's save alone. Th
 service worker (`web/sw.js`) makes the page installable and playable offline, and
 since v3.8.0 a visit runs the current version:
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-sequenceDiagram
-  participant B as Browser
-  participant W as Service worker
-  participant S as Server
-  %% style: PAPER behind the messages (docs/images/STYLE.md)
-  rect rgb(248, 249, 251)
-    B->>W: open the page
-    W->>S: fetch the page (no-cache)
-    Note over W: meanwhile, look up the last<br/>complete version in its cache
-    Note over B,S: Case 1: the server answers within 3 s
-    S-->>W: the current page
-    W-->>B: the current page
-    Note over W: cache this version once<br/>all its files are in
-    Note over B,S: Case 2: offline, an error, or more than 3 s
-    W-->>B: the stored page
-    S-->>W: a late answer
-    Note over W: kept ready for the next visit
-  %% style: PAPER behind the messages (docs/images/STYLE.md)
-  end
-```
+<!-- Diagram source: images/frontend/browser-build.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/browser-build-dark.svg"><img src="images/frontend/browser-build-light.svg" alt="Sequence between the browser, the service worker and the server: the browser opens the page; the worker fetches it with no-cache and meanwhile looks up the last complete version in its cache. With no complete version cached yet, the worker waits for the server however long it takes and passes the page on (offline: an error). With one cached: if the server answers within 3 s, the current page goes to the browser and the worker caches that version once all its files are in; offline, on an error or after more than 3 s, the browser gets the stored page, and a late answer is kept ready for the next visit"></picture>
 
 ![Wireframe of the browser build: the page's ROM and FDS BIOS pickers around the canvas, which draws the same egui menu bar and status bar (with the amber "Saving is off: load the game again" notice), the touch controls and Power Pad, the Lua panel and the share link; beside it, the Netplay (browser) window with its signalling server, room code and roles, and the list of what the browser build has and leaves out](images/frontend/web-layout.png)
 
@@ -3334,28 +3257,8 @@ desktop `.sav`. The decisions are in
 compiled on wasm32 and natively under `cfg(test)`, so every rule is tested
 headless; `wasm_idb` only moves the bytes.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-stateDiagram-v2
-  [*] --> Off
-  Off --> Pending: a battery cartridge loads
-  Pending --> Armed: the stored save is read and accepted
-  Pending --> Off: unreadable, wrong length, or stale
-  Armed --> Armed: write when the bytes changed
-  Armed --> Off: another ROM, or a session starts
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-```
+<!-- Diagram source: images/frontend/browser-saves.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/browser-saves-dark.svg"><img src="images/frontend/browser-saves-light.svg" alt="State diagram of battery saves in the browser: from Off, a battery cartridge loading goes to Pending; Pending goes to Armed when a stored save is read and accepted or there is none, and back to Off when it is unreadable or the wrong length, or when a cartridge without a battery loads or a session starts; Armed writes when the bytes changed, goes back to Pending when another battery cartridge loads, and to Off when a cartridge without a battery loads or a session starts"></picture>
 
 The state machine of `web_battery` (`State::Off`, `Pending`, `Armed`). In
 `Pending` emulation waits for the read. In `Armed` the save is compared every 60

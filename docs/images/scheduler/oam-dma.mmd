@@ -1,0 +1,15 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/scheduler.md, "The DMA engine". Render: python3 docs/images/render_mermaid.py
+stateDiagram-v2
+[*] --> Halt: $4014, on a read cycle
+Halt --> Align: wrong get/put phase
+Halt --> Get: phase right
+Align --> Get
+Get --> Put
+Put --> Get: fewer than 256 bytes
+Put --> [*]: 256 bytes copied
+Get --> DmcSteal: a DMC fetch lands
+DmcSteal --> Get: OAM resumes
+%% style: subject classes and areas (docs/images/STYLE.md)
+class DmcSteal apu
