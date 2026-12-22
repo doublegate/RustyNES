@@ -1,7 +1,9 @@
 # RustyNES hosted services
 
-One Cloudflare Worker (since v3.4.0, `T-HOSTED-NETPLAY` and `T-RA-PROXY`) that
-gives the RustyNES clients five things they cannot get from a static page:
+One Cloudflare Worker (since v3.4.0, `T-HOSTED-NETPLAY` and `T-RA-PROXY`; the
+spectate relay v3.7.0, `T-NETPLAY-EDGE-SPECTATE`; challenges v3.8.0,
+`T-GHOST-RACE`) that gives the RustyNES clients five things they cannot get
+from a static page:
 
 | Route | What it is | Source |
 | --- | --- | --- |

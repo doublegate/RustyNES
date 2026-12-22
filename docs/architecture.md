@@ -221,8 +221,9 @@ The core is single-threaded and owned by one host thread at a time.
   emulation thread is paused (`EmuControl::set_netplay_paused`), so only one
   thread drives the core, and the window thread owns the peer's UDP socket;
   `rc_client` is single-threaded, so the window thread drives it for each
-  published frame (`emu_thread.rs`, the module notes). Their HTTPS and WebSocket
-  traffic, to the hosted service and RetroAchievements, runs on worker threads that the window thread reaches by channel:
+  published frame (`emu_thread.rs`, the module notes). Their HTTPS and
+  WebSocket traffic, to the hosted service and RetroAchievements, runs on
+  worker threads that the window thread reaches by channel:
   `netplay-signal` (the lobby's signalling, `signaling_client.rs`),
   `netplay-edge` (the spectate relay, `edge_client.rs`), `ra-http` (every
   `rc_client` server call, `rustynes-cheevos/src/http.rs`) and `ra-badge` (the

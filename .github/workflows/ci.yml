@@ -1665,15 +1665,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-      - name: markdownlint-cli 0.50.1, every tracked .md
+      - name: markdownlint-cli at the pre-commit pin, every tracked Markdown file
         env:
           NPM_CONFIG_IGNORE_SCRIPTS: "true"
-        # `git ls-files` so build output and untracked scratch are never linted.
+        # The version is read from .pre-commit-config.yaml, so the hook and this
+        # job cannot drift apart. `git ls-files` so build output and untracked
+        # scratch are never linted; the patterns are the hook's `markdown` type
+        # (none but `.md` is tracked today). The list goes through a file so a
+        # failing `git ls-files` fails the step rather than leaving a short list.
         run: |
-          mapfile -d '' files < <(git ls-files -z '*.md')
+          ver=$(awk '/igorshubovych\/markdownlint-cli/ {f=1; next} f && /rev:/ {sub(/^v/, "", $2); print $2; exit}' .pre-commit-config.yaml)
+          test -n "$ver"
+          echo "markdownlint-cli $ver (from .pre-commit-config.yaml)"
+          git ls-files -z -- '*.md' '*.MD' '*.markdown' '*.mdown' '*.mkd' '*.mkdn' > "$RUNNER_TEMP/md-files"
+          mapfile -d '' files < "$RUNNER_TEMP/md-files"
           echo "${#files[@]} tracked Markdown files"
           test "${#files[@]}" -gt 0
-          npx --yes markdownlint-cli@0.50.1 --config .markdownlint.json -- "${files[@]}"
+          npx --yes "markdownlint-cli@$ver" --config .markdownlint.json -- "${files[@]}"
 
   ci-success:
     name: CI success

@@ -219,8 +219,8 @@ not the winit thread:
 - **Netplay runs synchronously on the winit thread** (it owns the
   `UdpSocket`); while a session is active the emu thread is paused so the two
   never both drive the core. **RetroAchievements stays on the winit thread**
-  (`rc_client` is single-threaded C). Their HTTPS and WebSocket traffic does
-  not run there: the lobby signalling, the spectate relay, `rc_client`'s server calls and the
+  (`rc_client` is single-threaded C). Their HTTPS and WebSocket traffic
+  does not run there: the lobby signalling, the spectate relay, `rc_client`'s server calls and the
   badge downloads run on the `netplay-signal`, `netplay-edge`, `ra-http` and
   `ra-badge` worker threads, reached by channel
   ([`architecture.md`](architecture.md#concurrency-model)).

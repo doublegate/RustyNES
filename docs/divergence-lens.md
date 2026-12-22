@@ -73,8 +73,9 @@ the caller acts on it.
   cannot be distinguished from "they agreed";
 - the coarse detector and the fine localiser disagree — the detector found a
   diverging frame and the pixel or cycle diff found nothing in it;
-- on the audio path only, a re-run kept no mix trace, or the two traces do not
-  start on the same CPU cycle or one was truncated (the two untested guards
+- on the audio path only, a re-run kept no mix trace; or the two traces do not
+  start on the same CPU cycle, or one was truncated (these last two are the
+  untested guards
   [below](#two-guards-that-are-not-tested-and-are-kept-anyway)).
 
 Each case is a `return ...::Inconclusive` in `crates/rustynes-probe/src/divergence.rs`
