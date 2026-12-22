@@ -311,7 +311,7 @@ def checked_pairs() -> list[tuple[str, str, str, str, float]]:
         ),
         ("mermaid: gray-500 edge on GitHub dark", "gray-500", RAMP["gray"][500], GITHUB_DARK, 3.0),
     ]
-    return pairs + dark_checked_pairs()
+    return pairs + dark_checked_pairs() + mermaid_dark_pairs()
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +629,85 @@ def save_light_dark(fig, stem, **kwargs) -> None:  # noqa: ANN001
     unknown = write_dark(light)  # writes no twin when a color is refused
     if unknown:
         raise SystemExit(f"{light}: colors outside the palette: {sorted(unknown)}")
+
+
+# ---------------------------------------------------------------------------
+# Mermaid's dark version (STYLE.md, "Mermaid"; v3.8.1, T-DOCS-MERMAID-IMAGES).
+# ---------------------------------------------------------------------------
+
+# The Mermaid diagrams' dark ground is GitHub's darker gray, not the plots'
+# DARK_PAPER: a deliberate exception for the diagrams only (maintainer,
+# 2026-12-21). The plots stay on DARK_PAPER.
+MERMAID_DARK = "#212830"
+
+# Light color -> dark color for a Mermaid diagram's theme and its `style`,
+# `classDef` and `linkStyle` lines. Unlike DARK_MAP, the box fills, the 200
+# and 300 tints and WHITE are absent: a node drawn in one of them keeps its
+# fill and text color (render_mermaid.py maps only its border, which sits on
+# the ground), as the plots keep their tints. Everything that sits on the
+# ground maps: PAPER to
+# MERMAID_DARK, the 50 tints to the dark ramp's 50 bands (gray-50 to
+# DARK_PANEL), INK to DARK_INK, the 500, 700 and 900 lines and texts to the
+# dark ramp's.
+MERMAID_DARK_MAP: dict[str, str] = {}
+for _name, _steps in RAMP.items():
+    for _step in (50, 500, 700, 900):
+        MERMAID_DARK_MAP[_steps[_step].upper()] = DARK_RAMP[_name][_step].upper()
+MERMAID_DARK_MAP.update(
+    {
+        PAPER: MERMAID_DARK,
+        INK: DARK_INK,
+        INK_SOFT: DARK_INK_SOFT,
+        INK_ON_TINT: INK_ON_TINT,  # text on a pastel stays dark
+        RAMP["gray"][50]: DARK_PANEL,
+    }
+)
+MERMAID_DARK_MAP = {k.upper(): v.upper() for k, v in MERMAID_DARK_MAP.items()}
+
+# A Mermaid line whose fill is one of these keeps its fill and text color in the
+# dark version (a pastel box with dark text reads on both grounds); only its
+# border maps, since the border sits against the ground.
+MERMAID_KEEP_FILLS: set[str] = {
+    *(f.upper() for f in BOX.values()),
+    *(RAMP[n][s].upper() for n in RAMP for s in (200, 300)),
+    *(RAMP[n][500].upper() for n in RAMP if ON_500[n] == INK),
+    WHITE,
+}
+
+
+def mermaid_dark_pairs() -> list[tuple[str, str, str, str, float]]:
+    """The pairs a dark Mermaid diagram draws on MERMAID_DARK."""
+    g = MERMAID_DARK
+    pairs = [
+        ("mermaid dark: DARK_INK on the ground", "DARK_INK", DARK_INK, g, 4.5),
+        ("mermaid dark: DARK_INK_SOFT on the ground", "DARK_INK_SOFT", DARK_INK_SOFT, g, 4.5),
+        ("mermaid dark: DARK_INK on DARK_PANEL", "DARK_INK", DARK_INK, DARK_PANEL, 4.5),
+        ("mermaid dark: gray-500 edge on the ground", "gray-500", DARK_RAMP["gray"][500], g, 3.0),
+        ("mermaid light: gray-500 edge on PAPER", "gray-500", RAMP["gray"][500], PAPER, 3.0),
+        # sequenceNumberColor: the autonumber digit on its gray-500 badge.
+        (
+            "mermaid: INK_ON_TINT on the gray-500 badge",
+            "INK_ON_TINT",
+            INK_ON_TINT,
+            RAMP["gray"][500],
+            4.5,
+        ),
+        (
+            "mermaid dark: INK_ON_TINT on the dark gray-500 badge",
+            "INK_ON_TINT",
+            INK_ON_TINT,
+            DARK_RAMP["gray"][500],
+            4.5,
+        ),
+    ]
+    for name in BASE:
+        d = DARK_RAMP[name]
+        pairs += [
+            (f"mermaid dark: {name}-500 border on the ground", "500", d[500], g, 3.0),
+            (f"mermaid dark: {name}-700 border on the ground", "700", d[700], g, 3.0),
+            (f"mermaid dark: DARK_INK on {name}-50 area", "DARK_INK", DARK_INK, d[50], 4.5),
+        ]
+    return pairs
 
 
 def dark_checked_pairs() -> list[tuple[str, str, str, str, float]]:

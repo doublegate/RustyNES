@@ -1,0 +1,12 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/netplay-webrtc.md, "2.5 Native UDP rendezvous" (from the ASCII drawing, v3.8.1). Render: python3 docs/images/render_mermaid.py
+stateDiagram-v2
+[*] --> Registering
+Registering --> Discovering: connect to signaling, join or host the room
+Discovering --> Exchanging: STUN, learn our public reflexive address (§2.1)
+Exchanging --> Punching: send and receive PublicAddr over signaling
+Punching --> Synced: send Sync packets at the peer's public address (§2.2)
+Punching --> Relaying: symmetric NAT, the punch times out, TURN configured
+Relaying --> Synced
+%% style: subject classes and areas (docs/images/STYLE.md)

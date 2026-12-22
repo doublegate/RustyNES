@@ -22,7 +22,8 @@ them:
 | [`render_graphs.py`](render_graphs.py) | renders each Graphviz `.dot` to its light and dark SVG |
 | [`dark_svg.py`](dark_svg.py) | writes the dark copy of a hand-drawn light SVG |
 | [`check_markers.py`](check_markers.py) | checks that every arrowhead in an SVG has its line's color |
-| [`apply_mermaid_style.py`](apply_mermaid_style.py) | gives every Mermaid diagram in the given Markdown files the init directive and the subject classes |
+| [`apply_mermaid_style.py`](apply_mermaid_style.py) | gives every Mermaid source (`<document>/<name>.mmd`) its subject `class` and area `style` lines, and its node names title case |
+| [`render_mermaid.py`](render_mermaid.py) | renders each Mermaid source to its light and dark SVG with the pinned renderer in [`mermaid-cli/`](mermaid-cli/package.json); `--check` is the CI drift check |
 | [`check_subject_colors.py`](check_subject_colors.py) | lists, per SVG, each box that names a subject with its fill and stroke, and flags any drawn in another subject's colors |
 | [`title_case.py`](title_case.py) | the title-case rule below, as code |
 | [`check_title_case.py`](check_title_case.py) | lists every text of every figure (blueprints, plots, Graphviz, Mermaid) with its role and fails on any title-role text not in title case (`--csv` writes the inventory) |
@@ -233,9 +234,10 @@ series and subjects apart. A line style or hatching is used only where it means 
 DejaVu is free (the Bitstream Vera license plus public-domain changes, a permissive license like the
 OFL), ships with most Linux systems and with matplotlib, and has a large x-height and open counters,
 which keep small labels legible. Verdana, which Windows and macOS ship, has nearly the same proportions,
-so an SVG that a browser draws with the fallback keeps its layout. Mermaid diagrams take Mermaid's own
-stack ("trebuchet ms", verdana, arial, sans-serif): Mermaid refuses a comma-separated `fontFamily` in
-its init directive and falls back to a serif.
+so an SVG that a browser draws with the fallback keeps its layout. Mermaid diagrams take `FONT_SANS`
+too since v3.8.1: their renders are measured in it (an init directive refused the comma-separated
+stack, so the inline blocks had Mermaid's own, "trebuchet ms", verdana, arial; the renderer's
+configuration file takes it).
 
 **Where the scripts find the files.** `chrome_fixes.py` and `check_alignment.py` measure text with the
 DejaVu TrueType files, found by `palette.font_file()`: `$RUSTYNES_FONT_DIR` first, then fontconfig
@@ -500,20 +502,86 @@ SVG from each `.dot`.
 
 ## Mermaid
 
-Mermaid diagrams start with this init directive (mkdocs-material rejects YAML front matter in Mermaid
-blocks, so the directive is the one form both GitHub and the site accept; `apply_mermaid_style.py`
-moves a front matter `config:` into it). Options a diagram already sets are kept beside
-`themeVariables` in the same directive. A flowchart's directive also carries the spacing
-`"flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}`;
-a diagram's own `flowchart` options (a wider `wrappingWidth`, say) win over these.
+Since v3.8.1 (`T-DOCS-MERMAID-IMAGES`) a diagram is never an inline ```` ```mermaid ```` block.
+GitHub draws such a block in its own frame and ignores the diagram's background, so it could not
+follow the page theme the way the plots do: a white box sat on GitHub's dark pages. Each diagram is
+a source, `docs/images/<document>/<name>.mmd`, rendered by [`render_mermaid.py`](render_mermaid.py)
+to `<name>-light.svg` and `<name>-dark.svg` beside it and embedded with the same one-line
+`<picture>` as the plots ("Light and dark versions"), under an HTML comment that names the source.
+`render_mermaid.py --check` (the `mermaid` job in CI) renders every source again and fails on any
+SVG that differs from its commit, a source no `<picture>` embeds by a path that resolves from its
+document, a rendered pair whose source is gone, or a living Markdown file that still holds an
+inline block (the frozen trees, `docs/archive/`, `to-dos/archive/` and `to-dos/plans/`, are not
+read).
+
+- **The source carries no init directive, front matter or `classDef`** (the render refuses one).
+  `render_mermaid.py` gives it the theme through the
+  renderer's configuration file: theme `base`, the classic look (Mermaid 12 otherwise draws `neo`,
+  with drop shadows), the `themeVariables` below, the flowchart spacing
+  `{"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 280, "curve": "basis"}`,
+  and `FONT_SANS` (a configuration file takes the comma-separated stack an init directive refused).
+  A diagram's own options go on a `%% config: {...}` comment line in its source (a wider
+  `wrappingWidth`, say) and win. 280 is the 220 of the inline blocks scaled for DejaVu Sans, about a
+  quarter wider than the `trebuchet ms` GitHub measured in: at 220 a line written to fit broke in two.
+- **The eleven classes are added at render time**, so they are defined once, in
+  `apply_mermaid_style.classdefs()`; a source holds only its `class` and `style` lines, which
+  `apply_mermaid_style.py` writes (run it with no argument for every source, `--check` to change
+  nothing).
+- **The dark version is the same source with its colors mapped**, not a second drawing: every color
+  in the theme and on a `style`, `classDef`, `linkStyle` or `rect rgb()` line goes through
+  `palette.MERMAID_DARK_MAP`, except on a line whose fill is a pastel box (a subject box fill, a 200
+  or 300 tint, a light 500, WHITE; `palette.MERMAID_KEEP_FILLS`), which keeps its fill and text, as
+  the plots keep their tints, while its border maps, since it sits against the ground (the wine
+  MiSTer box's maroon 700 would be 1.08:1 on the dark ground). A value that is not a 6-digit hex on
+  such a line (a 3- or 8-digit hex, `rgb()`, a named color) stops the run. PAPER becomes the dark ground, INK `DARK_INK`, gray 50 `DARK_PANEL`,
+  a 50 tint the dark ramp's 50 band, a 500, 700 or 900 the dark ramp's step. A color in neither table
+  stops the run.
+- **The dark ground is `#212830`** (`palette.MERMAID_DARK`), GitHub's darker gray, not the plots'
+  `#262C36`: a deliberate exception for the Mermaid diagrams only (maintainer, 2026-12-21). Edge
+  labels, group backgrounds and the canvas all take it, so no label box shows on the dark page. Its
+  pairs are in the Contrast table (`mermaid dark:`).
+- **The renderer is pinned** in [`mermaid-cli/package-lock.json`](mermaid-cli/package-lock.json):
+  `@mermaid-js/mermaid-cli` 12.2.0 with Mermaid 12.3.0 (an `overrides` entry), and the headless
+  Chrome its Puppeteer 25.19.0 pins (158.0.8127.88). Install with `npm ci --prefix
+  docs/images/mermaid-cli --ignore-scripts` and `docs/images/mermaid-cli/node_modules/.bin/puppeteer
+  browsers install chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. Text is measured in the
+  font the browser finds for `FONT_SANS`, so the fonts installed decide the layout: render with
+  DejaVu Sans installed, as CI does (`fonts-dejavu-core`). The rendering settings that change a
+  text's measured box come from [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) (unhinted,
+  greyscale), not the machine: with Ubuntu's default hinting the CPU-cycle sequence diagram came
+  out 14 px taller on the CI runner. A render that takes over 180 s is given up and named. Two renders on one machine are byte for
+  byte the same: each SVG's id is fixed (`<document>-<name>-<theme>`), rough.js, which Mermaid 12 uses
+  for some shapes (the stadium), is seeded (`handDrawnSeed`: unseeded, the netplay tick's two
+  stadiums came out different on every render), and the script replaces only
+  Mermaid's `width="100%"` with the drawing's pixel size (so GitHub shows it at its size instead of
+  stretching it to the column) and strips trailing spaces.
+  No font is embedded (DejaVu Sans would add about 190 KB to every SVG), so a reader without it
+  sees the next family in `FONT_SANS`; each SVG lets its labels overflow their measured box
+  (`foreignObject{overflow:visible}`) so a wider face runs a few pixels past the text box instead
+  of losing its last letters.
+- **Labels are HTML** (`htmlLabels`, Mermaid's default, drawn in a `foreignObject`): browsers show
+  them inside an `<img>`, `<br/>` and `<b>` work, and the text wraps at `wrappingWidth`. In a label,
+  `#` is written `#35;` and a semicolon in a sequence diagram's message ends the statement.
+
+The theme variables (light; `apply_mermaid_style.THEME_VARIABLES`):
 
 ```text
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
+background #F8F9FB, primaryColor #EFEFF1, primaryBorderColor #58575E, primaryTextColor #24242B,
+secondaryColor #F1EFF9, secondaryBorderColor #5C547E, tertiaryColor #FDF4DF,
+tertiaryBorderColor #7E5D0F, lineColor #8E8D98, textColor #24242B, edgeLabelBackground #F8F9FB,
+clusterBkg #F8F9FB, clusterBorder #58575E, titleColor #24242B, noteBkgColor #FDF4DF,
+noteBorderColor #7E5D0F, noteTextColor #24242B, actorBkg #E6E4F0, actorBorder #4F3C93,
+actorTextColor #24242B, actorLineColor #8E8D98, signalColor #8E8D98, signalTextColor #24242B,
+labelBoxBkgColor #F1EFF9, labelBoxBorderColor #5C547E, labelTextColor #24242B,
+loopTextColor #24242B, activationBkgColor #F1EFF9, activationBorderColor #5C547E,
+labelBackgroundColor #F8F9FB, stateLabelColor #24242B, compositeBackground #F8F9FB,
+compositeTitleBackground #EFEFF1, altBackground #EFEFF1, stateBkg #EFEFF1,
+transitionColor #8E8D98, transitionLabelColor #24242B, sequenceNumberColor #25252C
 ```
 
-Flowcharts and state diagrams end with these eleven class definitions (the ten subjects and the
-current release), copied identically into every diagram, and one `class` line per subject naming its
-nodes or states. They are the blueprints' subject box fills (palette `BOX`), so a CPU node is the
+Flowcharts and state diagrams get these eleven class definitions (the ten subjects and the
+current release), added by `render_mermaid.py` to every diagram, and the source holds one `class`
+line per subject naming its nodes or states. They are the blueprints' subject box fills (palette `BOX`), so a CPU node is the
 same red in a diagram and in a blueprint:
 
 ```text
@@ -536,8 +604,8 @@ reads brown. The `refused` class's vermilion 700 is a thin line, not a fill.
 The rules (ART-DIRECTION 2.8, applied 2026-12-20):
 
 - **Every node with a subject takes a class.** The keywords pick most of them; `NODE_OVERRIDES` in
-  `apply_mermaid_style.py` records the per-diagram decisions (a key `file.md#n` scopes one to the
-  file's n-th diagram). A node with no subject stays the default gray.
+  `apply_mermaid_style.py` records the per-diagram decisions, keyed by the source's path under
+  `docs/images/` (`"<document>/<name>.mmd"`). A node with no subject stays the default gray.
 - **Subgraphs are areas, so they take the 50 tint, never the box fill.** A subject subgraph gets
   `style X fill:<50>,stroke:<500>,color:#24242B` (for example `fill:#F9E1E4,stroke:#D7263D` for the
   CPU); a neutral subgraph is PAPER with the gray 700 border `#58575E`.
@@ -556,12 +624,20 @@ The rules (ART-DIRECTION 2.8, applied 2026-12-20):
   with invisible `~~~` links. Never shorten a label or shrink text to make a diagram fit.
 - **Shapes by role,** one per role in every diagram: a process is a rectangle, a real yes/no
   decision a diamond, a data store a cylinder, start and end a stadium, a lock or mutex a hexagon.
+- **A labelled edge stays off a tinted area.** An edge label has a box in the ground color, so on a
+  subject subgraph's tint it shows as a patch: an area that holds labelled edges stays PAPER (an
+  override to no subject), or the edges move outside it.
+- **A layout-only wrapper** (a subgraph that only arranges a row of boxes) is drawn in the ground
+  color, fill and border (`WRAPPER` in `NODE_STYLES`), so it does not read as a group.
+- **Answers go on the edges.** A decision's yes and no are edge labels, not words inside the box it
+  leads to; a sequence diagram's cases are full-width notes (an `alt` frame centers its label on a
+  lifeline, which runs through the text).
 
-Light node fills with dark text and mid-gray `#8E8D98` edges read on both GitHub themes (edges are
-3:1 or more on white and on `#262C36`). The wine `mister` class carries WHITE text. Edge labels and
-group titles sit on PAPER boxes, never on the page itself. In a sequence diagram the message text
-would sit on the page, so the body is wrapped in `rect rgb(248, 249, 251)` ... `end` to give it a
-PAPER background. Mermaid ships one version only: the same diagram has to read on both themes.
+The canvas is PAPER in the light version and `#212830` in the dark one, so edge labels, group titles
+and sequence-diagram messages sit on the diagram's own ground, never on the page (the inline blocks
+wrapped a sequence body in `rect rgb(248, 249, 251)` for that; the renders need no such wrapper).
+Light node fills with dark text and mid-gray `#8E8D98` edges read on both grounds (edges 3.11:1 on
+PAPER, 4.55:1 on `#212830`). The wine `mister` class carries WHITE text in both versions.
 
 ## Contrast
 
@@ -842,14 +918,55 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | dark: orange-700 text on DARK_PAPER (`#F5891F` on `#262C36`) | 5.67 | 4.5 | pass |
 | dark: DARK_INK on orange-50 band (`#E6EDF3` on `#3F3733`) | 9.84 | 4.5 | pass |
 | dark: INK_ON_TINT on orange-200 area (`#25252C` on `#FBCDA1`) | 10.40 | 4.5 | pass |
+| mermaid dark: DARK_INK on the ground (`#E6EDF3` on `#212830`) | 12.60 | 4.5 | pass |
+| mermaid dark: DARK_INK_SOFT on the ground (`#9DA7B3` on `#212830`) | 6.10 | 4.5 | pass |
+| mermaid dark: DARK_INK on DARK_PANEL (`#E6EDF3` on `#2E333D`) | 10.73 | 4.5 | pass |
+| mermaid dark: gray-500 edge on the ground (`#8E8D98` on `#212830`) | 4.55 | 3 | pass |
+| mermaid light: gray-500 edge on PAPER (`#8E8D98` on `#F8F9FB`) | 3.11 | 3 | pass |
+| mermaid: INK_ON_TINT on the gray-500 badge (`#25252C` on `#8E8D98`) | 4.65 | 4.5 | pass |
+| mermaid dark: INK_ON_TINT on the dark gray-500 badge (`#25252C` on `#8E8D98`) | 4.65 | 4.5 | pass |
+| mermaid dark: red-500 border on the ground (`#DA374D` on `#212830`) | 3.29 | 3 | pass |
+| mermaid dark: red-700 border on the ground (`#E5707F` on `#212830`) | 4.93 | 3 | pass |
+| mermaid dark: DARK_INK on red-50 area (`#E6EDF3` on `#3B2B37`) | 11.20 | 4.5 | pass |
+| mermaid dark: yellow-500 border on the ground (`#F2B21C` on `#212830`) | 7.91 | 3 | pass |
+| mermaid dark: yellow-700 border on the ground (`#F2B21C` on `#212830`) | 7.91 | 3 | pass |
+| mermaid dark: DARK_INK on yellow-50 area (`#E6EDF3` on `#3E3C33`) | 9.36 | 4.5 | pass |
+| mermaid dark: blue-500 border on the ground (`#4874CC` on `#212830`) | 3.29 | 3 | pass |
+| mermaid dark: blue-700 border on the ground (`#7294D7` on `#212830`) | 4.91 | 3 | pass |
+| mermaid dark: DARK_INK on blue-50 area (`#E6EDF3` on `#273247`) | 10.88 | 4.5 | pass |
+| mermaid dark: green-500 border on the ground (`#17874A` on `#212830`) | 3.26 | 3 | pass |
+| mermaid dark: green-700 border on the ground (`#4FA475` on `#212830`) | 4.89 | 3 | pass |
+| mermaid dark: DARK_INK on green-50 area (`#E6EDF3` on `#243738`) | 10.59 | 4.5 | pass |
+| mermaid dark: purple-500 border on the ground (`#7B6DAE` on `#212830`) | 3.29 | 3 | pass |
+| mermaid dark: purple-700 border on the ground (`#998EC0` on `#212830`) | 4.95 | 3 | pass |
+| mermaid dark: DARK_INK on purple-50 area (`#E6EDF3` on `#2B2E41`) | 11.32 | 4.5 | pass |
+| mermaid dark: lavender-500 border on the ground (`#9C8FD6` on `#212830`) | 5.18 | 3 | pass |
+| mermaid dark: lavender-700 border on the ground (`#9C8FD6` on `#212830`) | 5.18 | 3 | pass |
+| mermaid dark: DARK_INK on lavender-50 area (`#E6EDF3` on `#343849`) | 9.83 | 4.5 | pass |
+| mermaid dark: maroon-500 border on the ground (`#AE5E69` on `#212830`) | 3.26 | 3 | pass |
+| mermaid dark: maroon-700 border on the ground (`#C1848D` on `#212830`) | 4.93 | 3 | pass |
+| mermaid dark: DARK_INK on maroon-50 area (`#E6EDF3` on `#322A35`) | 11.71 | 4.5 | pass |
+| mermaid dark: gold-500 border on the ground (`#E3B341` on `#212830`) | 7.65 | 3 | pass |
+| mermaid dark: gold-700 border on the ground (`#E3B341` on `#212830`) | 7.65 | 3 | pass |
+| mermaid dark: DARK_INK on gold-50 area (`#E6EDF3` on `#3D3C37`) | 9.35 | 4.5 | pass |
+| mermaid dark: vermilion-500 border on the ground (`#F26B2D` on `#212830`) | 4.90 | 3 | pass |
+| mermaid dark: vermilion-700 border on the ground (`#F26B2D` on `#212830`) | 4.90 | 3 | pass |
+| mermaid dark: DARK_INK on vermilion-50 area (`#E6EDF3` on `#3E3435`) | 10.17 | 4.5 | pass |
+| mermaid dark: gray-500 border on the ground (`#8E8D98` on `#212830`) | 4.55 | 3 | pass |
+| mermaid dark: gray-700 border on the ground (`#94939D` on `#212830`) | 4.90 | 3 | pass |
+| mermaid dark: DARK_INK on gray-50 area (`#E6EDF3` on `#323842`) | 9.98 | 4.5 | pass |
+| mermaid dark: orange-500 border on the ground (`#F5891F` on `#212830`) | 6.01 | 3 | pass |
+| mermaid dark: orange-700 border on the ground (`#F5891F` on `#212830`) | 6.01 | 3 | pass |
+| mermaid dark: DARK_INK on orange-50 area (`#E6EDF3` on `#3F3733`) | 9.84 | 4.5 | pass |
 
 ## Light and dark versions
 
 Every figure that is not a blueprint ships twice: plots, charts, Graphviz graphs,
 timing diagrams and the illustrations drawn on a light ground (maintainer decision,
 2026-12-20). Blueprints and wireframes keep one version on their own blue ground,
-which reads on both page themes. Mermaid cannot ship two versions: its one style
-stays readable on both (see "Mermaid").
+which reads on both page themes. Mermaid diagrams ship two versions too since
+v3.8.1, rendered from one source (see "Mermaid"), on a darker ground than the
+plots.
 
 - **Names.** `<name>-light.svg` and `<name>-dark.svg`, side by side.
 - **One drawing, two themes.** The script draws the light figure in the palette;

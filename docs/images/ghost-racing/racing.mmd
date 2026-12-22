@@ -1,0 +1,22 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/ghost-racing.md, "Racing". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 500}}
+flowchart TB
+subgraph REC["Record"]
+  direction TB
+  R["Record a Run (From Power-On)"]
+  R -- "goal reached" --> K1["Kept if among the five fastest"]
+  R -- "End Run" --> K2["Kept if you press Keep last run"]
+  K1 --> F[("races/&lt;ROM hash&gt;/<br/>run + record")]
+  K2 --> F
+end
+subgraph RACE["Race"]
+  direction TB
+  P["Race Personal Best"] --> G["Ghost Drawn Beside Your Run"]
+  M["Race a Movie File...<br/>(.rnm, v3.7.4 on)"] --> G
+  G -- "RAM hash checked<br/>every 30 frames" --> C["Match: the race goes on"]
+  G -- "after an update,<br/>no match" --> S["Ghost stops before a wrong<br/>frame; its time stays listed"]
+end
+F --> P
+%% style: subject classes and areas (docs/images/STYLE.md)

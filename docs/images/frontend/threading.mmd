@@ -1,0 +1,29 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/frontend.md, "Threading model (native, default `emu-thread`)". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+subgraph IN["Input"]
+  direction LR
+  EV["Window Thread:<br/>Input Events, Gamepad Pump"] --> SI["SharedInput<br/>(Lock-Free)"]
+  SI --> LATCH["Emulation Thread:<br/>Late Input Latch"]
+  PACE["Emulation Thread:<br/>Pacer"] --> LATCH
+end
+IN --> RUN["Nes::run_frame (+ run-ahead),<br/>under the EmuHandle lock"]
+subgraph VID["Video Path"]
+  direction TB
+  COPY["Window Thread:<br/>Short Lock, Copy the Framebuffer"] --> SH["Shader passes,<br/>egui shell on the copy"]
+  SH --> PRES["Present"]
+end
+subgraph AUD["Audio Path"]
+  direction TB
+  RING["Sample Ring (SPSC)"] --> CB["cpal Callback"]
+end
+RUN -- "EmuFrame event" --> VID
+RUN --> AUD
+%% style: subject classes and areas (docs/images/STYLE.md)
+class EV,SI,LATCH,PACE,COPY,SH,PRES frontend
+class RUN bus
+class RING,CB apu
+style IN fill:#E6E4F0,stroke:#4F3C93,color:#24242B
+style VID fill:#E6E4F0,stroke:#4F3C93,color:#24242B
+style AUD fill:#DFEEE6,stroke:#17874A,color:#24242B

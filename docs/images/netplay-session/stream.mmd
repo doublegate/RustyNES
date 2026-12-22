@@ -1,0 +1,17 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/netplay-session.md, "5.1 The stream". Render: python3 docs/images/render_mermaid.py
+sequenceDiagram
+participant H as Host (EdgePublisher)
+participant R as Relay: /spectate/(match),<br/>one Durable Object
+participant V as Viewer (EdgeSpectator)
+H->>R: Sync: ROM, configuration, epoch ("RN10", 89 bytes)
+loop every 8 newly confirmed frames
+  H->>R: ConfirmedInputs (tag 10): the 8 frames
+  Note over R: kept if it continues the log
+end
+V->>R: connect
+R->>V: the identity, then the whole log from frame 0
+R->>V: the live feed
+Note over V: runs the core from power-on,<br/>predicts nothing, never rolls back
+H->>R: flush: the last, shorter batch<br/>when the session ends

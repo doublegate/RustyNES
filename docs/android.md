@@ -67,26 +67,8 @@ touches the chip stack or the emitted-frame/sample contract, so **AccuracyCoin
 147/147** (v3.8.0, `docs/STATUS.md`) and the oracles stay green on host CI; the Android CI only proves
 the build links and runs the JVM unit tests.
 
-```text
-┌──────────────────────────── android/ (Gradle module) ────────────────────────────┐
-│  Jetpack Compose shell (Kotlin)                                                    │
-│    • SAF ROM picker, touch overlay, settings, save-state manager                   │
-│    • drives the emulator through the UniFFI-generated NesController                 │
-└───────────────┬───────────────────────────────────────────────┬───────────────────┘
-                │ generated Kotlin bindings (UniFFI)              │ JNI (surface)
-        ┌───────▼─────────────────────┐                  ┌────────▼───────────────────┐
-        │ rustynes-mobile (shared)    │                  │ rustynes-android            │
-        │  typed control surface:     │                  │  hot glue UniFFI can't do:  │
-        │  load_rom / run_frame /     │                  │  ANativeWindow → wgpu,      │
-        │  set_button / save_state    │                  │  (audio: Kotlin AudioTrack) │
-        │  #[uniffi::export]          │                  │  android_main (spike)       │
-        └───────────────┬─────────────┘                  └────────────┬────────────────┘
-                        └──────────────────┬─────────────────────────┘
-                                  ┌─────────▼──────────┐
-                                  │ rustynes-core      │  byte-identical cycle-accurate
-                                  │ (+ cpu/ppu/apu/...) │  core — never touched
-                                  └────────────────────┘
-```
+<!-- Diagram source: images/android/app-layers.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/android/app-layers-dark.svg"><img src="images/android/app-layers-light.svg" alt="The Android app&#x27;s layers: inside android/ (the Gradle module), the Jetpack Compose shell in Kotlin (SAF ROM picker, touch overlay, settings, save-state manager) drives the emulator through the UniFFI-generated NesController, reaching rustynes-mobile (the shared, typed control surface: load_rom, run_frame, set_button, save_state, #[uniffi::export]) through generated Kotlin bindings, and rustynes-android (the hot glue UniFFI cannot do: ANativeWindow to wgpu, audio through Kotlin&#x27;s AudioTrack, android_main for the spike) through JNI; rustynes-android depends on rustynes-mobile, which drives rustynes-core with the cpu, ppu, apu and mapper crates, the byte-identical cycle-accurate core, never touched"></picture>
 
 The same picture from the crate graph, with the iOS app beside it (an arrow
 points to what a part uses; the crate edges are `cargo metadata`'s normal

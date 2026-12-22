@@ -1,0 +1,16 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/modern-features.md, "The hosted service". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+C["RustyNES Clients"] --> W["Cloudflare Worker<br/>(Origin Check on Every Route)"]
+W --> L["/signal<br/>netplay lobby"]
+W --> T["/turn-credentials<br/>TURN"]
+W --> RA["/ra/dorequest.php<br/>RA proxy (switched off)"]
+W --> SP["/spectate/(match)<br/>inputs only"]
+W --> CH["/challenge/...<br/>seeds, races, boards"]
+W --> HZ["/healthz<br/>liveness"]
+L ~~~ SP
+T ~~~ CH
+RA ~~~ HZ
+%% style: subject classes and areas (docs/images/STYLE.md)
+class W,L,T,RA,SP,CH,HZ service

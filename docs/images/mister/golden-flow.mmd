@@ -1,0 +1,16 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/mister.md, "What this is, and what it is not". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 520}}
+flowchart TB
+PIN["tb/ORACLE_COMMIT and tb/golden-recipes.tsv"] -->|"fetch-goldens.sh:<br/>clone the pin, export each row"| EXP["nes_golden_export<br/>(crates/rustynes-cosim)"]
+EXP -->|"writes"| G[("goldens/<br/>.ckpt .obs .fetch .apu .ext_audio .index_fb .ram")]
+MUT["Mutation Tables<br/>(tb/*_mutations.json, run_mutants.py)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/ (SystemVerilog)"]
+RTL --> SIM["Verilator Testbench (tb/)"]
+G -->|"expected"| LAD{"The Ladder<br/>tb/regress.sh"}
+SIM -->|"the DUT's traces"| LAD
+LAD -->|"every stem: pass, fail,<br/>expected failure or skip"| RES["The Release's Ladder Figures"]
+LAD -.->|"a disagreement"| LED["ledger: the DUT, the oracle or the documentation?"]
+%% style: subject classes and areas (docs/images/STYLE.md)
+class EXP,RTL mister
+style G fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B

@@ -1,0 +1,13 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/cpu-6502.md, "Cycle-accurate execution". Render: python3 docs/images/render_mermaid.py
+%% config: {"flowchart": {"wrappingWidth": 580}}
+flowchart TB
+  D["Before a read cycle: while a DMA is pending, the bus runs whole<br/>DMA cycles (unified_dma_cycle), each built from the same two halves"]
+  S["start_cycle: master clock + 5 for a read, + 7 for a write<br/>run_ppu_to: the PPU catches up (4 master clocks per dot)<br/>cpu_clock: this cycle's APU and mapper work"]
+  A["the bus access: read(addr) or write(addr, value)<br/>every cycle is one, dummy reads included"]
+  E["end_cycle: master clock + 7 for a read, + 5 for a write<br/>run_ppu_to: the PPU catches up again<br/>cpu_clock_apu_dmc: the DMC timer ticks"]
+  I["interrupts: /NMI edge-detected, /IRQ level sampled<br/>(masked by the I flag as it was when the instruction began)"]
+  D --> S --> A --> E --> I
+%% style: subject classes and areas (docs/images/STYLE.md)
+class D,S,A,E,I bus

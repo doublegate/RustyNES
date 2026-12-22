@@ -95,36 +95,8 @@ Per the TetaNES postmortem (`ref-docs/research-report.md` §State of the art), s
 
 ## Ownership
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  NES["Nes"] --> CPU["Cpu<br/>(registers, master_clock)"]
-  NES --> BUS["SystemBus<br/>(cycle counter, open bus, DMA engine)"]
-  BUS --> PPU["Ppu"]
-  BUS --> APU["Apu"]
-  BUS --> MAP["Box&lt;dyn Mapper&gt;<br/>(cartridge, PRG/CHR, IRQ counters)"]
-  BUS --> RAM["2 KiB Work RAM"]
-  BUS --> CTL["Controllers and<br/>Expansion Devices"]
-  CPU -. "borrows &mut SystemBus<br/>for each instruction" .-> BUS
-  PPU -. "PpuBus: CHR, nametables,<br/>A12 / scanline / vblank hooks" .-> MAP
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class NES,BUS bus
-  class CPU cpu
-  class PPU ppu
-  class APU apu
-  class MAP cartridge
-```
+<!-- Diagram source: images/architecture/ownership.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/architecture/ownership-dark.svg"><img src="images/architecture/ownership-light.svg" alt="Ownership: Nes owns the Cpu (registers, master_clock) and the SystemBus (cycle counter, open bus, DMA engine); the SystemBus owns the Ppu, the Apu, the Box&lt;dyn Mapper&gt; (cartridge, PRG/CHR, IRQ counters), the 2 KiB work RAM and the controllers and expansion devices. The Cpu borrows &amp;mut SystemBus for each instruction; the Ppu reaches the mapper through PpuBus for CHR, nametables and the A12, scanline and vblank hooks"></picture>
 
 ![Blueprint of the SystemBus: the Cpu chip borrowing the bus for each instruction; the bus holding the cycle counter, the open-bus latch and the DMA engine and owning the PPU, APU, mapper, 2 KiB work RAM and controllers; /NMI from the PPU and IRQ from the APU and mapper back to the CPU; the CPU address decode table; and the PPU's own bus to CHR and nametables through the mapper, with the A12, scanline-start and vblank hooks](images/architecture/bus-blueprint.png)
 
@@ -225,39 +197,8 @@ The core is single-threaded and owned by one host thread at a time.
 *Blueprint drawn as SVG by the agy CLI from a fact sheet written from the code
 (`images/architecture/src/`), every label checked against it.*
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
-flowchart TB
-  W["Window thread (winit)<br/>events, egui, wgpu present,<br/>netplay, RetroAchievements"]
-  E["Emulation Thread<br/>Pacing, Run-Ahead, Nes::run_frame"]
-  H["EmuHandle<br/>Arc&lt;Mutex&lt;EmuCore&gt;&gt;"]
-  R["Lock-Free SPSC<br/>Sample Ring"]
-  A["Audio Callback (cpal)"]
-  P["Netplay Peer"]
-  S["Hosted service<br/>lobby, TURN, spectate,<br/>challenges, RA proxy"]
-  W -- "brief lock: input,<br/>commands, framebuffer copy" --> H
-  E -- "lock for each<br/>frame produce" --> H
-  E -- "EmuFrame event" --> W
-  E -- "samples" --> R
-  R --> A
-  W <-- "UDP or WebRTC" --> P
-  W <-- "HTTPS or WebSocket" --> S
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class W frontend
-  class R,A apu
-  class P,S service
-```
+<!-- Diagram source: images/architecture/concurrency.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/architecture/concurrency-dark.svg"><img src="images/architecture/concurrency-light.svg" alt="Threads: the emulation thread (pacing, run-ahead, Nes::run_frame) locks the EmuHandle, Arc&lt;Mutex&lt;EmuCore&gt;&gt;, for each frame it produces, sends an EmuFrame event to the window thread and pushes samples into a lock-free SPSC ring read by the cpal audio callback. The window thread (winit: events, egui, wgpu present, netplay, RetroAchievements) takes a brief lock for input, commands and the framebuffer copy, talks UDP or WebRTC to a netplay peer, and exchanges messages by channel with the worker threads netplay-signal, netplay-edge and ra-http, which speak HTTPS or WebSocket to the hosted service (lobby, TURN, spectate, challenges, RA proxy)"></picture>
 
 - **Desktop.** With the default `emu-thread` feature, frames are produced on a
   dedicated emulation thread that owns pacing, run-ahead and the audio producer

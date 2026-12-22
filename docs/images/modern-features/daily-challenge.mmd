@@ -1,0 +1,16 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/modern-features.md, "Same-seed and daily challenges". Render: python3 docs/images/render_mermaid.py
+sequenceDiagram
+autonumber
+participant A as Player A (RustyNES)
+participant S as Hosted service
+participant B as Player B (RustyNES)
+A->>S: Fetch today's seed
+Note over A: Race from the seed to the goal,<br/>then replay the run and check it
+A->>S: Send run (input, ROM hash, epoch, frames)
+Note over S: Checks the shape only,<br/>at most 3 places per network
+B->>S: Show results
+S-->>B: Times, each marked unverified
+B->>S: Download A's run
+Note over B: Replays it on B's own copy:<br/>checked, or refused with the reason

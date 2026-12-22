@@ -50,42 +50,8 @@ every peer reaches.
 One call of `RollbackSession::advance` (`crates/rustynes-netplay/src/session.rs`;
 the step numbers are the comments in that function):
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 600, "curve": "basis"}}}%%
-flowchart LR
-  subgraph S1["Steps 1 to 3b"]
-    direction TB
-    A(["advance: one tick"]) --> I["1. Ingest peer inputs;<br/>m = the earliest frame<br/>a real input contradicts"]
-    I --> C["2. Extend the<br/>confirmed prefix"]
-    C --> Q{"m before<br/>the current<br/>frame?"}
-    Q -- yes --> R["3. Restore entry m,<br/>re-run to the present,<br/>re-predicting"]
-    Q -- no --> P["3b. Promote confirmed<br/>frames: keep digests,<br/>drop entries"]
-    R --> P
-  end
-  S1 --> S2
-  subgraph S2["Steps 4 to 9"]
-    direction TB
-    T{"Too far<br/>ahead of<br/>confirmed?"}
-    T -- yes --> ST(["Stalled:<br/>no frame this tick"])
-    T -- no --> PR["4. Predict remote<br/>inputs for frame f"]
-    PR --> RUN["5. Run f, record<br/>the entry for f + 1"]
-    RUN --> E["6 to 9. Send input,<br/>advance the clock,<br/>checksum, prune"]
-  end
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class I service
-  class E bus
-```
+<!-- Diagram source: images/netplay-session/tick.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/netplay-session/tick-dark.svg"><img src="images/netplay-session/tick-light.svg" alt="One netplay tick, advance. Steps 1 to 3d: 1, ingest peer inputs, m being the earliest frame a real input contradicts; 2, extend the confirmed prefix and 2b, send the InputAck; if m is before the current frame, 3, restore entry m and re-run to the present, re-predicting; 3b, promote confirmed frames, keeping their digests and dropping their entries; 3c-3d, resolve checksums and resend un-acked inputs. Steps 4 to 9: if too far ahead of the confirmed frame, stall with no frame this tick; otherwise 4, predict the remote inputs for frame f; 5, run f and record the entry for f + 1; 6 to 9, send input, advance the clock, checksum, prune"></picture>
 
 *The rollback loop: predict, confirm, roll back and re-simulate. Source:
 `RollbackSession::advance` and `replay_from` in
@@ -485,27 +451,8 @@ has the limits, the cost, the deploy and the live gates).
 
 ### 5.1 The stream
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-sequenceDiagram
-  participant H as Host (EdgePublisher)
-  participant R as Relay: /spectate/(match),<br/>one Durable Object
-  participant V as Viewer (EdgeSpectator)
-  %% style: PAPER behind the messages (docs/images/STYLE.md)
-  rect rgb(248, 249, 251)
-    H->>R: Sync: ROM, configuration, epoch ("RN10", 89 bytes)
-    loop every 8 newly confirmed frames
-      H->>R: ConfirmedInputs (tag 10): the 8 frames
-      Note over R: kept if it continues the log
-    end
-    V->>R: connect
-    R->>V: the identity, then the whole log from frame 0
-    R->>V: the live feed
-    Note over V: runs the core from power-on,<br/>predicts nothing, never rolls back
-    H->>R: flush: the last, shorter batch<br/>when the session ends
-  %% style: PAPER behind the messages (docs/images/STYLE.md)
-  end
-```
+<!-- Diagram source: images/netplay-session/stream.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/netplay-session/stream-dark.svg"><img src="images/netplay-session/stream-light.svg" alt="The spectator stream: the host (EdgePublisher) sends the relay, /spectate/(match) on one Durable Object, a Sync with ROM, configuration and epoch (RN10, 89 bytes); then every 8 newly confirmed frames a ConfirmedInputs message (tag 10) with the 8 frames, kept if it continues the log. A viewer (EdgeSpectator) connects and gets the identity, then the whole log from frame 0, then the live feed; it runs the core from power-on, predicts nothing and never rolls back. When the session ends the host flushes the last, shorter batch"></picture>
 
 *The edge spectate relay carries inputs only. Source:
 `crates/rustynes-netplay/src/edge.rs` (`BATCH_FRAMES` 8) and

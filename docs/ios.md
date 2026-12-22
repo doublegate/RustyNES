@@ -29,18 +29,8 @@ code change. The authoritative per-release status lives in `docs/STATUS.md`.
 (`images/android/src/`); the full description is in
 [`android.md`](android.md#architecture).*
 
-```text
-┌──────────────────────── ios/ (SwiftUI app, native) ────────────────────────┐
-│  RustyNESApp · ContentView · MetalGameView · ROMLibrary · SettingsView      │
-│  TouchControlsOverlay · GameControllerManager · AudioSession (AVAudioSession)│
-│        │ drives the core via …                  │ hot glue via the C ABI …   │
-│        ▼                                         ▼                            │
-│  NesController (UniFFI-generated Swift)    rustynes_ios.h (extern "C")        │
-└────────│─────────────────────────────────────────│──────────────────────────┘
-         │  rustynes-mobile (UniFFI bridge)          │  rustynes-ios (this crate)
-         ▼                                           ▼
-   rustynes-core (no_std + alloc, byte-identical)    wgpu->Metal · cpal CoreAudio
-```
+<!-- Diagram source: images/ios/app-layers.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ios/app-layers-dark.svg"><img src="images/ios/app-layers-light.svg" alt="The iOS app&#x27;s layers: inside ios/, the SwiftUI app (RustyNESApp, ContentView, MetalGameView, ROMLibrary, SettingsView, TouchControlsOverlay, GameControllerManager, AudioSession) drives the core through NesController, the UniFFI-generated Swift, into rustynes-mobile, the UniFFI bridge; and reaches the hot glue through the C ABI header rustynes_ios.h into rustynes-ios (wgpu to Metal, cpal CoreAudio), which depends on rustynes-mobile; rustynes-mobile drives rustynes-core (no_std plus alloc, byte-identical)"></picture>
 
 - **The chip stack + the emitted-frame/sample contract are never touched.** All
   iOS work is platform shell. The desktop / native / `no_std` / wasm builds stay

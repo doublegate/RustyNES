@@ -386,39 +386,8 @@ After mixing, apply: 90 Hz first-order high-pass, 14 kHz first-order low-pass.
 
 The whole path, as `Apu::tick_with_external` and `blip.rs` run it:
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
-flowchart TB
-    P["Pulse 1 + Pulse 2<br/>(0-15 Each)"]
-    T["3 x triangle + 2 x noise + DMC<br/>(DMC 0-127)"]
-    PT["pulse_table[n] = 95.52 / (8128 / n + 100)"]
-    TT["tnd_table[n] = 163.67 / (24329 / n + 100)"]
-    SUM["Sum, Once per CPU Cycle"]
-    EXT["Cartridge Expansion Audio<br/>Mapper::mix_audio, Scaled per Chip"]
-    BLEP["band-limited resampler<br/>blip.rs: 32 phases x 32 taps, to the host rate"]
-    FILT["filter model<br/>NES: 90 Hz high-pass, 14 kHz low-pass<br/>Famicom: 37 Hz high-pass, 14 kHz low-pass<br/>Clean: 10 Hz DC block, 14 kHz low-pass"]
-    EPSM["EPSM board input (BoardInput)<br/>own 10 Hz DC block, joins after the filters"]
-    OUT["Host Samples"]
-    P --> PT --> SUM
-    T --> TT --> SUM
-    EXT --> SUM
-    SUM --> BLEP --> FILT --> OUT
-    EPSM --> OUT
-  %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
-  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
-  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
-  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
-  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
-  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
-  classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
-  classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
-  class P,T,PT,TT,SUM,BLEP,FILT,OUT apu
-  class EXT,EPSM cartridge
-```
+<!-- Diagram source: images/apu-2a03/mixer-chain.mmd (both versions: python3 docs/images/render_mermaid.py) -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/apu-2a03/mixer-chain-dark.svg"><img src="images/apu-2a03/mixer-chain-light.svg" alt="The mixer chain: pulse 1 plus pulse 2 (0-15 each) through pulse_table[n] = 95.52 / (8128 / n + 100), and 3 x triangle + 2 x noise + DMC (DMC 0-127) through tnd_table[n] = 163.67 / (24329 / n + 100), are summed once per CPU cycle with the cartridge&#x27;s expansion audio (Mapper::mix_audio, scaled per chip); the sum goes through the band-limited resampler (blip.rs, 32 phases x 32 taps, to the host rate), then the filter model (NES: 90 Hz high-pass, 14 kHz low-pass; Famicom: 37 Hz high-pass, 14 kHz low-pass; Clean: 10 Hz DC block, 14 kHz low-pass) to the host samples. The EPSM board input is band-limited by the same kernel, has its own 10 Hz DC block and joins after the filters"></picture>
 
 Because the tables are concave, two channels together are quieter than the two
 alone added up. `rustynes stems` (v3.6.0, [`audio-stems.md`](audio-stems.md))

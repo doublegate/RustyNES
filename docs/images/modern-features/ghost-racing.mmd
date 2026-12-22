@@ -1,0 +1,24 @@
+%% SPDX-FileCopyrightText: 2026 DoubleGate
+%% SPDX-License-Identifier: GPL-3.0-or-later
+%% docs/modern-features.md, "Ghost racing". Render: python3 docs/images/render_mermaid.py
+flowchart TB
+subgraph You["Your Console"]
+  direction TB
+  P["Controller Input"] --> N1["Nes (Main)"]
+  N1 --> F1["Framebuffer"]
+end
+subgraph Ghost["Ghost Console"]
+  direction TB
+  M[".rnm input, frame N"] --> N2["Nes (Ghost)"]
+  N2 --> H["RAM Hash, Every 30 Frames"]
+  N2 --> O2["Ghost Sprites"]
+end
+H --> C{"Matches the<br/>.race.toml record?"}
+C -- no --> S["Stop the Ghost, Say Why"]
+C -- yes --> D["Draw Ghost Sprites"]
+O2 --> D
+G["Ghost Map: Player Sprites, Camera, Goal"] --> D
+F1 --> X["Your Frame + Translucent Ghost"]
+D --> X
+%% style: subject classes and areas (docs/images/STYLE.md)
+class F1,O2,D,G ppu
