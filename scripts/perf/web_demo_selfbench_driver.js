@@ -23,6 +23,7 @@
   const tag = q.get('tag') || '';
   // Written into this script by web_demo_selfbench.py, not taken from the URL.
   const token = w.__selfbenchToken || '';
+  delete w.__selfbenchToken; // not left on the page once read
   const errors = [];
   // Only the first five are posted, so only five are kept: a page that
   // throws every frame must not grow this list for the whole run.

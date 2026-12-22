@@ -337,6 +337,8 @@ class SelfBenchHelpers(unittest.TestCase):
             with open(f, "w") as fh:
                 fh.write("x")
             os.chmod(f, 0o444)
+            # Firefox leaves a dangling symlink named lock in its profile.
+            os.symlink("127.0.0.1:+1234", os.path.join(sub, "lock"))
             os.chmod(sub, 0o555)
             self_bench.make_writable(d)
             self.assertTrue(os.stat(f).st_mode & 0o200)
@@ -349,9 +351,27 @@ class SelfBenchHelpers(unittest.TestCase):
         self.assertEqual(self_bench.wait_for(done, proc, 30), (False, True))
         self.assertGreater(time.monotonic() - t, 1.5)  # not at the launcher's exit
 
+    def test_wait_group_waits_for_the_whole_group(self):
+        proc = subprocess.Popen(["sh", "-c", "sleep 2 & exit 0"], start_new_session=True)
+        t = time.monotonic()
+        self.assertTrue(self_bench.wait_group(proc, 30))
+        self.assertGreater(time.monotonic() - t, 1.5)  # past the launcher's exit
+        proc = subprocess.Popen(["sh", "-c", "sleep 5 & exit 0"], start_new_session=True)
+        self.assertFalse(self_bench.wait_group(proc, 1))
+        self_bench.stop(proc, grace=1)
+
+    def test_huge_integers_and_posted_rates_are_not_counts(self):
+        self.assertFalse(self_bench.is_number(10**400))
+        row = self_bench.finish(
+            {"span_s": 10, "present_n": 0, "raf_n": 0, "produced_n": 10**400}, True, "1", "1", {}
+        )
+        self.assertTrue(row["fatal"])
+        row = self_bench.finish({"produced_hz": 999}, False, "1", "1", {})
+        self.assertNotIn("produced_hz", row)
+
     def test_wait_for_ends_when_the_browser_exits_early(self):
         done = threading.Event()
-        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
         t = time.monotonic()
         self.assertEqual(self_bench.wait_for(done, proc, 30), (False, True))
         self.assertLess(time.monotonic() - t, 10)

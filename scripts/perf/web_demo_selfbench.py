@@ -88,6 +88,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -191,7 +192,8 @@ def finish(
     be mistaken for a run that measured zero. ``extra`` wins over the driver's
     keys, so ``tag`` is the script's own even when the page posted nothing.
     """
-    row = dict(result)
+    # Rates come from this function only; a posted rate is not one.
+    row = {k: v for k, v in result.items() if not k.endswith("_hz")}
     row.update(
         {
             # A browser that died at once did not time out.
@@ -213,7 +215,10 @@ def finish(
         if span <= 0:
             row["fatal"] = f"span_s {span} is not a positive span"
             return row
-        rates = {k: row[f"{k}_n"] / span for k in ("present", "raf", "produced")}
+        try:
+            rates = {k: row[f"{k}_n"] / span for k in ("present", "raf", "produced")}
+        except OverflowError:
+            rates = {"produced": math.inf}
         if not all(math.isfinite(r) for r in rates.values()):
             row["fatal"] = "a rate is not finite"
             return row
@@ -232,7 +237,12 @@ def reject_constant(name: str) -> None:
 
 def is_number(x: object) -> bool:
     """A finite int or float, and not a bool (which is an int in Python)."""
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:  # an int too large for a float (JSON allows it)
+        return False
 
 
 def run_failed(row: dict) -> bool:
@@ -245,6 +255,29 @@ def failure_reasons(row: dict) -> list[str]:
     out = [k for k in ("timed_out", "fatal", "browser_exited_early") if row.get(k)]
     out += [f"{k} false" for k in ("clean_exit", "profile_written") if row.get(k) is False]
     return out
+
+
+def on_sigterm(signum, frame) -> None:
+    """Turn the first SIGTERM into SystemExit, so the finally blocks stop the
+    browser and release the lock; ignore any further one, which would
+    otherwise abort that teardown half-way."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(128 + signal.SIGTERM)
+
+
+def wait_group(proc: subprocess.Popen, timeout: float) -> bool:
+    """Wait for the browser's whole process group to empty (a launcher may
+    exit first and leave the browser running); True if it did in time."""
+    end = time.monotonic() + timeout
+    try:
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    while signal_group(proc.pid, 0):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.2)
+    return True
 
 
 def resolve_browser(name: str) -> str:
@@ -270,6 +303,7 @@ def remove_tree(path: str) -> None:
     if os.path.islink(path) or (os.path.exists(path) and not os.path.isdir(path)):
         raise SystemExit(f"{path}: not a directory this script made; remove it yourself")
     if os.path.isdir(path):
+        make_writable(path)  # a copy cut short before make_writable ran
         shutil.rmtree(path)
 
 
@@ -290,11 +324,17 @@ def probe_script(token: str, driver: str) -> str:
 
 
 def make_writable(root: str) -> None:
-    """Give the owner write access throughout ``root`` (a copy this script made)."""
+    """Give the owner write access throughout ``root`` (a copy this script made).
+
+    Symlinks are left alone: chmod would follow them out of ``root``, and a
+    browser profile holds a dangling one (Firefox's ``lock``).
+    """
     for dirpath, dirnames, filenames in os.walk(root):
         for name in [dirpath, *(os.path.join(dirpath, f) for f in filenames)]:
-            mode = os.stat(name).st_mode
-            os.chmod(name, mode | 0o200 | (0o100 if name == dirpath else 0))
+            st = os.lstat(name)
+            if stat.S_ISLNK(st.st_mode):
+                continue
+            os.chmod(name, st.st_mode | 0o200 | (0o100 if name == dirpath else 0))
 
 
 def check_paths(work: str, dist: str, rom: str, out: str) -> None:
@@ -463,7 +503,7 @@ def wait_for(done: threading.Event, proc: subprocess.Popen, timeout: float) -> t
     """
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if done.wait(0.5):
+        if done.wait(min(0.5, max(0.0, end - time.monotonic()))):
             return True, False
         # A launcher may exit and leave the browser running in its group;
         # only an empty group is a browser that died.
@@ -477,7 +517,7 @@ def signal_group(pgid: int, sig: int) -> bool:
     try:
         os.killpg(pgid, sig)
         return True
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # PermissionError: not ours any more
         return False
 
 
@@ -535,7 +575,8 @@ def profile_outcome(env_extra: dict, started: float) -> bool | None:
     if not path:
         return None
     try:
-        return os.path.getmtime(path) >= started
+        # One second of slack for filesystems with coarse timestamps.
+        return os.path.getmtime(path) >= started - 1
     except OSError:
         return False
 
@@ -562,7 +603,7 @@ def main() -> int:
     a = ap.parse_args()
     # A SIGTERM to this script runs the finally blocks (stop the browser,
     # release the lock) instead of killing it in place.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    signal.signal(signal.SIGTERM, on_sigterm)
     if not all(math.isfinite(x) for x in (a.ready, a.warm, a.secs, a.timeout)):
         raise SystemExit("--ready, --warm, --secs and --timeout must be finite numbers")
     if a.ready <= 0 or a.warm < 0 or a.secs <= 0:
@@ -640,7 +681,9 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
                     # The page closes its window; let the browser exit, and count
                     # only a zero status as clean (a crash while writing a
                     # profile is not).
-                    clean_exit = proc.wait(120) == 0
+                    # The group has to empty too: a launcher's exit is not the
+                    # browser's, and stopping it early loses the profile.
+                    clean_exit = wait_group(proc, 120) and proc.returncode == 0
                 except subprocess.TimeoutExpired:
                     clean_exit = False
     finally:
@@ -661,7 +704,7 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
             "prefs_extra": a.pref,
             "env_extra": a.env,
             "headless": a.headless,
-            "firefox": os.path.basename(a.firefox),
+            "firefox": browser,  # the resolved path: two builds stay apart
             "clean_exit": clean_exit,
             "returncode": returncode,
             "profile_written": profile_outcome(env_extra, started),
