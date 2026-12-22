@@ -5,8 +5,10 @@
 // web_demo_bench.py's INIT_JS probes (which fill window.__bench) and injected
 // as the page's first script, so the page drives itself with no automation
 // attached: wait for the app, load /__rom through #rom-input, warm up, count,
-// POST the counts to /__result. The rates are computed by the Python side
-// from the counts and the span.
+// POST the counts to /__result with this run's token. The rates are computed
+// by the Python side from the counts and the span. Every outcome posts once,
+// a failure included (as `fatal`), and with `close` set the window closes
+// after the post either way, so the browser can exit.
 (() => {
   const w = window;
   const q = new URLSearchParams(location.search);
@@ -15,21 +17,32 @@
   // How long to wait for a WebGPU configure call before going on; the WebGL2
   // path makes none, so it always waits this long.
   const READY = Number(q.get('ready') || 15) * 1000;
+  // How long the app may take to put its file input on the page at all.
+  const MOUNT = READY + 30000;
   const tag = q.get('tag') || '';
+  const token = q.get('token') || '';
   const errors = [];
   w.addEventListener('error', (e) => errors.push('error: ' + e.message));
   w.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + e.reason));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const post = (body) => fetch('/__result', { method: 'POST', body: JSON.stringify(body) });
+  const post = (body) => fetch('/__result?token=' + encodeURIComponent(token), {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 
   async function run() {
     const t0r = performance.now();
-    while (!document.getElementById('rom-input') ||
-           (w.__bench.cfgs.length === 0 && performance.now() - t0r < READY)) {
+    for (;;) {
+      const waited = performance.now() - t0r;
+      const mounted = !!document.getElementById('rom-input');
+      if (!mounted && waited > MOUNT) throw new Error('#rom-input never appeared');
+      if (mounted && (w.__bench.cfgs.length > 0 || waited >= READY)) break;
       await sleep(100);
     }
     const readyMs = performance.now() - t0r;
-    const buf = await (await fetch('/__rom')).arrayBuffer();
+    const res = await fetch('/__rom');
+    if (!res.ok) throw new Error('/__rom: HTTP ' + res.status);
+    const buf = await res.arrayBuffer();
     // The same path a user's pick takes: the input's own change event.
     const input = document.getElementById('rom-input');
     const dt = new DataTransfer();
@@ -37,24 +50,22 @@
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
     const tRom = performance.now();
-    // Frames emulated in every whole second from the ROM load on, to show
-    // whether the rate climbs (a compiler tiering up) or starts at full speed.
-    const perSec = [];
-    let last = w.__bench.produced.length;
-    const tick = setInterval(() => {
-      const n = w.__bench.produced.length;
-      perSec.push(n - last);
-      last = n;
-    }, 1000);
     await sleep(WARM);
     const t0 = performance.now();
     await sleep(SECS);
     const t1 = performance.now();
-    clearInterval(tick);
-    const inWindow = (a) => a.filter((t) => t >= t0 && t <= t1).length;
     const b = w.__bench;
+    const inWindow = (a) => a.filter((t) => t >= t0 && t <= t1).length;
+    // Frames emulated in each whole second after the ROM load, binned from
+    // the frame timestamps (a timer would drift on a busy main thread), to
+    // show whether the rate climbs (a compiler tiering up) or starts at full.
+    const perSec = new Array(Math.floor((t1 - tRom) / 1000)).fill(0);
+    for (const t of b.produced) {
+      const i = Math.floor((t - tRom) / 1000);
+      if (i >= 0 && i < perSec.length) perSec[i] += 1;
+    }
     const c = document.querySelector('canvas');
-    await post({
+    return {
       tag,
       ua: navigator.userAgent,
       ready_ms: Math.round(readyMs),
@@ -68,11 +79,20 @@
       webgpu: !!navigator.gpu,
       canvas: c ? [c.width, c.height] : null,
       errors: errors.slice(0, 5),
-    });
-    if (q.get('close')) setTimeout(() => w.close(), 500);
+    };
   }
 
-  w.addEventListener('load', () => {
-    run().catch((e) => post({ tag, fatal: String(e), errors: errors.slice(0, 5) }));
+  w.addEventListener('load', async () => {
+    let body;
+    try {
+      body = await run();
+    } catch (e) {
+      body = { tag, fatal: String(e), errors: errors.slice(0, 5) };
+    }
+    try {
+      await post(body);
+    } finally {
+      if (q.get('close')) setTimeout(() => w.close(), 500);
+    }
   });
 })();

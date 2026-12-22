@@ -9,7 +9,14 @@ No browser and no Playwright needed: run ``python3 -B scripts/perf/test_web_perf
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -124,18 +131,16 @@ def _profile(samples, deltas=None):
 class SelfBenchHelpers(unittest.TestCase):
     def test_prefs_parse_as_json(self):
         got = self_bench.parse_kv(
-            ["dom.webgpu.enabled=true", "a.b=0", 'c="x=y"'], "--pref", as_json=True
+            ["dom.webgpu.enabled=true", "a.b=0", 'c="x=y"'], "--pref", as_pref=True
         )
         self.assertEqual(got, {"dom.webgpu.enabled": True, "a.b": 0, "c": "x=y"})
 
     def test_bad_pref_and_env_are_refused(self):
-        for item in ["no-equals", "=1"]:
-            with self.assertRaises(SystemExit):
-                self_bench.parse_kv([item], "--pref", as_json=True)
-        with self.assertRaises(SystemExit):
-            self_bench.parse_kv(["k=not json"], "--pref", as_json=True)
+        for item in ["no-equals", "=1", "k=not json", "k=null", "k=1.5", "k=[1]", 'k={"a":1}']:
+            with self.assertRaises(SystemExit, msg=item):
+                self_bench.parse_kv([item], "--pref", as_pref=True)
         self.assertEqual(
-            self_bench.parse_kv(["MOZ_X=a=b"], "--env", as_json=False), {"MOZ_X": "a=b"}
+            self_bench.parse_kv(["MOZ_X=a=b"], "--env", as_pref=False), {"MOZ_X": "a=b"}
         )
 
     def test_user_js_lines(self):
@@ -156,19 +161,21 @@ class SelfBenchHelpers(unittest.TestCase):
         out = self_bench.inject_probes(html)
         self.assertTrue(out.startswith('<html><head><script src="/RustyNES/selfbench.js">'))
         self.assertIn("<script>app()</script>", out)
-        for bad in ["<html></html>", "<head></head><head></head>"]:
-            with self.assertRaises(SystemExit):
+        out = self_bench.inject_probes('<HEAD lang="en"><script>x</script>')
+        self.assertTrue(out.startswith('<HEAD lang="en"><script src="/RustyNES/selfbench.js">'))
+        for bad in ["<html></html>", "<head></head><head></head>", "<header></header>"]:
+            with self.assertRaises(SystemExit, msg=bad):
                 self_bench.inject_probes(bad)
 
     def test_page_url(self):
         self.assertEqual(
-            self_bench.page_url(18900, 5, 10.0, "a b", False),
-            "http://127.0.0.1:18900/RustyNES/?warm=5&secs=10.0&tag=a+b",
+            self_bench.page_url(18900, 5, 10.0, 15, "a b", False, "t0k"),
+            "http://127.0.0.1:18900/RustyNES/?warm=5&secs=10.0&ready=15&tag=a+b&token=t0k",
         )
-        self.assertTrue(self_bench.page_url(1, 0, 1, "", True).endswith("&close=1"))
+        self.assertTrue(self_bench.page_url(1, 0, 1, 1, "", True, "t").endswith("&close=1"))
 
     def test_finish_computes_rates_from_counts(self):
-        raw = {"span_s": 10.0, "present_n": 0, "raf_n": 388, "produced_n": 594}
+        raw = {"span_s": 10.0, "present_n": 0, "raf_n": 388, "produced_n": 594, "tag": "page"}
         row = self_bench.finish(raw, True, "13.0", "14.5", {"tag": "t"})
         self.assertEqual(row["produced_hz"], 59.4)
         self.assertEqual(row["raf_hz"], 38.8)
@@ -179,16 +186,114 @@ class SelfBenchHelpers(unittest.TestCase):
         )
 
     def test_finish_never_turns_a_missing_run_into_zero(self):
-        row = self_bench.finish({}, False, "1", "1", {})
+        row = self_bench.finish({}, False, "1", "1", {"tag": "kept"})
         self.assertTrue(row["timed_out"])
+        self.assertEqual(row["tag"], "kept")
         self.assertNotIn("produced_hz", row)
         row = self_bench.finish({"fatal": "boom"}, True, "1", "1", {})
         self.assertNotIn("produced_hz", row)
         row = self_bench.finish({"span_s": 0, "produced_n": 5}, True, "1", "1", {})
         self.assertIsNone(row["produced_hz"])
 
+    def test_run_failed(self):
+        self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": None}))
+        self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": True}))
+        for bad in [
+            {"timed_out": True},
+            {"fatal": "x"},
+            {"browser_exited_early": True},
+            {"clean_exit": False},
+        ]:
+            self.assertTrue(self_bench.run_failed(bad), bad)
+
     def test_init_js_is_the_benchs_own(self):
         self.assertEqual(self_bench.load_init_js(), bench.INIT_JS)
+
+    def test_prepare_site_injects_and_refuses_work_inside_dist(self):
+        with tempfile.TemporaryDirectory() as d:
+            dist = os.path.join(d, "dist")
+            os.makedirs(os.path.join(dist, "RustyNES"))
+            with open(os.path.join(dist, "RustyNES", "index.html"), "w") as f:
+                f.write("<html><head><script>app()</script></head></html>")
+            site = os.path.join(d, "work", "site")
+            self_bench.prepare_site(dist, site)
+            with open(os.path.join(site, "RustyNES", "index.html")) as f:
+                self.assertIn('<head><script src="/RustyNES/selfbench.js">', f.read())
+            with open(os.path.join(site, "RustyNES", "selfbench.js")) as f:
+                js = f.read()
+            self.assertTrue(js.startswith(bench.INIT_JS))
+            self.assertIn("/__result?token=", js)
+            with self.assertRaises(SystemExit):
+                self_bench.prepare_site(dist, os.path.join(dist, "site"))
+            with self.assertRaises(SystemExit):
+                self_bench.prepare_site(os.path.join(d, "missing"), site)
+
+    def test_wait_for_ends_when_the_browser_exits_early(self):
+        done = threading.Event()
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        t = time.monotonic()
+        self.assertEqual(self_bench.wait_for(done, proc, 30), (False, True))
+        self.assertLess(time.monotonic() - t, 10)
+        done.set()
+        self.assertEqual(self_bench.wait_for(done, proc, 30), (True, False))
+
+
+class SelfBenchEndpoint(unittest.TestCase):
+    """The result endpoint on a real local server (port 0: any free port)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.result: dict = {}
+        self.done = threading.Event()
+        self.httpd = self_bench.serve(self.tmp.name, 0, b"ROM", "tok", self.result, self.done)
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.tmp.cleanup()
+
+    def post(self, path, body, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", path, body=body, headers=headers or {})
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    def test_rom_is_served(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", "/__rom")
+            r = conn.getresponse()
+            self.assertEqual((r.status, r.read()), (200, b"ROM"))
+        finally:
+            conn.close()
+
+    def test_one_object_with_the_token_is_taken_once(self):
+        self.assertEqual(self.post("/__result?token=tok", b'{"produced_n": 5}'), 204)
+        self.assertTrue(self.done.is_set())
+        self.assertEqual(self.post("/__result?token=tok", b'{"produced_n": 9}'), 204)
+        self.assertEqual(self.result, {"produced_n": 5})
+
+    def test_refusals_leave_the_run_waiting(self):
+        cases = [
+            ("/elsewhere?token=tok", b"{}", 404),
+            ("/__result", b"{}", 403),
+            ("/__result?token=wrong", b"{}", 403),
+            ("/__result?token=tok", b"null", 400),
+            ("/__result?token=tok", b"[1, 2]", 400),
+            ("/__result?token=tok", b"123", 400),
+            ("/__result?token=tok", b"not json", 400),
+            ("/__result?token=tok", b"\xff\xfe", 400),
+        ]
+        for path, body, want in cases:
+            self.assertEqual(self.post(path, body), want, (path, body))
+        self.assertEqual(self.post("/__result?token=tok", b"", {"Content-Length": "0"}), 413)
+        too_big = str(self_bench.MAX_RESULT_BYTES + 1)
+        self.assertEqual(self.post("/__result?token=tok", b"{}", {"Content-Length": too_big}), 413)
+        self.assertFalse(self.done.is_set())
+        self.assertEqual(self.result, {})
 
 
 class ProfileMath(unittest.TestCase):

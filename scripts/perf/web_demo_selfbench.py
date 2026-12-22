@@ -16,13 +16,16 @@ letting the page drive itself:
    injects, as the page's first script, ``web_demo_bench.py``'s ``INIT_JS``
    probes plus ``web_demo_selfbench_driver.js``;
 2. it serves that copy on 127.0.0.1 together with the ROM (``/__rom``) and a
-   result endpoint (``/__result``);
+   result endpoint (``/__result``) that accepts one JSON object carrying this
+   run's random token, and nothing else;
 3. it starts the browser with a fresh, throw-away profile (``-no-remote
    -new-instance -profile``) whose ``user.js`` allows sound without a click and
-   silences first-run prompts, plus any ``--pref``;
-4. the driver waits for the app, hands it the ROM through the page's own
-   ``#rom-input`` change event, warms up ``--warm`` s, counts ``--secs`` s and
-   POSTs the counts back;
+   silences first-run prompts, plus any ``--pref``; the browser's own output
+   goes to ``<work>/browser.log``;
+4. the driver waits for the app (a WebGPU ``configure`` call, or ``--ready``
+   seconds on the WebGL2 path, which makes none), hands it the ROM through the
+   page's own ``#rom-input`` change event, warms up ``--warm`` s, counts
+   ``--secs`` s and POSTs the counts back;
 5. the script stops the browser it started (the process group it created,
    never anything else) and appends one JSON line to ``--out``.
 
@@ -30,14 +33,18 @@ Each line carries the emulated rate (``produced_hz``: one ``postMessage`` to
 the AudioWorklet per emulated frame), the ``requestAnimationFrame`` callback
 rate (``raf_hz``), the WebGPU present rate (``present_hz``: one
 ``getCurrentTexture`` per drawn frame; zero on the WebGL2 path), the frames
-emulated in every whole second from the ROM load on (``per_sec_from_rom``),
-the browser's user agent, the 1-minute load average at the start and end, and
-what was set (``prefs_extra``, ``env_extra``).
+emulated in each whole second after the ROM load (``per_sec_from_rom``, binned
+from the frame timestamps), the browser's user agent, the 1-minute load
+average at the start and end, ``--tag``, what was set (``prefs_extra``,
+``env_extra``) and how the run ended (``timed_out``, ``browser_exited_early``,
+``clean_exit``, ``returncode``). A run that never posted has no rates, so it
+cannot be mistaken for one that measured zero; the script then exits 1.
 
-``--close`` makes the page close its own window after posting, which lets the
-browser exit cleanly; a Gecko profile requested with ``--env
+``--close`` makes the page close its own window after posting, so the browser
+can exit cleanly; a Gecko profile requested with ``--env
 MOZ_PROFILER_STARTUP=1 --env MOZ_PROFILER_SHUTDOWN=<file>`` is written only on
-a clean exit (a SIGTERM wrote none).
+a clean exit (a SIGTERM wrote none). If the browser has to be stopped instead,
+the row says ``clean_exit: false`` and the script exits 1.
 
 What it does NOT prove
 ----------------------
@@ -58,20 +65,24 @@ for no window. A window appears for the length of the run otherwise; the
 browser uses only its own throw-away profile under ``--work``, so a Firefox
 the user already has open is not touched. Use only a ROM you may share: the
 demo ROM above is CC0-1.0. ``scripts/perf/test_web_perf_tools.py`` tests the
-helpers.
+helpers and the result endpoint.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import http.server
 import importlib.util
 import json
 import math
 import os
+import re
+import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -79,6 +90,8 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVER = os.path.join(HERE, "web_demo_selfbench_driver.js")
 PROBE_SRC = "/RustyNES/selfbench.js"
+# The driver's result is a few kilobytes; anything far larger is not it.
+MAX_RESULT_BYTES = 1 << 20
 
 # Sound without a click (the app starts Web Audio from the ROM pick), and no
 # first-run, default-browser, telemetry, update or session-restore prompt in
@@ -99,31 +112,43 @@ BASE_PREFS: dict = {
     "browser.tabs.warnOnClose": False,
 }
 
+HEAD_TAG = re.compile(r"<head(\s[^>]*)?>", re.IGNORECASE)
 
+
+@functools.cache
 def load_init_js() -> str:
     """``INIT_JS`` from ``web_demo_bench.py``, so both benches use one set of probes."""
-    spec = importlib.util.spec_from_file_location(
-        "web_demo_bench", os.path.join(HERE, "web_demo_bench.py")
-    )
+    path = os.path.join(HERE, "web_demo_bench.py")
+    spec = importlib.util.spec_from_file_location("web_demo_bench", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.INIT_JS
 
 
-def parse_kv(items: list[str], what: str, as_json: bool) -> dict:
-    """``["k=v", ...]`` to a dict; with ``as_json`` each value is parsed as JSON."""
+def parse_kv(items: list[str], what: str, as_pref: bool) -> dict:
+    """``["k=v", ...]`` to a dict.
+
+    With ``as_pref`` each value is JSON and must be what ``user.js`` can hold:
+    a boolean, an integer or a string (a float, null, list or object would be
+    written as a line Firefox ignores).
+    """
     out: dict = {}
     for item in items:
         key, sep, value = item.partition("=")
         if not sep or not key:
             raise SystemExit(f"{what} {item!r}: expected KEY=VALUE")
-        if as_json:
+        if as_pref:
             try:
-                out[key] = json.loads(value)
+                parsed = json.loads(value)
             except json.JSONDecodeError as e:
                 raise SystemExit(
                     f'{what} {item!r}: the value must be JSON (true, 0, "text"): {e}'
                 ) from None
+            if not isinstance(parsed, (bool, int, str)):
+                raise SystemExit(f"{what} {item!r}: a pref is a boolean, an integer or a string")
+            out[key] = parsed
         else:
             out[key] = value
     return out
@@ -136,14 +161,17 @@ def user_js(prefs: dict) -> str:
 
 def inject_probes(html: str, src: str = PROBE_SRC) -> str:
     """Put ``<script src>`` first in ``<head>``, before any of the page's own scripts."""
-    if html.count("<head>") != 1:
+    heads = HEAD_TAG.findall(html)
+    if len(heads) != 1:
         raise SystemExit("index.html: expected exactly one <head> to inject the probes into")
-    return html.replace("<head>", f'<head><script src="{src}"></script>', 1)
+    return HEAD_TAG.sub(lambda m: f'{m.group(0)}<script src="{src}"></script>', html, count=1)
 
 
-def page_url(port: int, warm: float, secs: float, tag: str, close: bool) -> str:
+def page_url(
+    port: int, warm: float, secs: float, ready: float, tag: str, close: bool, token: str
+) -> str:
     """The demo's URL with the driver's settings in its query string."""
-    q = {"warm": warm, "secs": secs, "tag": tag}
+    q = {"warm": warm, "secs": secs, "ready": ready, "tag": tag, "token": token}
     if close:
         q["close"] = 1
     return f"http://127.0.0.1:{port}/RustyNES/?{urllib.parse.urlencode(q)}"
@@ -153,7 +181,8 @@ def finish(result: dict, ok: bool, la0: str, la1: str, extra: dict) -> dict:
     """The row written to ``--out``: the driver's counts plus what the script knows.
 
     A run that never posted keeps ``timed_out`` true and no rates, so it cannot
-    be mistaken for a run that measured zero.
+    be mistaken for a run that measured zero. ``extra`` wins over the driver's
+    keys, so ``tag`` is the script's own even when the page posted nothing.
     """
     row = dict(result)
     row.update({"timed_out": not ok, "loadavg_start": la0, "loadavg_end": la1})
@@ -166,6 +195,16 @@ def finish(result: dict, ok: bool, la0: str, la1: str, extra: dict) -> dict:
     return row
 
 
+def run_failed(row: dict) -> bool:
+    """Whether the row is not a measurement (the script then exits 1)."""
+    return bool(
+        row.get("timed_out")
+        or row.get("fatal")
+        or row.get("browser_exited_early")
+        or row.get("clean_exit") is False
+    )
+
+
 def loadavg() -> str:
     """The 1-minute load average (Linux); ``n/a`` elsewhere."""
     try:
@@ -175,13 +214,23 @@ def loadavg() -> str:
         return "n/a"
 
 
+def remove_tree(path: str) -> None:
+    """Remove a directory this script made earlier; refuse a symlink or a file."""
+    if os.path.islink(path) or (os.path.exists(path) and not os.path.isdir(path)):
+        raise SystemExit(f"{path}: not a directory this script made; remove it yourself")
+    if os.path.isdir(path):
+        shutil.rmtree(path)
+
+
 def prepare_site(dist: str, site: str) -> None:
     """Copy ``dist`` to ``site`` and add the probes and driver as the first script."""
     index = os.path.join(dist, "RustyNES", "index.html")
     if not os.path.isfile(index):
         raise SystemExit(f"--dist: {index} does not exist")
-    if os.path.isdir(site):
-        shutil.rmtree(site)
+    real_dist, real_site = os.path.realpath(dist), os.path.realpath(site)
+    if os.path.commonpath([real_dist, real_site]) == real_dist:
+        raise SystemExit("--work must not be inside --dist")
+    remove_tree(site)
     shutil.copytree(dist, site)
     path = os.path.join(site, "RustyNES", "index.html")
     with open(path, encoding="utf-8") as f:
@@ -194,8 +243,15 @@ def prepare_site(dist: str, site: str) -> None:
         f.write(load_init_js() + "\n" + driver)
 
 
-def serve(site: str, port: int, rom: bytes, result: dict, done: threading.Event):
-    """Serve ``site``, the ROM at ``/__rom`` and take the driver's POST at ``/__result``."""
+def serve(site: str, port: int, rom: bytes, token: str, result: dict, done: threading.Event):
+    """Serve ``site`` and the ROM at ``/__rom``; take one result at ``/__result``.
+
+    The result must carry this run's token (``?token=``), so a POST from any
+    other page on the host is refused, and must be one JSON object of at most
+    ``MAX_RESULT_BYTES``. The first accepted result wins; the lock makes the
+    check-and-store atomic across the server's threads.
+    """
+    lock = threading.Lock()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         extensions_map = {
@@ -215,7 +271,7 @@ def serve(site: str, port: int, rom: bytes, result: dict, done: threading.Event)
             super().end_headers()
 
         def do_GET(self):
-            if self.path == "/__rom":
+            if urllib.parse.urlsplit(self.path).path == "/__rom":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(rom)))
@@ -225,20 +281,54 @@ def serve(site: str, port: int, rom: bytes, result: dict, done: threading.Event)
             super().do_GET()
 
         def do_POST(self):
-            n = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(n)
+            parts = urllib.parse.urlsplit(self.path)
+            if parts.path != "/__result":
+                self.send_error(404)
+                return
+            got = urllib.parse.parse_qs(parts.query).get("token", [""])[0]
+            if not secrets.compare_digest(got, token):
+                self.send_error(403)
+                return
+            try:
+                n = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self.send_error(411)
+                return
+            if not 0 < n <= MAX_RESULT_BYTES:
+                self.send_error(413)
+                return
+            try:
+                body = json.loads(self.rfile.read(n))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                body = None
+            if not isinstance(body, dict):
+                self.send_error(400, "expected one JSON object")
+                return
+            with lock:
+                if not done.is_set():
+                    result.update(body)
+                    done.set()
             self.send_response(204)
             self.end_headers()
-            if self.path == "/__result" and not done.is_set():
-                try:
-                    result.update(json.loads(body))
-                except json.JSONDecodeError:
-                    result["fatal"] = "the driver posted a body that is not JSON"
-                done.set()
 
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
+
+
+def wait_for(done: threading.Event, proc: subprocess.Popen, timeout: float) -> tuple[bool, bool]:
+    """Wait for the result or the browser's exit, whichever comes first.
+
+    Returns (posted, exited_early): a browser that fails to start (no display,
+    a bad flag) ends the wait at once instead of after ``timeout``.
+    """
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if done.wait(0.5):
+            return True, False
+        if proc.poll() is not None:
+            return done.is_set(), not done.is_set()
+    return done.is_set(), False
 
 
 def stop(proc: subprocess.Popen) -> None:
@@ -259,7 +349,7 @@ def stop(proc: subprocess.Popen) -> None:
         proc.wait()
 
 
-def main() -> None:
+def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--firefox", required=True, help="the browser binary to measure")
     ap.add_argument("--dist", required=True, help="DIR holding RustyNES/index.html")
@@ -271,61 +361,81 @@ def main() -> None:
     ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the browser")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--close", action="store_true", help="the page closes its window (clean exit)")
+    ap.add_argument(
+        "--ready", type=float, default=15, help="seconds to wait for a WebGPU configure"
+    )
     ap.add_argument("--warm", type=float, default=5)
     ap.add_argument("--secs", type=float, default=10)
     ap.add_argument("--port", type=int, default=18900)
     ap.add_argument("--timeout", type=float, default=180, help="seconds to wait for the result")
     a = ap.parse_args()
-    if not all(math.isfinite(x) for x in (a.warm, a.secs, a.timeout)):
-        raise SystemExit("--warm, --secs and --timeout must be finite numbers")
-    if a.warm < 0 or a.secs <= 0 or a.timeout <= 0:
-        raise SystemExit("--warm >= 0, --secs > 0, --timeout > 0")
+    if not all(math.isfinite(x) for x in (a.ready, a.warm, a.secs, a.timeout)):
+        raise SystemExit("--ready, --warm, --secs and --timeout must be finite numbers")
+    if a.ready <= 0 or a.warm < 0 or a.secs <= 0:
+        raise SystemExit("--ready > 0, --warm >= 0, --secs > 0")
+    if a.timeout <= a.ready + a.warm + a.secs:
+        raise SystemExit(
+            "--timeout must exceed --ready + --warm + --secs (the WebGL2 path waits --ready)"
+        )
     if not 1 <= a.port <= 65535:
         raise SystemExit("--port: 1 to 65535")
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
-    prefs = {**BASE_PREFS, **parse_kv(a.pref, "--pref", as_json=True)}
+    if not os.access(a.firefox, os.X_OK):
+        raise SystemExit(f"--firefox: {a.firefox} is not an executable")
+    out_dir = os.path.dirname(os.path.abspath(a.out))
+    if not os.path.isdir(out_dir) or not os.access(out_dir, os.W_OK):
+        raise SystemExit(f"--out: {out_dir} is not a writable directory")
+    prefs = {**BASE_PREFS, **parse_kv(a.pref, "--pref", as_pref=True)}
     if a.close:
         prefs["dom.allow_scripts_to_close_windows"] = True
-    env_extra = parse_kv(a.env, "--env", as_json=False)
+    env_extra = parse_kv(a.env, "--env", as_pref=False)
 
     os.makedirs(a.work, exist_ok=True)
     site = os.path.join(a.work, "site")
     profile = os.path.join(a.work, "profile")
     prepare_site(a.dist, site)
-    if os.path.isdir(profile):
-        shutil.rmtree(profile)
+    remove_tree(profile)
     os.makedirs(profile)
     with open(os.path.join(profile, "user.js"), "w", encoding="utf-8") as f:
         f.write(user_js(prefs))
     with open(a.rom, "rb") as f:
         rom = f.read()
 
+    token = secrets.token_hex(16)
     result: dict = {}
     done = threading.Event()
-    httpd = serve(site, a.port, rom, result, done)
+    httpd = serve(site, a.port, rom, token, result, done)
     cmd = [a.firefox, "-no-remote", "-new-instance", "-profile", profile]
     if a.headless:
         cmd.append("-headless")
-    cmd.append(page_url(a.port, a.warm, a.secs, a.tag, a.close))
-    la0 = loadavg()
-    proc = subprocess.Popen(
-        cmd,
-        env={**os.environ, **env_extra},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,  # its own process group, so stop() reaches only it
-    )
+    cmd.append(page_url(a.port, a.warm, a.secs, a.ready, a.tag, a.close, token))
+    la0 = la1 = loadavg()
+    ok = exited_early = False
+    clean_exit = None
+    returncode = None
+    proc = None
     try:
-        ok = done.wait(a.timeout)
-        la1 = loadavg()
-        if a.close and ok:
-            try:
-                proc.wait(120)  # the page closes its window; let the browser exit
-            except subprocess.TimeoutExpired:
-                pass
+        with open(os.path.join(a.work, "browser.log"), "wb") as log:
+            proc = subprocess.Popen(
+                cmd,
+                env={**os.environ, **env_extra},
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # its own process group, so stop() reaches only it
+            )
+            ok, exited_early = wait_for(done, proc, a.timeout)
+            la1 = loadavg()
+            if a.close and ok:
+                try:
+                    proc.wait(120)  # the page closes its window; let the browser exit
+                    clean_exit = True
+                except subprocess.TimeoutExpired:
+                    clean_exit = False
     finally:
-        stop(proc)
+        if proc is not None:
+            stop(proc)
+            returncode = proc.returncode
         httpd.shutdown()
         httpd.server_close()
     row = finish(
@@ -334,18 +444,31 @@ def main() -> None:
         la0,
         la1,
         {
+            "tag": a.tag,
             "prefs_extra": a.pref,
             "env_extra": a.env,
             "headless": a.headless,
             "firefox": os.path.basename(a.firefox),
-            "time": time.strftime("%H:%M:%S"),
+            "browser_exited_early": exited_early,
+            "clean_exit": clean_exit,
+            "returncode": returncode,
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
     )
     line = json.dumps(row)
     print(line, flush=True)
     with open(a.out, "a", encoding="utf-8") as f:
         f.write(line + "\n")
+    if run_failed(row):
+        print(
+            f"run failed (see {os.path.join(a.work, 'browser.log')}): "
+            + ", ".join(k for k in ("timed_out", "fatal", "browser_exited_early") if row.get(k))
+            + (" clean_exit false" if row.get("clean_exit") is False else ""),
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
