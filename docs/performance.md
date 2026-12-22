@@ -2075,8 +2075,11 @@ The whole renderer costs 1.55-1.74x the native binary (14.1 / 9.1 and
 15.8 / 9.1). The renderer also runs egui, wgpu, the audio push and the browser's
 own work. Scaled by the core's 78.66% share, the core alone comes to 11.1-12.4 ms
 a frame, or about 1.22-1.37x native, which is normal for WebAssembly. The two
-measures are not exact counterparts: the native figure is user time only, and
-its binary does work the page does not. On a quiet machine the demo should fit
+measures are not exact counterparts. The native figure is user time only, and
+its binary does work the page does not. The renderer figure covers every
+thread of the process (the AudioWorklet, compositor and GC threads too), while
+the 78.66% share is the main thread's alone. So 1.22-1.37x is an upper bound for
+the core. On a quiet machine the demo should fit
 its 16.64 ms frame. That prediction was not measured.
 
 **Measured and not adopted:**

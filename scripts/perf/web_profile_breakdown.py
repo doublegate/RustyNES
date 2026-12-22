@@ -30,10 +30,10 @@ import sys
 
 IDLE = "(idle)"
 
-# First match wins, so the specific frontend patterns come before the crate
-# names their generic instantiations also mention (`EmuCore::snapshot<...core...>`).
+# The category is the pattern that matches EARLIEST in the symbol (ties go to
+# the earlier entry), so `<rustynes_frontend::X as Trait<rustynes_core::Y>>`
+# is the frontend's however many core types its generics name.
 CATS = [
-    ("frontend.runahead/snapshot", r"rustynes_frontend.*(runahead|RunAhead|snapshot|restore)"),
     ("egui", r"egui|epaint|emath|ecolor"),
     ("wgpu", r"wgpu|naga"),
     ("core.cpu", r"rustynes_cpu"),
@@ -54,12 +54,22 @@ ENTRY_POINTS = re.compile(
 )
 
 
+FRONTEND_SNAPSHOT = re.compile(r"runahead|RunAhead|snapshot|restore")
+
+
 def category(name: str) -> str:
-    """The first ``CATS`` entry whose pattern matches ``name``."""
-    for cat, rx in CATS:
-        if re.search(rx, name):
-            return cat
-    return "other-js/wasm"
+    """The ``CATS`` entry matching earliest in ``name``; frontend run-ahead and
+    snapshot code gets its own bucket."""
+    best = None
+    for order, (cat, rx) in enumerate(CATS):
+        m = re.search(rx, name)
+        if m and (best is None or (m.start(), order) < best[0]):
+            best = ((m.start(), order), cat)
+    if best is None:
+        return "other-js/wasm"
+    if best[1] == "frontend" and FRONTEND_SNAPSHOT.search(name):
+        return "frontend.runahead/snapshot"
+    return best[1]
 
 
 def breakdown(profile: dict) -> dict:
@@ -73,11 +83,14 @@ def breakdown(profile: dict) -> dict:
     parent = {c: n["id"] for n in profile.get("nodes", []) for c in n.get("children", [])}
     samples = profile.get("samples") or []
     deltas = profile.get("timeDeltas") or []
+    if deltas and len(deltas) != len(samples):
+        raise ValueError(f"malformed profile: {len(deltas)} timeDeltas for {len(samples)} samples")
     weights: collections.Counter = collections.Counter()
     for i, nid in enumerate(samples):
         # timeDeltas[i] is the gap BEFORE sample i; the next gap is the time
-        # sample i stood for. Fall back to 1 per sample without deltas.
-        if len(deltas) == len(samples):
+        # sample i stood for, so the last sample weighs 0 (its span is
+        # unknown). Fall back to 1 per sample without deltas.
+        if deltas:
             w = deltas[i + 1] if i + 1 < len(deltas) else 0
             weights[nid] += max(w, 0)
         else:
@@ -116,12 +129,19 @@ def share(part: float, whole: float) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+    usage = __doc__.strip().splitlines()[-1]
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(usage, file=sys.stderr if len(argv) < 2 else sys.stdout)
+        return 2 if len(argv) < 2 else 0
+    try:
+        top = int(argv[2]) if len(argv) > 2 else 40
+    except ValueError:
+        top = 0
+    if top < 1:
+        print(f"top-N must be a positive integer\n{usage}", file=sys.stderr)
         return 2
     with open(argv[1]) as f:
         b = breakdown(json.load(f))
-    top = int(argv[2]) if len(argv) > 2 else 40
     total, busy = b["total"], b["busy"]
     print(f"weight {total}, busy {busy} ({share(busy, total).strip()})")
     if not busy:

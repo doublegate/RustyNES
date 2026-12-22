@@ -69,6 +69,29 @@ class BenchMath(unittest.TestCase):
             bench.parse_variants(["noequals"])
         with self.assertRaises(SystemExit):
             bench.parse_variants(["../x=" + str(HERE)])
+        with self.assertRaises(SystemExit):
+            bench.parse_variants([".=" + str(HERE)])
+
+    def test_variant_dir_must_serve_the_page(self):
+        # HERE holds no RustyNES/index.html.
+        with self.assertRaises(SystemExit):
+            bench.parse_variants(["a=" + str(HERE)])
+
+    def test_duplicate_variant_names(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "RustyNES").mkdir()
+            (Path(d) / "RustyNES" / "index.html").write_text("")
+            self.assertEqual(bench.parse_variants([f"a={d}"]), [("a", d)])
+            with self.assertRaises(SystemExit):
+                bench.parse_variants([f"a={d}", f"a={d}"])
+
+    def test_cpu_deltas_per_process(self):
+        before = {("renderer", 1): 10.0, ("renderer", 2): 5.0, ("gpu", 3): 1.0}
+        # Renderer 2 exited inside the window; renderer 4 started in it.
+        after = {("renderer", 1): 12.5, ("renderer", 4): 0.7, ("gpu", 3): 1.5}
+        self.assertEqual(bench.cpu_deltas(before, after), {"cpu_renderer_s": 2.5, "cpu_gpu_s": 0.5})
 
 
 def _profile(samples, deltas=None):
@@ -114,8 +137,30 @@ class ProfileMath(unittest.TestCase):
         self.assertEqual(prof.category(name), "frontend.runahead/snapshot")
         self.assertEqual(prof.category("<rustynes_ppu::Ppu>::emit_pixel"), "core.ppu")
 
+    def test_frontend_generic_over_core_types_is_frontend(self):
+        name = "<rustynes_frontend::app::App as Trait<rustynes_core::Nes, rustynes_ppu::Ppu>>::f"
+        self.assertEqual(prof.category(name), "frontend")
+        self.assertEqual(
+            prof.category("<rustynes_core::bus::SystemBus as rustynes_cpu::Bus>::x"), "core.other"
+        )
+
+    def test_malformed_time_deltas_raise(self):
+        with self.assertRaises(ValueError):
+            prof.breakdown(_profile([3, 3, 4], deltas=[0, 10]))
+
+    def test_anonymous_frames_are_named_by_url(self):
+        p = {
+            "nodes": [{"id": 1, "callFrame": {"functionName": "", "url": "http://x/glue.js"}}],
+            "samples": [1, 1],
+        }
+        b = prof.breakdown(p)
+        self.assertEqual(b["busy"], 2)
+        self.assertIn("(anon http://x/glue.js)", b["self"])
+
     def test_usage_without_arguments(self):
         self.assertEqual(prof.main(["web_profile_breakdown.py"]), 2)
+        self.assertEqual(prof.main(["web_profile_breakdown.py", "--help"]), 0)
+        self.assertEqual(prof.main(["web_profile_breakdown.py", "f.cpuprofile", "zero"]), 2)
 
 
 if __name__ == "__main__":

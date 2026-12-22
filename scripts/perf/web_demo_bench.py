@@ -122,6 +122,8 @@ CANVAS_JS = """(() => { const c = document.querySelector('#nes-canvas') || docum
   return c ? [c.width, c.height, c.clientWidth, c.clientHeight, devicePixelRatio] : null; })()"""
 
 BROWSERS = ("chrome", "chromium", "firefox")
+# Bound in main() (Playwright is imported there, so --help works without it).
+PlaywrightTimeout = TimeoutError
 VARIANT_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -168,6 +170,21 @@ def summarize(name: str, ts: list[float], secs: float) -> dict:
         }
     )
     return out
+
+
+def cpu_deltas(before: dict, after: dict) -> dict:
+    """Per-type CPU seconds spent inside the window, from per-process totals.
+
+    Only processes present at both ends count, so one that exits or starts
+    inside the window adds nothing (its partial time is unknown) rather than a
+    negative or inflated figure.
+    """
+    out: dict = {}
+    for key, v in after.items():
+        if key in before:
+            kind = key[0]
+            out[f"cpu_{kind}_s"] = out.get(f"cpu_{kind}_s", 0.0) + max(v - before[key], 0.0)
+    return {k: round(v, 3) for k, v in out.items()}
 
 
 def is_error_message(kind: str, text: str) -> bool:
@@ -260,11 +277,13 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
             status = response.status if response else "no response"
             raise SystemExit(f"{url}: HTTP {status}")
         # Ready when the app has configured its surface (WebGPU) or, on the
-        # WebGL2 path where configure is not visible, after a fixed wait.
+        # WebGL2 path where configure is not visible, after --ready-timeout.
+        # Only a timeout is expected here; any other failure propagates.
+        ready_timed_out = False
         try:
             page.wait_for_function("window.__bench.cfgs.length > 0", timeout=a.ready_timeout * 1000)
-        except Exception:  # noqa: BLE001 - Playwright's TimeoutError; fall through
-            pass
+        except PlaywrightTimeout:
+            ready_timed_out = True
         page.set_input_files("#rom-input", a.rom)
         page.wait_for_timeout(int(a.warm * 1000))
         chromium = a.browser != "firefox"
@@ -276,10 +295,12 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         bcdp = browser.new_browser_cdp_session() if chromium else None
 
         def proc_cpu() -> dict:
+            """CPU seconds per (type, process id): a process that exits or
+            starts inside the window must not move another's total."""
             out: dict = {}
             if bcdp:
                 for pi in bcdp.send("SystemInfo.getProcessInfo")["processInfo"]:
-                    out[pi["type"]] = out.get(pi["type"], 0.0) + pi["cpuTime"]
+                    out[(pi["type"], pi["id"])] = pi["cpuTime"]
             return out
 
         cpu0, la0 = proc_cpu(), loadavg()
@@ -303,18 +324,18 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         res.update(summarize("present", window(data["presents"], t0, t1), span))
         res.update(summarize("raf", window(data["raf"], t0, t1), span))
         res.update(summarize("produced", produced, span))
-        for k, v in cpu1.items():
-            res[f"cpu_{k}_s"] = round(v - cpu0.get(k, 0.0), 3)
-        if produced and "renderer" in cpu1:
+        res.update(cpu_deltas(cpu0, cpu1))
+        if produced and "cpu_renderer_s" in res:
             res["renderer_cpu_ms_per_frame"] = round(
-                1000 * (cpu1["renderer"] - cpu0.get("renderer", 0.0)) / len(produced), 3
+                1000 * res["cpu_renderer_s"] / len(produced), 3
             )
+        res["ready_timed_out"] = ready_timed_out
         if data["longtaskApi"]:
             lt = [d for (s, d) in data["longtasks"] if t0 <= s <= t1]
             res["longtasks"], res["longtask_ms"] = len(lt), round(sum(lt), 1)
         else:
             res["longtasks"] = res["longtask_ms"] = None
-        res["errors"] = errors[:3]
+        res["error_count"], res["errors"] = len(errors), errors[:3]
         return res
     finally:
         browser.close()
@@ -337,18 +358,27 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=18800)
     ap.add_argument("--arg", action="append", default=[], help="extra Chromium switch")
     a = ap.parse_args()
+    if a.rounds < 1 or a.seconds <= 0 or a.warm < 0 or a.ready_timeout <= 0:
+        raise SystemExit("--rounds >= 1, --seconds > 0, --warm >= 0, --ready-timeout > 0")
+    if a.browser == "firefox" and (a.profile_dir or a.arg):
+        raise SystemExit(
+            "--profile-dir and --arg are Chromium-only (CDP and command-line switches)"
+        )
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
     variants = parse_variants(a.variants)
     if a.profile_dir:
         os.makedirs(a.profile_dir, exist_ok=True)
     # Imported here so --help and the argument checks work without Playwright.
+    global PlaywrightTimeout
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import sync_playwright
 
     servers = {}
     try:
         for i, (name, d) in enumerate(variants):
-            servers[name] = (serve(d, a.port + i), a.port + i)
+            httpd = serve(d, a.port + i if a.port else 0)
+            servers[name] = (httpd, httpd.server_address[1])
         with sync_playwright() as pw, open(a.out, "a") as out:
             for r in range(a.rounds):
                 order = variants if r % 2 == 0 else list(reversed(variants))
