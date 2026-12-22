@@ -192,7 +192,7 @@ noted; its text is left as recorded.
 | v3.8.0 | [v3.8.0 release cut — counters against v3.7.6, and `ab_check.sh` four times (no verdict; nothing slower than about 2% reproduces)](#v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces) | no verdict; accepted | +0.30% to +0.78% instructions |  |
 | v3.8.0 | [v3.8.0 — the window waits for the emulator lock no longer (#799, decision: ADOPTED)](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) | adopted | longest wait 20.1 s -> 1 to 4 turns |  |
 | v3.8.1 | [v3.8.1 — the web demo in the browser (T-WEB-PERF, decision: FINDING, no code change)](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change) | finding | core 78.7% of the main thread; renderer 1.55-1.74x native CPU per frame (core alone about 1.22-1.37x) | all under load 22-49 |
-| v3.8.1 | [v3.8.1 — Firefox (T-WEB-FIREFOX-SLOW, decision: FINDING, the slow Firefox is Playwright's build)](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build) | finding | Mozilla Firefox 162 58.7-60.7 emulated Hz; Playwright's 148 build 15.9-24.8 (no Ion for WebAssembly); core 12.8 against 62.5 ms a frame | all under load 14-28 |
+| v3.8.1 | [v3.8.1 — Firefox (T-WEB-FIREFOX-SLOW, decision: FINDING, the slow Firefox is Playwright's build)](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build) | finding | Mozilla Firefox 162 58.7-60.7 emulated Hz; Playwright's 148 build 15.9-24.8 (no Ion for WebAssembly, and 3x slower than baseline-only even so); core 12.8 against 62.5 ms a frame | all under load 14-28 |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2107,8 +2107,9 @@ with an empty `info`), so whether it used the GPU is not known. Whether a user's
 Firefox behaves the same was not measured: Playwright drives its own Firefox
 build. Ticket `T-WEB-FIREFOX-SLOW`, diagnosed in the
 [next section](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build):
-the slow Firefox is Playwright's build, which has no optimising WebAssembly
-compiler; Mozilla's Firefox runs the demo at full speed.
+the slow Firefox is Playwright's build, which runs WebAssembly without the
+optimising compiler, and three times slower than Mozilla's baseline-only figure
+even so; Mozilla's Firefox runs the demo at full speed.
 
 **Headless Chromium is not a measurement of drawing.** On this host it has no
 GPU: WebGPU falls back to SwiftShader (`google|swiftshader`), which runs every
@@ -2123,7 +2124,7 @@ The section above measured about 10 emulated frames a second in Firefox. That
 figure belongs to the Firefox build Playwright installs (148.0.2, Playwright's
 patched build), not to Firefox. Mozilla's Firefox 162.0.1, as a Linux
 distribution ships it, runs the same page at the full 60 frames a second on the
-same loaded host. Measured on 2026-12-21 between 23:03 and 23:31 on the host of
+same loaded host. Measured on 2026-12-22 between 04:03 and 04:31 UTC on the host of
 the section above. **All of it was measured under load:** the 1-minute load
 average was 14 to 28 throughout. The build was main's demo at `7b3e35d6`, plus
 the profiling build of the section above for the profiles. The ROM was
@@ -2135,11 +2136,15 @@ build with the bench's probes injected as the page's first script. It started
 the browser binary with a fresh, throw-away profile (`-no-remote`, preferences in
 `user.js`). The page loaded the ROM itself through the same `#rom-input` change
 event, warmed up 5 s, counted 10 s and posted its counts back. The harness
-measured Playwright's binary the same way, as a control. Each configuration
+measured Playwright's binary the same way, as a control. On top of the
+bench's own two (`media.autoplay.default` 0, and `dom.webgpu.enabled` where
+noted), `user.js` set `media.autoplay.blocking_policy` 0 and turned off the
+first-run, default-browser, telemetry, update and session-restore prompts;
+nothing else changed from the defaults. Each configuration
 ran twice, interleaved. The figures below are emulated frames a second, one per
 round:
 
-| Browser (unautomated, headed unless noted) | WebGL2 (the Linux default) | WebGPU (`dom.webgpu.enabled`) | Headless, WebGL2 | Baseline compiler only |
+| Browser (unautomated, headed unless noted) | WebGL2 (the Linux default) | WebGPU (`dom.webgpu.enabled`) | Headless, WebGL2 | Baseline compiler only (headed, WebGL2) |
 | --- | --- | --- | --- | --- |
 | Mozilla Firefox 162.0.1 | 59.29 / 59.28 | 60.74 / 58.70 | 59.30 / 59.64 | 51.89 / 52.32 |
 | Playwright's Firefox 148.0.2 | 17.22 / 19.46 | 24.82 / 15.87 | 17.69 / 20.18 | 17.33 / 19.31 |
@@ -2154,12 +2159,23 @@ makes it slow: the build is slow without it.
 **The build has no optimising WebAssembly compiler.** With the baseline compiler
 turned off (`javascript.options.wasm_baselinejit` false), which leaves only the
 optimising one (Ion), Mozilla's Firefox ran the demo at 53.33 frames a second.
-Playwright's build failed to start it: `no WebAssembly compiler available`.
+That was a single run, at load 18-19, and was not repeated; whether its gap to
+the default's 59.3 is load or Ion compiling every function up front was not
+separated. Playwright's build failed to start it: `no WebAssembly compiler available`.
 That happened driven by Playwright and unautomated alike. Turning the optimising
 compiler off (`javascript.options.wasm_optimizingjit` false) changed nothing in
-Playwright's build (the last column) and cost Mozilla's Firefox about 13%. So
-Playwright's build runs the demo's WebAssembly without Ion. It also runs it
-about three times slower than Mozilla's own baseline-only figure. Firefox
+Playwright's build (the last column). In Mozilla's Firefox it cut the rate from
+59.3 to 52.1, but that understates Ion's worth: at 59.3 the frame loop is paced
+to the display and the main thread has time to spare, while at 52.1 it is
+saturated (rAF fell to 19-21 a second). A saturated thread at 52.1 frames
+spends about 19 ms a frame on everything (1,000 / 52.1). The default spends
+about 13.4 ms a frame producing it (`produce_one_frame`, in the profile below),
+so the per-frame CPU penalty of losing Ion is nearer 40% than 13%, an estimate
+from two different measures. So
+Playwright's build runs the demo's WebAssembly without Ion. **That is only part
+of its gap:** it also runs about three times slower than Mozilla's own
+baseline-only figure, and why was not established (debug-mode code, the build
+or the version; see below). Firefox
 compiles WebAssembly in a slower, baseline-only debug mode while a debugger
 observes it: the same `no WebAssembly compiler available` error then appears
 with the baseline compiler off ([bug 1719615](https://bugzilla.mozilla.org/show_bug.cgi?id=1719615)
@@ -2198,8 +2214,10 @@ The self time has the shape Chrome's has. In Mozilla's Firefox:
 0.742 x 10 s / 579 frames = 12.8 ms a frame in Mozilla's Firefox, and about
 0.944 x 10 s / 151 = 62.5 ms in Playwright's build. That is 4.9 times as much,
 for the same code. The 12.8 ms is in line with the 11.1-12.4 ms that the
-section above estimates for Chrome's core at a higher load. Firefox is not
-slower than Chrome at running the core.
+section above estimates for Chrome's core at a higher load (22-49), from a
+different profiler and a different measure, so the two are in the same range
+under heavy load; that is not a measured parity, and there is no idle-host
+figure for either.
 
 **Pacing is not the cause.** The 10 frames a second is not a timer or rAF
 artifact. In Playwright's build the core holds the main thread 94% of the time,
@@ -2207,7 +2225,9 @@ so `requestAnimationFrame` fires only 5 to 8 times a second and the frame loop
 emulates about 3 frames per callback to catch up. In Mozilla's Firefox,
 headed and headless give the same emulated rate. Note one open point: on the
 WebGL2 path, Mozilla's Firefox fired `requestAnimationFrame` only 31 to 44
-times a second while it emulated 59, where on WebGPU it fired 60 to 64 times.
+times a second while it emulated 59, where on WebGPU it fired 60.3 to 64.1
+times (and the app called `getCurrentTexture`, one per presented frame, 60.4
+to 64.2 times; the WebGL2 path has no such count).
 The probe counts callbacks, not pictures, and was taken at load 14-20. Whether a
 user sees fewer than 60 pictures a second on Firefox's WebGL2 path needs an
 idle host. That point is outside this ticket.
@@ -2217,15 +2237,25 @@ idle host. That point is outside this ticket.
 Mozilla shipped WebGPU on Windows first, in Firefox 141
 ([intent to ship](https://groups.google.com/a/mozilla.org/g/dev-platform/c/21W7YWSvYIM)),
 and has since announced it for macOS on ARM64. With `dom.webgpu.enabled` set, the demo ran on
-WebGPU at 58.7-60.7 emulated frames and 60.4-64.2 presented frames a second.
+WebGPU at 58.7-60.7 emulated frames and 60.4-64.2 presented frames a second
+(`getCurrentTexture` calls, the bench's `present` count, not the rAF probe).
 
 **What this changes.** No code change: there is nothing in the frontend or the
 build to fix for Firefox. The core is the cost there, as in Chrome, and its
 optimisation is the later core track. `web_demo_bench.py --browser firefox`
-measures Playwright's build, whose WebAssembly runs without Ion. Use its
-Firefox figures for page behaviour (configure calls, errors, canvas size) and
-not for speed. Measure Firefox's speed in Mozilla's Firefox with no automation
-attached.
+measures Playwright's build, whose WebAssembly runs without Ion, and now says
+so on stderr. Use its Firefox figures for page behaviour (configure calls,
+errors, canvas size) and not for speed. Measure Firefox's speed in Mozilla's
+Firefox with no automation attached, as the method above does. The steps
+are: put the bench's `INIT_JS` and a driver in the page's first script; serve the
+build; start `firefox -no-remote -new-instance -profile <fresh dir> <url>`
+with the `user.js` above; have the page fetch the ROM, set it on
+`#rom-input` through a `DataTransfer` and fire `change`; count the probes over
+the window and post them back. For a profile, add the environment variables
+`MOZ_PROFILER_STARTUP=1` and `MOZ_PROFILER_SHUTDOWN=<file>`, and let the page
+end with `window.close()` (`dom.allow_scripts_to_close_windows`), because the
+profile is written only at a clean exit and a SIGTERM did not write one. That
+harness is not in the tree.
 
 <a id="v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet"></a>
 

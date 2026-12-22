@@ -40,6 +40,11 @@ What it does NOT prove
   (the adapter is printed: ``nvidia|ampere`` is real, ``google|swiftshader``
   is not).
 * Playwright's Firefox is its own build of Firefox, not the one users run.
+  Its WebAssembly runs without the optimising compiler, with or without
+  automation attached, at about a third of the speed of Mozilla's Firefox
+  (T-WEB-FIREFOX-SLOW, ``docs/performance.md``). ``--browser firefox``
+  figures describe page behaviour (errors, configure calls, canvas size),
+  not speed.
 * One machine. No comparison between two runs at different load levels is
   valid on the wall-time columns.
 
@@ -65,6 +70,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 
@@ -387,6 +393,12 @@ def main() -> None:
     if a.browser == "firefox" and (a.profile_dir or a.arg):
         raise SystemExit(
             "--profile-dir and --arg are Chromium-only (CDP and command-line switches)"
+        )
+    if a.browser == "firefox":
+        print(
+            "note: Playwright's Firefox runs WebAssembly without its optimising "
+            "compiler; its frame rates are not Firefox's (T-WEB-FIREFOX-SLOW)",
+            file=sys.stderr,
         )
     if not os.path.isfile(a.rom):
         raise SystemExit(f"--rom: {a.rom} does not exist")
