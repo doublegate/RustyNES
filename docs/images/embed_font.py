@@ -300,17 +300,18 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--verify", action="store_true")
     args = ap.parse_args(argv)
+    if not (args.fetch or args.verify):
+        ap.print_help()
+        return 2
     if args.fetch:
         fetch()
         verify_fonts()  # fontTools and Brotli may be installed after
-        print(f"{FONT_DIR}: the pinned DejaVu 2.37 faces")
-        return 0
-    if args.verify:
+    if args.verify:  # with --fetch too: both are done
         verify()
         print(f"{FONT_DIR}: the pinned DejaVu 2.37 faces; fontTools and Brotli as pinned")
-        return 0
-    ap.print_help()
-    return 2
+    else:
+        print(f"{FONT_DIR}: the pinned DejaVu 2.37 faces")
+    return 0
 
 
 if __name__ == "__main__":

@@ -1614,6 +1614,9 @@ jobs:
           # The sources keep the class and style rules (no render needed for this).
           python3 -IB docs/images/apply_mermaid_style.py --check
           python3 -IB docs/images/render_mermaid.py --check --out "$RUNNER_TEMP/mermaid-renders"
+          # The figure tests again, here with fontTools, Brotli and the fonts
+          # installed, so the subset tests the lint job skips run too.
+          python3 -IB docs/images/test_figure_scripts.py
       # On a failure, the fresh renders, to compare with the committed SVGs.
       - name: Keep the fresh renders
         if: ${{ failure() && steps.render.outcome == 'failure' }}
