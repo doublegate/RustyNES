@@ -332,7 +332,7 @@ keeps working (`light` and `dark` are the RustyNES colours, `ayu` stays rustdoc'
 Rustdoc's CSS variables and selectors are not a stable interface, so `web.yml` runs
 `scripts/rustdoc_theme.py check` on every build, pull requests included: it documents a one-line
 crate with the pinned rustdoc and the same flags, and fails if a variable the theme sets is not one
-rustdoc defines, a class its selectors name is not one rustdoc styles, or a selector or page element
+rustdoc defines, a class, id or custom element its selectors name is not one rustdoc styles, or a selector or page element
 it relies on is gone (`scripts/test_rustdoc_theme.py` covers it). With JavaScript off, rustdoc
 picks dark by the system setting in its `noscript.css`; the theme repeats its dark colours for that
 case, and a test keeps the two dark blocks equal. A missing font stylesheet at assembly only warns.

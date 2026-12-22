@@ -108,19 +108,31 @@ def problems(theme_css: str, rustdoc_css: str) -> list[str]:
     for sel in REQUIRED_SELECTORS:
         if sel not in selectors:
             found.append(f"selector {sel!r} is gone from rustdoc's stylesheet")
-    # Every class the theme's own rules name must be one rustdoc styles, so a
-    # misspelt or renamed class in the theme is caught as well as in rustdoc.
-    for cls in sorted(theme_classes(theme_css)):
-        if not re.search(r"\." + re.escape(cls) + r"(?![\w-])", rustdoc_css):
-            found.append(f"class .{cls} (in the theme's selectors) is not in rustdoc's stylesheet")
+    # Every class, id and custom element the theme's own rules name must be
+    # one rustdoc's stylesheet names too, so a misspelt or renamed target in
+    # the theme is caught as well as one renamed in rustdoc. Plain HTML
+    # elements (h1, a, ...) and attribute selectors (`[data-theme=...]`,
+    # which REQUIRED_SELECTORS pins) are not checked here.
+    for target in sorted(theme_targets(theme_css)):
+        # `.x` / `#x` carry their own boundary on the left (`:root.x`,
+        # `span.x` are fine); a custom element must not be part of a longer name.
+        before = "" if target[0] in ".#" else r"(?<![\w.#-])"
+        if not re.search(before + re.escape(target) + r"(?![\w-])", rustdoc_css):
+            found.append(f"{target} (in the theme's selectors) is not in rustdoc's stylesheet")
     return found
 
 
-def theme_classes(css: str) -> set[str]:
-    """The class names in a stylesheet's selectors (declarations and comments ignored)."""
+def theme_targets(css: str) -> set[str]:
+    """The classes (``.x``), ids (``#x``) and custom elements (``x-y``) a stylesheet's
+    selectors name, including inside ``:not()`` / ``:has()``."""
     out = set()
     for sel in rule_selectors(css):
-        out.update(re.findall(r"\.(-?[A-Za-z_][\w-]*)", sel))
+        if sel.startswith("media ") or sel.startswith("supports "):
+            continue  # an at-rule's condition, not a selector
+        sel = re.sub(r"\[[^\]]*\]", "", sel)  # attribute selectors
+        sel = re.sub(r"::?[\w-]+", " ", sel)  # pseudo-class and pseudo-element names
+        out.update(re.findall(r"[.#]-?[A-Za-z_][\w-]*", sel))
+        out.update(re.findall(r"(?<![\w.#-])[a-z]+(?:-[a-z]+)+(?![\w-])", sel))
     return out
 
 

@@ -61,12 +61,27 @@ class Problems(unittest.TestCase):
             THEME.problems("", css), [f"selector {dark!r} is gone from rustdoc's stylesheet"]
         )
 
-    def test_a_misspelt_class_in_the_theme_is_reported(self) -> None:
-        theme = ':root[data-theme="dark"] .sidebar-crate-typo::before{content:""}'
-        self.assertEqual(
-            THEME.problems(theme, RUSTDOC_CSS),
-            ["class .sidebar-crate-typo (in the theme's selectors) is not in rustdoc's stylesheet"],
-        )
+    def test_a_misspelt_target_in_the_theme_is_reported(self) -> None:
+        for theme, target in (
+            (':root[data-theme="dark"] .sidebar-crate-typo::before{content:""}', ".sidebar-crate-typo"),
+            ("#crate-search-typo,h1{font-family:x}", "#crate-search-typo"),
+            ("rustdoc-topbar-typo{color:red}", "rustdoc-topbar-typo"),
+            (".sidebar-crate:has(.logo-holder)::before{display:none}", ".logo-holder"),
+        ):
+            with self.subTest(target=target):
+                self.assertEqual(
+                    THEME.problems(theme, RUSTDOC_CSS),
+                    [f"{target} (in the theme's selectors) is not in rustdoc's stylesheet"],
+                )
+
+    def test_the_real_theme_targets(self) -> None:
+        # What the shipped theme names, so a new target is a visible change.
+        targets = THEME.theme_targets(THEME.THEME.read_text(encoding="utf-8"))
+        self.assertIn("#crate-search", targets)
+        self.assertIn("rustdoc-topbar", targets)
+        self.assertIn(".logo-container", targets)
+        self.assertIn(".sans-serif-fonts", targets)
+        self.assertNotIn(".png", targets)
 
     def test_the_two_dark_blocks_are_equal(self) -> None:
         # The no-JavaScript dark block repeats the data-theme="dark" one.
