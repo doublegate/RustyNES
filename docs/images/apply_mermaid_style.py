@@ -455,7 +455,7 @@ def process_mmd(path: Path, write: bool) -> tuple[list[str], bool]:
     while k < len(lines) and (lines[k].lstrip().startswith("%%") or not lines[k].strip()):
         k += 1
     try:
-        key = path.resolve().relative_to(HERE).as_posix()
+        key = path.resolve().relative_to(HERE.resolve()).as_posix()
     except ValueError:
         raise SystemExit(f"{path}: a Mermaid source lives under {HERE}") from None
     if k == len(lines):
