@@ -2078,8 +2078,9 @@ a frame, or about 1.22-1.37x native, which is normal for WebAssembly. The two
 measures are not exact counterparts. The native figure is user time only, and
 its binary does work the page does not. The renderer figure covers every
 thread of the process (the AudioWorklet, compositor and GC threads too), while
-the 78.66% share is the main thread's alone. So 1.22-1.37x is an upper bound for
-the core. On a quiet machine the demo should fit
+the 78.66% share is the main thread's alone; that, and the system time it
+includes, push the estimate up, while the native binary's extra work pulls it
+down. So 1.22-1.37x is an estimate with errors in both directions, not a bound. On a quiet machine the demo should fit
 its 16.64 ms frame. That prediction was not measured.
 
 **Measured and not adopted:**

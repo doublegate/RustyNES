@@ -92,7 +92,8 @@ def breakdown(profile: dict) -> dict:
         # unknown). Fall back to 1 per sample without deltas.
         if deltas:
             w = deltas[i + 1] if i + 1 < len(deltas) else 0
-            weights[nid] += max(w, 0)
+            if w > 0:
+                weights[nid] += w
         else:
             weights[nid] += 1
     total = sum(weights.values())
@@ -100,6 +101,8 @@ def breakdown(profile: dict) -> dict:
     cat_t: collections.Counter = collections.Counter()
     incl: collections.Counter = collections.Counter()
     for nid, w in weights.items():
+        if nid not in nodes:
+            raise ValueError(f"malformed profile: sample names unknown node {nid}")
         frame = nodes[nid]["callFrame"]
         name = frame["functionName"] or "(anon " + frame["url"][-30:] + ")"
         cat_t[category(name)] += w
@@ -107,8 +110,12 @@ def breakdown(profile: dict) -> dict:
             continue
         self_t[name] += w
         seen = set()
+        visited = set()
         cur = nid
         while cur is not None:
+            if cur in visited:
+                raise ValueError(f"malformed profile: a cycle through node {cur}")
+            visited.add(cur)
             nm = nodes[cur]["callFrame"]["functionName"]
             if nm and nm not in seen:
                 incl[nm] += w
@@ -129,7 +136,10 @@ def share(part: float, whole: float) -> str:
 
 
 def main(argv: list[str]) -> int:
-    usage = __doc__.strip().splitlines()[-1]
+    usage = "usage: web_profile_breakdown.py <file.cpuprofile> [top-N]"
+    if len(argv) > 3:
+        print(usage, file=sys.stderr)
+        return 2
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print(usage, file=sys.stderr if len(argv) < 2 else sys.stdout)
         return 2 if len(argv) < 2 else 0

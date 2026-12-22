@@ -76,14 +76,20 @@ INIT_JS = r"""
   const gp = w.GPUCanvasContext && GPUCanvasContext.prototype;
   if (gp) {
     const orig = gp.getCurrentTexture;
+    // Recorded only after the call returns, so a call that throws is not
+    // counted as a present (or as a configured surface below).
     gp.getCurrentTexture = function () {
-      w.__bench.presents.push(performance.now());
-      return orig.apply(this, arguments);
+      const t = performance.now();
+      const r = orig.apply(this, arguments);
+      w.__bench.presents.push(t);
+      return r;
     };
     const oc = gp.configure;
     gp.configure = function (c) {
-      w.__bench.cfgs.push([performance.now(), this.canvas.width, this.canvas.height]);
-      return oc.apply(this, arguments);
+      const t = performance.now();
+      const r = oc.apply(this, arguments);
+      w.__bench.cfgs.push([t, this.canvas.width, this.canvas.height]);
+      return r;
     };
   }
   const opm = MessagePort.prototype.postMessage;
@@ -123,6 +129,8 @@ CANVAS_JS = """(() => { const c = document.querySelector('#nes-canvas') || docum
 
 BROWSERS = ("chrome", "chromium", "firefox")
 # Bound in main() (Playwright is imported there, so --help works without it).
+# Playwright's TimeoutError does not derive from the builtin, so a caller of
+# run_once() who skips main() must bind this first.
 PlaywrightTimeout = TimeoutError
 VARIANT_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -291,7 +299,6 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         if cdp:
             cdp.send("Profiler.enable")
             cdp.send("Profiler.setSamplingInterval", {"interval": 200})
-            cdp.send("Profiler.start")
         bcdp = browser.new_browser_cdp_session() if chromium else None
 
         def proc_cpu() -> dict:
@@ -304,16 +311,22 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
             return out
 
         cpu0, la0 = proc_cpu(), loadavg()
+        if cdp:
+            cdp.send("Profiler.start")
         t0 = page.evaluate("performance.now()")
         page.wait_for_timeout(int(a.seconds * 1000))
         t1 = page.evaluate("performance.now()")
+        # Stop the profiler before pulling the recorded arrays off the page, so
+        # the profile does not include that transfer.
+        profile = cdp.send("Profiler.stop")["profile"] if cdp else None
         cpu1, la1 = proc_cpu(), loadavg()
         data = page.evaluate("window.__bench")
-        if cdp:
+        if profile is not None:
             with open(profile_path, "w") as f:
-                json.dump(cdp.send("Profiler.stop")["profile"], f)
+                json.dump(profile, f)
         span = (t1 - t0) / 1000.0
         res = {
+            "span_s": round(span, 3),
             "loadavg_start": la0,
             "loadavg_end": la1,
             "adapter": page.evaluate(ADAPTER_JS),
@@ -342,7 +355,7 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument(
         "--variants", nargs="+", required=True, help="name=DIR, DIR holding RustyNES/index.html"
     )
@@ -358,6 +371,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=18800)
     ap.add_argument("--arg", action="append", default=[], help="extra Chromium switch")
     a = ap.parse_args()
+    if not 0 <= a.port <= 65536 - len(a.variants):
+        raise SystemExit("--port: 0 (any free port) or a port with room for every variant")
     if a.rounds < 1 or a.seconds <= 0 or a.warm < 0 or a.ready_timeout <= 0:
         raise SystemExit("--rounds >= 1, --seconds > 0, --warm >= 0, --ready-timeout > 0")
     if a.browser == "firefox" and (a.profile_dir or a.arg):
