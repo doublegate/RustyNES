@@ -410,11 +410,22 @@ class MermaidDark(unittest.TestCase):
             d = Path(t)
             (d / "x-light.svg").write_text(f'<svg id="{d.name}-x-light">', encoding="utf-8")
             (d / "plot-light.svg").write_text('<svg id="plot">', encoding="utf-8")  # a plot
+            (d / "y-dark.svg").write_text(f'<svg id="{d.name}-y-dark">', encoding="utf-8")
             bad = self.RM.orphans([])
             self.assertTrue(any("x-light.svg" in b for b in bad))
             self.assertFalse(any("plot-light.svg" in b for b in bad))
+            self.assertTrue(any("y-dark.svg" in b for b in bad))  # a dark one alone
             (d / "x.mmd").write_text("flowchart TB\n", encoding="utf-8")
-            self.assertFalse(any(d.name in b for b in self.RM.orphans([d / "x.mmd"])))
+            (d / "y.mmd").write_text("flowchart TB\n", encoding="utf-8")
+            srcs = [d / "x.mmd", d / "y.mmd"]
+            self.assertFalse(any(d.name in b for b in self.RM.orphans(srcs)))
+
+    def test_a_flowchart_node_named_rect_is_not_a_shaded_region(self) -> None:
+        unknown: set[str] = set()
+        self.assertEqual(
+            self.RM.dark_source("  rect --> next", unknown, "flowchart"), "  rect --> next"
+        )
+        self.assertFalse(unknown)
 
 
 if __name__ == "__main__":

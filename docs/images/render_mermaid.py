@@ -33,7 +33,8 @@ A source carries no ``%%{init}%%`` directive. This script gives it the theme:
 - for the dark version, every color in the theme and in the source's
   ``style``, ``classDef``, ``linkStyle`` and ``rect rgb()`` lines goes through
   ``palette.MERMAID_DARK_MAP``, except on a line whose fill is a pastel box
-  (``palette.MERMAID_KEEP_FILLS``): such a box keeps its light colors whole.
+  (``palette.MERMAID_KEEP_FILLS``): such a box keeps its fill and text, and
+  only its border maps, since the border sits against the ground.
   The ground is ``palette.MERMAID_DARK`` (#212830), a deliberate exception to
   the plots' #262C36 (maintainer, 2026-12-21). A color outside both tables
   stops the run, as it would not change between the two versions.
@@ -116,7 +117,7 @@ def _dark_hex(h: str, unknown: set[str]) -> str:
     return h
 
 
-def dark_source(text: str, unknown: set[str]) -> str:
+def dark_source(text: str, unknown: set[str], kind: str = "sequenceDiagram") -> str:
     """The dark version of a diagram's source: its color lines mapped, pastel boxes kept."""
     out = []
     for ln in text.split("\n"):
@@ -136,7 +137,9 @@ def dark_source(text: str, unknown: set[str]) -> str:
                 # the ground, so the border maps (the wine MiSTer box's maroon 700
                 # would be 1.08:1 on the dark ground; its dark 700 is not).
                 ln = STROKE_RE.sub(lambda m: m.group(1) + _dark_hex(m.group(2), unknown), ln)
-        elif RECT_RE.match(ln):
+        # `rect` opens a shaded region in a sequence diagram only; in a
+        # flowchart it can be a node's name.
+        elif kind == "sequenceDiagram" and RECT_RE.match(ln):
 
             def rgb(m: re.Match[str]) -> str:
                 if any(int(g) > 255 for g in m.groups()):
@@ -191,7 +194,7 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
     if theme == "dark":
         unknown: set[str] = set()
         tv = {k: _dark_hex(v, unknown) if isinstance(v, str) else v for k, v in tv.items()}
-        text = dark_source(text, unknown)
+        text = dark_source(text, unknown, kind)
         if unknown:
             raise SystemExit(f"{src}: colors outside the palette: {sorted(unknown)}")
         background = P.MERMAID_DARK
@@ -210,7 +213,6 @@ def build(src: Path, theme: str) -> tuple[str, dict, str]:
 
 def _svg_size(svg: str) -> str:
     """Mermaid's ``width="100%"`` and max-width style -> a fixed pixel width and height."""
-    m = re.search(r'viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"', svg)
     # Only the root <svg> tag: a <marker> has a viewBox of its own.
     root = re.search(r"<svg\b[^>]*>", svg)
     m = root and re.search(r'viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"', root.group(0))
@@ -342,20 +344,20 @@ def orphans(srcs: list[Path]) -> list[str]:
     """Rendered pairs whose .mmd source is gone (a source deleted, its SVGs left)."""
     stems = {(s.parent, s.stem) for s in srcs}
     bad = []
-    for svg in sorted(HERE.rglob("*-light.svg")):
-        if "node_modules" in svg.parts:
-            continue
-        stem = svg.name[: -len("-light.svg")]
-        if (svg.parent, stem) not in stems and _is_mermaid(svg):
-            bad.append(f"{svg.relative_to(ROOT)}: a Mermaid render with no {stem}.mmd")
+    for theme in ("light", "dark"):
+        for svg in sorted(HERE.rglob(f"*-{theme}.svg")):
+            if "node_modules" in svg.parts:
+                continue
+            stem = svg.name[: -len(f"-{theme}.svg")]
+            if (svg.parent, stem) not in stems and _is_mermaid(svg, stem, theme):
+                bad.append(f"{svg.relative_to(ROOT)}: a Mermaid render with no {stem}.mmd")
     return bad
 
 
-def _is_mermaid(svg: Path) -> bool:
+def _is_mermaid(svg: Path, stem: str, theme: str) -> bool:
     # Every render's root id is fixed by --svgId: <folder>-<name>-<theme>.
-    stem = svg.name[: -len("-light.svg")]
     head = svg.read_text(encoding="utf-8")[:600]
-    return f'id="{svg.parent.name}-{stem}-light"' in head
+    return f'id="{svg.parent.name}-{stem}-{theme}"' in head
 
 
 def main(argv: list[str]) -> int:

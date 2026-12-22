@@ -643,8 +643,9 @@ MERMAID_DARK = "#212830"
 # Light color -> dark color for a Mermaid diagram's theme and its `style`,
 # `classDef` and `linkStyle` lines. Unlike DARK_MAP, the box fills, the 200
 # and 300 tints and WHITE are absent: a node drawn in one of them keeps its
-# light colors whole (render_mermaid.py leaves such a line alone), as the
-# plots keep their tints. Everything that sits on the ground maps: PAPER to
+# fill and text color (render_mermaid.py maps only its border, which sits on
+# the ground), as the plots keep their tints. Everything that sits on the
+# ground maps: PAPER to
 # MERMAID_DARK, the 50 tints to the dark ramp's 50 bands (gray-50 to
 # DARK_PANEL), INK to DARK_INK, the 500, 700 and 900 lines and texts to the
 # dark ramp's.
