@@ -208,6 +208,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Fixed
 
+- **A script's WebSocket inbox stays inside its 4 MiB budget while it is
+  drained.** The frame thread handed each drained message's bytes back to the
+  budget one at a time, so partway through a drain the socket thread could resume
+  reading and the same drain kept collecting what it read, with no bound against a
+  fast server. The bytes now go back once, after the drain. This also made a
+  frontend test flaky on macOS CI (it drained one 64 KiB message more than it had
+  measured as held); the test now waits for the budget instead of sleeping a fixed
+  time, and checks the drain exactly again.
 - **The web demo drew no picture in Chrome's WebGPU.** The display shader
   (and the NTSC, hqx and xBRZ shaders) called `textureSample` after the
   per-pixel letterbox return, which WGSL allows only in uniform control flow:
