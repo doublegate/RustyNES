@@ -14,7 +14,11 @@
   var icon = document.createElement("link");
   icon.rel = "icon";
   icon.type = "image/png";
-  icon.href = (vars.getAttribute("data-root-path") || "./") + "rustynes-favicon.png";
+  // rustdoc writes the root as "./" or a run of "../"; anything else is
+  // ignored, so no attribute text can turn the link into another URL.
+  var root = vars.getAttribute("data-root-path") || "";
+  if (!/^(\.\/|(\.\.\/)+)$/.test(root)) { root = "./"; }
+  icon.href = root + "rustynes-favicon.png";
   document.head.appendChild(icon);
 })();
 </script>

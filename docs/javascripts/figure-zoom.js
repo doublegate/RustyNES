@@ -56,6 +56,7 @@
   var view = null;
   var picture = null;
   var trigger = null;
+  var opening = 0; // which open() a late image load belongs to
 
   // The viewer's state: s is screen px per image px; (tx, ty) is where the
   // image's top-left corner sits in the viewport.
@@ -180,39 +181,56 @@
     view.addEventListener("dblclick", onDouble);
     dialog.addEventListener("keydown", onKey);
     dialog.addEventListener("close", onClose);
-    window.addEventListener("resize", function () {
-      if (dialog.open) {
-        reset();
-      }
-    });
   }
+
+  // Once for the page's life: build() runs again when instant navigation
+  // has removed the dialog, and must not add a listener each time.
+  window.addEventListener("resize", function () {
+    if (dialog && dialog.isConnected && dialog.open) {
+      reset();
+    }
+  });
 
   function open(img) {
     if (!dialog || !dialog.isConnected) {
       build();
     }
     trigger = img;
+    var token = ++opening;
     picture.alt = img.getAttribute("alt") || "";
-    // currentSrc is the file actually shown (the light or the dark one).
-    picture.src = img.currentSrc || img.src;
+    // Hidden until it can be measured and placed, so it never flashes at
+    // the wrong size. Whatever happens (loaded, failed, closed first), only
+    // this open() may reveal it, and close clears both handlers.
+    picture.style.visibility = "hidden";
+    picture.onload = picture.onerror = function () {
+      if (token !== opening || !dialog.open) {
+        return;
+      }
+      picture.onload = picture.onerror = null;
+      picture.style.visibility = "";
+      reset();
+    };
+    // currentSrc is the file actually shown (the light or the dark one). Its
+    // #only-light / #only-dark fragment is dropped: the theme hides images by
+    // it, and the open view must not vanish if the palette changes.
+    picture.src = (img.currentSrc || img.src).split("#")[0];
     document.documentElement.classList.add("rn-zoom-open");
     dialog.showModal();
     view.focus({ preventScroll: true });
-    if (picture.complete && picture.naturalWidth) {
-      reset();
-    } else {
-      picture.style.visibility = "hidden";
-      picture.addEventListener("load", function shown() {
-        picture.removeEventListener("load", shown);
-        picture.style.visibility = "";
-        reset();
-      });
+    // A cached file is complete at once and fires no load event. An SVG
+    // without width and height may report naturalWidth 0; measure() copes.
+    if (picture.complete) {
+      picture.onload();
     }
   }
 
   function onClose() {
+    opening++;
+    picture.onload = picture.onerror = null;
+    picture.style.visibility = "";
     pointers.clear();
     gesture = null;
+    view.classList.remove("rn-zoom__view--dragging");
     document.documentElement.classList.remove("rn-zoom-open");
     if (trigger && trigger.isConnected) {
       trigger.focus({ preventScroll: true });
@@ -236,6 +254,11 @@
     var vw = view.clientWidth;
     var vh = view.clientHeight;
     fit = Math.min(vw / nw, vh / nh);
+    // A viewport with no height (a very short window) would make fit 0 and
+    // every later zoom 0 / 0; fall back to the file's own size.
+    if (!(fit > 0) || !isFinite(fit)) {
+      fit = 1;
+    }
     s = fit;
     tx = (vw - nw * s) / 2;
     ty = (vh - nh * s) / 2;
@@ -265,6 +288,9 @@
 
   // Zoom by `factor` about the viewport point (cx, cy), which stays put.
   function zoomAt(factor, cx, cy) {
+    if (!(s > 0)) {
+      return;
+    }
     var lim = limits();
     var next = Math.min(lim.max, Math.max(lim.min, s * factor));
     var k = next / s;
@@ -313,6 +339,11 @@
 
   function onDown(event) {
     if (event.button !== 0 && event.pointerType === "mouse") {
+      return;
+    }
+    // Two pointers are a pinch; a third is ignored, so lifting it cannot
+    // leave the pinch measuring against a pair that no longer exists.
+    if (pointers.size >= 2) {
       return;
     }
     view.setPointerCapture(event.pointerId);
@@ -375,6 +406,11 @@
   }
 
   function onKey(event) {
+    // Leave the browser's own shortcuts alone (Ctrl/Cmd with +, - or 0 is
+    // page zoom; Alt/Cmd with an arrow is back and forward).
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
     var handled = true;
     switch (event.key) {
       case "+":

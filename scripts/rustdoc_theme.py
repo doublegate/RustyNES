@@ -73,6 +73,11 @@ OWN_PREFIX = "--rustynes-"
 
 
 def flags() -> str:
+    # RUSTDOCFLAGS is split on whitespace, so a path holding a space would be
+    # cut in two; refuse rather than pass rustdoc a wrong file.
+    for path in (THEME, HEAD):
+        if re.search(r"\s", str(path)):
+            raise SystemExit(f"{path}: a path with whitespace cannot go in RUSTDOCFLAGS")
     return f"--extend-css {THEME} --html-in-header {HEAD}"
 
 
@@ -103,7 +108,20 @@ def problems(theme_css: str, rustdoc_css: str) -> list[str]:
     for sel in REQUIRED_SELECTORS:
         if sel not in selectors:
             found.append(f"selector {sel!r} is gone from rustdoc's stylesheet")
+    # Every class the theme's own rules name must be one rustdoc styles, so a
+    # misspelt or renamed class in the theme is caught as well as in rustdoc.
+    for cls in sorted(theme_classes(theme_css)):
+        if not re.search(r"\." + re.escape(cls) + r"(?![\w-])", rustdoc_css):
+            found.append(f"class .{cls} (in the theme's selectors) is not in rustdoc's stylesheet")
     return found
+
+
+def theme_classes(css: str) -> set[str]:
+    """The class names in a stylesheet's selectors (declarations and comments ignored)."""
+    out = set()
+    for sel in rule_selectors(css):
+        out.update(re.findall(r"\.(-?[A-Za-z_][\w-]*)", sel))
+    return out
 
 
 def check(rustdoc: str = "rustdoc") -> int:
@@ -149,6 +167,15 @@ def check(rustdoc: str = "rustdoc") -> int:
             found.append("the crate page does not link theme.css")
         if "rustynes-favicon.png" not in page:
             found.append("the crate page does not carry the html-in-header icon script")
+        # What the head script and the theme's rules read from rustdoc's page.
+        for needle, what in (
+            ('<meta name="rustdoc-vars"', "the rustdoc-vars meta (the favicon script's root)"),
+            ('data-root-path="', "the data-root-path attribute (the favicon script's root)"),
+            ('class="sidebar-crate"', "the sidebar's crate block (the emblem band)"),
+            ('class="docblock', "a docblock (the link hover colour)"),
+        ):
+            if needle not in page:
+                found.append(f"the crate page lacks {what}")
         version = subprocess.run([rustdoc, "--version"], capture_output=True, text=True).stdout
         if found:
             print(f"API theme against {version.strip()}:", file=sys.stderr)
@@ -164,18 +191,21 @@ def assemble(site: Path) -> int:
     fonts = sorted((site / "docs" / "assets" / "external" / "fonts.googleapis.com").glob("css.*.css"))
     if not (api / "theme.css").is_file():
         raise SystemExit(f"{api}/theme.css not found: build the rustdoc with `flags` first")
-    if len(fonts) != 1:
-        raise SystemExit(
-            f"expected the handbook's one self-hosted font stylesheet, found {len(fonts)}"
-        )
     shutil.copyfile(LOGO, api / "rustynes-logo.png")
     shutil.copyfile(FAVICON, api / "rustynes-favicon.png")
+    head = "/* The handbook's self-hosted fonts (scripts/rustdoc_theme.py assemble). */\n"
+    if len(fonts) != 1:
+        # Not fatal: the fonts are cosmetic, and failing here would hold back
+        # the whole Pages deploy (demo, handbook, policy). The theme falls
+        # back to rustdoc's own fonts; the warning shows in the run.
+        print(
+            f"::warning::expected the handbook's one self-hosted font stylesheet, found "
+            f"{len(fonts)}; the API pages keep rustdoc's fonts"
+        )
+        (api / "rustynes-fonts.css").write_text(head, encoding="utf-8")
+        return 0
     rel = fonts[0].relative_to(site).as_posix()
-    (api / "rustynes-fonts.css").write_text(
-        "/* The handbook's self-hosted fonts (scripts/rustdoc_theme.py assemble). */\n"
-        f'@import url("../{rel}");\n',
-        encoding="utf-8",
-    )
+    (api / "rustynes-fonts.css").write_text(head + f'@import url("../{rel}");\n', encoding="utf-8")
     print(f"API theme files placed in {api} (fonts: {rel})")
     return 0
 

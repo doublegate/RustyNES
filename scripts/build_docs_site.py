@@ -226,6 +226,19 @@ _FETCHING_LINK = re.compile(
 )
 
 
+_CLASS_ATTR = re.compile(r"""(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.IGNORECASE)
+_REMOTE_GLIGHTBOX = re.compile(r"(?:https?:)?//unpkg\.com/glightbox@", re.IGNORECASE)
+
+
+def _has_class(html: str, name: str) -> bool:
+    """True when some element's class attribute holds the token ``name`` (any quoting)."""
+    for m in _CLASS_ATTR.finditer(html):
+        value = next(g for g in m.groups() if g is not None)
+        if name in value.split():
+            return True
+    return False
+
+
 def third_party_assets(site: Path) -> list[str]:
     """Every asset a built page would fetch from another host, as ``page: host``.
 
@@ -255,15 +268,18 @@ def third_party_assets(site: Path) -> list[str]:
     lightbox = [
         p.relative_to(site).as_posix()
         for p in sorted(site.rglob("*.html"))
-        if re.search(r'class="[^"]*\bglightbox\b', p.read_text(encoding="utf-8", errors="replace"))
+        if _has_class(p.read_text(encoding="utf-8", errors="replace"), "glightbox")
     ]
     for bundle in bundles:
         rel = bundle.relative_to(site).as_posix()
         text = bundle.read_text(encoding="utf-8", errors="replace")
         if "mermaid.min.js" in text and "assets/external/unpkg.com/mermaid" not in text:
             found.append(f"{rel}: Mermaid not self-hosted")
-        if lightbox and "glightbox.min.js" in text and "assets/external/unpkg.com/glightbox" not in text:
+        # Its script and its stylesheet are two URLs, each localized or not.
+        if lightbox and _REMOTE_GLIGHTBOX.search(text):
             found.append(f"{rel}: GLightbox not self-hosted (used by {lightbox[0]})")
+    if lightbox and not bundles:
+        found.append(f"assets/javascripts: no theme bundle found to check GLightbox in ({lightbox[0]})")
     return found
 
 

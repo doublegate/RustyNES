@@ -44,9 +44,11 @@
   --rustynes-accent: #ff1a47;
 }
 
-/* rustdoc's "Use sans serif fonts" setting: the same font, by design. */
+/* rustdoc's "Use sans serif fonts" setting: the same fonts, by design (rustdoc
+   sets both variables there, so both are restated). */
 :root.sans-serif-fonts {
   --font-family: "Inter", "Fira Sans", Arial, NanumBarunGothic, sans-serif;
+  --font-family-code: "JetBrains Mono", "Source Code Pro", monospace;
 }
 
 #crate-search,h1,h2,h3,h4,h5,h6,.sidebar,rustdoc-topbar,.search-input,.search-results .result-name,.item-table dt>a,.out-of-band,.sub-heading,span.since,a.src,rustdoc-toolbar,summary.hideme,.scraped-example-list,.rustdoc-breadcrumbs,.search-switcher,ul.all-items,.deprecated-count {
@@ -152,6 +154,68 @@
   --codeblock-link-background: #272a35;
   --scrape-example-code-wrapper-background-start: rgba(30, 33, 41, 1);
   --scrape-example-code-wrapper-background-end: rgba(30, 33, 41, 0);
+}
+
+/* No JavaScript: rustdoc then sets no data-theme, and its noscript.css gives
+   `:root:not([data-theme])` its dark colours under a dark system setting.
+   The light block above would win over that, so the same dark values follow
+   here; scripts/test_rustdoc_theme.py keeps the two dark blocks equal. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --main-background-color: #1e2129;
+    --main-color: rgba(226, 228, 233, 0.82);
+    --settings-input-color: #5488e8;
+    --settings-button-border-focus: #5488e8;
+    --sidebar-background-color: #23262f;
+    --sidebar-background-color-hover: #303441;
+    --sidebar-border-color: #343946;
+    --code-block-background-color: #272a35;
+    --scrollbar-track-background-color: #23262f;
+    --scrollbar-thumb-background-color: rgba(226, 228, 233, 0.32);
+    --scrollbar-color: rgba(226, 228, 233, 0.32) #23262f;
+    --headings-border-bottom-color: #343946;
+    --border-color: #4a5060;
+    --right-side-color: rgba(226, 228, 233, 0.56);
+    --search-input-focused-border-color: #5488e8;
+    --type-link-color: #9383e2;
+    --trait-link-color: #c973d9;
+    --assoc-item-link-color: #5488e8;
+    --function-link-color: #2fb170;
+    --macro-link-color: #f06090;
+    --keyword-link-color: #5488e8;
+    --attribute-link-color: #5488e8;
+    --mod-link-color: #5488e8;
+    --link-color: #5488e8;
+    --sidebar-link-color: #7aa2ee;
+    --sidebar-current-link-background-color: #303441;
+    --search-result-link-focus-background-color: #303441;
+    --search-error-code-background-color: #303441;
+    --search-tab-button-not-selected-border-top-color: #272a35;
+    --search-tab-button-not-selected-background: #272a35;
+    --search-tab-button-selected-border-top-color: #ff1a47;
+    --search-tab-button-selected-background: #1e2129;
+    --code-highlight-kw-color: #6791e0;
+    --code-highlight-kw-2-color: #9383e2;
+    --code-highlight-lifetime-color: #c973d9;
+    --code-highlight-prelude-color: #9383e2;
+    --code-highlight-prelude-val-color: #e6695b;
+    --code-highlight-number-color: #e6695b;
+    --code-highlight-string-color: #2fb170;
+    --code-highlight-literal-color: #e6695b;
+    --code-highlight-attribute-color: #c973d9;
+    --code-highlight-self-color: #f06090;
+    --code-highlight-macro-color: #c973d9;
+    --code-highlight-question-mark-color: #f06090;
+    --code-highlight-comment-color: rgba(226, 228, 233, 0.56);
+    --code-highlight-doc-comment-color: rgba(226, 228, 233, 0.72);
+    --src-line-numbers-span-color: rgba(226, 228, 233, 0.56);
+    --src-sidebar-background-selected: #303441;
+    --src-sidebar-background-hover: #272a35;
+    --table-alt-row-background-color: #23262f;
+    --codeblock-link-background: #272a35;
+    --scrape-example-code-wrapper-background-start: rgba(30, 33, 41, 1);
+    --scrape-example-code-wrapper-background-end: rgba(30, 33, 41, 0);
+  }
 }
 
 /* Links turn the accent colour under the pointer, as in the handbook. */

@@ -61,6 +61,29 @@ class Problems(unittest.TestCase):
             THEME.problems("", css), [f"selector {dark!r} is gone from rustdoc's stylesheet"]
         )
 
+    def test_a_misspelt_class_in_the_theme_is_reported(self) -> None:
+        theme = ':root[data-theme="dark"] .sidebar-crate-typo::before{content:""}'
+        self.assertEqual(
+            THEME.problems(theme, RUSTDOC_CSS),
+            ["class .sidebar-crate-typo (in the theme's selectors) is not in rustdoc's stylesheet"],
+        )
+
+    def test_the_two_dark_blocks_are_equal(self) -> None:
+        # The no-JavaScript dark block repeats the data-theme="dark" one.
+        import re
+
+        css = THEME.THEME.read_text(encoding="utf-8")
+        dark = re.search(r':root\[data-theme="dark"\] \{(.*?)\}', css, re.S)
+        nojs = re.search(
+            r"@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme\]\) \{(.*?)\}",
+            css,
+            re.S,
+        )
+        assert dark and nojs
+        decls = lambda body: [line.strip() for line in body.strip().splitlines()]  # noqa: E731
+        self.assertEqual(decls(dark.group(1)), decls(nojs.group(1)))
+        self.assertGreater(len(decls(dark.group(1))), 40)
+
     def test_the_real_themes_own_variables(self) -> None:
         # The variables the check exempts (not rustdoc's) are exactly these;
         # the rest are checked against the real rustdoc in
@@ -91,15 +114,41 @@ class Assemble(unittest.TestCase):
                 (site / "api" / "rustynes-fonts.css").read_text(encoding="utf-8"),
             )
 
-    def test_refuses_without_the_rustdoc_or_the_fonts(self) -> None:
+    def test_refuses_without_the_themed_rustdoc(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             site = Path(t)
             (site / "api").mkdir()
             with self.assertRaises(SystemExit):
                 THEME.assemble(site)  # no theme.css: the rustdoc ran without the flags
+
+    def test_missing_fonts_only_warn(self) -> None:
+        # The fonts are cosmetic: no handbook font stylesheet must not hold
+        # back the Pages deploy, so the import is left out and the run warns.
+        with tempfile.TemporaryDirectory() as t:
+            site = Path(t)
+            (site / "api").mkdir()
             (site / "api" / "theme.css").write_text("x", encoding="utf-8")
+            self.assertEqual(THEME.assemble(site), 0)
+            self.assertNotIn(
+                "@import", (site / "api" / "rustynes-fonts.css").read_text(encoding="utf-8")
+            )
+            self.assertTrue((site / "api" / "rustynes-logo.png").is_file())
+
+
+class Flags(unittest.TestCase):
+    def test_flags_name_both_files(self) -> None:
+        self.assertEqual(
+            THEME.flags(), f"--extend-css {THEME.THEME} --html-in-header {THEME.HEAD}"
+        )
+
+    def test_a_path_with_a_space_is_refused(self) -> None:
+        saved = THEME.THEME
+        try:
+            THEME.THEME = Path("/a dir/rustynes-theme.css")
             with self.assertRaises(SystemExit):
-                THEME.assemble(site)  # no handbook font stylesheet
+                THEME.flags()
+        finally:
+            THEME.THEME = saved
 
 
 @unittest.skipUnless(shutil.which("rustdoc"), "no rustdoc installed")

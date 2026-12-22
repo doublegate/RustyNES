@@ -280,11 +280,32 @@ class ThirdPartyAssets(unittest.TestCase):
                     " (used by fig.html)"
                 ],
             )
+            # The script localized, the stylesheet still remote: still a leak.
             bundle.write_text(
-                'pt("assets/external/unpkg.com/glightbox@3/dist/js/glightbox.min.js")',
+                'pt("assets/external/unpkg.com/glightbox@3/dist/js/glightbox.min.js");'
+                'ta("https://unpkg.com/glightbox@3/dist/css/glightbox.min.css")',
+                encoding="utf-8",
+            )
+            self.assertEqual(len(BUILD.third_party_assets(site)), 1)
+            bundle.write_text(
+                'pt("assets/external/unpkg.com/glightbox@3/dist/js/glightbox.min.js");'
+                'ta("assets/external/unpkg.com/glightbox@3/dist/css/glightbox.min.css")',
                 encoding="utf-8",
             )
             self.assertEqual(BUILD.third_party_assets(site), [])
+            # No bundle at all, with a page using it: reported, not passed.
+            bundle.unlink()
+            self.assertEqual(
+                BUILD.third_party_assets(site),
+                ["assets/javascripts: no theme bundle found to check GLightbox in (fig.html)"],
+            )
+
+    def test_glightbox_class_is_matched_as_a_token(self) -> None:
+        self.assertTrue(BUILD._has_class("<a class='glightbox' href=x>", "glightbox"))
+        self.assertTrue(BUILD._has_class('<a class="x glightbox y">', "glightbox"))
+        self.assertTrue(BUILD._has_class("<a class=glightbox>", "glightbox"))
+        self.assertFalse(BUILD._has_class('<p class="glightbox-caption">', "glightbox"))
+        self.assertFalse(BUILD._has_class('<p data-class="glightbox">', "glightbox"))
 
 
 class Main(unittest.TestCase):

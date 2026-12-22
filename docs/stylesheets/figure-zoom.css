@@ -100,7 +100,7 @@ html.rn-zoom-open {
   position: relative;
   flex: 1;
   overflow: hidden;
-  cursor: grab;
+  cursor: default;
   /* The script handles every touch: no browser pan or pinch-zoom. */
   touch-action: none;
   user-select: none;
@@ -111,7 +111,12 @@ html.rn-zoom-open {
   outline-offset: -0.15rem;
 }
 
-.rn-zoom__view--dragging {
+/* A hand only where there is something to pan. */
+.rn-zoom__view--zoomed {
+  cursor: grab;
+}
+
+.rn-zoom__view--zoomed.rn-zoom__view--dragging {
   cursor: grabbing;
 }
 
