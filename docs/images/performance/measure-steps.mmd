@@ -4,12 +4,12 @@
 flowchart TB
 subgraph STEPS[" "]
   direction LR
-  Q["A question: is X slow,<br/>or would Y be faster?"] --> P["Profile First:<br/>frame_breakdown.sh, Perf, Counters"]
+  Q["A question: is X<br/>slow, or would<br/>Y be faster?"] --> P["Profile First:<br/>frame_breakdown.sh,<br/>Perf, Counters"]
   P --> C["Make One Change"]
 end
 STEPS --> B{"Byte-identical?"}
 B -- no --> R1["Not an optimization"]
-B -- yes --> A1["ab_check.sh against the reference,<br/>with its self-control"]
+B -- yes --> A1["ab_check.sh against<br/>the reference, with<br/>its self-control"]
 A1 --> A2["ab_check.sh again, independently"]
 A2 --> D{"Both runs:<br/>a gain beyond<br/>the control?"}
 D -- yes --> ADOPT["Adopt; record the section<br/>and the number here"]

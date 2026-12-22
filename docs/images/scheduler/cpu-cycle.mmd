@@ -7,15 +7,15 @@ participant BUS as SystemBus
 participant PPU as Ppu
 Note over CPU: Read cycle (NTSC)<br/>master_clock += 5 (pre)
 CPU->>BUS: run_ppu_to(master_clock - 1)
-BUS->>PPU: tick whole dots up to the target
-CPU->>BUS: cpu_clock: cycle counter, hooks, APU
+BUS->>PPU: tick whole dots<br/>up to the target
+CPU->>BUS: cpu_clock: cycle counter,<br/>hooks, APU
 CPU->>BUS: read the address
 Note over CPU: master_clock += 7 (post)
 CPU->>BUS: run_ppu_to(master_clock - 1)
-BUS->>PPU: tick whole dots up to the target
+BUS->>PPU: tick whole dots<br/>up to the target
 Note over CPU: DMC byte timer,<br/>sample /NMI and IRQ
 Note over CPU: Write cycle (NTSC)<br/>master_clock += 7 (pre)
-CPU->>BUS: run_ppu_to(master_clock - 1), cpu_clock
+CPU->>BUS: run_ppu_to(master_clock - 1),<br/>cpu_clock
 CPU->>BUS: write the address
 Note over CPU: master_clock += 5 (post)
 CPU->>BUS: run_ppu_to(master_clock - 1)

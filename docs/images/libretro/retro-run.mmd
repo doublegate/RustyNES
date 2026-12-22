@@ -1,9 +1,9 @@
 %% SPDX-FileCopyrightText: 2026 DoubleGate
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/libretro/implementation_specifics.md, "The Frame (`retro_run`)". Render: python3 docs/images/render_mermaid.py
-%% config: {"flowchart": {"wrappingWidth": 520}}
+%% config: {"flowchart": {"wrappingWidth": 240}}
 flowchart TB
-A["retro_run: input polled once, then on_run inside contained()"] --> C{"Vs. DualSystem?"}
+A["retro_run: input polled once,<br/>then on_run inside contained()"] --> C{"Vs. DualSystem?"}
 subgraph ONE["One Console"]
   direction TB
   D["options, pads, Zapper, Vs. coin and service"]
@@ -21,7 +21,7 @@ C -- "yes" --> TWO
 H --> S["Drain the Audio<br/>(Main Console Only on a Cabinet)"]
 R --> S
 S --> T{"fast-forward?"}
-T -- "no" --> U["send it: float callback if offered, else int16"]
+T -- "no" --> U["send it: float callback<br/>if offered, else int16"]
 T -- "yes" --> V["Drop It"]
 %% style: subject classes and areas (docs/images/STYLE.md)
 class S apu

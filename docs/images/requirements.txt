@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The Python packages the Mermaid renders need (docs/images/render_mermaid.py,
+# docs/images/embed_font.py; v3.8.1, T-DOCS-MERMAID-FONTS). Every other figure
+# script uses the standard library only.
+#
+# Both are pinned EXACTLY, and embed_font.py refuses any other version: the
+# subset font embedded in every diagram SVG is their output, and the CI
+# `mermaid` job compares the committed SVGs with a fresh render byte for byte,
+# so a new fontTools (a changed table layout) or Brotli (a changed WOFF2
+# stream) would redden unchanged diagrams with no commit to blame. Move a pin
+# in its own change, re-rendering every diagram with it.
+#
+# Install: pip install -r docs/images/requirements.txt
+fonttools==4.69.1
+brotli==1.2.1

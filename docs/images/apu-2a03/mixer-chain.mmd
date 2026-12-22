@@ -1,17 +1,17 @@
 %% SPDX-FileCopyrightText: 2026 DoubleGate
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/apu-2a03.md, "Mixer". Render: python3 docs/images/render_mermaid.py
-%% config: {"flowchart": {"wrappingWidth": 520}}
+%% config: {"flowchart": {"wrappingWidth": 400}}
 flowchart TB
   P["Pulse 1 + Pulse 2<br/>(0-15 Each)"]
-  T["3 x triangle + 2 x noise + DMC<br/>(DMC 0-127)"]
-  PT["pulse_table[n] = 95.52 / (8128 / n + 100)"]
-  TT["tnd_table[n] = 163.67 / (24329 / n + 100)"]
+  T["3 x triangle +<br/>2 x noise + DMC<br/>(DMC 0-127)"]
+  PT["pulse_table[n] = 95.52 /<br/>(8128 / n + 100)"]
+  TT["tnd_table[n] = 163.67 /<br/>(24329 / n + 100)"]
   SUM["Sum, Once per CPU Cycle"]
-  EXT["Cartridge Expansion Audio<br/>Mapper::mix_audio, Scaled per Chip"]
-  BLEP["band-limited resampler<br/>blip.rs: 32 phases x 32 taps, to the host rate"]
-  FILT["filter model<br/>NES: 90 Hz high-pass, 14 kHz low-pass<br/>Famicom: 37 Hz high-pass, 14 kHz low-pass<br/>Clean: 10 Hz DC block, 14 kHz low-pass"]
-  EPSM["EPSM board input (BoardInput)<br/>band-limited by the same kernel,<br/>own 10 Hz DC block, joins after the filters"]
+  EXT["Cartridge Expansion<br/>Audio:<br/>Mapper::mix_audio,<br/>Scaled per Chip"]
+  BLEP["band-limited resampler<br/>blip.rs: 32 phases x 32 taps,<br/>to the host rate"]
+  FILT["filter model<br/>NES: 90 Hz high-pass,<br/>14 kHz low-pass<br/>Famicom: 37 Hz high-pass,<br/>14 kHz low-pass<br/>Clean: 10 Hz DC block,<br/>14 kHz low-pass"]
+  EPSM["EPSM board input<br/>(BoardInput), band-limited<br/>by the same kernel, own<br/>10 Hz DC block, joins<br/>after the filters"]
   OUT["Host Samples"]
   P --> PT --> SUM
   T --> TT --> SUM

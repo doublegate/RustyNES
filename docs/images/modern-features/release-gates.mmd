@@ -7,21 +7,27 @@ subgraph GATES["Gates"]
   direction TB
   subgraph ROW1[" "]
     direction LR
-    G1["Fmt, Clippy -D Warnings per Feature Set"] ~~~ G2["Unit, Integration and Test-ROM Battery"] ~~~ G3["Rustdoc -D Warnings"]
+    G1["Fmt, Clippy -D Warnings<br/>per Feature Set"] ~~~ G2["Unit, Integration and<br/>Test-ROM Battery"] ~~~ G3["Rustdoc<br/>-D Warnings"]
   end
   subgraph ROW2[" "]
     direction LR
-    G4["no_std build for thumbv7em"] ~~~ G5["Provenance Audits, REUSE, Cargo-Deny"] ~~~ G6["Bot Reviews"]
+    G4["no_std build<br/>for thumbv7em"] ~~~ G5["Provenance Audits,<br/>REUSE, Cargo-Deny"] ~~~ G6["Bot Reviews"]
+  end
+  subgraph ROW3[" "]
+    direction LR
+    G7["Markdownlint, Every<br/>Tracked Markdown File"] ~~~ G8["Mermaid<br/>Render Drift"]
   end
   ROW1 ~~~ ROW2
+  ROW2 ~~~ ROW3
 end
 GATES --> M["Merge to Main"]
-M --> REL["Auto Release: Notes, Tag, Binaries"]
+M --> REL["Auto Release:<br/>Notes, Tag, Binaries"]
 M --> WEB["Pages: docs site and web build<br/>(pushes to main that touch<br/>the site or the code)"]
-REL --> SIB["Sibling: re-pin, VERIFY=1, ladders, bitstreams"]
+REL --> SIB["Sibling: re-pin, VERIFY=1,<br/>ladders, bitstreams"]
 %% style: subject classes and areas (docs/images/STYLE.md)
 class REL release
 class WEB frontend
 class SIB mister
 style ROW1 fill:#F8F9FB,stroke:#F8F9FB
 style ROW2 fill:#F8F9FB,stroke:#F8F9FB
+style ROW3 fill:#F8F9FB,stroke:#F8F9FB

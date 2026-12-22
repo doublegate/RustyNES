@@ -133,6 +133,19 @@ Each release section opens with a theme in its heading, and the longest ones wit
   network threads behind the window thread. `python3 docs/images/render_mermaid.py`
   renders them with a pinned renderer (`docs/images/mermaid-cli/`), and a new CI job
   fails if a committed SVG differs from a fresh render or an inline block comes back.
+- **Every diagram carries its own font and fits GitHub's column** (`T-DOCS-MERMAID-FONTS`).
+  The labels are laid out in DejaVu Sans; a reader without it got a wider face that
+  ran past the boxes. Each SVG now embeds a WOFF2 subset of DejaVu Sans with only the
+  glyphs it draws (about 7 KB a face; the bold face only where a label is bold), and
+  the text is measured in the same pinned DejaVu 2.37 faces, fetched by SHA-256
+  (`python3 docs/images/embed_font.py --fetch`), so Chrome and Firefox draw the same
+  labels with or without DejaVu installed. The subset is deterministic (fontTools and
+  Brotli pinned in `docs/images/requirements.txt`), keeps the font's copyright and
+  licence records, and is recorded in `NOTICE`, `REUSE.toml` and `LICENSES/`
+  (Bitstream Vera and Arev). Twenty-one diagrams wider than GitHub's content column
+  were re-laid out to at most 830 px, which the CI job now enforces; no diagram's
+  content changed, except that the release-gates diagram now shows the required
+  markdownlint and Mermaid render-drift jobs (`T-DOCS-RELEASE-GATES-MARKDOWNLINT`).
 - **The README banner has a transparent background**, so it sits on GitHub's
   default dark and dark-dimmed pages without a box. Its near-black
   background (`#000313`), the counters inside the lettering included, is fully

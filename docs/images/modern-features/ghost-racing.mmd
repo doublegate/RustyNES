@@ -10,15 +10,15 @@ end
 subgraph Ghost["Ghost Console"]
   direction TB
   M[".rnm input, frame N"] --> N2["Nes (Ghost)"]
-  N2 --> H["RAM Hash, Every 30 Frames"]
+  N2 --> H["RAM Hash,<br/>Every 30 Frames"]
   N2 --> O2["Ghost Sprites"]
 end
 H --> C{"Matches the<br/>.race.toml record?"}
-C -- no --> S["Stop the Ghost, Say Why"]
+C -- no --> S["Stop the Ghost,<br/>Say Why"]
 C -- yes --> D["Draw Ghost Sprites"]
 O2 --> D
-G["Ghost Map: Player Sprites, Camera, Goal"] --> D
-F1 --> X["Your Frame + Translucent Ghost"]
+G["Ghost Map: Player<br/>Sprites, Camera, Goal"] --> D
+F1 --> X["Your Frame +<br/>Translucent Ghost"]
 D --> X
 %% style: subject classes and areas (docs/images/STYLE.md)
 class F1,O2,D,G ppu

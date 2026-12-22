@@ -434,6 +434,14 @@ Bundled fonts
   alongside each copy of the font: assets/RustyNES_Icon/OFL.txt (desktop),
   ios/RustyNES/Fonts/PressStart2P-OFL.txt (iOS), and
   android/app/src/main/assets/PressStart2P-OFL.txt (Android).
+* DejaVu Sans 2.37 -- Bitstream, Inc. (Bitstream Vera), Tavmjong Bah (Arev),
+  the DejaVu fonts team (changes in the public domain). Every Mermaid diagram
+  render under docs/images/ (each <name>-light.svg and <name>-dark.svg beside
+  a <name>.mmd source) embeds a subset holding only the glyphs it draws
+  (docs/images/embed_font.py; v3.8.1, T-DOCS-MERMAID-FONTS). Each subset keeps
+  the font's copyright and licence name records; the licence texts are
+  LICENSES/Bitstream-Vera.txt and LICENSES/LicenseRef-Arev-Fonts.txt, and
+  REUSE.toml labels every render with both.
 
 --------------------------------------------------------------------------------
 Video shaders and NTSC filters
