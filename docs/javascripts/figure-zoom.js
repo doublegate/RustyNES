@@ -6,7 +6,7 @@
 // (mouse wheel, pinch, the + and - keys or buttons) and pans (drag, arrow
 // keys), and closes on Esc, the close button or a click on the backdrop.
 //
-// Why our own ~300 lines and not a library (the comparison is in
+// Why our own script (about 500 lines) and not a library (the comparison is in
 // docs/build-and-tooling.md, "Figure viewer"):
 // - Zensical 0.1.7 has a GLightbox integration (the `glightbox` Markdown
 //   extension and a loader in its theme bundle), but GLightbox zooms only by
@@ -102,6 +102,7 @@
       // The page swap took the dialog with it, open or not, and its close
       // event may never come: clear everything close would, then drop it.
       settle();
+      trigger = null;
       dialog = null;
       view = null;
       picture = null;
@@ -131,7 +132,7 @@
   }
 
   function onTriggerKey(event) {
-    if (event.key === "Enter" || event.key === " ") {
+    if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
       event.preventDefault();
       open(event.currentTarget);
     }
@@ -391,6 +392,7 @@
   }
 
   function onDown(event) {
+    closeOnClick = false; // a press that never became a click must not linger
     if (event.button !== 0 && event.pointerType === "mouse") {
       return;
     }
@@ -501,7 +503,7 @@
       default:
         handled = false; // Esc is the dialog's own (its cancel event).
     }
-    if (handled && event.target === view) {
+    if (handled) {
       event.preventDefault();
     }
   }

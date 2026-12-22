@@ -300,7 +300,7 @@ Why not a library (researched 2026-12-21 against Zensical 0.1.7):
 | Zensical's GLightbox integration (the `glightbox` Markdown extension; its theme bundle loads GLightbox 3) | Rejected. GLightbox zooms by a click only, only up to the file's natural size, and never with the wheel (pinch on touch screens only); the figures are SVGs drawn at the size they are shown, so there is nothing to zoom into. Its loader also fetches GLightbox from `unpkg.com` at run time. |
 | PhotoSwipe 5 (MIT) | Meets the gestures, but needs every image's pixel size in the page beforehand, ships as ES modules, and is about 60 KB of third-party code to vendor and keep current. |
 | medium-zoom plus a pan library | Two libraries for what one dialog does; medium-zoom has no zoom beyond fit. |
-| Our own `<dialog>` (chosen) | About 300 lines under the project's licence. The platform dialog supplies focus trapping, inertness and Esc; an SVG is redrawn at each zoom step (layout size, not a scale transform), so it stays sharp. |
+| Our own `<dialog>` (chosen) | About 500 lines of script and 140 of CSS under the project's licence. The platform dialog supplies focus trapping, inertness and Esc; an SVG is redrawn at each zoom step (layout size, not a scale transform), so it stays sharp. |
 
 `scripts/build_docs_site.py` also fails the build if a page carries a `.glightbox` anchor while the
 theme bundle would load GLightbox from `unpkg.com`, so switching the extension on unnoticed cannot
@@ -338,8 +338,7 @@ picks dark by the system setting in its `noscript.css`; the theme repeats its da
 case, and a test keeps the two dark blocks equal. A missing font stylesheet at assembly only warns.
 
 What does not match exactly: rustdoc still preloads its own fonts (it names them in every page, and
-Chrome then reports them unused),
-and Inter's semibold is drawn from the weights the handbook self-hosts. The sidebar's crate block
+Chrome then reports them unused), and Inter's semibold is drawn from the weights the handbook self-hosts. The sidebar's crate block
 stands in for the handbook's indigo header; rustdoc has no page-wide header bar to colour.
 
 ## Open questions

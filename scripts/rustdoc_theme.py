@@ -91,7 +91,7 @@ def rule_selectors(css: str) -> set[str]:
     """The selector lists of a stylesheet's rules, whitespace removed after commas."""
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     out = set()
-    for m in re.finditer(r"([^{}@;]+)\{", css):
+    for m in re.finditer(r"(@?[^{}@;]+)\{", css):
         sel = re.sub(r"\s*,\s*", ",", m.group(1).strip())
         out.add(re.sub(r"\s+", " ", sel))
     return out
@@ -131,17 +131,16 @@ def problems(theme_css: str, rustdoc_css: str) -> list[str]:
     return found
 
 
-# The condition of an at-rule, which rule_selectors() also returns (without
-# its `@`): `media (...)`, `media(...)`, `supports ...`, `layer x`, ...
-_AT_RULE = re.compile(r"(?:media|supports|layer|container|keyframes|font-face|page|scope)\b")
-
-
 def _at_rule(sel: str) -> bool:
-    return bool(_AT_RULE.match(sel))
+    """An at-rule's prelude (``@media ...``), which rule_selectors() also returns."""
+    return sel.startswith("@")
 
 
 def theme_attributes(css: str) -> set[str]:
-    """The attribute selectors (``[x="y"]``) in a stylesheet's selectors, quotes normalised."""
+    """The attribute selectors (``[x="y"]``) in a stylesheet's selectors, as written.
+
+    Compared as text with rustdoc's, which writes them double-quoted and
+    without spaces; the theme follows that spelling."""
     out = set()
     for sel in rule_selectors(css):
         if not _at_rule(sel):
@@ -219,13 +218,12 @@ def check(rustdoc: str = "rustdoc") -> int:
         # of <head>), and needs the meta and rustdoc's icon links before it,
         # and the crate page's root to be "../".
         script = page.find("rustynes-favicon.png")
-        for needle, what in (
-            ('<meta name="rustdoc-vars"', "the rustdoc-vars meta"),
-            ('rel="icon"', "rustdoc's icon links"),
-        ):
-            at = page.find(needle)
-            if at < 0 or script < 0 or at > script:
-                found.append(f"{what} no longer come(s) before the html-in-header script")
+        meta = page.find('<meta name="rustdoc-vars"')
+        icons = [m.start() for m in re.finditer(r'<link[^>]*\brel="[^"]*\bicon\b', page)]
+        if meta < 0 or script < 0 or meta > script:
+            found.append("the rustdoc-vars meta no longer comes before the html-in-header script")
+        if not icons or script < 0 or icons[-1] > script:
+            found.append("rustdoc's icon links no longer all come before the html-in-header script")
         if 'data-root-path="../"' not in page:
             found.append('the crate page\'s data-root-path is not "../"')
         ver = subprocess.run([rustdoc, "--version"], capture_output=True, text=True, check=False)

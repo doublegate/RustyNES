@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -87,6 +88,12 @@ class Problems(unittest.TestCase):
             "@container sidebar-box (min-width:1px){.sidebar-crate{margin:0}}"
         )
         self.assertEqual(THEME.problems(theme, RUSTDOC_CSS), [])
+
+    def test_a_custom_element_named_like_an_at_rule_is_still_checked(self) -> None:
+        self.assertEqual(
+            THEME.problems("page-header{color:red}", RUSTDOC_CSS),
+            ["page-header (in the theme's selectors) is not in rustdoc's stylesheet"],
+        )
 
     def test_a_target_only_in_a_comment_or_value_does_not_count(self) -> None:
         css = RUSTDOC_CSS + "/* .ghost-class */.sidebar{content:'.ghost-class'}"
@@ -187,13 +194,9 @@ class Flags(unittest.TestCase):
         )
 
     def test_a_path_with_a_space_is_refused(self) -> None:
-        saved = THEME.THEME
-        try:
-            THEME.THEME = Path("/a dir/rustynes-theme.css")
+        with mock.patch.object(THEME, "THEME", Path("/a dir/rustynes-theme.css")):
             with self.assertRaises(SystemExit):
                 THEME.flags()
-        finally:
-            THEME.THEME = saved
 
 
 @unittest.skipUnless(shutil.which("rustdoc"), "no rustdoc installed")
