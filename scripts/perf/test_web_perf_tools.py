@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 DoubleGate
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests of the arithmetic in web_demo_bench.py and web_profile_breakdown.py.
+"""Tests of the arithmetic in web_demo_bench.py, web_demo_selfbench.py and
+web_profile_breakdown.py.
 
 No browser and no Playwright needed: run ``python3 -B scripts/perf/test_web_perf_tools.py``.
 """
@@ -24,6 +25,7 @@ def _load(name: str):
 
 bench = _load("web_demo_bench")
 prof = _load("web_profile_breakdown")
+self_bench = _load("web_demo_selfbench")
 
 
 class BenchMath(unittest.TestCase):
@@ -117,6 +119,76 @@ def _profile(samples, deltas=None):
     if deltas is not None:
         p["timeDeltas"] = deltas
     return p
+
+
+class SelfBenchHelpers(unittest.TestCase):
+    def test_prefs_parse_as_json(self):
+        got = self_bench.parse_kv(
+            ["dom.webgpu.enabled=true", "a.b=0", 'c="x=y"'], "--pref", as_json=True
+        )
+        self.assertEqual(got, {"dom.webgpu.enabled": True, "a.b": 0, "c": "x=y"})
+
+    def test_bad_pref_and_env_are_refused(self):
+        for item in ["no-equals", "=1"]:
+            with self.assertRaises(SystemExit):
+                self_bench.parse_kv([item], "--pref", as_json=True)
+        with self.assertRaises(SystemExit):
+            self_bench.parse_kv(["k=not json"], "--pref", as_json=True)
+        self.assertEqual(
+            self_bench.parse_kv(["MOZ_X=a=b"], "--env", as_json=False), {"MOZ_X": "a=b"}
+        )
+
+    def test_user_js_lines(self):
+        text = self_bench.user_js({"a.b": False, "c": "about:blank", "n": 0})
+        self.assertEqual(
+            text,
+            'user_pref("a.b", false);\nuser_pref("c", "about:blank");\nuser_pref("n", 0);\n',
+        )
+
+    def test_base_prefs_change_nothing_the_page_runs_on(self):
+        # The defaults only allow sound and silence prompts: no JIT, WebGPU or
+        # profiler switch may sneak in, or every row would measure a changed browser.
+        for key in self_bench.BASE_PREFS:
+            self.assertFalse(key.startswith(("javascript.", "dom.webgpu", "gfx.")), key)
+
+    def test_probes_go_first_in_head(self):
+        html = "<html><head><script>app()</script></head></html>"
+        out = self_bench.inject_probes(html)
+        self.assertTrue(out.startswith('<html><head><script src="/RustyNES/selfbench.js">'))
+        self.assertIn("<script>app()</script>", out)
+        for bad in ["<html></html>", "<head></head><head></head>"]:
+            with self.assertRaises(SystemExit):
+                self_bench.inject_probes(bad)
+
+    def test_page_url(self):
+        self.assertEqual(
+            self_bench.page_url(18900, 5, 10.0, "a b", False),
+            "http://127.0.0.1:18900/RustyNES/?warm=5&secs=10.0&tag=a+b",
+        )
+        self.assertTrue(self_bench.page_url(1, 0, 1, "", True).endswith("&close=1"))
+
+    def test_finish_computes_rates_from_counts(self):
+        raw = {"span_s": 10.0, "present_n": 0, "raf_n": 388, "produced_n": 594}
+        row = self_bench.finish(raw, True, "13.0", "14.5", {"tag": "t"})
+        self.assertEqual(row["produced_hz"], 59.4)
+        self.assertEqual(row["raf_hz"], 38.8)
+        self.assertEqual(row["present_hz"], 0)
+        self.assertFalse(row["timed_out"])
+        self.assertEqual(
+            (row["loadavg_start"], row["loadavg_end"], row["tag"]), ("13.0", "14.5", "t")
+        )
+
+    def test_finish_never_turns_a_missing_run_into_zero(self):
+        row = self_bench.finish({}, False, "1", "1", {})
+        self.assertTrue(row["timed_out"])
+        self.assertNotIn("produced_hz", row)
+        row = self_bench.finish({"fatal": "boom"}, True, "1", "1", {})
+        self.assertNotIn("produced_hz", row)
+        row = self_bench.finish({"span_s": 0, "produced_n": 5}, True, "1", "1", {})
+        self.assertIsNone(row["produced_hz"])
+
+    def test_init_js_is_the_benchs_own(self):
+        self.assertEqual(self_bench.load_init_js(), bench.INIT_JS)
 
 
 class ProfileMath(unittest.TestCase):

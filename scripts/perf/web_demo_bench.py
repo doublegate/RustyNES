@@ -20,8 +20,10 @@ cost. This script drives the demo from outside, in a real browser, and records
   other way, on the worklet side of the port);
 * long tasks (``PerformanceObserver``; ``None`` where the browser has no Long
   Tasks API, as in Firefox), the canvas's drawing-buffer size, the number of
-  ``GPUCanvasContext.configure`` calls inside the window, and the WebGPU
-  adapter;
+  ``GPUCanvasContext.configure`` calls inside the window, the WebGPU
+  adapter, and the launched browser's engine name and version
+  (``browser_name``, ``browser_version``), so a row names the build it
+  measured;
 * (Chromium) the renderer process's CPU seconds over the window, from
   ``SystemInfo.getProcessInfo``, divided by the produced frames. CPU time is
   far less sensitive to other load on the machine than wall time, so it is the
@@ -47,8 +49,9 @@ What it does NOT prove
   frame rate of Mozilla's Firefox 162, with a core that cost about 4.9 times
   as much per frame (T-WEB-FIREFOX-SLOW, ``docs/performance.md``).
   ``--browser firefox`` figures describe page behaviour (errors, configure
-  calls, canvas size), not speed. Re-check this if Playwright's Firefox
-  changes version.
+  calls, canvas size), not speed; every row names the launched build
+  (``browser_version``), so re-check this when it changes. Measure a real
+  Firefox's speed with ``scripts/perf/web_demo_selfbench.py``.
 * One machine. No comparison between two runs at different load levels is
   valid on the wall-time columns.
 
@@ -361,6 +364,10 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
             "span_s": round(span, 3),
             "loadavg_start": la0,
             "loadavg_end": la1,
+            # The browser actually launched, so a row says which build it
+            # measured (Playwright's Firefox is not Mozilla's: T-WEB-FIREFOX-SLOW).
+            "browser_name": browser.browser_type.name,
+            "browser_version": browser.version,
             "adapter": page.evaluate(ADAPTER_JS),
             "canvas": page.evaluate(CANVAS_JS),
             "configures_in_window": sum(1 for c in data["cfgs"] if t0 <= c[0] <= t1),

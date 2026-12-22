@@ -102,6 +102,16 @@ Each release section opens with a theme in its heading, and the longest ones wit
     `docs/performance.md` says how Firefox's speed must be measured instead,
     and `web_demo_bench.py --browser firefox` now notes that its frame rates
     are not Firefox's.
+  - **`scripts/perf/web_demo_selfbench.py`** measures the demo in a real
+    Firefox (or any browser binary that takes the same command line) with no
+    automation attached. The page drives itself: it loads the ROM through its
+    own file input, counts the emulated frames, the browser's frame callbacks
+    and the WebGPU presents, and posts them back, one JSON line per run with
+    the browser's user agent and the machine load. It is how the Firefox
+    figures above were taken, and the idle-host follow-ups
+    (`T-WEB-IDLE-BASELINE`, `T-WEB-FIREFOX-WEBGL-CADENCE`) name it.
+    `web_demo_bench.py` now records the name and version of the browser it
+    launched in every row.
 
 ### Changed
 
