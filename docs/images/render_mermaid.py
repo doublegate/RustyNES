@@ -376,12 +376,15 @@ def embed_fonts(svgs: list[Path], jobs: int) -> None:
     # One browser per batch: a launch costs more than reading a page.
     batch = max(1, -(-len(svgs) // max(1, jobs)))
     parts = [svgs[i : i + batch] for i in range(0, len(svgs), batch)]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
         for res in ex.map(glyphs, parts):
             found.update(res)
     for svg in svgs:
-        faces = found[str(svg)]
-        svg.write_text(EF.embed(svg.read_text(encoding="utf-8"), faces), encoding="utf-8")
+        try:
+            embedded = EF.embed(svg.read_text(encoding="utf-8"), found[str(svg)])
+        except (SystemExit, ValueError) as e:
+            raise SystemExit(f"{svg.name}: {e}") from None
+        svg.write_text(embedded, encoding="utf-8")
 
 
 def svg_width(svg: Path) -> int:
@@ -511,7 +514,10 @@ def font_licensed(reuse_toml: str) -> set[str]:
     listed: set[str] = set()
     for ann in tomllib.loads(reuse_toml).get("annotations", []):
         expr = str(ann.get("SPDX-License-Identifier", ""))
-        if all(lic in expr.split() for lic in FONT_LICENSES):
+        # Every licence joined by AND: an OR (or a missing term) is not the
+        # licence of a drawing that embeds the font.
+        terms = [s.strip() for s in expr.split(" AND ")]
+        if set(FONT_LICENSES) <= set(terms) and not any(" " in s for s in terms):
             paths = ann.get("path", [])
             listed.update([paths] if isinstance(paths, str) else paths)
     return listed
@@ -559,8 +565,9 @@ def _check_font() -> None:
     """Refuse to render unless text is measured in the pinned DejaVu Sans (fonts.conf)."""
     EF.verify()  # the fetched faces and the pinned fontTools and Brotli
     if shutil.which("fc-match") is None:
-        print("warning: no fc-match, so DejaVu Sans could not be confirmed", file=sys.stderr)
-        return
+        # The check that fonts.conf is read at all (a malformed file is
+        # silently ignored, and the machine's fonts measure the text).
+        raise SystemExit("no fc-match (fontconfig): the pinned fonts could not be confirmed")
     env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
     got = subprocess.run(
         ["fc-match", "-f", "%{family}\t%{file}", "DejaVu Sans"],
@@ -597,7 +604,9 @@ def main(argv: list[str]) -> int:
         for s in srcs:
             for theme in ("light", "dark"):
                 final = s.with_name(f"{s.stem}-{theme}.svg")
-                out = (work / "out" / final.relative_to(HERE)) if args.check else final
+                # Always into the scratch folder first: a committed SVG is
+                # replaced only once its render and its font are both done.
+                out = work / "out" / final.relative_to(HERE)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 jobs.append((s, theme, out, final))
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
@@ -617,6 +626,7 @@ def main(argv: list[str]) -> int:
                     'unscaled (re-lay it out: docs/images/STYLE.md, "Mermaid")'
                 )
             if not args.check:
+                shutil.copyfile(out, final)
                 print(f"wrote {rel}")
                 continue
             if not final.exists():

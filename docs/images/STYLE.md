@@ -549,7 +549,8 @@ read).
   font is pinned as well: `python3 docs/images/embed_font.py --fetch` downloads the upstream DejaVu
   2.37 release into `mermaid-cli/fonts/` (checked by SHA-256), and
   [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) makes those four faces the only fonts the
-  renderer sees, so the text is measured in the outlines each SVG then embeds, on any machine (the
+  renderer sees, so the text is measured in the outlines each SVG then embeds, on any Linux
+  machine (Chrome reads fontconfig on Linux only; CI renders on Linux) (the
   machine's own DejaVu is not used: Arch ships a later snapshot whose bytes differ from Ubuntu's).
   `pip install -r docs/images/requirements.txt` installs the pinned fontTools and Brotli. The
   rendering settings that change a text's measured box also come from that file (unhinted,

@@ -532,7 +532,9 @@ class EmbeddedFont(unittest.TestCase):
             return face.encode()
 
         with mock.patch.object(self.EF, "subset", fake):
-            out = self.EF.embed(self.SVG, {"regular": "Ab", "bold": "b", "families": []})
+            out = self.EF.embed(
+                self.SVG, {"regular": "Ab", "bold": "b", "families": ['"DejaVu Sans", Verdana']}
+            )
         self.assertEqual(calls, [("regular", "Ab"), ("bold", "b")])  # fixed order
         self.assertTrue(out.startswith('<svg id="d-x-light" width="10"><style>@font-face{'))
         self.assertEqual(out.count("@font-face{"), 2)
@@ -545,7 +547,7 @@ class EmbeddedFont(unittest.TestCase):
         with mock.patch.object(self.EF, "subset", lambda f, c: b"x"):
             once = self.EF.embed(self.SVG, {"regular": "A", "families": ['"DejaVu Sans", Verdana']})
             with self.assertRaises(ValueError):
-                self.EF.embed(once, {"regular": "A"})
+                self.EF.embed(once, {"regular": "A", "families": ['"DejaVu Sans"']})
 
     @unittest.skipUnless(
         importlib.util.find_spec("fontTools")
@@ -581,7 +583,9 @@ class EmbeddedFont(unittest.TestCase):
 
     def test_no_text_is_refused_and_pins_ignore_comments(self) -> None:
         with self.assertRaises(SystemExit):
-            self.EF.embed(self.SVG, {"regular": "   ", "families": []})
+            self.EF.embed(self.SVG, {"regular": "   ", "families": ['"DejaVu Sans"']})
+        with self.assertRaises(SystemExit):
+            self.EF.embed(self.SVG, {"regular": "Ab", "families": []})
         pins = self.EF.requirement_pins("# x\nfonttools==4.69.1  # pinned\nbrotli==1.2.1 \\\n")
         self.assertEqual(pins, {"fonttools": "4.69.1", "brotli": "1.2.1"})
 
@@ -602,6 +606,7 @@ class EmbeddedFont(unittest.TestCase):
         self.assertEqual(self.RM.font_licensed(toml), set())  # no Arev licence
         full = toml.replace("Bitstream-Vera", "Bitstream-Vera AND LicenseRef-Arev-Fonts")
         self.assertEqual(self.RM.font_licensed(full), {"docs/images/a/b-dark.svg"})
+        self.assertEqual(self.RM.font_licensed(full.replace(" AND ", " OR ")), set())
 
 
 if __name__ == "__main__":

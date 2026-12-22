@@ -158,7 +158,18 @@ def fetch() -> None:
 
 
 def verify_fonts() -> None:
-    """Refuse a font file other than the pinned ones."""
+    """Refuse a font file other than the pinned ones, or any other file beside them.
+
+    fontconfig reads the whole folder, so a stray face there could be chosen.
+    """
+    pinned = dict(_pinned_files())
+    extra = (
+        sorted(p.name for p in FONT_DIR.glob("*") if p.name not in pinned)
+        if FONT_DIR.is_dir()
+        else []
+    )
+    if extra:
+        raise SystemExit(f"{FONT_DIR}: files other than the pinned fonts: {extra}")
     for name, sha in _pinned_files():
         p = FONT_DIR / name
         if not p.is_file():
@@ -241,7 +252,7 @@ def subset(face: str, chars: str) -> bytes:
         sub = ftsubset.Subsetter(options=opts)
         sub.populate(unicodes=wanted)
         sub.subset(font)
-        font.flavor = "woff2"
+        font.flavor = "woff2"  # Options.flavor serves only the pyftsubset command line
         buf = io.BytesIO()
         font.save(buf, reorderTables=True)
     return buf.getvalue()
@@ -264,6 +275,10 @@ def font_face_css(faces: dict[str, str]) -> str:
 
 def embed(svg: str, faces: dict[str, str | list[str]]) -> str:
     """``svg`` with its fonts embedded; ``faces`` as ``glyphs.mjs`` reports them."""
+    if not faces.get("families"):
+        # glyphs.mjs lists the family of every text it read: none means the
+        # font-family check below would pass by default.
+        raise SystemExit("no font family reported for the text (glyphs.mjs read nothing)")
     for fam in faces.get("families", []):
         if not STACK_RE.match(fam):
             raise SystemExit(f"a label is drawn in {fam!r}, not in {FAMILY} (palette.FONT_SANS)")
@@ -286,7 +301,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.fetch:
         fetch()
-        verify_fonts()  # the packages may come after (docs/build-and-tooling.md)
+        verify_fonts()  # fontTools and Brotli may be installed after
         print(f"{FONT_DIR}: the pinned DejaVu 2.37 faces")
         return 0
     if args.verify:

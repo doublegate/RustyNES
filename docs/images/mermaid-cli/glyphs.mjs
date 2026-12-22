@@ -23,6 +23,10 @@ import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer";
 
 const files = process.argv.slice(2);
+if (files.length === 0) {
+  process.stdout.write("{}");
+  process.exit(0);
+}
 const extra = process.env.RUSTYNES_MMDC_PUPPETEER
   ? JSON.parse(readFileSync(process.env.RUSTYNES_MMDC_PUPPETEER, "utf-8"))
   : {};
@@ -33,6 +37,13 @@ try {
   for (const f of files) {
     await page.goto(pathToFileURL(f).href, { waitUntil: "load" });
     out[f] = await page.evaluate(() => {
+      // A malformed SVG loads as Chrome's error page: refuse it here.
+      if (
+        document.documentElement.namespaceURI !== "http://www.w3.org/2000/svg" ||
+        document.querySelector("parsererror")
+      ) {
+        return { error: "not a well-formed SVG" };
+      }
       const faces = {};
       const families = new Set();
       const skip = "style, title, desc, script, metadata";
@@ -50,6 +61,7 @@ try {
       }
       return { ...faces, families: [...families].sort() };
     });
+    if (out[f].error) throw new Error(`${f}: ${out[f].error}`);
   }
 } finally {
   await browser.close();
