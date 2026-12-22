@@ -49,9 +49,9 @@ The full open list is every row below whose slot is not marked done, and
 [`images/make_roadmap_figures.py`](images/make_roadmap_figures.py); the data is
 [`images/release-timeline.csv`](images/release-timeline.csv).*
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 53 of 90, and 41 rows are unscheduled, 8 of them closed."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 55 of 92, and 41 rows are unscheduled, 8 of them closed."></picture>
 
-*The 322 ticket rows in this file's tables, by slot, counted by the same
+*The 324 ticket rows in this file's tables, by slot, counted by the same
 script ([`images/ticket-slots.csv`](images/ticket-slots.csv)). A row counts as
 done when it says so; the tickets kept as headed sections (`T-ORACLE-001` and
 the others above the tables) are not in the count.*
@@ -1885,6 +1885,8 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-MERMAID-BROWSER-CHECK` | Mermaid on the mkdocs site in a networked browser | S5.26 | v3.8.1 (done) |
 | `T-DOCS-ZENSICAL` | Move the documentation site from Material for MkDocs (end of life 2027-05-05) to Zensical; the two MkDocs hooks become a pre-build step | S5.30 | v3.8.1 (done) |
 | `T-DOCS-MERMAID-IMAGES` | Every Mermaid diagram rendered to a light and a dark SVG (dark ground `#212830`) and embedded with a `<picture>`; sources, pinned renderer and CI drift check; each diagram audited against the code at v3.8.0; the plain-text box drawings converted | S5.31 | v3.8.1 (done) |
+| `T-DOCS-FIGURE-LIGHTBOX` | A handbook figure opens in a zoomable, pannable view when clicked | S5.32 | v3.8.1 (done) |
+| `T-DOCS-API-THEME` | The API documentation (rustdoc) wears the handbook's colours, fonts and logo | S5.33 | v3.8.1 (done) |
 | `T-MISTER-DOCS-V380-CONTRADICTIONS` | Two sibling documents that contradict the code | S5.27 | v3.8.1 |
 | `T-DOCS-800-QUALIFIERS` | CodeRabbit's unanswered qualifiers on #800 | S5.28 | v3.8.1 (done) |
 | `T-DOCS-MD060-TABLES` | MD060 (`table-column-style`) was never live: its configured style `leading_and_trailing` is an MD055 value, so the rule could not report (found 2026-12-21; now `"MD060": false` in both repositories). Normalise the tables (3,438 findings in 149 oracle files, 1,662 in 23 sibling files with style `any`, mostly `\|---\|` delimiters), then turn MD060 on with a valid style and show it failing on a planted table | dependency sweep, 2026-12-21 | v3.9.0 |

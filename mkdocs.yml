@@ -167,8 +167,18 @@ plugins:
         - unpkg.com/mermaid@*
 
 # The handbook's own styles (the header logo's size): docs/stylesheets/extra.css.
+# The figure viewer (T-DOCS-FIGURE-LIGHTBOX, v3.8.1): a figure clicked on a
+# page opens in a modal view that zooms and pans. Our own script and styles,
+# self-hosted with the site; why not Zensical's GLightbox integration or a
+# library is in docs/build-and-tooling.md ("Figure viewer") and at the top of
+# the script. Zensical's `glightbox` extension stays off: its loader would
+# fetch GLightbox from unpkg.com, which scripts/build_docs_site.py refuses.
 extra_css:
   - stylesheets/extra.css
+  - stylesheets/figure-zoom.css
+
+extra_javascript:
+  - javascripts/figure-zoom.js
 
 extra:
   social:
