@@ -216,10 +216,23 @@ The core is single-threaded and owned by one host thread at a time.
 - **The egui rule.** Never hold the emulator lock inside the egui closure: the
   window thread copies what a panel needs, releases the lock, then builds the
   frame (`docs/frontend.md`).
-- **Netplay and RetroAchievements run on the window thread.** While a netplay
-  session runs, the emulation thread is paused, so only one thread drives the
-  core; `rc_client` is single-threaded, so the window thread drives it for each
-  published frame.
+- **Netplay and RetroAchievements drive the core from the window thread; their
+  server traffic does not run there.** While a netplay session runs, the
+  emulation thread is paused (`EmuControl::set_netplay_paused`), so only one
+  thread drives the core, and the window thread owns the peer's UDP socket;
+  `rc_client` is single-threaded, so the window thread drives it for each
+  published frame (`emu_thread.rs`, the module notes). Their HTTPS and
+  WebSocket traffic, to the hosted service and RetroAchievements, runs on
+  worker threads that the window thread reaches by channel:
+  `netplay-signal` (the lobby's signalling, `signaling_client.rs`),
+  `netplay-edge` (the spectate relay, `edge_client.rs`), `ra-http` (every
+  `rc_client` server call, `rustynes-cheevos/src/http.rs`) and `ra-badge` (the
+  achievement badge images, `debugger/badge_cache.rs`); the window thread
+  polls their channels rather than waiting on those servers. The ghost
+  race's same-seed and daily challenges are fetched on a `rustynes-race`
+  worker (`app/race_ops.rs`). The desktop app asks the hosted service for no
+  TURN credentials (the browser build fetches them with the page's `fetch`,
+  the mobile bridge with `rustynes_netplay::hosted::fetch_ice`).
 - **Audio.** cpal's callback runs on its own thread and reads a lock-free
   single-producer, single-consumer ring the emulation thread fills; it never
   takes the emulator lock.

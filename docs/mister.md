@@ -708,8 +708,15 @@ golden rather than folding it into a count.
 runs them one at a time. The log is replayed in gate order and the tally is
 summed per gate, so a pooled run reads as the serial one. Each gate gets its own
 scratch directory, a gate whose Verilator model is not yet built runs alone, and
-gates naming the same ROM take a per-ROM lock. The pool and the in-place RTL
-mutators (`tb/mutate.sh`, `tb/mutate_apu.sh`, `tb/mutate_gate.py`) exclude each
+gates naming the same ROM take a per-ROM lock. The mutation tables are JSON
+(`tb/*_mutations.json`). Most are run by `tb/run_mutants.py` (`make -C tb
+mutants`, `fc-mutants`, `nsf-mutants` and the rest), which applies each edit to
+a fresh copy of `rtl/`, `tb/` and `sys/` under `tb/scratch/mutants/` and never
+edits the checkout; `make -C tb mutant-tables-audit` (in CI) checks every table
+against the current sources, so a row whose text has gone fails rather than
+passing vacuously. The older in-place mutators, which edit the checkout's RTL
+(`tb/mutate.sh` for the 6502 rung, `tb/mutate_apu.sh` driving
+`tb/apu_mutations.json`, and `tb/mutate_gate.py`), and the ladder exclude each
 other through `tb/scratch/rtl-mutation.lock`. The pool's acceptance test is the
 serial run's verdict for every gate, on both builds, with a planted failure.
 

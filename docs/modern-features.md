@@ -215,7 +215,9 @@ diff or a merge ([§4](originality-and-provenance.md#features-we-found-in-no-oth
 for each cause (uninitialised RAM, open bus, or the CPU/PPU/APU clock alignment),
 whether the runs depend on it and, where it can, a read at fault: its address,
 program counter, frame and cycle, as text, JSON or both (exit 0 clean, 4 hazard,
-6 wrong epoch). What a report promises differs by cause
+6 wrong epoch, 1 an error such as an unreadable file, ROM or movie or a report
+that could not be written, and 2 clap's usage error). What a report promises
+differs by cause
 ([`hazards.md`](hazards.md#what-a-report-guarantees)):
 
 - **RAM and open bus:** a named read is shown to matter (the runs part with it

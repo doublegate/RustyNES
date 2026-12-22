@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// RustyNES hosted services (v3.4.0): the request router.
+// RustyNES hosted services: the request router (since v3.4.0; /spectate
+// joined in v3.7.0 and /challenge in v3.8.0).
 //
 //   GET  /signal (or /)        WebSocket upgrade -> the netplay lobby (lobby.ts)
 //   POST /turn-credentials     short-lived TURN ICE servers (turn.ts; GET is

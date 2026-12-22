@@ -1637,10 +1637,65 @@ jobs:
           python3 -I scripts/provenance/test_citation_scan.py
           python3 -I scripts/provenance/citation_scan.py --check
 
+  # v3.8.1 (`T-DOCS-PROSE-VS-CODE`): markdownlint over every tracked Markdown
+  # file. AGENTS.md called markdownlint "a CI gate" for months while only the
+  # local pre-commit hook ran it, so nothing stopped a PR made without the hook
+  # from adding findings (the v3.8.1 Mermaid audit, #818, found the gap). The
+  # whole tracked tree measured clean before this job was added: 784 files, 0
+  # findings, against 1,529 output lines from the ignored trees with the
+  # ignore file disabled -- so `.markdownlintignore` is honoured for files
+  # named on the command line, and the frozen and vendored trees stay out.
+  # Mirrors the MiSTer sibling's job (its #96): the same pin as the pre-commit
+  # hook (`markdownlint-cli` 0.50.1), the same `.markdownlint.json`, install
+  # scripts off, and an empty file list fails (with no file argument the CLI
+  # prints its usage and exits 0). Like `reuse`, not gated on `changes`: the
+  # docs-only PR is the one that adds Markdown. `npx` pins the CLI, not its
+  # dependency tree (npm resolves that at run time; lifecycle scripts are off),
+  # and the job holds a read-only token and no secret. Typical: ~30 s.
+  markdownlint:
+    name: markdownlint (every tracked Markdown file)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: markdownlint-cli at the pre-commit pin, every tracked Markdown file
+        env:
+          NPM_CONFIG_IGNORE_SCRIPTS: "true"
+        # The version is read from .pre-commit-config.yaml (the uncommented
+        # `rev:` right after the uncommented `- repo:` line for
+        # markdownlint-cli, quotes stripped, and it must look like x.y.z), so
+        # the hook and this job cannot drift apart. `git ls-files` so build
+        # output and untracked scratch are never linted; the patterns are the
+        # hook's `markdown` type, any case (none but `.md` is tracked today),
+        # and only regular files are linted: tracked symlinks (CLAUDE.md,
+        # GEMINI.md -> AGENTS.md) are left out as pre-commit leaves them out.
+        # The list goes through a file so a failing `git ls-files` fails the
+        # step rather than leaving a short list.
+        run: |
+          ver=$(awk '/^[[:space:]]*-[[:space:]]*repo:[[:space:]]*https:\/\/github\.com\/igorshubovych\/markdownlint-cli[[:space:]]*$/ {f=1; next}
+                     f && /^[[:space:]]*rev:/ {v=$2; gsub(/["\047]/, "", v); sub(/^v/, "", v); print v; exit}
+                     f && /^[[:space:]]*-[[:space:]]*repo:/ {exit}' .pre-commit-config.yaml)
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no markdownlint-cli rev in .pre-commit-config.yaml (got '$ver')"; exit 1; }
+          echo "markdownlint-cli $ver (from .pre-commit-config.yaml)"
+          git ls-files -z -- ':(icase)*.md' ':(icase)*.markdown' ':(icase)*.mdown' ':(icase)*.mkd' ':(icase)*.mkdn' > "$RUNNER_TEMP/md-files"
+          mapfile -d '' listed < "$RUNNER_TEMP/md-files"
+          files=()
+          for f in "${listed[@]}"; do if [ -f "$f" ] && [ ! -L "$f" ]; then files+=("$f"); fi; done
+          echo "${#files[@]} tracked Markdown files (${#listed[@]} listed, symlinks left out)"
+          test "${#files[@]}" -gt 0
+          npx --yes "markdownlint-cli@$ver" --config .markdownlint.json -- "${files[@]}"
+
   ci-success:
     name: CI success
     if: ${{ always() }}
-    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse, mermaid]
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse, mermaid, markdownlint]
     runs-on: ubuntu-26.04
     # Typical: instant. Bounded so a hung job cannot hold the
     # concurrency group -- see the block comment above `concurrency`.
@@ -1693,6 +1748,13 @@ jobs:
         run: |
           echo "mermaid: ${{ needs.mermaid.result }}"
           echo "The Mermaid figures were not checked against their sources."
+          exit 1
+      # v3.8.1: `markdownlint`, like `reuse`, runs on every event, so only `success` passes.
+      - name: Fail unless markdownlint ran and passed
+        if: ${{ needs.markdownlint.result != 'success' }}
+        run: |
+          echo "markdownlint: ${{ needs.markdownlint.result }}"
+          echo "The tracked Markdown was not linted."
           exit 1
       - name: All required jobs succeeded
         run: echo "CI success."
