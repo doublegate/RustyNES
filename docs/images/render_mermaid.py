@@ -345,7 +345,9 @@ def embedded_pairs() -> set[tuple[Path, Path]]:
     pairs = set()
     for f in _living_markdown():
         doc = ROOT / f
-        for m in PICTURE_RE.finditer(doc.read_text(encoding="utf-8")):
+        # A <picture> inside an HTML comment embeds nothing.
+        text = re.sub(r"<!--.*?-->", "", doc.read_text(encoding="utf-8"), flags=re.DOTALL)
+        for m in PICTURE_RE.finditer(text):
             dark, light = (Path(os.path.normpath(doc.parent / g)) for g in m.groups())
             pairs.add((dark, light))
     return pairs
@@ -383,6 +385,25 @@ def _is_mermaid(svg: Path, stem: str, theme: str) -> bool:
     return f'id="{svg.parent.name}-{stem}-{theme}"' in head
 
 
+def _check_font() -> None:
+    """Refuse to render when DejaVu Sans is not the face text is measured in."""
+    if shutil.which("fc-match") is None:
+        print("warning: no fc-match, so DejaVu Sans could not be confirmed", file=sys.stderr)
+        return
+    env = {**os.environ, "FONTCONFIG_FILE": str(CLI_DIR / "fonts.conf")}
+    fam = subprocess.run(
+        ["fc-match", "-f", "%{family}", "DejaVu Sans"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    ).stdout
+    if fam.split(",")[0] != "DejaVu Sans":
+        raise SystemExit(
+            f"DejaVu Sans is not installed (fontconfig gives {fam!r}): renders would not match CI"
+        )
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true")
@@ -394,6 +415,7 @@ def main(argv: list[str]) -> int:
     if not srcs:
         raise SystemExit("no .mmd source matched")
     cli = mmdc()  # fails early on a missing or unpinned renderer
+    _check_font()
     work = Path(tempfile.mkdtemp(prefix="rustynes-mermaid-"))
     problems: list[str] = []
     try:

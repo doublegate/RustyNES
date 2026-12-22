@@ -380,6 +380,14 @@ class MermaidDark(unittest.TestCase):
                 mock.patch.object(self.RM, "_living_markdown", return_value=["docs/good.md"]),
             ):
                 self.assertEqual(self.RM.unembedded([src]), [])
+            (root / "docs" / "good.md").write_text(
+                "<!-- " + pic.format(p="images") + " -->", encoding="utf-8"
+            )
+            with (
+                mock.patch.object(self.RM, "ROOT", root),
+                mock.patch.object(self.RM, "_living_markdown", return_value=["docs/good.md"]),
+            ):
+                self.assertTrue(self.RM.unembedded([src]))  # commented out: not embedded
 
     def test_the_style_script_reads_past_a_blank_header_line_and_refuses_init(self) -> None:
         ams = self.RM.AMS

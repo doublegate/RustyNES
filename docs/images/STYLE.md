@@ -923,6 +923,8 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | mermaid dark: DARK_INK on DARK_PANEL (`#E6EDF3` on `#2E333D`) | 10.73 | 4.5 | pass |
 | mermaid dark: gray-500 edge on the ground (`#8E8D98` on `#212830`) | 4.55 | 3 | pass |
 | mermaid light: gray-500 edge on PAPER (`#8E8D98` on `#F8F9FB`) | 3.11 | 3 | pass |
+| mermaid: INK_ON_TINT on the gray-500 badge (`#25252C` on `#8E8D98`) | 4.65 | 4.5 | pass |
+| mermaid dark: INK_ON_TINT on the dark gray-500 badge (`#25252C` on `#8E8D98`) | 4.65 | 4.5 | pass |
 | mermaid dark: red-500 border on the ground (`#DA374D` on `#212830`) | 3.29 | 3 | pass |
 | mermaid dark: red-700 border on the ground (`#E5707F` on `#212830`) | 4.93 | 3 | pass |
 | mermaid dark: DARK_INK on red-50 area (`#E6EDF3` on `#3B2B37`) | 11.20 | 4.5 | pass |

@@ -684,6 +684,21 @@ def mermaid_dark_pairs() -> list[tuple[str, str, str, str, float]]:
         ("mermaid dark: DARK_INK on DARK_PANEL", "DARK_INK", DARK_INK, DARK_PANEL, 4.5),
         ("mermaid dark: gray-500 edge on the ground", "gray-500", DARK_RAMP["gray"][500], g, 3.0),
         ("mermaid light: gray-500 edge on PAPER", "gray-500", RAMP["gray"][500], PAPER, 3.0),
+        # sequenceNumberColor: the autonumber digit on its gray-500 badge.
+        (
+            "mermaid: INK_ON_TINT on the gray-500 badge",
+            "INK_ON_TINT",
+            INK_ON_TINT,
+            RAMP["gray"][500],
+            4.5,
+        ),
+        (
+            "mermaid dark: INK_ON_TINT on the dark gray-500 badge",
+            "INK_ON_TINT",
+            INK_ON_TINT,
+            DARK_RAMP["gray"][500],
+            4.5,
+        ),
     ]
     for name in BASE:
         d = DARK_RAMP[name]
