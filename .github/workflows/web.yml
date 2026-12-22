@@ -207,8 +207,11 @@ jobs:
       # run, pull requests included: it documents a one-line crate (about a
       # second, nothing compiled) instead of the workspace.
       - name: Check the API documentation's theme against this rustdoc
-        # (The tests include the check itself, run against this rustdoc.)
-        run: python3 -B scripts/test_rustdoc_theme.py
+        # The tests skip their live check where no rustdoc is installed, so
+        # the check also runs on its own and fails loudly instead.
+        run: |
+          python3 -B scripts/test_rustdoc_theme.py
+          python3 -B scripts/rustdoc_theme.py check
 
       - name: Build the workspace API docs (rustdoc)
         if: env.IS_PR != 'true'

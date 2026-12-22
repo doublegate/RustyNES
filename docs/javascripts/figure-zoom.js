@@ -69,6 +69,7 @@
 
   var pointers = new Map();
   var gesture = null;
+  var closeOnClick = false;
 
   function eligible(img) {
     if (img.closest("a") || img.classList.contains("no-zoom")) {
@@ -80,7 +81,11 @@
     }
     var path;
     try {
-      path = new URL(src, document.baseURI).pathname;
+      var url = new URL(src, document.baseURI);
+      if (url.origin !== window.location.origin) {
+        return false; // the handbook's own figures only
+      }
+      path = url.pathname;
     } catch (e) {
       return false;
     }
@@ -94,10 +99,12 @@
 
   function bind() {
     if (dialog && !dialog.isConnected) {
-      // The page swap took the dialog with it, open or not: drop it, and
-      // the page lock with it (its close event may never come).
+      // The page swap took the dialog with it, open or not, and its close
+      // event may never come: clear everything close would, then drop it.
+      settle();
       dialog = null;
-      document.documentElement.classList.remove("rn-zoom-open");
+      view = null;
+      picture = null;
     }
     if (dialog && dialog.open) {
       dialog.close();
@@ -191,6 +198,12 @@
     // forget the pointer, or the next drag would be read as a pinch.
     view.addEventListener("lostpointercapture", onUp);
     view.addEventListener("dblclick", onDouble);
+    view.addEventListener("click", function () {
+      if (closeOnClick) {
+        closeOnClick = false;
+        dialog.close();
+      }
+    });
     dialog.addEventListener("keydown", onKey);
     dialog.addEventListener("close", onClose);
   }
@@ -228,7 +241,7 @@
     // this open() may reveal it, and close clears both handlers.
     picture.style.visibility = "hidden";
     picture.onload = picture.onerror = function () {
-      if (token !== opening || !dialog.open) {
+      if (token !== opening || !dialog || !dialog.open) {
         return;
       }
       picture.onload = picture.onerror = null;
@@ -241,7 +254,6 @@
     var next = (img.currentSrc || img.src).split("#")[0];
     var same = picture.src === next;
     picture.src = next;
-    document.documentElement.classList.add("rn-zoom-open");
     if (!dialog.open) {
       dialog.showModal();
     }
@@ -254,14 +266,24 @@
     }
   }
 
-  function onClose() {
+  // Everything a closed viewer must not carry into the next open: a late
+  // image load (the token), pointers, a gesture, a pending backdrop close.
+  function settle() {
     opening++;
-    picture.onload = picture.onerror = null;
-    picture.style.visibility = "";
+    if (picture) {
+      picture.onload = picture.onerror = null;
+      picture.style.visibility = "";
+    }
     pointers.clear();
     gesture = null;
-    view.classList.remove("rn-zoom__view--dragging");
-    document.documentElement.classList.remove("rn-zoom-open");
+    closeOnClick = false;
+    if (view) {
+      view.classList.remove("rn-zoom__view--dragging");
+    }
+  }
+
+  function onClose() {
+    settle();
     if (trigger && trigger.isConnected) {
       trigger.focus({ preventScroll: true });
     }
@@ -432,11 +454,12 @@
     if (pointers.size === 0) {
       gesture = null;
       view.classList.remove("rn-zoom__view--dragging");
-      // A click (no drag) on the backdrop, not on the figure, closes.
-      if (g && g.kind === "pan" && g.moved <= CLICK_SLOP && !g.onImage &&
-          event.type === "pointerup") {
-        dialog.close();
-      }
+      // A click (no drag) on the backdrop, not on the figure, closes; but
+      // on the click event that follows, not here: closing on pointerup
+      // would let a touch screen's compatibility click land on the page
+      // underneath (a link, another figure).
+      closeOnClick = !!(g && g.kind === "pan" && g.moved <= CLICK_SLOP && !g.onImage &&
+          event.type === "pointerup");
     }
   }
 

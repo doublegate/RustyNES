@@ -249,6 +249,13 @@
 }
 
 /* rustdoc's own pages (settings, help) carry the Rust logo there: no second. */
+/* ... and their Rust logo, drawn dark for the light theme, gets the white
+   outline rustdoc gives it in dark, to stand on the indigo band. */
+:root[data-theme="light"] .sidebar-crate .logo-container img,
+:root:not([data-theme]) .sidebar-crate .logo-container img {
+  filter: drop-shadow(1px 0 0px #fff) drop-shadow(0 1px 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 -1px 0 #fff);
+}
+
 :root[data-theme="light"] .sidebar-crate:has(.logo-container)::before,
 :root:not([data-theme]) .sidebar-crate:has(.logo-container)::before,
 :root[data-theme="dark"] .sidebar-crate:has(.logo-container)::before {

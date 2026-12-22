@@ -113,13 +113,40 @@ def problems(theme_css: str, rustdoc_css: str) -> list[str]:
     # the theme is caught as well as one renamed in rustdoc. Plain HTML
     # elements (h1, a, ...) and attribute selectors (`[data-theme=...]`,
     # which REQUIRED_SELECTORS pins) are not checked here.
+    # Searched in rustdoc's selectors only, so a token in a comment or a
+    # declaration cannot stand in for one.
+    rustdoc_selectors = "\n".join(s for s in selectors if not _at_rule(s))
     for target in sorted(theme_targets(theme_css)):
         # `.x` / `#x` carry their own boundary on the left (`:root.x`,
         # `span.x` are fine); a custom element must not be part of a longer name.
         before = "" if target[0] in ".#" else r"(?<![\w.#-])"
-        if not re.search(before + re.escape(target) + r"(?![\w-])", rustdoc_css):
+        if not re.search(before + re.escape(target) + r"(?![\w-])", rustdoc_selectors):
             found.append(f"{target} (in the theme's selectors) is not in rustdoc's stylesheet")
+    # Attribute selectors (`[data-theme="dark"]`) must be ones rustdoc writes,
+    # value included: a misspelt value would silently switch a rule off.
+    rustdoc_attrs = set(re.findall(r"\[[^\]]*\]", rustdoc_selectors))
+    for attr in sorted(theme_attributes(theme_css)):
+        if attr not in rustdoc_attrs:
+            found.append(f"{attr} (in the theme's selectors) is not in rustdoc's stylesheet")
     return found
+
+
+# The condition of an at-rule, which rule_selectors() also returns (without
+# its `@`): `media (...)`, `media(...)`, `supports ...`, `layer x`, ...
+_AT_RULE = re.compile(r"(?:media|supports|layer|container|keyframes|font-face|page|scope)\b")
+
+
+def _at_rule(sel: str) -> bool:
+    return bool(_AT_RULE.match(sel))
+
+
+def theme_attributes(css: str) -> set[str]:
+    """The attribute selectors (``[x="y"]``) in a stylesheet's selectors, quotes normalised."""
+    out = set()
+    for sel in rule_selectors(css):
+        if not _at_rule(sel):
+            out.update(re.findall(r"\[[^\]]*\]", sel))
+    return out
 
 
 def theme_targets(css: str) -> set[str]:
@@ -127,7 +154,7 @@ def theme_targets(css: str) -> set[str]:
     selectors name, including inside ``:not()`` / ``:has()``."""
     out = set()
     for sel in rule_selectors(css):
-        if sel.startswith("media ") or sel.startswith("supports "):
+        if _at_rule(sel):
             continue  # an at-rule's condition, not a selector
         sel = re.sub(r"\[[^\]]*\]", "", sel)  # attribute selectors
         sel = re.sub(r"::?[\w-]+", " ", sel)  # pseudo-class and pseudo-element names
@@ -188,6 +215,19 @@ def check(rustdoc: str = "rustdoc") -> int:
         ):
             if needle not in page:
                 found.append(f"the crate page lacks {what}")
+        # The head script runs where rustdoc puts `--html-in-header` (the end
+        # of <head>), and needs the meta and rustdoc's icon links before it,
+        # and the crate page's root to be "../".
+        script = page.find("rustynes-favicon.png")
+        for needle, what in (
+            ('<meta name="rustdoc-vars"', "the rustdoc-vars meta"),
+            ('rel="icon"', "rustdoc's icon links"),
+        ):
+            at = page.find(needle)
+            if at < 0 or script < 0 or at > script:
+                found.append(f"{what} no longer come(s) before the html-in-header script")
+        if 'data-root-path="../"' not in page:
+            found.append('the crate page\'s data-root-path is not "../"')
         ver = subprocess.run([rustdoc, "--version"], capture_output=True, text=True, check=False)
         version = ver.stdout if ver.returncode == 0 else f"{rustdoc} (version unknown)"
         if found:

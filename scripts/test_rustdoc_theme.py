@@ -74,6 +74,27 @@ class Problems(unittest.TestCase):
                     [f"{target} (in the theme's selectors) is not in rustdoc's stylesheet"],
                 )
 
+    def test_a_misspelt_attribute_value_is_reported(self) -> None:
+        theme = ':root[data-theme="dakr"] .sidebar-crate h2 a:hover{color:red}'
+        self.assertEqual(
+            THEME.problems(theme, RUSTDOC_CSS),
+            ['[data-theme="dakr"] (in the theme\'s selectors) is not in rustdoc\'s stylesheet'],
+        )
+
+    def test_at_rule_conditions_are_not_selectors(self) -> None:
+        theme = (
+            "@media(max-width:700px){.sidebar-crate{display:block}}"
+            "@container sidebar-box (min-width:1px){.sidebar-crate{margin:0}}"
+        )
+        self.assertEqual(THEME.problems(theme, RUSTDOC_CSS), [])
+
+    def test_a_target_only_in_a_comment_or_value_does_not_count(self) -> None:
+        css = RUSTDOC_CSS + "/* .ghost-class */.sidebar{content:'.ghost-class'}"
+        self.assertEqual(
+            THEME.problems(".ghost-class{color:red}", css),
+            [".ghost-class (in the theme's selectors) is not in rustdoc's stylesheet"],
+        )
+
     def test_the_real_theme_targets(self) -> None:
         # What the shipped theme names, so a new target is a visible change.
         targets = THEME.theme_targets(THEME.THEME.read_text(encoding="utf-8"))

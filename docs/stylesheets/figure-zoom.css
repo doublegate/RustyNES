@@ -20,15 +20,6 @@
   outline-offset: 0.15rem;
 }
 
-/* The page behind the open viewer does not scroll. The theme reserves the
-   scrollbar's gutter (`scrollbar-gutter: stable`), which would otherwise
-   leave a strip of the page beside the viewer: it is released while the
-   viewer covers the page, and comes back, with the page unmoved, on close. */
-html.rn-zoom-open {
-  overflow: hidden;
-  scrollbar-gutter: auto;
-}
-
 .rn-zoom {
   /* The whole window, over the theme's header and drawer. */
   position: fixed;
@@ -45,6 +36,10 @@ html.rn-zoom-open {
   color: var(--md-default-fg-color);
   display: none;
   flex-direction: column;
+  /* A wheel over the toolbar must not scroll the page behind. The page
+     keeps its scrollbar (and the theme's reserved gutter), so nothing
+     behind the viewer moves or re-wraps while it is open. */
+  overscroll-behavior: contain;
 }
 
 .rn-zoom[open] {

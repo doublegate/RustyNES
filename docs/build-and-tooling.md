@@ -337,7 +337,8 @@ it relies on is gone (`scripts/test_rustdoc_theme.py` covers it). With JavaScrip
 picks dark by the system setting in its `noscript.css`; the theme repeats its dark colours for that
 case, and a test keeps the two dark blocks equal. A missing font stylesheet at assembly only warns.
 
-What does not match exactly: rustdoc still preloads its own fonts (it names them in every page),
+What does not match exactly: rustdoc still preloads its own fonts (it names them in every page, and
+Chrome then reports them unused),
 and Inter's semibold is drawn from the weights the handbook self-hosts. The sidebar's crate block
 stands in for the handbook's indigo header; rustdoc has no page-wide header bar to colour.
 
