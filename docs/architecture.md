@@ -228,7 +228,11 @@ The core is single-threaded and owned by one host thread at a time.
   `netplay-edge` (the spectate relay, `edge_client.rs`), `ra-http` (every
   `rc_client` server call, `rustynes-cheevos/src/http.rs`) and `ra-badge` (the
   achievement badge images, `debugger/badge_cache.rs`); the window thread
-  polls their channels rather than waiting on those servers.
+  polls their channels rather than waiting on those servers. The ghost
+  race's same-seed and daily challenges are fetched on a `rustynes-race`
+  worker (`app/race_ops.rs`). The desktop app asks the hosted service for no
+  TURN credentials (the browser build fetches them with the page's `fetch`,
+  the mobile bridge with `rustynes_netplay::hosted::fetch_ice`).
 - **Audio.** cpal's callback runs on its own thread and reads a lock-free
   single-producer, single-consumer ring the emulation thread fills; it never
   takes the emulator lock.

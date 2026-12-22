@@ -1675,8 +1675,9 @@ jobs:
         # output and untracked scratch are never linted; the patterns are the
         # hook's `markdown` type, any case (none but `.md` is tracked today),
         # and only regular files are linted: tracked symlinks (CLAUDE.md,
-        # GEMINI.md -> AGENTS.md) are left out as pre-commit leaves them out. The list goes through a file so a
-        # failing `git ls-files` fails the step rather than leaving a short list.
+        # GEMINI.md -> AGENTS.md) are left out as pre-commit leaves them out.
+        # The list goes through a file so a failing `git ls-files` fails the
+        # step rather than leaving a short list.
         run: |
           ver=$(awk '/^[[:space:]]*-[[:space:]]*repo:[[:space:]]*https:\/\/github\.com\/igorshubovych\/markdownlint-cli[[:space:]]*$/ {f=1; next}
                      f && /^[[:space:]]*rev:/ {v=$2; gsub(/["\047]/, "", v); sub(/^v/, "", v); print v; exit}

@@ -275,9 +275,9 @@ fails if any job it aggregates failed):
   document cites another emulator's source without crediting it or triaging it in
   `scripts/provenance/citation_reviewed.tsv`. It runs on docs-only changes too.
 - **Markdownlint (v3.8.1, `T-DOCS-PROSE-VS-CODE`):** the `markdownlint` job lints
-  every tracked Markdown file with the pre-commit hook's pin (`markdownlint-cli` 0.50.1)
-  and `.markdownlint.json`, honouring `.markdownlintignore`; it runs on
-  docs-only changes too. Before v3.8.1 only the local hook ran it.
+  every tracked Markdown file with the pre-commit hook's pin (read from
+  `.pre-commit-config.yaml`) and `.markdownlint.json`, honouring
+  `.markdownlintignore`; it runs on docs-only changes too. Before v3.8.1 only the local hook ran it.
 - **Outside the required check:** `security.yml` (cargo-audit and cargo-deny),
   and `toolchain-canary.yml` (weekly; stable and beta, never blocking).
 
