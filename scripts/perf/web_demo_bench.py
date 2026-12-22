@@ -62,6 +62,7 @@ import argparse
 import functools
 import http.server
 import json
+import math
 import os
 import re
 import threading
@@ -94,8 +95,10 @@ INIT_JS = r"""
   }
   const opm = MessagePort.prototype.postMessage;
   MessagePort.prototype.postMessage = function () {
-    if (this.__nes) w.__bench.produced.push(performance.now());
-    return opm.apply(this, arguments);
+    const t = performance.now();
+    const r = opm.apply(this, arguments);
+    if (this.__nes) w.__bench.produced.push(t);
+    return r;
   };
   if (w.AudioWorkletNode) {
     const desc = Object.getOwnPropertyDescriptor(AudioWorkletNode.prototype, 'port');
@@ -128,10 +131,6 @@ CANVAS_JS = """(() => { const c = document.querySelector('#nes-canvas') || docum
   return c ? [c.width, c.height, c.clientWidth, c.clientHeight, devicePixelRatio] : null; })()"""
 
 BROWSERS = ("chrome", "chromium", "firefox")
-# Bound in main() (Playwright is imported there, so --help works without it).
-# Playwright's TimeoutError does not derive from the builtin, so a caller of
-# run_once() who skips main() must bind this first.
-PlaywrightTimeout = TimeoutError
 VARIANT_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -269,6 +268,10 @@ def launch(pw, kind: str, headless: bool, extra: list[str]):
 
 def run_once(pw, a, url: str, profile_path: str | None) -> dict:
     """One fresh browser: load, warm up, measure ``a.seconds``, close."""
+    # Imported here, beside the `pw` it belongs to, so --help and the argument
+    # checks work without Playwright installed.
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
     browser = launch(pw, a.browser, not a.headed, a.arg)
     try:
         ctx = browser.new_context(viewport={"width": 1280, "height": 1000}, service_workers="block")
@@ -310,16 +313,20 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
                     out[(pi["type"], pi["id"])] = pi["cpuTime"]
             return out
 
-        cpu0, la0 = proc_cpu(), loadavg()
+        # The CPU and load readings sit right against t0 and t1, inside the
+        # profiler's span, so neither starting the profiler nor transferring its
+        # result (megabytes, while the emulator keeps running) lands in the
+        # CPU delta that is divided by the frames of [t0, t1].
         if cdp:
             cdp.send("Profiler.start")
+        cpu0, la0 = proc_cpu(), loadavg()
         t0 = page.evaluate("performance.now()")
         page.wait_for_timeout(int(a.seconds * 1000))
         t1 = page.evaluate("performance.now()")
+        cpu1, la1 = proc_cpu(), loadavg()
         # Stop the profiler before pulling the recorded arrays off the page, so
         # the profile does not include that transfer.
         profile = cdp.send("Profiler.stop")["profile"] if cdp else None
-        cpu1, la1 = proc_cpu(), loadavg()
         data = page.evaluate("window.__bench")
         if profile is not None:
             with open(profile_path, "w") as f:
@@ -373,6 +380,8 @@ def main() -> None:
     a = ap.parse_args()
     if not 0 <= a.port <= 65536 - len(a.variants):
         raise SystemExit("--port: 0 (any free port) or a port with room for every variant")
+    if not all(math.isfinite(x) for x in (a.seconds, a.warm, a.ready_timeout)):
+        raise SystemExit("--seconds, --warm and --ready-timeout must be finite numbers")
     if a.rounds < 1 or a.seconds <= 0 or a.warm < 0 or a.ready_timeout <= 0:
         raise SystemExit("--rounds >= 1, --seconds > 0, --warm >= 0, --ready-timeout > 0")
     if a.browser == "firefox" and (a.profile_dir or a.arg):
@@ -385,8 +394,6 @@ def main() -> None:
     if a.profile_dir:
         os.makedirs(a.profile_dir, exist_ok=True)
     # Imported here so --help and the argument checks work without Playwright.
-    global PlaywrightTimeout
-    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import sync_playwright
 
     servers = {}
