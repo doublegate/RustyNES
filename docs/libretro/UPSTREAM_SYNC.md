@@ -168,9 +168,13 @@ At this point, you can safely navigate to your repository settings on GitHub and
 
 ---
 
-## Owed for v3.8.0: the licence (measured 2026-12-20)
+## Sync for v3.8.0: the licence (opened, not merged)
 
-**Not yet submitted.** v3.8.0 made RustyNES GPL-3.0-only (ADR 0054), and a
+**Submitted, waiting for review** (checked with `gh pr view` on 2026-12-23: both
+open): `libretro/libretro-super` [#2291](https://github.com/libretro/libretro-super/pull/2291)
+and `libretro/docs` [#1271](https://github.com/libretro/docs/pull/1271). v3.8.1
+changes only `display_version` in the `.info`, so it opens no sync of its own.
+What follows is the measurement of 2026-12-20 they were made from. v3.8.0 made RustyNES GPL-3.0-only (ADR 0054), and a
 licence change syncs immediately (rule 1 above). Diffing upstream
 `libretro-super` `master`'s `dist/info/rustynes_libretro.info` against this
 repository's copy on 2026-12-20 gives four changed fields:
@@ -182,9 +186,8 @@ repository's copy on 2026-12-20 gives four changed fields:
 | `notes` | "RustyNES is GPL-3.0-or-later and contains ..." | "RustyNES is GPL-3.0-only and contains ..." |
 | `description` | "222 mapper families" | "265 mapper families" |
 
-The `libretro/docs` page (`docs/library/rustynes.md`) still lists the licence
-as `GPL-3.0-or-later` and needs `GPL-3.0-only`. Both pull requests are
-outward-facing, so they are the maintainer's to open; the `.info` change is a
+The `libretro/docs` page (`docs/library/rustynes.md`) listed the licence
+as `GPL-3.0-or-later` and needed `GPL-3.0-only`. The `.info` change is a
 byte-for-byte copy of `crates/rustynes-libretro/rustynes_libretro.info`. The
 core itself already logs the corrected licence at start-up (v3.8.0, `notices.rs`).
 

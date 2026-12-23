@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
   <title>RustyNES release lines</title>
-  <desc>Engineering blueprint overview of RustyNES release lines from v1.0.0 to v3.8.0 "Slipstream", the v3.8.0 at a glance summary, the MiSTer core status, and the six planned steps to v4.x.</desc>
+  <desc>Engineering blueprint overview of RustyNES release lines from v1.0.0 to v3.8.1 "Whetstone", the v3.8.1 at a glance summary, the MiSTer core status, and the six planned steps to v4.x.</desc>
 
   <defs>
     <!-- Blueprint background grid: #E9E4D6 at 7% opacity -->
@@ -27,7 +27,7 @@
   <g id="title-block">
     <rect x="36" y="32" width="1528" height="82" fill="#34333A" stroke="#8E8D98" stroke-width="1.5" style="fill:#1A4475;fill-opacity:1"/>
     <text x="56" y="67" font-family="DejaVu Sans, Verdana, sans-serif" font-size="24" font-weight="bold" fill="#EFE6D2">RustyNES Release Lines</text>
-    <text x="56" y="96" font-family="DejaVu Sans, Verdana, sans-serif" font-size="15" fill="#B8B7C2">v1.0.0 to v3.8.0 <tspan style="font-weight:700">"Slipstream"</tspan>, and the plan to v4.x</text>
+    <text x="56" y="96" font-family="DejaVu Sans, Verdana, sans-serif" font-size="15" fill="#B8B7C2">v1.0.0 to v3.8.1 <tspan style="font-weight:700">"Whetstone"</tspan>, and the plan to v4.x</text>
 
     <!-- Color Key -->
     <g id="color-key" font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
@@ -154,9 +154,9 @@
 
     <!-- Summary -->
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#B8B7C2">
-      <text x="796" y="210">21 versions,</text>
+      <text x="796" y="210">22 versions,</text>
       <text x="796" y="229"><tspan font-family="DejaVu Sans Mono, monospace">v3.0.0</tspan> <tspan style="font-weight:700">"Cornerstone"</tspan> (2026-10-06)</text>
-      <text x="796" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> <tspan style="font-weight:700">"Slipstream"</tspan> (2026-12-20)</text>
+      <text x="796" y="248">to <tspan font-family="DejaVu Sans Mono, monospace">v3.8.1</tspan> <tspan style="font-weight:700">"Whetstone"</tspan> (2026-12-23)</text>
     </g>
 
     <line x1="796" y1="264" x2="1132" y2="264" stroke="#EC97A2" stroke-width="1" stroke-opacity="0.35"/>
@@ -169,7 +169,7 @@
       <text x="810" y="328" style="fill:#D0A1A8">FPGA core</text>
 
       <rect x="796" y="359" width="5" height="5" fill="#EC97A2" style="fill:#BFE3F7;fill-opacity:1"/>
-      <text x="810" y="366"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.1.0</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.8.0</tspan>:</text>
+      <text x="810" y="366"><tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.1.0</tspan> to <tspan font-family="DejaVu Sans Mono, monospace" font-weight="bold">v3.8.1</tspan>:</text>
       <text x="810" y="386">oracle themes beside MiSTer phases</text>
       <text x="810" y="406">F1 to F4</text>
 
@@ -181,12 +181,12 @@
     <!-- CURRENT Release Highlight Box (Gold) -->
     <g id="current-release-box">
       <rect x="796" y="490" width="336" height="148" rx="4" fill="#471922" stroke="#C59A2E" stroke-width="3" style="fill:#2B5D96;fill-opacity:1;stroke:#FFFFFF;stroke-width:2"/>
-      <text x="812" y="518" font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" font-weight="bold" style="fill:#FFFFFF;opacity:1"><tspan font-family="DejaVu Sans Mono, monospace" style="fill:#FFFFFF;opacity:1">v3.8.0</tspan> "Slipstream" (CURRENT)</text>
+      <text x="812" y="518" font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" font-weight="bold" style="fill:#FFFFFF;opacity:1"><tspan font-family="DejaVu Sans Mono, monospace" style="fill:#FFFFFF;opacity:1">v3.8.1</tspan> "Whetstone" (CURRENT)</text>
       <line x1="812" y1="532" x2="1116" y2="532" stroke="#C59A2E" stroke-width="1" stroke-opacity="0.5"/>
       <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="13" fill="#EFE6D2">
-        <text x="812" y="556" style="fill:#FFFFFF;opacity:1">ghost races, 265 mapper families,</text>
-        <text x="812" y="578" style="fill:#FFFFFF;opacity:1">the VRC7's FM sound,</text>
-        <text x="812" y="600" style="fill:#FFFFFF;opacity:1">four-screen cartridges</text>
+        <text x="812" y="556" style="fill:#FFFFFF;opacity:1">remediation, no output moved:</text>
+        <text x="812" y="578" style="fill:#FFFFFF;opacity:1">the web demo draws in Chrome, the</text>
+        <text x="812" y="600" style="fill:#FFFFFF;opacity:1">MiSTer core's v3.8.0 defects fixed</text>
       </g>
     </g>
   </g>
@@ -278,12 +278,12 @@
   </g>
 
   <!-- ============================================================ -->
-  <!-- BOTTOM LEFT: v3.8.0 at a glance (Neutral)                    -->
+  <!-- BOTTOM LEFT: v3.8.1 at a glance (Neutral)                    -->
   <!-- ============================================================ -->
   <g id="panel-glance">
     <rect x="36" y="708" width="440" height="256" fill="#34333A" stroke="#8E8D98" stroke-width="2" style="fill:#1A4475;fill-opacity:1"/>
     <rect x="36" y="708" width="440" height="38" fill="#58575E" stroke="#8E8D98" stroke-width="2" style="fill:#2B5D96;fill-opacity:1"/>
-    <text x="52" y="732.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2"><tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> at a Glance</text>
+    <text x="52" y="732.83" font-family="DejaVu Sans, Verdana, sans-serif" font-size="16" font-weight="bold" fill="#EFE6D2"><tspan font-family="DejaVu Sans Mono, monospace">v3.8.1</tspan> at a Glance</text>
 
     <g font-family="DejaVu Sans, Verdana, sans-serif" font-size="14" fill="#EFE6D2">
       <rect x="52" y="776" width="5" height="5" fill="#8E8D98" style="fill:#BFE3F7;fill-opacity:1"/>
@@ -327,7 +327,7 @@
       <text x="546" y="878">rung 7: banking green, SDRAM not run on a board</text>
 
       <rect x="526" y="916" width="5" height="5" fill="#C9939B" style="fill:#BFE3F7;fill-opacity:1"/>
-      <text x="546" y="924">MiSTer <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan>: built, released after the RustyNES <tspan font-family="DejaVu Sans Mono, monospace">v3.8.0</tspan> release</text>
+      <text x="546" y="924">MiSTer <tspan font-family="DejaVu Sans Mono, monospace">v3.8.1</tspan>: built, released after the RustyNES <tspan font-family="DejaVu Sans Mono, monospace">v3.8.1</tspan> release</text>
     </g>
   </g>
   <g id="title-block-ref" font-family="'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif">
@@ -340,10 +340,10 @@
     <text x="1120.2" y="87.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RNE-REL-001</text>
     <rect x="1217.5" y="45.0" width="141.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1226.5" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
-    <text x="1226.5" y="87.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.0 &quot;Slipstream&quot;</text>
+    <text x="1226.5" y="87.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.1 &quot;Whetstone&quot;</text>
     <rect x="1358.9" y="45.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1367.9" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
-    <text x="1367.9" y="87.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-20</text>
+    <text x="1367.9" y="87.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-23</text>
     <rect x="1457.2" y="45.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1466.2" y="68.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
     <text x="1466.2" y="87.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>

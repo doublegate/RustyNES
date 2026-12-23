@@ -1,7 +1,7 @@
 # Modern features: what sits around the core, and how it is built
 
 The README calls RustyNES "a complete, modern platform". This page says what
-that platform is, feature by feature, as of v3.8.0 "Slipstream": what each
+that platform is, feature by feature, as of v3.8.1 "Whetstone", which added no feature to v3.8.0 "Slipstream": what each
 feature does for a player or a developer, how it is built, what it relies on,
 where it stops, and since when it has shipped. Each section links to the page
 that specifies it; this one does not repeat those pages.
