@@ -25,7 +25,7 @@ cycle-accurate core later replaced.
 
 **Contents, by release line** (newest first; each version links to its section):
 
-- **v3.8.x:** [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
+- **v3.8.x:** [3.8.1](#381---2026-12-23---whetstone-a-remediation-release-the-web-demo-draws-in-chrome-a-slightly-faster-core-with-the-same-output-the-handbook-on-zensical-with-zoomable-figures-figures-that-follow-the-page-theme-and-the-mister-cores-known-defects-of-v380-fixed-in-two-rebuilt-bitstreams) · [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
 - **v3.7.x:** [3.7.6](#376---2026-12-19---readback-a-bug-fix-release-famicom-disk-system-games-can-save-to-their-disk-the-default-sound-has-its-bass-back-fixes-across-scripting-debugging-and-hd-packs-and-emulation-epoch-13) · [3.7.5](#375---2026-12-18---sideband-the-epsm-a-pure-rust-ymf288-with-six-fm-channels-three-ssg-channels-and-six-drums-from-the-users-rhythm-rom-a-faster-aligned-linux-binary-and-emulation-epoch-12) · [3.7.4](#374---2026-12-14---mosaic-the-2026-12-synthesis-in-five-waves-the-tengen-rambo-1-at-65-of-65-mmc5-audio-on-its-own-frame-clock-a-21-ms-open-bus-decay-five-mapper-families-for-222-in-all-three-famicom-input-devices-lua-scripts-in-the-debugger-and-emulation-epoch-11) · [3.7.3](#373---2026-12-10---hallmark-accuracycoin-re-synced-to-upstream-a4807f1-and-still-passed-147-of-147-owner-only-config-backups-on-unix-whenever-the-settings-change-and-the-mister-cores-end-of-head-fds-finding-refuted) · [3.7.2](#372---2026-12-10---welcome-nine-contributed-mapper-families-217-in-all-a-bare-desktop-launch-with-the-settings-file-backed-up-rust-11001-and-the-mister-cores-fds-and-save-edges) · [3.7.1](#371---2026-11-15---imprint-every-file-labelled-with-its-holder-and-licence-the-notices-the-apps-owe-the-mister-cores-fds-and-battery-save-fixes-and-a-fresh-spectator-id-per-hosted-match) · [3.7.0](#370---2026-11-10---spindle-the-famicom-disk-system-on-the-mister-core-spectators-through-the-hosted-relay-desync-forensics-and-live-rom-patching)
 - **v3.6.x:** [3.6.2](#362---2026-11-06---latchkey-the-latest-accuracycoin-147-of-147-and-rad-racers-stray-tiles-corrected) · [3.6.1](#361---2026-11-05---threshold-every-dependency-at-its-newest-the-mmc5s-fetch-window-ended-where-rendering-ends-and-mister-save-states-tied-to-their-region) · [3.6.0](#360---2026-10-28---octave-the-noise-channel-at-its-documented-pitch-pal-and-dendy-at-full-speed-on-the-mister-core-a-source-level-debugger-audio-stems-and-nsf-ripping-and-libretro-core-options-v2)
 - **v3.5.x:** [3.5.1](#351---2026-10-23---reprise-the-mmc5-outside-rendering-in-both-cores-and-the-v350-reviews-residue) · [3.5.0](#350---2026-10-22---chorus-creator-tools-the-full-movie-input-stream-lua-websockets-and-shared-memory-an-mcp-server-speedrun-timing-and-dump-checks-and-the-mister-cores-mmc5-vrc6-namco-163-vrc7-and-bandai-fcg-boards-off-the-die)
@@ -69,6 +69,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
+
+**In brief.** What v3.8.0's cut left open, closed: most of this release is fixes,
+tests and documents. The emulation epoch stays 14, because no frame or sample
+the test suites check moved against v3.8.0, so v3.8.0's movies, netplay peers and
+save states all work. Players notice two things: the web demo draws its picture in
+Chrome, and the MiSTer core's bitstreams are new.
+
 ### Added
 
 - **A benchmark of the emulator core alone in WebAssembly** (`T-CORE-HOTPATH-V381`).
@@ -93,7 +101,13 @@ Each release section opens with a theme in its heading, and the longest ones wit
     core alone costs about 1.2 to 1.4 times native.
   - The demo before v3.8.1 did not draw a picture in Chrome, so there is no
     faster older version to go back to.
-  - All of these figures were taken on a heavily loaded machine.
+  - Those figures were taken on a heavily loaded machine. On an idle one,
+    Chrome ran the demo at 60 emulated frames a second and presented 119
+    pictures a second, with run-ahead set to 1 or to 0. The web version's
+    run-ahead default stays 1. On that machine it gives no latency benefit,
+    because the budget throttle holds the effective depth at 0, and no cost
+    was measured either. Firefox has not been measured on an idle machine
+    (`T-WEB-IDLE-BASELINE`).
   - **Firefox emulates the demo at full speed** (`T-WEB-FIREFOX-SLOW`). The 10
     frames a second first measured in Firefox came from the Firefox build that
     Playwright installs. That build runs WebAssembly without its optimising
@@ -211,8 +225,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
   contrast table in `docs/images/STYLE.md` recomputed (0 failing pairs). The
   light figures are unchanged (`T-FIG-DARK-262C36`).
 - **The README's overview diagram moved** below the Architecture section's
-  crate table; the README, `to-dos/README.md` and the ROADMAP name v3.8.1 as
-  next (`T-DOCS-README-MERMAID-MOVE`, `T-DOCS-NEXT-IS-381`).
+  crate table (`T-DOCS-README-MERMAID-MOVE`).
 - **The EPSM is named as the chip it models**, the board's Yamaha YMF288
   (OPN3-L), with its drums from a user-supplied YM2608 rhythm ROM, in the
   documents and README blueprints 1 and 2 (`T-DOCS-EPSM-CHIP-NAME`).
@@ -222,8 +235,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   co-simulation drawing, one lock dash and a legend built from the real fills
   in the tool-paths drawing, the MiSTer summary's LICENSE cell, one title-strip
   field set; what would need content moved is listed in `STYLE.md` as an
-  exception. The roadmap figure lists v3.8.1, the AccuracyCoin plot shows
-  141/141 at v2.0.3, and plot labels come from the data
+  exception. The AccuracyCoin plot shows 141/141 at v2.0.3, and plot labels
+  come from the data
   (`T-FIG-PLOT-LABELS`, `T-FIG-ACCURACYCOIN-PLOT`).
 - **The provenance firewall records that the MiSTer sibling may read the
   oracle's source at any time** (maintainer, 2026-12-21); porting a
@@ -404,6 +417,98 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - The input module's documentation says what the backtick key does since v1.7.0:
   it switches the RetroAchievements read-out, not the debugger
   (`T-FRONTEND-INPUT-DOC`).
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+**No hardware has run any bitstream**; both files are release candidates checked in
+simulation (ADR 0043). Everything here was found by reading the RTL, not by running
+games. Each fix was pinned by a test that failed on v3.8.0's RTL first, and a mutant
+that puts the defect back is caught.
+
+- **The three known issues of v3.8.0 are fixed:**
+  - the Disk System drive's three one-cycle races, which could stall a disk read or
+    write a stray byte into a disk save (headline build;
+    `T-MISTER-FDS-SAME-CYCLE-RACES`);
+  - loading the FDS BIOS during an NSF tune no longer starts the tune's file as a
+    cartridge game (headline build; `T-MISTER-NSF-BIOS-LOAD`);
+  - the band-limited sound option no longer clicks at full scale on two large jumps
+    close together (`T-MISTER-BL-OFFSET-WIDTH`).
+- **Six smaller defects from the same review:** an MMC5 tune's reads of `$5010` and
+  `$5015` (`T-MISTER-NSF-MMC5-READS`); the first byte of an NSF header that arrives
+  with the start signal (`T-MISTER-NSF-HEADER-BYTE0`); an NSF bank lookup below
+  `$6000` that a synthesiser could resolve as it liked (`T-MISTER-NSF-BANKS-INDEX`);
+  the PPU's warm reset, which fed an asynchronous reset into a synchronous enable
+  (`T-MISTER-PPU-WARM-HOLD-SYNC`); the light gun's line number at line 0, which had no
+  visible effect (`T-MISTER-ZAPPER-LINE0`); and the Vs. System menu page, offered on a
+  game the core had refused (`T-MISTER-OSD-VS-PAGE`).
+- **Measured and left alone:** the 2C05's `$2002` read and the open bus. The emulator
+  and the core agree (`T-MISTER-2C05-OPEN-BUS`).
+- **The test bench:** the NSF call gate can no longer pass on nothing, mutation rows
+  test what their names say, the harness starts a tune as the RTL does, and the table
+  runner reports every fault it finds (`T-MISTER-NSF-CALLS-GATE`,
+  `T-MISTER-NSF-MUT-N12-N13`, `T-MISTER-VRC7-PULSE-CHECK`, `T-MISTER-CPU-MAIN-NSF`,
+  `T-MISTER-RUN-MUTANTS-LOAD`, `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS`). The
+  Antigravity review there now posts a status and a merge script reads it, as here
+  (`T-AGY-SIBLING-GATE`).
+- **Two rebuilt bitstreams,** fitter seed 1 for both, each compiled twice to the same
+  bytes. The seeds v3.8.0 used missed the timing bar (+0.20 ns setup, +0.10 ns hold) on
+  the fixed RTL, so both builds were swept and seed 1 met it first.
+
+  | | Headline (`RustyNES_MiSTer-v3.8.1.rbf`, SDRAM) | Lite (`RustyNES_MiSTer-v3.8.1-lite.rbf`) |
+  | --- | --- | --- |
+  | Worst setup / hold slack | +0.259 / +0.107 ns | +0.326 / +0.102 ns |
+  | Logic (ALMs) | 27,815 | 24,334 |
+  | md5 | `99edaf2fc98a2a5110885df1b89b56b0` | `2f0e3bee79e2d54c5fe24c2bac7cb51a` |
+
+- **Checked in simulation:** the co-simulation ladders read 399 passed, 0 failed, 4
+  expected failures (Lite) and 497, 0, 9 (headline). In each total, 13 gates were run
+  apart from the main run: the check of the golden files' provenance, which in a
+  fresh clone runs before its inputs exist and was run again (339 of 339); the 11
+  blargg interrupt and MMC3 ROMs; and the Disk System saves with the real BIOS, 16
+  runs on 15 disks, none failed. 456 of 456 deliberate faults are caught (433 at
+  v3.8.0). All 339 golden stems, 1,583 files, regenerate byte for byte from this
+  release's emulator code.
+
+### Known issues
+
+- **After a movie, load the game again before playing on.** Saving stays off
+  until then, in every version, and the status bar says so.
+- **The browser save and first-visit fixes of v3.8.0** (#794, #795) were tried in
+  Chromium only, not in Firefox or Safari.
+- **Carried from v3.8.0, unchanged:** a two-player netplay joiner from another
+  epoch ends at its time-out without the reason; a challenge made from a save state
+  may not open in a later version; ghosts are not drawn under the composite NTSC
+  filters or with an HD pack, and racing is on the desktop only; four screens cannot be
+  forced by hand on phones or in RetroArch (`T-MIRRORING-SETTING-HOSTS`); NSF2's timer
+  interrupt and non-returning INIT; the Disk System's faster envelopes; the DAP
+  debugger's deep-stack case (`T-DAP-STACK-DEPTH`); refused disk saves that the mobile
+  apps do not report (`T-FDS-REFUSAL-REPORT`); the EPSM items of v3.7.5; and the PPU
+  type of one Vs. game (`T-PROV-VSDB-PENDING`).
+- **v3.8.0 was measured about 1.8% slower than v3.7.6 on one benchmark**
+  (`flowing_palette_fast`, about 0.05 ms a frame, reproduced on an idle host); the
+  other three gave no result. v3.8.1 has not been timed against v3.7.6
+  (`docs/performance.md`; `T-PERF-WALLCLOCK-380`).
+- **MiSTer: KI-1 stays as a known limit.** A battery save in progress is cut short
+  when a game is started before MiSTer's "Saving..." message has gone.
+
+### Pull requests
+
+- #801 (the v3.8.1 plan, and v3.8.0's known issues)
+- #807 (dependencies)
+- #808 (code, CI and tooling: sprint S4)
+- #810 (figures and documents: sprint S5)
+- #811 (the merge rule trusts only the reviewer's own comment)
+- #812 (the 2025-12-30 port recorded, four APU files credited)
+- #813 (the README banner)
+- #814 (the Zensical handbook; the web demo draws in Chrome)
+- #815 (a script's WebSocket budget)
+- #816 (zoomable handbook figures; the API pages' theme)
+- #817 (the web demo measured)
+- #818 (every Mermaid diagram as light and dark images)
+- #819 and #820 (Firefox measured, and the benchmark for it)
+- #821 (documents that disagreed with the code; markdownlint in CI)
+- #823 (diagrams carry their font; it took in #824)
+- #825 (the core's hot paths)
 
 ## [3.8.0] - 2026-12-20 - "Slipstream" (race a recorded run as a ghost, same-seed and daily challenges, 43 more mapper families for 265, the VRC7's FM sound, four-screen cartridges, the web version keeps your save, GPL version 3 only, and emulation epoch 14)
 

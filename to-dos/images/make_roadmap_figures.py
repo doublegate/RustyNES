@@ -245,7 +245,6 @@ def timeline(rel) -> None:
     )
 
     planned = [
-        ("v3.8.1", "the remediation release:\nMiSTer RTL fixes,\nfigures, documents"),
         ("v3.9.x", "the RTL freeze,\ndistribution, v4.0.0\npreparation"),
         ("HW", "the hardware release\n(the last v3.9.x)"),
         ("v4.0.0", "the API major,\nMiSTer parity"),

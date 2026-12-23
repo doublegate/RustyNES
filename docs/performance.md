@@ -11,7 +11,9 @@ Set quantitative performance targets, identify expected hot paths, and lay out t
 > which each profile was taken; in a current profile the symbols read
 > `<rustynes_core::bus::SystemBus as rustynes_cpu::bus::Bus>::...`.
 
-## Where it stands at v3.8.0
+<a id="where-it-stands-at-v380"></a>
+
+## Where it stands at v3.8.1
 
 ![Blueprint of RustyNES performance at v3.8.0: frame cost from the v2.7.0 table (nestest 3.950 ms fast and 4.458 ms exact, flowing_palette 2.654 and 2.672 ms) against a 16.639 ms NTSC frame and the 10 ms CI ceiling; where a frame goes at v2.3.1 (PPU 52.1%, APU 18.7%, CPU 10.1%, bus 9.9%, std 6.7%, mappers 2.5%); the five measurement rules; v3.8.0 instructions +0.30% to +0.78%; the CI gates](images/performance/performance-blueprint.png)
 
@@ -33,10 +35,15 @@ not in absolute time:
 | v3.8.0 | counters against v3.7.6, `ab_check.sh` four times | instructions +0.30% to +0.78% (four-screen RAM is most of it); no timing verdict, nothing slower than about 2% reproduces | [v3.8.0 release cut](#v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces) |
 | v3.8.0 | the release tree (`4439531c`): counters, 167 boards, cycles, `ab_check.sh` four times | the release cut's counts repeat (+0.30% to +0.78%; boards -0.61% to +1.20%, median +0.73%); no timing verdict, the host never got quiet | [v3.8.0 release tree](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet) |
 | v3.8.0 | the window's wait for the emulator lock (#799) | longest wait 20.1 s in v3.7.6 in fast-forward; one to four turns with the hand-over | [v3.8.0, #799](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) |
+| v3.8.0 | `ab_check.sh` against v3.7.6, twice, on an idle host | `flowing_palette_fast` reproduces at +1.83% and +1.70%; no result on the other three | [v3.8.1 S4.14](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) |
+| v3.8.1 | two byte-identical core changes against their base commit, twice | `full_frame` 0.6% to 3.5% faster natively; the core alone 3.6% to 3.9% faster in WebAssembly under node; no difference a browser could show | [v3.8.1 hot paths](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) |
+
+v3.8.1 as a whole has not been timed against v3.8.0 or v3.7.6; those are the
+increments, not a sum.
 
 So the core's frame cost is the v2.7.0 figure plus a few percent of growth: about
 4 ms a frame on that desktop, about a quarter of an NTSC frame.
-The v3.8.0 timings were all taken on a loaded host (load average 2.1 at
+The timings taken at the v3.8.0 release were all on a loaded host (load average 2.1 at
 best), so they bound the change to a few percent rather than measure it; the
 instruction counts are the load-free figure, and the per-crate criterion
 benches, the other platforms and the #799 hand-over were not re-run for the

@@ -1,6 +1,6 @@
 # RustyNES Libretro Core Exhaustive Implementation & Integration Sprint Plan
 
-> **Summary (v3.8.0, 2026-12-20).** The libretro core shipped at v1.10.0
+> **Summary (v3.8.1, 2026-12-23).** The libretro core shipped at v1.10.0
 > "Arcade" and has followed every release since. Of the v3.x sprints, L1 to L4
 > are done (v3.0.1, v3.1.0, v3.6.0); L5, the upstream re-sync, runs at every
 > release. The original task list and implementation plan are archived in

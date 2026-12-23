@@ -115,7 +115,7 @@
 >   `.WXN` re-staging + remaining-broken-boot snapshot re-bless (§7), the `merge_group`
 >   adoption decision (§11d) — listed under their themes below.
 
-## At a glance (v3.8.0, 2026-12-20)
+## At a glance (v3.8.1, 2026-12-23)
 
 The catalogue is a closed-and-cited record: most entries are `[x]` with the
 release that closed them. What is still open, everywhere in the file, is listed

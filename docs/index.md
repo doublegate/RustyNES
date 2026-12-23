@@ -5,7 +5,7 @@ pure Rust. Its accuracy bar is Mesen2 / higan / ares: one master clock, every
 CPU cycle split into two halves with the PPU brought up to date at each,
 sub-instruction PPU events visible to subsequent CPU code, and a lookup-table
 non-linear audio mixer with band-limited synthesis. The current release is
-**v3.8.0 "Slipstream"**: 265 mapper families, AccuracyCoin 147/147, emulation
+**v3.8.1 "Whetstone"**: 265 mapper families, AccuracyCoin 147/147, emulation
 epoch 14 (the figures and their sources are in [Project Status](STATUS.md)). The desktop frontend is pure Rust
 (`winit` + `wgpu` + `cpal` + `egui`), and the same deterministic `#![no_std]`
 chip stack drives the Android, iOS, WebAssembly, and Libretro builds.

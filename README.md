@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.0-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.1-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-265-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -484,17 +484,19 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.8.0 "Slipstream"** (2026-12-20). What it
+RustyNES's current release is **v3.8.1 "Whetstone"** (2026-12-23). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
-v3.8.0 is a feature release: you can race a recorded run as a ghost, with
-same-seed and daily challenges; 43 more mapper families load (265); the VRC7's
-FM sound, four-screen cartridges, music files with expansion sound and the web
-version's saves are right. It raises the emulation epoch from 13 to 14, so it
-refuses a v3.7.6 movie or netplay peer. The whole is now under the GNU GPL,
-version 3 only ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+v3.8.1 is a remediation release on v3.8.0 "Slipstream", and no emulated output
+changed. The web demo draws its picture in Chrome, two core changes save a little time a frame,
+the [handbook](https://doublegate.github.io/RustyNES/docs/) has zoomable figures, and
+the MiSTer core's known defects of v3.8.0 are fixed. Movies, netplay peers and save
+states from v3.8.0 work. v3.8.0 itself brought ghost racing with same-seed and daily
+challenges, 43 more mapper families (265), the VRC7's FM sound and four-screen
+cartridges, and put the whole under the GNU GPL, version 3 only
+([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
 
 **Compatibility.** `.rnm` movies and netplay sessions carry the emulation
 epoch they were made under
@@ -514,11 +516,7 @@ release in [`to-dos/plans/`](to-dos/plans/README.md) (shipped plans in
 [`to-dos/archive/plans/`](to-dos/archive/plans/README.md)), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.8.1** (next): the remediation release on v3.8.0: the MiSTer core's Disk
-  System same-cycle races and the other RTL defects review found, new bitstreams,
-  and the oracle's figure, document, tooling and CI leftovers
-  ([`v3.8.1-plan.md`](to-dos/plans/v3.8.1-plan.md)).
-- **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
+- **v3.9.0** (next): the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
   One and the mobile apps on real devices, with the fixes each produces
   ([`v3.x-hardware-verification-plan.md`](to-dos/plans/v3.x-hardware-verification-plan.md)).

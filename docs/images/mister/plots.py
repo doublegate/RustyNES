@@ -58,21 +58,20 @@ MUTED = R["gray"][500]
 RULE = R["gray"][700]  # reference lines: gray-700 dashed
 
 # The release's bar: at least +0.20 ns setup and +0.10 ns hold on every clock,
-# worst of the four timing corners. Sibling RustyNES.qsf, v3.8.0 seed table
-# (commit 1037223, "pin seed 3 on the die and seed 8 off it for v3.8.0").
+# worst of the four timing corners. Sibling RustyNES.qsf, v3.8.1 seed table.
 SETUP_BAR = 0.20
 HOLD_BAR = 0.10
 
-# The v3.8.0 release sweep, RTL 29cb60f, build date 261220, same source.
+# The v3.8.1 release sweep, RTL f612672, build date 261222, same source: the
+# seeds v3.8.0 pinned (3 and 8) first, then seed 1, which met the bar on both.
 # (build, seed, setup ns, hold ns)
 RELEASE_SWEEP = [
-    ("on-die", 1, 0.368, 0.061),
-    ("on-die", 11, -0.057, 0.107),
-    ("on-die", 2, 0.216, 0.080),
-    ("on-die", 3, 0.400, 0.108),
-    ("off-die", 8, 0.240, 0.101),
+    ("on-die", 3, 0.085, 0.074),
+    ("on-die", 1, 0.326, 0.102),
+    ("off-die", 8, 0.311, 0.085),
+    ("off-die", 1, 0.259, 0.107),
 ]
-PINNED = {("on-die", 3), ("off-die", 8)}
+PINNED = {("on-die", 1), ("off-die", 1)}
 # The earlier eight-seed study of RTL 3be4462 (v3.8.0 entry item E1, superseded),
 # seeds 1-8 in order, same source.
 STUDY_ON = [
@@ -96,16 +95,16 @@ STUDY_OFF = [
     (0.447, 0.104),
 ]
 
-# Fitter resources. v3.7.4/v3.7.5 builds: sibling README.md, the v3.7.4 bitstream
-# table (v3.7.5 reused them). v3.8.0: sibling RustyNES.qsf seed table (ALMs,
-# "M10K 476 on the die and 197 off it; DSP 37 and 52"). Device totals for the
+# Fitter resources. v3.8.0: sibling RustyNES.qsf seed table (ALMs, "M10K 476 on
+# the die and 197 off it; DSP 37 and 52"). v3.8.1: the Fitter summaries of the
+# two shipped compiles. Device totals for the
 # Cyclone V 5CSEBA6: 41,910 ALMs and 553 M10K blocks (sibling README.md and
 # docs/rtl-subset-policy.md). No DSP total is recorded there, so DSP is a count.
 DEVICE = {"ALMs": 41910, "M10K blocks": 553}
 RESOURCES = {
     # build: {release: (ALMs, M10K, DSP)}
-    "RustyNES (off-die)": {"v3.7.5": (33536, 184, 47), "v3.8.0": (29245, 197, 52)},
-    "RustyNES_Lite (on-die)": {"v3.7.5": (30126, 470, 35), "v3.8.0": (24730, 476, 37)},
+    "RustyNES (off-die)": {"v3.8.0": (29245, 197, 52), "v3.8.1": (27815, 197, 52)},
+    "RustyNES_Lite (on-die)": {"v3.8.0": (24730, 476, 37), "v3.8.1": (24334, 476, 37)},
 }
 
 
@@ -177,7 +176,7 @@ def seed_sweep():
                 ax.annotate(
                     f"Seed {seed}",
                     (setup, hold),
-                    xytext=(-8 if left else 7, 4),
+                    xytext=(-8 if left else 7, -12),
                     textcoords="offset points",
                     fontsize=9,
                     color=P.INK_SOFT,
@@ -207,7 +206,7 @@ def seed_sweep():
             mfc=CURRENT,
             mec=INK,
             mew=0.6,
-            label="v3.8.0 Release Sweep, RTL 29cb60f",
+            label="v3.8.1 Release Sweep, RTL f612672",
         ),
         Line2D([], [], ls="", marker="o", ms=9, mfc=CURRENT, mec=INK, mew=1.5, label="Pinned Seed"),
         Line2D(
@@ -246,14 +245,14 @@ def builds():
     for ax, (name, idx) in zip(axes, metrics):
         key = {"M10K Blocks": "M10K blocks"}.get(name, name)
         top = DEVICE[key] * 1.16 if key in DEVICE else 64
-        for j, release in enumerate(("v3.7.5", "v3.8.0")):
+        for j, release in enumerate(("v3.8.0", "v3.8.1")):
             values = [RESOURCES[b][release][idx] for b in builds_]
             xs = [i + (j - 0.5) * width for i in range(len(builds_))]
             ax.bar(
                 xs,
                 values,
                 width,
-                color=PREVIOUS if release == "v3.7.5" else CURRENT,
+                color=PREVIOUS if release == "v3.8.0" else CURRENT,
                 edgecolor=INK,
                 linewidth=0.6,
                 label=release,
