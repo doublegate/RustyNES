@@ -572,12 +572,13 @@ ticket's row in `to-dos/ROADMAP.md` names its change. No board has run it.
       the VRC7 pulse check, `cpu_main.cpp` against the RTL, `run_mutants.py`, and
       two documents that contradicted the code.
 - [~] **The review gate** (sibling #100, `T-AGY-SIBLING-GATE`): status and merge
-      script live; not yet a required check.
+      script live, a required check since 2026-12-23. Not yet seen: a blocking
+      finding turning it red.
 - [x] **Both bitstreams rebuilt**: seed 1 for both builds, two identical compiles
       of each; ladders 399 / 0 / 4 and 497 / 0 / 9 (13 gates of each run apart),
       456 mutants caught.
-- [ ] **The sibling's release**: the pin to the oracle's release commit, the tag
-      and the uploads (`T-MISTER-V381-REPIN`), after the oracle's.
+- [x] **The sibling's release** (2026-12-23, sibling #105): the pin to the oracle's
+      release commit, the tag and the uploads (`T-MISTER-V381-REPIN`).
 
 ## v3.8.0 "Slipstream" — Phase F4c (released 2026-12-21)
 

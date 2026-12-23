@@ -47,9 +47,9 @@ The full open list is every row below whose slot is not marked done, and
 [`images/make_roadmap_figures.py`](images/make_roadmap_figures.py); the data is
 [`images/release-timeline.csv`](images/release-timeline.csv).*
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 91 of 95, and 62 rows are unscheduled, 7 of them closed."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 94 of 96, and 62 rows are unscheduled, 7 of them closed."></picture>
 
-*The 351 ticket rows in this file's tables, by slot, counted by the same
+*The 352 ticket rows in this file's tables, by slot, counted by the same
 script ([`images/ticket-slots.csv`](images/ticket-slots.csv)). A row counts as
 done when it says so; the tickets kept as headed sections (`T-ORACLE-001` and
 the others above the tables) are not in the count.*
@@ -1823,7 +1823,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 
 | Ticket | What | Row | Slot |
 | --- | --- | --- | --- |
-| `T-SLIP-STRAYS` | Stray ignored files in the main checkout (maintainer, by hand) | S0.2 | unscheduled (maintainer, by hand; checked on 2026-12-23: all four are still there) |
+| `T-SLIP-STRAYS` | Stray ignored files in the main checkout (maintainer, by hand) | S0.2 | v3.8.1 (**done** 2026-12-23: read and deleted) |
 | `T-REVIEW-800-REPLIES` | Replies owed on oracle #800 (agy rounds 22:15, 22:26, 06:05, 06:20; CodeRabbit's findings) | S0.3 | v3.8.1 (**done**: one comment on #800, 2026-12-21) |
 | `T-REVIEW-95-ROUNDS` | Map sibling #94's and #95's open review items to their plan rows, on the PRs | S0.4 | v3.8.1 (**done**: one comment on each of the two sibling PRs, 2026-12-21) |
 | `T-PROV-MISTER-NSF-VRC7` | **Closed (maintainer, 2026-12-21):** the disclosed `nsf.rs` read needs no ADR note (the sibling may read the oracle); the OPLL envelope article is fine as disclosed | S0.5 | closed |
@@ -1846,10 +1846,10 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-MISTER-VRC7-PULSE-CHECK` | The mid-sample `$E000` check cannot see a pulse ignored; row S50's name | S2.3 | v3.8.1 (**done**: sibling #101; rows S57 and S58) |
 | `T-MISTER-CPU-MAIN-NSF` | `cpu_main.cpp` against the RTL: song 0 and clamping, `--nsf-chips`, `FM_LATE` | S2.4 | v3.8.1 (**done**: sibling #101) |
 | `T-MISTER-RUN-MUTANTS-LOAD` | `run_mutants.py`'s `load()` error sentinel, `KeyError`, no self-test | S2.5 | v3.8.1 (**done**: sibling #101; eleven self-test tables) |
-| `T-AGY-SIBLING-GATE` | The sibling's agy check is green whatever it finds | S2.7 | v3.8.1 partly (sibling #100: the review posts an `agy-review` status and `pr-merge-ready.sh` is the merge rule; seen `pending`, `success` and, once, `error` on #101 to #104). Still open: no blocking finding has yet been seen to turn it red there, and the status is not in the sibling ruleset's required checks |
+| `T-AGY-SIBLING-GATE` | The sibling's agy check is green whatever it finds | S2.7 | v3.8.1 partly (sibling #100: the review posts an `agy-review` status and `pr-merge-ready.sh` is the merge rule; seen `pending`, `success` and, once, `error` on #101 to #104). Still open: no blocking finding has yet been seen to turn it red there; the status is a required check there since 2026-12-23 |
 | `T-MISTER-RENDER-GRAPHS-DEAD` | Remove the sibling's dead copy of `render_graphs.py` | S2.9 | v3.8.1 (**done**: sibling #101) |
 | `T-MISTER-MDLINT-QUARTUS` | `quartus/README.md`'s five MD014 findings | S2.10 | v3.8.1 (**done**: sibling #96, with a markdownlint CI job) |
-| `T-MISTER-V381-REPIN` | Re-pin, VERIFY, ladders, mutants, the seed rule and the v3.8.1 bitstreams | S3.1-S3.4 | v3.8.1 (ladders, mutants, seeds, both bitstreams and `VERIFY=1` against `5f08ed9d`, 339 of 339 stems, are complete; the pin to the release commit and the uploads happen at the sibling's release) |
+| `T-MISTER-V381-REPIN` | Re-pin, VERIFY, ladders, mutants, the seed rule and the v3.8.1 bitstreams | S3.1-S3.4 | v3.8.1 (**done**: pin `b88c1958`, `VERIFY=1` 339 of 339, both bitstreams on both releases) |
 | `T-FRONTEND-INPUT-DOC` | `input.rs`'s backtick text | S4.1 | v3.8.1 (**done**: module doc, `SysAction::ToggleDebug` and the test comment name the RetroAchievements read-out) |
 | `T-PPU-TRACE-LUA-V4` | `mesen2_ppu_trace.lua` writes schema v1; the diff tool needs v4 | S4.2 | v3.8.1 (**done** for the byte layout: the script writes schema 4, 123-byte records, and `ppu_trace_diff` loads them; checked with a stubbed `emu` table, not in Mesen2, so `cpu.cycleCount` is unconfirmed. `ppu_trace_diff` now also compares `oam_bus_copybuffer` and `data_buffer`; `docs/ppu-trace-tooling.md`) |
 | `T-NSF-STATE-EXPANSION` | NSF save states keep the expansion chips (state v3) | S4.3 | done in v3.8.0 (#796); **verified v3.8.1**: `an_nsf_state_at_every_frame_changes_nothing` (six expansion chips, VRC7 included) and `save_state_keeps_every_chip_and_the_play_phase` pass on `main` 9f2e4ca0 |
@@ -1866,6 +1866,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-WEB-IDLE-BASELINE` | The web demo has no figure from an idle host: `T-WEB-PERF` and `T-WEB-FIREFOX-SLOW` were both measured at load 14-49 | S4.17, S4.18 | unscheduled; Chrome measured (v3.8.1, 2026-12-23: 60 Hz emulated and 119 Hz presented at load 1.4 to 3.0, `docs/performance.md`), Firefox on an idle host is still owed. **Gate:** on an idle host (load under 2), `web_demo_bench.py --headed` for Chrome, and Mozilla's Firefox unautomated with `scripts/perf/web_demo_selfbench.py` (WebGL2, and WebGPU with `--pref dom.webgpu.enabled=true`), each against the same build |
 | `T-CORE-HOTPATH-V381` | Byte-identical speed-ups of the core's hot paths, mainly for the web demo | S4.19 | v3.8.1 (**done**: two adopted, `Ppu::tick_general` on wasm32 and the frame-event guard. Under V8 the core takes 3.6-3.9% less time a frame, natively `full_frame` 0.6-3.5% less; output identical on the 361 test ROMs. Seven candidates rejected, three of them on timing after their instruction counts fell. Found: the shipped core always carries `debug-hooks`, 4.2-5.0% of its instructions, never benched before; `ab_check.sh --both-features`, `scripts/perf/wasm_core_bench/`. `docs/performance.md`) |
 | `T-WEB-WASM-OPT-INLINE` | binaryen `-ocimfs 300` (limit one-caller inlining) cut the wasm32 core's instructions by another 1.0% on top of `tick_general`; it is a whole-page build flag (`crates/rustynes-frontend/web/index.html`) and was not timed | S4.19 | unscheduled. **Gate:** two interleaved `wasm_core_bench` runs and a `web_demo_bench.py` run on an idle host, with the page's size and startup time, both ways |
+| `T-MISTER-RELEASE-RBF-BUILD-DATE` | `scripts/release-rbf.sh` refuses a bitstream built on an earlier day, so a release staged the next day skips it and its checks are run by hand: add a `--build-date` option | sibling #105 review | unscheduled |
 | `T-WASM-CORE-BENCH-FOLLOWUPS` | `scripts/perf/wasm_core_bench/`: a CI build of it (it sits outside the workspace), one source for the `wasm-opt` flags it shares with the web build, paired per-round ratios. In the core: `handle_frame_events` taking only the two flags it uses, and an explicit native inline for `Ppu::tick_general` after a native A/B | #825 review | unscheduled |
 | `T-FIG-EMBED-FONT-HARDENING` | `embed_font.py`'s refusal of an SVG that already has an `@font-face` scans the whole file: limit it to `<style>` elements, so a label holding that text is not refused (no diagram has one) | #823 review | unscheduled |
 | `T-FIG-PIP-HASHES` | Pin the diagram font tooling's Python packages by hash, not by version alone | #822 review; maintainer 2026-12-22 | unscheduled |
@@ -1899,7 +1900,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-CHANGELOG-380-KNOWN` | CHANGELOG `[3.8.0]` Known issues, `docs/mister.md`'s known limits and the release body completed | S5.22 | v3.8.1 (done in #801) |
 | `T-PROV-SIBLING-READS` | The firewall doc records that the sibling may read the oracle; porting a Provenance region carries its licence | S5.29 | v3.8.1 (done) |
 | `T-DOCS-NEXT-IS-381` | "Next" is v3.8.1, not v3.9.0 | S5.23 | v3.8.1 (done) |
-| `T-DOCS-RELNOTES-381` | Release-note wording and the notes files against the published bodies | S5.24 | v3.8.1 partly: the notes files are corrected; the published v3.8.0 body still has the old wording (a corrected body is prepared) |
+| `T-DOCS-RELNOTES-381` | Release-note wording and the notes files against the published bodies | S5.24 | v3.8.1 (**done**: the notes files and the published bodies agree) |
 | `T-DOCS-RELEASE-LINE-MISTER` | `release-line.md`'s v3.8.0 MiSTer clause and its stale link | S5.25 | v3.8.1 (done) |
 | `T-DOCS-PLAN-KI1-ROW` | Dated annotations in the frozen v3.8.0 plan | S5.25 | v3.8.1 (done) |
 | `T-DOCS-LINKS-381` | Live broken links in both repositories | S5.26 | v3.8.1 (done) |
