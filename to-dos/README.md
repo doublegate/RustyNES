@@ -11,7 +11,8 @@ stable ticket ID per item, is in [`ROADMAP.md`](ROADMAP.md); the plan for each
 release still ahead is in [`plans/`](plans/README.md); the MiSTer core's board
 is [`mister/`](mister/TASKS.md); everything delivered is kept, frozen, under
 [`archive/`](archive/README.md). Next after v3.8.1, the remediation release
-([`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md)): the v3.9.x line (the
+([`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md)): v3.8.2, the ghost race and
+audit release ([`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md)); the v3.9.x line (the
 MiSTer RTL freeze, distribution, v4.0.0 preparation and the hardware release),
 then v4.0.0 (the remaining public enums `#[non_exhaustive]` and MiSTer feature
 parity), then the v4.x power-user and agents-and-scale lines.
