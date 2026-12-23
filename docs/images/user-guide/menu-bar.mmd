@@ -6,11 +6,11 @@ subgraph TOP[" "]
   direction LR
   subgraph File
     direction TB
-    F1["Open Recent"] ~~~ F2["Save States:<br/>Active Slot, Save to Slot,<br/>Load from Slot"]
+    F1["Open Recent"] ~~~ F2["Save States:<br/>Active Slot,<br/>Save to Slot,<br/>Load from Slot"]
   end
   subgraph Emulation
     direction TB
-    E1["Run-Ahead"] ~~~ E2["Speed"] ~~~ E3["Famicom Disk System,<br/>Multicart (For Games<br/>That Use Them)"] ~~~ E4["Data Recorder"]
+    E1["Run-Ahead"] ~~~ E2["Speed"] ~~~ E3["Famicom Disk<br/>System, Multicart<br/>(For Games<br/>That Use Them)"] ~~~ E4["Data Recorder"]
   end
   subgraph View
     direction TB
@@ -22,7 +22,7 @@ subgraph BOTTOM[" "]
   direction LR
   subgraph Tools
     direction TB
-    T1["Movies & Recording:<br/>Replay / TAS, TAStudio"] ~~~ T2["Ghost Race"] ~~~ T3["Audio, Input"] ~~~ T4["Game Data:<br/>ROM Info, ROM Database"] ~~~ T5["Analysis:<br/>Latency Oracle, RAM Atlas,<br/>Pixel and Audio Provenance,<br/>Divergence Lens, BasicBot"] ~~~ T6["HD Pack"]
+    T1["Movies &<br/>Recording:<br/>Replay / TAS,<br/>TAStudio"] ~~~ T2["Ghost Race"] ~~~ T3["Audio, Input"] ~~~ T4["Game Data:<br/>ROM Info,<br/>ROM Database"] ~~~ T5["Analysis:<br/>Latency Oracle,<br/>RAM Atlas, Pixel and<br/>Audio Provenance,<br/>Divergence Lens,<br/>BasicBot"] ~~~ T6["HD Pack"]
   end
   subgraph Debug
     direction TB
@@ -30,7 +30,7 @@ subgraph BOTTOM[" "]
   end
   subgraph Help
     direction TB
-    H1["Documentation..."] ~~~ H2["Keyboard Shortcuts"] ~~~ H3["About"]
+    H1["Documentation..."] ~~~ H2["Keyboard<br/>Shortcuts"] ~~~ H3["About"]
   end
   Tools ~~~ Debug ~~~ Help
 end

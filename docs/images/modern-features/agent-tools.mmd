@@ -2,10 +2,10 @@
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/modern-features.md, "Agents and editors: MCP, DAP, GDB and Lua". Render: python3 docs/images/render_mermaid.py
 flowchart TB
-AI["MCP client:<br/>an agent or a test script"] -- "stdio" --> MCP["rustynes-mcp"]
-ED["Editor:<br/>any DAP client"] -- "DAP" --> DAP["rustynes-dap"]
-GDB["gdb or lldb"] -- "GDB RSP, loopback" --> DAP
-DBG["cc65 .dbg or<br/>llvm-mos DWARF"] --> DAP
+AI["MCP client:<br/>an agent or<br/>a test script"] -- "stdio" --> MCP["rustynes-mcp"]
+ED["Editor: any<br/>DAP client"] -- "DAP" --> DAP["rustynes-dap"]
+GDB["gdb or lldb"] -- "GDB RSP,<br/>loopback" --> DAP
+DBG["cc65 .dbg<br/>or llvm-mos<br/>DWARF"] --> DAP
 MCP --> CORE["rustynes-core: headless Nes<br/>rustynes-script: Lua 5.4"]
 DAP --> CORE
 %% style: subject classes and areas (docs/images/STYLE.md)

@@ -3,13 +3,14 @@
 %% docs/modern-features.md, "The MiSTer core and co-simulation". Render: python3 docs/images/render_mermaid.py
 flowchart TB
 PIN["Pinned RustyNES Commit"] --> EXP["nes_golden_export"]
-EXP --> G["Goldens: bus per cycle, PPU fetches, frames, APU levels"]
+EXP --> G["Goldens: bus per cycle,<br/>PPU fetches, frames,<br/>APU levels"]
 RTL["SystemVerilog Core"] --> VER["Verilator Testbench"]
 VER --> T["Same Formats from the RTL"]
 G --> D{"Byte-equal?"}
 T --> D
 D -- yes --> NEXT["Next Rung"]
 D -- no --> FIX["Locate and Fix"]
+NEXT ~~~ MUT
 MUT["Mutant RTL"] --> CHK{"Gate goes red?"}
 CHK -- "caught" --> TRUST["Gate Trusted"]
 CHK -- "not caught" --> STIM["Gate or Stimulus Too Weak"]

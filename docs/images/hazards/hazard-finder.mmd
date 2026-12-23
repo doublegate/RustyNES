@@ -1,23 +1,23 @@
 %% SPDX-FileCopyrightText: 2026 DoubleGate
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/hazards.md, "The power-on hazard finder". Render: python3 docs/images/render_mermaid.py
-%% config: {"flowchart": {"wrappingWidth": 500}}
+%% config: {"flowchart": {"nodeSpacing": 30, "wrappingWidth": 260}}
 flowchart TB
 ROM["ROM and Its Input<br/>(frames, or a movie)"]
-subgraph RAM["Uninitialised RAM (One Thread)"]
+subgraph RAM["Uninitialised<br/>RAM<br/>(One Thread)"]
   direction TB
-  R1["Reference Run:<br/>RAM Zeroed"] --- R2["Same run with RAM filled:<br/>$FF, then seeded noise<br/>(--seeds patterns in all,<br/>default 4)"]
-  R2 --> R3["Runs part: narrow down<br/>to the bytes that matter"]
+  R1["Reference Run:<br/>RAM Zeroed"] --- R2["Same run with<br/>RAM filled:<br/>$FF, then<br/>seeded noise<br/>(--seeds patterns<br/>in all, default 4)"]
+  R2 --> R3["Runs part:<br/>narrow down to<br/>the bytes<br/>that matter"]
 end
-subgraph OB["Open Bus (One Thread)"]
+subgraph OB["Open Bus<br/>(One Thread)"]
   direction TB
-  O1["Reference Run"] --- O2["Open-Bus Value Flipped:<br/>$FF, $55, $AA"]
-  O2 --> O3["Runs part: flip only near<br/>the end to find the read"]
+  O1["Reference Run"] --- O2["Open-Bus Value<br/>Flipped: $FF,<br/>$55, $AA"]
+  O2 --> O3["Runs part: flip<br/>only near the<br/>end to find<br/>the read"]
 end
-subgraph AL["Clock Alignment (Calling Thread)"]
+subgraph AL["Clock<br/>Alignment<br/>(Calling Thread)"]
   direction TB
-  A1["Reference: PPU offset 0,<br/>APU phase 0"] --- A2["Every Other PPU Offset<br/>and APU Phase (7 on NTSC)"]
-  A2 --> A3["Write Streams Compared<br/>Frame by Frame"]
+  A1["Reference: PPU<br/>offset 0, APU<br/>phase 0"] --- A2["Every Other<br/>PPU Offset and<br/>APU Phase<br/>(7 on NTSC)"]
+  A2 --> A3["Write Streams<br/>Compared Frame<br/>by Frame"]
 end
 ROM --> RAM & OB & AL
 RAM & OB & AL --> REP["Report per cause:<br/>HAZARD, with a read at fault:<br/>address, PC, frame, cycle;<br/>or no dependence found"]

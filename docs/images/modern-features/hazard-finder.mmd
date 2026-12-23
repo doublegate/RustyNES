@@ -2,8 +2,8 @@
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/modern-features.md, "The power-on hazard finder". Render: python3 docs/images/render_mermaid.py
 flowchart TB
-ROM["ROM, Optional Movie"] --> REF["Reference Run"]
-ROM --> V1["RAM Filled:<br/>$FF, Seeds (vs. Zeroed)"]
+ROM["ROM, Optional<br/>Movie"] --> REF["Reference Run"]
+ROM --> V1["RAM Filled: $FF,<br/>Seeds<br/>(vs. Zeroed)"]
 ROM --> V2["Open-Bus Bits<br/>Flipped"]
 ROM --> V3["Clock<br/>Alignments"]
 REF --> CMP{"Do the runs part?"}
@@ -11,7 +11,7 @@ V1 --> CMP
 V2 --> CMP
 V3 --> CMP
 CMP -- no --> OK["No Dependence Found"]
-CMP -- yes --> LOC["Locate: replay with fewer changes,<br/>or compare the writes"]
+CMP -- yes --> LOC["Locate: replay with<br/>fewer changes, or<br/>compare the writes"]
 LOC --> REP["Report: address, PC, frame, cycle"]
 %% style: subject classes and areas (docs/images/STYLE.md)
 class V1,V2,V3 neutral

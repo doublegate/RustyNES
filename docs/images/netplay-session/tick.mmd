@@ -1,26 +1,26 @@
 %% SPDX-FileCopyrightText: 2026 DoubleGate
 %% SPDX-License-Identifier: GPL-3.0-or-later
 %% docs/netplay-session.md, "1.2 What a tick does". Render: python3 docs/images/render_mermaid.py
-%% config: {"flowchart": {"wrappingWidth": 750}}
+%% config: {"flowchart": {"wrappingWidth": 300}}
 flowchart LR
 subgraph S1["Steps 1 to 3d"]
   direction TB
-  A(["advance: one tick"]) --> I["1. Ingest peer inputs;<br/>m = the earliest frame<br/>a real input contradicts"]
+  A(["advance: one tick"]) --> I["1. Ingest peer<br/>inputs; m = the<br/>earliest frame a real<br/>input contradicts"]
   I --> C["2. Extend the<br/>confirmed prefix;<br/>2b. send the InputAck"]
   C --> Q{"m before<br/>the current<br/>frame?"}
-  Q -- yes --> R["3. Restore entry m,<br/>re-run to the present,<br/>re-predicting"]
-  Q -- no --> P["3b. Promote confirmed<br/>frames: keep digests,<br/>drop entries"]
+  Q -- yes --> R["3. Restore<br/>entry m, re-run<br/>to the present,<br/>re-predicting"]
+  Q -- no --> P["3b. Promote<br/>confirmed frames:<br/>keep digests,<br/>drop entries"]
   R --> P
-  P --> K["3c-3d. Resolve checksums,<br/>resend un-acked inputs"]
+  P --> K["3c-3d. Resolve<br/>checksums, resend<br/>un-acked inputs"]
 end
 S1 --> S2
 subgraph S2["Steps 4 to 9"]
   direction TB
   T{"Too far<br/>ahead of<br/>confirmed?"}
-  T -- yes --> ST(["Stalled:<br/>no frame this tick"])
-  T -- no --> PR["4. Predict remote<br/>inputs for frame f"]
-  PR --> RUN["5. Run f, record<br/>the entry for f + 1"]
-  RUN --> E["6 to 9. Send input,<br/>advance the clock,<br/>checksum, prune"]
+  T -- yes --> ST(["Stalled: no<br/>frame this<br/>tick"])
+  T -- no --> PR["4. Predict<br/>remote inputs<br/>for frame f"]
+  PR --> RUN["5. Run f,<br/>record the<br/>entry for f + 1"]
+  RUN --> E["6 to 9. Send<br/>input, advance<br/>the clock,<br/>checksum, prune"]
 end
 %% style: subject classes and areas (docs/images/STYLE.md)
 class I service

@@ -94,6 +94,9 @@ pnpm-lock.yaml
 # The same for the pinned Mermaid renderer (docs/images/render_mermaid.py): CI's
 # drift check must render with the tree the committed SVGs were made with.
 !/docs/images/mermaid-cli/package-lock.json
+# The DejaVu 2.37 faces the Mermaid renders are measured in and embed
+# (`python3 docs/images/embed_font.py --fetch`, checked by SHA-256).
+/docs/images/mermaid-cli/fonts/
 # wrangler's local dev state and `wrangler dev` secrets.
 /services/hosted/.wrangler/
 /services/hosted/.dev.vars

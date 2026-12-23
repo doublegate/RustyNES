@@ -347,20 +347,26 @@ Every Mermaid diagram is a source, `docs/images/<document>/<name>.mmd`, rendered
 `<name>-light.svg` and `<name>-dark.svg` beside it and embedded with a `<picture>`, so it follows
 the page theme on GitHub and in the handbook (v3.8.1, `T-DOCS-MERMAID-IMAGES`; the rules are in
 [`images/STYLE.md`](images/STYLE.md), "Mermaid"). The renderer is pinned in
-`docs/images/mermaid-cli/package-lock.json` and installed beside it; text is measured in DejaVu
-Sans, so have it installed (`fonts-dejavu-core` on Debian or Ubuntu):
+`docs/images/mermaid-cli/package-lock.json` and installed beside it. Every render embeds a
+subset of DejaVu Sans holding the glyphs it draws (`T-DOCS-MERMAID-FONTS`), so a label keeps its
+metrics in any viewer; the text is measured in, and the subset cut from, the upstream DejaVu 2.37
+faces, fetched and checked by SHA-256 (the machine's own fonts are not used), with fontTools and
+Brotli pinned in `docs/images/requirements.txt`:
 
 ```bash
 npm ci --prefix docs/images/mermaid-cli --ignore-scripts
 docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell
+pip install -r docs/images/requirements.txt         # fontTools and Brotli, pinned
+python3 docs/images/embed_font.py --fetch           # DejaVu 2.37 into mermaid-cli/fonts/
 python3 docs/images/apply_mermaid_style.py          # class and style lines of every source
 python3 docs/images/render_mermaid.py               # both SVGs of every source
 python3 docs/images/render_mermaid.py --check       # what CI's `mermaid` job runs
 ```
 
 `--check` fails on an SVG that differs from a fresh render, a source no `<picture>` embeds, a
-rendered pair whose source is gone, or an inline ```` ```mermaid ```` block in a living Markdown
-file; on a failure CI keeps the fresh renders as the `mermaid-renders` artifact.
+rendered pair whose source is gone, a render wider than 830 px (GitHub would scale it down in its
+content column), a render missing from `REUSE.toml`'s embedded-font annotation, or an inline
+```` ```mermaid ```` block in a living Markdown file; on a failure CI keeps the fresh renders as the `mermaid-renders` artifact.
 
 ## Open questions
 

@@ -267,7 +267,7 @@ NODE_STYLES: dict[tuple[str, str], str] = {
         for f, ids in (
             ("user-guide/menu-bar.mmd", ("TOP", "BOTTOM")),
             ("performance/measure-steps.mmd", ("STEPS",)),
-            ("modern-features/release-gates.mmd", ("ROW1", "ROW2")),
+            ("modern-features/release-gates.mmd", ("ROW1", "ROW2", "ROW3")),
             ("modern-features/netplay.mmd", ("ROW",)),
         )
         for n in ids
