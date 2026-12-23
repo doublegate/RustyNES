@@ -43,13 +43,13 @@ the v3.8.0 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
 | 2 | nestest golden log, CPU from `$C000` | `rustynes-test-harness/tests/nestest.rs` |
 | 3 | Test-ROM corpus: blargg, kevtris, AccuracyCoin (147/147), others | `rustynes-test-harness/tests/`, ROMs in `tests/roms/` |
 | 4 | Golden framebuffers and audio | `screenshots/`, `rustynes-test-harness/golden/` |
-| 4.5 | Commercial-ROM oracle over your own dumps (60/0, 169/0 and 10/0 at v3.8.0) | `external_real_games.rs` and siblings, `--features commercial-roms` |
+| 4.5 | Commercial-ROM oracle over your own dumps (60/0, 169/0 and 10/0 at v3.8.1) | `external_real_games.rs` and siblings, `--features commercial-roms` |
 | 4.7 | Co-simulation: RustyNES as the oracle for the MiSTer core | `crates/rustynes-cosim` (outside the workspace) |
 | 5 | Fuzzing | `fuzz/fuzz_targets/` (cargo-fuzz, nightly) |
 | 6 | CI gating | `.github/workflows/ci.yml`, the `CI success` check |
 
-At v3.8.0, `cargo test --workspace --features test-roms,commercial-roms
---no-fail-fast` reports **5,731 passed, 0 failed, 23 ignored** across 234 test
+At v3.8.1, `cargo test --workspace --features test-roms,commercial-roms
+--no-fail-fast` reports **5,734 passed, 0 failed, 23 ignored** across 234 test
 binaries and doc-test runs.
 
 ---
