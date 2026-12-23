@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 const [m, framesS, ...roms] = process.argv.slice(2);
 const frames = +framesS;
-if (!(Number.isInteger(frames) && frames > 0 && roms.length > 0)) {
+if (!(Number.isInteger(frames) && frames > 0 && frames < 2 ** 32 && roms.length > 0)) {
   console.error('usage: node hashlist.mjs MOD.wasm FRAMES ROM... (FRAMES a positive integer)');
   process.exit(2);
 }

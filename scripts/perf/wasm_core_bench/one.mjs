@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 const [rom, framesS, m] = process.argv.slice(2);
 const frames = +framesS;
-if (!(Number.isInteger(frames) && frames > 0 && m)) {
+if (!(Number.isInteger(frames) && frames > 0 && frames < 2 ** 32 && m)) {
   console.error('usage: node one.mjs ROM FRAMES MOD.wasm (FRAMES a positive integer)');
   process.exit(2);
 }

@@ -2377,6 +2377,12 @@ one commit makes, from the median of 20 interleaved rounds:
 | debug taps together | -1.22% | +0.06% | +0.40% | +0.53% |
 | **final branch against `7ee3bb2a`** | **-3.71%** | **-3.76%** | **-3.55%** | **-3.86%** |
 
+The step rows do not add up to the final row. They were measured one on top of
+the other in the order shown, the three rejected steps included, and the final
+branch holds only `tick_general` and the frame-event guard. The guard was not
+timed on wasm32 directly on top of `tick_general`; it is kept for its native
+result.
+
 In the final row, all 20 base rounds took longer than all 20 branch rounds,
 in each of the four columns: base 6.157-6.284 ms, branch 5.944-6.096 ms with
 `debug-hooks`. Both produced the same frame-and-audio hash.

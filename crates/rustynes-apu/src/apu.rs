@@ -1404,7 +1404,8 @@ impl Apu {
         // v3.8.1 (`T-CORE-HOTPATH-V381`): the quarter- and half-frame clocks
         // fire on about one CPU cycle in 7,457 (four or five a frame), and
         // `handle_frame_events` does nothing on the others, so it is called
-        // only when one of its two flags is set. Same cycle either way; the
+        // only when one of its two flags is set (not on `ev.irq`, the third,
+        // which it never reads). Same cycle either way; the
         // test saves 0.35% of a frame's instructions natively and about 0.2%
         // under V8 (`docs/performance.md`, the v3.8.1 core section). The
         // length-counter reloads below keep their place after it.

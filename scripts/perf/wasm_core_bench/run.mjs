@@ -13,22 +13,22 @@
 import { readFileSync } from 'node:fs';
 const [rom, framesS, roundsS, ...mods] = process.argv.slice(2);
 const frames = +framesS, rounds = +roundsS;
-if (!(Number.isInteger(frames) && frames > 0 && Number.isInteger(rounds) && rounds > 0 && mods.length > 0)) {
+if (!(Number.isInteger(frames) && frames > 0 && frames < 2 ** 32 && Number.isInteger(rounds) && rounds > 0 && mods.length > 0)) {
   console.error('usage: node run.mjs ROM FRAMES ROUNDS A.wasm [B.wasm ...] (FRAMES and ROUNDS positive integers)');
   process.exit(2);
 }
 const romBytes = readFileSync(rom);
-async function inst(path) {
-  const { instance } = await WebAssembly.instantiate(readFileSync(path), {});
-  const e = instance.exports;
+const compiled = mods.map(path => new WebAssembly.Module(readFileSync(path)));
+function inst(i) {
+  const e = new WebAssembly.Instance(compiled[i], {}).exports;
   const p = e.rom_buf(romBytes.length);
   new Uint8Array(e.memory.buffer, p, romBytes.length).set(romBytes);
-  if (e.init() !== 0) throw new Error('init failed ' + path);
+  if (e.init() !== 0) throw new Error('init failed ' + mods[i]);
   return e;
 }
 const hashes = [];
-for (const m of mods) {
-  const e = await inst(m);
+for (const i of mods.keys()) {
+  const e = inst(i);
   hashes.push(BigInt.asUintN(64, e.hash_run(600)).toString(16));
 }
 const odd = mods.filter((_, i) => hashes[i] !== hashes[0]);
@@ -38,7 +38,7 @@ if (odd.length > 0) {
   process.exit(1);
 }
 const insts = [];
-for (const m of mods) { const e = await inst(m); e.run(120); insts.push(e); }
+for (const i of mods.keys()) { const e = inst(i); e.run(120); insts.push(e); }
 const res = mods.map(() => []);
 const index = mods.map((_, i) => i);
 for (let r = 0; r < rounds; r++) {

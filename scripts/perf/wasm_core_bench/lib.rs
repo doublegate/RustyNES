@@ -7,8 +7,7 @@
 //! builds it. Raw C-ABI exports, no `wasm-bindgen`, no imports: the module is
 //! `Nes::run_frame` and nothing else of the frontend.
 //!
-//! * `rom_buf(len)` returns where to copy the ROM image; `init()` loads it
-//!   and runs one frame.
+//! * `rom_buf(len)` returns where to copy the ROM image; `init()` loads it.
 //! * `run(frames)` runs frames, draining audio each frame as a frontend does;
 //!   time it from JavaScript (`run.mjs`), or count its instructions with
 //!   `perf stat` (`one.mjs`).
@@ -37,17 +36,17 @@ pub extern "C" fn rom_buf(len: usize) -> *mut u8 {
     rom.as_mut_ptr()
 }
 
-/// Load the image written into [`rom_buf`] and run one frame. 0 on success.
+/// Load the image written into [`rom_buf`]. 0 on success, -1 (and no console)
+/// when the core refuses it.
 #[unsafe(no_mangle)]
 pub extern "C" fn init() -> i32 {
     // SAFETY: as in `rom_buf`; `ROM` and `NES` are distinct statics.
     let rom = unsafe { &*core::ptr::addr_of!(ROM) };
-    let Ok(nes) = Nes::from_rom(rom) else {
-        return -1;
-    };
+    let nes = Nes::from_rom(rom).ok();
+    let status = if nes.is_some() { 0 } else { -1 };
     // SAFETY: as above.
-    unsafe { *core::ptr::addr_of_mut!(NES) = Some(nes) };
-    0
+    unsafe { *core::ptr::addr_of_mut!(NES) = nes };
+    status
 }
 
 fn with_nes<R>(f: impl FnOnce(&mut Nes, &mut [f32; 4096]) -> R) -> R {
@@ -55,7 +54,9 @@ fn with_nes<R>(f: impl FnOnce(&mut Nes, &mut [f32; 4096]) -> R) -> R {
     // `init` has run (JavaScript checks its result before calling in).
     let (nes, audio) = unsafe {
         (
-            (*core::ptr::addr_of_mut!(NES)).as_mut().expect("init() first"),
+            (*core::ptr::addr_of_mut!(NES))
+                .as_mut()
+                .expect("init() first"),
             &mut *core::ptr::addr_of_mut!(AUDIO),
         )
     };

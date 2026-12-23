@@ -18,10 +18,11 @@
 # binaryen version Trunk.toml pins. The un-optimised module is kept beside it
 # as LABEL-raw.wasm.
 #
-# Then, from this directory:
-#   node run.mjs ROM FRAMES ROUNDS out/A.wasm out/B.wasm   # interleaved timing
-#   perf stat -e instructions:u node one.mjs ROM FRAMES out/A.wasm
-#   node hashlist.mjs out/A.wasm FRAMES ROM...             # byte identity
+# Then, from this directory, with OUT the directory build.sh wrote to
+# (OUT=../../../target/wasm-core-bench/out by default):
+#   node run.mjs ROM FRAMES ROUNDS $OUT/A.wasm $OUT/B.wasm   # interleaved timing
+#   perf stat -e instructions:u node one.mjs ROM FRAMES $OUT/A.wasm
+#   node hashlist.mjs $OUT/A.wasm FRAMES ROM...              # byte identity
 #
 # Why: the browser benchmark (web_demo_bench.py) times the whole page, egui,
 # WebGPU and the audio worklet included, and its emulated rate stops at 60 Hz
@@ -44,15 +45,18 @@ if [[ -n "$FEAT" && ! "$FEAT" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; then
     echo "features are a comma-separated list: $FEAT" >&2
     exit 2
 fi
-if [[ "$TREE" == *\"* || "$TREE" == *\\* ]]; then
-    echo "TREE holds a quote or a backslash: $TREE" >&2
+if [[ "$TREE" == *\"* || "$TREE" == *\\* || "$TREE" == *$'\n'* ]]; then
+    echo "TREE holds a quote, a backslash or a line break: $TREE" >&2
     exit 2
 fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 OUT="${WASM_BENCH_DIR:-$ROOT/target/wasm-core-bench}"
+# Absolute, because cargo runs from inside it below.
+mkdir -p "$OUT/out"
+OUT="$(cd "$OUT" && pwd)"
 B="$OUT/build-$LABEL"
-mkdir -p "$B/src" "$OUT/out"
+mkdir -p "$B/src"
 cp "$HERE/lib.rs" "$B/src/lib.rs"
 cp "$TREE/rust-toolchain.toml" "$B/rust-toolchain.toml"
 # The tree's own lock, so that every variant builds against its pinned crates.
@@ -82,7 +86,8 @@ EOF
 raw="$B/target/wasm32-unknown-unknown/release/wasm_core_bench.wasm"
 cp "$raw" "$OUT/out/$LABEL-raw.wasm"
 want="$(grep -oE '^wasm_opt = "version_[0-9]+' "$TREE/crates/rustynes-frontend/web/Trunk.toml" | grep -oE '[0-9]+$' || true)"
-have="$(wasm-opt --version | grep -oE '[0-9]+' | head -n 1)"
+have="$(wasm-opt --version)"
+[[ "$have" =~ [0-9]+ ]] && have="${BASH_REMATCH[0]}"
 [[ "$want" == "$have" ]] || echo "warning: wasm-opt $have; Trunk.toml pins ${want:-nothing found}" >&2
 wasm-opt -O4 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals "$raw" -o "$OUT/out/$LABEL.wasm"
