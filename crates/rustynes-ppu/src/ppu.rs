@@ -4023,8 +4023,6 @@ impl Ppu {
     }
 
     /// Tick exactly one dot.
-    #[allow(clippy::too_many_lines)] // the per-dot FSM + the ppu-oam-data-bus tick hook
-    #[allow(clippy::cognitive_complexity)] // + the ppu-sprite-shifter-counter render-toggle branches
     pub fn tick<B: PpuBus>(&mut self, bus: &mut B) {
         // Advance the dot/scanline FSM first, then handle per-dot events at
         // the post-advance position.

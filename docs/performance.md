@@ -167,7 +167,7 @@ noted; its text is left as recorded.
 | v3.8.0 | [v3.8.0 — the window waits for the emulator lock no longer (#799, decision: ADOPTED)](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) | adopted | longest wait 20.1 s -> 1 to 4 turns |  |
 | v3.8.1 | [v3.8.1 — the web demo in the browser (T-WEB-PERF, decision: FINDING, no code change)](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change) | finding | core 78.7% of the main thread; renderer 1.55-1.74x native CPU per frame (core alone about 1.22-1.37x) | all under load 22-49 |
 | v3.8.1 | [v3.8.1 — Firefox (T-WEB-FIREFOX-SLOW, decision: FINDING, the slow Firefox is Playwright's build)](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build) | finding | Mozilla Firefox 162 58.7-60.7 emulated Hz; Playwright's 148 build 15.9-24.8 (no Ion for WebAssembly, and 3x slower than baseline-only even so); core 12.8 against 62.5 ms a frame | all under load 14-28 |
-| v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.7-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
+| v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.6-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
 | v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | finding (default stays 1) | 60 Hz emulated, 119 Hz presented, same CPU both ways; the throttle keeps the effective depth at 0 | load 1.4-3.0 |
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
@@ -2267,8 +2267,6 @@ profile is written only at a clean exit and a SIGTERM did not write one) and
 `MOZ_PROFILER_STARTUP_ENTRIES=20000000`. `web_demo_bench.py`'s rows now also
 name the browser build they launched (`browser_name`, `browser_version`).
 
-<a id="v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet"></a>
-
 <a id="v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected"></a>
 
 ### v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)
@@ -2291,7 +2289,14 @@ a change is adopted only on a reproduced timing gain on an idle host.
   `full_frame` workloads ran 0.6% to 3.5% faster in all four `ab_check.sh`
   runs (two plain, two with `debug-hooks`).
 
-Together, against `7ee3bb2a`, the core alone under V8 takes 3.7% to 3.9%
+`run.mjs` hashes 600 frames of each module before it times them and refuses to
+time modules that differ. That check sees only what its ROM exercises: a core
+with the frame counter's envelope clocks broken on purpose passes it on
+`ghost_demo.nes`. The byte-identity claim rests on `hashlist.mjs` over the 361
+tracked test ROMs (300 frames each, wasm32), where that same broken core differs
+on 86 and this branch on none.
+
+Together, against `7ee3bb2a`, the core alone under V8 takes 3.6% to 3.9%
 less time a frame (both runs, with and without `debug-hooks`). The browser
 benchmark did not resolve the change.
 
@@ -2449,8 +2454,8 @@ Use one target directory per tree.
 
 `web_demo_bench.py --headed`, Chrome 159.0.8154.112, `ghost_demo`, load 1.4-3.0
 at the start and end of every round. The two builds of `7b3e35d6` differ in
-one byte, the web build's Run-Ahead default: `p1/dist-main-7b3e35d6` (1) and
-`p1/dist-main-ra0` (0). Two runs of 4 rounds each:
+one byte, the web build's Run-Ahead default: one build of `7b3e35d6` with 1 and
+one with 0. Two runs of 4 rounds each:
 
 | Run | Run-Ahead | Emulated Hz | Presented Hz | Renderer CPU per frame, ms (4 rounds) |
 | --- | --- | --- | --- | --- |
@@ -2461,7 +2466,7 @@ one byte, the web build's Run-Ahead default: `p1/dist-main-7b3e35d6` (1) and
 
 Every row emulated at 60 Hz and presented at 119 Hz. The CPU difference
 changes sign between the runs, so there is none to report. A sampled profile
-of the Run-Ahead 1 build (two 10 s runs, `raprof/`) explains why. `Nes::run_frame`
+of the Run-Ahead 1 build (two 10 s runs) explains why. `Nes::run_frame`
 is 77.2% of a main thread that is 54.0% busy, about 7.0 ms of core per
 produced frame. That is one emulated frame per displayed frame, and the
 profile has no state restore at all. At that cost the run-ahead budget
@@ -2495,6 +2500,8 @@ control in brackets; negative is faster:
   - `nestest_fast`'s run-1 move equals its own control, so it is zero.
   - Run 2's controls drifted by -1.1% and -2.0% on the two exact-path
     workloads, more than those cells moved.
+
+<a id="v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet"></a>
 
 ### v3.8.0 release tree — the counters repeat the release cut; cycles and `ab_check.sh` give no verdict (the host never got quiet)
 

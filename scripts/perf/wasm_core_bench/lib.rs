@@ -42,10 +42,9 @@ pub extern "C" fn rom_buf(len: usize) -> *mut u8 {
 pub extern "C" fn init() -> i32 {
     // SAFETY: as in `rom_buf`; `ROM` and `NES` are distinct statics.
     let rom = unsafe { &*core::ptr::addr_of!(ROM) };
-    let Ok(mut nes) = Nes::from_rom(rom) else {
+    let Ok(nes) = Nes::from_rom(rom) else {
         return -1;
     };
-    nes.run_frame();
     // SAFETY: as above.
     unsafe { *core::ptr::addr_of_mut!(NES) = Some(nes) };
     0

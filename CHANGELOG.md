@@ -127,7 +127,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **The emulator core runs faster, most of all in the browser**
   (`T-CORE-HOTPATH-V381`). Every frame, sound sample and bus cycle is the
   same as before (checked on all 361 test ROMs).
-  - In the web build, the core takes about 3.7% less time a frame.
+  - In the web build, the core takes 3.6 to 3.9% less time a frame.
   - Natively, a frame takes 0.6 to 3.5% less time.
   - The measurements, and the seven changes tried and rejected, are in
     `docs/performance.md`.
