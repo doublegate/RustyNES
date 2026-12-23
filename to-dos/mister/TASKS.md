@@ -3,12 +3,11 @@
 Legend: `[ ]` open · `[~]` in progress (built on a sibling branch, gates
 passing, not released) · `[x]` done
 
-> **Summary (v3.8.0, 2026-12-20).** Rungs 0 to 5 are closed, rung 7's banking
+> **Summary (v3.8.1, 2026-12-23).** Rungs 0 to 5 are closed, rung 7's banking
 > half is green, and rung 6 (hardware) is open: **no board has run any
-> bitstream** (ADR 0043). The released core is sibling v3.7.5 "Sideband"; the
-> v3.8.0 work (Phase F4c and the carried fixes) is built and listed under
-> "v3.8.0" below. What is next: the integration for the sibling's v3.8.0
-> release, then the v3.9.0 freeze (M29) and the board session (M16). Sprint
+> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1, below,
+> fixes the defects review found in it. What is next: the v3.9.0 freeze (M29) and
+> the board session (M16). Sprint
 > order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
 
 The verification ladder, rung by rung, is drawn in
@@ -558,7 +557,29 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
-## v3.8.0 — the oracle cut 2026-12-20; the sibling's release follows
+## v3.8.1 "Whetstone" — the remediation release (2026-12-23)
+
+The plan is the oracle's `to-dos/plans/v3.8.1-plan.md`, sprints S1 to S3; each
+ticket's row in `to-dos/ROADMAP.md` names its change. No board has run it.
+
+- [x] **The Disk System drive's three same-cycle races** (sibling #97,
+      `T-MISTER-FDS-SAME-CYCLE-RACES`), red first, no stem moved.
+- [x] **The other RTL defects of #95's review** (sibling #98): the band-limited
+      remainder, the BIOS load during a tune, the MMC5 tune reads, the bank index,
+      header byte 0, the PPU's warm-reset hold, the Zapper's line 0 and the Vs.
+      System OSD page. The 2C05's open bus was measured and left alone.
+- [x] **The test bench** (sibling #101): the NSF call gate, rows N12, N13 and S50,
+      the VRC7 pulse check, `cpu_main.cpp` against the RTL, `run_mutants.py`, and
+      two documents that contradicted the code.
+- [~] **The review gate** (sibling #100, `T-AGY-SIBLING-GATE`): status and merge
+      script live; not yet a required check.
+- [x] **Both bitstreams rebuilt**: seed 1 for both builds, two identical compiles
+      of each; ladders 399 / 0 / 4 and 497 / 0 / 9 (13 gates of each run apart),
+      456 mutants caught.
+- [ ] **The sibling's release**: the pin to the oracle's release commit, the tag
+      and the uploads (`T-MISTER-V381-REPIN`), after the oracle's.
+
+## v3.8.0 "Slipstream" — Phase F4c (released 2026-12-21)
 
 The plan is the oracle's `to-dos/plans/v3.8.0-plan.md`, and each ticket's row in
 `to-dos/ROADMAP.md` has the evidence. "Built" meant on a sibling branch with its
@@ -582,10 +603,10 @@ gates passing; everything below marked released shipped in the sibling's v3.8.0
       with the oracle's half.
 - [x] **What Reset leaves the PPU**: released in v3.8.0. The CPU and APU half is
       `T-MISTER-WARM-RESET-CPU`, open.
-- [~] **Stale mutation rows**: twelve that tested nothing are aimed at today's
-      code and caught, and a stale row now fails. Which of
-      `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS` and
-      `T-MISTER-APU-MUTANT-MISSES` that closes is open in v3.8.1 (plan S2.8).
+- [x] **Stale mutation rows**: twelve that tested nothing are aimed at today's
+      code and caught, and a stale row now fails. Measured in v3.8.1 (plan S2.8):
+      that closes `T-MISTER-REGION-P22` and `T-MISTER-SS-MUTANT-FINDS`, and not
+      `T-MISTER-APU-MUTANT-MISSES`.
 - [x] **`T-MISTER-KI1-WRITEBACK-FINISH`**: closed, would do harm (maintainer,
       2026-12-20); see the next section.
 - [x] **Integration**: sibling #95, pin `97e09d90`, goldens, both ladders
@@ -647,7 +668,7 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       11 at BUILD_DATE 261213, uploaded to the v3.7.4 release by hand after
       the merge. The oracle's FDS CRC-transfer change needed no port
       (sibling ledger 3.141).
-- [ ] **`T-MISTER-M180-NES2-COMMENT`**: `cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header
+- [x] **`T-MISTER-M180-NES2-COMMENT`** (done with the v3.8.0 RTL, sibling #95: the comment says the header is not checked): `cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header
       must be used" sentence, but `m180_bank` checks only the bank count, so
       an iNES 1.0 image past 128 KiB also gets the whole byte (Antigravity on
       sibling #89). The caveat is in the sibling's `docs/rung7-mappers.md`
@@ -662,10 +683,10 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       plan's KI-1 row proposed (v3.7.4 ships cancel-both as known issue
       KI-1). A `save_ctl` / `save-gate` claim red first, a mutant, both
       ladders and new bitstreams; with the next `rtl/` change.
-- [ ] **`T-MISTER-REGION-P22`**: `region_mutations.json` P22 (a region
+- [x] **`T-MISTER-REGION-P22`** (met, v3.8.1): `region_mutations.json` P22 (a region
       change does not reset the console) is NOT CAUGHT, on the v3.7.3 tree as
       well.
-- [ ] **`T-MISTER-SS-MUTANT-FINDS`**: `ss_mutations.json` R1 (mutant 0), R5
+- [x] **`T-MISTER-SS-MUTANT-FINDS`** (met, v3.8.1): `ss_mutations.json` R1 (mutant 0), R5
       (mutant 1) and R10 are PATCH-ERROR, their `find` strings stale since
       v3.7.2 (the v3.5.0 "13 rows, all CAUGHT" above no longer re-measures).
 - [ ] **`T-MISTER-APU-MUTANT-MISSES`**: the six `apu_mutations.json` rows
