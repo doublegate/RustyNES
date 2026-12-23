@@ -490,7 +490,7 @@ v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
 v3.8.1 is a remediation release on v3.8.0 "Slipstream", and no emulated output
-changed. The web demo draws its picture in Chrome, the core runs slightly faster,
+changed. The web demo draws its picture in Chrome, two core changes save a little time a frame,
 the [handbook](https://doublegate.github.io/RustyNES/docs/) has zoomable figures, and
 the MiSTer core's known defects of v3.8.0 are fixed. Movies, netplay peers and save
 states from v3.8.0 work. v3.8.0 itself brought ghost racing with same-seed and daily

@@ -35,7 +35,7 @@ The full open list is every row below whose slot is not marked done, and
 
 ### The record in figures
 
-![Blueprint-style overview on a navy grid: three panels for the shipped lines (v1.x, 31 versions, 2026-06-13 to 2026-07-01, in blue; v2.x, 105 versions, v2.0.0 Timebase to v2.9.9 Ballast, in green; v3.x, 22 versions, v3.0.0 Cornerstone to v3.8.1 Whetstone, in red, with v3.8.1 boxed in gold as current), joined by arrows to a dashed "Planned (no dates)" column of six steps from v3.9.0 to v4.6-v4.9; below, a v3.8.0 at-a-glance panel (AccuracyCoin 147/147, 265 mapper families, epoch 14, movie format 10, netplay protocol 10, GPL-3.0-only) and a maroon MiSTer panel (rungs 0 to 5 closed, rung 6 open with a warning mark: no hardware has run any bitstream, rung 7 banking green).](images/release-lines-blueprint.png)
+![Blueprint-style overview on a navy grid: three panels for the shipped lines (v1.x, 31 versions, 2026-06-13 to 2026-07-01, in blue; v2.x, 105 versions, v2.0.0 Timebase to v2.9.9 Ballast, in green; v3.x, 22 versions, v3.0.0 Cornerstone to v3.8.1 Whetstone, in red, with v3.8.1 boxed in gold as current), joined by arrows to a dashed "Planned (no dates)" column of six steps from v3.9.0 to v4.6-v4.9; below, a v3.8.1 at-a-glance panel (AccuracyCoin 147/147, 265 mapper families, epoch 14, movie format 10, netplay protocol 10, GPL-3.0-only) and a maroon MiSTer panel (rungs 0 to 5 closed, rung 6 open with a warning mark: no hardware has run any bitstream, rung 7 banking green).](images/release-lines-blueprint.png)
 
 *The release lines as a blueprint, drawn by agy from
 [`images/src/FACTS.md`](images/src/FACTS.md) (how it was made:

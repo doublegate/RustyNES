@@ -35,7 +35,7 @@ RustyNES employs a layered testing strategy combining unit tests, integration te
 
 The layers, in the numbering of
 [`../testing-strategy.md`](../testing-strategy.md) (the spec); the counts are
-the v3.8.0 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
+the v3.8.1 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
 
 | Layer | What it checks | Where |
 |-------|----------------|-------|

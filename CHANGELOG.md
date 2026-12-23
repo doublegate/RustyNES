@@ -72,8 +72,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 ## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
 
 **In brief.** What v3.8.0's cut left open, closed: most of this release is fixes,
-tests and documents. The emulation epoch stays 14, because no frame, sample or bus
-cycle of the emulator moved against v3.8.0, so v3.8.0's movies, netplay peers and
+tests and documents. The emulation epoch stays 14, because no frame or sample
+the test suites check moved against v3.8.0, so v3.8.0's movies, netplay peers and
 save states all work. Players notice two things: the web demo draws its picture in
 Chrome, and the MiSTer core's bitstreams are new.
 
