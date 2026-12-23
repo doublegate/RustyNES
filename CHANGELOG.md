@@ -71,6 +71,15 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Added
 
+- **A benchmark of the emulator core alone in WebAssembly** (`T-CORE-HOTPATH-V381`).
+  `scripts/perf/wasm_core_bench/` builds the core as a WebAssembly module and
+  runs it under node (V8, Chrome's engine), with no browser. It times modules
+  against each other and checks that their output is identical.
+  - `scripts/perf/ab_check.sh --both-features debug-hooks` measures the core
+    as the app ships it. The app always builds the core with its debugger
+    hooks, and no benchmark did before: switched off, they cost 4 to 5% of
+    the instructions a frame.
+
 - **A benchmark for the web version** (`T-WEB-PERF`).
   `scripts/perf/web_demo_bench.py` runs builds of the demo in a real browser,
   alternating between them so that machine load hits both alike. It records
@@ -114,6 +123,16 @@ Each release section opens with a theme in its heading, and the longest ones wit
     launched in every row.
 
 ### Changed
+
+- **The emulator core runs a little faster** (`T-CORE-HOTPATH-V381`). Over 600
+  frames of each of the 361 test ROMs, every frame, every sound sample and the
+  final CPU cycle count are the same as before.
+  - Built for WebAssembly and timed alone under node, the core takes 3.6 to
+    3.9% less time a frame. In a real browser the difference was too small to
+    measure.
+  - Natively, a frame takes 0.6 to 3.5% less time.
+  - The measurements, and the seven changes tried and rejected, are in
+    `docs/performance.md`.
 
 - **Every diagram follows the page's light or dark theme** (`T-DOCS-MERMAID-IMAGES`).
   GitHub draws an inline Mermaid block in its own frame and ignores the diagram's

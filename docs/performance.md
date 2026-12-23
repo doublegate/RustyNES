@@ -167,6 +167,9 @@ noted; its text is left as recorded.
 | v3.8.0 | [v3.8.0 — the window waits for the emulator lock no longer (#799, decision: ADOPTED)](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) | adopted | longest wait 20.1 s -> 1 to 4 turns |  |
 | v3.8.1 | [v3.8.1 — the web demo in the browser (T-WEB-PERF, decision: FINDING, no code change)](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change) | finding | core 78.7% of the main thread; renderer 1.55-1.74x native CPU per frame (core alone about 1.22-1.37x) | all under load 22-49 |
 | v3.8.1 | [v3.8.1 — Firefox (T-WEB-FIREFOX-SLOW, decision: FINDING, the slow Firefox is Playwright's build)](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build) | finding | Mozilla Firefox 162 58.7-60.7 emulated Hz; Playwright's 148 build 15.9-24.8 (no Ion for WebAssembly, and 3x slower than baseline-only even so); core 12.8 against 62.5 ms a frame | all under load 14-28 |
+| v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.6-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
+| v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | finding (default stays 1) | 60 Hz emulated, 119 Hz presented, same CPU both ways; the throttle keeps the effective depth at 0 | load 1.4-3.0 |
+| v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2263,6 +2266,246 @@ profile is written only at a clean exit and a SIGTERM did not write one) and
 `MOZ_PROFILER_STARTUP_FILTERS=GeckoMain,Compositor,Renderer,AudioIPC` and
 `MOZ_PROFILER_STARTUP_ENTRIES=20000000`. `web_demo_bench.py`'s rows now also
 name the browser build they launched (`browser_name`, `browser_version`).
+
+<a id="v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected"></a>
+
+### v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)
+
+The maintainer put byte-identical core optimisation into v3.8.1 (2026-12-22),
+aimed mainly at the WebAssembly demo, whose main thread is 79% the core
+([T-WEB-PERF](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change)).
+The rule was the project's: no frame, audio sample or bus cycle may move, and
+a change is adopted only on a reproduced timing gain on an idle host.
+
+**Adopted:**
+
+- `Ppu::tick_general` (wasm32 only): the general per-dot body moved out of
+  `Ppu::tick` unchanged, kept out of line on `wasm32`, so LLVM compiles the
+  bus's catch-up loop with only the dot advance, the fast-path guard and the
+  fast body inside. The core under V8 runs 2.3% to 4.6% faster for this
+  step. Native code is unchanged (the attribute does not apply).
+- `Apu::tick_with_external` calls `handle_frame_events` only on a quarter-
+  or half-frame step, about one CPU cycle in 7,457. Natively, all four
+  `full_frame` workloads ran 0.6% to 3.5% faster in all four `ab_check.sh`
+  runs (two plain, two with `debug-hooks`).
+
+`run.mjs` hashes 600 frames of each module before it times them and refuses to
+time modules that differ. That check sees only what its ROM exercises: a core
+with the frame counter's envelope clocks broken on purpose passes it on
+`ghost_demo.nes`. The byte-identity claim rests on `hashlist.mjs` over the 361
+tracked test ROMs (300 frames each, wasm32), where that same broken core differs
+on 86 and this branch on none.
+
+Together, against `7ee3bb2a`, the core alone under V8 takes 3.6% to 3.9%
+less time a frame (both runs, with and without `debug-hooks`). The browser
+benchmark did not resolve the change.
+
+**The shipped configuration had never been measured.** The frontend builds
+`rustynes-core` with `debug-hooks` on every target, the browser demo included
+(`crates/rustynes-frontend/Cargo.toml`). `frame_probe`, the criterion benches
+and every A/B in this file build it without. With `perf stat -e
+instructions:u`, the disarmed hooks cost 4.2% (`ghost_demo`) and 4.7%
+(`nestest`) of a frame's instructions natively, and 5.0% under V8. Split by
+function on V8, the largest share was `Ppu::emit_pixel`: +1.69 M
+instructions a frame, about 27 per visible pixel. `Cpu::read1` (+0.86 M)
+and `Nes::run_frame` (+0.77 M) came next. `ab_check.sh` gained
+`--both-features`, so the shipped configuration can now be A/B'd. Two
+candidates that cut those instructions were then rejected on time (below).
+
+**Method.**
+
+- **Screen.** The host was loaded for the whole search (load 6-16), so
+  candidates were screened on user-mode instruction counts, which do not
+  depend on load:
+  - native: `frame_probe`, 600 frames after 60;
+  - wasm32: `scripts/perf/wasm_core_bench/` (new). It builds the core alone
+    as a wasm32 module, runs `wasm-opt -O4` with the web build's flags and
+    the binaryen version `Trunk.toml` pins, and times it under node 26 (V8,
+    Chrome's engine). Its 1,500-frame count repeated to 0.03% at load 6-8.
+  - Per-function attribution used V8's jitdump (`node --perf-prof`, then
+    `perf inject --jit`) on a module whose name section `wasm-opt -g` kept.
+- **Timing** waited for an idle host:
+  - native: `ab_check.sh --base <parent>`, twice, plain and with
+    `--both-features debug-hooks`;
+  - wasm32: `wasm_core_bench/run.mjs`, the modules interleaved in 20 rounds
+    of 300 frames, twice;
+  - browser: `web_demo_bench.py --headed`, Chrome, the base against the
+    final branch, 2 runs of 4 rounds.
+  - Load was 0.7-2.2 at the start of every counted run and at most 3.2
+    at its end. The first
+    native run overlapped a review job on the host's runner and is void and
+    repeated.
+- **Byte identity**, for every candidate:
+  - an FNV-1a 64 over every RGBA frame, every audio sample's bits and the
+    final CPU cycle count, 600 frames of each of the 361 tracked `.nes`
+    files under `tests/roms/`, natively with and without `debug-hooks`;
+  - the frame-and-audio hash on wasm32, at 300 frames;
+  - every hash equal to the base (`7ee3bb2a`) at every step;
+  - the `test-roms` battery: 607 passed, 0 failed, 5 ignored.
+
+**Native timing**, `ab_check.sh`. Each cell is the candidate's change with
+the order-bias control in brackets; negative is faster; "dh" means with
+`debug-hooks`.
+
+| Candidate | Run | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` | Verdict |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| frame-event guard | 1 | -0.75% [-0.06] | -3.50% [-1.45] | -0.56% [+0.12] | -1.34% [+0.06] | **adopted** |
+| | 2 | -1.61% [+0.09] | -2.09% [+1.21] | -1.43% [-0.71] | -1.43% [-0.18] | |
+| frame-event guard, dh | 1 | -1.02% [+0.39] | -1.22% [+1.00] | -1.33% [+0.17] | -1.58% [+0.10] | |
+| | 2 | -1.88% [-0.12] | -1.34% [+0.53] | -1.76% [+0.24] | -0.57% [+0.26] | |
+| Game Genie test inlined | 1 | +0.33% [+0.65] | -1.52% [+1.57] | +0.39% [+0.68] | -1.92% [+0.11] | rejected: mixed sign |
+| | 2 | +0.54% [-0.02] | -0.86%\* [-0.22] | -0.02%\* [-0.56] | -1.53% [+0.31] | |
+| Game Genie, dh | 1 | -2.68% [+0.11] | -0.27% [+0.50] | -2.83% [-1.26] | -0.27% [-0.46] | |
+| | 2 | -0.18%\* [+0.90] | +1.40% [+0.75] | -1.49% [+1.30] | +0.14%\* [-0.01] | |
+| provenance record out of line, dh | 1 | +0.04%\* [+0.18] | +0.91% [+0.20] | -0.65% [+0.10] | +1.10% [+0.66] | rejected: mixed sign |
+| | 2 | -0.87% [-0.52] | +1.35% [+0.48] | -0.85% [-0.28] | +0.02%\* [-0.42] | |
+| debug taps tested together, dh | 1 | -0.68% [-0.67] | +0.40% [-0.45] | +0.97% [+0.15] | +0.58% [-0.29] | rejected: slower |
+| | 2 | +0.24% [+1.05] | +0.78% [+0.05] | +1.13% [+0.40] | +1.39% [+0.17] | |
+
+An asterisk marks p > 0.05. `tick_general` has no native row: the native
+binary is the same instruction for instruction (counts within 0.001%).
+
+**wasm32 timing**, `wasm_core_bench`, `ghost_demo`. Each figure is the step
+one commit makes, from the median of 20 interleaved rounds:
+
+| Step | dh, run 1 | dh, run 2 | without, run 1 | without, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Game Genie test inlined | -0.19% | -1.55% | +0.65% | -1.74% |
+| `tick_general` | -3.14% | -2.60% | -4.59% | -2.25% |
+| frame-event guard | +0.67% | +0.18% | -0.33% | +0.13% |
+| provenance record out of line | +0.17% | -0.60% | -0.21% | -0.33% |
+| debug taps together | -1.22% | +0.06% | +0.40% | +0.53% |
+| **final branch against `7ee3bb2a`** | **-3.71%** | **-3.76%** | **-3.55%** | **-3.86%** |
+
+The step rows do not add up to the final row. They were measured one on top of
+the other in the order shown, the three rejected steps included, and the final
+branch holds only `tick_general` and the frame-event guard. The guard was not
+timed on wasm32 directly on top of `tick_general`; it is kept for its native
+result.
+
+In the final row, all 20 base rounds took longer than all 20 branch rounds,
+in each of the four columns: base 6.157-6.284 ms, branch 5.944-6.096 ms with
+`debug-hooks`. Both produced the same frame-and-audio hash.
+
+**Browser.** `web_demo_bench.py`, headed Chrome 159, RTX 3090 adapter,
+`ghost_demo`, base against the final branch. Both builds presented at 119 Hz
+and emulated at 60 Hz. The renderer process's CPU per emulated frame was:
+
+- run 1: base 10.02 ms, branch 9.95 ms (the mean of 4 rounds each);
+- run 2: base 9.96 ms, branch 9.95 ms;
+- the spread within each build was 9.83-10.23 ms.
+
+The core's 3.7% is about 2.9% of the page, roughly the size of that spread,
+and the page ran at its cap either way. So the browser figure neither
+confirms nor contradicts the core figure.
+
+**Instruction counts of the adopted changes**, each against the commit
+before:
+
+| Change | Native | Native dh | wasm32 | wasm32 dh |
+| --- | --- | --- | --- | --- |
+| `tick_general` | within 0.001% | within 0.001% | -3.39% to -3.56% | -3.47% to -5.60% |
+| frame-event guard | -0.35% to -0.40% | -0.33% to -0.38% | -0.13% to -0.20% | -0.21% |
+
+`wasm-opt` inlines `tick_general` back into its single caller: the
+optimised module has no function of that name. The gain survives that, and
+before `wasm-opt` it is -4.8% on `ghost_demo` with `debug-hooks`. So the
+gain is in LLVM's code for the smaller loop, not in a call left standing.
+The same split without the `cfg` cost natively 2.0% more instructions on
+`flowing_palette`, a ROM whose frames are mostly general dots, where each
+dot pays a call. That is why it is wasm32-only.
+
+**Rejected, with the instruction counts that put them on the list:**
+
+- **Game Genie test inlined** (`apply_genie`'s no-codes test inline, the
+  lookup moved to a `#[cold]` function). The screen gave natively -0.09%
+  to -0.41% and wasm32 dh about -0.75%. On time it was mixed in sign
+  natively and inconsistent on wasm32.
+- **Provenance record out of line.** The pixel-provenance record was built
+  in a `#[cold]` function and tested before the framebuffer stores. The
+  screen gave natively with `debug-hooks` -0.77% to -1.04%. On time,
+  `flowing_palette` was 0.9% and 1.35% slower natively.
+- **Debug taps tested together.** The three CPU-access debug taps were
+  tested at once and run out of line. The screen gave natively with
+  `debug-hooks` -0.40%. On time, 7 of its 8 cells were slower.
+- Rejected at the screen, not timed, each within about ±0.03% or worse:
+  - the PPU and controller register windows kept out of line on wasm32;
+  - the frame-counter clocks kept out of line on wasm32, beside the guard;
+  - the debugger's gated mix split out of `tick_with_external`;
+  - the exec-breakpoint scan and the trace record moved out of `run_frame`,
+    which was +0.09% to +0.10% slower.
+
+So three changes that cut the shipped build's instructions by 0.4% to 1.0%
+each were slower natively, or no faster on V8. This is the record's usual
+finding again: on this core an instruction count screens a change but does
+not decide it.
+
+**A lead, not adopted:** binaryen's `--one-caller-inline-max-function-size`
+(`-ocimfs 300`) on top of `tick_general` cut the core module's instructions
+by another 1.0% (88.51 G against 89.49 G, 1,500 frames, `ghost_demo` with
+`debug-hooks`; 1000 and 2000 gave the same). It is a flag of the whole
+page's build, egui and wgpu included, and was not timed. Ticket
+`T-WEB-WASM-OPT-INLINE`.
+
+**A trap.** Two `trunk build`s of two trees that shared one
+`CARGO_TARGET_DIR` produced a byte-identical `.wasm`, with the same content
+hash and size; the second build took 24 s against 141 s. It reused the first
+tree's artifacts, the trap `ab_check.sh` fell into before v2.9.1
+([v2.9.1](#v291--the-vs-dualsystem-serialize-adopted-and-ab_checksh-compared-the-reference-with-itself)).
+Use one target directory per tree.
+
+<a id="v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1"></a>
+
+### v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)
+
+`web_demo_bench.py --headed`, Chrome 159.0.8154.112, `ghost_demo`, load 1.4-3.0
+at the start and end of every round. The two builds of `7b3e35d6` differ in
+one byte, the web build's Run-Ahead default: one build of `7b3e35d6` with 1 and
+one with 0. Two runs of 4 rounds each:
+
+| Run | Run-Ahead | Emulated Hz | Presented Hz | Renderer CPU per frame, ms (4 rounds) |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 60.07-60.14 | 118.78-118.99 | 10.18, 10.50, 10.75, 11.05 (mean 10.62) |
+| 1 | 0 | 60.08-60.12 | 119.09-119.16 | 10.00, 10.23, 10.38, 10.92 (mean 10.38) |
+| 2 | 1 | 60.06-60.16 | 119.02-119.18 | 9.90, 9.93, 10.08, 10.02 (mean 9.98) |
+| 2 | 0 | 60.08-60.12 | 118.76-119.32 | 10.13, 9.92, 10.00, 9.98 (mean 10.01) |
+
+Every row emulated at 60 Hz and presented at 119 Hz. The CPU difference
+changes sign between the runs, so there is none to report. A sampled profile
+of the Run-Ahead 1 build (two 10 s runs) explains why. `Nes::run_frame`
+is 77.2% of a main thread that is 54.0% busy, about 7.0 ms of core per
+produced frame. That is one emulated frame per displayed frame, and the
+profile has no state restore at all. At that cost the run-ahead budget
+throttle (`RUNAHEAD_THROTTLE_ENGAGE`, 75% of the frame budget, `emu.rs`)
+holds the effective depth at 0. **So on this host, Run-Ahead 1 in the
+browser gives no latency benefit: the page runs at depth 0 either way.** By
+the maintainer's rule the default stays 1, because the throttle is what
+keeps it safe.
+
+<a id="v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown"></a>
+
+### v3.8.1 S4.14 — v3.8.0 against v3.7.6, `ab_check.sh` twice on an idle host (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)
+
+The wall-clock verdict that [the v3.8.0 release tree](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet)
+could not give. Candidate `97e09d90` (v3.8.0) against `c65a48c1` (v3.7.6),
+`scripts/perf/ab_check.sh --base v3.7.6`, two independent runs, load 1.85-2.16
+at the start and end of both. Each cell is the change with the order-bias
+control in brackets; negative is faster:
+
+| Run | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | +0.91% [-0.06] | +1.79% [-0.37] | -0.48% [-0.50] | +1.83% [+0.09] |
+| 2 | -0.40% [-1.12] | -0.40% (p = 0.22) [-2.01] | +1.16% [+0.71] | +1.70% [+0.57] |
+
+- **`flowing_palette_fast`** (a shipped workload): **v3.8.0 is about 1.1% to
+  1.8% slower than v3.7.6**, reproduced, with controls of +0.09% and +0.57%.
+  It is in line with the instruction counts, which put v3.8.0 at +0.34% on
+  this workload; the rest of the time difference is not attributed.
+- **`nestest`, `flowing_palette` and `nestest_fast`: no result.** Each
+  changes sign between the runs.
+  - `nestest_fast`'s run-1 move equals its own control, so it is zero.
+  - Run 2's controls drifted by -1.1% and -2.0% on the two exact-path
+    workloads, more than those cells moved.
 
 <a id="v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet"></a>
 

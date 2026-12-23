@@ -4023,8 +4023,6 @@ impl Ppu {
     }
 
     /// Tick exactly one dot.
-    #[allow(clippy::too_many_lines)] // the per-dot FSM + the ppu-oam-data-bus tick hook
-    #[allow(clippy::cognitive_complexity)] // + the ppu-sprite-shifter-counter render-toggle branches
     pub fn tick<B: PpuBus>(&mut self, bus: &mut B) {
         // Advance the dot/scanline FSM first, then handle per-dot events at
         // the post-advance position.
@@ -4192,6 +4190,40 @@ impl Ppu {
             return;
         }
 
+        self.tick_general(bus);
+    }
+
+    /// The general per-dot body: every dot the specialised visible fast path
+    /// above does not take (`dot` 0 and 257-340 of a visible line, every dot of
+    /// the pre-render and vertical-blank lines, any dot with rendering off or a
+    /// delayed write in flight).
+    ///
+    /// v3.8.1 (`T-CORE-HOTPATH-V381`): this was the tail of [`Self::tick`]
+    /// until v3.8.0 and is moved here unchanged, statement for statement, so
+    /// that it can be kept out of line. `tick` is inlined into the bus's
+    /// catch-up loop (`run_ppu_to`), and with this body inside it that loop was
+    /// one function of some nine hundred source lines, which every dot of the
+    /// fast path had to execute inside.
+    ///
+    /// On `wasm32` LLVM is told to keep it out of line (`inline(never)`), so it
+    /// compiles the catch-up loop with only the dot advance, the fast-path
+    /// guard and the fast body inside. Under V8 the frame then executes 3.4%
+    /// to 3.6% fewer instructions (`ghost_demo`, `nestest`, `flowing_palette`;
+    /// 3.5% to 5.6% with `debug-hooks`, as the frontend builds the core), and
+    /// this holds after `wasm-opt -O4`, which inlines the function back into
+    /// its single caller: the gain is in how LLVM lays out the loop, not in a
+    /// call that survives (`docs/performance.md`, the v3.8.1 core section).
+    /// Natively the same split cost 2.0% more instructions on
+    /// `flowing_palette`, a ROM whose frames are mostly general dots, and saved
+    /// nothing elsewhere, so on every other target the attribute is absent and
+    /// the compiler inlines the single call site back into `tick`: the native
+    /// instruction counts are unchanged to within 0.001%. The dot computed is the same
+    /// either way: `tick` reaches this function exactly where it used to fall
+    /// through to the same statements, with nothing computed in between.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[allow(clippy::too_many_lines)] // the per-dot FSM + the ppu-oam-data-bus tick hook
+    #[allow(clippy::cognitive_complexity)] // + the ppu-sprite-shifter-counter render-toggle branches
+    fn tick_general<B: PpuBus>(&mut self, bus: &mut B) {
         // v2.0.3 (ADR 0030, Option 1) — the delayed-`CopyV` landing (`TriCNES`
         // `Emulator.cs:1684-1704`). Ticked at the TOP of the dot, BEFORE the fetch
         // dispatch, so the new `v` is in place for THIS dot's nametable read
