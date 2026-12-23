@@ -43,7 +43,7 @@ Subtitle: v1.0.0 to v3.8.1 "Whetstone", and the plan to v4.x
 - rungs 0 to 5 closed
 - rung 6 (hardware) open: no hardware has run any bitstream
 - rung 7: banking green, SDRAM not run on a board
-- MiSTer v3.8.1: bitstreams built; its release is planned to follow the RustyNES v3.8.1 release
+- MiSTer v3.8.1: built, released after the RustyNES v3.8.1 release
 
 ## Planned (no dates)
 
