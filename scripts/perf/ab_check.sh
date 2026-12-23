@@ -39,6 +39,7 @@
 #   scripts/perf/ab_check.sh                        # working tree vs HEAD
 #   scripts/perf/ab_check.sh --base HEAD~1
 #   scripts/perf/ab_check.sh --features ppu-idle-line-fast   # flag A/B, same tree
+#   scripts/perf/ab_check.sh --both-features debug-hooks     # both sides as the frontend builds the core (v3.8.1)
 #   scripts/perf/ab_check.sh --bench nes_run_frame_nestest   # one workload
 #   scripts/perf/ab_check.sh --target snapshot_restore --bench vs_dual   # another bench target
 #   scripts/perf/ab_check.sh --package rustynes-apu --target apu_throughput  # another crate (v3.2.0)
@@ -69,6 +70,13 @@ repo_root="$(pwd)"
 
 BASE_REF="HEAD"
 FEATURES=""
+# v3.8.1: features applied to BOTH sides (`--both-features`), so an A/B can
+# measure the configuration a frontend ships rather than the bare core. The
+# frontend builds `rustynes-core` with `debug-hooks` on every target, the
+# browser demo included, and no bench enabled it before; with it the core
+# executes 4-5% more instructions a frame (docs/performance.md, the v3.8.1
+# core section).
+BOTH_FEATURES=""
 BENCH_FILTER=""
 # The criterion bench TARGET (a `[[bench]]` in rustynes-core). `full_frame` is
 # the frame-cost workloads the adoption rule was written for. Until v2.9.1 it
@@ -86,6 +94,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --base) BASE_REF="$2"; shift 2 ;;
         --features) FEATURES="$2"; shift 2 ;;
+        --both-features) BOTH_FEATURES="$2"; shift 2 ;;
         --bench) BENCH_FILTER="$2"; shift 2 ;;
         --target) BENCH_TARGET="$2"; shift 2 ;;
         --package) BENCH_PACKAGE="$2"; shift 2 ;;
@@ -94,6 +103,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+both_args=()
+[[ -n "${BOTH_FEATURES}" ]] && both_args+=(--features "${BOTH_FEATURES}")
 if ! base_sha="$(git rev-parse --verify --quiet "${BASE_REF}^{commit}")"; then
     # A failure, not a skip. Exit 0 here let a caller record a benchmark that
     # never ran as a success: quiet_ab.sh's queue wrote `rc=0` to FILE.done
@@ -159,6 +170,7 @@ else
     echo "    candidate : working tree"
 fi
 [[ ${#PIN[@]} -gt 0 ]] && echo "    pinned    : ${PIN[*]}"
+[[ -n "${BOTH_FEATURES}" ]] && echo "    both sides: features '${BOTH_FEATURES}'"
 echo "    timing    : ${WARMUP}s warm-up, ${MEASUREMENT_TIME}s measurement"
 echo
 
@@ -167,7 +179,7 @@ echo
 # reference is the working tree too; only a code A/B needs the worktree.
 if [[ -n "${FEATURES}" ]]; then
     echo "==> Benching reference (flag off)"
-    "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" --bench "${BENCH_TARGET}" -- \
+    "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
         "${bench_args[@]}" --save-baseline ab_ref >/dev/null
 else
     echo "==> Benching reference (${base_sha:0:12}) in a throwaway worktree"
@@ -175,7 +187,7 @@ else
     (
         cd "${work}/base"
         CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
-            "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" --bench "${BENCH_TARGET}" -- \
+            "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
             "${bench_args[@]}" --save-baseline ab_ref
     ) >/dev/null
 fi
@@ -185,7 +197,7 @@ echo "==> Benching candidate, compared against the reference"
 echo
 feat_args=()
 [[ -n "${FEATURES}" ]] && feat_args+=(--features "${FEATURES}")
-"${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${feat_args[@]}" --bench "${BENCH_TARGET}" -- \
+"${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" "${feat_args[@]}" --bench "${BENCH_TARGET}" -- \
     "${bench_args[@]}" --baseline ab_ref 2>&1 \
     | grep -E "^[a-z][a-z0-9_]*|time:|change:|Performance has|No change" \
     | sed 's/^/  /'
@@ -208,7 +220,7 @@ echo
 echo "==> Order-bias control: re-benching the REFERENCE against itself, last"
 echo
 if [[ -n "${FEATURES}" ]]; then
-    "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" --bench "${BENCH_TARGET}" -- \
+    "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
         "${bench_args[@]}" --baseline ab_ref 2>&1 \
         | grep -E "^[a-z][a-z0-9_]*|change:|Performance has|No change" \
         | sed 's/^/  /'
@@ -216,7 +228,7 @@ else
     (
         cd "${work}/base"
         CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
-            "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" --bench "${BENCH_TARGET}" -- \
+            "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
             "${bench_args[@]}" --baseline ab_ref
     ) 2>&1 \
         | grep -E "^[a-z][a-z0-9_]*|change:|Performance has|No change" \
