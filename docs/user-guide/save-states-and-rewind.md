@@ -158,7 +158,8 @@ machine state into a ring buffer:
 
 When the ring exceeds its byte budget (default 32 MiB), oldest entries
 are evicted first. Orphaned deltas whose keyframe was evicted are
-themselves dropped.
+themselves dropped, and if that empties the history the next capture is a
+full snapshot again.
 
 ### Configuration
 
