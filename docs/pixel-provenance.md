@@ -308,6 +308,14 @@ reset or the arming itself cut into. A covered sprite pixel is not in the list: 
 sprite did not win it. It is armed separately from the per-pixel frame, and
 `take_provenance` / `put_provenance` carry it across run-ahead's rollback.
 
+`SpriteOwnerFrame::lines` has the scroll each of the 240 lines was drawn with
+(`LineScroll`): the nametable address of the background tile on show at X = 128, and the
+column and row of it. It is the displayed tile's, from the same cascade as `nt_addr`
+above, so a scroll written in mid-frame is on the lines after it. A line not drawn on
+this side of a restore has address 0. `crates/rustynes-core/tests/line_scroll.rs` checks
+it against a game whose camera is in its RAM. Ghost racing finds the camera of a game
+nobody made a map for from it ([`ghost-racing.md`](ghost-racing.md#the-camera-of-a-map-that-names-none)).
+
 `crates/rustynes-core/tests/sprite_owner.rs` compares both forms, pixel by pixel, with
 an answer worked out from the sprite table alone, on random crowded scenes with short
 and tall sprites, with and without the limit, on both dot paths. The corners in the

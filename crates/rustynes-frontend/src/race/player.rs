@@ -25,7 +25,7 @@
 //!
 //! # Untrusted
 //!
-//! A rule comes out of a file someone may have been sent. [`parse`] bounds
+//! A rule comes out of a file someone may have been sent. `parse` bounds
 //! and checks everything in it, and a rule can only choose what is read.
 
 use std::collections::BTreeMap;
@@ -247,7 +247,7 @@ impl Follower {
     /// The player's OAM slots in frame number `frame`, as a bit per slot: none when
     /// the rule does not hold. Frames are given in order.
     ///
-    /// `read` holds [`Part::read`] for each part, from the RAM that describes the
+    /// `read` holds `Part::read` for each part, from the RAM that describes the
     /// frame; `camera` is the scroll it was drawn with, and `sprites` what it showed.
     pub fn step(
         &mut self,

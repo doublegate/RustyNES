@@ -14,7 +14,7 @@
 //! no lock of the emulator's. The player can go on playing, or racing, meanwhile.
 //!
 //! One console plays the recording. At each test it hands its state to a **helper**, a
-//! thread with a console of its own, which tries the buttons from there ([`helpers`]).
+//! thread with a console of its own, which tries the buttons from there (`helpers`).
 //! A test depends on nothing but that state, and the tests are put in order before
 //! anything looks at them, so how many helpers there are, and which is done first,
 //! changes how long it takes and not what comes out.
@@ -23,8 +23,8 @@
 //!
 //! | | |
 //! | --- | --- |
-//! | Looked at | one minute of play at most ([`SPAN`]); from power-on the first 15 seconds are passed over if the run is long enough ([`SKIP`]) |
-//! | Shorter runs | all of it, with the tests closer together, down to five seconds ([`SHORTEST`]); less is refused |
+//! | Looked at | one minute of play at most (`SPAN`); from power-on the first 15 seconds are passed over if the run is long enough (`SKIP`) |
+//! | Shorter runs | all of it, with the tests closer together, down to five seconds (`SHORTEST`); less is refused |
 //! | Button tests | 90 at most, 40 frames apart or closer, each six futures of 16 frames |
 //! | Frames run | 13,140 at most, on two to four consoles |
 //! | Memory | about 20 MB while it runs; four pictures for each answer after |

@@ -18,9 +18,9 @@
 //!
 //! The PPU scrolls over two screens each way and then starts again, so its scroll is
 //! a place only up to a multiple of 512 pixels across and 480 down, and says nothing
-//! about which room it is in. Two things settle that ([`shift`]):
+//! about which room it is in. Two things settle that (`shift`):
 //!
-//! - **The way there.** [`Eye`] adds up how far the camera has gone since the race
+//! - **The way there.** `Eye` adds up how far the camera has gone since the race
 //!   began. Both runs begin at one point, so while neither has cut to somewhere else
 //!   more often than the other, 512 apart is told from 0 apart.
 //! - **The background.** Where the two pictures overlap they must show the same
