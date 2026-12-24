@@ -150,3 +150,21 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`:
   `a_definition_with_65600_addresses_is_unsupported_not_a_crash`.
 - **Drop it when:** upstream checks the parse state there itself.
+
+
+### 0006-rcheevos-570-null-checks.patch
+
+- **Upstream:**
+  [#570](https://github.com/RetroAchievements/rcheevos/pull/570), commit
+  `db8ca2e`, by Jamiras: "add null checks to rc_client functions".
+- **Files:** `src/rc_client.c`
+- **Why:** the reply to the last unlock of a set looked the set up in
+  `client->game`, which is null if the game was closed in the meantime: a
+  crash. The other parts are failed allocations, a leaked record when a
+  leaderboard request cannot be built, a size counted too large (harmless),
+  and an error reported through a load record that was already freed. That
+  last one needs a second failure while the session request is in flight; no
+  way to cause it from outside was found.
+- **Test:** `src/regressions.rs`:
+  `the_last_unlock_may_be_confirmed_after_the_game_is_closed`.
+- **Drop it when:** the release contains the commit.

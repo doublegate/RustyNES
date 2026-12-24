@@ -468,3 +468,37 @@ fn a_definition_with_65600_addresses_is_unsupported_not_a_crash() {
         "the leaderboard is disabled: {boards:?}"
     );
 }
+
+// ---- 0006, rcheevos #570 --------------------------------------------------
+
+/// Hold the worker at `name` until the returned sender is used or dropped.
+fn gate(server: &Shared, name: &'static str) -> std::sync::mpsc::Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    server.lock().unwrap().gates.insert(name, rx);
+    tx
+}
+
+/// Closing the game while its last unlock is on the way to the server: the
+/// reply says that no achievements remain, and the library looked the set up in
+/// a game that was gone (a null pointer).
+#[test]
+fn the_last_unlock_may_be_confirmed_after_the_game_is_closed() {
+    let server = server_for(&game(&achievement("0xH0000=1"), "", ""));
+    let answer = gate(&server, "awardachievement");
+    let mut client = loaded(&server, &[0]);
+    frames(&mut client, &[0], 4);
+    run_until(&mut client, &[1], "the unlock is sent", |_| {
+        server
+            .lock()
+            .unwrap()
+            .seen
+            .iter()
+            .any(|m| m == "awardachievement")
+    });
+    client.unload_game();
+    answer.send(()).unwrap();
+    // The reply also carries the new score, which tells us it was handled.
+    run_until(&mut client, &[1], "the reply arrives", |c| {
+        c.user_info().is_some_and(|u| u.score == 15)
+    });
+}
