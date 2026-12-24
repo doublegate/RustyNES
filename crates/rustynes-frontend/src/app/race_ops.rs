@@ -241,6 +241,7 @@ impl App {
         // The result first: it may be of the game that has just gone.
         if result {
             self.race_collect_result();
+            self.race_ui.view_due = None;
         }
         self.race_follow_rom(rom, install);
         self.race_collect_job();
@@ -616,6 +617,8 @@ impl App {
         // A menu comes here without a `race_tick` before it: a run that has just
         // ended is kept before the request looks at what is kept.
         self.race_collect_result();
+        // What it changes is shown at the next redraw.
+        self.race_ui.view_due = None;
         let (rom, install) = {
             let emu = self.emu.lock();
             (emu.nes.as_ref().map(|n| *n.rom_sha256()), emu.installs())

@@ -1211,9 +1211,12 @@ pub(crate) fn raise_ghost_priority() -> bool {
     // `sched_param` that outlives the call, and return an error code; refused, the
     // thread stays as it was.
     unsafe {
-        let real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const emu) == 0
-            && libc::sched_setscheduler(0, libc::SCHED_RR, &raw const ghost) == 0;
-        if !real_time {
+        let real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const emu) == 0;
+        // Real-time from here on, whatever the step down answers. The same two steps
+        // without it: `elevate_thread_priority` falls back to a nice value of -10.
+        if real_time {
+            libc::sched_setscheduler(0, libc::SCHED_RR, &raw const ghost);
+        } else if libc::setpriority(libc::PRIO_PROCESS, 0, -10) == 0 {
             libc::setpriority(libc::PRIO_PROCESS, 0, -8);
         }
         real_time
