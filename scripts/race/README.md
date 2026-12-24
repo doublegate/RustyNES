@@ -25,6 +25,9 @@ repository: `labs/` at its top is ignored for that.
 | `apply` | `NNN.png`: above, what the rule marks; below, what the recording's own search does | how often the two agree |
 | `race` | `NNN.png`: 24 frames of a race with the ghost in it | how often the ghost is drawn |
 
+`results.txt` in the output folder has a line for each game of this run, and says which
+were left out and why. The script fails if a game did, or if there was nothing to run.
+
 With no recording given, a game is played blind: START and A through the menus, then
 about at random. Many games never begin that way and nothing is found in them. For one
 game, your own recording is better:

@@ -45,7 +45,6 @@ mod lab {
         clippy::cast_sign_loss
     )]
 
-    use std::fmt::Write as _;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -164,9 +163,16 @@ mod lab {
         let found = played.candidates(&[], &[], &|| false).unwrap_or_default();
         let rows: Vec<&[Picture]> = found.iter().map(|c| &c.pictures[..]).collect();
         write(format!("{out}.png"), &sheet(&rows)?)?;
+        // A rule of an earlier search is not one of this.
+        let rule = format!("{out}.toml");
+        if let Err(e) = std::fs::remove_file(&rule)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("{rule}: {e}"));
+        }
         let map = map_of(&found, rom)?;
         if let Some(text) = map.as_ref().and_then(GhostMap::to_toml) {
-            write(format!("{out}.toml"), text.as_bytes())?;
+            write(&rule, text.as_bytes())?;
         }
         let shown = map.map_or(0, |m| percent(&marks(&played.play, m.parts()), |m| *m != 0));
         let rounds: Vec<usize> = found.iter().map(|c| c.round).collect();
@@ -423,17 +429,17 @@ mod lab {
             p.pictures.push((f, rgb.into()));
         }
         p.play = play;
-        let mut said = String::new();
-        if p.pictures.iter().any(|(f, _)| *f >= p.play.shots.len()) {
-            let _ = write!(said, "a picture is of a frame that is not there");
-        }
-        if p.play.tests.iter().any(|t| t.at >= p.play.shots.len()) {
-            let _ = write!(said, "a test is at a frame that is not there");
-        }
-        if said.is_empty() {
-            Ok((p, rom))
+        let frames = p.play.shots.len();
+        let ends = p.play.tests.iter().flat_map(|t| &t.ends);
+        let mut sprites = p.play.shots.iter().chain(ends).flat_map(|s| &s.sprites);
+        if p.pictures.iter().any(|(f, _)| *f >= frames) {
+            Err("a picture is of a frame that is not there".to_string())
+        } else if p.play.tests.iter().any(|t| t.at >= frames) {
+            Err("a test is at a frame that is not there".to_string())
+        } else if sprites.any(|q| q.slot > 63) {
+            Err("a sprite is in a slot that is not there".to_string())
         } else {
-            Err(said)
+            Ok((p, rom))
         }
     }
 
@@ -486,6 +492,32 @@ mod lab {
             let mut p = played();
             p.play.tests[0].at = 3;
             assert!(unpack(&pack(&p, &[9; 32])).is_err(), "a test past the end");
+        }
+
+        /// A search that finds nobody leaves no rule of an earlier one to be applied.
+        #[test]
+        fn an_empty_search_takes_the_old_map_away() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let at = |name: &str| dir.path().join(name).display().to_string();
+            let mut nobody = played();
+            nobody.play.tests.clear();
+            write(at("a.rec"), &pack(&nobody, &[9; 32])).expect("written");
+            for _ in 0..2 {
+                assert!(
+                    find(&at("a.rec"), &at("a"))
+                        .expect("searched")
+                        .contains("answers 0")
+                );
+                assert!(!Path::new(&at("a.toml")).exists());
+                write(at("a.toml"), b"an older rule").expect("written");
+            }
+        }
+
+        #[test]
+        fn a_slot_there_is_not_is_refused() {
+            let mut p = played();
+            p.play.shots[1].sprites[0].slot = 64;
+            assert!(unpack(&pack(&p, &[9; 32])).is_err());
         }
 
         #[test]
