@@ -53,7 +53,7 @@ fn main() {
         .get(2)
         .map_or("tests/roms/external/fds", |s| s.as_str());
     let frames: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(900);
-    let out_dir = args.get(4).map_or("/tmp/rustynes-fds", |s| s.as_str());
+    let out_dir = args.get(4).map_or("target/rustynes-fds", |s| s.as_str());
     let filter = args.get(5).cloned().unwrap_or_default();
     std::fs::create_dir_all(out_dir).expect("mkdir out");
 

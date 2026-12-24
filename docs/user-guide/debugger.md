@@ -189,7 +189,8 @@ set of debugging and authoring tools, reachable from the **Tools** and
   the ROM has unsaved edits. See
   [`docs/live-patch-recorder.md`](../live-patch-recorder.md).
 - **RAM search** — Cheat-Engine-style value search to find variables.
-- **Trace logger** — log executed instructions to a file.
+- **Trace logger** — log executed instructions; **Export…** asks where to save
+  them as text.
 - **Event viewer** — a per-dot PPU event heatmap and per-scanline trace.
 - **Callstack and step modes** — a reconstructed call stack with
   step-into / over / out, plus a memory-access counter and uninit-read

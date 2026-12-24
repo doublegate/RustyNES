@@ -190,9 +190,9 @@ fn main() {
     }
     let rom_path = &args[1];
     let movie_path = &args[2];
-    // `temp_dir()` rather than a literal `/tmp`, so the default works on
-    // Windows too (review nitpick, and free to honour).
-    let mut out_dir = std::env::temp_dir().join("rad_racer_probe");
+    // Under `target/`, which is the caller's own: a fixed name in the shared
+    // temporary directory is one another user can take first (v3.8.2).
+    let mut out_dir = std::path::PathBuf::from("target/rad_racer_probe");
     let mut dump_from = u64::MAX;
     let mut dump_count = 0u64;
     parse_options(&args[3..], &mut out_dir, &mut dump_from, &mut dump_count);

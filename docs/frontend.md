@@ -2217,7 +2217,8 @@ AccuracyCoin are unaffected):
 
 - **Trace** (Debug → Trace Logger): a bounded ring (50k) of each executed
   instruction's CPU register file + cycle, with a live disassembled tail and
-  an **export** of the full trace to a text file.
+  an **export** of the full trace to a text file, which you choose (until v3.8.2 it
+  was a fixed name in the system's temporary directory).
 - **Events** (Debug → Event Viewer): the frame's CPU register accesses plotted
   on a scanline×dot grid, so you can see *when* in the frame a game touches scroll
   / mapper / APU registers. **v1.5.0 "Lens" Workstream A2** turned this into the

@@ -374,9 +374,15 @@ mod tests {
             let production = text.split("\n#[cfg(test)]\nmod ").next().expect("one");
             for (n, line) in production.lines().enumerate() {
                 let code = line.split("//").next().expect("one");
-                if ["rfd::", "config.save()", "fs::write(", "File::create("]
-                    .iter()
-                    .any(|w| code.contains(w))
+                if [
+                    "rfd::",
+                    "config.save()",
+                    "fs::write(",
+                    "File::create(",
+                    "temp_dir(",
+                ]
+                .iter()
+                .any(|w| code.contains(w))
                 {
                     let name = file.file_name().expect("a file").to_string_lossy();
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));

@@ -40,7 +40,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let ext_dir = args.get(1).map_or("tests/roms/external", |s| s.as_str());
     let frames: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(280);
-    let out_dir = args.get(3).map_or("/tmp/rustynes-coverage", |s| s.as_str());
+    let out_dir = args
+        .get(3)
+        .map_or("target/rustynes-coverage", |s| s.as_str());
     let filter = args.get(4).cloned().unwrap_or_default();
     let start_at: u64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(90);
     std::fs::create_dir_all(out_dir).expect("mkdir out");

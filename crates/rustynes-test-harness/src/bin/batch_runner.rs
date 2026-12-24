@@ -8,7 +8,7 @@
 //!
 //! Each `<input>` is a ROM file, a directory (walked for `.nes` / `.unf` / …), or a
 //! manifest text file (one path per line, optional `<TAB>label`; `#` comments and
-//! blank lines ignored). Screenshots go under `--out` (default `/tmp/rustynes-batch`).
+//! blank lines ignored). Screenshots go under `--out` (default `target/rustynes-batch`).
 //! Deterministic — the same ROM + `--frames` always yields the same `fb_hash`, so
 //! the JSON output doubles as a boot-regression baseline.
 //!
@@ -152,7 +152,9 @@ fn print_error(label: &str, path: &str, err: &str) {
 fn main() {
     let mut frames: u64 = 280;
     let mut start_at: u64 = 90;
-    let mut out_dir = String::from("/tmp/rustynes-batch");
+    // Under `target/`, not a fixed name in the shared `/tmp` (v3.8.2), here and in
+    // the other probes.
+    let mut out_dir = String::from("target/rustynes-batch");
     let mut inputs: Vec<String> = Vec::new();
 
     let mut args = std::env::args().skip(1);
