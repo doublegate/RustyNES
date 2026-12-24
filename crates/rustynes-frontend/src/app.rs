@@ -2147,7 +2147,7 @@ impl App {
             emu.detach_battery();
             // v2.9.9 (NF-16) — detach wrote the disk; no game, no key.
             #[cfg(not(target_arch = "wasm32"))]
-            emu.bind_fds_save(None, None);
+            let _ = emu.bind_fds_save(None, None);
             // v2.9.7 — and the browser's, handed to IndexedDB (the bytes are
             // copied now, so clearing the ROM cannot change them).
             #[cfg(target_arch = "wasm32")]
@@ -2538,7 +2538,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         let data_dir = self.data_dir.clone();
         #[cfg(not(target_arch = "wasm32"))]
-        let battery_notice;
+        let (battery_notice, disk_notice);
         // v3.7.2 — whether a console was installed before this load. When none
         // was (the first ROM after a bare launch, or after File > Close ROM),
         // this load is the session's first install and must resolve the
@@ -2558,7 +2558,9 @@ impl App {
             emu.detach_battery();
             // v2.9.9 (NF-16) — the outgoing disk is written; bind the incoming.
             #[cfg(not(target_arch = "wasm32"))]
-            emu.bind_fds_save(fds_key, data_dir.as_deref());
+            {
+                disk_notice = emu.bind_fds_save(fds_key, data_dir.as_deref());
+            }
             emu.frame_duration = nes.frame_duration();
             emu.next_frame_time = Some(Instant::now() + emu.frame_duration);
             emu.audio_buf.clear();
@@ -2610,7 +2612,7 @@ impl App {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(notice) = battery_notice {
+        if let Some(notice) = battery_notice.or(disk_notice) {
             self.ui.set_status(StatusMessage::error(notice));
         }
         // v2.9.9 (NF-12) — the install ended any movie session; a recording
@@ -11121,10 +11123,15 @@ impl App {
                 // The first game: nothing is running yet, so the key can be
                 // bound before `finish_start_nes` installs the console.
                 let data_dir = self.data_dir.clone();
-                self.emu
+                let notice = self
+                    .emu
                     .lock()
                     .bind_fds_save(Some(pristine), data_dir.as_deref());
-                return self.finish_start_nes(nes, sample_rate, event_loop);
+                self.finish_start_nes(nes, sample_rate, event_loop);
+                if let Some(notice) = notice {
+                    self.ui.set_status(StatusMessage::error(notice));
+                }
+                return;
             }
             // BIOS cancelled / wrong size: a startup FDS load can't proceed.
             // Native: fatal (no running session yet).
@@ -11154,7 +11161,7 @@ impl App {
         };
         // v2.2.0 — clear any prior FDS save key (standard cartridge path).
         #[cfg(not(target_arch = "wasm32"))]
-        self.emu.lock().bind_fds_save(None, None);
+        let _ = self.emu.lock().bind_fds_save(None, None);
         self.finish_start_nes(nes, sample_rate, event_loop);
     }
 

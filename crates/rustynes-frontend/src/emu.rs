@@ -3206,20 +3206,49 @@ impl EmuCore {
     /// disk: until v2.9.9 the load path set the key while the previous game
     /// was still running, so a flush in between would have written the old
     /// disk under the new game's name.
+    ///
+    /// v3.8.2 — a save that is there and cannot be read (no permission, an I/O
+    /// error) is not the same as no save. The loader could only boot the disk
+    /// as it was bought, and the game's first write would put that over the
+    /// player's file, which a rename does without asking the file's own
+    /// permissions. So nothing is bound, and the reason comes back for the status
+    /// bar, as [`Self::attach_battery`]'s does for a cartridge.
     #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
     pub fn bind_fds_save(
         &mut self,
         pristine: Option<[u8; 32]>,
         data_dir: Option<&std::path::Path>,
-    ) {
+    ) -> Option<String> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
         self.fds_disk_sha256 = pristine;
-        self.fds_save = pristine.zip(data_dir).map(|(sha, dir)| FdsSave {
-            path: dir
-                .join("fds-saves")
-                .join(format!("{}.fds.sav", crate::save_state::hex_sha256(&sha))),
+        self.fds_save = None;
+        let (sha, dir) = pristine.zip(data_dir)?;
+        let path = dir
+            .join("fds-saves")
+            .join(format!("{}.fds.sav", crate::save_state::hex_sha256(&sha)));
+        // All of it: an error may be in the middle of the file.
+        let read = std::fs::File::open(&path)
+            .and_then(|mut file| std::io::copy(&mut file, &mut std::io::sink()));
+        // Neither the file nor, with something else in the folder's place, the
+        // folder: no save. A write says what is wrong, and is tried again.
+        if let Err(e) = read
+            && !matches!(e.kind(), NotFound | NotADirectory)
+        {
+            eprintln!(
+                "rustynes: the disk save {} cannot be read, and will not be written: {e}",
+                path.display()
+            );
+            return Some(format!(
+                "Disk save could not be read; this session will not save: {e}"
+            ));
+        }
+        self.fds_save = Some(FdsSave {
+            path,
             frames: 0,
             retry: false,
         });
+        None
     }
 
     /// v2.9.9 (NF-16) — the `.fds.sav` write that is due, if any, as a copy
@@ -6091,7 +6120,10 @@ mod tests {
         run_until_disk_dirty(&mut nes);
         let mut core = EmuCore::new();
         core.set_nes(nes);
-        core.bind_fds_save(Some(pristine), Some(dir.path()));
+        assert!(
+            core.bind_fds_save(Some(pristine), Some(dir.path()))
+                .is_none()
+        );
         // The game's own writes before the session are the player's: the
         // session start persists them first.
         let players = core.nes.as_ref().unwrap().disk_image_bytes();
@@ -6120,6 +6152,57 @@ mod tests {
         assert_eq!(players.len(), len);
     }
 
+    /// v3.8.2: a disk save the program may not read is still the player's. The
+    /// session says so and never writes it, where it used to boot the original
+    /// disk without a word and replace the file at the game's first write. No
+    /// file, and a damaged one, are other matters: those are written.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_save_that_cannot_be_read_is_never_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let start = || {
+            let nes = Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+            let pristine = *nes.rom_sha256();
+            let mut core = EmuCore::new();
+            core.set_nes(nes);
+            let said = core.bind_fds_save(Some(pristine), Some(dir.path()));
+            run_until_disk_dirty(core.nes.as_mut().unwrap());
+            (core, pristine, said)
+        };
+        let (mut core, pristine, said) = start();
+        assert!(said.is_none(), "no save yet: {said:?}");
+        assert!(core.flush_battery_now());
+        let path = dir.path().join("fds-saves").join(format!(
+            "{}.fds.sav",
+            crate::save_state::hex_sha256(&pristine)
+        ));
+        assert!(path.exists(), "fixture: written where this test looks");
+
+        std::fs::write(&path, b"the player's disk").unwrap();
+        let may_read = |on: bool| {
+            let mode = if on { 0o600 } else { 0o000 };
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may_read(false);
+        if std::fs::read(&path).is_ok() {
+            return; // Run by root, who may read anything.
+        }
+        let (mut core, _, said) = start();
+        assert!(said.is_some_and(|s| s.contains("will not save")));
+        assert!(core.fds_due_write(true).is_none());
+        assert!(core.flush_battery_now(), "nothing to keep a session from");
+        core.detach_battery();
+        may_read(true);
+        assert_eq!(std::fs::read(&path).unwrap(), b"the player's disk");
+
+        // A folder in its place cannot be read either.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let (core, _, said) = start();
+        assert!(said.is_some() && core.fds_save.is_none());
+    }
+
     /// v2.9.9 (NF-16) — the periodic `.fds.sav` check runs once per
     /// `CHECK_PERIOD_FRAMES` calls, not after every frame, and a failed write
     /// is retried although the disk's dirty latch was cleared when the copy
@@ -6138,7 +6221,10 @@ mod tests {
         run_until_disk_dirty(&mut nes);
         let mut core = EmuCore::new();
         core.set_nes(nes);
-        core.bind_fds_save(Some(pristine), Some(dir.path()));
+        assert!(
+            core.bind_fds_save(Some(pristine), Some(dir.path()))
+                .is_none()
+        );
 
         for _ in 1..period {
             assert!(core.fds_due_write(false).is_none(), "checked early");

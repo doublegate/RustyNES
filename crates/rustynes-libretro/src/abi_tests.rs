@@ -1997,6 +1997,31 @@ fn fds_disk_writes_survive_closing_the_game() {
     let restored = contains(&state(), DISK_MARKER);
     unload();
     assert!(restored, "the saved disk must be the one in the drive");
+
+    // v3.8.2: a save that is there and cannot be read is not written over, by the
+    // flush in play or by the one at the end.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&file, b"the player's disk").expect("write");
+        let mode = |m| {
+            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m));
+        };
+        mode(0o000);
+        // Root may read anything, and then this has nothing to show.
+        if std::fs::read(&file).is_err() {
+            assert!(load(disk, true));
+            for _ in 0..70 {
+                run_frame();
+            }
+            assert!(contains(&state(), DISK_MARKER), "fixture: it wrote");
+            unload();
+            mode(0o600);
+            let kept = std::fs::read(&file).expect("readable again");
+            assert_eq!(kept, b"the player's disk");
+        }
+        mode(0o600);
+    }
     let _ = std::fs::remove_file(&file);
 }
 

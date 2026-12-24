@@ -1822,8 +1822,8 @@ impl RustyNesLibretro {
             .get_save_directory()
             .map(std::path::Path::to_path_buf);
         let path = fds_save_path(save_dir.as_deref(), pristine.rom_sha256());
-        let nes = self.restore_fds_disk(pristine, path.as_deref(), &bios);
-        Ok((nes, path))
+        let (nes, writable) = self.restore_fds_disk(pristine, path.as_deref(), &bios);
+        Ok((nes, path.filter(|_| writable)))
     }
 
     /// Build the FDS console from the disk's saved image when one exists,
@@ -1836,24 +1836,37 @@ impl RustyNesLibretro {
     /// Building from it before the first `retro_run` means nothing has
     /// pointed into the console yet, unlike a `SAVE_RAM` buffer the
     /// frontend would fill after `retro_load_game`.
-    fn restore_fds_disk(&self, pristine: Nes, path: Option<&std::path::Path>, bios: &[u8]) -> Nes {
+    ///
+    /// The flag says whether the file may be written. Not one that is there and
+    /// could not be read (v3.8.2): no save and a save out of reach are different
+    /// things, and the first flush would have replaced the player's.
+    fn restore_fds_disk(
+        &self,
+        pristine: Nes,
+        path: Option<&std::path::Path>,
+        bios: &[u8],
+    ) -> (Nes, bool) {
         let Some(path) = path else {
             self.log(
                 retro_log_level::RETRO_LOG_WARN,
                 "the frontend has no save directory; this disk's in-game saves will not \
                  be kept when the game is closed",
             );
-            return pristine;
+            return (pristine, false);
         };
         let saved = match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pristine,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (pristine, true),
             Err(e) => {
                 self.log(
                     retro_log_level::RETRO_LOG_ERROR,
-                    &format!("could not read the disk save {}: {e}", path.display()),
+                    &format!(
+                        "could not read the disk save {}: {e}. It is left as it is, and \
+                         this session's disk saves will not be kept",
+                        path.display()
+                    ),
                 );
-                return pristine;
+                return (pristine, false);
             }
         };
         match Nes::from_disk(&saved, bios) {
@@ -1862,7 +1875,7 @@ impl RustyNesLibretro {
                     retro_log_level::RETRO_LOG_INFO,
                     &format!("restored the disk's saves from {}", path.display()),
                 );
-                nes
+                (nes, true)
             }
             Err(e) => {
                 self.log(
@@ -1872,7 +1885,7 @@ impl RustyNesLibretro {
                         path.display()
                     ),
                 );
-                pristine
+                (pristine, true)
             }
         }
     }
