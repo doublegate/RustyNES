@@ -671,3 +671,45 @@ fn a_negative_float_wraps_when_read_as_unsigned() {
         assert_eq!(value.bits, wanted, "{float}");
     }
 }
+
+// ---- 0012, rcheevos #586 --------------------------------------------------
+
+/// Restoring progress recomputed the running sum of an `AddSource` chain
+/// without its earlier terms, so the first frame after a restore compared the
+/// wrong number: here the achievement was awarded, and sent to the server,
+/// without being earned. Two chains, as in upstream's own tests.
+#[test]
+fn restored_progress_does_not_award_a_chained_condition() {
+    let ram = [0u8, 1, 1, 1];
+    for definition in [
+        // delta(1) + delta(2) + delta(3) < 3, while each of them stays 1
+        "A:d0xH0001_A:d0xH0002_d0xH0003<3",
+        // delta(1) - delta(2) + delta(3) = 2, while the sum stays 1
+        "A:d0xH0001_B:d0xH0002_d0xH0003=2",
+    ] {
+        let server = server_for(&game(&achievement(definition), "", ""));
+        let mut first = loaded(&server, &ram);
+        let events = frames(&mut first, &ram, 5);
+        assert!(events.is_empty(), "{definition}: {events:?}");
+        let blob = first.serialize_progress();
+        drop(first);
+
+        let mut second = loaded(&server, &ram);
+        second
+            .deserialize_progress(&blob, &mut |a| {
+                ram.get(usize::from(a)).copied().unwrap_or(0)
+            })
+            .unwrap();
+        let events = frames(&mut second, &ram, 3);
+        assert!(events.is_empty(), "{definition} was awarded: {events:?}");
+        assert!(
+            !server
+                .lock()
+                .unwrap()
+                .seen
+                .iter()
+                .any(|m| m == "awardachievement"),
+            "{definition}: an unlock was sent"
+        );
+    }
+}

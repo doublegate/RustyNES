@@ -249,3 +249,18 @@ under `src/client/`), so expect the paths to change.
   `a_negative_float_wraps_when_read_as_unsigned` (it can fail only on ARM, or
   with `-fsanitize=float-cast-overflow`).
 - **Drop it when:** the release contains the commit.
+
+
+### 0012-rcheevos-586-chain-values-after-restore.patch
+
+- **Upstream:**
+  [#586](https://github.com/RetroAchievements/rcheevos/pull/586), commit
+  `d4e50f2`, by Wes Copeland: "fix addsource/subsource chain values after
+  deserializing progress".
+- **Files:** `src/rcheevos/runtime_progress.c`
+- **Why:** after a restore, the value of an `AddSource`/`SubSource` chain was
+  recomputed without its earlier terms, so the next frame compared a wrong
+  number. That could award an achievement that was not earned, and send it.
+- **Test:** `src/regressions.rs`:
+  `restored_progress_does_not_award_a_chained_condition`.
+- **Drop it when:** the release contains the commit.
