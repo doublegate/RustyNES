@@ -3097,7 +3097,8 @@ impl Ppu {
     }
 
     /// v3.8.2 (S2.1) — arm or disarm the sprite-owner capture: for every pixel a
-    /// sprite wins, which primary OAM entry drew it, and its colour. Off by
+    /// sprite wins, which primary OAM entry drew it, and its colour, and the scroll
+    /// each line was drawn with ([`crate::provenance::LineScroll`]). Off by
     /// default, and separate from [`Self::set_pixel_provenance`], which records
     /// everything about every pixel and costs accordingly; a background pixel
     /// costs this one nothing beyond a test.
@@ -6196,15 +6197,28 @@ impl Ppu {
         // v3.8.2 (S2.1) — which OAM entry drew this pixel, when a sprite won it.
         // The same condition as `final_idx` above, with the arm flag first.
         #[cfg(feature = "debug-hooks")]
-        if self.owner_armed && spr_idx != 0 && (bg_idx == 0 || spr_priority_front) {
-            let pixel = crate::provenance::SpriteOwnerPixel {
-                x: pixel_x as u8,
-                y: pixel_y as u8,
-                owner: self.sprite_owner(spr_slot),
-                index: lut_idx as u16,
-            };
-            if let Some(capture) = self.owner_capture.as_mut() {
-                capture.push(pixel);
+        if self.owner_armed {
+            if spr_idx != 0 && (bg_idx == 0 || spr_priority_front) {
+                let pixel = crate::provenance::SpriteOwnerPixel {
+                    x: pixel_x as u8,
+                    y: pixel_y as u8,
+                    owner: self.sprite_owner(spr_slot),
+                    index: lut_idx as u16,
+                };
+                if let Some(capture) = self.owner_capture.as_mut() {
+                    capture.push(pixel);
+                }
+            }
+            // S2.3: the scroll of this line, once a line.
+            if pixel_x == crate::provenance::LineScroll::X {
+                let line = crate::provenance::LineScroll {
+                    nt_addr: self.prov_bg_cur.nt,
+                    fine_x: fx,
+                    fine_y: ((self.v >> 12) & 7) as u8,
+                };
+                if let Some(capture) = self.owner_capture.as_mut() {
+                    capture.set_line(pixel_y as usize, line);
+                }
             }
         }
 
