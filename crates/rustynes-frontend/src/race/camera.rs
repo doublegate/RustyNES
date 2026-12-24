@@ -454,6 +454,14 @@ mod tests {
         let plain = |tile: u8| view(move |_, _| tile, (0, 0), 1, 0..30);
         assert_eq!(shift(&plain(1), &plain(1)), Some((0, 0)));
         assert_eq!(shift(&plain(1), &plain(2)), None, "sky and rock");
+        // The end of the sky, seen from both sides of it: the player sees mostly rock,
+        // so the sky they share does say something.
+        let cliff = |x: i32, _| if x < 37 { 1 } else { 2 };
+        let (ghost, player) = (
+            view(cliff, (0, 0), 1, 0..30),
+            view(cliff, (224, 0), 2, 0..30),
+        );
+        assert_eq!(shift(&ghost, &player), Some((-224, 0)));
     }
 
     /// A status bar shows two scores, which is not two places.

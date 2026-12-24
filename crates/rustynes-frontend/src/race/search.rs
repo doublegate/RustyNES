@@ -1268,6 +1268,106 @@ mod tests {
         }
     }
 
+    /// One sprite on a stage: where it is on the screen, what the byte at $10 says and
+    /// where the camera is, in frame `f`, `by` being how far right the last 15 frames
+    /// of buttons took things (-15, 0 or 15).
+    type Stage = fn(f: i32, by: i32) -> (i32, i32, i32);
+
+    fn on_stage(stage: Stage) -> Play {
+        let shot = |f: i32, by: i32| {
+            let (x, byte, camera) = stage(f, by);
+            let mut ram = vec![0u8; RAM].into_boxed_slice();
+            ram[0x10] = (byte & 255) as u8;
+            Shot {
+                camera: Some((camera.rem_euclid(512), 0)),
+                sprites: vec![Sprite {
+                    x: x as u8,
+                    y: 100,
+                    tile: 1,
+                    attr: 0,
+                    slot: 0,
+                }],
+                ram,
+            }
+        };
+        let test = |f: i32| Test {
+            at: f as usize,
+            ends: [15, -15, 0, 0, 0, 0].map(|by| shot(f, by)),
+        };
+        Play {
+            shots: (0..600).map(|f| shot(f, 0)).collect(),
+            first: 0,
+            tests: (0..600).step_by(20).map(test).collect(),
+        }
+    }
+
+    /// There and back, 0 to `top`.
+    fn sway(f: i32, top: i32) -> i32 {
+        top - (f % (2 * top) - top).abs()
+    }
+
+    /// Each thing the sprites are asked, by a stage on which only that one goes wrong.
+    #[test]
+    fn the_sprites_have_to_bear_the_memory_out() {
+        let stands = |stage: Stage, world: bool| {
+            let play = on_stage(stage);
+            let search = Search::new(&play, &|| false);
+            let frames: Vec<usize> = (0..600).collect();
+            let sample: Vec<usize> = frames.iter().copied().step_by(3).collect();
+            let pair = Pair {
+                x: (0x10, 0, world),
+                y: (0, FIXED, false),
+                offset: (0, 96),
+                score: 1.0,
+            };
+            search.witness(&pair, &frames, &sample).is_some()
+        };
+        let player: Stage = |f, by| (40 + sway(f, 150) + by, 40 + sway(f, 150) + by, 0);
+        assert!(stands(player, false));
+        // It goes 4 pixels where the memory goes 30, and stays within reach of it.
+        let lazy: Stage = |f, by| (40 + sway(f, 150) + by / 7, 40 + sway(f, 150) + by, 0);
+        assert!(!stands(lazy, false), "not as far");
+        // It never leaves its corner of the screen.
+        let cornered: Stage = |f, by| (100 + sway(f, 18) + by / 5, 100 + sway(f, 18) + by / 5, 0);
+        assert!(!stands(cornered, false), "nowhere to be seen going");
+        // The buttons move the camera; the word on the screen goes its own way.
+        let word: Stage = |f, by| {
+            (
+                40 + sway(f, 150),
+                40 + sway(f, 150) + 2 * f + by,
+                2 * f + by,
+            )
+        };
+        assert!(!stands(word, true), "only the world moves");
+        let runner: Stage = |f, by| {
+            (
+                40 + sway(f, 150) + by,
+                40 + sway(f, 150) + 2 * f + by,
+                2 * f,
+            )
+        };
+        assert!(stands(runner, true), "and somebody in that world does");
+    }
+
+    /// A sprite that is always there is near any byte that hardly moves. The same byte
+    /// at another time does as well, which is what gives it away.
+    #[test]
+    fn a_place_has_to_do_better_than_chance() {
+        let pairs = |stage: Stage| {
+            let play = on_stage(stage);
+            let sample: Vec<usize> = (0..600).step_by(3).collect();
+            let x = [((0x10, 0, false), 20)];
+            let y = [((0, FIXED, false), 0)];
+            let found = Search::new(&play, &|| false).pairs(&x, &y, &sample);
+            found.expect("not stopped").len()
+        };
+        assert_eq!(
+            pairs(|f, by| (40 + sway(f, 150) + by, sway(f, 150) + by, 0)),
+            1
+        );
+        assert_eq!(pairs(|_, by| (100, 90 + by, 0)), 0);
+    }
+
     #[test]
     fn two_marks_agree_when_they_are_near() {
         let game = Game::default();
