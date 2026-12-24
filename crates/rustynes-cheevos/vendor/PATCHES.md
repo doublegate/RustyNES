@@ -30,6 +30,29 @@ git checkout v12.5.0
 sha256sum --check <this directory>/rcheevos-v12.5.0.sha256
 ```
 
+## Running the tests with sanitizers
+
+Some of these defects show only under a sanitizer. This compiles the C with the
+address, leak and undefined-behaviour ones and runs the crate's tests (bash,
+x86-64 Linux with glibc, GCC and its `libasan` and `libubsan`), from the
+repository root:
+
+```bash
+T=X86_64_UNKNOWN_LINUX_GNU
+LIBS="$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libubsan.so)"
+env CC=gcc \
+  CFLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -g" \
+  "CARGO_TARGET_${T}_RUSTFLAGS=-Clinker=gcc -Clink-arg=-Wl,--no-as-needed -Clink-arg=-lasan -Clink-arg=-lubsan" \
+  "CARGO_TARGET_${T}_RUNNER=env LD_PRELOAD=$LIBS" \
+  UBSAN_OPTIONS=halt_on_error=1 \
+  cargo test -p rustynes-cheevos --lib --target x86_64-unknown-linux-gnu \
+  --target-dir target/cheevos-sanitizers
+```
+
+The first report ends the run. To see what a test reports without its patch, undo
+that patch (`git apply -R --directory=crates/rustynes-cheevos/vendor/rcheevos`)
+and name the test after `--lib`.
+
 ## Adding a patch
 
 1. Edit `rcheevos/`, as little as possible, with the marker comment at each

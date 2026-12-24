@@ -11,7 +11,8 @@
 //! **What a failure looks like.** Several of these defects were memory errors,
 //! so on an unpatched library the test process dies (a segmentation fault)
 //! instead of reporting an assertion. A few cannot be seen at all without a
-//! sanitizer; those tests say so, and `vendor/PATCHES.md` gives the command.
+//! sanitizer; those tests say so, and `vendor/PATCHES.md` gives the command
+//! ("Running the tests with sanitizers").
 
 use crate::client::RaClient;
 use crate::events::RaEvent;
@@ -797,8 +798,50 @@ fn a_function_reference_is_unsupported() {
 /// out. The next attempt cannot be built without a user and is dropped, and the
 /// record that had scheduled it leaked. Only a leak sanitizer sees that; this
 /// also checks that nothing is sent for a user who has logged out.
+///
+/// Nothing here waits for time to pass: the one worker answers in order, so a
+/// login that has completed shows that everything asked before it was handled,
+/// and the back-off is ended by moving the library's clock.
 #[test]
 fn a_retry_after_logout_is_dropped() {
+    use crate::ffi::rc_client_t;
+    unsafe extern "C" {
+        fn rc_client_set_get_time_millisecs_function(
+            client: *mut rc_client_t,
+            handler: extern "C" fn(*const rc_client_t) -> u64,
+        );
+        fn rc_client_enable_logging(
+            client: *mut rc_client_t,
+            level: std::os::raw::c_int,
+            callback: extern "C" fn(*const std::os::raw::c_char, *const rc_client_t),
+        );
+    }
+    const ERRORS: std::os::raw::c_int = 1; // RC_CLIENT_LOG_LEVEL_ERROR
+    thread_local! {
+        static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+    /// What the library reports, on the thread that called it.
+    extern "C" fn keep(message: *const std::os::raw::c_char, _: *const rc_client_t) {
+        LOG.with_borrow_mut(|log| log.push(crate::util::cstr_to_string(message)));
+    }
+    /// Later than any retry the real clock can have scheduled.
+    extern "C" fn far_future(_: *const rc_client_t) -> u64 {
+        u64::MAX / 2
+    }
+    /// Log in, handling replies but running no frame: a frame would send a retry
+    /// that has become due.
+    fn flush(client: &mut RaClient) {
+        let (log, done) = recorder();
+        client.begin_login_token("User", "ApiToken", done);
+        let start = Instant::now();
+        while log.borrow().is_empty() {
+            assert!(start.elapsed() < LIMIT, "timed out: a login");
+            client.poll_http_completions();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(*log.borrow(), [Ok(())]);
+    }
+
     let board = r#"{"ID":77,"Title":"L","Description":"d","Mem":"STA:0xH0001=1::CAN:0=1::SUB:0xH0001=2::VAL:0xH0000","Format":"VALUE","LowerIsBetter":false,"Hidden":false}"#;
     let server = server_for(&game(&achievement("0xH0000=1"), board, ""));
     for name in ["awardachievement", "submitlbentry"] {
@@ -808,9 +851,9 @@ fn a_retry_after_logout_is_dropped() {
             .replies
             .insert(name, (b"busy".to_vec(), 503));
     }
-    let sent = |name: &str| {
+    let sent = || {
         let st = server.lock().unwrap();
-        st.seen.iter().filter(|m| *m == name).count()
+        ["awardachievement", "submitlbentry"].map(|n| st.seen.iter().filter(|m| *m == n).count())
     };
     let mut client = client_with(&server);
     client.set_hardcore_enabled(true); // casual mode submits no entries
@@ -818,24 +861,30 @@ fn a_retry_after_logout_is_dropped() {
     load(&mut client, &[0, 0]).unwrap();
     frames(&mut client, &[0, 0], 4);
     frames(&mut client, &[0, 1], 2);
-    // The first retry is immediate, the second is scheduled a second later.
-    run_until(&mut client, &[1, 2], "both are waiting for a retry", |_| {
-        sent("awardachievement") == 2 && sent("submitlbentry") == 2
-    });
-    // Handle the replies to those first retries, which schedules the second.
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(200) {
-        client.poll_http_completions();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    frames(&mut client, &[1, 2], 1);
+    // The first flush handles the first refusals, each of which is retried at
+    // once; the second handles the refusals of those, which schedules the next.
+    flush(&mut client);
+    flush(&mut client);
+    assert_eq!(sent(), [2, 2]);
+
     client.logout();
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(1500) {
-        client.poll_http_completions();
-        client.idle(&mut |_| 0);
-        std::thread::sleep(Duration::from_millis(5));
+    // SAFETY: a valid client, and two functions of the types rcheevos calls.
+    unsafe {
+        rc_client_enable_logging(client.raw(), ERRORS, keep);
+        rc_client_set_get_time_millisecs_function(client.raw(), far_future);
     }
-    assert_eq!((sent("awardachievement"), sent("submitlbentry")), (2, 2));
+    client.idle(&mut |_| 0);
+    let mut dropped = LOG.take();
+    dropped.sort();
+    assert!(
+        matches!(dropped.as_slice(), [entry, unlock]
+            if entry.starts_with("Error constructing submit leaderboard entry for leaderboard 77")
+                && unlock.starts_with("Error constructing unlock request for achievement 5501")),
+        "each retry was taken up and dropped: {dropped:?}"
+    );
+    flush(&mut client);
+    assert_eq!(sent(), [2, 2], "and neither was sent");
 }
 
 // ---- 0017 (ours) -----------------------------------------------------------
