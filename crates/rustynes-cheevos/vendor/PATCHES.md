@@ -34,8 +34,8 @@ sha256sum --check <this directory>/rcheevos-v12.5.0.sha256
 
 1. Edit `rcheevos/`, as little as possible, with the marker comment at each
    place.
-2. `git diff --relative=crates/rustynes-cheevos/vendor/rcheevos --no-color
-   --abbrev=12` from that directory, saved as
+2. From inside `rcheevos/`, save the output of
+   `git diff --relative --no-color --abbrev=12` as
    `patches/NNNN-<source>-<what>.patch`.
 3. Describe it below, with a test in `src/regressions.rs` that fails without it.
 
@@ -279,6 +279,48 @@ under `src/client/`), so expect the paths to change.
   trigger before.
 - **Test:** `src/regressions.rs`: `a_function_reference_is_unsupported`.
 - **Drop it when:** the release contains the commit.
+
+### 0015-rustynes-retry-record-leak.patch
+
+- **Source:** RustyNES, not upstream. Worth reporting to them: upstream's
+  `5af87f6` has the same leak in both functions.
+- **Files:** `src/rc_client.c`
+- **Why:** an unlock or a leaderboard entry that waits to be sent again owns the
+  record that scheduled it. If the next request cannot be built, which happens
+  when the user has logged out in the meantime, the data was freed (the
+  leaderboard half since 0006) and the record was not.
+- **Test:** `src/regressions.rs`: `a_retry_after_logout_is_dropped` (the leak
+  itself shows only under a leak sanitizer).
+- **Drop it when:** upstream frees the record there itself.
+
+### 0016-rustynes-copy-memrefs-error-check.patch
+
+- **Source:** RustyNES, not upstream. It completes 0003 in one function.
+- **Files:** `src/rcheevos/alloc.c`
+- **Why:** while the addresses of a rich presence macro are copied, a failed
+  allocation of a combined address was used as the base of a member access, and
+  the loop went on to the next one. The member is the first, so the result was
+  another null pointer and nothing was written through it; it is undefined all
+  the same.
+- **Test:** none in the crate, as for 0003. The harness of 0003, given macros that
+  combine six addresses, reported it at 36 of 1,094 allocations before and at
+  none after.
+- **Drop it when:** upstream checks both places itself.
+
+### 0017-rustynes-float-out-of-range.patch
+
+- **Source:** RustyNES, not upstream. It completes 0011.
+- **Files:** `src/rcheevos/value.c`
+- **Why:** 0011 defines the conversion of negative numbers. NaN, infinity and
+  numbers beyond 64 bits were still undefined, and the signed conversion beyond
+  32 bits too. A definition can read four bytes of RAM as a floating point
+  number, so a game can produce them. x86-64 and 64-bit ARM differ; both now give
+  what x86-64 gave, so nothing changes on a PC.
+- **Test:** `src/regressions.rs`:
+  `a_float_no_integer_can_hold_reads_the_same_everywhere` and the last rows of
+  `a_negative_float_wraps_when_read_as_unsigned` (they can fail only on ARM, or
+  with `-fsanitize=float-cast-overflow`).
+- **Drop it when:** upstream defines these conversions itself.
 
 ## Every upstream commit since v12.5.0
 

@@ -49,12 +49,11 @@ fn read_tree(root: &Path) -> Tree {
 
 /// The patch files, in the order they were applied: `(name, text)`.
 fn patches() -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = read_tree(&vendor().join("patches"))
+    // A `BTreeMap`, so already sorted by name.
+    read_tree(&vendor().join("patches"))
         .into_iter()
         .map(|(name, bytes)| (name, String::from_utf8(bytes).unwrap()))
-        .collect();
-    out.sort();
-    out
+        .collect()
 }
 
 /// The hash list: path to lower-case hex SHA-256.

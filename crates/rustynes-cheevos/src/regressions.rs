@@ -330,7 +330,7 @@ fn a_progress_chunk_cannot_read_beyond_itself() {
         if id == b"DONE" || id == b"MREF" {
             continue;
         }
-        for keep in (0..payload.len()).step_by(4) {
+        for keep in 0..payload.len() {
             let mut cut = parts.clone();
             cut[i].1.truncate(keep);
             let forged = assemble(&blob[..4], &cut);
@@ -591,17 +591,48 @@ fn a_long_unknown_macro_name_does_not_copy_the_stack() {
 /// record and cost nothing; one with a long text leaked it. Twenty unlocks with
 /// a 1 MiB reply each show it in glibc's own count of bytes in use.
 ///
+/// That count covers the whole process and the other tests allocate megabytes
+/// at the same time, so the measurement runs in a process of its own: this test
+/// starts its own executable again, for this test alone.
+///
 /// The same patch frees the reply to a leaderboard entry, and 0010 frees the
 /// ping request; those two were checked with a leak sanitizer only.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn replies_to_unlocks_are_freed() {
+    const CHILD: &str = "RUSTYNES_CHEEVOS_LEAK_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        measure_replies_to_unlocks();
+        return;
+    }
+    let name = std::thread::current()
+        .name()
+        .expect("a test's name")
+        .to_owned();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--test-threads=1", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "{}\n{text}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn measure_replies_to_unlocks() {
     const UNLOCKS: usize = 20;
     const REPLY: usize = 1 << 20;
     fn in_use() -> usize {
-        // SAFETY: `mallinfo2` only reads the allocator's counters.
-        let info = unsafe { libc::mallinfo2() };
-        info.uordblks + info.hblkhd
+        // `mallinfo` and not `mallinfo2`, which needs glibc 2.33. Its counters
+        // are 32-bit, far above the 20 MiB in question.
+        // SAFETY: it only reads the allocator's counters.
+        let info = unsafe { libc::mallinfo() };
+        usize::try_from(info.uordblks).unwrap() + usize::try_from(info.hblkhd).unwrap()
     }
 
     let list: Vec<String> = (0..UNLOCKS)
@@ -620,15 +651,15 @@ fn replies_to_unlocks_are_freed() {
     let mut client = loaded(&server, &[0]);
     frames(&mut client, &[0], 4);
     let before = in_use();
-    run_until(&mut client, &[1], "every unlock is sent", |_| {
+    frames(&mut client, &[1], 1);
+    // One worker answers in order, so when this login's reply has been handled
+    // all replies to the unlocks before it have been too.
+    login(&mut client).unwrap();
+    let sent = {
         let st = server.lock().unwrap();
-        st.seen.iter().filter(|m| *m == "awardachievement").count() == UNLOCKS
-    });
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(500) {
-        client.poll_http_completions();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+        st.seen.iter().filter(|m| *m == "awardachievement").count()
+    };
+    assert_eq!(sent, UNLOCKS, "every unlock was sent before the login");
     let grown = in_use().saturating_sub(before);
     assert!(
         grown < UNLOCKS * REPLY / 2,
@@ -652,23 +683,34 @@ fn a_negative_float_wraps_when_read_as_unsigned() {
         kind: std::os::raw::c_char,
     }
     const UNSIGNED: std::os::raw::c_char = 1; // RC_VALUE_TYPE_UNSIGNED
+    const SIGNED: std::os::raw::c_char = 2; // RC_VALUE_TYPE_SIGNED
     const FLOAT: std::os::raw::c_char = 3; // RC_VALUE_TYPE_FLOAT
     unsafe extern "C" {
         fn rc_typed_value_convert(value: *mut TypedValue, new_type: std::os::raw::c_char);
     }
-    for (float, wanted) in [
-        (-1.0f32, u32::MAX),
-        (-2.5, u32::MAX - 1),
-        (3.75, 3),
-        (4_000_000_000.0, 4_000_000_000),
+    // The last rows are 0017 (ours): no integer of either kind holds them, and
+    // the result is the one x86-64 always gave.
+    const LOWEST: u32 = 0x8000_0000;
+    for (float, to, wanted) in [
+        (-1.0f32, UNSIGNED, u32::MAX),
+        (-2.5, UNSIGNED, u32::MAX - 1),
+        (3.75, UNSIGNED, 3),
+        (4_000_000_000.0, UNSIGNED, 4_000_000_000),
+        (-2.5, SIGNED, u32::MAX - 1),
+        (1e20, UNSIGNED, 0),
+        (f32::NEG_INFINITY, UNSIGNED, 0),
+        (f32::NAN, UNSIGNED, 0),
+        (4_000_000_000.0, SIGNED, LOWEST),
+        (f32::INFINITY, SIGNED, LOWEST),
+        (f32::NAN, SIGNED, LOWEST),
     ] {
         let mut value = TypedValue {
             bits: float.to_bits(),
             kind: FLOAT,
         };
         // SAFETY: `TypedValue` mirrors the C struct.
-        unsafe { rc_typed_value_convert(&raw mut value, UNSIGNED) };
-        assert_eq!(value.bits, wanted, "{float}");
+        unsafe { rc_typed_value_convert(&raw mut value, to) };
+        assert_eq!(value.bits, wanted, "{float} to type {to}");
     }
 }
 
@@ -747,4 +789,70 @@ fn a_function_reference_is_unsupported() {
     ));
     let mut client = loaded(&server, &[]);
     assert_eq!(state_of(&mut client, 5501), Some(3));
+}
+
+// ---- 0015 (ours) -----------------------------------------------------------
+
+/// An unlock and a leaderboard entry wait to be sent again, and the user logs
+/// out. The next attempt cannot be built without a user and is dropped, and the
+/// record that had scheduled it leaked. Only a leak sanitizer sees that; this
+/// also checks that nothing is sent for a user who has logged out.
+#[test]
+fn a_retry_after_logout_is_dropped() {
+    let board = r#"{"ID":77,"Title":"L","Description":"d","Mem":"STA:0xH0001=1::CAN:0=1::SUB:0xH0001=2::VAL:0xH0000","Format":"VALUE","LowerIsBetter":false,"Hidden":false}"#;
+    let server = server_for(&game(&achievement("0xH0000=1"), board, ""));
+    for name in ["awardachievement", "submitlbentry"] {
+        server
+            .lock()
+            .unwrap()
+            .replies
+            .insert(name, (b"busy".to_vec(), 503));
+    }
+    let sent = |name: &str| {
+        let st = server.lock().unwrap();
+        st.seen.iter().filter(|m| *m == name).count()
+    };
+    let mut client = client_with(&server);
+    client.set_hardcore_enabled(true); // casual mode submits no entries
+    login(&mut client).unwrap();
+    load(&mut client, &[0, 0]).unwrap();
+    frames(&mut client, &[0, 0], 4);
+    frames(&mut client, &[0, 1], 2);
+    // The first retry is immediate, the second is scheduled a second later.
+    run_until(&mut client, &[1, 2], "both are waiting for a retry", |_| {
+        sent("awardachievement") == 2 && sent("submitlbentry") == 2
+    });
+    // Handle the replies to those first retries, which schedules the second.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(200) {
+        client.poll_http_completions();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    client.logout();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(1500) {
+        client.poll_http_completions();
+        client.idle(&mut |_| 0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((sent("awardachievement"), sent("submitlbentry")), (2, 2));
+}
+
+// ---- 0017 (ours) -----------------------------------------------------------
+
+/// A definition can read four bytes of memory as a floating point number, so a
+/// game's RAM decides whether that is a number an integer can hold. Casting one
+/// that is not (1e20 here, infinity, NaN) is undefined in C, and 64-bit ARM
+/// gives another integer than x86-64. As with 0011, only such a machine or
+/// `-fsanitize=float-cast-overflow` can fail this.
+#[test]
+fn a_float_no_integer_can_hold_reads_the_same_everywhere() {
+    let script = r"Lookup:L\n0=zero\n*=other\n\nDisplay:\n@L(fF0000)";
+    let server = server_for(&game(&achievement("0xH0005=1"), "", script));
+    for value in [1e20f32, -1e20, f32::INFINITY, f32::NEG_INFINITY] {
+        let ram = value.to_le_bytes();
+        let mut client = loaded(&server, &ram);
+        frames(&mut client, &ram, 2);
+        assert_eq!(client.rich_presence(), "zero", "{value}");
+    }
 }
