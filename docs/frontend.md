@@ -3699,8 +3699,12 @@ resolved mirroring/DIP live in the save-state, rollback stays consistent — the
 same contract as the game-DB. Edited from **Tools → ROM Database**: the editor's
 DIP-switch section (shown for Vs. System carts) exposes the 8 DIP bits with
 numbered switches, applies edits live via `set_vs_dip`, and persists them to the
-config-dir overlay (atomic temp-file + rename; an inert overlay deletes the
-file). See [ADR 0019](adr/0019-per-game-config-overlay.md) for the
+config-dir overlay (atomic temp-file + rename). That edit
+(`per_game::edit_overlay`) starts from what the file holds, keys this version does
+not know included, and deletes the file only when nothing at all is left in it; a
+file that does not parse is refused and left as it is. Until v3.8.2 a file was
+deleted once it had no overrides and no DIP, with any shader choice, notes and
+reserved blocks in it. See [ADR 0019](adr/0019-per-game-config-overlay.md) for the
 precedence/firewall decision.
 
 ## Lua Script console (`scripting` feature, native-only)

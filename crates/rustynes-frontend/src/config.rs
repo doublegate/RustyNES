@@ -2471,7 +2471,7 @@ impl Config {
     /// v3.7.2 — `None` in this crate's unit tests (`cfg(test)`), so no test
     /// can reach the developer's real data directory through it: battery
     /// saves, cheats, RA progress, the per-game overlays
-    /// (`per_game::save_overlay`) and the script data folder all hang off it.
+    /// (`per_game::edit_overlay`) and the script data folder all hang off it.
     /// A test that needs a data directory passes a tempdir explicitly.
     ///
     /// Outside unit tests, a non-empty [`DATA_DIR_ENV`]

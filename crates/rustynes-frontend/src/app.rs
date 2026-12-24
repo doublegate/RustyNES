@@ -2412,20 +2412,7 @@ impl App {
         apply_load_time_header_overrides(&mut bytes, Some(path));
         let rom_crc = crate::game_db::rom_crc32(&bytes);
         let per_game = rom_crc.and_then(|crc| crate::per_game::resolve(crc, Some(path)));
-        // v2.1.9 B6 — per-game shader preset. A named preset in the per-game
-        // overlay is resolved against the user preset bank (then the built-ins)
-        // and applied to the live shader stack, so a game can auto-select a CRT
-        // look on load. Presentation-only: `None` / unknown-name applies nothing,
-        // so the default load path stays byte-identical (and the core untouched).
-        if let Some(name) = per_game.as_ref().and_then(|c| c.shader_preset.as_deref())
-            && let Some(stack) = self.config.graphics.shader_presets.resolve(name)
-        {
-            self.config.graphics.shader_stack = stack;
-            if let Some(gfx) = self.gfx.as_mut() {
-                gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
-                gfx.apply_shader_stack(&self.config.graphics.shader_stack);
-            }
-        }
+        self.apply_per_game_shader(per_game.as_ref());
         let sample_rate = self.audio.as_ref().map_or(44_100, |a| a.sample_rate);
         // v2.2.0 — a Famicom Disk System `.fds` image needs the disksys.rom
         // BIOS + the writable-disk save path; the standard cartridge `.nes`
@@ -2762,6 +2749,25 @@ impl App {
             debugger.set_cheat_persist(dir.clone(), rom_sha256, loaded.genie, loaded.raw);
         }
         raw
+    }
+
+    /// v2.1.9 B6 — per-game shader preset. A named preset in the per-game
+    /// overlay is resolved against the user preset bank (then the built-ins)
+    /// and applied to the live shader stack, so a game can auto-select a CRT
+    /// look on load. Presentation-only: `None` / unknown-name applies nothing,
+    /// so the default load path stays byte-identical (and the core untouched).
+    /// For the menu load and, since v3.8.2, the ROM given on the command line.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_per_game_shader(&mut self, per_game: Option<&crate::per_game::PerGameConfig>) {
+        if let Some(name) = per_game.and_then(|c| c.shader_preset.as_deref())
+            && let Some(stack) = self.config.graphics.shader_presets.resolve(name)
+        {
+            self.config.graphics.shader_stack = stack;
+            if let Some(gfx) = self.gfx.as_mut() {
+                gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
+                gfx.apply_shader_stack(&self.config.graphics.shader_stack);
+            }
+        }
     }
 
     /// Run the HD-pack compositor on the captured frame, for both render
@@ -11263,6 +11269,7 @@ impl App {
             let per_game = crate::game_db::rom_crc32(&self.rom_bytes)
                 .and_then(|crc| crate::per_game::resolve(crc, self.startup_rom_path.as_deref()));
             apply_per_game_overlay(&mut nes, per_game.as_ref());
+            self.apply_per_game_shader(per_game.as_ref());
         }
         // v2.9.8 — every power-on setting and the persisted cheats go onto the
         // console BEFORE it is installed, as on the menu load path (see
@@ -11354,6 +11361,9 @@ impl App {
         if let Some(thread) = self.emu_thread.as_ref() {
             thread.control().set_has_rom(true);
         }
+        // v3.8.2 — and its HD pack, which only a menu load brought in before.
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        self.maybe_load_hd_pack_for_rom();
         // v1.0.0 — a new ROM was loaded: drop the Save-States manager's cached
         // thumbnail textures so the next open rebuilds for the new game (and
         // the old game's GPU textures are freed).
@@ -14150,6 +14160,38 @@ mod tests {
         let mut app = app_with_hd_pack(dir.path());
         assert!(!app.load_hd_pack_from_path(&dir.path().join("absent")));
         gone(&app, "failed");
+    }
+
+    /// v3.8.2 (S4.8) — a ROM given on the command line gets the shader and the HD
+    /// pack chosen for it, as one opened from the menu does. `finish_start_nes`
+    /// needs an event loop, so that it asks for them is read from the source.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_startup_rom_gets_its_per_game_look() {
+        let mut app = test_app(None);
+        let before = app.config.graphics.shader_stack.clone();
+        let mut cfg = crate::per_game::PerGameConfig::default();
+        app.apply_per_game_shader(Some(&cfg));
+        cfg.shader_preset = Some("no such preset".into());
+        app.apply_per_game_shader(Some(&cfg));
+        assert_eq!(
+            app.config.graphics.shader_stack, before,
+            "nothing asked for"
+        );
+        cfg.shader_preset = Some("CRT-Royale".into());
+        let wanted = app.config.graphics.shader_presets.resolve("CRT-Royale");
+        assert!(wanted.is_some() && wanted.as_ref() != Some(&before));
+        app.apply_per_game_shader(Some(&cfg));
+        assert_eq!(Some(&app.config.graphics.shader_stack), wanted.as_ref());
+
+        let start = include_str!("app.rs")
+            .split("\n    fn finish_start_nes(")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("there");
+        for call in ["apply_per_game_shader(", "maybe_load_hd_pack_for_rom("] {
+            assert_eq!(start.matches(call).count(), 1, "{call}");
+        }
     }
 
     /// v3.7.2 — a test-built `App` has no config destination, and the paths
