@@ -56,7 +56,6 @@ under `src/client/`), so expect the paths to change.
 
 ## The patches
 
-
 ### 0001-rcheevos-554-bound-progress-chunks.patch
 
 - **Upstream:**
@@ -72,7 +71,6 @@ under `src/client/`), so expect the paths to change.
   `a_progress_chunk_cannot_read_beyond_itself`,
   `a_huge_progress_chunk_size_is_refused`.
 - **Drop it when:** the release contains the commit.
-
 
 ### 0002-rcheevos-553-reject-arrays-of-primitives.patch
 
@@ -90,7 +88,6 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`:
   `an_array_of_numbers_is_not_an_array_of_achievements`.
 - **Drop it when:** the release contains the commit.
-
 
 ### 0003-rcheevos-559-survive-failed-allocation.patch
 
@@ -115,7 +112,6 @@ under `src/client/`), so expect the paths to change.
   crashes before, 0 after.
 - **Drop it when:** the release contains the commit.
 
-
 ### 0004-rcheevos-568-memref-capacity-overflow.patch
 
 - **Upstream:**
@@ -132,7 +128,6 @@ under `src/client/`), so expect the paths to change.
   fix and is left out.
 - **Test:** `src/regressions.rs`: `a_definition_with_33000_addresses_loads`.
 - **Drop it when:** the release contains the commit.
-
 
 ### 0005-rustynes-null-definition-guard.patch
 
@@ -151,7 +146,6 @@ under `src/client/`), so expect the paths to change.
   `a_definition_with_65600_addresses_is_unsupported_not_a_crash`.
 - **Drop it when:** upstream checks the parse state there itself.
 
-
 ### 0006-rcheevos-570-null-checks.patch
 
 - **Upstream:**
@@ -169,7 +163,6 @@ under `src/client/`), so expect the paths to change.
   `the_last_unlock_may_be_confirmed_after_the_game_is_closed`.
 - **Drop it when:** the release contains the commit.
 
-
 ### 0007-rcheevos-577-null-strings-and-json-depth.patch
 
 - **Upstream:**
@@ -185,7 +178,6 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`: `a_null_title_or_definition_is_refused`,
   `a_null_author_still_loads`, `a_deeply_nested_reply_is_refused`.
 - **Drop it when:** the release contains the commit.
-
 
 ### 0008-rcheevos-569-unknown-macro-bound.patch
 
@@ -204,7 +196,6 @@ under `src/client/`), so expect the paths to change.
   `a_long_unknown_macro_name_does_not_copy_the_stack`.
 - **Drop it when:** the release contains the commit.
 
-
 ### 0009-rcheevos-581-free-award-and-submit-responses.patch
 
 - **Upstream:**
@@ -219,7 +210,6 @@ under `src/client/`), so expect the paths to change.
   the leaderboard half has no test).
 - **Drop it when:** the release contains the commit.
 
-
 ### 0010-rcheevos-584-free-ping-and-avatar-requests.patch
 
 - **Upstream:**
@@ -233,7 +223,6 @@ under `src/client/`), so expect the paths to change.
 - **Test:** none: the ping runs on a two-minute clock. Checked with a leak
   sanitizer: 20 pings leaked 20 buffers before, and none after.
 - **Drop it when:** the release contains the commit.
-
 
 ### 0011-rcheevos-582-negative-float-to-unsigned.patch
 
@@ -250,7 +239,6 @@ under `src/client/`), so expect the paths to change.
   with `-fsanitize=float-cast-overflow`).
 - **Drop it when:** the release contains the commit.
 
-
 ### 0012-rcheevos-586-chain-values-after-restore.patch
 
 - **Upstream:**
@@ -265,7 +253,6 @@ under `src/client/`), so expect the paths to change.
   `restored_progress_does_not_award_a_chained_condition`.
 - **Drop it when:** the release contains the commit.
 
-
 ### 0013-rcheevos-588-hex-operand-overread.patch
 
 - **Upstream:**
@@ -278,7 +265,6 @@ under `src/client/`), so expect the paths to change.
   `a_definition_ending_in_a_hex_marker_is_refused` (it can fail only with an
   address sanitizer).
 - **Drop it when:** the release contains the commit.
-
 
 ### 0014-rcheevos-595-function-operands.patch
 
@@ -293,3 +279,57 @@ under `src/client/`), so expect the paths to change.
   trigger before.
 - **Test:** `src/regressions.rs`: `a_function_reference_is_unsupported`.
 - **Drop it when:** the release contains the commit.
+
+## Every upstream commit since v12.5.0
+
+All 44 commits on upstream's `develop` branch after v12.5.0, read on 2026-12-24
+at `5af87f6`. "Compiled" is whether `build.rs` compiles code the commit changes;
+"reachable" is whether a client for NES and FDS games, used as RustyNES uses it,
+can run it. Upstream had no newer release on that date.
+
+| Commit | What it changes | Compiled | Reachable | Decision |
+| --- | --- | --- | --- | --- |
+| `e904fc4` #548 | libretro helper: a core that exposes part of a memory region | no (not vendored) | no | leave |
+| `ea43799` #549 | compatibility shims for Wii, Vita, Switch | yes | no | leave: other platforms |
+| `ca7746b` #532 | rename: core/unofficial to promoted/unpromoted | yes | yes | leave: rename |
+| `e3f7b7d` #538 | memory callback type inside the runtime | yes | yes | leave: restructuring |
+| `f06b14a` #544 | unpromoted leaderboards | yes | yes | leave: new feature |
+| `f87c0de` #547 | rename: softcore to casual | yes | yes | leave: rename, and players see it |
+| `e9a6d58` #554 | bounds on progress data | yes | yes | **take**, 0001 |
+| `c0a3ebd` #553 | arrays of primitives in replies | yes | yes | **take**, 0002 |
+| `683197d` #552 | moves the source folders | yes | yes | leave: restructuring |
+| `aed817f` #557 | makes the runtime's types internal | yes | yes | leave: restructuring |
+| `23bcf47` #556 | Visual Studio projects | no | no | leave |
+| `116d018` #560 | a check script for the moved folders | no | no | leave |
+| `e3e7e86` #559 | failed allocations while parsing | yes | only when memory runs out; part of 0004 and 0005 | **take**, 0003 |
+| `c3ada94` #555 | size overflow in disc hashing | no (`RC_HASH_NO_DISC`) | no: FDS images are hashed from memory, by `hash_rom.c` | leave |
+| `dfdc64e` #561 | warnings with `-ffast-math` | yes | no: we do not build with it | leave |
+| `bbc79b5` #563 | splits `rc_client.c` | yes | yes | leave: restructuring |
+| `ce4b22c` #565 | PlayStation 3 mutexes | yes | no | leave |
+| `47719d3` #566 | FM Towns | yes | no | leave: new console |
+| `6d897b4` #568 | more than 65,535 addresses | yes | yes | **take**, 0004; needs 0003, and 0005 of ours |
+| `cab7f7f` #569 | lookup tables built balanced; one bound | yes | the bound: latent | **take one hunk**, 0008; the rest is speed |
+| `db8ca2e` #570 | null checks in `rc_client` | yes | yes | **take**, 0006 |
+| `918ba6d` #572 | overflow in `rc_client_get_user_agent_clause` | no: the lines are inside `RC_CLIENT_SUPPORTS_EXTERNAL` | no, and RustyNES never calls the function | leave |
+| `0aea57b` | a define in disc hashing | no | no | leave |
+| `284de96` #573 | unlock times in Encore mode | yes | no: Encore is off and RustyNES has no switch for it | leave; take it if Encore is ever offered |
+| `50de7c6` #576 | bounds in CD hashing | no (`RC_HASH_NO_DISC`) | no | leave |
+| `8409479` #577 | null strings, nesting depth | yes | yes | **take**, 0007 |
+| `8ffa4bc` #578 | challenge sets were called bonus sets | yes | no: RustyNES does not read a set's type | leave |
+| `523497c` #575 | Atari 5200 | yes | no | leave: new console |
+| `eea6461` #574 | shows "0/10" where progress is zero | yes | yes | leave: a change of display, not a defect |
+| `2b51845` #564 | Zeebo | no | no | leave: new console |
+| `a1ba160` #579 | a false warning of the definition checker | yes | no: only authoring tools call it | leave |
+| `f4abfca` #581 | leaks in two replies | yes | yes | **take**, 0009 |
+| `d3c55b9` #582 | negative float to unsigned | yes | yes, on ARM | **take**, 0011 |
+| `5286827` | comment and casts after #582, tests | yes | yes | leave: no change of behaviour |
+| `094616b` #584 | leaks in two requests | yes | yes | **take**, 0010 |
+| `d4e50f2` #586 | chained conditions after a restore | yes | yes | **take**, 0012 |
+| `5a109c7` | comments | yes | no | leave |
+| `7bf24a8` #592 | byte order on big-endian hosts, in code of #538 | no: v12.5.0 does not have it | no | leave |
+| `9b76564` #587 | unpromoted leaderboards when they are off | no: needs #544 | no | leave |
+| `1d15e5c` #588 | one-byte read past a definition | yes | yes | **take**, 0013 |
+| `14c0278` #590 | error fields of replies in one place, new error codes | yes | yes | leave: restructuring |
+| `1376722` #591 | hashing by algorithm instead of console | yes | yes | leave: restructuring; the NES and FDS hash is the same |
+| `cc50faf` #593 | big-endian CI | no | no | leave |
+| `5af87f6` #595 | unfinished function operands | yes | yes | **take**, 0014 |
