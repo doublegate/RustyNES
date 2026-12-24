@@ -131,7 +131,7 @@ v2.8.0 → v0.9.7; the synthesis itself = **v1.0.0**.
   - v3.1.0 "Bellwether" (2026-10-08): options, emphasis, the AccuracyCoin re-sync;
   - v3.2.0 to v3.8.0: oracle themes alongside MiSTer phases F1-F4, the MiSTer features verified in simulation;
   - v3.8.1 "Whetstone" (2026-12-23): the MiSTer core's Disk System same-cycle races (`T-MISTER-FDS-SAME-CYCLE-RACES`) and the other RTL defects found by review, known limits of v3.8.0, with new bitstreams; and everything else that did not block v3.8.0, in six sprints (S0 scope and salvage to S5 figures and documents) and a release gate ([`plans/v3.8.1-plan.md`](plans/v3.8.1-plan.md); tickets under "Tickets for v3.8.1" below);
-  - v3.8.2 (in progress): the ghost race made right (its speed, and no wrong ghost), and the two outside audits of both projects acted on, with RetroAchievements checked against upstream and new MiSTer bitstreams ([`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md));
+  - v3.8.2 (in progress): the ghost race made right (its speed, and no wrong ghost), and the two outside audits of both projects acted on, with RetroAchievements checked against upstream and new MiSTer bitstreams ([`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md); its row numbers, such as 3.8.2-S1.3, are the stable IDs of its work);
   - v3.9.0: the MiSTer RTL feature freeze and RC pair, mobile signing set up, and v4.0 preparation;
   - the hardware release, the last v3.9.x: the board session on that pair and the mobile device run, then the store listings; numbered after the session, no later than v4.0.0, with no feature RTL;
   - **v4.0.0**: the remaining public enums `#[non_exhaustive]`, plus MiSTer feature parity.
