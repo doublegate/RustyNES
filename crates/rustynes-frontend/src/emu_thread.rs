@@ -1068,8 +1068,6 @@ fn elevate_thread_priority() {
     // return an error code we inspect, never write through our pointers
     // beyond the `sched_param` we own here.
     let rr = unsafe {
-        // Low RR priority: above all SCHED_OTHER, below typical audio RT.
-        const EMU_RT_PRIORITY: libc::c_int = 5;
         let param = libc::sched_param {
             sched_priority: EMU_RT_PRIORITY,
         };
@@ -1180,6 +1178,11 @@ fn elevate_thread_priority() {
 #[allow(clippy::missing_const_for_fn)]
 fn elevate_thread_priority() {}
 
+/// The emulation thread's `SCHED_RR` priority: low, so above all `SCHED_OTHER` and
+/// below typical real-time audio.
+#[cfg(target_os = "linux")]
+const EMU_RT_PRIORITY: libc::c_int = 5;
+
 /// Best-effort priority for the ghost's thread (`race`), one step below what
 /// [`elevate_thread_priority`] asks for the emulation thread: the player's console
 /// wins wherever the two have to share a core, and other programs do not starve the
@@ -1193,12 +1196,23 @@ fn elevate_thread_priority() {}
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 pub(crate) fn raise_ghost_priority() -> bool {
-    let param = libc::sched_param { sched_priority: 4 };
-    // SAFETY: both act on the CALLING thread (pid/who 0) with valid arguments, read
-    // `param`, which outlives the call, and return an error code; refused, the
+    // The emulation thread's first, then one below, which is always allowed. Where the
+    // first is refused the emulation thread did not get it either, and a real-time
+    // ghost would go before the player's console.
+    let (emu, ghost) = (
+        libc::sched_param {
+            sched_priority: EMU_RT_PRIORITY,
+        },
+        libc::sched_param {
+            sched_priority: EMU_RT_PRIORITY - 1,
+        },
+    );
+    // SAFETY: all act on the CALLING thread (pid/who 0) with valid arguments, read a
+    // `sched_param` that outlives the call, and return an error code; refused, the
     // thread stays as it was.
     unsafe {
-        let real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const param) == 0;
+        let real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const emu) == 0
+            && libc::sched_setscheduler(0, libc::SCHED_RR, &raw const ghost) == 0;
         if !real_time {
             libc::setpriority(libc::PRIO_PROCESS, 0, -8);
         }

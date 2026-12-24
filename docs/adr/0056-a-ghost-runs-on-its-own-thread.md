@@ -33,7 +33,9 @@ only thing the race takes from it is the player's sprites of each frame.
    ghost is back at the race's own frame once the worker has caught up. A late frame
    is never drawn on another one.
 4. **Before the race** the game is held, picture dimmed, until the first block is
-   there, for two seconds at most.
+   there, for two seconds at most. One frame advance at that moment is the exception to
+   rule 3: the game is paused and the player asked for exactly that frame, so it waits
+   for the block there and then, under the lock, with the same limit.
 5. **Priority.** Where the machine has eight or more hardware threads the worker asks for
    a priority just below the emulation thread's (on Linux; elsewhere the normal one is
    the next below), so that other programs do not starve it and the player's console
