@@ -2281,6 +2281,8 @@ and the feature-off build is byte-identical).
   by its 16 bytes, the two keys the loader has. A redraw with the Builder on takes
   the emulator lock instead of the lock-free picture, and both render branches feed
   it (`App::snapshot_hd_inputs`). A cancelled or failed save keeps the capture.
+  The capture belongs to the game it was started in: with another one loaded, or
+  none, it waits, can still be saved, and goes on when its own game is back.
   Before v3.8.2 it captured nothing in the default build unless a pack was loaded,
   nor with a tool panel open, and its packs did nothing in CHR-ROM games.
 - **HD-pack per-pixel inspector (A4)** — **Tools → HD Pack → Pixel Inspector**

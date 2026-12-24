@@ -101,6 +101,11 @@ pub struct HdPackBuilder {
     tiles: Vec<CapturedTile>,
     /// Where each tile is in `tiles`.
     index: HashMap<TileId, usize>,
+    /// The game the recording was started in (`Nes::rom_sha256`): a pack is for
+    /// one game.
+    rom: [u8; 32],
+    /// That game is the one loaded.
+    active: bool,
     /// Number of frames observed (informational; surfaced in the manifest).
     frames: u64,
     /// The hi-res scale to declare in `hires.txt`. Recording captures 1x native
@@ -109,22 +114,32 @@ pub struct HdPackBuilder {
     scale: u32,
 }
 
-impl Default for HdPackBuilder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl HdPackBuilder {
-    /// Create an empty recorder with the default declared scale of 1.
+    /// Create an empty recorder for the game `rom`, with the default declared
+    /// scale of 1.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(rom: [u8; 32]) -> Self {
         Self {
             tiles: Vec::new(),
             index: HashMap::new(),
+            rom,
+            active: true,
             frames: 0,
             scale: 1,
         }
+    }
+
+    /// The loaded game changed to `rom`, `None` when it was closed. v3.8.2: in
+    /// another game the recorder waits, with what it has, and it goes on when its
+    /// own is loaded again. It used to put both games' tiles in one pack.
+    pub fn rom_changed(&mut self, rom: Option<&[u8; 32]>) {
+        self.active = rom == Some(&self.rom);
+    }
+
+    /// Whether the recorder is taking frames.
+    #[must_use]
+    pub const fn active(&self) -> bool {
+        self.active
     }
 
     /// Number of distinct tiles captured so far.
@@ -158,7 +173,7 @@ impl HdPackBuilder {
     ) {
         // Guard against a short/missing buffer (e.g. a black no-ROM frame).
         let want = NES_W as usize * NES_H as usize;
-        if framebuffer.len() < want * 4 || tiles.len() < want {
+        if !self.active || framebuffer.len() < want * 4 || tiles.len() < want {
             return;
         }
         self.frames = self.frames.wrapping_add(1);
@@ -375,7 +390,7 @@ mod tests {
 
     #[test]
     fn captures_distinct_tiles_once() {
-        let mut b = HdPackBuilder::new();
+        let mut b = HdPackBuilder::new([0; 32]);
         let (fb, ts) = synth_frame(&[
             (0, 0, 0x0000, [255, 0, 0, 255]),
             (1, 0, 0x0010, [0, 255, 0, 255]),
@@ -397,14 +412,14 @@ mod tests {
 
     #[test]
     fn empty_recording_errors_on_write() {
-        let b = HdPackBuilder::new();
+        let b = HdPackBuilder::new([0; 32]);
         let dir = std::env::temp_dir().join("rustynes-hdpack-builder-empty-test");
         assert!(matches!(b.write_pack(&dir), Err(BuilderError::Empty)));
     }
 
     #[test]
     fn manifest_has_one_tile_rule_per_capture() {
-        let mut b = HdPackBuilder::new();
+        let mut b = HdPackBuilder::new([0; 32]);
         let (fb, ts) = synth_frame(&[
             (0, 0, 0x0000, [255, 0, 0, 255]),
             (1, 0, 0x0010, [0, 255, 0, 255]),
@@ -434,7 +449,7 @@ mod tests {
     #[test]
     fn round_trip_pack_loads_back() {
         // Capture a tiny pack, write it, and confirm the loader parses it.
-        let mut b = HdPackBuilder::new();
+        let mut b = HdPackBuilder::new([0; 32]);
         let (fb, ts) = synth_frame(&[
             (0, 0, 0x0000, [10, 20, 30, 255]),
             (1, 0, 0x0010, [40, 50, 60, 255]),
@@ -463,7 +478,7 @@ mod tests {
 
     #[test]
     fn short_framebuffer_is_ignored() {
-        let mut b = HdPackBuilder::new();
+        let mut b = HdPackBuilder::new([0; 32]);
         // A too-short buffer (e.g. a black no-ROM present) must be a no-op.
         b.observe(&[0u8; 16], &[HdTileSource::default(); 4], |_| 0);
         assert_eq!(b.tile_count(), 0);

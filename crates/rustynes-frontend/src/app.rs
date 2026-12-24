@@ -2772,8 +2772,12 @@ impl App {
     /// Builder counts too. With the emulation thread and no pack loaded it was
     /// never shown a frame, and captured nothing.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    const fn hd_in_use(&self) -> bool {
-        self.hd_compositor.is_some() || self.hd_pack_builder.is_some()
+    fn hd_in_use(&self) -> bool {
+        self.hd_compositor.is_some()
+            || self
+                .hd_pack_builder
+                .as_ref()
+                .is_some_and(crate::hdpack_builder::HdPackBuilder::active)
     }
 
     /// Copy what the HD-pack compositor and the HD-Pack Builder read of the
@@ -2856,8 +2860,15 @@ impl App {
         self.hd_compositor = None;
         self.present_hd_tiles.clear();
         self.present_chr_snapshot.clear();
-        self.emu.lock().drop_hd_pack();
-        // On again if the Builder still records.
+        {
+            let mut emu = self.emu.lock();
+            emu.drop_hd_pack();
+            // Every change of game comes through here.
+            if let Some(builder) = self.hd_pack_builder.as_mut() {
+                builder.rom_changed(emu.nes.as_ref().map(rustynes_core::Nes::rom_sha256));
+            }
+        }
+        // On again if the Builder records on.
         self.sync_hd_capture();
     }
 
@@ -3017,13 +3028,14 @@ impl App {
         if self.hd_pack_builder.is_some() {
             return;
         }
-        if self.emu.lock().nes.is_none() {
+        let rom = self.emu.lock().nes.as_ref().map(|nes| *nes.rom_sha256());
+        let Some(rom) = rom else {
             self.ui.set_status(crate::ui_shell::StatusMessage::error(
                 "Load a ROM before building an HD pack".to_string(),
             ));
             return;
-        }
-        self.hd_pack_builder = Some(crate::hdpack_builder::HdPackBuilder::new());
+        };
+        self.hd_pack_builder = Some(crate::hdpack_builder::HdPackBuilder::new(rom));
         self.sync_hd_capture();
         self.ui.set_status(StatusMessage::info(
             "HD-Pack Builder recording — play through the scenes you want to capture".to_string(),
@@ -12622,7 +12634,9 @@ impl ApplicationHandler<AppEvent> for App {
                             Self::snapshot_hd_inputs(
                                 emu,
                                 self.hd_compositor.as_ref(),
-                                self.hd_pack_builder.is_some(),
+                                self.hd_pack_builder
+                                    .as_ref()
+                                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
                                 &mut self.present_hd_tiles,
                                 &mut self.present_chr_snapshot,
                                 &mut self.present_watched_mem,
@@ -13023,7 +13037,9 @@ impl ApplicationHandler<AppEvent> for App {
                             Self::snapshot_hd_inputs(
                                 emu,
                                 self.hd_compositor.as_ref(),
-                                self.hd_pack_builder.is_some(),
+                                self.hd_pack_builder
+                                    .as_ref()
+                                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
                                 &mut self.present_hd_tiles,
                                 &mut self.present_chr_snapshot,
                                 &mut self.present_watched_mem,
@@ -14271,7 +14287,9 @@ mod tests {
             super::App::snapshot_hd_inputs(
                 &mut core,
                 app.hd_compositor.as_ref(),
-                app.hd_pack_builder.is_some(),
+                app.hd_pack_builder
+                    .as_ref()
+                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
                 &mut app.present_hd_tiles,
                 &mut app.present_chr_snapshot,
                 &mut app.present_watched_mem,
@@ -14385,7 +14403,7 @@ mod tests {
         for (what, times) in [
             ("let hd_active = self.hd_in_use();", 1),
             ("Self::snapshot_hd_inputs(", 2),
-            ("self.hd_pack_builder.as_mut()", 2),
+            ("builder.observe(&self.present_staging", 2),
             // v3.8.2 (S4.5) — and the pixel inspector, which went away while a
             // tool panel was open.
             ("hd_pixel_panel::show(", 2),
@@ -14393,6 +14411,46 @@ mod tests {
         ] {
             assert_eq!(src.matches(what).count(), times, "{what}");
         }
+    }
+
+    /// v3.8.2 — the HD-Pack Builder records the game it was started in: another
+    /// game's tiles stay out of the pack, nothing is lost by the change, and back
+    /// in the first game it goes on.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_hd_pack_builder_records_one_game() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rom = dir.path().join("one.nes");
+        std::fs::write(&rom, one_tile_rom(true)).expect("written");
+        let mut app = test_app(None);
+        app.load_rom_at(&rom, 0);
+        let play = |app: &mut super::App| {
+            for _ in 0..8 {
+                app.produce_one_frame();
+            }
+            hd_redraw(app);
+            app.produce_one_frame();
+            hd_redraw(app);
+            let core = app.emu.lock();
+            let armed = core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry);
+            drop(core);
+            let builder = app.hd_pack_builder.as_ref().expect("kept");
+            (builder.tile_count(), armed)
+        };
+        for _ in 0..8 {
+            app.produce_one_frame();
+        }
+        app.hd_pack_builder_start();
+        assert_eq!(play(&mut app), (1, true));
+        app.load_rom_at(&nestest_path(), 0);
+        assert_eq!(play(&mut app), (1, false), "another game");
+        app.close_rom();
+        assert_eq!(play(&mut app), (1, false), "no game");
+        app.load_rom_at(&rom, 0);
+        assert!(play(&mut app).1, "the first again");
+        app.load_rom_at(&nestest_path(), 0);
+        app.finish_hd_pack(Some(&dir.path().join("pack")), false);
+        assert!(app.hd_pack_builder.is_none(), "saved from the other game");
     }
 
     /// v3.7.2 — a test-built `App` has no config destination, and the paths
