@@ -1000,6 +1000,9 @@ final class AppModel: ObservableObject {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let saved: Data
         do {
+            // As on Android: no disk image comes near it.
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= 16 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
             saved = try Data(contentsOf: url)
         } catch {
             NSLog("RustyNES: the disk save cannot be read, and will not be written: \(error)")

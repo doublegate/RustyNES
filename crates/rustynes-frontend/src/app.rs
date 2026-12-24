@@ -2156,7 +2156,7 @@ impl App {
             emu.detach_battery();
             // v2.9.9 (NF-16) — detach wrote the disk; no game, no key.
             #[cfg(not(target_arch = "wasm32"))]
-            let _ = emu.bind_fds_save(None, None);
+            emu.bind_fds_save(None, None);
             // v2.9.7 — and the browser's, handed to IndexedDB (the bytes are
             // copied now, so clearing the ROM cannot change them).
             #[cfg(target_arch = "wasm32")]
@@ -2205,6 +2205,8 @@ impl App {
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         self.present_buffer.reset();
         self.stage_no_rom_present();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.apply_per_game_shader(None);
         // Drop the sibling presentation buffers too, so a stale frame can't be
         // re-presented after the ROM is closed.
         // v3.8.2 (S4.3) — and the pack itself: kept, the next redraw composited
@@ -2426,7 +2428,6 @@ impl App {
         apply_load_time_header_overrides(&mut bytes, Some(path));
         let rom_crc = crate::game_db::rom_crc32(&bytes);
         let per_game = rom_crc.and_then(|crc| crate::per_game::resolve(crc, Some(path)));
-        self.apply_per_game_shader(per_game.as_ref());
         let sample_rate = self.audio.as_ref().map_or(44_100, |a| a.sample_rate);
         // v2.2.0 — a Famicom Disk System `.fds` image needs the disksys.rom
         // BIOS + the writable-disk save path; the standard cartridge `.nes`
@@ -2549,7 +2550,9 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         let data_dir = self.data_dir.clone();
         #[cfg(not(target_arch = "wasm32"))]
-        let (battery_notice, disk_notice);
+        // The new game is built: a load that failed has left the running one its look.
+        self.apply_per_game_shader(per_game.as_ref());
+        let battery_notice;
         // v3.7.2 — whether a console was installed before this load. When none
         // was (the first ROM after a bare launch, or after File > Close ROM),
         // this load is the session's first install and must resolve the
@@ -2571,7 +2574,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let dir = data_dir.as_deref().filter(|_| !fds_keep);
-                disk_notice = emu.bind_fds_save(fds_key, dir).or(fds_notice);
+                emu.bind_fds_save(fds_key, dir);
             }
             emu.frame_duration = nes.frame_duration();
             emu.next_frame_time = Some(Instant::now() + emu.frame_duration);
@@ -2624,7 +2627,7 @@ impl App {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let save_notice = battery_notice.or(disk_notice);
+        let save_notice = battery_notice.or(fds_notice);
         // v2.9.9 (NF-12) — the install ended any movie session; a recording
         // of the outgoing game is offered for saving.
         self.deliver_interrupted_recording();
@@ -3241,6 +3244,7 @@ impl App {
     /// (filesystem + rfd).
     #[cfg(not(target_arch = "wasm32"))]
     fn build_fds_nes(&mut self, disk_bytes: &[u8], sample_rate: u32) -> Option<FdsBoot> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
         let bios = self.resolve_fds_bios()?;
         // Build from the ORIGINAL disk first so `rom_sha256()` reports the
         // canonical hash; that is the key under which the `.fds.sav` is stored.
@@ -3261,9 +3265,24 @@ impl App {
         // reports that hash as its `rom_sha256` too, so a disk save does not
         // move the game's slots, cheats, movies, netplay or per-game keys.
         let (mut keep_save, mut notice) = (false, None);
-        if let Some(path) = self.fds_save_path(&original_sha)
-            && let Ok(saved) = std::fs::read(&path)
+        let path = self.fds_save_path(&original_sha);
+        let saved = path.as_deref().map(crate::bounded_read::read);
+        if let (Some(path), Some(Err(e))) = (&path, &saved)
+            && !matches!(e.kind(), NotFound | NotADirectory)
         {
+            // Not the same as no save: the game's first write would put the disk as
+            // it was bought over the player's file, which a rename does without
+            // asking that file's permissions.
+            eprintln!(
+                "rustynes: the disk save {} cannot be read, and will not be written: {e}",
+                path.display()
+            );
+            keep_save = true;
+            notice = Some(format!(
+                "Disk save could not be read; this session will not save: {e}"
+            ));
+        }
+        if let (Some(path), Some(Ok(saved))) = (path, saved) {
             match crate::emu::boot_saved_disk(&saved, &bios, sample_rate, original_sha) {
                 Ok(n) => {
                     eprintln!("rustynes: restored FDS writable disk from save");
@@ -11173,13 +11192,9 @@ impl App {
                 // bound before `finish_start_nes` installs the console.
                 let data_dir = self.data_dir.clone();
                 let dir = data_dir.as_deref().filter(|_| !boot.keep_save);
-                let notice = self
-                    .emu
-                    .lock()
-                    .bind_fds_save(Some(boot.pristine), dir)
-                    .or(boot.notice);
+                self.emu.lock().bind_fds_save(Some(boot.pristine), dir);
                 self.finish_start_nes(boot.nes, sample_rate, event_loop);
-                if let Some(notice) = notice {
+                if let Some(notice) = boot.notice {
                     self.ui.set_status(StatusMessage::error(notice));
                 }
                 return;
@@ -11212,7 +11227,7 @@ impl App {
         };
         // v2.2.0 — clear any prior FDS save key (standard cartridge path).
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = self.emu.lock().bind_fds_save(None, None);
+        self.emu.lock().bind_fds_save(None, None);
         self.finish_start_nes(nes, sample_rate, event_loop);
     }
 
@@ -14286,6 +14301,51 @@ mod tests {
         assert!(std::fs::read(&save).unwrap().len() > 65_000);
     }
 
+    /// A disk save that cannot be read is still the player's: the session says so and
+    /// never writes it, also when the file can be read again a moment later.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_save_that_cannot_be_read_is_never_written() {
+        use crate::emu::tests::{disk_writing_fds_bios, run_until_disk_dirty, synthetic_fds_disk};
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let bios = dir.path().join("bios.bin");
+        std::fs::write(&bios, disk_writing_fds_bios()).unwrap();
+        let mut config = crate::config::Config::default();
+        config.fds.bios_path = Some(bios);
+        let data = Some(dir.path().to_path_buf());
+        let mut app = super::App::new_native(None, config, None, data);
+        let disk = synthetic_fds_disk();
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        assert!(!boot.keep_save && boot.notice.is_none(), "no save yet");
+        let save = app.fds_save_path(&boot.pristine).unwrap();
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"the player's disk").unwrap();
+        let mode = |m| {
+            std::fs::set_permissions(&save, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(0o000);
+        // Root may read anything, and then this has nothing to show.
+        if std::fs::read(&save).is_err() {
+            let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+            mode(0o600);
+            assert!(boot.notice.is_some_and(|n| n.contains("will not save")));
+            let mut core = app.emu.lock();
+            core.set_nes(boot.nes);
+            let folder = (!boot.keep_save).then_some(dir.path());
+            core.bind_fds_save(Some(boot.pristine), folder);
+            run_until_disk_dirty(core.nes.as_mut().unwrap());
+            assert!(core.flush_battery_now());
+            drop(core);
+            assert_eq!(std::fs::read(&save).unwrap(), b"the player's disk");
+        }
+        mode(0o600);
+        // Something that is no file in its place is not written either.
+        std::fs::remove_file(&save).unwrap();
+        std::fs::create_dir(&save).unwrap();
+        assert!(app.build_fds_nes(&disk, 44_100).expect("boots").keep_save);
+    }
+
     /// Entries of the config file that could not be read are reported to the player.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -14493,6 +14553,13 @@ mod tests {
         let saved = crate::config::Config::load_from(&path).unwrap();
         assert_eq!(saved.graphics.shader_stack, before);
         app.apply_per_game_shader(None);
+        assert_eq!(app.config.graphics.shader_stack, before);
+        // A load that fails leaves the running game its look; closing it does not.
+        app.apply_per_game_shader(Some(&cfg));
+        std::fs::write(dir.path().join("bad.nes"), b"no game").unwrap();
+        app.load_rom_at(&dir.path().join("bad.nes"), 0);
+        assert_eq!(Some(&app.config.graphics.shader_stack), wanted.as_ref());
+        app.close_rom();
         assert_eq!(app.config.graphics.shader_stack, before);
         // One the player changes while the game runs is the player's from then on.
         app.apply_per_game_shader(Some(&cfg));

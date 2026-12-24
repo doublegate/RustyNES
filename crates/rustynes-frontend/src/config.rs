@@ -2758,7 +2758,9 @@ impl Config {
     /// ([`Self::kept_file`]). Never fatal, and logged either way.
     fn instead_of(path: &Path, bytes: &[u8], reason: &str) -> Self {
         let mut defaults = Self::default();
-        match crate::atomic_write::set_aside(path, bytes) {
+        let copy = crate::atomic_write::set_aside(path, bytes);
+        tighten_damaged_copies(path);
+        match copy {
             Ok(backup) => eprintln!(
                 "rustynes: config {} unusable, using defaults (original kept as {}): {reason}",
                 path.display(),
@@ -3208,6 +3210,7 @@ fn save_bytes_keeping_backups_with(
     replace: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
     resync: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), ConfigError> {
+    tighten_damaged_copies(path);
     match fs::read(path) {
         Ok(old) if old == bytes => {
             // Nothing rotates, so nothing else would reach the slots.
@@ -3238,6 +3241,14 @@ fn save_bytes_keeping_backups_with(
 fn tighten_all_backup_slots(path: &Path) {
     for slot in &config_backup_paths(path) {
         tighten_backup_slot(slot);
+    }
+}
+
+/// The same for the copies of a damaged `config.toml`, which hold the token too: those
+/// made before v3.2.0 can be readable by others.
+fn tighten_damaged_copies(path: &Path) {
+    for copy in crate::atomic_write::set_aside_names(path) {
+        tighten_backup_slot(&copy);
     }
 }
 
@@ -5493,6 +5504,36 @@ start = "Start"
         }
         // `AppTheme::all()` covers every variant exactly once.
         assert_eq!(AppTheme::all().len(), 5);
+    }
+
+    /// The copy holds what the file held, the `RetroAchievements` token included: it is
+    /// for the owner only, and one that is there already is narrowed to that.
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_configs_copy_is_for_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        fs::write(&path, "token = \"dummy-not-a-token\"\nbad = [").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = Config::load_or_default_at(&path);
+        let copy = crate::atomic_write::set_aside_names(&path).next().unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap());
+        assert_eq!(mode(&copy), 0o600);
+        // Of these bytes, then of others.
+        for text in ["", "another = ["] {
+            fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+            if !text.is_empty() {
+                fs::write(&path, text).unwrap();
+            }
+            let _ = Config::load_or_default_at(&path);
+            assert_eq!(mode(&copy), 0o600, "{text}");
+        }
+        // And with every save of a good one.
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+        Config::default().save_to(&path).unwrap();
+        assert_eq!(mode(&copy), 0o600);
     }
 
     /// With no name free for a copy, the damaged file is the only one there is.

@@ -17,6 +17,7 @@ crates/rustynes-core/src/movie_interop.rs	FCEUX	comparison	a constant of the pub
 crates/rustynes-cpu/src/bus.rs	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
 crates/rustynes-cpu/src/cpu.rs	TetaNES	comparison	names the counterpart of our master clock, as the analogies classified in #737
 crates/rustynes-frontend/src/app.rs	Mesen	record	prose about code attributed where it lives: hdpack.rs
+crates/rustynes-frontend/src/emu.rs	Mesen	record	prose about code attributed where it lives: hdpack.rs (the comment moved here from app.rs in v3.8.2)
 crates/rustynes-frontend/src/debugger/cpu_panel.rs	FCEUX	comparison	where a label is printed in a listing, a convention ca65 shares
 crates/rustynes-frontend/src/debugger/settings_panel.rs	Mesen	comparison	a settings group compared with another program's window
 crates/rustynes-frontend/src/debugger/tastudio_panel.rs	BizHawk	comparison	the piano-roll layout as a user sees it; the state manager is attributed in greenzone.rs

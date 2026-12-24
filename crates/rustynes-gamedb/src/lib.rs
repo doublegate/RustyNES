@@ -421,12 +421,17 @@ pub fn remove_user_entry(crc: u32) -> std::io::Result<()> {
 
 /// Change the overlay in the file, then in memory: an edit that cannot be saved is
 /// refused, and must not apply to the next game either. The lock is not held across
-/// the write; the settings window is the only editor.
+/// the write, only a lock of the edits' own, so that each starts from the one before.
 fn edit_overlay(
     overlay: &std::sync::RwLock<Vec<GameDbEntry>>,
     path: Option<&std::path::Path>,
     edit: impl FnOnce(&mut Vec<GameDbEntry>),
 ) -> std::io::Result<()> {
+    static EDITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // It guards no data: after a panic in another edit it is as good as before.
+    let _one = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut entries = overlay
         .read()
         .expect("game-db overlay lock poisoned")
@@ -1536,6 +1541,27 @@ mod tests {
         };
         assert!(!apply_header_overrides(&mut rom2, &entry0));
         assert_eq!(rom2[7] & 0x0C, 0, "sub-0 override does not promote");
+    }
+
+    /// Edits made at the same time all count.
+    #[test]
+    fn edits_at_the_same_time_are_all_kept() {
+        let row = |crc: u32| {
+            parse_overlay_row(&format!("{crc:08X}, PAL, 4, , , , , , , \"x\"")).expect("a row")
+        };
+        let overlay = std::sync::RwLock::new(Vec::new());
+        std::thread::scope(|s| {
+            for crc in 1..=8 {
+                let overlay = &overlay;
+                s.spawn(move || {
+                    edit_overlay(overlay, None, |ov| {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        ov.push(row(crc));
+                    })
+                });
+            }
+        });
+        assert_eq!(overlay.read().unwrap().len(), 8);
     }
 
     /// v3.8.2 — an edit that cannot be saved is not in force either.
