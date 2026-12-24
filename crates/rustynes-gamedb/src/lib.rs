@@ -850,12 +850,38 @@ fn same_board(
 /// with its NES 2.0 guard. Idempotent: a second pass over corrected bytes finds
 /// the same CRC and changes nothing, because the corrected header is either the
 /// same iNES 1.0 header or a NES 2.0 one the guard leaves alone.
+///
+/// From v3.8.2 it also sets the four-screen bit of one kind of image
+/// (`lacks_its_four_screens`).
 pub fn correct_rom(bytes: &mut [u8]) -> Option<u32> {
     let crc = rom_crc32(bytes)?;
+    // Asked of the header as it came: the table files the 206 games as mapper 4.
+    let four_screens = lacks_its_four_screens(bytes, crc);
     if let Some(entry) = load_time_entry(crc, bytes) {
         apply_header_overrides(bytes, &entry);
     }
+    if four_screens {
+        bytes[6] |= 0x08;
+    }
     Some(crc)
+}
+
+/// Whether `bytes` is a mapper 206 image with four screens whose header does not
+/// say so (v3.8.2, `T-GAMEDB-MIRRORING-206`): the table lists it with
+/// `FourScreen`, and the player has no entry of their own for it.
+///
+/// The one place where the table's `FourScreen` is taken, and only from an image
+/// whose own header says 206 (`DxROM`). There the mirroring "is hardwired, one game
+/// uses 4-screen nametables" (`nesdev_wiki/INES_Mapper_206`), so the value is a
+/// statement about the board. Under any other number it is not:
+/// the table has it for boards with two screens (ADR 0031, both addenda;
+/// [`database_mirroring`]). It goes into the header because that is where the core
+/// learns that a cartridge brings the memory.
+fn lacks_its_four_screens(bytes: &[u8], crc: u32) -> bool {
+    use rustynes_core::rustynes_mappers::parse_header;
+    parse_header(bytes).is_ok_and(|h| h.mapper_id == 206 && h.mirroring != Mirroring::FourScreen)
+        && user_entry(crc).is_none()
+        && mirroring_for_crc(crc) == Some(Mirroring::FourScreen)
 }
 
 /// Stage two of the shared load-time correction path (v2.9.8).
@@ -1354,6 +1380,55 @@ mod tests {
                 assert_eq!(nes.region(), rustynes_core::Region::Pal);
             }
         }
+    }
+
+    /// v3.8.2 (`T-GAMEDB-MIRRORING-206`): a mapper 206 image the table knows to
+    /// have four screens gets the header bit it lacks, whether the row then makes
+    /// it mapper 4 (iNES 1.0) or leaves it alone (NES 2.0). No other image does.
+    #[test]
+    fn a_206_image_gets_the_four_screens_its_header_lacks() {
+        use rustynes_core::rustynes_mappers::parse_header;
+        // Not the row `a_player_...` borrows for its own entry: tests share the
+        // overlay.
+        const FOUR: u32 = 0xCD50_A092; // 4, 8, 8, FourScreen
+        const TWO: u32 = 0xA1DC_16C0; // a mapper 0 row
+        let header = |mapper: u8, nes2: bool, six: u8| {
+            let mut h = *b"NES\x1A\x08\x08\0\0\0\0\0\0\0\0\0\0";
+            h[6] = (mapper << 4) | six;
+            h[7] = (mapper & 0xF0) | if nes2 { 0x08 } else { 0 };
+            h
+        };
+        let run = |h: [u8; 16], crc| {
+            let mut image = test_support::image_with_crc(h, crc);
+            assert_eq!(correct_rom(&mut image), Some(crc));
+            let once = image.clone();
+            correct_rom(&mut image);
+            assert!(image == once, "idempotent");
+            let h = parse_header(&image).expect("parses");
+            (h.mapper_id, h.mirroring)
+        };
+        assert_eq!(
+            vendored_entry(FOUR).unwrap().mirroring,
+            Some(Mirroring::FourScreen)
+        );
+        assert_eq!(run(header(206, false, 1), FOUR), (4, Mirroring::FourScreen));
+        assert_eq!(
+            run(header(206, true, 1), FOUR),
+            (206, Mirroring::FourScreen)
+        );
+        // The same row on an image that says MMC3: its word is not taken.
+        assert_eq!(run(header(4, false, 1), FOUR), (4, Mirroring::Vertical));
+        assert_eq!(run(header(88, true, 1), FOUR), (88, Mirroring::Vertical));
+        // A 206 image the table does not list with four screens keeps its own.
+        let other = db()
+            .iter()
+            .find(|e| e.mapper == Some(4) && e.mirroring == Some(Mirroring::Horizontal))
+            .expect("one")
+            .crc;
+        assert_eq!(run(header(206, true, 1), other), (206, Mirroring::Vertical));
+        let mut small = header(0, false, 1);
+        (small[4], small[5]) = (1, 1);
+        assert_eq!(run(small, TWO).1, Mirroring::Vertical);
     }
 
     /// Every board the mapper crate builds from an iNES 1.0 image is promoted to
