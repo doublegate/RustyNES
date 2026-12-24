@@ -1175,9 +1175,11 @@ every power-off (it was kept only in save states).
   erased `$FF`, which is what it held at a v3.3.0 movie start (it was not
   save data then, and the power cycle before the clear rebuilt it blank).
   So no movie or netplay frame changes and `EMULATION_EPOCH` does not move.
-  That the 24C02 clears to `$00` rather than an EEPROM's erased `$FF` is
-  v3.3.0 behaviour, kept on purpose: changing it moves every Bandai EEPROM
-  movie and needs an epoch of its own.
+  That the 24C02 cleared to `$00` rather than an EEPROM's erased `$FF` was
+  v3.3.0 behaviour, kept on purpose until v3.8.2 raised the epoch
+  (`T-EEPROM-MOVIE-CLEAR`). Since then every chip of mappers 16, 157 and 159
+  clears to `$FF`, the contents of a board nobody has saved to, so a power-on
+  movie or a netplay session starts where a first boot does.
 - **A Power Cycle now keeps the cartridge chip** on *Battle Rush*, as it
   keeps every battery save (`Nes::power_cycle`, v2.9.0); in v3.3.0 the
   rebuild erased it. A console keeps an EEPROM across power-off. Power Cycle

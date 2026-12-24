@@ -1002,24 +1002,17 @@ impl Mapper for BandaiFcg {
     }
 
     // A power-on movie and a netplay start clear the save data
-    // (`power_on_for_movie`). v3.4.0 keeps exactly what v3.3.0 started them
-    // on: the main chip zeroed, the trait default this board has always
-    // used, and the cartridge X24C01 erased (`$FF`), which is what it held
-    // then because it was not part of the save and the power cycle before
-    // the clear rebuilt it blank. Zeroing it too, the default over the
-    // grown image, would change what a *Battle Rush* movie reads from that
-    // chip, so the clear is split here and the movie timeline does not move.
-    // (That the main chip clears to `$00` and not to an EEPROM's erased
-    // `$FF` is v3.3.0's behaviour, kept; changing it would move every Bandai
-    // EEPROM movie and belongs to an `EMULATION_EPOCH` change of its own.)
+    // (`power_on_for_movie`): to the board as it was before anybody saved, which
+    // for an EEPROM is erased, `$FF` in every cell, and not zeroed. A console
+    // built from the ROM alone starts there too (`Self::new`), so the two agree
+    // since v3.8.2 (`T-EEPROM-MOVIE-CLEAR`); until then the main chip was
+    // zeroed, the trait default, and only the cartridge's X24C01 erased.
     fn clear_save_data(&mut self) {
         if !self.wram.is_empty() {
             self.wram.fill(0);
             return;
         }
-        let main = self.main_len();
-        self.nv[..main].fill(0);
-        self.nv[main..].fill(0xFF);
+        self.nv.fill(0xFF);
     }
 
     // v2.8.0 Phase 4 — CPU-cycle hook + IRQ source; no on-cart audio.
@@ -2867,16 +2860,14 @@ mod tests {
     }
 
     /// The movie / netplay clear (`Mapper::clear_save_data`) leaves every
-    /// variant where v3.3.0 left it: the main chip zeroed (as the trait
-    /// default did), the Datach cartridge's X24C01 erased, mapper 153's WRAM
-    /// zeroed. Only the cartridge chip's half is new code, because the chip
-    /// only joined the save data in v3.4.0.
+    /// variant as built: the EEPROMs erased, mapper 153's WRAM zeroed. Until
+    /// v3.8.2 the main chip was zeroed (`T-EEPROM-MOVIE-CLEAR`).
     #[test]
-    fn the_movie_clear_starts_where_v3_3_0_started() {
+    fn the_movie_clear_starts_where_a_new_board_does() {
         let mut d = datach(true);
         d.sram_mut().fill(0x5A);
         d.clear_save_data();
-        assert!(d.save_data()[..256].iter().all(|&b| b == 0), "24C02");
+        assert!(d.save_data()[..256].iter().all(|&b| b == 0xFF), "24C02");
         assert!(d.save_data()[256..].iter().all(|&b| b == 0xFF), "X24C01");
         assert_eq!(ext_read(&mut d, 0x15), 0xFF, "as a v3.3.0 movie read it");
         for variant in [
@@ -2886,9 +2877,10 @@ mod tests {
         ] {
             let mut m =
                 BandaiFcg::new(synth_prg(32), Box::new([]), Mirroring::Vertical, variant).unwrap();
+            let built = m.save_data().to_vec();
             m.sram_mut().fill(0x5A);
             m.clear_save_data();
-            assert!(m.save_data().iter().all(|&b| b == 0), "{variant:?}");
+            assert_eq!(m.save_data(), built, "{variant:?}");
         }
     }
 

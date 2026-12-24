@@ -258,3 +258,24 @@ fn mapper_157_main_unit_24c02_round_trips_without_a_cartridge_battery_bit() {
         "mapper 157 without the battery bit",
     );
 }
+
+/// v3.8.2 (`T-EEPROM-MOVIE-CLEAR`): a cleared EEPROM is an erased one, read over
+/// the bus as a game reads it, and the same as a board nobody has saved to. A
+/// power-on movie and a netplay session start here (`power_on_for_movie`).
+#[test]
+fn a_cleared_eeprom_reads_as_an_erased_one() {
+    for (img, label) in [
+        (image(16, 5, 2, true, true), "16/5"),
+        (image(157, 0, 0, false, true), "157"),
+        (image(157, 0, 1, false, true), "157 with the cartridge chip"),
+    ] {
+        let (_cart, fresh) = parse(&img).expect(label);
+        let (_cart, mut used) = parse(&img).expect(label);
+        bus(used.as_mut()).eeprom_write(0x40, 0x00);
+        assert_ne!(used.save_data(), fresh.save_data(), "{label}: fixture");
+        used.clear_save_data();
+        assert_eq!(used.save_data(), fresh.save_data(), "{label}");
+        let cells = bus(used.as_mut()).eeprom_read(0x3F, 3);
+        assert_eq!(cells, [0xFF; 3], "{label}: over the bus");
+    }
+}
