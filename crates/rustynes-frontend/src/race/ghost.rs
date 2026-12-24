@@ -146,6 +146,12 @@ type Frame = (Overlay, RamSample);
 /// of the race; that is what it has to ride out a stall.
 const BLOCKS_AHEAD: usize = 4;
 
+/// How long the worker sleeps after every frame it makes, about a fiftieth of the
+/// time the frame took. A thread at real-time priority (`raise_ghost_priority`)
+/// that runs on without a blocking system call for longer than `RLIMIT_RTTIME`,
+/// often 200 ms on a desktop set up for audio, gets the whole process killed.
+const BREATH: Duration = Duration::from_micros(100);
+
 /// The frames in a block of a run with no record, which has nothing to wait for.
 /// Small, so that the race can begin after a few frames.
 const UNCHECKED_BLOCK: usize = 10;
@@ -320,7 +326,10 @@ impl Console {
     /// The worker: make blocks until the run ends or the race has gone.
     fn work(mut self, blocks: &SyncSender<Block>, spares: &Receiver<Overlay>) {
         loop {
-            let block = self.block(|| spares.try_recv().unwrap_or_default());
+            let block = self.block(|| {
+                std::thread::sleep(BREATH);
+                spares.try_recv().unwrap_or_default()
+            });
             let last = block.end.is_some();
             // Waits while the queue is full; an error means the race let go.
             if blocks.send(block).is_err() || last {

@@ -38,7 +38,9 @@ only thing the race takes from it is the player's sprites of each frame.
    a priority just below the emulation thread's (on Linux; elsewhere the normal one is
    the next below), so that other programs do not starve it and the player's console
    wins wherever the two must share a core. It works without a pause until its queue is
-   full, about 0.6 s at the start of a race, so a smaller machine is not asked for it.
+   full, about 0.6 s at the start of a race, so a smaller machine is not asked for it. It
+   sleeps for a moment after every frame, because Linux kills a process whose real-time
+   thread runs on past `RLIMIT_RTTIME` without a blocking call.
 6. **A race that ends stops its worker within a frame**, so starting again and again
    does not pile workers up.
 

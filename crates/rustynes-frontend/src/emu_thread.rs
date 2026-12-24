@@ -1185,6 +1185,8 @@ fn elevate_thread_priority() {}
 /// wins wherever the two have to share a core, and other programs do not starve the
 /// ghost first. Silent, because a race can be started again every few seconds.
 ///
+/// The caller must sleep every few milliseconds: see `BREATH` in `race/ghost.rs`.
+///
 /// Only on Linux, where there is a step in between. On Windows and macOS the
 /// thread keeps the normal priority, which is the next one below.
 #[cfg(target_os = "linux")]
