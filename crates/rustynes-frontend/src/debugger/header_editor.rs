@@ -52,6 +52,8 @@ pub struct HeaderEditorState {
     status: String,
     /// The chooser for the file to open (v3.8.2).
     open: crate::after_ui::Reply<Option<Opened>>,
+    /// The file and the header written to it, or why it was not (v3.8.2).
+    written: crate::after_ui::Reply<Result<(std::path::PathBuf, [u8; HEADER_LEN]), String>>,
 }
 
 /// The file chosen, and its header bytes or why they could not be read.
@@ -103,6 +105,9 @@ pub fn show(
             if let Some(Some(opened)) = state.open.take() {
                 show_opened(state, opened);
             }
+            if let Some(written) = state.written.take() {
+                show_written(state, written);
+            }
             let Some(loaded) = state.loaded.as_mut() else {
                 ui.separator();
                 ui.weak(crate::t!(HdrOpenHint));
@@ -116,7 +121,14 @@ pub fn show(
                 editor(ui, loaded);
                 ui.separator();
                 if ui.button(crate::t!(HdrWriteToFile)).clicked() {
-                    state.status = write_header_to_file(loaded);
+                    let path = loaded.path.clone();
+                    let header = serialize_header_preserving(&loaded.header, &loaded.original);
+                    state
+                        .written
+                        .write(move || match overwrite_header(&path, &header) {
+                            Ok(()) => Ok((path, header)),
+                            Err(e) => Err(e.to_string()),
+                        });
                 }
             } else {
                 info_pane(ui, &loaded.header);
@@ -381,24 +393,27 @@ fn read_header_bytes(path: &std::path::Path) -> std::io::Result<[u8; HEADER_LEN]
     Ok(buf)
 }
 
-/// Re-serialize the edited header and overwrite the first 16 bytes of the file
-/// in place (the ROM body is untouched). Seeks + writes only the header — the
-/// rest of the file is never read or rewritten. Returns a status string.
-fn write_header_to_file(loaded: &mut Loaded) -> String {
-    let new_header = serialize_header_preserving(&loaded.header, &loaded.original);
-    match overwrite_header(&loaded.path, &new_header) {
-        Ok(()) => {
+/// Say how a write went.
+fn show_written(
+    state: &mut HeaderEditorState,
+    written: Result<(std::path::PathBuf, [u8; HEADER_LEN]), String>,
+) {
+    state.status = match written {
+        Ok((path, header)) => {
             // The file now holds these bytes; the next write diffs against them.
-            loaded.original = new_header;
+            if let Some(loaded) = state.loaded.as_mut().filter(|l| l.path == path) {
+                loaded.original = header;
+            }
             crate::t!(HdrStatusWritten).into()
         }
         Err(e) => crate::tf!(HdrStatusWriteFailed, e),
-    }
+    };
 }
 
 /// Overwrite the first [`HEADER_LEN`] bytes of the file in place via a seek +
 /// partial write, leaving the ROM body untouched.
 fn overwrite_header(path: &std::path::Path, header: &[u8; HEADER_LEN]) -> std::io::Result<()> {
+    crate::after_ui::not_in_a_pass("a ROM's header was written");
     // Opening a FIFO for writing blocks until a reader appears, on the window
     // thread; the read half checks this, and the path may have been swapped
     // since (Antigravity on #630; the closed-PR review sweep).

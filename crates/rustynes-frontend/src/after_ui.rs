@@ -374,7 +374,13 @@ mod tests {
             let production = text.split("\n#[cfg(test)]\nmod ").next().expect("one");
             for (n, line) in production.lines().enumerate() {
                 let code = line.split("//").next().expect("one");
+                // This one runs as a queued write, and asserts that it does.
+                if file.ends_with("debugger/header_editor.rs") && code.contains("OpenOptions") {
+                    assert!(production.contains("not_in_a_pass(\"a ROM's header was written\")"));
+                    continue;
+                }
                 if [
+                    "OpenOptions::new(",
                     "rfd::",
                     "config.save()",
                     "fs::write(",
