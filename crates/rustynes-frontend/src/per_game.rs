@@ -95,7 +95,7 @@ pub struct PerGameOverrides {
 
 /// The keys of an overlay this version does not know: a newer version's, or the
 /// player's own. An edit made here writes them back (v3.8.2).
-type Unknown = std::collections::BTreeMap<String, serde_json::Value>;
+pub type Unknown = std::collections::BTreeMap<String, serde_json::Value>;
 
 impl PerGameOverrides {
     /// `true` when no correction field is set (the whole block is inert).

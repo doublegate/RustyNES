@@ -2165,6 +2165,7 @@ impl EmuCore {
     pub fn drop_hd_pack(&mut self) {
         self.hd_audio = None;
         self.hd_watched.clear();
+        self.hd_watched_mem = crate::hdpack::WatchedMemory::new();
         self.set_hd_capture(false);
     }
 
@@ -2251,6 +2252,8 @@ impl EmuCore {
         self.drop_hd_pack();
         self.hd_audio = audio;
         self.hd_watched = watched;
+        // Under the same lock, so that the very next frame is captured.
+        self.set_hd_capture(true);
     }
 
     /// v3.8.0 — for a frame advance, which is one frame of the game: a ghost's
@@ -2516,6 +2519,16 @@ impl EmuCore {
             // truthful outcome. (Review catch on PR #356.)
             if nes.rewind_step_back() {
                 self.movie.invalidate_attestation();
+                // v3.8.2 — an HD pack's tiles and conditions go by the machine
+                // stepped back to, not by the last frame played.
+                #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                Self::capture_hd(
+                    &mut self.hd_chr_snapshot,
+                    &self.hd_watched,
+                    &mut self.hd_watched_mem,
+                    self.hd_capture,
+                    nes,
+                );
                 // v2.9.9 (NF-13) — and the history viewer's timeline, whose
                 // input log no longer describes the machine's past.
                 self.history.clear();
@@ -2546,6 +2559,9 @@ impl EmuCore {
             let resumed = self
                 .split_frame
                 .take()
+                // `is_mid_frame` needs the core's `debug-hooks`, as every
+                // breakpoint call in this file does. This crate's dependency on
+                // the core always turns it on, whatever features are chosen.
                 .filter(|(frame, _)| nes.is_mid_frame() && nes.frame() == *frame);
             if let Some((_, input)) = resumed
                 && self.movie.mode() != crate::movie_ui::MovieMode::Idle
@@ -4229,6 +4245,28 @@ mod tests {
                 shown(0, 20 + ahead)
             );
         }
+        // Loading the pack captures at once, and a rewound picture goes by the
+        // machine it was made from, not by the last frame played.
+        let mut core = EmuCore::new();
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        nes.enable_rewind();
+        core.nes = Some(nes);
+        core.set_hd_pack(None, vec![0x10]);
+        for _ in 0..20 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        let played = core.hd_watched_mem.get(0x10);
+        assert_ne!(played, 0, "captured");
+        let mut rewind = quiet_inputs();
+        rewind.rewind_held = true;
+        for _ in 0..5 {
+            core.produce_one_frame(&rewind, &mut no_sinks());
+            let now = core.nes.as_mut().unwrap().cpu_bus_peek(0x10);
+            assert_eq!(core.hd_watched_mem.get(0x10), now, "rewound");
+        }
+        assert!(core.hd_watched_mem.get(0x10) < played);
+        core.drop_hd_pack();
+        assert_eq!(core.hd_watched_mem.get(0x10), 0, "gone with the pack");
     }
 
     /// v3.8.2 (S4.7) — a recording's sound is as long as its picture, whatever is

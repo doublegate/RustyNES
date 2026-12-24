@@ -3691,9 +3691,9 @@ mod tests {
 
     /// A pack read from a folder: `rules` after a header declaring a red and a
     /// green image, `0` and `1`.
-    fn red_green_pack(name: &str, rules: &str) -> HdCompositor {
-        let dir = std::env::temp_dir().join(format!("rustynes-hd-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn red_green_pack(rules: &str) -> HdCompositor {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         for (file, color) in [("red.png", RED), ("green.png", GREEN)] {
             let out = std::fs::File::create(dir.join(file)).unwrap();
             let mut png = png::Encoder::new(out, 8, 8);
@@ -3705,8 +3705,7 @@ mod tests {
         }
         let text = format!("<ver>106\n<scale>1\n<img>red.png\n<img>green.png\n{rules}");
         std::fs::write(dir.join("hires.txt"), text).unwrap();
-        let pack = HdPack::load(&dir).expect("loads");
-        std::fs::remove_dir_all(&dir).unwrap();
+        let pack = HdPack::load(dir).expect("loads");
         HdCompositor::new(pack)
     }
 
@@ -3743,7 +3742,6 @@ mod tests {
     fn two_banks_at_one_address_are_two_tiles() {
         for (a, b) in [(0xA, 0x20A), (0x20A, 0xA)] {
             let mut comp = red_green_pack(
-                &format!("banks-{a}"),
                 "<tile>0,A,00000000,0,0,1,Y\n<tile>1,20A,00000000,0,0,1,Y\n\
                  <addition>20A,00000000,0,8,20A,00000000,1\n",
             );
@@ -3763,14 +3761,11 @@ mod tests {
     #[test]
     fn a_content_condition_holds_for_additions_and_the_inspector() {
         let near = "0".repeat(32);
-        let mut comp = red_green_pack(
-            "content",
-            &format!(
-                "<condition>near,tileNearby,8,0,{near},00000000\n\
+        let mut comp = red_green_pack(&format!(
+            "<condition>near,tileNearby,8,0,{near},00000000\n\
                  [near]<tile>0,A,00000000,0,0,1,Y\n[near]<tile>1,B,00000000,0,0,1,Y\n\
                  <addition>A,00000000,0,8,B,00000000,1\n"
-            ),
-        );
+        ));
         let (fb, ts) = rom_tile_scene(&[(0, 0xA), (8, 0xC)]);
         let watched = WatchedMemory::new();
         for (byte, held) in [(0, true), (1, false)] {
@@ -3791,7 +3786,6 @@ mod tests {
     #[test]
     fn the_inspector_reports_the_pixel_it_is_asked_about() {
         let mut comp = red_green_pack(
-            "inspect",
             "<overscan>8,8,8,8\n<fallback>C,B\n\
              <tile>0,A,00000000,0,0,1,Y\n<tile>1,B,00000000,0,0,1,Y\n",
         );

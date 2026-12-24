@@ -1444,7 +1444,8 @@ pub struct Ppu {
     /// For the same telemetry, of each extra sprite (`spr_extra_*`) on the line:
     /// the pattern row address (row kept, flip-V applied) and the absolute
     /// CHR-ROM tile index (or [`HD_CHR_RAM`]). Filled only while armed. A `Vec`,
-    /// for the size of this struct: consoles are built on the stack.
+    /// for the size of this struct: consoles are built on the stack. It has room
+    /// for a full line from the start, so filling it never allocates.
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_extra: alloc::vec::Vec<(u16, u32)>,
 
@@ -1966,7 +1967,7 @@ impl Ppu {
             #[cfg(feature = "hd-pack")]
             hd_spr_idx: [HD_CHR_RAM; 8],
             #[cfg(feature = "hd-pack")]
-            hd_extra: alloc::vec::Vec::new(),
+            hd_extra: alloc::vec::Vec::with_capacity(MAX_EXTRA_SPRITES),
             #[cfg(feature = "debug-hooks")]
             write_attrib: None,
             #[cfg(feature = "debug-hooks")]
@@ -9271,6 +9272,9 @@ mod tests {
     #[test]
     fn arming_hd_telemetry_blanks_the_fetch_addresses() {
         let (mut p, _b) = fresh_ppu();
+        // Room for a full line of extra sprites from the start: the fetch, in the
+        // middle of a frame, never allocates.
+        assert!(p.hd_extra.capacity() >= MAX_EXTRA_SPRITES);
         p.hd_bg_addr_latch = 0x0010;
         p.hd_bg_addr_cur = 0x0020;
         p.hd_bg_addr_next = 0x0030;

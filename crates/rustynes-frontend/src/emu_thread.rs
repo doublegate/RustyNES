@@ -304,7 +304,10 @@ pub struct EmuControl {
     /// stop cannot be overrun while its wakeup waits in the event queue. The
     /// winit thread pauses first and releases it second
     /// ([`Self::release_break_stop`]).
-    break_stop: Mutex<Option<BreakStop>>,
+    ///
+    /// With the console it happened in ([`crate::emu::EmuCore::installs`]): a game
+    /// closed or replaced before the winit thread gets here takes its stop with it.
+    break_stop: Mutex<Option<(BreakStop, u32)>>,
     /// v2.3.3 — display-regime tick accounting. Diagnostic only; nothing reads
     /// these to make a decision.
     ///
@@ -547,16 +550,18 @@ impl EmuControl {
     }
 
     /// v3.8.2 (S4.1) — hold the thread at the stop `fx` reports, if it reports
-    /// one. Call it under the emulator lock the frame ran with.
-    fn note_break(&self, fx: &ProduceFx) {
+    /// one, in the console numbered `installs`. Call it under the emulator lock
+    /// the frame ran with.
+    fn note_break(&self, fx: &ProduceFx, installs: u32) {
         if let Some(stop) = fx.break_stop() {
-            *self.break_slot() = Some(stop);
+            *self.break_slot() = Some((stop, installs));
         }
     }
 
-    /// The debugger stop the winit thread has still to act on.
+    /// The debugger stop the winit thread has still to act on, and the console
+    /// it happened in.
     #[must_use]
-    pub fn break_stop(&self) -> Option<BreakStop> {
+    pub fn break_stop(&self) -> Option<(BreakStop, u32)> {
         *self.break_slot()
     }
 
@@ -569,14 +574,15 @@ impl EmuControl {
 
     /// A stop at `pc`, for the window thread's own test.
     #[cfg(test)]
-    pub(crate) fn stop_for_test(&self, pc: u16) {
-        self.note_break(&ProduceFx {
+    pub(crate) fn stop_for_test(&self, pc: u16, installs: u32) {
+        let fx = ProduceFx {
             breakpoint_hit: Some(pc),
             ..ProduceFx::default()
-        });
+        };
+        self.note_break(&fx, installs);
     }
 
-    fn break_slot(&self) -> std::sync::MutexGuard<'_, Option<BreakStop>> {
+    fn break_slot(&self) -> std::sync::MutexGuard<'_, Option<(BreakStop, u32)>> {
         // One `Copy` value is stored whole, so a poisoned lock hides nothing.
         self.break_stop
             .lock()
@@ -942,7 +948,7 @@ fn drive_one(
     // RA is `None` in `sinks`, so a debugger stop is all `fx` can report.
     // Until v3.8.2 it was discarded and breakpoints never paused the game here.
     let fx = core.produce_one_frame(&inputs, &mut sinks);
-    control.note_break(&fx);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_cost(t0.elapsed());
     core.perf.record_produce_wait(t_wait);
     core.perf.record_tick_timing(tick_lat_ns, tick_iv_ns);
@@ -987,7 +993,7 @@ fn drive_frame_advance(
     core.finish_getting_ready();
     core.latch(&inputs);
     let fx = core.produce_one_frame(&inputs, &mut sinks);
-    control.note_break(&fx);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_cost(t0.elapsed());
     core.perf.record_produce_wait(t_wait);
     core.perf.record_produced(Instant::now());
@@ -1024,7 +1030,7 @@ fn drive_fast_forward(
     let core = &mut *guard;
     core.latch(&inputs);
     let fx = core.produce_one_frame(&inputs, &mut sinks);
-    control.note_break(&fx);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_cost(t0.elapsed());
     core.perf.record_produce_wait(t_wait);
     core.perf.record_produced(Instant::now());
@@ -1065,7 +1071,7 @@ fn drive_wallclock(
     }
     core.latch(&inputs);
     let fx = core.produce_due_frames(now, next, &inputs, &mut sinks);
-    control.note_break(&fx);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_wait(t_wait);
     // v1.5.0 H1 — publish the latest produced frame (after any catch-up
     // burst, `present_fb` holds the most-recent frame) into the lock-free
@@ -1412,7 +1418,7 @@ mod tests {
             }
             // The stop waits for the window thread, and is posted even with
             // fast-forward's one wakeup already in the queue.
-            let hit = control.break_stop().expect("handed over");
+            let (hit, _) = control.break_stop().expect("handed over");
             assert_eq!((hit.pc, hit.event), (Some(0xC000), None), "{name}");
             assert!(control.should_signal_frame(true), "{name}");
             assert!(control.should_signal_frame(true), "{name}");
@@ -1434,7 +1440,7 @@ mod tests {
             let stopped = at(&emu);
             drive(&emu, &input, &control);
             assert_eq!(at(&emu), stopped, "{name}: it ran past the event");
-            let hit = control.break_stop().expect("handed over");
+            let (hit, _) = control.break_stop().expect("handed over");
             assert!(hit.pc.is_none() && hit.event.is_some(), "{name}");
         }
     }

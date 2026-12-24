@@ -1070,13 +1070,18 @@ impl Default for SystemBindings {
 }
 
 /// Rewind capture configuration.
+///
+/// A key the table leaves out is a default. Until v3.8.2 one missing key had the
+/// whole file refused.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RewindConfig {
     /// Whether the rewind ring is enabled at startup.
     pub enabled: bool,
     /// The memory the history may use, in MiB. `None` in a file from before
     /// v3.8.2, where [`Self::max_seconds`] still decides. Read it through
-    /// [`Self::budget_bytes`] / [`Self::memory_mib`].
+    /// [`Self::budget_bytes`] / [`Self::memory_mib`]. (Its own `default`: absent
+    /// has to stay `None`, not become the new default of 32.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mib: Option<u32>,
     /// What `memory_mib` was until v3.8.2: called seconds, but only ever a memory
@@ -1126,9 +1131,16 @@ impl RewindConfig {
         u32::try_from(self.budget_bytes().div_ceil(1024 * 1024)).unwrap_or(u32::MAX)
     }
 
-    /// Choose a limit. The old key gets the nearest budget an older version can
+    /// Choose a limit, held to [`Self::MEMORY_MIB`]. The old key gets the nearest budget an older version can
     /// make of it, for one that reads this file later.
     pub const fn set_memory_mib(&mut self, mib: u32) {
+        let mib = if mib > *Self::MEMORY_MIB.end() {
+            *Self::MEMORY_MIB.end()
+        } else if mib < *Self::MEMORY_MIB.start() {
+            *Self::MEMORY_MIB.start()
+        } else {
+            mib
+        };
         self.memory_mib = Some(mib);
         self.max_seconds = match mib {
             0..=12 => 1,
@@ -4318,7 +4330,8 @@ sample_rate = 48000
 
     impl OldRewind {
         fn budget(&self) -> usize {
-            ((self.max_seconds as usize * 60).max(60) * 200 * 1024).min(32 * 1024 * 1024)
+            let bytes = (u64::from(self.max_seconds) * 60).max(60) * 200 * 1024;
+            usize::try_from(bytes.min(32 * 1024 * 1024)).expect("32 MiB at most")
         }
     }
 
@@ -4363,6 +4376,74 @@ sample_rate = 48000
             let back: OldRewind = saved["rewind"].clone().try_into().expect("it parses");
             assert_eq!(back.budget(), old.budget(), "{max_seconds}");
         }
+    }
+
+    /// The `toml` blocks of a page of the user guide, with the line each is on.
+    fn documented_tables(page: &str) -> Vec<(usize, String)> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/user-guide")
+            .join(page);
+        let text = std::fs::read_to_string(&path).expect("the page");
+        let mut blocks: Vec<(usize, String)> = Vec::new();
+        let mut inside = false;
+        for (n, line) in text.lines().enumerate() {
+            match line.trim() {
+                "```toml" => {
+                    inside = true;
+                    blocks.push((n + 1, String::new()));
+                }
+                "```" => inside = false,
+                _ if inside => {
+                    let block = &mut blocks.last_mut().expect("opened").1;
+                    block.push_str(line);
+                    block.push('\n');
+                }
+                _ => {}
+            }
+        }
+        blocks
+    }
+
+    /// Every table the user guide shows, word for word, is a config this version
+    /// reads. A key a table leaves out is a default, not a reason to refuse the
+    /// file: then every other setting in it would be lost.
+    #[test]
+    fn every_table_in_the_user_guide_loads() {
+        let mut refused = Vec::new();
+        let mut rewind = 0;
+        for page in ["configuration.md", "save-states-and-rewind.md"] {
+            for (line, text) in documented_tables(page) {
+                match toml::from_str::<Config>(&text) {
+                    Ok(cfg) if text.contains("[rewind]") => {
+                        assert_eq!(cfg.rewind, RewindConfig::default(), "{page}:{line}");
+                        rewind += 1;
+                    }
+                    Ok(_) => {}
+                    Err(e) => refused.push(format!("{page}:{line}: {}", e.message())),
+                }
+            }
+        }
+        assert_eq!(refused, [""; 0]);
+        assert!(rewind >= 3, "the pages show the table: {rewind}");
+    }
+
+    /// Any one key of `[rewind]` may stand alone, and its budget is what it says.
+    #[test]
+    fn a_partial_rewind_table_loads() {
+        const MIB: usize = 1024 * 1024;
+        for (table, budget) in [
+            ("", 32 * MIB),
+            ("enabled = false", 32 * MIB),
+            ("keyframe_period = 30", 32 * MIB),
+            ("memory_mib = 64", 64 * MIB),
+            ("max_seconds = 1", 60 * 200 * 1024),
+        ] {
+            let cfg: Config = toml::from_str(&format!("[rewind]\n{table}\n")).expect(table);
+            assert_eq!(cfg.rewind.budget_bytes(), budget, "{table}");
+        }
+        let mut rewind = RewindConfig::default();
+        rewind.set_memory_mib(5_000);
+        assert_eq!(rewind.memory_mib, Some(256), "held in range as it is set");
     }
 
     /// v3.8.2 (S4.9) — the new limit: 32 MiB by default, what was chosen after a

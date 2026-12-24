@@ -209,7 +209,12 @@ fn tile_ui(
             // v3.8.2 — "Save mode" says what a click on the picture does; until
             // then nothing took the click. As in the desktop's `save_states_ui`.
             let picture = egui::Id::unique(("save-state-picture", slot));
-            if ui.interact(rect, picture, egui::Sense::click()).clicked() && rom_loaded {
+            if ui
+                .interact(rect, picture, egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+                && rom_loaded
+            {
                 if state.save_mode {
                     state.request = Some(SlotRequest::Save(slot));
                 } else if occupied {

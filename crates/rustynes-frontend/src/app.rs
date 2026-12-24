@@ -3084,21 +3084,25 @@ impl App {
         let Some(builder) = self.hd_pack_builder.as_ref() else {
             return;
         };
+        // It waits while another game is loaded.
+        let kept = if builder.active() {
+            "still recording"
+        } else {
+            "the capture is kept"
+        };
         let status = match dir.map(|dir| (dir, builder.write_pack(dir))) {
             Some((dir, Ok(n))) => {
                 self.hd_pack_builder = None;
                 StatusMessage::success(format!("HD pack written: {n} tile(s) -> {}", dir.display()))
             }
-            Some((_, Err(e))) => StatusMessage::error(format!(
-                "HD-Pack Builder write failed, still recording: {e}"
-            )),
+            Some((_, Err(e))) => {
+                StatusMessage::error(format!("HD-Pack Builder write failed, {kept}: {e}"))
+            }
             None if discard => {
                 self.hd_pack_builder = None;
                 StatusMessage::info("HD-Pack Builder capture discarded".to_string())
             }
-            None => {
-                StatusMessage::info("Nothing saved; HD-Pack Builder still recording".to_string())
-            }
+            None => StatusMessage::info(format!("HD-Pack Builder: nothing saved, {kept}")),
         };
         self.sync_hd_capture();
         self.ui.set_status(status);
@@ -6041,8 +6045,12 @@ impl App {
     /// frame between the two.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
     fn deliver_break_stop(&mut self, control: &crate::emu_thread::EmuControl) {
-        if let Some(stop) = control.break_stop() {
-            self.stop_at_break(stop);
+        if let Some((stop, console)) = control.break_stop() {
+            // Not for a game closed or replaced in the meantime: the next one
+            // would pause with this one's address.
+            if self.emu.lock().installs() == console {
+                self.stop_at_break(stop);
+            }
             control.release_break_stop();
         }
     }
@@ -12865,7 +12873,7 @@ impl ApplicationHandler<AppEvent> for App {
                         prepared
                     };
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(state) = hd_pixel_state {
+                    if hd_pixel_open && let Some(state) = hd_pixel_state {
                         debugger.set_hd_pixel_state(state, hd_pixel_open_after);
                     }
                     // ---- PHASE 2 — paint it, with the emulator lock RELEASED ----
@@ -13291,7 +13299,7 @@ impl ApplicationHandler<AppEvent> for App {
                     // + the (possibly closed) open flag back into the debugger now
                     // that the `extra` closure that mutated the clone is consumed.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(state) = hd_pixel_state {
+                    if hd_pixel_open && let Some(state) = hd_pixel_state {
                         debugger.set_hd_pixel_state(state, hd_pixel_open_after);
                     }
                     render_result
@@ -14098,10 +14106,27 @@ mod tests {
         let control = crate::emu_thread::EmuControl::new();
         app.deliver_break_stop(&control);
         assert!(!app.ui.paused, "nothing stopped");
-        control.stop_for_test(0xC000);
+        control.stop_for_test(0xC000, app.emu.lock().installs());
         app.deliver_break_stop(&control);
         assert!(app.ui.paused, "paused");
         assert!(control.break_stop().is_none(), "and let go");
+
+        // A stop in a game that was closed or replaced before the window thread
+        // got to it: the thread is let go, and nothing pauses.
+        for close in [true, false] {
+            app.load_rom_at(&nestest_path(), 0);
+            app.set_paused(false);
+            control.stop_for_test(0xC000, app.emu.lock().installs());
+            if close {
+                app.close_rom();
+            } else {
+                app.load_rom_at(&nestest_path(), 0);
+            }
+            app.deliver_break_stop(&control);
+            assert!(!app.ui.paused, "closed: {close}");
+            assert!(control.break_stop().is_none(), "closed: {close}");
+        }
+        app.load_rom_at(&nestest_path(), 0);
 
         app.set_paused(false);
         let (pc, cycle) = {
@@ -14444,6 +14469,9 @@ mod tests {
         assert_eq!(play(&mut app), (1, true));
         app.load_rom_at(&nestest_path(), 0);
         assert_eq!(play(&mut app), (1, false), "another game");
+        app.finish_hd_pack(None, false);
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert!(!said.contains("still recording"), "it waits: {said}");
         app.close_rom();
         assert_eq!(play(&mut app), (1, false), "no game");
         app.load_rom_at(&rom, 0);

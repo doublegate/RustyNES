@@ -1411,6 +1411,7 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   "seconds" setting always was. `RewindConfig::budget_bytes` gives a file without
   the new key exactly its old budget, and the old `max_seconds` is still written,
   because an older version refuses a config without it and would start from defaults.
+  This version takes a table with any of its keys left out.
   **Overclock** (v2.9.7) reaches the core: `App::apply_overclock` hands the
   configured value to `EmuCore`, and `produce_one_frame` applies
   `effective_extra_scanlines` at the top of every frame. That clamps it to

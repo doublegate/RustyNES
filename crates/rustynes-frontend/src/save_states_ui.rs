@@ -256,6 +256,7 @@ impl SaveStatesUi {
                 ui.weak(tile.map_or("Empty", |t| t.when.as_str()).to_string());
                 let clicked = ui
                     .interact(rect, picture_id(slot), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked();
                 let occupied = tile.is_some_and(|t| t.occupied);
                 if clicked && rom_loaded {

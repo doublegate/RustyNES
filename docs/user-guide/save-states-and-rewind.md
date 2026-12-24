@@ -166,12 +166,13 @@ full snapshot again.
 
 ### Configuration
 
-Three keys in `[rewind]` in `config.toml`:
+The `[rewind]` table in `config.toml`. A key you leave out is a default:
 
 ```toml
 [rewind]
 enabled = true        # default — set to false to disable rewind entirely
-memory_mib = 32       # default — memory the history may use (1 to 256)
+memory_mib = 32       # default — memory the history may use, in MiB (1 to 256)
+max_seconds = 60      # kept for older versions; memory_mib decides
 keyframe_period = 60  # default — one keyframe per second (at NTSC)
 ```
 
