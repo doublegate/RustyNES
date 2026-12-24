@@ -14919,6 +14919,25 @@ mod tests {
         assert!(dir.path().join("config.toml").exists());
     }
 
+    /// v3.8.2 — while a panel's write runs, the emulator lock is free: the game does not
+    /// wait for the disk, nor for another edit of the same file.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_game_can_run_while_a_panels_write_does() {
+        crate::after_ui::run(|| Ok(()), || {});
+        let app = test_app(None);
+        let written = crate::after_ui::Reply::<bool>::default();
+        {
+            let _lock = app.emu.lock();
+            let _pass = crate::after_ui::UiPass::enter();
+            let emu = app.emu.clone();
+            written.write(move || emu.try_lock().is_some());
+        }
+        assert_eq!(written.take(), None, "not in the pass");
+        app.run_after_ui();
+        assert_eq!(written.take(), Some(true), "the lock was free");
+    }
+
     /// v3.8.2 — a setting that was being dragged when the program was closed is written.
     /// The save is queued like every other, and no pass comes to run the queue.
     #[cfg(not(target_arch = "wasm32"))]

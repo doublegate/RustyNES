@@ -391,6 +391,19 @@ mod tests {
                     assert!(production.contains("not_in_a_pass(\"a ROM's header was written\")"));
                     continue;
                 }
+                // So do these, in one place (`TableEdit::write`).
+                let edits_table = ["upsert_user_entry(", "remove_user_entry("];
+                if file.ends_with("debugger/game_db_panel.rs")
+                    && edits_table.iter().any(|w| code.contains(w))
+                {
+                    let guard = "not_in_a_pass(\"the ROM database was written\")";
+                    let write = production.find(guard).expect("guarded");
+                    for w in edits_table {
+                        assert_eq!(production.matches(w).count(), 1, "{w}");
+                        assert!(production.find(w).expect("there") > write, "{w}");
+                    }
+                    continue;
+                }
                 if [
                     "OpenOptions::new(",
                     "rfd::",
@@ -398,6 +411,8 @@ mod tests {
                     "fs::write(",
                     "File::create(",
                     "temp_dir(",
+                    "upsert_user_entry(",
+                    "remove_user_entry(",
                 ]
                 .iter()
                 .any(|w| code.contains(w))
