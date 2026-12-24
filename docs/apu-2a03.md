@@ -617,6 +617,22 @@ VRC6 (1.506), MMC5 (1.0) and N163 (6.02) were the v2.1.6 level corrections; MMC5
 - **Headroom.** One channel's pseudo-square peaks at 0.35 of full scale. Six of them at full volume pass 1.0: `clip_vrc7.nes`, written to show the clipping of the VRC7's own amplifier, peaks at 1.74 here, where 13 % of its samples are over 1.0. A host saturates there and does not wrap: the libretro core clamps to 16 bits (`sample_to_i16`, tested at four times full scale), the desktop's 16-bit output converts with a saturating cast, and the 32-bit float outputs (desktop, Android) pass the value on for the system's mixer to limit. The amplifier's own curve is not modelled. In the first music of the chip's one commercial game the whole mix peaks at 0.31. WAV stems are 32-bit float, so they keep the overshoot.
 - **The instrument ROM** is checked separately (`vrc7_all_15_melodic_patches_match_nuke_ykt_canonical`).
 
+**Sunsoft 5B timing and mixer (v3.8.2, `T-S5B-PAGE`).** Five departures from
+`Sunsoft_5B_audio` are gone:
+
+| | The page | Until v3.8.2 |
+| --- | --- | --- |
+| Half a tone wave | `16 * P` CPU clocks | `16 * P + 1` |
+| An envelope step | `16 * P` | `16 * P + 1` |
+| A noise bit | `32 * P` ("a new random bit every 32 clocks") | `16 * P + 1`, so the noise was twice as fast |
+| `$07` | `--CB Acba`: noises in bits 5-3, tones in bits 2-0 | tone and noise interleaved, right for tone A and noise C only |
+| `$C000` with bits 7-4 set | writes to `$E000` are disabled | taken, at the register in bits 3-0 |
+
+The counters go up on every sixteenth clock until they reach the period, as the page
+describes, so a shorter period counts at once. Writing `$0D` starts the envelope's
+step over but not the divider under it, which is the chip's and which the page does not
+mention there. One path serves the cartridge and the NSF player.
+
 **Sunsoft 5B and FDS levels (v3.8.0, `T-AUDIO-NSFE-LEVELS`).** The same page, by the same method:
 
 - **Sunsoft 5B: -1.30 dB** for one tone at volume 12, "due to nonlinearity of its internal amplifier at higher volumes" (`level_db_5b`, from `db_5b.nes`). It was +2.04. The level is one factor behind the DAC table, so tones, noise and the envelope move together and the 1.5 dB steps stay. At volume 15 a tone is +7.7 dB, 2.43 times the APU square; on hardware the amplifier bends there, which is not modelled.
