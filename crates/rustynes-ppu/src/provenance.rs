@@ -581,11 +581,14 @@ impl SpriteOwnerCapture {
 
     /// Add a pixel. A frame has room for each of its pixels once, which is all
     /// the PPU draws, so the test never fails; it is what makes "no allocation"
-    /// a property of this function rather than of its callers.
+    /// a property of this function rather than of its callers. If it ever did,
+    /// the picture would say that it is not whole.
     #[inline]
     pub(crate) fn push(&mut self, pixel: SpriteOwnerPixel) {
         if self.drawing.pixels.len() < self.drawing.pixels.capacity() {
             self.drawing.pixels.push(pixel);
+        } else {
+            self.drawing.whole = false;
         }
     }
 }
@@ -664,6 +667,33 @@ mod tests {
         assert_eq!(frame.sprite_owner(3, 2), Some(7));
         frame.set(3, 2, PixelProvenance::default());
         assert_eq!(frame.sprite_owner(3, 2), Some(SPRITE_OWNER_NONE));
+    }
+
+    /// A picture that lost a pixel for want of room does not call itself whole;
+    /// the next one starts clean.
+    #[test]
+    fn a_dropped_owner_pixel_is_not_a_whole_picture() {
+        let pixel = SpriteOwnerPixel {
+            x: 1,
+            y: 1,
+            owner: 7,
+            index: 0,
+        };
+        let mut capture = SpriteOwnerCapture::new(true);
+        let room = capture.drawing.pixels.capacity();
+        for _ in 0..room {
+            capture.push(pixel);
+        }
+        capture.finish_frame();
+        assert!(capture.shown.is_whole() && capture.shown.pixels.len() == room);
+        for _ in 0..=capture.drawing.pixels.capacity() {
+            capture.push(pixel);
+        }
+        capture.finish_frame();
+        assert!(!capture.shown.is_whole());
+        capture.push(pixel);
+        capture.finish_frame();
+        assert!(capture.shown.is_whole());
     }
 
     #[test]
