@@ -33,8 +33,10 @@
 // separately.
 extern crate alloc;
 use alloc::collections::VecDeque;
+use alloc::format;
+#[cfg(test)]
+use alloc::vec;
 use alloc::{boxed::Box, string::String, vec::Vec};
-use alloc::{format, vec};
 
 use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 use thiserror::Error;
@@ -269,9 +271,13 @@ impl RewindRing {
         self.cur_bytes = self.cur_bytes.saturating_sub(entry.approx_bytes);
         let result = self.decode_entry(&entry);
 
-        // Maintain `last_keyframe_decoded`: after popping, find the new
-        // most-recent keyframe if any, decode it, and cache.
-        self.refresh_keyframe_cache();
+        // Maintain `last_keyframe_decoded`: with a keyframe gone, decode the one
+        // that is now the most recent, if any. Popping a delta leaves the cached
+        // one the most recent; until v3.8.2 it was unpacked again all the same,
+        // for 59 of every 60 steps.
+        if entry.is_keyframe {
+            self.refresh_keyframe_cache();
+        }
 
         Some(result)
     }
@@ -292,19 +298,19 @@ impl RewindRing {
                     .last_keyframe_decoded
                     .as_ref()
                     .ok_or(RewindError::MissingKeyframe)?;
-                let delta = decompress_size_prepended(b)
+                let mut state = decompress_size_prepended(b)
                     .map_err(|e| RewindError::Decompress(format!("{e}")))?;
-                if delta.len() != kf.len() {
+                if state.len() != kf.len() {
                     return Err(RewindError::LengthMismatch {
                         kf: kf.len(),
-                        dl: delta.len(),
+                        dl: state.len(),
                     });
                 }
-                let mut out = vec![0u8; kf.len()];
-                for (i, slot) in out.iter_mut().enumerate() {
-                    *slot = kf[i] ^ delta[i];
+                // In place (v3.8.2): what was unpacked becomes the state.
+                for (slot, &k) in state.iter_mut().zip(kf) {
+                    *slot ^= k;
                 }
-                Ok(out)
+                Ok(state)
             }
         }
     }
@@ -314,8 +320,7 @@ impl RewindRing {
         let kf_idx = self.entries.iter().rposition(|e| e.is_keyframe);
         match kf_idx {
             Some(i) => {
-                let entry = self.entries.get(i).cloned().expect("indexed entry exists");
-                let decoded = match &entry.body {
+                let decoded = match &self.entries[i].body {
                     Body::Keyframe(b) => decompress_size_prepended(b).ok(),
                     Body::Delta(_) => None,
                 };
@@ -422,6 +427,33 @@ mod tests {
             assert_eq!(got, payloads[usize::from(i)], "frame {i}");
         }
         assert!(r.is_empty());
+    }
+
+    /// v3.8.2 (S3.8) — a walk back unpacks each keyframe once, when the walk
+    /// reaches the frames that lean on it, and not again for every one of them.
+    #[test]
+    fn a_walk_back_unpacks_each_keyframe_once() {
+        let mut r = RewindRing::new(1024 * 1024, 10);
+        for i in 0..30u8 {
+            r.push(u64::from(i), &make_payload(4096, i));
+        }
+        let mut unpacked = 0;
+        for i in (0..30u8).rev() {
+            // The very same allocation afterwards means nothing was unpacked: a new
+            // one is made before the old one is let go.
+            let kf = r.last_keyframe_decoded.as_ref().expect("a keyframe");
+            let at = kf.as_ptr();
+            let popped = r.entries.back().expect("an entry").is_keyframe;
+            assert_eq!(r.pop_back().unwrap().unwrap(), make_payload(4096, i));
+            if popped {
+                unpacked += 1;
+                continue;
+            }
+            let kf = r.last_keyframe_decoded.as_ref().expect("still there");
+            assert_eq!(kf.as_ptr(), at, "frame {i}");
+        }
+        assert_eq!(unpacked, 3);
+        assert!(r.is_empty() && r.last_keyframe_decoded.is_none());
     }
 
     #[test]

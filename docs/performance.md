@@ -177,6 +177,7 @@ noted; its text is left as recorded.
 | v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.6-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
 | v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | finding (default stays 1) | 60 Hz emulated, 119 Hz presented, same CPU both ways; the throttle keeps the effective depth at 0 | load 1.4-3.0 |
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
+| v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2539,6 +2540,36 @@ holds the effective depth at 0. **So on this host, Run-Ahead 1 in the
 browser gives no latency benefit: the page runs at depth 0 either way.** By
 the maintainer's rule the default stays 1, because the throttle is what
 keeps it safe.
+
+<a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
+
+### v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)
+
+Both audits named two repeated costs. Counted with `perf stat -e instructions:u` over
+300 frames or steps, the same program with neither subtracted; `nestest` (a state of
+15,897 bytes without its picture) and `mapper_mmc5test_v2` (74,369):
+
+| What | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| one ring entry popped, `nestest` | 304 k | 157 k | -48% |
+| one ring entry popped, MMC5 | 1,432 k | 738 k | -48% |
+| one whole rewind step, `nestest` | 42.43 M | 42.29 M | -0.35% |
+| one whole rewind step, MMC5 | 51.37 M | 50.67 M | -1.35% |
+| one history anchor (once a second), `nestest` | 240 k | 7 k | -97% |
+| one history anchor, MMC5 | 243 k | 9 k | -96% |
+
+- **The keyframe was unpacked again for each step.** True, for 59 of 60. It is
+  unpacked when the walk crosses it now, and a delta is applied in place. But a step
+  runs a whole frame to draw its picture and restores the state twice, so the step
+  gains 0.3 to 1.4%: correct and simple, and nothing a player will notice.
+- **A full snapshot every 60 frames for a viewer nobody opened.** True as far as it
+  goes, and it cannot wait for the window: **Export Last 30s** asks for time that has
+  already passed. What nobody uses is the thumbnail, and a fresh allocation each time.
+  Without them an anchor is a copy of the state into memory it already has, 61 KB
+  smaller, so 60 of them hold about 3.7 MB less. The picture stays in: the first
+  pixels of a frame are painted by the call before it, so a state without it is not
+  exact (`netplay-session.md` §1.3). Instructions undercount copies, so the last two
+  rows overstate the gain in time; at one a second neither figure matters to a frame.
 
 <a id="v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown"></a>
 

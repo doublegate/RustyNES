@@ -2646,7 +2646,9 @@ byte-identical (the HistoryViewer only *observes*; compression is lossless).
 - **HistoryViewer (D1)** — `src/history_viewer.rs`. A bookkeeping layer over the
   per-frame rewind ring that records the live session's **input stream**
   (`FrameInput` per port) in lock-step with the emulator + periodically stashes
-  a lightweight **start-anchor** save-state. It is driven from
+  a **start-anchor** save-state, on every session and not only once a window asks:
+  the export is for time that has passed. Since v3.8.2 an anchor leaves out the
+  thumbnail and reuses an evicted anchor's memory. It is driven from
   `EmuCore::produce_one_frame` on persistent forward frames only (never on a
   rewind step), *after* the `nes` borrow is released — it reads the
   already-latched inputs + copies an already-produced save-state, so it cannot
