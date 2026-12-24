@@ -66,6 +66,19 @@ struct SettingsView: View {
                     Text("On hides a listed game's authentic hardware glitch (Rad Racer's dash right of the road). Off draws the hardware's own picture. A movie or netplay session keeps its recorded choice.")
                 }
 
+                // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`, ADR 0031): this game only.
+                // UNCOMPILED here; CI's Simulator build compiles it.
+                if let fourScreens = model.fourScreens {
+                    Section {
+                        Toggle("Four screens (this game)", isOn: Binding(
+                            get: { fourScreens },
+                            set: { model.setFourScreens($0) }
+                        ))
+                    } footer: {
+                        Text("For a cartridge with memory for four screens whose file does not say so: its walls or scenery come out wrong. Restart the game after a change. Any other game looks wrong with it. Not during a movie or netplay.")
+                    }
+                }
+
                 Section {
                     Toggle("Haptic feedback", isOn: $model.hapticsEnabled)
                         .disabled(!model.hapticsSupported)

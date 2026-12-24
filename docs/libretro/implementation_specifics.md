@@ -56,7 +56,7 @@ test, the test is named; the tests are the spec.
   frontend accepts v0. Keys never change once shipped; the v3.5.0 key,
   `rustynes_four_score` (`disabled|enabled`), keeps its v0 string byte for
   byte (`core_options_v2_with_a_v0_fallback_keep_every_key`).
-  The table at v3.8.0 (`OPTIONS` in `options.rs`, 15 entries, in menu order):
+  The table at v3.8.2 (`OPTIONS` in `options.rs`, 16 entries, in menu order):
 
   | Key | Category | Values (default first) | Since |
   | --- | --- | --- | --- |
@@ -67,12 +67,20 @@ test, the test is named; the tests are the spec.
   | `rustynes_open_bus_decay` | Emulation | `21` (ms, a cold 2C02G), `4`, `8`, `12`, `30`, `559` (v3.7.3 and earlier) | v3.7.4 |
   | `rustynes_dmc_unexpected_reload` | Emulation | `disabled`, `enabled` | v3.8.0 |
   | `rustynes_mmc5a` | Emulation | `disabled`, `enabled` | v3.8.0 |
+  | `rustynes_mirroring` | Emulation | `cartridge`, `four_screens` | v3.8.2 |
   | `rustynes_vs_dip_1` .. `rustynes_vs_dip_8` | Vs. System | `database`, `off`, `on` | v3.6.0 |
 
   Every Emulation and Vs. System option is recorded in a save state (below).
-  There is no option for the mirroring: a cartridge whose header lacks the
-  four-screen mark cannot be given four screens here, as the desktop's ROM
-  Database editor can (`T-MIRRORING-SETTING-HOSTS`, a v3.8.0 known issue).
+  `rustynes_mirroring` (v3.8.2, `T-MIRRORING-SETTING-HOSTS`) gives a cartridge
+  whose header lacks the four-screen mark four screens, as the desktop's ROM
+  Database editor does and by the same rule
+  (`rustynes_gamedb::set_player_mirroring`, ADR 0031): a board with nametables of
+  its own and a Vs. System keep theirs. It is bit 5 of the record's flags byte.
+  Back to `cartridge` restores the mirroring from load, the database's correction
+  included. Four screens add 2 KiB to a state, so `retro_serialize_size` counts
+  them for every game that could be given them. The option stays set for the next
+  game unless the player saves it per game (RetroArch: Core Options, Manage Core
+  Options, Save Game Options), and any game with two screens looks wrong with it.
 
 * **Disk control:** registered, for FDS side swapping.
 

@@ -22,9 +22,8 @@
 > it said 172 or "101+" and 141/141. The v3.8.0 core changes reach the app with
 > no app change: the VRC7's FM sound, and four-screen cartridges whose header
 > says so. Not on the app: the desktop's two v3.8.0 emulation switches (the late
-> 2A03's repeated sample fetch, the MMC5A), and a hand-set `FourScreen` for a
-> cartridge whose header lacks the mark (`T-MIRRORING-SETTING-HOSTS`); the app
-> runs the stock behaviour. Ghost racing is desktop-only.
+> 2A03's repeated sample fetch, the MMC5A); the app runs the stock behaviour. A
+> hand-set `FourScreen` came to the app in v3.8.2 (below). Ghost racing is desktop-only.
 >
 > **History, the release replan (maintainer, 2026-06-23; retired, see the first paragraph): the Google Play *production* launch is
 > deferred to v2.1.0.** The v1.8.x line keeps shipping as **GitHub-sideload** builds,
@@ -554,7 +553,11 @@ The app targets API 37. Three behaviours follow:
 (Compose login UI over rcheevos) and Lua scripting, both in v1.8.6. The egui
 debugger stays an optional sideload power-user overlay.
 
-**Known limit (v3.8.0, `T-MIRRORING-SETTING-HOSTS`).** A cartridge whose header
-lacks the four-screen mark cannot be given four screens by hand on the phone
-apps (or in RetroArch); the desktop's ROM Database editor can. A header that
-carries the mark works everywhere.
+**Four screens by hand (v3.8.2, `T-MIRRORING-SETTING-HOSTS`).** A cartridge whose
+header lacks the four-screen mark can be given four screens: Settings shows
+"Four screens (this game)" while a game that could take them is loaded. The bridge
+holds the rule (`NesController::set_four_screens`, `four_screens_available`; ADR
+0031): not on a board with nametables of its own, a Vs. System, a disk or an NSF,
+and not while a movie or netplay has the console. The app remembers it per game
+(`game_config.json`) and sets it at the load, before the first frame. Shared with
+iOS, which keeps a list of ROM identities in its defaults.

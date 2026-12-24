@@ -85,6 +85,7 @@ use rust_libretro::{
     sys::*,
     types::*,
 };
+use rustynes_core::rustynes_mappers::Mirroring;
 use rustynes_core::{Emu, Nes, Region, VsDualSystem};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
@@ -499,6 +500,10 @@ pub struct RustyNesLibretro {
     /// `false` for a cabinet), which `rustynes_game_corrections` can turn off
     /// and back on ([`apply_console_options`]).
     correction_base: bool,
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the mirroring correction the
+    /// database gave the single console at load, if any, which it goes back to
+    /// when `rustynes_mirroring` is taken off again.
+    mirroring_base: Option<Mirroring>,
 
     /// Whether the input descriptors currently name the Vs. panel, so
     /// unloading (or loading a non-Vs. game) sends the standard table back.
@@ -543,6 +548,7 @@ impl Default for RustyNesLibretro {
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
             correction_base: false,
+            mirroring_base: None,
             vs_descriptors: false,
             genie_cheats: BTreeMap::new(),
         }
@@ -1046,11 +1052,19 @@ fn sample_to_i16(sample: f32) -> i16 {
 /// `correction_base` is whether the console got the per-game coherent
 /// mid-line copy correction at load (v3.6.2); `rustynes_game_corrections =
 /// disabled` turns it off, and back to `enabled` restores it.
+///
+/// `mirroring_base` is the database's mirroring correction from load (v3.8.2).
+/// `rustynes_mirroring = four_screens` replaces it with four screens on any
+/// board that takes them, by the rule every host shares
+/// (`rustynes_gamedb::set_player_mirroring`, ADR 0031), and back to `cartridge`
+/// restores it. A Vs. System cabinet has four screens already, and a board with
+/// nametables of its own has nothing to give: both are left alone.
 fn apply_console_options(
     nes: &mut Nes,
     options: options::OptionValues,
     dip_base: u8,
     correction_base: bool,
+    mirroring_base: Option<Mirroring>,
 ) {
     if nes.cpu_overclock() != options.cpu_overclock {
         nes.set_cpu_overclock(options.cpu_overclock);
@@ -1072,6 +1086,17 @@ fn apply_console_options(
     if nes.mmc5_revision() != options.mmc5_revision() {
         nes.set_mmc5_revision(options.mmc5_revision());
     }
+    let four = Some(Mirroring::FourScreen);
+    let wanted = if options.four_screens && !nes.is_vs_system() {
+        four
+    } else {
+        mirroring_base
+    };
+    if nes.mirroring_override() != wanted
+        && (wanted != four || rustynes_gamedb::set_player_mirroring(nes, four).is_err())
+    {
+        nes.set_mirroring_override(mirroring_base);
+    }
     if nes.is_vs_system() {
         let dip = options.dip_for(dip_base);
         if nes.vs_dip() != dip {
@@ -1088,8 +1113,8 @@ fn apply_cabinet_options(
     options: options::OptionValues,
     dip_base: [u8; 2],
 ) {
-    apply_console_options(dual.main_mut(), options, dip_base[0], false);
-    apply_console_options(dual.sub_mut(), options, dip_base[1], false);
+    apply_console_options(dual.main_mut(), options, dip_base[0], false, None);
+    apply_console_options(dual.sub_mut(), options, dip_base[1], false, None);
 }
 
 /// Restore `state` into `nes` under the CPU overclock `overclock`, the
@@ -1493,6 +1518,7 @@ impl RustyNesLibretro {
                 // frame (`run_single`), before the console runs at all.
                 self.vs_dip_base = [nes.vs_dip(), 0];
                 self.correction_base = nes.coherent_midline_copy();
+                self.mirroring_base = nes.mirroring_override();
                 self.nes = Some(nes);
                 self.dual = None;
                 self.log(
@@ -1506,7 +1532,7 @@ impl RustyNesLibretro {
                 apply_vs_database(dual.main_mut());
                 apply_vs_database(dual.sub_mut());
                 self.vs_dip_base = [dual.main().vs_dip(), dual.sub().vs_dip()];
-                self.correction_base = false;
+                (self.correction_base, self.mirroring_base) = (false, None);
                 self.dual = Some(dual);
                 self.nes = None;
                 self.log(
@@ -1723,9 +1749,20 @@ impl RustyNesLibretro {
     /// `abi_tests::no_serialize_reallocates_the_buffer_sized_at_load`.
     fn size_serialize_buffer(&mut self) {
         use rustynes_core::SAVE_STATE_DEVICE_HEADROOM as HEADROOM;
-        if let Some(nes) = self.nes.as_ref() {
+        if let Some(nes) = self.nes.as_mut() {
             self.serialize_buffer.clear();
+            // v3.8.2: with the memory of four screens in it, which a state has
+            // once `rustynes_mirroring` gives the game that.
+            let base = nes.mirroring_override();
+            if !nes.is_vs_system() {
+                let four = Some(Mirroring::FourScreen);
+                // A board that refuses keeps the state it has.
+                let _ = rustynes_gamedb::set_player_mirroring(nes, four);
+            }
             nes.snapshot_core_into_slim(&mut self.serialize_buffer);
+            if nes.mirroring_override() != base {
+                nes.set_mirroring_override(base);
+            }
             self.serialize_size = self.serialize_buffer.len() + HEADROOM + STATE_TRAILER_LEN;
             self.serialize_buffer.reserve(HEADROOM);
         } else if let Some(dual) = self.dual.as_mut() {
@@ -2120,6 +2157,7 @@ impl RustyNesLibretro {
         let options = self.options;
         let dip_base = self.vs_dip_base[0];
         let correction_base = self.correction_base;
+        let mirroring_base = self.mirroring_base;
         let b34 = four_score.then(|| (joypad_to_buttons(ctx, 2), joypad_to_buttons(ctx, 3)));
         // Which ports the frontend has set to a lightgun, captured before the
         // mutable borrow of `self.nes` below.
@@ -2137,7 +2175,7 @@ impl RustyNesLibretro {
             let Some(nes) = self.nes.as_mut() else {
                 return;
             };
-            apply_console_options(nes, options, dip_base, correction_base);
+            apply_console_options(nes, options, dip_base, correction_base, mirroring_base);
             if let Some(frame) = vs {
                 VsPanel::apply_single(frame, nes);
             }
@@ -3484,6 +3522,7 @@ retro_core!(RustyNesLibretro {
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],
     correction_base: false,
+    mirroring_base: None,
     vs_descriptors: false,
     genie_cheats: BTreeMap::new(),
 });
@@ -4155,12 +4194,48 @@ mod tests {
             mmc5a: true,
             ..options::OptionValues::STOCK
         };
-        apply_console_options(&mut nes, on, 0, false);
+        apply_console_options(&mut nes, on, 0, false, None);
         assert!(nes.dmc_unexpected_reload());
         assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5A);
-        apply_console_options(&mut nes, options::OptionValues::STOCK, 0, false);
+        apply_console_options(&mut nes, options::OptionValues::STOCK, 0, false, None);
         assert!(!nes.dmc_unexpected_reload());
         assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5);
+    }
+
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`) — the four-screen option reaches a
+    /// board that takes it, whatever its header says, and gives back the
+    /// database's correction (or none) when it is taken off.
+    #[test]
+    fn the_four_screen_option_is_applied_and_taken_back() {
+        let four = options::OptionValues {
+            four_screens: true,
+            ..options::OptionValues::STOCK
+        };
+        let stock = options::OptionValues::STOCK;
+        let nestest = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+        let mut nes = Nes::from_rom(nestest).expect("parses");
+        for base in [None, Some(Mirroring::Vertical)] {
+            nes.set_mirroring_override(base);
+            apply_console_options(&mut nes, stock, 0, false, base);
+            assert_eq!(nes.mirroring_override(), base, "off: as at load");
+            for _ in 0..2 {
+                apply_console_options(&mut nes, four, 0, false, base);
+                assert_eq!(nes.mirroring_override(), Some(Mirroring::FourScreen));
+            }
+            apply_console_options(&mut nes, stock, 0, false, base);
+            assert_eq!(nes.mirroring_override(), base, "off again");
+        }
+        // The MMC5 has nametables of its own and a Vs. console has four screens
+        // whatever the cartridge says: neither gets the override.
+        let mut mmc5 = nestest.to_vec();
+        mmc5[6] = (mmc5[6] & 0x0F) | 0x50;
+        let mut vs = nestest.to_vec();
+        vs[7] |= 0x01;
+        for (rom, what) in [(mmc5, "MMC5"), (vs, "Vs.")] {
+            let mut nes = Nes::from_rom(&rom).expect("parses");
+            apply_console_options(&mut nes, four, 0, false, None);
+            assert_eq!(nes.mirroring_override(), None, "{what}");
+        }
     }
 
     /// The cabinet half: both consoles take the state's multiplier before

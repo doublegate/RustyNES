@@ -18,8 +18,9 @@ code change. The authoritative per-release status lives in `docs/STATUS.md`.
 > v3.8.0 core changes reach the app through the bridge with no app change: the
 > VRC7's FM sound, and four-screen cartridges whose header says so. Not on the
 > app: the desktop's two v3.8.0 emulation switches (the late 2A03's repeated
-> sample fetch, the MMC5A), a hand-set `FourScreen` for a cartridge whose
-> header lacks the mark (`T-MIRRORING-SETTING-HOSTS`), and ghost racing.
+> sample fetch, the MMC5A), and ghost racing. A hand-set `FourScreen` for a
+> cartridge whose header lacks the mark came to the app in v3.8.2 (Settings, "Four
+> screens (this game)"; `docs/android.md` has the rule, shared with Android).
 
 ## Architecture — the determinism boundary holds
 

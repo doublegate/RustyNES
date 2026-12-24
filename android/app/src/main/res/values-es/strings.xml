@@ -194,6 +194,8 @@
     <string name="settings_game_corrections">Correcciones de imagen por juego</string>
     <string name="settings_game_corrections_hint">Activado oculta un fallo auténtico del hardware en los juegos de la lista (la raya a la derecha de la carretera en Rad Racer). Desactivado dibuja la imagen del propio hardware. Una película o una sesión de juego en red conserva la opción grabada.</string>
     <string name="settings_game_corrections_hint_listed">Este juego tiene una corrección. Desactivado dibuja la imagen del propio hardware.</string>
+    <string name="settings_four_screens">Cuatro pantallas (este juego)</string>
+    <string name="settings_four_screens_hint">Para un cartucho con memoria para cuatro pantallas cuyo archivo no lo indica: sus muros o decorados salen mal. Reinicia el juego tras el cambio. Cualquier otro juego se ve mal así. No durante una película o el juego en red.</string>
     <string name="settings_equalizer">Ecualizador (20 bandas)</string>
     <string name="settings_equalizer_flat">Plano (desactivado)</string>
     <string name="settings_cheats">Trucos</string>

@@ -961,6 +961,9 @@ private fun prepareRom(
     // disk's identity (so `sha` above keys everything, the save file included).
     // Before the battery and the auto-resume state below, which are newer.
     val diskNotice = FdsSaves.bootIfSaved(context, ctrl, sha)
+    // v3.8.2: the player's four screens for this game, before its first frame and
+    // before a state is loaded. The bridge ignores it on a board that takes none.
+    if (GameConfig.fourScreens(context, sha)) runCatching { ctrl.setFourScreens(true) }
     // Load the cartridge's `.sav` before its first frame, and before the auto-resume
     // state below (a save state is newer and restores cartridge RAM too).
     val (battery, batteryNotice) = attachBattery(context, ctrl, sha)
@@ -2992,6 +2995,17 @@ private fun EmulatorScreen(
                 emulator.controller?.let { c -> runCatching { c.setGameCorrectionsEnabled(on) } }
             },
             gameCorrectionListed = runCatching { emulator.controller?.gameCorrectionListed() }.getOrNull() == true,
+            // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): this game's own switch.
+            fourScreens = runCatching {
+                emulator.controller?.takeIf { it.fourScreensAvailable() }?.fourScreens()
+            }.getOrNull(),
+            onFourScreensChange = { on ->
+                val applied = emulator.controller?.let { c -> runCatching { c.setFourScreens(on) }.getOrNull() } == true
+                emulator.romSha?.takeIf { applied && it.isNotEmpty() }?.let { sha ->
+                    scope.launch(Dispatchers.IO) { GameConfig.setFourScreens(context, sha, on) }
+                }
+                applied
+            },
             onOpenCheats = {
                 showSettings = false
                 showCheats = true

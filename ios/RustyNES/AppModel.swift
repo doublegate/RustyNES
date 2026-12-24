@@ -395,6 +395,7 @@ final class AppModel: ObservableObject {
             applyAudioDepth()
             // v3.7.0: the player's correction setting on the new core.
             core.setGameCorrectionsEnabled(gameCorrections)
+            loadFourScreens(core, sha: entry.sha)
             // v3.7.0 (D24 rows 1-2): the widget's last-played game, and the
             // external display's frame source.
             ResumeWidgetStore.publish(name: entry.name, sha: entry.sha)
@@ -499,6 +500,7 @@ final class AppModel: ObservableObject {
         emulator?.shutdown()
         emulator = nil
         currentEntry = nil
+        fourScreens = nil
         ExternalDisplayHub.shared.frameSource = nil
         movieRecording = false
         moviePlaying = false
@@ -1015,6 +1017,29 @@ final class AppModel: ObservableObject {
             NSLog("RustyNES: saved FDS disk not used: \(error)")
         }
         return nil
+    }
+
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the loaded game's four-screen switch,
+    /// nil when the game takes none. A game's own setting, kept as a list of ROM
+    /// identities: `GameOverrides` holds display settings only, and this changes
+    /// what the console does.
+    @Published private(set) var fourScreens: Bool?
+    private static let fourScreenGamesKey = "fourScreenGames"
+
+    private func loadFourScreens(_ core: EmulatorCore, sha: String) {
+        let games = UserDefaults.standard.stringArray(forKey: Self.fourScreenGamesKey) ?? []
+        if games.contains(sha) { _ = core.setFourScreens(true) }
+        fourScreens = core.fourScreensAvailable ? core.fourScreens : nil
+    }
+
+    /// Refused, and nothing changes, while a movie or netplay has the console.
+    func setFourScreens(_ on: Bool) {
+        guard let core = emulator, let sha = currentEntry?.sha, core.setFourScreens(on) else { return }
+        var games = UserDefaults.standard.stringArray(forKey: Self.fourScreenGamesKey) ?? []
+        games.removeAll { $0 == sha }
+        if on { games.append(sha) }
+        UserDefaults.standard.set(games, forKey: Self.fourScreenGamesKey)
+        fourScreens = on
     }
 
     /// v3.6.0 (`T-IOS-FDS-PERIODIC`): the FDS disk writer (off the main actor,

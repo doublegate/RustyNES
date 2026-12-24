@@ -840,6 +840,11 @@ final class EmulatorCore {
     func setGameCorrectionsEnabled(_ on: Bool) { controller.setGameCorrectionsEnabled(enabled: on) }
     /// Whether this ROM is one the corrections list names.
     var gameCorrectionListed: Bool { controller.gameCorrectionListed() }
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the loaded cartridge's four screens.
+    /// The setter returns whether the console took it.
+    var fourScreensAvailable: Bool { controller.fourScreensAvailable() }
+    var fourScreens: Bool { controller.fourScreens() }
+    func setFourScreens(_ on: Bool) -> Bool { controller.setFourScreens(on: on) }
     /// Write one byte into CPU RAM ($0000..=$1FFF) via the core's `poke_ram`.
     func pokeRam(addr: UInt16, value: UInt8) { controller.pokeRam(addr: addr, value: value) }
     /// Read one byte from the CPU bus, side-effect-free.

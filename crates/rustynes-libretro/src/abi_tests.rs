@@ -2967,3 +2967,42 @@ fn a_cartridge_gets_the_game_database_corrections() {
         "the row's PAL region reaches the frontend"
     );
 }
+
+/// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`). Four screens put 2 KiB more into a
+/// state than the game had at load, when the frontend asked for the size, and
+/// they are an option a replay or a netplay peer must share: a state made with
+/// them fits, and a core running without them takes them from it.
+#[test]
+fn a_state_carries_the_four_screens() {
+    let _frontend = frontend();
+    set_option("rustynes_mirroring", "cartridge");
+    assert!(load(NESTEST, true));
+    let size = serialize_size();
+    for port in 0..2 {
+        set_port(port, RETRO_DEVICE_LIGHTGUN); // the largest state there is
+    }
+    run_frame();
+    set_option("rustynes_mirroring", "four_screens");
+    run_frame();
+    let mut four = vec![0_u8; size];
+    assert!(serialize(&mut four), "it fits the size given at load");
+    assert!(recorded(&four).four_screens);
+    run_frame();
+    let mut straight = vec![0_u8; size];
+    assert!(serialize(&mut straight));
+
+    set_option("rustynes_mirroring", "cartridge");
+    run_frame();
+    let mut stock = vec![0_u8; size];
+    assert!(serialize(&mut stock));
+    assert!(!recorded(&stock).four_screens);
+    assert!(unserialize(&four), "into a core without them");
+    run_frame();
+    let mut replayed = vec![0_u8; size];
+    assert!(serialize(&mut replayed));
+    assert!(
+        replayed == straight,
+        "the state's own run, not the option's"
+    );
+    unload();
+}
