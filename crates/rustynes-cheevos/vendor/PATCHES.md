@@ -278,3 +278,18 @@ under `src/client/`), so expect the paths to change.
   `a_definition_ending_in_a_hex_marker_is_refused` (it can fail only with an
   address sanitizer).
 - **Drop it when:** the release contains the commit.
+
+
+### 0014-rcheevos-595-function-operands.patch
+
+- **Upstream:**
+  [#595](https://github.com/RetroAchievements/rcheevos/pull/595), commit
+  `5af87f6`, by Jamiras: "don't try to parse func references. feature was
+  never finished".
+- **Files:** `src/rcheevos/operand.c`
+- **Why:** `@name` parsed into an operand whose value was never set, and two
+  of them were compared through that uninitialised pointer. It is a parse
+  error now, so such an achievement shows as unsupported; it could never
+  trigger before.
+- **Test:** `src/regressions.rs`: `a_function_reference_is_unsupported`.
+- **Drop it when:** the release contains the commit.

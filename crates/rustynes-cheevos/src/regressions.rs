@@ -731,3 +731,20 @@ fn a_definition_ending_in_a_hex_marker_is_refused() {
         assert!(size < 0, "{text} parsed ({size})");
     }
 }
+
+// ---- 0014, rcheevos #595 --------------------------------------------------
+
+/// `@name`, a reference to a Lua function, was never implemented, yet it parsed
+/// into an operand whose value was never set. Two of them in one definition were
+/// then compared through that uninitialised pointer. It is an error now, and the
+/// achievement is reported as unsupported instead of never triggering.
+#[test]
+fn a_function_reference_is_unsupported() {
+    let server = server_for(&game(
+        &achievement("A:@first_0xH0000=1_A:@second_0xH0001=1"),
+        "",
+        "",
+    ));
+    let mut client = loaded(&server, &[]);
+    assert_eq!(state_of(&mut client, 5501), Some(3));
+}
