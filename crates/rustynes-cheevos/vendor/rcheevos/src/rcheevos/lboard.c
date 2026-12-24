@@ -86,6 +86,10 @@ void rc_parse_lboard_internal(rc_lboard_t* self, const char* memaddr, rc_parse_s
         found |= RC_LBOARD_PROGRESS;
 
         self->progress = RC_ALLOC(rc_value_t, parse);
+        /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+        if (!self->progress)
+          return;
+
         rc_parse_value_internal(self->progress, &memaddr, parse);
       }
     }
@@ -134,7 +138,9 @@ int rc_lboard_size(const char* memaddr) {
   rc_init_preparse_state(&preparse);
 
   lboard = RC_ALLOC(rc_lboard_with_memrefs_t, &preparse.parse);
-  rc_parse_lboard_internal(&lboard->lboard, memaddr, &preparse.parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (lboard)
+    rc_parse_lboard_internal(&lboard->lboard, memaddr, &preparse.parse);
   rc_preparse_alloc_memrefs(NULL, &preparse);
 
   rc_destroy_preparse_state(&preparse);
@@ -153,7 +159,9 @@ rc_lboard_t* rc_parse_lboard(void* buffer, const char* memaddr, void* unused_L, 
 
   rc_init_preparse_state(&preparse);
   lboard = RC_ALLOC(rc_lboard_with_memrefs_t, &preparse.parse);
-  rc_parse_lboard_internal(&lboard->lboard, memaddr, &preparse.parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (lboard)
+    rc_parse_lboard_internal(&lboard->lboard, memaddr, &preparse.parse);
 
   rc_reset_parse_state(&preparse.parse, buffer);
   lboard = RC_ALLOC(rc_lboard_with_memrefs_t, &preparse.parse);

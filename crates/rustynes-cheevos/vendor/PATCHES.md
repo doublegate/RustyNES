@@ -90,3 +90,27 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`:
   `an_array_of_numbers_is_not_an_array_of_achievements`.
 - **Drop it when:** the release contains the commit.
+
+
+### 0003-rcheevos-559-survive-failed-allocation.patch
+
+- **Upstream:**
+  [#559](https://github.com/RetroAchievements/rcheevos/pull/559), commit
+  `e3e7e86`, by scullymi: "runtime: survive a failed allocation while
+  activating a set".
+- **Files:** `src/rcheevos/alloc.c`, `condition.c`, `condset.c`, `lboard.c`,
+  `memref.c`, `richpresence.c`, `runtime.c`, `trigger.c`, `value.c`
+- **Why:** a failed allocation while a definition is parsed was used as a
+  pointer, or hidden: the error is a negative number in the same variable that
+  counts bytes, and later sizes were added to it. Upstream's code had changed
+  shape since v12.5.0 (the allocator took a parse state instead of a pointer
+  and an offset), so this one is a port: the same checks, in the old
+  allocator. One line is needed only here, `int32_t used = 0;` in `rc_alloc`,
+  which passed an uninitialised offset to a function that now looks at its
+  sign.
+- **Test:** none in the crate, because nothing a server sends can make an
+  allocation fail. Checked with a harness that fails each allocation in turn
+  (1,376 of them, address and undefined-behaviour sanitizers) while an
+  achievement, a leaderboard and a rich presence script are activated: 1,200
+  crashes before, 0 after.
+- **Drop it when:** the release contains the commit.

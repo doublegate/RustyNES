@@ -285,7 +285,9 @@ int rc_value_size(const char* memaddr) {
   rc_init_preparse_state(&preparse);
 
   value = RC_ALLOC(rc_value_with_memrefs_t, &preparse.parse);
-  rc_parse_value_internal(&value->value, &memaddr, &preparse.parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (value)
+    rc_parse_value_internal(&value->value, &memaddr, &preparse.parse);
   rc_preparse_alloc_memrefs(NULL, &preparse);
 
   rc_destroy_preparse_state(&preparse);
@@ -305,7 +307,9 @@ rc_value_t* rc_parse_value(void* buffer, const char* memaddr, void* unused_L, in
 
   rc_init_preparse_state(&preparse);
   value = RC_ALLOC(rc_value_with_memrefs_t, &preparse.parse);
-  rc_parse_value_internal(&value->value, &preparse_memaddr, &preparse.parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (value)
+    rc_parse_value_internal(&value->value, &preparse_memaddr, &preparse.parse);
 
   rc_reset_parse_state(&preparse.parse, buffer);
   value = RC_ALLOC(rc_value_with_memrefs_t, &preparse.parse);
@@ -441,6 +445,10 @@ rc_value_t* rc_alloc_variable(const char* memaddr, size_t memaddr_len, rc_parse_
 
   /* no match found, create a new entry */
   value = RC_ALLOC_SCRATCH(rc_value_t, parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (!value)
+    return NULL;
+
   memset(value, 0, sizeof(*value));
   value->value.size = RC_MEMSIZE_VARIABLE;
   value->next = NULL;

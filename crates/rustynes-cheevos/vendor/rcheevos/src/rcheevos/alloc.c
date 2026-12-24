@@ -7,6 +7,11 @@ void* rc_alloc_scratch(void* pointer, int32_t* offset, uint32_t size, uint32_t a
 {
   void* data;
 
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  /* after an error the offset is an error code, adding sizes to it would hide the error */
+  if (*offset < 0)
+    return NULL;
+
   /* if we have a real buffer, then allocate the data there */
   if (pointer)
     return rc_alloc(pointer, offset, size, alignment, NULL, scratch_object_pointer_offset);
@@ -31,6 +36,11 @@ void* rc_alloc_scratch(void* pointer, int32_t* offset, uint32_t size, uint32_t a
 void* rc_alloc(void* pointer, int32_t* offset, uint32_t size, uint32_t alignment, rc_scratch_t* scratch, uint32_t scratch_object_pointer_offset) {
   void* ptr;
 
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  /* after an error the offset is an error code, not a position in the buffer */
+  if (*offset < 0)
+    return NULL;
+
   *offset = (*offset + alignment - 1) & ~(alignment - 1);
 
   if (pointer != 0) {
@@ -42,8 +52,13 @@ void* rc_alloc(void* pointer, int32_t* offset, uint32_t size, uint32_t alignment
     void** scratch_object_pointer = (void**)((uint8_t*)&scratch->objs + scratch_object_pointer_offset);
     ptr = *scratch_object_pointer;
     if (!ptr) {
-      int32_t used;
+      /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+      int32_t used = 0;
       ptr = *scratch_object_pointer = rc_alloc_scratch(NULL, &used, size, alignment, scratch, -1);
+      if (!ptr) {
+        *offset = RC_OUT_OF_MEMORY;
+        return NULL;
+      }
     }
   }
   else {
@@ -81,6 +96,9 @@ char* rc_alloc_str(rc_parse_state_t* parse, const char* text, size_t length) {
     if (parse->offset >= 0)
       parse->offset = RC_OUT_OF_MEMORY;
 
+    /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+    /* don't leave a node without a value in the tree */
+    *next = NULL;
     return NULL;
   }
 
@@ -174,12 +192,26 @@ void rc_preparse_reserve_memrefs(rc_preparse_state_t* preparse, rc_memrefs_t* me
     available = memref_list->capacity - memref_list->count;
     if (available < num_memrefs) {
       rc_memref_list_t* new_memref_list = (rc_memref_list_t*)calloc(1, sizeof(rc_memref_list_t));
-      if (!new_memref_list)
+      /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+      if (!new_memref_list) {
+        preparse->parse.offset = RC_OUT_OF_MEMORY;
         return;
+      }
 
       new_memref_list->capacity = rc_preparse_array_size(num_memrefs - available, 16);
       new_memref_list->items = (rc_memref_t*)malloc(new_memref_list->capacity * sizeof(rc_memref_t));
+      if (!new_memref_list->items) {
+        free(new_memref_list);
+        preparse->parse.offset = RC_OUT_OF_MEMORY;
+        return;
+      }
+
       new_memref_list->allocated = 1;
+
+      /* link it at the end: a list in the middle may have room left after an
+       * activation failed, and the lists after it must not be lost */
+      while (memref_list->next)
+        memref_list = memref_list->next;
       memref_list->next = new_memref_list;
     }
   }
@@ -196,12 +228,25 @@ void rc_preparse_reserve_memrefs(rc_preparse_state_t* preparse, rc_memrefs_t* me
     available = modified_memref_list->capacity - modified_memref_list->count;
     if (available < num_modified_memrefs) {
       rc_modified_memref_list_t* new_modified_memref_list = (rc_modified_memref_list_t*)calloc(1, sizeof(rc_modified_memref_list_t));
-      if (!new_modified_memref_list)
+      /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+      if (!new_modified_memref_list) {
+        preparse->parse.offset = RC_OUT_OF_MEMORY;
         return;
+      }
 
       new_modified_memref_list->capacity = rc_preparse_array_size(num_modified_memrefs - available, 8);
       new_modified_memref_list->items = (rc_modified_memref_t*)malloc(new_modified_memref_list->capacity * sizeof(rc_modified_memref_t));
+      if (!new_modified_memref_list->items) {
+        free(new_modified_memref_list);
+        preparse->parse.offset = RC_OUT_OF_MEMORY;
+        return;
+      }
+
       new_modified_memref_list->allocated = 1;
+
+      /* link it at the end, see above */
+      while (modified_memref_list->next)
+        modified_memref_list = modified_memref_list->next;
       modified_memref_list->next = new_modified_memref_list;
     }
   }
@@ -261,8 +306,12 @@ void rc_preparse_copy_memrefs(rc_parse_state_t* parse, rc_memrefs_t* memrefs)
     const rc_memref_t* memref = memref_list->items;
     const rc_memref_t* memref_end = memref + memref_list->count;
 
-    for (; memref < memref_end; ++memref)
+    /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+    for (; memref < memref_end; ++memref) {
       rc_alloc_memref(parse, memref->address, memref->value.size);
+      if (parse->offset < 0)
+        return;
+    }
   }
 
   for (; modified_memref_list; modified_memref_list = modified_memref_list->next) {
@@ -272,6 +321,9 @@ void rc_preparse_copy_memrefs(rc_parse_state_t* parse, rc_memrefs_t* memrefs)
     for (; modified_memref < modified_memref_end; ++modified_memref) {
       rc_preparse_sync_operand(&modified_memref->parent, parse, memrefs);
       rc_preparse_sync_operand(&modified_memref->modifier, parse, memrefs);
+      /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+      if (parse->offset < 0)
+        return;
 
       rc_alloc_modified_memref(parse, modified_memref->memref.value.size,
         &modified_memref->parent, modified_memref->modifier_type, &modified_memref->modifier);
