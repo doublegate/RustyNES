@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[cfg(feature = "race-online")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{App, AppEvent, HardcoreFeature, is_fds_image, is_nsf_image};
 #[cfg(feature = "race-online")]
@@ -71,8 +71,32 @@ pub(super) struct RaceUi {
     waiting: Option<RaceSetup>,
     worker: Worker<Done>,
     message: String,
+    /// The group ([`store::group_of`]) of the last race's start and goal, with the
+    /// race it was worked out for. Reading a start can mean hashing a save state.
+    group: Option<(Arc<RaceSetup>, String)>,
+    /// When the window is next brought up to date while a race runs
+    /// ([`VIEW_EVERY`]).
+    view_due: Option<Instant>,
     #[cfg(feature = "race-online")]
     board: Option<crate::race::online::Results>,
+}
+
+/// How often the window follows a running race.
+const VIEW_EVERY: Duration = Duration::from_millis(100);
+
+impl RaceUi {
+    /// Keep [`Self::group`] that of `setup`, working it out only for a race it
+    /// does not know. A setup in an `Arc` never changes, so the same one has the
+    /// same group.
+    fn follow_group(&mut self, setup: Option<&Arc<RaceSetup>>) {
+        let known = self.group.as_ref().map(|(s, _)| s);
+        if known.map(Arc::as_ptr) != setup.map(Arc::as_ptr) {
+            self.group = setup.map(|s| {
+                let group = store::group_of(&s.start, s.goal.as_deref());
+                (Arc::clone(s), group)
+            });
+        }
+    }
 }
 
 /// The one background thread racing uses at a time.
@@ -202,15 +226,36 @@ impl App {
     /// Once a redraw: collect a finished run and a finished job, act on the
     /// window, and refresh what it shows.
     pub(super) fn race_tick(&mut self) {
+        // One look at the console for all of it, because this happens at every
+        // redraw and the emulation thread wants the lock too.
+        let (result, active, rom, install) = {
+            let emu = self.emu.lock();
+            let rom = emu.nes.as_ref().map(|n| *n.rom_sha256());
+            (
+                emu.race.has_result(),
+                emu.race.is_active(),
+                rom,
+                emu.installs(),
+            )
+        };
         // The result first: it may be of the game that has just gone.
-        self.race_collect_result();
-        self.race_follow_rom();
+        if result {
+            self.race_collect_result();
+        }
+        self.race_follow_rom(rom, install);
         self.race_collect_job();
-        if let Some(r) = self
+        let request = self
             .debugger
             .as_mut()
-            .and_then(|d| d.race_ui.take_request())
-        {
+            .and_then(|d| d.race_ui.take_request());
+        // The clock of a running race changes at every frame, and a window of its
+        // own is drawn again for every change: ten times a second is enough.
+        let now = Instant::now();
+        if active && request.is_none() && self.race_ui.view_due.is_some_and(|due| now < due) {
+            return;
+        }
+        self.race_ui.view_due = Some(now + VIEW_EVERY);
+        if let Some(r) = request {
             self.handle_race_request(r);
         }
         let open = self
@@ -234,11 +279,7 @@ impl App {
     }
 
     /// Forget the last game's map, runs and challenges when the game changes.
-    fn race_follow_rom(&mut self) {
-        let (rom, install) = {
-            let emu = self.emu.lock();
-            (emu.nes.as_ref().map(|n| *n.rom_sha256()), emu.installs())
-        };
+    fn race_follow_rom(&mut self, rom: Option<[u8; 32]>, install: u32) {
         let rom = rom.filter(|_| !is_fds_image(&self.rom_bytes) && !is_nsf_image(&self.rom_bytes));
         if rom == self.race_ui.rom {
             if install != self.race_ui.install {
@@ -572,7 +613,11 @@ impl App {
         // A menu comes here without a `race_tick` before it: a run that has just
         // ended is kept before the request looks at what is kept.
         self.race_collect_result();
-        self.race_follow_rom();
+        let (rom, install) = {
+            let emu = self.emu.lock();
+            (emu.nes.as_ref().map(|n| *n.rom_sha256()), emu.installs())
+        };
+        self.race_follow_rom(rom, install);
         if matches!(req, RaceRequest::Open) {
             if let Some(d) = self.debugger.as_mut() {
                 d.open_panel(crate::debugger::ToolPanel::GhostRace);
@@ -786,23 +831,24 @@ impl App {
     }
 
     /// What the window shows.
-    fn race_view(&self) -> RaceView {
-        let u = &self.race_ui;
+    fn race_view(&mut self) -> RaceView {
         let emu = self.emu.lock();
+        let setup = emu.race.setup();
         let status = emu.race.status();
         let hz = Self::region_hz(
             emu.nes
                 .as_ref()
                 .map_or(rustynes_core::Region::Ntsc, rustynes_core::Nes::region),
         );
-        let goal = u.map.as_ref().and_then(|m| m.goal.clone());
-        let race = emu.race.setup().map(|s| (s.start.clone(), s.goal.clone()));
-        let challenge = emu.race.setup().and_then(|s| s.challenge.clone());
         #[cfg(feature = "race-online")]
         let can_submit = emu.race.last().is_some_and(|r| {
             r.end == RaceEnd::Finished && r.setup.challenge.as_ref().is_some_and(|c| c.id.is_some())
         });
         drop(emu);
+        self.race_ui.follow_group(setup.as_ref());
+        let challenge = setup.and_then(|s| s.challenge.clone());
+        let u = &self.race_ui;
+        let goal = u.map.as_ref().and_then(|m| m.goal.clone());
         RaceView {
             rom: u.rom,
             ready: u.rom.is_some(),
@@ -822,9 +868,7 @@ impl App {
                         .version
                         .as_ref()
                         .map_or_else(|| "an unknown version".to_string(), |v| format!("v{v}")),
-                    current: race
-                        .as_ref()
-                        .is_some_and(|(start, goal)| r.is_of(start, goal.as_deref())),
+                    current: u.group.as_ref().is_some_and(|(_, g)| r.is_in(g)),
                     retired: u.retired.contains(&r.file),
                 })
                 .collect(),
@@ -1030,6 +1074,30 @@ mod tests {
         assert_eq!(parse_goal(""), Ok(None));
         assert_eq!(parse_goal("0xH0000=1"), Ok(Some("0xH0000=1".into())));
         assert!(parse_goal("junk").is_err());
+    }
+
+    /// The window is brought up to date ten times a second, with one row per kept
+    /// run, so the start of the race is read once per race and not per row.
+    #[test]
+    fn a_races_group_is_worked_out_once() {
+        let emu = crate::race::waiting();
+        let setup = emu.race.setup().expect("started");
+        let mut ui = RaceUi::default();
+        ui.follow_group(Some(&setup));
+        let group = store::group_of(&setup.start, setup.goal.as_deref());
+        assert_eq!(ui.group.as_ref().expect("known").1, group);
+        ui.group.as_mut().expect("known").1 = "kept".into();
+        ui.follow_group(Some(&setup));
+        assert_eq!(ui.group.as_ref().expect("known").1, "kept", "not again");
+        let mut other = (*setup).clone();
+        other.goal = None;
+        let other = Arc::new(other);
+        ui.follow_group(Some(&other));
+        let of_other = &ui.group.as_ref().expect("known").1;
+        assert_eq!(*of_other, store::group_of(&other.start, None));
+        assert_ne!(*of_other, group);
+        ui.follow_group(None);
+        assert!(ui.group.is_none());
     }
 
     /// Off and on again is off for what was under way, and on for what comes after.

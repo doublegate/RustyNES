@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The ghost: a second console replaying a recorded run in lockstep, and the
-//! cut-out of its player sprites (`T-GHOST-RACE`, ADR 0053).
+//! The ghost: a second console replaying a recorded run, and the cut-out of its
+//! player sprites (`T-GHOST-RACE`, ADR 0053).
+//!
+//! # It runs on a thread of its own
+//!
+//! Until v3.8.2 the ghost's console ran after the player's, on the emulation
+//! thread and under the emulator lock, so a race frame cost two consoles
+//! (10.4 ms against 5.0 on a Core i9-10850K) and a busy machine could not keep
+//! up. Now a [`Console`] runs ahead on a worker thread and hands finished frames
+//! over in blocks; [`Ghost`] is the race's end of that queue. Replaying is
+//! deterministic and the console shares nothing with the player's, so what is
+//! drawn on a given frame does not depend on when the worker made it.
+//!
+//! **The race never waits for the worker.** A frame that is not there in time is
+//! skipped ([`Step::Late`]): the ghost is not drawn, the race goes on at full
+//! speed, and the ghost is back, at the right frame, once the worker has caught
+//! up. A late frame is never drawn over another.
 //!
 //! # It cannot touch the player's run
 //!
@@ -14,11 +29,11 @@
 //! # Never a wrong ghost
 //!
 //! A run from another emulation epoch may not play back. When the run has a
-//! [`RunRecord`] the ghost runs [`INTERVAL`](super::record::INTERVAL) frames ahead of the race and holds
-//! each frame back until the next checkpoint has matched, so every frame drawn
-//! was confirmed by a checkpoint after it. At the first mismatch the frames
-//! since the last good checkpoint are dropped unseen, the ghost stops, and
-//! [`Ghost::diverged`] reports it. A run with no record is replayed as it comes.
+//! [`RunRecord`] the worker hands over no frame until the next checkpoint
+//! ([`INTERVAL`](super::record::INTERVAL)) has matched, so every frame drawn was
+//! confirmed by a checkpoint after it. At the first mismatch the frames since
+//! the last good checkpoint are dropped unseen and the ghost stops with
+//! [`Step::Diverged`]. A run with no record is replayed as it comes.
 //!
 //! # Why the sprites are cut from the ghost's picture
 //!
@@ -33,6 +48,9 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::sync::mpsc::{channel, sync_channel};
+use std::time::Duration;
 
 use rustynes_core::rustynes_ppu::PixelLayer;
 use rustynes_core::{Movie, Nes};
@@ -44,7 +62,7 @@ const WIDTH: i32 = 256;
 const HEIGHT: i32 = 240;
 
 /// The player's pixels of one ghost frame, at the ghost's screen positions.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Overlay {
     pixels: Vec<(u8, u8, [u8; 3])>,
 }
@@ -54,7 +72,10 @@ impl Overlay {
     /// ran. `oam` is the sprite table as the frame began, and `tall` the sprite
     /// height, which is what the frame drew: a game replaces them in the
     /// vertical blank that ends the frame.
+    ///
+    /// What the overlay held is replaced, and its memory kept.
     fn cut(&mut self, nes: &Nes, oam: &[u8; 256], tall: bool, slots: u64) {
+        self.pixels.clear();
         let Some(prov) = nes.pixel_provenance() else {
             return;
         };
@@ -116,35 +137,39 @@ const fn is_tile(pattern_addr: u16, tile: u8, tall: bool) -> bool {
     }
 }
 
-/// Ghost frames run per frame of the pause before a race. Two cost no more than
-/// a race frame, which runs the player's console and the ghost's, so a machine
-/// that can race can do this without missing a frame.
-const READY_STEP: usize = 2;
+/// A frame of the ghost, with the RAM that goes with it.
+type Frame = (Overlay, RamSample);
 
-/// A console replaying a recorded run, one frame per frame of the race.
-pub(super) struct Ghost {
-    nes: Box<Nes>,
-    movie: Arc<Movie>,
-    record: Option<Arc<RunRecord>>,
-    /// Frames the console has run.
-    cursor: usize,
-    /// Frames shown, or ready to be: the race's own position.
-    shown: usize,
-    /// Frames of the head start still to run ([`Self::get_ready`]).
-    lead: usize,
-    /// Frames confirmed by a checkpoint (all of them, with no record).
-    good: usize,
-    /// The frame of the checkpoint that did not match.
-    diverged: Option<usize>,
-    /// The CPU has run into an instruction that stops it ([`Nes::is_jammed`]).
-    jammed: bool,
-    ram: RamSampler,
-    /// Frames run and not yet shown, oldest first, with the RAM that goes
-    /// with each.
-    ahead: VecDeque<(Overlay, RamSample)>,
-    /// The frame on show.
-    now: Option<(Overlay, RamSample)>,
-    audio: Vec<f32>,
+/// Confirmed blocks that may wait in the queue. With a record a block is one
+/// checkpoint's worth, so the worker is at most four of them, two seconds, ahead
+/// of the race; that is what it has to ride out a stall.
+const BLOCKS_AHEAD: usize = 4;
+
+/// The frames in a block of a run with no record, which has nothing to wait for.
+/// Small, so that the race can begin after a few frames.
+const UNCHECKED_BLOCK: usize = 10;
+
+/// How many frames the race may be held for its ghost: two seconds. A machine
+/// that has not made the first block by then races without it, until it has.
+const READY_LIMIT: u32 = 120;
+
+/// How the recording ended, sent once, after its last confirmed frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// Every frame was replayed.
+    Over,
+    /// The checkpoint at this frame did not match (0: the record has none that
+    /// covers the last frames).
+    Diverged(usize),
+    /// The CPU stopped for good in this frame, counting from 1.
+    Crashed(usize),
+}
+
+/// What the worker hands over: frames that follow the ones before, and the end
+/// if there are no more.
+struct Block {
+    frames: Vec<Frame>,
+    end: Option<End>,
 }
 
 /// What [`Ghost::step`] did.
@@ -152,143 +177,326 @@ pub(super) struct Ghost {
 pub(super) enum Step {
     /// There is a frame to draw.
     Shown,
+    /// The frame is not ready. The race goes on without it.
+    Late,
     /// The recording is over.
     Over,
-    /// The next frame could not be confirmed: the run does not play back.
-    Diverged,
-    /// The ghost's CPU has stopped for good, part-way through the next frame.
-    Crashed,
+    /// The next frame could not be confirmed: the run does not play back. The
+    /// frame of the checkpoint that did not match.
+    Diverged(usize),
+    /// The ghost's CPU has stopped for good, part-way through this frame.
+    Crashed(usize),
 }
 
-impl Ghost {
+/// Whether the race is to wait for its ghost ([`Ghost::get_ready`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ready {
+    /// It may begin, or has begun.
+    Yes,
+    /// It waits, and this is the first time it was asked.
+    First,
+    /// It still waits.
+    Waiting,
+}
+
+/// The console that replays the run. It is the worker's alone.
+struct Console {
+    nes: Box<Nes>,
+    movie: Arc<Movie>,
+    record: Option<Arc<RunRecord>>,
+    map: Arc<GhostMap>,
+    /// Frames the console has run.
+    cursor: usize,
+    ram: RamSampler,
+    audio: Vec<f32>,
+}
+
+impl Console {
     /// Build a console from `rom` and put it at `movie`'s start.
-    ///
-    /// # Errors
-    ///
-    /// The image does not load, or whatever `Movie::seek_to_start` refuses
-    /// other than the epoch: another ROM, region or board, or a start state
-    /// this version cannot load.
-    pub(super) fn new(
+    fn new(
         rom: &[u8],
         movie: Arc<Movie>,
         record: Option<Arc<RunRecord>>,
+        map: Arc<GhostMap>,
     ) -> Result<Self, String> {
         let mut nes = Box::new(Nes::from_rom(rom).map_err(|e| e.to_string())?);
         movie
             .seek_to_start_any_epoch(&mut nes)
             .map_err(|e| e.to_string())?;
         nes.set_pixel_provenance(true);
-        // With a record, the ghost runs ahead to its first checkpoint before
-        // the race begins, so that each race frame then costs one ghost frame.
-        let lead = if record.is_some() {
-            interval().min(movie.len())
-        } else {
-            0
-        };
         Ok(Self {
             nes,
             movie,
-            lead,
             record,
+            map,
             cursor: 0,
-            shown: 0,
-            good: 0,
-            diverged: None,
-            jammed: false,
             ram: RamSampler::default(),
-            ahead: VecDeque::new(),
-            now: None,
             audio: Vec::new(),
         })
     }
 
-    /// The head start is not finished.
-    pub(super) const fn is_getting_ready(&self) -> bool {
-        self.lead > 0
-    }
-
-    /// Run a part of the head start. All of it at once took 100 to 135 ms in a
-    /// release build (docs/ghost-racing.md), which is a visible freeze.
-    pub(super) fn get_ready(&mut self, map: &GhostMap) {
-        for _ in 0..READY_STEP.min(self.lead) {
-            self.run_one(map);
-            self.lead -= 1;
-        }
-        if self.jammed {
-            // It gets no further, so there is nothing more to wait for.
-            self.lead = 0;
-        }
-    }
-
-    /// Frames replayed so far.
-    pub(super) const fn cursor(&self) -> usize {
-        self.cursor
-    }
-
-    /// The ghost's console.
-    pub(super) const fn nes(&self) -> &Nes {
-        &self.nes
-    }
-
-    /// The frame of the checkpoint that did not match, once one has not.
-    pub(super) const fn diverged(&self) -> Option<usize> {
-        self.diverged
-    }
-
-    /// Advance to the race's next frame.
-    pub(super) fn step(&mut self, map: &GhostMap) -> Step {
-        self.run_one(map);
-        self.now = None;
-        if self.shown == self.movie.len() {
-            return Step::Over;
-        }
-        if self.shown == self.good {
-            return if self.jammed {
-                Step::Crashed
-            } else {
-                Step::Diverged
-            };
-        }
-        self.shown += 1;
-        self.now = self.ahead.pop_front();
-        Step::Shown
-    }
-
-    /// Run the console one recorded frame, and check it if it is a checkpoint.
-    fn run_one(&mut self, map: &GhostMap) {
-        if self.diverged.is_some() || self.jammed {
-            return;
-        }
+    /// Run one recorded frame and cut the player out of it, into `overlay`.
+    ///
+    /// # Errors
+    ///
+    /// The recording is over, or the CPU stopped in this frame.
+    fn run_one(&mut self, mut overlay: Overlay) -> Result<Frame, End> {
         let Some(input) = self.movie.frames.get(self.cursor) else {
-            return;
+            return Err(End::Over);
         };
-        self.ram.sample(map, &mut self.nes);
+        self.ram.sample(&self.map, &mut self.nes);
         let oam = self.nes.oam();
         let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
         self.nes.run_frame();
         if self.nes.is_jammed() {
             // `run_frame` came back early, so there is no frame to count or show.
-            self.jammed = true;
-            return;
+            return Err(End::Crashed(self.cursor + 1));
         }
         // Never played; drained so the buffer does not grow.
         super::discard_audio(&mut self.nes, &mut self.audio);
-        let mut overlay = Overlay::default();
         // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
-        let ram = self.ram.shown(map).copied().unwrap_or_default();
-        if self.ram.shown(map).is_some() {
-            overlay.cut(&self.nes, &oam, tall, map.slots(&ram));
-        }
-        self.ahead.push_back((overlay, ram));
+        let ram = self.ram.shown(&self.map).copied();
+        let slots = ram.map_or(0, |ram| self.map.slots(&ram));
+        overlay.cut(&self.nes, &oam, tall, slots);
         self.cursor += 1;
-        match &self.record {
-            None => self.good = self.cursor,
-            Some(r) => match r.at(self.cursor) {
-                Some(want) if want == state_hash(&self.nes) => self.good = self.cursor,
-                Some(_) => self.diverged = Some(self.cursor),
+        Ok((overlay, ram.unwrap_or_default()))
+    }
+
+    /// Whether the frames run so far may be shown: `None` while the next
+    /// checkpoint is still ahead, `Some(false)` when it did not match.
+    fn confirmed(&self, since: usize) -> Option<bool> {
+        let Some(record) = &self.record else {
+            return (since >= UNCHECKED_BLOCK).then_some(true);
+        };
+        let want = record.at(self.cursor)?;
+        Some(want == state_hash(&self.nes))
+    }
+
+    /// Make the next block. `spare` gives an overlay whose memory can be used
+    /// again.
+    fn block(&mut self, mut spare: impl FnMut() -> Overlay) -> Block {
+        let mut frames = Vec::with_capacity(interval().max(UNCHECKED_BLOCK));
+        let end = loop {
+            match self.run_one(spare()) {
+                Ok(frame) => frames.push(frame),
+                Err(end) => break end,
+            }
+            match self.confirmed(frames.len()) {
+                Some(true) => return Block { frames, end: None },
+                Some(false) => break End::Diverged(self.cursor),
                 None => {}
-            },
+            }
+        };
+        // Frames after the last good checkpoint are confirmed by nothing. A run
+        // with no record promises nothing, so its last ones are shown.
+        let unconfirmed = self.record.is_some() && !frames.is_empty();
+        if unconfirmed {
+            frames.clear();
+        }
+        let end = match end {
+            End::Over if unconfirmed => End::Diverged(0),
+            end => end,
+        };
+        Block {
+            frames,
+            end: Some(end),
+        }
+    }
+
+    /// The worker: make blocks until the run ends or the race has gone.
+    fn work(mut self, blocks: &SyncSender<Block>, spares: &Receiver<Overlay>) {
+        loop {
+            let block = self.block(|| spares.try_recv().unwrap_or_default());
+            let last = block.end.is_some();
+            // Waits while the queue is full; an error means the race let go.
+            if blocks.send(block).is_err() || last {
+                return;
+            }
+        }
+    }
+}
+
+/// The race's end of the ghost: the queue of finished frames, one of which goes
+/// with each frame of the race.
+pub(super) struct Ghost {
+    blocks: Receiver<Block>,
+    /// Overlays that have been shown, back to the worker.
+    spares: Sender<Overlay>,
+    /// Confirmed frames not yet shown, oldest first.
+    queue: VecDeque<Frame>,
+    /// The frame of the run, counting from 0, at the front of `queue`.
+    front: usize,
+    /// Frames of the race: the next one it will ask for.
+    due: usize,
+    end: Option<End>,
+    /// The frame on show.
+    now: Option<Frame>,
+    /// The race has begun.
+    begun: bool,
+    /// Frames the race has been held.
+    held: u32,
+    /// Wait for the worker instead of going on without it, so that a test sees
+    /// every frame whatever the machine is doing.
+    #[cfg(test)]
+    pub(super) patient: bool,
+}
+
+impl Ghost {
+    /// Build a console from `rom`, put it at `movie`'s start and set it going.
+    /// `board` is asked about it first.
+    ///
+    /// # Errors
+    ///
+    /// The image does not load, `board` refuses, whatever `Movie::seek_to_start`
+    /// refuses other than the epoch (another ROM, region or board, or a start
+    /// state this version cannot load), or there is no thread to be had.
+    pub(super) fn new(
+        rom: &[u8],
+        movie: Arc<Movie>,
+        record: Option<Arc<RunRecord>>,
+        map: Arc<GhostMap>,
+        board: impl FnOnce(&Nes) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let console = Console::new(rom, movie, record, map)?;
+        board(&console.nes)?;
+        let (send, blocks) = sync_channel(BLOCKS_AHEAD);
+        let (spares, used) = channel();
+        #[cfg(test)]
+        let every = interval();
+        // Not joined: dropping `blocks` ends it within a block, and the drop
+        // happens under the emulator lock.
+        std::thread::Builder::new()
+            .name("rustynes-ghost".into())
+            .spawn(move || {
+                #[cfg(test)]
+                super::record::set_interval(every);
+                super::raise_priority();
+                console.work(&send, &used);
+            })
+            .map_err(|e| format!("the ghost could not be started: {e}"))?;
+        Ok(Self::over(blocks, spares))
+    }
+
+    /// The race's end of a queue.
+    const fn over(blocks: Receiver<Block>, spares: Sender<Overlay>) -> Self {
+        Self {
+            blocks,
+            spares,
+            queue: VecDeque::new(),
+            front: 0,
+            due: 0,
+            end: None,
+            now: None,
+            begun: false,
+            held: 0,
+            #[cfg(test)]
+            patient: true,
+        }
+    }
+
+    /// The race has not begun, because its ghost is not ready.
+    pub(super) const fn is_getting_ready(&self) -> bool {
+        !self.begun
+    }
+
+    /// Take a block from the queue if one is there, waiting at most `patience`.
+    fn take(&mut self, patience: Duration) -> bool {
+        if self.end.is_some() {
+            return false;
+        }
+        #[cfg(test)]
+        let patience = if self.patient {
+            Duration::from_secs(60)
+        } else {
+            patience
+        };
+        let block = if patience.is_zero() {
+            self.blocks
+                .try_recv()
+                .map_err(|e| e == TryRecvError::Disconnected)
+        } else {
+            self.blocks
+                .recv_timeout(patience)
+                .map_err(|e| e == RecvTimeoutError::Disconnected)
+        };
+        match block {
+            Ok(block) => {
+                self.queue.extend(block.frames);
+                self.end = block.end;
+                true
+            }
+            Err(gone) => {
+                if gone {
+                    // The worker is gone without a word: it panicked. The race
+                    // is the player's and goes on.
+                    self.end = Some(End::Crashed(self.front + self.queue.len() + 1));
+                }
+                gone
+            }
+        }
+    }
+
+    /// Ask, once a frame until the race has begun, whether it may begin: when
+    /// the ghost's first block is here, or after [`READY_LIMIT`] frames.
+    pub(super) fn get_ready(&mut self) -> Ready {
+        if self.begun {
+            return Ready::Yes;
+        }
+        self.held += 1;
+        if self.held == 1 {
+            return Ready::First;
+        }
+        self.begun = self.take(Duration::ZERO) || self.held > READY_LIMIT;
+        if self.begun {
+            Ready::Yes
+        } else {
+            Ready::Waiting
+        }
+    }
+
+    /// Wait for the first block here and now, for a frame advance: that is one
+    /// frame of the game, and the paused player is waiting for nothing else.
+    pub(super) fn finish_getting_ready(&mut self) {
+        if !self.begun {
+            self.take(Duration::from_secs(2));
+            self.begun = true;
+        }
+    }
+
+    /// Go on to the race's next frame. Never waits.
+    pub(super) fn step(&mut self) -> Step {
+        let want = self.due;
+        self.due += 1;
+        if let Some((overlay, _)) = self.now.take() {
+            // The worker may have finished, and then nobody wants it.
+            let _ = self.spares.send(overlay);
+        }
+        loop {
+            // Frames the race went on without.
+            while self.front < want && !self.queue.is_empty() {
+                let late = self.queue.pop_front();
+                self.front += 1;
+                if let Some((overlay, _)) = late {
+                    let _ = self.spares.send(overlay);
+                }
+            }
+            if self.front == want
+                && let Some(frame) = self.queue.pop_front()
+            {
+                self.front += 1;
+                self.now = Some(frame);
+                return Step::Shown;
+            }
+            match self.end {
+                Some(End::Over) => return Step::Over,
+                Some(End::Diverged(at)) => return Step::Diverged(at),
+                Some(End::Crashed(at)) => return Step::Crashed(at),
+                None => {}
+            }
+            if !self.take(Duration::ZERO) {
+                return Step::Late;
+            }
         }
     }
 
@@ -300,6 +508,48 @@ impl Ghost {
         {
             overlay.blend(frame, shift);
         }
+    }
+}
+
+#[cfg(test)]
+impl Ghost {
+    /// The worker has come to nothing and will not be waited for.
+    pub(super) fn stall(&mut self) {
+        self.patient = false;
+        // A queue nobody fills, whose other end is kept so that it stays open.
+        let (send, blocks) = sync_channel(1);
+        std::mem::forget(send);
+        self.blocks = blocks;
+        self.queue.clear();
+        self.end = None;
+    }
+
+    /// Whether `frame` is the one on show.
+    pub(super) fn shows(&self, frame: &Frame) -> bool {
+        self.now.as_ref() == Some(frame)
+    }
+}
+
+/// Replay `movie` here, on a console driven one frame per call, checking the
+/// machine against a plain replay as it goes.
+#[cfg(test)]
+pub(super) fn replay(
+    rom: &[u8],
+    movie: &Arc<Movie>,
+    map: Arc<GhostMap>,
+) -> impl FnMut() -> Frame + use<> {
+    let mut console = Console::new(rom, movie.clone(), None, map).expect("stands");
+    let mut plain = Nes::from_rom(rom).expect("loads");
+    movie.seek_to_start(&mut plain).expect("seeks");
+    move || {
+        let input = console.movie.frames[console.cursor];
+        let frame = console.run_one(Overlay::default()).expect("a frame");
+        input.apply_to(&mut plain);
+        plain.run_frame();
+        let _ = plain.drain_audio();
+        assert_eq!(console.nes.framebuffer(), plain.framebuffer());
+        assert!(console.nes.snapshot() == plain.snapshot(), "state");
+        frame
     }
 }
 
@@ -330,13 +580,138 @@ mod tests {
         let mut movie =
             rustynes_core::MovieRecorder::power_on(&Nes::from_rom(&rom).expect("loads")).finish();
         movie.frames = vec![rustynes_core::FrameInput::default(); 60];
-        let mut ghost = Ghost::new(&rom, Arc::new(movie), None).expect("stands");
-        let map = GhostMap::fallback();
+        let map = Arc::new(GhostMap::fallback());
+        let mut ghost = Ghost::new(&rom, Arc::new(movie), None, map, |_| Ok(())).expect("stands");
         for n in 0..good {
-            assert_eq!(ghost.step(&map), Step::Shown, "{n} of {good}");
+            assert_eq!(ghost.step(), Step::Shown, "{n} of {good}");
         }
-        assert_eq!(ghost.step(&map), Step::Crashed);
-        assert_eq!((ghost.cursor(), ghost.diverged()), (good, None));
+        assert_eq!(ghost.step(), Step::Crashed(good + 1));
+    }
+
+    /// A one-pixel frame that says which it is.
+    fn marked(n: u8) -> Frame {
+        let pixels = vec![(n, 0, [n; 3])];
+        (Overlay { pixels }, RamSample::default())
+    }
+
+    fn mark(ghost: &Ghost) -> Option<u8> {
+        ghost.now.as_ref().map(|(o, _)| o.pixels[0].0)
+    }
+
+    fn by_hand() -> (SyncSender<Block>, Receiver<Overlay>, Ghost) {
+        let (send, blocks) = sync_channel(BLOCKS_AHEAD);
+        let (spares, used) = channel();
+        let mut ghost = Ghost::over(blocks, spares);
+        ghost.patient = false;
+        (send, used, ghost)
+    }
+
+    fn block(frames: std::ops::Range<u8>, end: Option<End>) -> Block {
+        let frames = frames.map(marked).collect();
+        Block { frames, end }
+    }
+
+    /// The race goes on without a late ghost, and what is drawn when it is back is
+    /// the frame that belongs to the race's, never the one that was late.
+    #[test]
+    fn a_late_ghost_is_skipped_and_comes_back_at_the_right_frame() {
+        let (send, used, mut ghost) = by_hand();
+        send.send(block(0..2, None)).expect("room");
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Shown, Some(0)));
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Shown, Some(1)));
+        for _ in 2..5 {
+            assert_eq!((ghost.step(), mark(&ghost)), (Step::Late, None));
+        }
+        // Frames 2 to 6: the race is at 5.
+        send.send(block(2..7, None)).expect("room");
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Shown, Some(5)));
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Shown, Some(6)));
+        assert_eq!(ghost.step(), Step::Late);
+        // A block that ends before the race's frame is skipped whole.
+        send.send(block(7..8, None)).expect("room");
+        send.send(block(8..10, Some(End::Over))).expect("room");
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Shown, Some(8)));
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Shown, Some(9)));
+        assert_eq!((ghost.step(), mark(&ghost)), (Step::Over, None));
+        assert_eq!(ghost.step(), Step::Over, "and stays over");
+        assert_eq!(used.try_iter().count(), 10, "every overlay goes back");
+    }
+
+    /// The end is told when the race reaches it, not when the worker does.
+    #[test]
+    fn frames_before_the_end_are_shown_first() {
+        for (end, told) in [
+            (End::Diverged(30), Step::Diverged(30)),
+            (End::Crashed(3), Step::Crashed(3)),
+        ] {
+            let (send, _used, mut ghost) = by_hand();
+            send.send(block(0..2, None)).expect("room");
+            send.send(block(0..0, Some(end))).expect("room");
+            assert_eq!((ghost.step(), ghost.step()), (Step::Shown, Step::Shown));
+            assert_eq!(ghost.step(), told);
+        }
+    }
+
+    /// A worker that dies takes the ghost with it and not the race.
+    #[test]
+    fn a_worker_that_is_gone_ends_the_ghost() {
+        let (send, _used, mut ghost) = by_hand();
+        send.send(block(0..1, None)).expect("room");
+        drop(send);
+        assert_eq!(ghost.step(), Step::Shown);
+        assert_eq!(ghost.step(), Step::Crashed(2));
+    }
+
+    #[test]
+    fn a_race_is_held_for_its_ghost_but_not_for_ever() {
+        let (send, _used, mut ghost) = by_hand();
+        assert_eq!(ghost.get_ready(), Ready::First);
+        assert_eq!(ghost.get_ready(), Ready::Waiting);
+        send.send(block(0..1, None)).expect("room");
+        assert_eq!(ghost.get_ready(), Ready::Yes);
+        assert!(!ghost.is_getting_ready());
+        let (_send, _used, mut ghost) = by_hand();
+        let mut held = 0;
+        while ghost.get_ready() != Ready::Yes {
+            held += 1;
+        }
+        assert_eq!(held, READY_LIMIT);
+        assert_eq!(ghost.step(), Step::Late, "and races without it");
+    }
+
+    /// Gate: what the thread hands over is what the console makes when it is run
+    /// here, frame for frame, however full the queue is.
+    #[test]
+    fn the_thread_changes_nothing() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        let mut right = rustynes_core::FrameInput::default();
+        right.p1 = rustynes_core::Buttons::RIGHT;
+        movie.frames = vec![right; 137];
+        let movie = Arc::new(movie);
+        let map = super::super::tests::example_map();
+        for record in [None, Some(Arc::new(RunRecord::replayed(&rom, &movie)))] {
+            let new = || Console::new(&rom, movie.clone(), record.clone(), map.clone());
+            let mut here = new().expect("stands");
+            let mut want = Vec::new();
+            let end = loop {
+                let b = here.block(Overlay::default);
+                want.extend(b.frames);
+                if let Some(end) = b.end {
+                    break end;
+                }
+            };
+            assert_eq!((want.len(), end), (movie.len(), End::Over));
+            assert!(want.iter().filter(|(o, _)| !o.pixels.is_empty()).count() > 100);
+            let mut ghost =
+                Ghost::new(&rom, movie.clone(), record, map.clone(), |_| Ok(())).expect("stands");
+            for (n, want) in want.iter().enumerate() {
+                assert_eq!(ghost.step(), Step::Shown);
+                assert!(ghost.now.as_ref() == Some(want), "frame {n}");
+            }
+            assert_eq!(ghost.step(), Step::Over);
+        }
     }
 
     #[test]

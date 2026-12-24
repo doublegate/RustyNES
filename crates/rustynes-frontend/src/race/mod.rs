@@ -107,12 +107,25 @@ pub mod record;
 pub mod store;
 
 use challenge::{Challenge, GoalClock, start_of};
-use ghost::{Ghost, Step};
+use ghost::{Ghost, Ready, Step};
 use map::{GhostMap, RamSampler};
 use record::{Checkpoints, RunRecord, interval};
 
 /// Throw away the samples `nes` has buffered, reusing `sink`.
 /// (`drain_audio_into` keeps what does not fit, hence the loop.)
+/// Give the calling thread nearly the emulation thread's priority. The ghost has to be
+/// made as reliably as the game it is raced against; without this a busy machine
+/// starves it first. Not on a machine with too few cores to share.
+#[cfg_attr(not(feature = "emu-thread"), allow(clippy::missing_const_for_fn))]
+fn raise_priority() {
+    // Not in tests, which run many ghosts at once beside each other.
+    #[cfg(feature = "emu-thread")]
+    if !cfg!(test) && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4) {
+        use crate::emu_thread::{GHOST_RT_PRIORITY, elevate_thread_priority};
+        elevate_thread_priority("ghost thread", GHOST_RT_PRIORITY);
+    }
+}
+
 fn discard_audio(nes: &mut Nes, sink: &mut Vec<f32>) {
     sink.resize(4096, 0.0);
     while nes.drain_audio_into(sink) == sink.len() {}
@@ -394,6 +407,8 @@ struct RaceSession {
     setup: Arc<RaceSetup>,
     ghost: Option<Ghost>,
     ghost_state: GhostState,
+    /// This frame's ghost was not ready ([`Step::Late`]).
+    ghost_late: bool,
     checkpoints: Checkpoints,
     goal: Option<GoalClock>,
     frames: u32,
@@ -407,6 +422,7 @@ struct RaceSession {
 
 /// What the panel shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // separate facts, each a line in the window
 pub struct RaceStatus {
     /// A race is running.
     pub active: bool,
@@ -418,6 +434,9 @@ pub struct RaceStatus {
     pub ghost_frames: Option<usize>,
     /// How it is doing.
     pub ghost: GhostState,
+    /// This computer has not made the ghost's frame in time, so it is not drawn
+    /// until it has caught up.
+    pub ghost_late: bool,
     /// The race can be started again.
     pub can_restart: bool,
     /// The last result: how it ended and its length.
@@ -461,6 +480,12 @@ impl RaceHost {
         self.last.as_ref()
     }
 
+    /// Whether [`Self::take_result`] has one.
+    #[must_use]
+    pub const fn has_result(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// The oldest result not handed over yet: so the app can keep each personal
     /// best once.
     pub fn take_result(&mut self) -> Option<RaceResult> {
@@ -489,6 +514,7 @@ impl RaceHost {
                     .map(|g| g.movie.len())
             }),
             ghost: s.map_or(GhostState::Off, |s| s.ghost_state),
+            ghost_late: s.is_some_and(|s| s.ghost_late),
             can_restart: self.setup.is_some(),
             last: self.last.as_ref().map(|r| (r.end, r.movie.len())),
             note: self.note.clone(),
@@ -536,8 +562,8 @@ impl RaceHost {
                     GhostState::Racing
                 };
                 replayable(&movie)?;
-                let ghost = Ghost::new(&setup.rom, movie, record)?;
-                same_board(nes, ghost.nes())?;
+                let map = Arc::clone(&setup.map);
+                let ghost = Ghost::new(&setup.rom, movie, record, map, |g| same_board(nes, g))?;
                 (Some(ghost), state)
             }
         };
@@ -561,6 +587,7 @@ impl RaceHost {
         self.session = Some(RaceSession {
             ghost,
             ghost_state,
+            ghost_late: false,
             checkpoints: Checkpoints::default(),
             goal,
             frames: 0,
@@ -579,6 +606,7 @@ impl RaceHost {
         if let Some(s) = self.session.as_mut() {
             s.ghost = None;
             s.ghost_state = GhostState::Off;
+            s.ghost_late = false;
         }
     }
 
@@ -662,24 +690,31 @@ impl RaceHost {
     }
 
     /// Call instead of producing a frame: true while the race must wait for the
-    /// ghost's head start, a quarter of a second in which the player's
+    /// ghost's first frames, about a tenth of a second in which the player's
     /// console does not move and `picture` (what was on show) is dimmed.
     pub fn get_ready(&mut self, picture: &mut [u8]) -> bool {
         let Some(s) = self.session.as_mut() else {
             return false;
         };
-        let Some(ghost) = s.ghost.as_mut().filter(|g| g.is_getting_ready()) else {
-            return false;
-        };
-        if ghost.cursor() == 0 {
-            for px in picture.as_chunks_mut::<4>().0 {
-                for c in &mut px[..3] {
-                    *c /= 3;
+        match s.ghost.as_mut().map_or(Ready::Yes, Ghost::get_ready) {
+            Ready::Yes => false,
+            Ready::Waiting => true,
+            Ready::First => {
+                for px in picture.as_chunks_mut::<4>().0 {
+                    for c in &mut px[..3] {
+                        *c /= 3;
+                    }
                 }
+                true
             }
         }
-        ghost.get_ready(&s.setup.map);
-        true
+    }
+
+    /// Wait for the ghost here and now (`Ghost::finish_getting_ready`).
+    pub fn finish_getting_ready(&mut self) {
+        if let Some(ghost) = self.session.as_mut().and_then(|s| s.ghost.as_mut()) {
+            ghost.finish_getting_ready();
+        }
     }
 
     /// Call before each persistent frame, once its input is latched.
@@ -719,24 +754,27 @@ impl RaceHost {
         s.frames += 1;
         s.checkpoints.frame(nes, s.frames);
         if let Some(ghost) = s.ghost.as_mut() {
-            match ghost.step(&s.setup.map) {
+            let step = ghost.step();
+            s.ghost_late = step == Step::Late;
+            match step {
+                // Not drawn, and the race goes on.
+                Step::Late => {}
                 Step::Shown => {
                     if let Some(player) = s.ram.shown(&s.setup.map) {
                         ghost.draw(player, picture);
                     }
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
-                Step::Crashed => {
+                Step::Crashed(at) => {
                     // It runs ahead, so not the frame the race is at.
                     self.note = format!(
-                        "The ghost was stopped: the game crashed at frame {} of its recording",
-                        ghost.cursor() + 1
+                        "The ghost was stopped: the game crashed at frame {at} of its recording"
                     );
                     s.ghost_state = GhostState::Off;
                     s.ghost = None;
                 }
-                Step::Diverged => {
-                    s.ghost_state = GhostState::Diverged(ghost.diverged().unwrap_or_default());
+                Step::Diverged(at) => {
+                    s.ghost_state = GhostState::Diverged(at);
                     s.ghost = None;
                     let by = s.setup.ghost.as_ref().and_then(|g| g.record.as_ref());
                     let by = by.map_or("?", |r| r.version.as_str());
@@ -871,7 +909,7 @@ mod tests {
 
     /// The map as it is given out with the demo: the goal is the post at X 480,
     /// four seconds away.
-    fn example_map() -> Arc<GhostMap> {
+    pub(super) fn example_map() -> Arc<GhostMap> {
         static MAP: LazyLock<Arc<GhostMap>> = LazyLock::new(|| {
             let nes = Nes::from_rom(&rom()).expect("loads");
             let text = String::from_utf8(fixture("ghost_demo.toml")).expect("text");
@@ -959,10 +997,12 @@ mod tests {
         Ok(())
     }
 
-    /// The head start used to run inside `start`, which froze the picture for
-    /// 100 ms and more.
+    /// The race waits for its ghost without anything being run in its place: the
+    /// player's console stands still, the picture is dimmed once, and no frame is
+    /// counted. (Until v3.7.x the ghost's first frames ran inside `start`, which
+    /// froze the picture for 100 ms and more.)
     #[test]
-    fn a_ghost_takes_its_head_start_in_small_steps_before_the_race_begins() {
+    fn the_player_waits_with_a_dimmed_picture_until_the_ghost_is_ready() {
         record::shipped_interval();
         // A recording of 722 frames, with the record it was released with.
         let run = load_run(&old_run().1).expect("loads");
@@ -970,50 +1010,44 @@ mod tests {
         for _ in 0..5 {
             frame(&mut core, Buttons::empty());
         }
-        let raced = RaceSetup::against(rom(), run.clone(), demo_map());
+        let raced = RaceSetup::against(rom(), run, demo_map());
         let nes = core.nes.as_mut().unwrap();
         core.race
             .start(nes, &mut core.movie, Arc::new(raced))
             .unwrap();
         let at = core.nes.as_ref().unwrap().cycle();
-        let ran = |core: &EmuCore| {
-            let s = core.race.session.as_ref().unwrap();
-            s.ghost.as_ref().unwrap().cursor()
-        };
-        assert_eq!(ran(&core), 0, "nothing has run yet");
         let shown = core.present_fb.clone();
         assert!(shown.iter().any(|&p| p > 2));
-        let mut waits = 0;
-        while core.race.status().getting_ready {
-            let before = ran(&core);
-            frame(&mut core, Buttons::RIGHT);
-            assert!((1..=2).contains(&(ran(&core) - before)));
-            waits += 1;
-        }
-        assert_eq!(waits, 15, "a quarter of a second");
+        frame(&mut core, Buttons::RIGHT);
+        assert!(core.race_held_frame && core.race.status().getting_ready);
         for (now, was) in core.present_fb.chunks(4).zip(shown.chunks(4)) {
             assert_eq!(now, [was[0] / 3, was[1] / 3, was[2] / 3, was[3]]);
         }
         assert_eq!(core.race.status().frames, 0, "the race has not begun");
         assert_eq!(core.nes.as_ref().unwrap().cycle(), at, "nor has the player");
-        // A ghost shorter than the head start needs only its own length.
-        let mut short = (*run.movie).clone();
-        short.frames.truncate(5);
-        let short = GhostRun {
-            record: Some(Arc::new(RunRecord::made_up(&short))),
-            movie: Arc::new(short),
-        };
-        let mut waits = 0;
-        let nes = core.nes.as_mut().unwrap();
-        let setup = RaceSetup::against(rom(), short, demo_map());
-        core.race
-            .start(nes, &mut core.movie, Arc::new(setup))
-            .unwrap();
-        while core.race.status().getting_ready {
-            frame(&mut core, Buttons::empty());
-            waits += 1;
-        }
-        assert_eq!(waits, 3);
+        frame(&mut core, Buttons::RIGHT);
+        assert!(!core.race_held_frame && !core.race.status().getting_ready);
+        assert_eq!(core.race.status().frames, 1);
+    }
+
+    /// A ghost the machine cannot keep up with costs the race nothing: the run
+    /// recorded is the one made with no ghost, and the panel is told.
+    #[test]
+    fn a_late_ghost_does_not_touch_the_race() {
+        let run = first_run(0);
+        let mut core = core();
+        let setup = plain_setup(&core).with_ghost(run.as_ghost()).unwrap();
+        start(&mut core, setup).expect("starts");
+        let ghost = core.race.session.as_mut().unwrap().ghost.as_mut().unwrap();
+        ghost.stall();
+        frame(&mut core, Buttons::RIGHT | Buttons::A);
+        let status = core.race.status();
+        assert!(status.ghost_late && status.ghost == GhostState::Racing);
+        let own = core.nes.as_ref().unwrap().framebuffer();
+        assert_eq!(core.present_fb, own, "nothing is drawn");
+        let again = run_to_goal(&mut core, 0);
+        assert_eq!(again.movie.frames, run.movie.frames);
+        assert_eq!(again.record, run.record);
     }
 
     /// The recording starts with the race, not with its head start, so the same
@@ -1024,9 +1058,9 @@ mod tests {
         let mut core = core();
         let setup = plain_setup(&core).with_ghost(run.as_ghost()).unwrap();
         core.start_race(setup).expect("starts");
-        while core.race.is_getting_ready() {
-            frame(&mut core, Buttons::RIGHT);
-        }
+        frame(&mut core, Buttons::RIGHT);
+        assert!(core.race_held_frame, "that frame was not one of the race");
+        core.finish_getting_ready();
         let again = run_to_goal(&mut core, 0);
         assert_eq!(again.movie.frames, run.movie.frames);
         assert_eq!(again.record, run.record);
@@ -1191,42 +1225,25 @@ mod tests {
         assert_eq!(core.race.status().ghost, GhostState::Done);
     }
 
-    /// Gate: the ghost stays frame-locked to its source movie for a whole run.
-    /// Every frame, its picture and machine state are those of an independent
-    /// replay of the movie at the same frame.
+    /// Gate: the ghost stays frame-locked to its source movie for a whole run: on
+    /// every frame of the race it draws what an independent replay of the movie,
+    /// cut the same way, has at that frame. (`ghost::tests` holds the console
+    /// behind it to a replay too.)
     #[test]
     fn the_ghost_is_frame_locked_for_a_whole_run() {
         let r = first_run(0);
-        let mut reference = Nes::from_rom(&rom()).expect("loads");
-        r.movie.seek_to_start(&mut reference).expect("seeks");
-
         let mut core = core();
         let unrecorded = GhostRun {
             movie: r.movie.clone(),
             record: None,
         };
         start(&mut core, RaceSetup::against(rom(), unrecorded, demo_map())).expect("starts");
+        let mut replay = ghost::replay(&rom(), &r.movie, demo_map());
         // Dawdle, so the race outlasts the ghost.
         for i in 0..r.movie.len() {
             frame(&mut core, Buttons::empty());
-            r.movie.frames[i].apply_to(&mut reference);
-            reference.run_frame();
-            let _ = reference.drain_audio();
             let ghost = core.race.session.as_ref().expect("running").ghost.as_ref();
-            let ghost = ghost.expect("there");
-            assert_eq!(ghost.cursor(), i + 1, "one ghost frame per race frame");
-            assert_eq!(
-                ghost.nes().framebuffer(),
-                reference.framebuffer(),
-                "frame {i}"
-            );
-            assert_eq!(ghost.nes().frame(), reference.frame());
-            if i % 8 == 0 || i + 1 == r.movie.len() {
-                assert!(
-                    ghost.nes().snapshot() == reference.snapshot(),
-                    "state, frame {i}"
-                );
-            }
+            assert!(ghost.expect("there").shows(&replay()), "frame {i}");
         }
         assert_eq!(core.race.status().ghost, GhostState::Racing);
         frame(&mut core, Buttons::empty());

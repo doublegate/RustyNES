@@ -82,9 +82,11 @@ over your picture where your camera would see them.
 
 How it is built:
 
-- **Two machines, one frame step.** The race controller steps the ghost's `Nes`
-  once for each frame of yours. Your machine never reads the ghost's state, so
-  your run is unchanged by it, sample for sample.
+- **Two machines, two threads.** The ghost's `Nes` runs a little ahead of the race on
+  a thread of its own, and one of its finished frames goes with each frame of yours
+  ([ADR 0056](adr/0056-a-ghost-runs-on-its-own-thread.md)). Your machine never reads
+  the ghost's state and never waits for it, so your run is unchanged by it, sample
+  for sample.
 - **Ghost maps** are small TOML files per game that say which sprites are the
   player, where the camera is and where the finish is. Without one, every sprite
   of the ghost is drawn. With a goal, a run ends on the frame the goal is
@@ -104,7 +106,8 @@ How it is built:
 
 **Limits.** Not in the browser, the mobile apps or the libretro core; not for FDS
 disks, NSF files or Vs. DualSystem cabinets; a run that plays a Data Recorder
-tape is refused. A race costs about twice the processor time of plain play.
+tape is refused. A race needs a second processor core to keep its ghost on the screen;
+the chart above is of v3.8.1, which ran both consoles on one.
 
 **Elsewhere.** Ghosts exist as per-game Lua scripts that log a player's position
 and draw a stored sprite, and as a modified Snes9x from 2008. None of the

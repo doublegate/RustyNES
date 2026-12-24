@@ -86,6 +86,13 @@ pub mod regime {
     pub const VRR: u8 = 2;
 }
 
+/// The emulation thread's `SCHED_RR` priority on Linux: low, so above everything
+/// that is not real-time and below the audio callback.
+const EMU_RT_PRIORITY: i32 = 5;
+/// The ghost's (`race`): under the emulation thread, which must win where the two
+/// have to share a core. Other systems give both the same class.
+pub(crate) const GHOST_RT_PRIORITY: i32 = EMU_RT_PRIORITY - 1;
+
 /// Lock-free input snapshot, winit thread (writer) to emu thread (reader).
 ///
 /// Published once per input event / gamepad pump and read once per produced
@@ -726,7 +733,7 @@ fn run_loop(
     tick_rx: &Receiver<u64>,
     present: &crate::present_buffer::PresentBuffer,
 ) {
-    elevate_thread_priority();
+    elevate_thread_priority("emu thread", EMU_RT_PRIORITY);
     loop {
         if control.stop.load(Ordering::Acquire) {
             return;
@@ -1062,29 +1069,25 @@ fn block_until_native(target: Instant) {
 /// justification.
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
-fn elevate_thread_priority() {
+pub(crate) fn elevate_thread_priority(who: &str, rr: i32) {
     // SAFETY: all three are standard libc thread/scheduler syscalls on the
     // CALLING thread (pid/who 0), with valid arguments; they only ever
     // return an error code we inspect, never write through our pointers
     // beyond the `sched_param` we own here.
-    let rr = unsafe {
-        // Low RR priority: above all SCHED_OTHER, below typical audio RT.
-        const EMU_RT_PRIORITY: libc::c_int = 5;
-        let param = libc::sched_param {
-            sched_priority: EMU_RT_PRIORITY,
-        };
+    let granted = unsafe {
+        let param = libc::sched_param { sched_priority: rr };
         libc::sched_setscheduler(0, libc::SCHED_RR, &raw const param) == 0
     };
-    if rr {
-        eprintln!("rustynes: emu thread elevated to SCHED_RR priority 5.");
+    if granted {
+        eprintln!("rustynes: {who} elevated to SCHED_RR priority {rr}.");
     } else {
         // SAFETY: see above — `setpriority` on the calling thread.
         let niced = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, -10) == 0 };
         if niced {
-            eprintln!("rustynes: emu thread niced to -10 (no RT rtprio limit).");
+            eprintln!("rustynes: {who} niced to -10 (no RT rtprio limit).");
         } else {
             eprintln!(
-                "rustynes: emu thread at default priority — for lower-latency \
+                "rustynes: {who} at default priority — for lower-latency \
                  scheduling, join the 'realtime' group (install realtime-privileges)."
             );
         }
@@ -1122,7 +1125,7 @@ const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
 /// success.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn elevate_thread_priority() {
+pub(crate) fn elevate_thread_priority(who: &str, _rr: i32) {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentThread() -> *mut core::ffi::c_void;
@@ -1137,9 +1140,9 @@ fn elevate_thread_priority() {
     // ABI elsewhere) signatures.
     let ok = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) } != 0;
     if ok {
-        eprintln!("rustynes: emu thread raised to THREAD_PRIORITY_ABOVE_NORMAL.");
+        eprintln!("rustynes: {who} raised to THREAD_PRIORITY_ABOVE_NORMAL.");
     } else {
-        eprintln!("rustynes: emu thread at normal priority (SetThreadPriority refused).");
+        eprintln!("rustynes: {who} at normal priority (SetThreadPriority refused).");
     }
 }
 
@@ -1156,7 +1159,7 @@ fn elevate_thread_priority() {
 /// No privilege is needed; on failure the thread keeps the default class.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn elevate_thread_priority() {
+pub(crate) fn elevate_thread_priority(who: &str, _rr: i32) {
     // SAFETY: `pthread_set_qos_class_self_np` acts on the calling thread
     // only, takes two plain values (an enum member and an int in the
     // documented `QOS_MIN_RELATIVE_PRIORITY..=0` range), touches no memory
@@ -1167,9 +1170,9 @@ fn elevate_thread_priority() {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
     };
     if rc == 0 {
-        eprintln!("rustynes: emu thread in QoS class USER_INTERACTIVE.");
+        eprintln!("rustynes: {who} in QoS class USER_INTERACTIVE.");
     } else {
-        eprintln!("rustynes: emu thread at the default QoS class (error {rc}).");
+        eprintln!("rustynes: {who} at the default QoS class (error {rc}).");
     }
 }
 
@@ -1178,7 +1181,7 @@ fn elevate_thread_priority() {
 /// regardless.
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 #[allow(clippy::missing_const_for_fn)]
-fn elevate_thread_priority() {}
+pub(crate) const fn elevate_thread_priority(_who: &str, _rr: i32) {}
 
 #[cfg(test)]
 mod tests {
@@ -1243,7 +1246,7 @@ mod tests {
         while turns.last() == Some(&Drove::Held) {
             turns.push(turn());
         }
-        assert!(turns.len() > 2, "it waits for more than one");
+        assert!(turns.len() > 1, "it waits");
         assert_eq!(turns.last(), Some(&Drove::Frame));
         assert!(turns[..turns.len() - 1].iter().all(|t| *t == Drove::Held));
         assert_eq!(emu.lock().race.status().frames, 1);

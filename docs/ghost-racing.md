@@ -116,16 +116,18 @@ TAStudio, do the same.
 
 ### What it costs
 
-A ghost is a second console, so a race takes about twice the processor time of plain
-play: about 4.4 ms a frame alone and 9.2 ms with a ghost, of the 16.6 ms there are
-(release build, Core i9-10850K, other work running on the machine). A computer that
-needs more than 8 ms for a plain frame cannot race at full speed; **Turn ghost off**
-gives the speed back.
+A ghost is a second console. Since v3.8.2 it runs on a thread of its own, a little ahead
+of the race, so the game itself costs what it costs in plain play and a second processor
+core does the rest ([ADR 0056](adr/0056-a-ghost-runs-on-its-own-thread.md)). Until then
+both ran on one thread, and a race cost twice as much as plain play.
 
-Before a race the screen dims for a quarter of a second (**Get ready**). The ghost
-runs its first 30 frames then, up to its first checkpoint. That takes 100 to 135 ms of
-work, which froze the picture when it was done at once; now no frame of it costs more
-than a frame of the race.
+**Your run never waits for the ghost.** If this computer cannot make the ghost's frames in
+time, the ghost is hidden and the window says so; the race goes on at full speed, and the
+ghost is back, at the right place, when it has caught up. Your run and your time are not
+affected. **Turn ghost off** stops the second console.
+
+Before a race the screen dims for a moment (**Get ready**), until the ghost's first frames
+are made: about a sixth of a second, up to the first checkpoint, and two seconds at most.
 
 ## Ghost maps
 

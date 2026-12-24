@@ -62,6 +62,13 @@ pub(super) fn interval() -> usize {
 pub(super) fn shipped_interval() {
     TEST_INTERVAL.set(INTERVAL);
 }
+
+/// Give a thread this test has started the test's interval.
+#[cfg(test)]
+pub(super) fn set_interval(frames: usize) {
+    TEST_INTERVAL.set(frames);
+}
+
 /// The largest record read. An hour-long run needs about 200 KiB.
 pub const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const RECORD_FORMAT: u32 = 1;
@@ -264,6 +271,25 @@ impl RunRecord {
             version: "3.7.5".to_string(),
             movie_sha256: Sha256::digest(movie.serialize()).into(),
             checkpoints: vec![7; movie.len().div_ceil(interval())],
+        }
+    }
+
+    /// The record of `movie`, made by replaying it.
+    #[cfg(test)]
+    pub(super) fn replayed(rom: &[u8], movie: &Movie) -> Self {
+        let mut nes = Nes::from_rom(rom).expect("loads");
+        movie.seek_to_start(&mut nes).expect("seeks");
+        let mut checkpoints = Vec::new();
+        for (n, input) in (1..).zip(&movie.frames) {
+            input.apply_to(&mut nes);
+            nes.run_frame();
+            if n % interval() == 0 || n == movie.len() {
+                checkpoints.push(state_hash(&nes));
+            }
+        }
+        Self {
+            checkpoints,
+            ..Self::made_up(movie)
         }
     }
 
