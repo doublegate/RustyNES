@@ -584,3 +584,54 @@ fn a_long_unknown_macro_name_does_not_copy_the_stack() {
     assert!(shown.bytes().all(|b| b == b'M'), "stack bytes: {text:?}");
     assert_eq!(len, 255, "what fits the scratch buffer");
 }
+
+// ---- 0009, rcheevos #581 --------------------------------------------------
+
+/// The reply to an unlock was never freed. Most replies fit a buffer inside the
+/// record and cost nothing; one with a long text leaked it. Twenty unlocks with
+/// a 1 MiB reply each show it in glibc's own count of bytes in use.
+///
+/// The same patch frees the reply to a leaderboard entry, and 0010 frees the
+/// ping request; those two were checked with a leak sanitizer only.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn replies_to_unlocks_are_freed() {
+    const UNLOCKS: usize = 20;
+    const REPLY: usize = 1 << 20;
+    fn in_use() -> usize {
+        // SAFETY: `mallinfo2` only reads the allocator's counters.
+        let info = unsafe { libc::mallinfo2() };
+        info.uordblks + info.hblkhd
+    }
+
+    let list: Vec<String> = (0..UNLOCKS)
+        .map(|i| achievement("0xH0000=1").replace("5501", &(6000 + i).to_string()))
+        .collect();
+    let server = server_for(&game(&list.join(","), "", ""));
+    let reply = AWARD.replace(
+        r#""Success":true"#,
+        &format!(r#""Success":true,"Error":"{}""#, "e".repeat(REPLY)),
+    );
+    server
+        .lock()
+        .unwrap()
+        .replies
+        .insert("awardachievement", (reply.into_bytes(), 200));
+    let mut client = loaded(&server, &[0]);
+    frames(&mut client, &[0], 4);
+    let before = in_use();
+    run_until(&mut client, &[1], "every unlock is sent", |_| {
+        let st = server.lock().unwrap();
+        st.seen.iter().filter(|m| *m == "awardachievement").count() == UNLOCKS
+    });
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        client.poll_http_completions();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let grown = in_use().saturating_sub(before);
+    assert!(
+        grown < UNLOCKS * REPLY / 2,
+        "{grown} bytes still in use after {UNLOCKS} replies of {REPLY}"
+    );
+}

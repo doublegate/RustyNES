@@ -203,3 +203,18 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`:
   `a_long_unknown_macro_name_does_not_copy_the_stack`.
 - **Drop it when:** the release contains the commit.
+
+
+### 0009-rcheevos-581-free-award-and-submit-responses.patch
+
+- **Upstream:**
+  [#581](https://github.com/RetroAchievements/rcheevos/pull/581), commit
+  `f4abfca`, by Jamiras: "destroy api responses in award_achievement and
+  submit_leaderboard_entry callbacks".
+- **Files:** `src/rc_client.c`
+- **Why:** the parsed reply to an unlock or a leaderboard entry was never
+  freed. A reply that fits the record's own buffer costs nothing; a longer one
+  leaked.
+- **Test:** `src/regressions.rs`: `replies_to_unlocks_are_freed` (glibc only;
+  the leaderboard half has no test).
+- **Drop it when:** the release contains the commit.
