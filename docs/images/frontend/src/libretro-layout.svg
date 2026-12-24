@@ -1,9 +1,9 @@
 <!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Source of docs/images/frontend/libretro-layout.png (v3.8.0). A wireframe drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (libretro-layout-facts.txt), which lists every label as the code has it, with its source; labels were checked against it and corrected by hand where needed. The game area is an empty placeholder. Render: rsvg-convert -w 1600 -h 1000 libretro-layout.svg -o ../libretro-layout.png -->
+<!-- Source of docs/images/frontend/libretro-layout.png (v3.8.0). A wireframe drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (libretro-layout-facts.txt), which lists every label as the code has it, with its source; labels were checked against it and corrected by hand where needed. v3.8.2: the Screen Memory option added by hand, the rows of its two lists set closer for it. The game area is an empty placeholder. Render: rsvg-convert -w 1600 -h 1000 libretro-layout.svg -o ../libretro-layout.png -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
   <title>libretro core options (RetroArch Quick Menu &gt; Core Options) — Wireframe Blueprint</title>
-  <desc>Blueprint-style wireframe of the libretro core options menu hierarchy (RetroArch Quick Menu &gt; Core Options): SET_CORE_OPTIONS_V2 categorized menu (Input, Emulation, Vs. System) with all 15 options, value labels, defaults, keys, sublabels, and the v0/v1 uncategorized flat list fallback.</desc>
+  <desc>Blueprint-style wireframe of the libretro core options menu hierarchy (RetroArch Quick Menu &gt; Core Options): SET_CORE_OPTIONS_V2 categorized menu (Input, Emulation, Vs. System) with all 16 options, value labels, defaults, keys, sublabels, and the v0/v1 uncategorized flat list fallback.</desc>
 
   <defs>
     <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
@@ -49,7 +49,7 @@
     <rect x="36" y="34" width="1528" height="66" class="panel" style="fill:#1A4475;fill-opacity:1"/>
     <line x1="1120" y1="34" x2="1120" y2="100" class="divider"/>
     <text x="52" y="61" class="title-main">libretro core options (RetroArch Quick Menu &gt; Core Options)</text>
-    <text x="52" y="85" class="muted">15 options, 3 categories. Default = first value in each list. * = default. Display name -&gt; values (label shown; stored value in brackets).</text>
+    <text x="52" y="85" class="muted">16 options, 3 categories. Default = first value in each list. * = default. Display name -&gt; values (label shown; stored value in brackets).</text>
     <text x="1136" y="60" class="body">SET_CORE_OPTIONS_V2 (categories, sublabels, value labels)</text>
     <text x="1136" y="84" class="muted">v0/v1: flat list without categories, stored values</text>
   </g>
@@ -109,47 +109,50 @@
     <text x="48" y="538" class="body">Four Score (players 3 and 4)</text>
     <text x="404" y="538" text-anchor="end" class="key-text">[disabled]</text>
 
-    <text x="48" y="561" class="body">CPU Overclock</text>
-    <text x="404" y="561" text-anchor="end" class="key-text">[1]</text>
+    <text x="48" y="560" class="body">CPU Overclock</text>
+    <text x="404" y="560" text-anchor="end" class="key-text">[1]</text>
 
-    <text x="48" y="584" class="body">Remove Sprite Limit</text>
-    <text x="404" y="584" text-anchor="end" class="key-text">[disabled]</text>
+    <text x="48" y="582" class="body">Remove Sprite Limit</text>
+    <text x="404" y="582" text-anchor="end" class="key-text">[disabled]</text>
 
-    <text x="48" y="607" class="body">Per-Game Picture Corrections</text>
-    <text x="404" y="607" text-anchor="end" class="key-text">[enabled]</text>
+    <text x="48" y="604" class="body">Per-Game Picture Corrections</text>
+    <text x="404" y="604" text-anchor="end" class="key-text">[enabled]</text>
 
-    <text x="48" y="630" class="body">PPU Open-Bus Decay</text>
-    <text x="404" y="630" text-anchor="end" class="key-text">[21]</text>
+    <text x="48" y="626" class="body">PPU Open-Bus Decay</text>
+    <text x="404" y="626" text-anchor="end" class="key-text">[21]</text>
 
-    <text x="48" y="653" class="body">Late 2A03: Repeated Sample Fetch</text>
-    <text x="404" y="653" text-anchor="end" class="key-text">[disabled]</text>
+    <text x="48" y="648" class="body">Late 2A03: Repeated Sample Fetch</text>
+    <text x="404" y="648" text-anchor="end" class="key-text">[disabled]</text>
 
-    <text x="48" y="676" class="body">MMC5A (Mapper 5)</text>
-    <text x="404" y="676" text-anchor="end" class="key-text">[disabled]</text>
+    <text x="48" y="670" class="body">MMC5A (Mapper 5)</text>
+    <text x="404" y="670" text-anchor="end" class="key-text">[disabled]</text>
 
-    <text x="48" y="699" class="body">Vs. DIP Switch 1</text>
-    <text x="404" y="699" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="692" class="body">Screen Memory</text>
+    <text x="404" y="692" text-anchor="end" class="key-text">[cartridge]</text>
 
-    <text x="48" y="722" class="body">Vs. DIP Switch 2</text>
-    <text x="404" y="722" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="714" class="body">Vs. DIP Switch 1</text>
+    <text x="404" y="714" text-anchor="end" class="key-text">[database]</text>
 
-    <text x="48" y="745" class="body">Vs. DIP Switch 3</text>
-    <text x="404" y="745" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="736" class="body">Vs. DIP Switch 2</text>
+    <text x="404" y="736" text-anchor="end" class="key-text">[database]</text>
 
-    <text x="48" y="768" class="body">Vs. DIP Switch 4</text>
-    <text x="404" y="768" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="758" class="body">Vs. DIP Switch 3</text>
+    <text x="404" y="758" text-anchor="end" class="key-text">[database]</text>
 
-    <text x="48" y="791" class="body">Vs. DIP Switch 5</text>
-    <text x="404" y="791" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="780" class="body">Vs. DIP Switch 4</text>
+    <text x="404" y="780" text-anchor="end" class="key-text">[database]</text>
 
-    <text x="48" y="814" class="body">Vs. DIP Switch 6</text>
-    <text x="404" y="814" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="802" class="body">Vs. DIP Switch 5</text>
+    <text x="404" y="802" text-anchor="end" class="key-text">[database]</text>
 
-    <text x="48" y="837" class="body">Vs. DIP Switch 7</text>
-    <text x="404" y="837" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="824" class="body">Vs. DIP Switch 6</text>
+    <text x="404" y="824" text-anchor="end" class="key-text">[database]</text>
 
-    <text x="48" y="860" class="body">Vs. DIP Switch 8</text>
-    <text x="404" y="860" text-anchor="end" class="key-text">[database]</text>
+    <text x="48" y="846" class="body">Vs. DIP Switch 7</text>
+    <text x="404" y="846" text-anchor="end" class="key-text">[database]</text>
+
+    <text x="48" y="868" class="body">Vs. DIP Switch 8</text>
+    <text x="404" y="868" text-anchor="end" class="key-text">[database]</text>
 
     <line x1="48" y1="878" x2="404" y2="878" class="divider"/>
     <text x="48" y="900" class="muted">Category order in RetroArch's menu is decided</text>
@@ -184,42 +187,48 @@
     <text x="456" y="372" class="muted">a netplay peer and a replay run with the setting it was made with.</text>
 
     <!-- Option 1: CPU Overclock -->
-    <rect x="456" y="386" width="608" height="72" class="row-box" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
+    <rect x="456" y="386" width="608" height="62" class="row-box" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
     <text x="472" y="408.21" class="item-title" style="fill:#471922">CPU Overclock</text>
     <text x="1052" y="408.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_cpu_overclock</text>
-    <text x="472" y="436.21" class="body" style="fill:#24242B">x1 (stock)* [1], x2 [2], x3 [3], x4 [4]</text>
+    <text x="472" y="432.21" class="body" style="fill:#24242B">x1 (stock)* [1], x2 [2], x3 [3], x4 [4]</text>
 
     <!-- Option 2: Remove Sprite Limit -->
-    <rect x="456" y="468" width="608" height="72" class="row-box" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
-    <text x="472" y="490.21" class="item-title" style="fill:#1A2845">Remove Sprite Limit</text>
-    <text x="1052" y="490.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_remove_sprite_limit</text>
-    <text x="472" y="518.21" class="body" style="fill:#24242B">Off (8 per line)* [disabled], On [enabled]</text>
+    <rect x="456" y="456" width="608" height="62" class="row-box" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+    <text x="472" y="478.21" class="item-title" style="fill:#1A2845">Remove Sprite Limit</text>
+    <text x="1052" y="478.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_remove_sprite_limit</text>
+    <text x="472" y="502.21" class="body" style="fill:#24242B">Off (8 per line)* [disabled], On [enabled]</text>
 
     <!-- Option 3: Per-Game Picture Corrections -->
-    <rect x="456" y="550" width="608" height="72" class="row-box" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
-    <text x="472" y="572.21" class="item-title">Per-Game Picture Corrections</text>
-    <text x="1052" y="572.21" text-anchor="end" class="key-text">rustynes_game_corrections</text>
-    <text x="472" y="600.21" class="body">On* [enabled], Off (as the console) [disabled]</text>
+    <rect x="456" y="526" width="608" height="62" class="row-box" style="fill:#2B5D96;fill-opacity:1;stroke-dasharray:none"/>
+    <text x="472" y="548.21" class="item-title">Per-Game Picture Corrections</text>
+    <text x="1052" y="548.21" text-anchor="end" class="key-text">rustynes_game_corrections</text>
+    <text x="472" y="572.21" class="body">On* [enabled], Off (as the console) [disabled]</text>
 
     <!-- Option 4: PPU Open-Bus Decay -->
-    <rect x="456" y="632" width="608" height="118" class="row-box" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
-    <text x="472" y="654.21" class="item-title" style="fill:#1A2845">PPU Open-Bus Decay</text>
-    <text x="1052" y="654.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_open_bus_decay</text>
-    <text x="472" y="682.21" class="body" style="fill:#24242B">21 ms (cold 2C02G, default)* [21], 4 ms (warm console) [4],</text>
-    <text x="472" y="704.21" class="body" style="fill:#24242B">8 ms (warm console) [8], 12 ms (warm console) [12],</text>
-    <text x="472" y="726.21" class="body" style="fill:#24242B">30 ms (the wiki's upper bound) [30], 559 ms (v3.7.3 and earlier) [559]</text>
+    <rect x="456" y="596" width="608" height="106" class="row-box" style="fill:#89A5DE;fill-opacity:1;stroke:#2D5FC4;stroke-width:1.5"/>
+    <text x="472" y="618.21" class="item-title" style="fill:#1A2845">PPU Open-Bus Decay</text>
+    <text x="1052" y="618.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_open_bus_decay</text>
+    <text x="472" y="642.21" class="body" style="fill:#24242B">21 ms (cold 2C02G, default)* [21], 4 ms (warm console) [4],</text>
+    <text x="472" y="663.21" class="body" style="fill:#24242B">8 ms (warm console) [8], 12 ms (warm console) [12],</text>
+    <text x="472" y="684.21" class="body" style="fill:#24242B">30 ms (the wiki's upper bound) [30], 559 ms (v3.7.3 and earlier) [559]</text>
 
     <!-- Option 5: Late 2A03: Repeated Sample Fetch -->
-    <rect x="456" y="760" width="608" height="72" class="row-box" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
-    <text x="472" y="782.21" class="item-title" style="fill:#153226">Late 2A03: Repeated Sample Fetch</text>
-    <text x="1052" y="782.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_dmc_unexpected_reload</text>
-    <text x="472" y="810.21" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
+    <rect x="456" y="710" width="608" height="62" class="row-box" style="fill:#7DBC9A;fill-opacity:1;stroke:#17874A;stroke-width:1.5"/>
+    <text x="472" y="732.21" class="item-title" style="fill:#153226">Late 2A03: Repeated Sample Fetch</text>
+    <text x="1052" y="732.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_dmc_unexpected_reload</text>
+    <text x="472" y="756.21" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
 
     <!-- Option 6: MMC5A (Mapper 5) -->
-    <rect x="456" y="842" width="608" height="72" class="row-box" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
-    <text x="472" y="864.21" class="item-title" style="fill:#24242B">MMC5A (Mapper 5)</text>
-    <text x="1052" y="864.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_mmc5a</text>
-    <text x="472" y="892.21" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
+    <rect x="456" y="780" width="608" height="62" class="row-box" style="fill:#F6C960;fill-opacity:1;stroke:#F2B21C;stroke-width:1.5"/>
+    <text x="472" y="802.21" class="item-title" style="fill:#24242B">MMC5A (Mapper 5)</text>
+    <text x="1052" y="802.21" text-anchor="end" class="key-text" style="fill:#24242B">rustynes_mmc5a</text>
+    <text x="472" y="826.21" class="body" style="fill:#24242B">Off* [disabled], On [enabled]</text>
+
+    <!-- Option 7: Screen Memory -->
+    <rect x="456" y="850" width="608" height="62" class="row-box" style="fill:#2B5D96;fill-opacity:1"/>
+    <text x="472" y="872.21" class="item-title">Screen Memory</text>
+    <text x="1052" y="872.21" text-anchor="end" class="key-text">rustynes_mirroring</text>
+    <text x="472" y="896.21" class="body">As the cartridge says* [cartridge], Four Screens [four_screens]</text>
 
     <text x="456" y="938" class="muted">Each option has a one-sentence-or-more sublabel.</text>
   </g>

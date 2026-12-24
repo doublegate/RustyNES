@@ -3093,7 +3093,7 @@ the game area is an empty placeholder. Their own pages carry the detail:
 
 ![Wireframe of the MiSTer core's on-screen menu: the main page's 25 entries (file loaders, video, region, audio, controllers, cheats, the Vs. System sub-page, save states, rewind, reset, version), the Vs. System page's PPU and DIP switches, the button names, the keyboard shortcuts and the info messages; the game picture is an empty placeholder](images/frontend/mister-layout.png)
 
-![Wireframe of the libretro core's options as RetroArch shows them: 15 options in three categories (Input: Four Score; Emulation: CPU overclock, sprite limit, per-game corrections, open-bus decay, late 2A03 repeated sample fetch, MMC5A; Vs. System: DIP switches 1 to 8), with values, defaults and keys, and the flat list older frontends show](images/frontend/libretro-layout.png)
+![Wireframe of the libretro core's options as RetroArch shows them: 16 options in three categories (Input: Four Score; Emulation: CPU overclock, sprite limit, per-game corrections, open-bus decay, late 2A03 repeated sample fetch, MMC5A, screen memory; Vs. System: DIP switches 1 to 8), with values, defaults and keys, and the flat list older frontends show](images/frontend/libretro-layout.png)
 
 ## Settings
 
