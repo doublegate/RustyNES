@@ -1090,12 +1090,17 @@ fn every_chip_field_is_serialized_or_explicitly_excluded() {
 /// carried or listed below with the bus call that re-applies it.
 #[test]
 fn every_config_field_survives_a_power_cycle() {
-    /// Settings the bus re-applies itself after the rebuild (each stored on
-    /// the bus, which is therefore their source of truth), with the call
-    /// that does it.
+    /// Settings the bus re-applies itself after the rebuild, with the call that
+    /// does it. Each is stored on the bus, which is therefore their source of
+    /// truth, but for `hd_armed`: the bus reads that from the old PPU, because
+    /// the switch has a buffer that only its setter can make or free.
     const BUS_REAPPLIED: &[(&str, &str)] = &[
         ("active_palette", "self.reapply_vs_palette()"),
         ("die_revision", "self.ppu.set_revision("),
+        (
+            "hd_armed",
+            "self.ppu.set_hd_tile_telemetry(prev_ppu.hd_tile_telemetry())",
+        ),
         ("power_up_palette", "self.ppu.apply_power_up_palette("),
         (
             "dmc_driven_externally",

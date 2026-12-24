@@ -56,7 +56,11 @@ mod tests {
                 if code[..at].ends_with("hdpack_off::console(") {
                     *wrapped += 1;
                 } else {
-                    bare.push(format!("{}: {}", path.display(), &code[at..at + 40]));
+                    bare.push(format!(
+                        "{}: {}",
+                        path.display(),
+                        code[at..].chars().take(40).collect::<String>()
+                    ));
                 }
             }
         }

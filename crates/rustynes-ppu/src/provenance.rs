@@ -424,6 +424,8 @@ impl PixelProvenanceFrame {
     pub fn set(&mut self, x: usize, y: usize, rec: PixelProvenance) {
         if x < SCREEN_W && y < SCREEN_H {
             self.pixels[y * SCREEN_W + x] = rec;
+            // An owner belongs to the record it was set with.
+            self.owners[y * SCREEN_W + x] = SPRITE_OWNER_NONE;
         }
     }
 
@@ -653,6 +655,16 @@ impl ProvenanceStash {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_record_takes_the_old_owner_away() {
+        let mut frame = PixelProvenanceFrame::default();
+        frame.set(3, 2, PixelProvenance::default());
+        frame.set_sprite_owner(3, 2, 7);
+        assert_eq!(frame.sprite_owner(3, 2), Some(7));
+        frame.set(3, 2, PixelProvenance::default());
+        assert_eq!(frame.sprite_owner(3, 2), Some(SPRITE_OWNER_NONE));
+    }
 
     #[test]
     fn unwritten_slots_report_none() {

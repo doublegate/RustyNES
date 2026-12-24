@@ -2201,17 +2201,15 @@ impl Ppu {
     ///
     /// Carried: [`Self::custom_palette`] (the lookup table is rebuilt to
     /// honour it), [`Self::extra_scanlines`], [`Self::sprite_limit_disabled`],
-    /// [`Self::coherent_midline_copy`], [`Self::fast_dotloop`],
-    /// [`Self::oam_decay_enabled`] and, with the `hd-pack` feature, whether the
-    /// HD-pack telemetry runs (`hd_armed`). That last one is only the switch:
-    /// this is a `const fn` and cannot free or make the frame of records, so the
-    /// caller follows it with [`Self::set_hd_tile_telemetry`], as the bus does.
-    /// The decay switch goes through
+    /// [`Self::coherent_midline_copy`], [`Self::fast_dotloop`] and
+    /// [`Self::oam_decay_enabled`]. The decay switch goes through
     /// [`Self::set_oam_decay`], exactly as a host enabling it on a fresh
     /// console would, so the result is what a fresh boot with the setting
     /// applied produces.
     ///
-    /// Not carried here: the die revision and the power-up palette are stored
+    /// Not carried here: whether the HD-pack telemetry runs (`hd-pack` feature),
+    /// because this is a `const fn` and cannot make or free its frame of
+    /// records: the bus calls `set_hd_tile_telemetry` after it. The die revision and the power-up palette are stored
     /// on the bus, which re-applies them (the power-up palette is a power-on
     /// FILL and must be rewritten, not copied); the active palette and the
     /// 2C05 identity are board identity, re-derived from the cartridge by the
@@ -2232,10 +2230,6 @@ impl Ppu {
         self.fast_dotloop = prev.fast_dotloop;
         self.set_oam_decay(prev.oam_decay_enabled);
         self.set_open_bus_decay_cycles(prev.open_bus_decay_setting);
-        #[cfg(feature = "hd-pack")]
-        {
-            self.hd_armed = prev.hd_armed;
-        }
     }
 
     /// v3.7.4 wave 3D (synthesis AO-4, maintainer decision MD-3) — set how
@@ -2826,11 +2820,7 @@ impl Ppu {
     #[cfg(feature = "hd-pack")]
     #[must_use]
     pub fn hd_tile_source(&self) -> &[HdTileSource] {
-        if self.hd_armed {
-            &self.hd_tile_source
-        } else {
-            &[]
-        }
+        &self.hd_tile_source
     }
 
     /// A frame of records that name no tile.
@@ -2862,8 +2852,8 @@ impl Ppu {
     /// in emulation reads any of it, and no save-state holds it.
     #[cfg(feature = "hd-pack")]
     pub fn set_hd_tile_telemetry(&mut self, enabled: bool) {
-        // Both halves: `adopt_settings_from` moves the switch alone.
-        if enabled == self.hd_armed && enabled != self.hd_tile_source.is_empty() {
+        // The switch and the frame move only here, together.
+        if enabled == self.hd_armed {
             return;
         }
         self.hd_armed = enabled;
@@ -9120,16 +9110,19 @@ mod tests {
     #[cfg(feature = "hd-pack")]
     #[test]
     fn hd_switch_and_its_frame_stay_together() {
-        let (mut ppu, _) = fresh_ppu();
-        let (mut prev, _) = fresh_ppu();
-        assert_eq!(ppu.hd_tile_source().len(), FRAMEBUFFER_PIXELS);
-        prev.set_hd_tile_telemetry(false);
-        assert!(prev.hd_tile_source.is_empty(), "off frees the frame");
-        ppu.adopt_settings_from(&prev);
-        assert!(!ppu.hd_tile_telemetry());
-        assert!(ppu.hd_tile_source().is_empty(), "off, though not freed yet");
-        ppu.set_hd_tile_telemetry(false);
-        assert!(ppu.hd_tile_source.is_empty(), "and now it is");
+        let (mut on, _) = fresh_ppu();
+        let (mut off, _) = fresh_ppu();
+        assert_eq!(on.hd_tile_source().len(), FRAMEBUFFER_PIXELS);
+        off.set_hd_tile_telemetry(false);
+        assert!(off.hd_tile_source().is_empty(), "off frees the frame");
+        // Taking another's settings moves neither, in either direction: a switch
+        // that is on without its frame would index an empty slice.
+        let (other_on, _) = fresh_ppu();
+        off.adopt_settings_from(&other_on);
+        assert!(!off.hd_tile_telemetry() && off.hd_tile_source().is_empty());
+        on.adopt_settings_from(&off);
+        assert!(on.hd_tile_telemetry());
+        assert_eq!(on.hd_tile_source().len(), FRAMEBUFFER_PIXELS);
     }
 
     /// v3.8.2 (S2.1): a reset cuts the captured picture. A capture that is armed,
