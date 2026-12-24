@@ -38,6 +38,9 @@ pub struct GameDbPanelState {
     dip_bits: [bool; 8],
     /// v1.7.0 H4 — last per-game-overlay (DIP) action result.
     per_game_status: Option<String>,
+    /// The write behind it (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    per_game_saved: crate::after_ui::Reply<String>,
 }
 
 /// Pack the 8 edited DIP bits (switch 1 = index 0 = bit 0) into a byte.
@@ -349,36 +352,45 @@ fn dip_switch_section(ui: &mut egui::Ui, state: &mut GameDbPanelState, nes: &mut
 
     ui.horizontal(|ui| {
         if ui.button("Save DIP to Per-Game File").clicked() {
-            state.per_game_status = Some(persist_dip(crc, state));
+            persist_dip(crc, state);
         }
         if ui.button("Clear Per-Game DIP").clicked() {
             state.dip_override = false;
-            state.per_game_status = Some(persist_dip(crc, state));
+            persist_dip(crc, state);
         }
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(said) = state.per_game_saved.take() {
+        state.per_game_status = Some(said);
+    }
     if let Some(msg) = &state.per_game_status {
         ui.label(egui::RichText::new(msg).small());
     }
 }
 
 /// Persist the edited DIP into this ROM's per-game `<rom>.json` overlay (merging
-/// with any existing overrides so saving the DIP never drops them). Returns a
-/// short user-facing status string. v1.7.0 "Forge" Workstream H4.
+/// with any existing overrides so saving the DIP never drops them), once the
+/// interface pass is over (v3.8.2). The outcome is a short user-facing line.
+/// v1.7.0 "Forge" Workstream H4.
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_dip(crc: u32, state: &GameDbPanelState) -> String {
-    // An edit of what the file holds, so nothing else in it is lost.
+fn persist_dip(crc: u32, state: &GameDbPanelState) {
     let dip = state.dip_override.then(|| dip_byte(state.dip_bits));
-    match crate::per_game::edit_overlay(crc, |cfg| cfg.dip_switches = dip) {
-        Ok(()) if state.dip_override => "Saved DIP to the per-game overlay.".to_string(),
-        Ok(()) => "Cleared the per-game DIP override.".to_string(),
-        Err(e) => format!("Save failed: {e}"),
-    }
+    state.per_game_saved.write(move || {
+        // An edit of what the file holds then, so nothing else in it is lost.
+        match crate::per_game::edit_overlay(crc, |cfg| cfg.dip_switches = dip) {
+            Ok(()) if dip.is_some() => "Saved DIP to the per-game overlay.".to_string(),
+            Ok(()) => "Cleared the per-game DIP override.".to_string(),
+            Err(e) => format!("Save failed: {e}"),
+        }
+    });
 }
 
 /// On wasm there is no filesystem overlay; the edit applies live only.
 #[cfg(target_arch = "wasm32")]
-fn persist_dip(_crc: u32, _state: &GameDbPanelState) -> String {
-    "Per-game files are unavailable in the browser build (applied live only).".to_string()
+fn persist_dip(_crc: u32, state: &mut GameDbPanelState) {
+    state.per_game_status = Some(
+        "Per-game files are unavailable in the browser build (applied live only).".to_string(),
+    );
 }
 
 #[cfg(test)]

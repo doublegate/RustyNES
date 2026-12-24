@@ -45,6 +45,7 @@ use crate::cheats::{CheatEntry, RawCheat};
 /// cheat file lives. Built by the app when a ROM is loaded; `None` on wasm32
 /// (no filesystem) or before a ROM is loaded.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
 pub struct CheatPersist {
     /// Data directory root (`<data_dir>/cheats/<sha>.toml`).
     pub data_dir: std::path::PathBuf,
@@ -88,6 +89,9 @@ pub struct CheatPanelState {
     /// list for that ROM without a signal. Same defect class as the swallowed
     /// latency-config save fixed in #411.
     save_error: String,
+    /// How the last write of the per-ROM file went (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    saved: crate::after_ui::Reply<Result<(), String>>,
     /// v1.8.9 / v2.1.3 — the loaded ROM's category-grouped DB codes, cached so
     /// the pick-list does not re-query + sort + group the database every frame.
     /// Keyed on the ROM's CRC *set* (`Vec<u32>` — the header-excluded + full-file
@@ -183,6 +187,13 @@ pub fn show(
     // `clear_genie_codes` on an already-empty map, so the no-cheat PRG-read path
     // stays byte-identical. Persistence still only fires on an actual change.
     resync_nes(state, nes);
+    // v3.8.2: the write itself waits for the pass to end, which can hold the
+    // emulator lock, and its outcome is here on the next one.
+    match state.saved.take() {
+        Some(Ok(())) => state.save_error.clear(),
+        Some(Err(e)) => state.save_error = crate::tf!(CheatNotSaved, e),
+        None => {}
+    }
     if changed {
         persist_cheats(state, persist);
     }
@@ -691,10 +702,10 @@ fn resync_nes(state: &mut CheatPanelState, nes: &mut Nes) {
 /// Persist the in-memory cheat lists (Game Genie + raw RAM) to the per-ROM
 /// file (native only).
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_cheats(state: &mut CheatPanelState, persist: Option<&CheatPersist>) {
+fn persist_cheats(state: &CheatPanelState, persist: Option<&CheatPersist>) {
     let Some(p) = persist else { return };
-    match crate::cheats::save(&p.data_dir, &p.rom_sha256, &state.cheats, &state.raw) {
-        Ok(()) => state.save_error.clear(),
-        Err(e) => state.save_error = crate::tf!(CheatNotSaved, e),
-    }
+    let (p, cheats, raw) = (p.clone(), state.cheats.clone(), state.raw.clone());
+    state.saved.write(move || {
+        crate::cheats::save(&p.data_dir, &p.rom_sha256, &cheats, &raw).map_err(|e| e.to_string())
+    });
 }

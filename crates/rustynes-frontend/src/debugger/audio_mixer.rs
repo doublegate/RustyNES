@@ -319,12 +319,10 @@ pub fn show(
             n.set_apu_channel_gain(config.audio.channel_gain);
             n.set_apu_channel_mask(config.audio.channel_mask);
         }
-        // Persist so the mix survives a restart, like the other audio prefs.
-        // Surface (don't swallow) a save failure, matching the `ui_shell.rs`
-        // convention so a read-only / full config dir is diagnosable.
-        if let Err(e) = config.save() {
-            eprintln!("rustynes: failed to save config: {e}");
-        }
+        // Persist so the mix survives a restart, like the other audio prefs, when
+        // the pass is over (v3.8.2). A failure is printed there.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::after_ui::save_config();
     }
 }
 

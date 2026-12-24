@@ -158,6 +158,11 @@ pub struct MemoryComparePanelState {
     /// avoid a dead-code warning.
     #[cfg(not(target_arch = "wasm32"))]
     wch_status: Option<String>,
+    /// Choosers for the two (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    wch_save: crate::after_ui::Reply<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    wch_load: crate::after_ui::Reply<Option<Result<Vec<WatchEntry>, String>>>,
 }
 
 impl Default for MemoryComparePanelState {
@@ -176,6 +181,10 @@ impl Default for MemoryComparePanelState {
             watch_size: Size::U8,
             #[cfg(not(target_arch = "wasm32"))]
             wch_status: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            wch_save: crate::after_ui::Reply::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            wch_load: crate::after_ui::Reply::default(),
         }
     }
 }
@@ -511,11 +520,16 @@ pub fn show(
             #[cfg(not(target_arch = "wasm32"))]
             ui.horizontal(|ui| {
                 if ui.button("Save .wch…").clicked() {
-                    state.wch_status = Some(save_wch(&state.watches));
+                    let watches = state.watches.clone();
+                    state.wch_save.ask(move || save_wch(&watches));
                 }
-                if ui.button("Load .wch…").clicked()
-                    && let Some(loaded) = load_wch()
-                {
+                if let Some(said) = state.wch_save.take() {
+                    state.wch_status = Some(said);
+                }
+                if ui.button("Load .wch…").clicked() {
+                    state.wch_load.ask(load_wch);
+                }
+                if let Some(Some(loaded)) = state.wch_load.take() {
                     match loaded {
                         Ok(list) => {
                             let n = list.len();
@@ -589,10 +603,8 @@ fn parse_hex16(s: &str) -> Option<u16> {
 /// (`addr size label`, one per line), and write it via a save dialog.
 #[cfg(not(target_arch = "wasm32"))]
 fn save_wch(watches: &[WatchEntry]) -> String {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Watch list", &["wch"])
-        .set_file_name("watches.wch")
-        .save_file()
+    let Some(path) =
+        crate::after_ui::choose_where_to_save(None, "Watch list", &["wch"], "watches.wch")
     else {
         return "save cancelled".to_string();
     };
@@ -611,9 +623,7 @@ fn save_wch(watches: &[WatchEntry]) -> String {
 /// Load a `.wch` list via an open dialog. `None` if the user cancelled.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_wch() -> Option<Result<Vec<WatchEntry>, String>> {
-    let path = rfd::FileDialog::new()
-        .add_filter("Watch list", &["wch"])
-        .pick_file()?;
+    let path = crate::after_ui::choose_file("Watch list", &["wch"])?;
     let text = match crate::bounded_read::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => return Some(Err(format!("read failed: {e}"))),

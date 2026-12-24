@@ -19,6 +19,9 @@ const TAIL_ROWS: usize = 128;
 pub struct TracePanelState {
     /// Last export result (path written, or an error), shown under the toolbar.
     pub export_status: Option<String>,
+    /// An export being written (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::after_ui::Reply<String>,
 }
 
 /// Disassemble the single instruction at `rec.pc` into `"MNE operand"` (peeking
@@ -90,7 +93,12 @@ pub fn show(
                 // filesystem on wasm). A one-shot debug dump.
                 #[cfg(not(target_arch = "wasm32"))]
                 if ui.button("Export…").clicked() {
-                    state.export_status = Some(export_trace(nes, symbols));
+                    let (records, text) = trace_text(nes, symbols);
+                    state.export.write(move || export_trace(records, &text));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(said) = state.export.take() {
+                    state.export_status = Some(said);
                 }
             });
             if let Some(s) = &state.export_status {
@@ -122,10 +130,9 @@ pub fn show(
     );
 }
 
-/// Write the entire trace ring to `<temp>/rustynes-trace.log`. Returns a status
-/// string (the path on success, or the error).
+/// The entire trace ring, a line a record, and how many there are.
 #[cfg(not(target_arch = "wasm32"))]
-fn export_trace(nes: &mut Nes, symbols: &SymbolMap) -> String {
+fn trace_text(nes: &mut Nes, symbols: &SymbolMap) -> (usize, String) {
     let recs = nes.trace_records();
     let mut out = String::with_capacity(recs.len() * 64);
     for r in &recs {
@@ -133,9 +140,17 @@ fn export_trace(nes: &mut Nes, symbols: &SymbolMap) -> String {
         out.push_str(&fmt_rec(&d, r, symbols.label(r.pc)));
         out.push('\n');
     }
+    (recs.len(), out)
+}
+
+/// Write the text to `<temp>/rustynes-trace.log`. Returns a status string (the
+/// path on success, or the error). Runs after the interface pass, with the
+/// console let go (v3.8.2).
+#[cfg(not(target_arch = "wasm32"))]
+fn export_trace(records: usize, text: &str) -> String {
     let path = std::env::temp_dir().join("rustynes-trace.log");
-    match std::fs::write(&path, out) {
-        Ok(()) => format!("wrote {} records to {}", recs.len(), path.display()),
+    match crate::atomic_write::write_atomic(&path, text.as_bytes()) {
+        Ok(()) => format!("wrote {records} records to {}", path.display()),
         Err(e) => format!("export failed: {e}"),
     }
 }

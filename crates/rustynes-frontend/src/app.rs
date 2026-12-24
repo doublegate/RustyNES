@@ -168,6 +168,10 @@ pub enum AppEvent {
     /// v3.8.0 (`T-GHOST-RACE`) — a racing worker thread has finished. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
     RaceJobDone,
+    /// v3.8.2 — file work a panel asked for has an outcome to show
+    /// (`crate::after_ui`). Native-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    FileWorkDone,
 }
 
 /// Default window scale (each NES pixel becomes Nx host pixels at startup).
@@ -1346,8 +1350,8 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     race_ui: race_ops::RaceUi,
     /// v2.8.0 Phase 5 increment 3 — the `EventLoopProxy` the emu thread uses
-    /// to deliver [`AppEvent::EmuFrame`], and a racing worker
-    /// [`AppEvent::RaceJobDone`]. Captured by `run` before `run_app`.
+    /// to deliver [`AppEvent::EmuFrame`], a racing worker
+    /// [`AppEvent::RaceJobDone`], and a file chooser [`AppEvent::FileWorkDone`]. Captured by `run` before `run_app`.
     /// Native-only (wasm uses its own `proxy`).
     #[cfg(not(target_arch = "wasm32"))]
     event_proxy: Option<winit::event_loop::EventLoopProxy<AppEvent>>,
@@ -11688,6 +11692,31 @@ impl App {
         }
     }
 
+    /// v3.8.2 (S3.6) — do the file work the panels asked for since the last call.
+    /// From `about_to_wait`, and once when the loop has ended: no pass is running
+    /// there and nothing holds the emulator lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_after_ui(&self) {
+        let proxy = self.event_proxy.clone();
+        crate::after_ui::run(
+            || self.save_config().map_err(|e| e.to_string()),
+            move || {
+                if let Some(proxy) = &proxy {
+                    // An error means the loop has ended, and with it the window.
+                    let _ = proxy.send_event(AppEvent::FileWorkDone);
+                }
+            },
+        );
+    }
+
+    /// The loop has ended, and with it `about_to_wait`: write what is still queued, and
+    /// a setting that was being dragged when the program was closed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_what_is_left(&mut self) {
+        self.ui.save_unsaved_settings(&self.config);
+        self.run_after_ui();
+    }
+
     /// Render one detached tool window: lock the emulator, then re-run the single
     /// target panel into that window's own egui context/surface.
     fn render_detached_window(&mut self, window_id: WindowId) {
@@ -11989,6 +12018,13 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::EmuFrame(drove) => self.on_emu_frame(drove),
             #[cfg(not(target_arch = "wasm32"))]
             AppEvent::RaceJobDone => self.race_tick(),
+            #[cfg(not(target_arch = "wasm32"))]
+            AppEvent::FileWorkDone => {
+                if let Some(gfx) = self.gfx.as_ref() {
+                    gfx.window.request_redraw();
+                }
+                self.detached.request_redraw_all();
+            }
         }
     }
 
@@ -13916,6 +13952,10 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // v3.8.2 — before anything else, quitting included: a setting changed in
+        // the last pass is still to be written.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.run_after_ui();
         if self.should_exit {
             // v2.8.0 Phase 5 increment 3 — stop + join the emulation thread
             // BEFORE the final flushes so it can't produce mid-teardown.
@@ -14040,8 +14080,7 @@ fn drive_native(
         app.event_proxy = Some(event_loop.create_proxy());
     }
     let ended = event_loop.run_app(&mut app);
-    // Closed with a setting being dragged.
-    app.ui.save_unsaved_settings(&app.config);
+    app.write_what_is_left();
     ended?;
     Ok(())
 }
@@ -14878,6 +14917,25 @@ mod tests {
         app.config_path = Some(dir.path().join("config.toml"));
         assert!(app.save_config_or_warn(), "a writable destination saves");
         assert!(dir.path().join("config.toml").exists());
+    }
+
+    /// v3.8.2 — a setting that was being dragged when the program was closed is written.
+    /// The save is queued like every other, and no pass comes to run the queue.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn what_is_unsaved_when_the_loop_ends_is_written() {
+        crate::after_ui::run(|| Ok(()), || {});
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut app = test_app(None);
+        app.config_path = Some(path.clone());
+        app.write_what_is_left();
+        assert!(!path.exists(), "nothing was changed");
+        app.config.audio.sample_rate = 48_003;
+        app.ui.settings_unsaved = true;
+        app.write_what_is_left();
+        let saved = crate::config::Config::load_from(&path).expect("written");
+        assert_eq!(saved.audio.sample_rate, 48_003);
     }
 
     /// v3.7.2 — a bare launch starts in exactly the state File > Close ROM

@@ -297,6 +297,9 @@ pub struct InputPanelState {
     /// Set when a rebind (or reset) changed the config; the app polls
     /// [`Self::take_bindings_dirty`] to rebuild the live input maps.
     bindings_dirty: bool,
+    /// An export of the config (v3.8.2): where it went, or why it did not.
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::after_ui::Reply<Option<Result<std::path::PathBuf, String>>>,
 }
 
 impl InputPanelState {
@@ -532,16 +535,28 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
                 .button(crate::t!(RebindExportConfig))
                 .on_hover_text(crate::t!(RebindExportHover))
                 .clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .set_title(crate::t!(RebindExportDialogTitle))
-                    .set_file_name("rustynes-config.toml")
-                    .add_filter("TOML", &["toml"])
-                    .save_file()
             {
-                match config.save_to(&path) {
-                    Ok(()) => state.status = crate::tf!(RebindExportedTo, path.display()),
-                    Err(e) => state.status = crate::tf!(RebindExportError, e),
+                let config = config.clone();
+                state.export.ask(move || {
+                    let path = crate::after_ui::choose_where_to_save(
+                        Some(crate::t!(RebindExportDialogTitle)),
+                        "TOML",
+                        &["toml"],
+                        "rustynes-config.toml",
+                    )?;
+                    Some(match config.save_to(&path) {
+                        Ok(()) => Ok(path),
+                        Err(e) => Err(e.to_string()),
+                    })
+                });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            match state.export.take() {
+                Some(Some(Ok(path))) => {
+                    state.status = crate::tf!(RebindExportedTo, path.display());
                 }
+                Some(Some(Err(e))) => state.status = crate::tf!(RebindExportError, e),
+                Some(None) | None => {}
             }
             if ui.button(crate::t!(RebindResetDefaults)).clicked() {
                 config.reset();

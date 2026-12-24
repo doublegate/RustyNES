@@ -300,6 +300,21 @@ releases it; the closure works on the copy. A guard held across the egui pass
 would block the emulation thread for the whole UI build and, because the mutex is
 not reentrant, deadlock as soon as a panel called a helper that locks.
 
+**The one exception, and its rule (v3.8.2, S3.6, `after_ui.rs`).** While a panel is
+open that reads or edits the live console (the debugger's chip panels, Cheats, the
+ROM Database, the analysis tools), the pass does hold the lock: that is the
+`needs_nes` branch below. So a pass never opens a file chooser and never writes a
+file. A panel queues the work with whatever it needs copied out of the console, and
+`App::run_after_ui` does it from `about_to_wait`, when no pass runs and nothing
+holds the lock: a chooser and what follows it on a thread of its own, so that the
+window goes on too (on macOS, which allows a chooser on the main thread only, inline);
+short writes on the window's thread, in the order asked for; `config.toml` once
+however many controls asked. The answer comes back through the panel's `Reply` on
+the next pass. Until v3.8.2 nine choosers and every settings, cheat, per-game and
+trace write in those panels ran inside the pass, and the game stood still for as
+long as the player browsed. Debug builds refuse the old way: the pass is marked, and
+a chooser or an atomic write inside it is a failed assertion.
+
 <!-- Diagram source: images/frontend/threading.mmd (both versions: python3 docs/images/render_mermaid.py) -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/threading-dark.svg"><img src="images/frontend/threading-light.svg" alt="The native threading model. Input: the window thread&#x27;s input events and gamepad pump write SharedInput (lock-free), which the emulation thread latches late, paced by its pacer. Nes::run_frame (plus run-ahead) runs under the EmuHandle lock; an EmuFrame event starts the video path (the window thread takes a short lock and copies the framebuffer, shader passes and the egui shell draw on the copy, then present) and the audio path is the SPSC sample ring read by the cpal callback"></picture>
 
@@ -1195,8 +1210,9 @@ is applied uniformly across the direct blit and the CRT / NTSC / Bisqwit /
 shader-stack final passes. All-zero + toggle off is byte-identical.
 
 **Lock discipline at present (`emu-thread`).** The egui shell runs every
-frame but **never holds the emu lock inside the egui closure**. Two render
-branches in `RedrawRequested`:
+frame and holds the emu lock inside the egui closure only while a panel that needs
+the live `Nes` is open ("The one exception" above). Two render branches in
+`RedrawRequested`:
 
 - The common **hidden** branch (debugger off, no `nes`-reading tool panel
   open) refreshes `App.present_staging`, **drops the lock**, then renders the

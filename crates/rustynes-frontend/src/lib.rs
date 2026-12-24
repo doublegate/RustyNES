@@ -90,6 +90,8 @@ pub(crate) fn assert_ring_provider(config: &ureq::config::Config) {
     assert_eq!(names(provider), names(&ring));
     assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub mod after_ui;
 /// v2.4.0 item C — one durable, atomic file write shared by every path that
 /// persists user data (config, save states, cheats, per-game overlays).
 ///

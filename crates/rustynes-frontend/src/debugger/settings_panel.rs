@@ -43,14 +43,35 @@
 //! The on-disk schema and defaults are unchanged (the fields already
 //! exist in [`Config`]); this panel only reads / edits / saves them.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::after_ui::Reply;
 use crate::config::Config;
 
-/// Persist `config` to disk (native) or no-op (wasm: no filesystem).
+/// Persist the config to disk (native) or no-op (wasm: no filesystem). Written
+/// when the interface pass is over, because the pass can hold the emulator lock
+/// (v3.8.2); `config` is the one `App` then writes.
 #[cfg(not(target_arch = "wasm32"))]
-fn save_config(config: &Config) {
-    if let Err(e) = config.save() {
-        eprintln!("rustynes: failed to save config: {e}");
-    }
+fn save_config(_config: &Config) {
+    crate::after_ui::save_config();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type RhythmRead = Result<Vec<u8>, crate::rhythm_firmware::ReadError>;
+
+/// The choosers and the save this panel waits for (v3.8.2, `crate::after_ui`).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+struct Replies {
+    save: Reply<Result<(), String>>,
+    /// The file, and at most one byte more than a BIOS has.
+    fds_bios: Reply<Option<(PathBuf, std::io::Result<Vec<u8>>)>>,
+    /// The palette's name and colours; `None` for no choice or no palette.
+    pal: Reply<Option<(String, [[u8; 3]; 64])>>,
+    preset: Reply<Option<std::io::Result<String>>>,
+    rhythm: Reply<Option<(PathBuf, RhythmRead)>>,
 }
 
 /// wasm: config lives in memory only (no filesystem on the web).
@@ -210,6 +231,8 @@ pub struct SettingsPanelState {
     /// v3.7.5 — what the last rhythm-ROM pick found.
     #[cfg(not(target_arch = "wasm32"))]
     rhythm_rom_status: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    replies: Replies,
     /// Warning pushed by the app when the configured present mode was not
     /// supported by the surface and the swapchain fell back to `Fifo`
     /// (v2.8.0 Phase 0 — the fallback used to be silent, leaving the
@@ -358,12 +381,14 @@ pub fn show(
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(crate::t!(SetSaveToConfig)).clicked() {
-                    match config.save() {
-                        Ok(()) => state.status = crate::t!(SetSaved).into(),
-                        Err(e) => state.status = crate::tf!(SetSaveError, e),
-                    }
+                    crate::after_ui::save_config_and_tell(&state.replies.save);
                 }
             });
+            match state.replies.save.take() {
+                Some(Ok(())) => state.status = crate::t!(SetSaved).into(),
+                Some(Err(e)) => state.status = crate::tf!(SetSaveError, e),
+                None => {}
+            }
             if !state.status.is_empty() {
                 ui.label(state.status.clone());
             }
@@ -444,25 +469,27 @@ fn fds_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut C
             );
             ui.monospace(cur);
         });
-        if ui.button(crate::t!(SetBrowseBios)).clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("FDS BIOS", &["rom", "bin"])
-                .pick_file()
-        {
-            // Read at most one byte past the 8 KiB BIOS size: an accidentally-huge
-            // file then can't OOM / freeze the UI thread, and `classify` rejects any
-            // length != 8192 (an oversize file yields 8193 bytes here -> WrongSize).
-            // A FIFO would block `open` on the window thread, so the path is
-            // refused unless it is a regular file (Antigravity on #630).
-            use std::io::Read as _;
-            let read = crate::bounded_read::regular_file_metadata(&path)
-                .and_then(|_| std::fs::File::open(&path))
-                .and_then(|f| {
-                    let mut buf = Vec::new();
-                    f.take(crate::fds_firmware::BIOS_SIZE as u64 + 1)
-                        .read_to_end(&mut buf)?;
-                    Ok(buf)
-                });
+        if ui.button(crate::t!(SetBrowseBios)).clicked() {
+            state.replies.fds_bios.ask(|| {
+                let path = crate::after_ui::choose_file("FDS BIOS", &["rom", "bin"])?;
+                // Read at most one byte past the 8 KiB BIOS size: an accidentally-huge
+                // file then can't OOM / freeze the UI thread, and `classify` rejects any
+                // length != 8192 (an oversize file yields 8193 bytes here -> WrongSize).
+                // A FIFO would block `open` on the window thread, so the path is
+                // refused unless it is a regular file (Antigravity on #630).
+                use std::io::Read as _;
+                let read = crate::bounded_read::regular_file_metadata(&path)
+                    .and_then(|_| std::fs::File::open(&path))
+                    .and_then(|f| {
+                        let mut buf = Vec::new();
+                        f.take(crate::fds_firmware::BIOS_SIZE as u64 + 1)
+                            .read_to_end(&mut buf)?;
+                        Ok(buf)
+                    });
+                Some((path, read))
+            });
+        }
+        if let Some(Some((path, read))) = state.replies.fds_bios.take() {
             state.fds_bios_status = Some(match read {
                 Ok(bytes) => match classify(&bytes) {
                     BiosStatus::WrongSize(n) => {
@@ -1045,18 +1072,22 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
 
             // Import a `.pal` straight into a named bank entry (native only).
             #[cfg(not(target_arch = "wasm32"))]
-            if ui.button(crate::t!(SetImportPal)).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter(crate::t!(SetNesPaletteFilter), &["pal"])
-                    .pick_file()
-                && let Some(base) = crate::bounded_read::read(&path)
-                    .ok()
-                    .and_then(|b| crate::config::parse_pal(&b))
-            {
-                let name = path.file_stem().map_or_else(
-                    || "imported".to_string(),
-                    |s| s.to_string_lossy().into_owned(),
-                );
+            if ui.button(crate::t!(SetImportPal)).clicked() {
+                state.replies.pal.ask(|| {
+                    let path =
+                        crate::after_ui::choose_file(crate::t!(SetNesPaletteFilter), &["pal"])?;
+                    let base = crate::bounded_read::read(&path)
+                        .ok()
+                        .and_then(|b| crate::config::parse_pal(&b))?;
+                    let name = path.file_stem().map_or_else(
+                        || "imported".to_string(),
+                        |s| s.to_string_lossy().into_owned(),
+                    );
+                    Some((name, base))
+                });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(Some((name, base))) = state.replies.pal.take() {
                 config.save_palette(name.clone(), CustomPalette::from_base(base));
                 PaletteChoice::Named(name).store(config);
                 state.palette_editor.working = base;
@@ -1386,12 +1417,17 @@ pub fn shader_stack_section(
                 ui.separator();
                 ui.label(crate::t!(SetImportRaPreset));
                 ui.weak(crate::t!(SetRaImportNote));
-                if ui.button(crate::t!(SetImportSlangp)).clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter(crate::t!(SetRaPresetFilter), &["slangp", "cgp"])
-                        .pick_file()
-                {
-                    match crate::bounded_read::read_to_string(&path) {
+                if ui.button(crate::t!(SetImportSlangp)).clicked() {
+                    state.replies.preset.ask(|| {
+                        crate::after_ui::choose_file(
+                            crate::t!(SetRaPresetFilter),
+                            &["slangp", "cgp"],
+                        )
+                        .map(|path| crate::bounded_read::read_to_string(&path))
+                    });
+                }
+                if let Some(Some(read)) = state.replies.preset.take() {
+                    match read {
                         Ok(text) => match crate::slang_preset::import_preset(&text) {
                             Ok(result) => {
                                 let mapped = result.stack.passes.len();
@@ -1435,13 +1471,16 @@ fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
         ui.monospace(current);
     });
     ui.horizontal(|ui| {
-        if ui.button(crate::t!(SetBrowseRhythmRom)).clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Rhythm ROM", &["bin", "rom"])
-                .pick_file()
-        {
-            use crate::rhythm_firmware::{ReadError, read};
-            state.rhythm_rom_status = Some(match read(&path) {
+        if ui.button(crate::t!(SetBrowseRhythmRom)).clicked() {
+            state.replies.rhythm.ask(|| {
+                let path = crate::after_ui::choose_file("Rhythm ROM", &["bin", "rom"])?;
+                let read = crate::rhythm_firmware::read(&path);
+                Some((path, read))
+            });
+        }
+        if let Some(Some((path, read))) = state.replies.rhythm.take() {
+            use crate::rhythm_firmware::ReadError;
+            state.rhythm_rom_status = Some(match read {
                 Err(ReadError::Size(n)) => crate::tf!(SetRhythmWrongSize, n),
                 Err(ReadError::Io(e)) => crate::tf!(SetReadError, e),
                 Ok(bytes) => match classify(&bytes) {

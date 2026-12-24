@@ -890,6 +890,9 @@ pub struct DebuggerOverlay {
     /// Read-only ROM Info panel state (v2.2.0 "Capstone").
     rom_info_ui: rom_info_panel::RomInfoPanelState,
     latency_ui: latency_panel::LatencyPanel,
+    /// How the last save of a measurement went (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    latency_saved: crate::after_ui::Reply<Result<(), String>>,
     /// v2.3.6 — RAM Atlas panel state.
     atlas_ui: atlas_panel::AtlasPanel,
     #[cfg(feature = "debug-hooks")]
@@ -1122,6 +1125,8 @@ impl DebuggerOverlay {
             game_db_ui: game_db_panel::GameDbPanelState::default(),
             rom_info_ui: rom_info_panel::RomInfoPanelState,
             latency_ui: latency_panel::LatencyPanel::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            latency_saved: crate::after_ui::Reply::default(),
             atlas_ui: atlas_panel::AtlasPanel::default(),
             #[cfg(feature = "debug-hooks")]
             divergence_ui: divergence_panel::DivergencePanel::default(),
@@ -2251,6 +2256,9 @@ impl DebuggerOverlay {
         mut nes: Option<&mut Nes>,
         config: &mut Config,
     ) {
+        // v3.8.2 — file work is queued, not done, from here on (`after_ui`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let _pass = crate::after_ui::UiPass::enter();
         let _guard = DetachTargetGuard::new(target);
         // v2.3.0 — this window has its OWN egui context, created bare. Apply the
         // same theme, UI zoom, and locale the main window applies each frame (see
@@ -2655,10 +2663,14 @@ impl DebuggerOverlay {
                 // terminal launch, matching the FDS BIOS path's convention, and
                 // the panel's own status line for the user who is looking at the
                 // panel and nowhere else.
-                if let Err(e) = config.save() {
-                    eprintln!("rustynes: could not persist the latency measurement: {e}");
-                    self.latency_ui.note_persist_failure(&e);
-                }
+                // v3.8.2: written when the pass is over, so the answer comes back
+                // on the next one.
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::after_ui::save_config_and_tell(&self.latency_saved);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(Err(e)) = self.latency_saved.take() {
+                self.latency_ui.note_persist_failure(&e);
             }
         }
         // v2.3.6 workstream C — the RAM Atlas. Needs `&mut Nes`: it observes a
@@ -3157,6 +3169,9 @@ impl DebuggerOverlay {
         config: &mut Config,
         extra_ui: F,
     ) {
+        // v3.8.2 — file work is queued, not done, from here on (`after_ui`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let _pass = crate::after_ui::UiPass::enter();
         // v1.7.1 — re-derive visibility from the live chip-panel state so a
         // closed-last-panel drops the overlay (see `recompute_visible`).
         self.recompute_visible();
@@ -3254,6 +3269,9 @@ impl DebuggerOverlay {
         shell_frame: &ShellFrame<'_>,
         extra_ui: F,
     ) -> (ShellOutput, PreparedShell) {
+        // v3.8.2 — file work is queued, not done, from here on (`after_ui`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let _pass = crate::after_ui::UiPass::enter();
         // v1.7.1 — re-derive visibility from the live chip-panel state BEFORE
         // the egui pass so closing the last chip panel hides the overlay again
         // (see `recompute_visible`); otherwise `visible` would latch on forever

@@ -47,6 +47,9 @@ pub struct PpuPanelState {
     /// one-shot poke queue. Self-contained so it merges cleanly alongside
     /// other panel work (see [`A1Edit`]).
     a1: A1Edit,
+    /// A running CHR export (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::after_ui::Reply<()>,
 }
 
 /// v1.7.0 "Forge" Workstream A1 — the PPU panel's editing state. Holds the
@@ -106,6 +109,8 @@ impl Default for PpuPanelState {
             pattern_tex: [None, None],
             nametable_tex: None,
             a1: A1Edit::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export: crate::after_ui::Reply::default(),
         }
     }
 }
@@ -216,7 +221,8 @@ fn patterns_tab(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PpuPanelStat
     // 256x128 combined pattern dump (left $0000 + right $1000 side by side).
     #[cfg(not(target_arch = "wasm32"))]
     if ui.button("Export CHR to PNG...").clicked() {
-        export_chr_png(nes);
+        let image = chr_image(nes);
+        state.export.ask(move || export_chr_png(&image));
     }
     // v1.7.0 "Forge" Workstream A1 — CHR byte editor. Writes one CHR-RAM byte
     // at $0000-$1FFF through the gated poke (a no-op on CHR-ROM carts, where
@@ -256,14 +262,17 @@ fn chr_editor(ui: &mut egui::Ui, a1: &mut A1Edit) {
     ui.weak("(CHR-ROM carts ignore the write; CHR-RAM carts accept it)");
 }
 
-/// v1.5.0 A3 — export the two pattern tables as one 256x128 RGBA PNG. Native
-/// only. Display-only: reads the same `pattern_table_rgba` the viewer uses.
+/// The size of [`chr_image`].
 #[cfg(not(target_arch = "wasm32"))]
-fn export_chr_png(nes: &mut Nes) {
-    // Compose the two 128x128 tables side by side into a 256x128 RGBA buffer.
+const CHR_IMAGE: (usize, usize) = (256, 128);
+
+/// v1.5.0 A3 — the two 128x128 pattern tables side by side, as RGBA. Reads the
+/// same `pattern_table_rgba` the viewer uses.
+#[cfg(not(target_arch = "wasm32"))]
+fn chr_image(nes: &mut Nes) -> Vec<u8> {
     let left = nes.pattern_table_rgba(0);
     let right = nes.pattern_table_rgba(1);
-    let (w, h) = (256usize, 128usize);
+    let (w, h) = CHR_IMAGE;
     let mut combined = vec![0u8; w * h * 4];
     for y in 0..h {
         let dst = y * w * 4;
@@ -271,10 +280,16 @@ fn export_chr_png(nes: &mut Nes) {
         combined[dst..dst + 128 * 4].copy_from_slice(&left[src..src + 128 * 4]);
         combined[dst + 128 * 4..dst + 256 * 4].copy_from_slice(&right[src..src + 128 * 4]);
     }
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("PNG image", &["png"])
-        .set_file_name("rustynes-chr.png")
-        .save_file()
+    combined
+}
+
+/// Ask where to and write [`chr_image`] there as a PNG. Runs after the interface
+/// pass, with the console let go (v3.8.2).
+#[cfg(not(target_arch = "wasm32"))]
+fn export_chr_png(combined: &[u8]) {
+    let (w, h) = CHR_IMAGE;
+    let Some(path) =
+        crate::after_ui::choose_where_to_save(None, "PNG image", &["png"], "rustynes-chr.png")
     else {
         return;
     };
@@ -287,7 +302,7 @@ fn export_chr_png(nes: &mut Nes) {
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header()?;
-        writer.write_image_data(&combined)?;
+        writer.write_image_data(combined)?;
         writer.finish()
     })();
     if let Err(e) = encoded {

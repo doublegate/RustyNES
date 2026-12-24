@@ -152,6 +152,7 @@ impl LatencyPanel {
     /// failure into a flood. The user has been told, the measurement is still on
     /// screen, and re-measuring is an explicit retry. That trade is worth stating
     /// because the opposite choice looks more diligent and is worse.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn note_persist_failure(&mut self, err: impl core::fmt::Display) {
         self.status = format!("Measured, but could not be saved: {err}");
     }

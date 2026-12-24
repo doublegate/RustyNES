@@ -50,7 +50,12 @@ pub struct HeaderEditorState {
     editing: bool,
     /// Last status / error line.
     status: String,
+    /// The chooser for the file to open (v3.8.2).
+    open: crate::after_ui::Reply<Option<Opened>>,
 }
+
+/// The file chosen, and its header bytes or why they could not be read.
+type Opened = (std::path::PathBuf, std::io::Result<[u8; HEADER_LEN]>);
 
 struct Loaded {
     path: std::path::PathBuf,
@@ -88,7 +93,15 @@ pub fn show(
         open,
         |ui| {
             if ui.button(crate::t!(HdrOpenRomFile)).clicked() {
-                open_file(state);
+                state.open.ask(|| {
+                    let path = crate::after_ui::choose_file("NES ROM", &["nes", "unf", "unif"])?;
+                    // Read only the 16-byte header rather than the whole ROM file.
+                    let read = read_header_bytes(&path);
+                    Some((path, read))
+                });
+            }
+            if let Some(Some(opened)) = state.open.take() {
+                show_opened(state, opened);
             }
             let Some(loaded) = state.loaded.as_mut() else {
                 ui.separator();
@@ -338,16 +351,9 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     ui.weak(crate::t!(HdrEditNote));
 }
 
-/// Open a ROM file, parse its header, and seed the editor state.
-fn open_file(state: &mut HeaderEditorState) {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("NES ROM", &["nes", "unf", "unif"])
-        .pick_file()
-    else {
-        return;
-    };
-    // Read only the 16-byte header rather than the whole ROM file.
-    match read_header_bytes(&path) {
+/// Parse the header of the file that was opened, and seed the editor state.
+fn show_opened(state: &mut HeaderEditorState, (path, read): Opened) {
+    match read {
         Ok(bytes) => match parse_header(&bytes) {
             Ok(header) => {
                 state.loaded = Some(Loaded {
