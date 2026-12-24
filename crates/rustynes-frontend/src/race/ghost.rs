@@ -41,10 +41,10 @@
 //! render the sprites again. That would be a second, worse PPU: wrong for
 //! every game that switches CHR banks or palettes during the frame. The ghost
 //! has already been drawn by the real one, so [`Overlay::cut`] copies the
-//! finished pixels, using the PPU's per-pixel provenance (which layer won each
-//! pixel, from which tile and palette) to keep the ones that came from the
-//! player's slots and nothing else. A ghost behind a pillar is hidden by its
-//! own pillar.
+//! finished pixels. The PPU's sprite-owner capture says which of the 64 sprites
+//! drew each of them, so the player's are kept and nothing else: not even an enemy of
+//! the same look standing on the same spot, which until v3.8.2 lost its pixels to the
+//! ghost. A ghost behind a pillar is hidden by its own pillar.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -53,7 +53,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvErr
 use std::sync::mpsc::{channel, sync_channel};
 use std::time::Duration;
 
-use rustynes_core::rustynes_ppu::PixelLayer;
 use rustynes_core::{Movie, Nes};
 
 use super::map::{GhostMap, RamSample, RamSampler};
@@ -69,43 +68,25 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
-    /// Collect the visible pixels of OAM `slots` from the frame `nes` just
-    /// ran. `oam` is the sprite table as the frame began, and `tall` the sprite
-    /// height, which is what the frame drew: a game replaces them in the
-    /// vertical blank that ends the frame.
+    /// Collect the visible pixels of OAM `slots` from the frame `nes` just ran,
+    /// with its sprite-owner capture armed.
     ///
     /// What the overlay held is replaced, and its memory kept.
-    fn cut(&mut self, nes: &Nes, oam: &[u8; 256], tall: bool, slots: u64) {
+    fn cut(&mut self, nes: &Nes, slots: u64) {
         self.pixels.clear();
-        let Some(prov) = nes.pixel_provenance() else {
+        let Some(frame) = nes.sprite_owner_frame().filter(|f| f.is_whole()) else {
             return;
         };
-        let fb = nes.framebuffer();
-        let height = if tall { 16 } else { 8 };
-        for slot in (0..64).filter(|s| slots >> s & 1 == 1) {
-            let &[y, tile, attr, x] = &oam[slot * 4..slot * 4 + 4] else {
-                continue;
-            };
-            // OAM holds the line above the sprite; 239 and up is off-screen.
-            let top = usize::from(y) + 1;
-            for py in top..(top + height).min(HEIGHT as usize) {
-                for px in usize::from(x)..(usize::from(x) + 8).min(WIDTH as usize) {
-                    let Some(p) = prov.get(px, py) else { continue };
-                    if p.layer != PixelLayer::Sprite || p.spr_pal != attr & 3 {
-                        continue;
-                    }
-                    if is_tile(p.pattern_addr, tile, tall) {
-                        let i = (py * WIDTH as usize + px) * 4;
-                        self.pixels
-                            .push((px as u8, py as u8, [fb[i], fb[i + 1], fb[i + 2]]));
-                    }
-                }
-            }
-        }
-        // Overlapping sprites of the same look name one pixel twice, which
-        // would blend it twice.
-        self.pixels.sort_unstable_by_key(|&(x, y, _)| (y, x));
-        self.pixels.dedup_by_key(|&mut (x, y, _)| (y, x));
+        // Each pixel is there once. One whose sprite is not known is nobody's.
+        let mine = |p: &&_| {
+            let rustynes_core::rustynes_ppu::SpriteOwnerPixel { owner, .. } = **p;
+            owner < 64 && slots >> owner & 1 == 1
+        };
+        self.pixels
+            .extend(frame.pixels().iter().filter(mine).map(|p| {
+                let [r, g, b, _] = nes.index_to_rgba(p.index);
+                (p.x, p.y, [r, g, b])
+            }));
     }
 
     /// Blend the pixels into `frame` (256x240 RGBA) at half strength, moved by
@@ -123,18 +104,6 @@ impl Overlay {
                 }
             }
         }
-    }
-}
-
-/// Whether a sprite pixel fetched from `pattern_addr` belongs to a sprite whose
-/// OAM tile byte is `tile`. A tall sprite is two tiles, and bit 0 of its byte
-/// names the pattern table; short sprites all use the one table.
-const fn is_tile(pattern_addr: u16, tile: u8, tall: bool) -> bool {
-    let drawn = (pattern_addr >> 4) as u8;
-    if tall {
-        drawn & 0xFE == tile & 0xFE && pattern_addr >> 12 & 1 == (tile & 1) as u16
-    } else {
-        drawn == tile
     }
 }
 
@@ -233,7 +202,7 @@ impl Console {
         movie
             .seek_to_start_any_epoch(&mut nes)
             .map_err(|e| e.to_string())?;
-        nes.set_pixel_provenance(true);
+        nes.set_sprite_owner_capture(true);
         Ok(Self {
             nes,
             movie,
@@ -256,8 +225,6 @@ impl Console {
             return Err(End::Over);
         };
         self.ram.sample(&self.map, &mut self.nes);
-        let oam = self.nes.oam();
-        let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
         self.nes.run_frame();
         if self.nes.is_jammed() {
@@ -269,7 +236,7 @@ impl Console {
         // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
         let ram = self.ram.shown(&self.map).copied();
         let slots = ram.map_or(0, |ram| self.map.slots(&ram));
-        overlay.cut(&self.nes, &oam, tall, slots);
+        overlay.cut(&self.nes, slots);
         self.cursor += 1;
         Ok((overlay, ram.unwrap_or_default()))
     }
@@ -813,16 +780,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tall_sprite_is_known_by_its_pattern_table_too() {
-        assert!(is_tile(0x1040, 0x05, true) && is_tile(0x1057, 0x05, true));
-        assert!(is_tile(0x0040, 0x04, true));
-        assert!(!is_tile(0x0040, 0x05, true), "the other table");
-        assert!(!is_tile(0x1040, 0x04, true), "the other table");
-        assert!(is_tile(0x1040, 0x04, false) && is_tile(0x0040, 0x04, false));
-        assert!(!is_tile(0x0040, 0x05, false));
-    }
-
-    #[test]
     fn blending_is_half_strength_and_clips_at_the_edges() {
         let overlay = Overlay {
             pixels: vec![(0, 0, [200, 100, 0]), (255, 239, [10, 10, 10])],
@@ -840,26 +797,43 @@ mod tests {
         assert!(below.iter().all(|&b| b == 100));
     }
 
+    /// Which sprite drew a pixel is asked of the PPU, not worked out from what the
+    /// sprite looks like: one of the same look on the same spot takes nothing.
     #[test]
-    fn a_pixel_claimed_by_two_sprites_is_blended_once() {
+    fn a_double_on_the_same_spot_is_not_cut_out() {
         let mut nes = Nes::from_rom(&super::super::tests::rom()).expect("loads");
-        nes.set_pixel_provenance(true);
+        nes.set_sprite_owner_capture(true);
         for _ in 0..8 {
             nes.run_frame();
         }
-        let mut oam = nes.oam();
+        // Slot 10 a copy of slot 4, the player's first; slot 11 one half over slot 7.
+        let copy = |nes: &mut Nes, from: usize, to: usize, dx: u8| {
+            for i in 0..4 {
+                let v = nes.wram()[0x200 + from * 4 + i];
+                nes.wram_mut()[0x200 + to * 4 + i] = if i == 3 { v + dx } else { v };
+            }
+        };
+        copy(&mut nes, 4, 10, 0);
+        copy(&mut nes, 7, 11, 4);
         nes.run_frame();
-        let mut once = Overlay::default();
-        once.cut(&nes, &oam, false, 1 << 4);
-        assert_eq!(once.pixels.len(), 64, "one solid 8x8 sprite");
-        oam.copy_within(16..20, 40);
-        let mut twice = Overlay::default();
-        twice.cut(&nes, &oam, false, 1 << 4 | 1 << 10);
-        assert_eq!(twice.pixels, once.pixels);
-        // A sprite of another tile in the same place drew none of them.
-        oam[40 + 1] = 9;
-        let mut other = Overlay::default();
-        other.cut(&nes, &oam, false, 1 << 10);
-        assert_eq!(other.pixels.len(), 0);
+        nes.run_frame();
+        let cut = |slots: u64| {
+            let mut o = Overlay::default();
+            o.cut(&nes, slots);
+            o.pixels
+        };
+        assert_eq!(cut(1 << 4).len(), 64, "one solid 8x8 sprite");
+        assert_eq!(cut(1 << 10), [], "covered by slot 4, which has its look");
+        assert_eq!(cut(1 << 4 | 1 << 10).len(), 64);
+        assert_eq!(cut(1 << 7).len(), 64);
+        let half = cut(1 << 11);
+        assert_eq!(half.len(), 32);
+        let edge = nes.oam()[7 * 4 + 3] + 8;
+        assert!(half.iter().all(|&(x, _, _)| x >= edge));
+        let fb = nes.framebuffer();
+        for (x, y, rgb) in cut(u64::MAX) {
+            let i = (usize::from(y) * 256 + usize::from(x)) * 4;
+            assert_eq!(fb[i..i + 3], rgb);
+        }
     }
 }
