@@ -1,0 +1,264 @@
+diff --git a/src/rapi/rc_api_common.c b/src/rapi/rc_api_common.c
+index 3b3528605b22..537dc7510f24 100644
+--- a/src/rapi/rc_api_common.c
++++ b/src/rapi/rc_api_common.c
+@@ -365,7 +365,8 @@ int rc_json_parse_server_response(rc_api_response_t* response, const rc_api_serv
+     return RC_NO_RESPONSE;
+   }
+ 
+-  if (!server_response->body || !*server_response->body) {
++  /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++  if (!server_response->body || !server_response->body_length) {
+     /* expect valid HTTP status codes to have bodies that we can extract the message from,
+      * but provide some default messages in case they don't. */
+     switch (server_response->http_status_code) {
+diff --git a/src/rapi/rc_api_editor.c b/src/rapi/rc_api_editor.c
+index bb80586c2cc7..2a22146151e8 100644
+--- a/src/rapi/rc_api_editor.c
++++ b/src/rapi/rc_api_editor.c
+@@ -124,6 +124,12 @@ int rc_api_process_fetch_code_notes_server_response(rc_api_fetch_code_notes_resp
+ 
+       ++note;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (note < response->notes + response->num_notes) {
++      response->num_notes = (uint32_t)(note - response->notes);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;
+diff --git a/src/rapi/rc_api_info.c b/src/rapi/rc_api_info.c
+index 327a6dff3fc8..65fa6b599345 100644
+--- a/src/rapi/rc_api_info.c
++++ b/src/rapi/rc_api_info.c
+@@ -128,6 +128,12 @@ int rc_api_process_fetch_achievement_info_server_response(rc_api_fetch_achieveme
+ 
+       ++entry;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (entry < response->recently_awarded + response->num_recently_awarded) {
++      response->num_recently_awarded = (uint32_t)(entry - response->recently_awarded);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;
+@@ -295,6 +301,12 @@ int rc_api_process_fetch_leaderboard_info_server_response(rc_api_fetch_leaderboa
+ 
+       ++entry;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (entry < response->entries + response->num_entries) {
++      response->num_entries = (uint32_t)(entry - response->entries);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;
+@@ -415,6 +427,12 @@ int rc_api_process_fetch_games_list_server_response(rc_api_fetch_games_list_resp
+ 
+       ++entry;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (entry < response->entries + response->num_entries) {
++      response->num_entries = (uint32_t)(entry - response->entries);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;
+@@ -514,6 +532,12 @@ int rc_api_process_fetch_game_titles_server_response(rc_api_fetch_game_titles_re
+ 
+       ++entry;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (entry < response->entries + response->num_entries) {
++      response->num_entries = (uint32_t)(entry - response->entries);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;
+diff --git a/src/rapi/rc_api_runtime.c b/src/rapi/rc_api_runtime.c
+index 261741d55aee..94c3832d7973 100644
+--- a/src/rapi/rc_api_runtime.c
++++ b/src/rapi/rc_api_runtime.c
+@@ -108,7 +108,9 @@ int rc_api_process_fetch_game_data_response(rc_api_fetch_game_data_response_t* r
+   return rc_api_process_fetch_game_data_server_response(response, &response_obj);
+ }
+ 
+-static int rc_api_process_fetch_game_data_achievements(rc_api_response_t* response, rc_api_achievement_definition_t* achievement, rc_json_field_t* array_field) {
++/* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++static int rc_api_process_fetch_game_data_achievements(rc_api_response_t* response, rc_api_achievement_definition_t* achievement, uint32_t* num_achievements, rc_json_field_t* array_field) {
++  const rc_api_achievement_definition_t* first_achievement = achievement;
+   rc_json_iterator_t iterator;
+   const char* last_author = "";
+   const char* last_author_field = "";
+@@ -220,10 +222,17 @@ static int rc_api_process_fetch_game_data_achievements(rc_api_response_t* respon
+     ++achievement;
+   }
+ 
++  /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++  if (achievement < first_achievement + *num_achievements) {
++    *num_achievements = (uint32_t)(achievement - first_achievement);
++    return RC_INVALID_VALUE;
++  }
++
+   return RC_OK;
+ }
+ 
+-static int rc_api_process_fetch_game_data_leaderboards(rc_api_response_t* response, rc_api_leaderboard_definition_t* leaderboard, rc_json_field_t* array_field) {
++static int rc_api_process_fetch_game_data_leaderboards(rc_api_response_t* response, rc_api_leaderboard_definition_t* leaderboard, uint32_t* num_leaderboards, rc_json_field_t* array_field) {
++  const rc_api_leaderboard_definition_t* first_leaderboard = leaderboard;
+   rc_json_iterator_t iterator;
+   size_t len;
+   int result;
+@@ -272,6 +281,12 @@ static int rc_api_process_fetch_game_data_leaderboards(rc_api_response_t* respon
+     ++leaderboard;
+   }
+ 
++  /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++  if (leaderboard < first_leaderboard + *num_leaderboards) {
++    *num_leaderboards = (uint32_t)(leaderboard - first_leaderboard);
++    return RC_INVALID_VALUE;
++  }
++
+   return RC_OK;
+ }
+ 
+@@ -348,7 +363,8 @@ int rc_api_process_fetch_game_data_server_response(rc_api_fetch_game_data_respon
+     if (!response->achievements)
+       return RC_OUT_OF_MEMORY;
+ 
+-    result = rc_api_process_fetch_game_data_achievements(&response->response, response->achievements, &array_field);
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    result = rc_api_process_fetch_game_data_achievements(&response->response, response->achievements, &response->num_achievements, &array_field);
+     if (result != RC_OK)
+       return result;
+   }
+@@ -361,7 +377,8 @@ int rc_api_process_fetch_game_data_server_response(rc_api_fetch_game_data_respon
+     if (!response->leaderboards)
+       return RC_OUT_OF_MEMORY;
+ 
+-    result = rc_api_process_fetch_game_data_leaderboards(&response->response, response->leaderboards, &array_field);
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    result = rc_api_process_fetch_game_data_leaderboards(&response->response, response->leaderboards, &response->num_leaderboards, &array_field);
+     if (result != RC_OK)
+       return result;
+   }
+@@ -405,7 +422,10 @@ int rc_api_init_fetch_game_sets_request_hosted(rc_api_request_t* request,
+ 
+ static int rc_api_process_fetch_game_sets_achievement_sets(rc_api_fetch_game_sets_response_t* response,
+                                                            rc_api_achievement_set_definition_t* subset,
++                                                           /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++                                                           uint32_t* num_subsets,
+                                                            rc_json_field_t* subset_array_field) {
++  const rc_api_achievement_set_definition_t* first_subset = subset;
+   rc_json_iterator_t iterator;
+   rc_json_field_t array_field;
+   size_t len;
+@@ -477,7 +497,8 @@ static int rc_api_process_fetch_game_sets_achievement_sets(rc_api_fetch_game_set
+       if (!subset->achievements)
+         return RC_OUT_OF_MEMORY;
+ 
+-      result = rc_api_process_fetch_game_data_achievements(&response->response, subset->achievements, &array_field);
++      /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++      result = rc_api_process_fetch_game_data_achievements(&response->response, subset->achievements, &subset->num_achievements, &array_field);
+       if (result != RC_OK)
+         return result;
+     }
+@@ -490,7 +511,8 @@ static int rc_api_process_fetch_game_sets_achievement_sets(rc_api_fetch_game_set
+       if (!subset->leaderboards)
+         return RC_OUT_OF_MEMORY;
+ 
+-      result = rc_api_process_fetch_game_data_leaderboards(&response->response, subset->leaderboards, &array_field);
++      /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++      result = rc_api_process_fetch_game_data_leaderboards(&response->response, subset->leaderboards, &subset->num_leaderboards, &array_field);
+       if (result != RC_OK)
+         return result;
+     }
+@@ -498,6 +520,12 @@ static int rc_api_process_fetch_game_sets_achievement_sets(rc_api_fetch_game_set
+     ++subset;
+   }
+ 
++  /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++  if (subset < first_subset + *num_subsets) {
++    *num_subsets = (uint32_t)(subset - first_subset);
++    return RC_INVALID_VALUE;
++  }
++
+   return RC_OK;
+ }
+ 
+@@ -548,7 +576,8 @@ int rc_api_process_fetch_game_sets_server_response(rc_api_fetch_game_sets_respon
+     if (!response->sets)
+       return RC_OUT_OF_MEMORY;
+ 
+-    result = rc_api_process_fetch_game_sets_achievement_sets(response, response->sets, &array_field);
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    result = rc_api_process_fetch_game_sets_achievement_sets(response, response->sets, &response->num_sets, &array_field);
+     if (result != RC_OK)
+       return result;
+   }
+@@ -890,6 +919,12 @@ int rc_api_process_submit_lboard_entry_server_response(rc_api_submit_lboard_entr
+ 
+       ++entry;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (entry < response->top_entries + response->num_top_entries) {
++      response->num_top_entries = (uint32_t)(entry - response->top_entries);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;
+diff --git a/src/rapi/rc_api_user.c b/src/rapi/rc_api_user.c
+index 6943c98c443d..4ddbddda6b40 100644
+--- a/src/rapi/rc_api_user.c
++++ b/src/rapi/rc_api_user.c
+@@ -188,6 +188,12 @@ int rc_api_process_start_session_server_response(rc_api_start_session_response_t
+ 
+       ++unlock;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (unlock < response->unlocks + response->num_unlocks) {
++      response->num_unlocks = (uint32_t)(unlock - response->unlocks);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   if (rc_json_get_optional_array(&response->num_hardcore_unlocks, &array_field, &fields[3], "HardcoreUnlocks") && response->num_hardcore_unlocks) {
+@@ -208,6 +214,12 @@ int rc_api_process_start_session_server_response(rc_api_start_session_response_t
+ 
+       ++unlock;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (unlock < response->hardcore_unlocks + response->num_hardcore_unlocks) {
++      response->num_hardcore_unlocks = (uint32_t)(unlock - response->hardcore_unlocks);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   rc_json_get_optional_timet(&response->server_now, &fields[4], "ServerNow", 0);
+@@ -363,6 +375,12 @@ int rc_api_process_fetch_followed_users_server_response(rc_api_fetch_followed_us
+ 
+       ++user;
+     }
++
++    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
++    if (user < response->users + response->num_users) {
++      response->num_users = (uint32_t)(user - response->users);
++      return RC_INVALID_VALUE;
++    }
+   }
+ 
+   return RC_OK;

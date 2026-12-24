@@ -1,0 +1,24 @@
+diff --git a/src/rcheevos/alloc.c b/src/rcheevos/alloc.c
+index 1a82aa66fa80..f90167851fa6 100644
+--- a/src/rcheevos/alloc.c
++++ b/src/rcheevos/alloc.c
+@@ -300,6 +300,9 @@ static void rc_preparse_sync_operand(rc_operand_t* operand, rc_parse_state_t* pa
+           if ((const rc_modified_memref_t*)src_memref == modified_memref) {
+             rc_modified_memref_t* dst_modified_memref = rc_alloc_modified_memref(parse, modified_memref->memref.value.size,
+               &modified_memref->parent, modified_memref->modifier_type, &modified_memref->modifier);
++            /* RustyNES patch 0016: ours, not upstream */
++            if (!dst_modified_memref)
++              return;
+ 
+             operand->value.memref = &dst_modified_memref->memref;
+             return;
+@@ -354,6 +357,9 @@ void rc_preparse_copy_memrefs(rc_parse_state_t* parse, rc_memrefs_t* memrefs)
+ 
+       rc_alloc_modified_memref(parse, modified_memref->memref.value.size,
+         &modified_memref->parent, modified_memref->modifier_type, &modified_memref->modifier);
++      /* RustyNES patch 0016: ours, not upstream */
++      if (parse->offset < 0)
++        return;
+     }
+   }
+ }

@@ -1973,11 +1973,12 @@ static void rc_client_start_session_callback(const rc_api_server_response_t* ser
   error_message = rc_client_server_error_message(&result, server_response->http_status_code, &start_session_response.response);
   outstanding_requests = rc_client_end_load_state(load_state);
 
-  if (error_message) {
-    rc_client_load_error(load_state, result, error_message);
-  }
-  else if (outstanding_requests < 0) {
+  /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+  if (outstanding_requests < 0) {
     /* previous load state was aborted, load_state was free'd */
+  }
+  else if (error_message) {
+    rc_client_load_error(load_state, result, error_message);
   }
   else if (outstanding_requests == 0 && load_state->client->state.allow_background_memory_reads) {
     rc_client_activate_game(load_state, &start_session_response);
@@ -2107,7 +2108,9 @@ static void rc_client_copy_achievements(rc_client_load_state_t* load_state,
     rc_init_preparse_state(&preparse);
     preparse.parse.existing_memrefs = load_state->game->runtime.memrefs;
     trigger = RC_ALLOC(rc_trigger_t, &preparse.parse);
-    rc_parse_trigger_internal(trigger, &memaddr, &preparse.parse);
+    /* RustyNES patch 0005: ours, not upstream */
+    if (trigger)
+      rc_parse_trigger_internal(trigger, &memaddr, &preparse.parse);
 
     trigger_size = preparse.parse.offset;
     if (trigger_size < 0) {
@@ -2118,10 +2121,14 @@ static void rc_client_copy_achievements(rc_client_load_state_t* load_state,
     else {
       /* populate the item, using the communal memrefs pool */
       rc_reset_parse_state(&preparse.parse, rc_buffer_reserve(buffer, trigger_size));
+      /* RustyNES patch 0005: ours, not upstream */
+      if (!preparse.parse.buffer)
+        preparse.parse.offset = RC_OUT_OF_MEMORY;
       rc_preparse_reserve_memrefs(&preparse, load_state->game->runtime.memrefs);
       achievement->trigger = RC_ALLOC(rc_trigger_t, &preparse.parse);
       memaddr = read->definition;
-      rc_parse_trigger_internal(achievement->trigger, &memaddr, &preparse.parse);
+      if (achievement->trigger)
+        rc_parse_trigger_internal(achievement->trigger, &memaddr, &preparse.parse);
 
       if (preparse.parse.offset < 0) {
         RC_CLIENT_LOG_WARN_FORMATTED(load_state->client, "Parse error %d processing achievement %u", preparse.parse.offset, read->id);
@@ -2253,7 +2260,9 @@ static void rc_client_copy_leaderboards(rc_client_load_state_t* load_state,
     rc_init_preparse_state(&preparse);
     preparse.parse.existing_memrefs = load_state->game->runtime.memrefs;
     lboard = RC_ALLOC(rc_lboard_t, &preparse.parse);
-    rc_parse_lboard_internal(lboard, memaddr, &preparse.parse);
+    /* RustyNES patch 0005: ours, not upstream */
+    if (lboard)
+      rc_parse_lboard_internal(lboard, memaddr, &preparse.parse);
 
     lboard_size = preparse.parse.offset;
     if (lboard_size < 0) {
@@ -2263,9 +2272,13 @@ static void rc_client_copy_leaderboards(rc_client_load_state_t* load_state,
     else {
       /* populate the item, using the communal memrefs pool */
       rc_reset_parse_state(&preparse.parse, rc_buffer_reserve(buffer, lboard_size));
+      /* RustyNES patch 0005: ours, not upstream */
+      if (!preparse.parse.buffer)
+        preparse.parse.offset = RC_OUT_OF_MEMORY;
       rc_preparse_reserve_memrefs(&preparse, load_state->game->runtime.memrefs);
       leaderboard->lboard = RC_ALLOC(rc_lboard_t, &preparse.parse);
-      rc_parse_lboard_internal(leaderboard->lboard, memaddr, &preparse.parse);
+      if (leaderboard->lboard)
+        rc_parse_lboard_internal(leaderboard->lboard, memaddr, &preparse.parse);
 
       if (preparse.parse.offset < 0) {
         RC_CLIENT_LOG_WARN_FORMATTED(load_state->client, "Parse error %d processing leaderboard %u", preparse.parse.offset, read->id);
@@ -2789,11 +2802,14 @@ rc_client_game_hash_t* rc_client_find_game_hash(rc_client_t* client, const char*
 
   if (!game_hash) {
     game_hash = (rc_client_game_hash_t*)rc_buffer_alloc(&client->state.buffer, sizeof(rc_client_game_hash_t));
-    memset(game_hash, 0, sizeof(*game_hash));
-    snprintf(game_hash->hash, sizeof(game_hash->hash), "%s", hash);
-    game_hash->game_id = RC_CLIENT_UNKNOWN_GAME_ID;
-    game_hash->next = client->hashes;
-    client->hashes = game_hash;
+    /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+    if (game_hash) {
+      memset(game_hash, 0, sizeof(*game_hash));
+      snprintf(game_hash->hash, sizeof(game_hash->hash), "%s", hash);
+      game_hash->game_id = RC_CLIENT_UNKNOWN_GAME_ID;
+      game_hash->next = client->hashes;
+      client->hashes = game_hash;
+    }
   }
   rc_mutex_unlock(&client->state.mutex);
 
@@ -3952,10 +3968,11 @@ static void rc_client_fetch_game_list_callback(const rc_api_server_response_t* s
         strings_size += strlen(src->image_name) + 1;
       if (src->image_url)
         strings_size += strlen(src->image_url) + 1;
-      hashes_size += src->num_supported_hashes * sizeof(const char*);
+      /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+      hashes_size += src->num_supported_hashes;
       for (i = 0; i < src->num_supported_hashes; i++)
         strings_size += strlen(src->supported_hashes[i]) + 1;
-      hashes_size += src->num_unsupported_hashes * sizeof(const char*);
+      hashes_size += src->num_unsupported_hashes;
       for (i = 0; i < src->num_unsupported_hashes; i++)
         strings_size += strlen(src->unsupported_hashes[i]) + 1;
     }
@@ -4353,6 +4370,11 @@ rc_client_achievement_list_t* rc_client_create_achievement_list(rc_client_t* cli
   buckets_size = RC_ALIGN(num_buckets * sizeof(rc_client_achievement_bucket_t));
 
   list = (rc_client_achievement_list_info_t*)malloc(list_size + buckets_size + num_achievements * sizeof(rc_client_achievement_t*));
+  /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+  if (!list) {
+    rc_mutex_unlock(&client->state.mutex);
+    return NULL;
+  }
   list->public_.buckets = bucket_ptr = (rc_client_achievement_bucket_t*)((uint8_t*)list + list_size);
   achievement_ptr = (const rc_client_achievement_t**)((uint8_t*)bucket_ptr + buckets_size);
 
@@ -4657,6 +4679,39 @@ static void rc_client_award_achievement_retry(rc_client_scheduled_callback_data_
   rc_client_award_achievement_server_call(ach_data);
 }
 
+/* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+static void rc_client_award_achievement_check_mastery(rc_client_t* client, uint32_t achievement_id)
+{
+  rc_mutex_lock(&client->state.mutex);
+  if (client->game) {
+    rc_client_subset_info_t* subset;
+    for (subset = client->game->subsets; subset; subset = subset->next) {
+      if (subset->mastery == RC_CLIENT_MASTERY_STATE_NONE) {
+        rc_client_achievement_info_t* scan = subset->achievements;
+        rc_client_achievement_info_t* stop = scan + subset->public_.num_achievements;
+        int found = 0;
+        for (; scan < stop; ++scan) {
+          if (scan->public_.id == achievement_id) {
+            found = 1;
+            break;
+          }
+        }
+
+        if (found) {
+          RC_CLIENT_LOG_INFO_FORMATTED(client, "%s %u %s",
+            (subset->public_.id == client->game->public_.id) ? "Game" : "Subset",
+            client->game->public_.id,
+            client->state.hardcore ? "mastered" : "completed");
+
+          subset->mastery = RC_CLIENT_MASTERY_STATE_PENDING;
+          break;
+        }
+      }
+    }
+  }
+  rc_mutex_unlock(&client->state.mutex);
+}
+
 static void rc_client_award_achievement_callback(const rc_api_server_response_t* server_response, void* callback_data)
 {
   rc_client_award_achievement_callback_data_t* ach_data =
@@ -4676,6 +4731,9 @@ static void rc_client_award_achievement_callback(const rc_api_server_response_t*
       /* first retry is immediate */
       RC_CLIENT_LOG_ERR_FORMATTED(ach_data->client, "Error awarding achievement %u: %s, retrying immediately", ach_data->id, error_message);
       rc_client_award_achievement_server_call(ach_data);
+
+      /* RustyNES patch 0009: rcheevos #581 (f4abfca) */
+      rc_api_destroy_award_achievement_response(&award_achievement_response);
       return;
     }
     else {
@@ -4702,6 +4760,9 @@ static void rc_client_award_achievement_callback(const rc_api_server_response_t*
       rc_client_schedule_callback(ach_data->client, ach_data->scheduled_callback_data);
 
       rc_client_update_disconnect_state(ach_data->client);
+
+      /* RustyNES patch 0009: rcheevos #581 (f4abfca) */
+      rc_api_destroy_award_achievement_response(&award_achievement_response);
       return;
     }
   }
@@ -4728,25 +4789,9 @@ static void rc_client_award_achievement_callback(const rc_api_server_response_t*
             ach_data->hardcore ? award_achievement_response.new_player_score : award_achievement_response.new_player_score_softcore);
       }
 
-      if (award_achievement_response.achievements_remaining == 0) {
-        rc_client_subset_info_t* subset;
-        for (subset = ach_data->client->game->subsets; subset; subset = subset->next) {
-          if (subset->mastery == RC_CLIENT_MASTERY_STATE_NONE &&
-              rc_client_subset_get_achievement_info(ach_data->client, subset, ach_data->id)) {
-            if (subset->public_.id == ach_data->client->game->public_.id) {
-              RC_CLIENT_LOG_INFO_FORMATTED(ach_data->client, "Game %u %s", ach_data->client->game->public_.id,
-                ach_data->client->state.hardcore ? "mastered" : "completed");
-              subset->mastery = RC_CLIENT_MASTERY_STATE_PENDING;
-            }
-            else {
-              RC_CLIENT_LOG_INFO_FORMATTED(ach_data->client, "Subset %u %s", ach_data->client->game->public_.id,
-                ach_data->client->state.hardcore ? "mastered" : "completed");
-
-              subset->mastery = RC_CLIENT_MASTERY_STATE_PENDING;
-            }
-          }
-        }
-      }
+      /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+      if (award_achievement_response.achievements_remaining == 0)
+        rc_client_award_achievement_check_mastery(ach_data->client, ach_data->id);
     }
   }
 
@@ -4756,6 +4801,9 @@ static void rc_client_award_achievement_callback(const rc_api_server_response_t*
   if (ach_data->scheduled_callback_data)
     free(ach_data->scheduled_callback_data);
   free(ach_data);
+
+  /* RustyNES patch 0009: rcheevos #581 (f4abfca) */
+  rc_api_destroy_award_achievement_response(&award_achievement_response);
 }
 
 static void rc_client_award_achievement_server_call(rc_client_award_achievement_callback_data_t* ach_data)
@@ -4779,6 +4827,9 @@ static void rc_client_award_achievement_server_call(rc_client_award_achievement_
   result = rc_api_init_award_achievement_request_hosted(&request, &api_params, &ach_data->client->state.host);
   if (result != RC_OK) {
     RC_CLIENT_LOG_ERR_FORMATTED(ach_data->client, "Error constructing unlock request for achievement %u: %s", ach_data->id, rc_error_str(result));
+    /* RustyNES patch 0015: ours, not upstream */
+    if (ach_data->scheduled_callback_data)
+      free(ach_data->scheduled_callback_data);
     free(ach_data);
     return;
   }
@@ -5074,6 +5125,11 @@ rc_client_leaderboard_list_t* rc_client_create_leaderboard_list(rc_client_t* cli
   buckets_size = RC_ALIGN(num_buckets * sizeof(rc_client_leaderboard_bucket_t));
 
   list = (rc_client_leaderboard_list_info_t*)malloc(list_size + buckets_size + num_leaderboards * sizeof(rc_client_leaderboard_t*));
+  /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+  if (!list) {
+    rc_mutex_unlock(&client->state.mutex);
+    return NULL;
+  }
   list->public_.buckets = bucket_ptr = (rc_client_leaderboard_bucket_t*)((uint8_t*)list + list_size);
   leaderboard_ptr = (const rc_client_leaderboard_t**)((uint8_t*)bucket_ptr + buckets_size);
 
@@ -5378,6 +5434,9 @@ static void rc_client_submit_leaderboard_entry_callback(const rc_api_server_resp
       /* first retry is immediate */
       RC_CLIENT_LOG_ERR_FORMATTED(lboard_data->client, "Error submitting leaderboard entry %u: %s, retrying immediately", lboard_data->id, error_message);
       rc_client_submit_leaderboard_entry_server_call(lboard_data);
+
+      /* RustyNES patch 0009: rcheevos #581 (f4abfca) */
+      rc_api_destroy_submit_lboard_entry_response(&submit_lboard_entry_response);
       return;
     }
     else {
@@ -5404,6 +5463,9 @@ static void rc_client_submit_leaderboard_entry_callback(const rc_api_server_resp
       rc_client_schedule_callback(lboard_data->client, lboard_data->scheduled_callback_data);
 
       rc_client_update_disconnect_state(lboard_data->client);
+
+      /* RustyNES patch 0009: rcheevos #581 (f4abfca) */
+      rc_api_destroy_submit_lboard_entry_response(&submit_lboard_entry_response);
       return;
     }
   }
@@ -5426,6 +5488,9 @@ static void rc_client_submit_leaderboard_entry_callback(const rc_api_server_resp
   if (lboard_data->scheduled_callback_data)
     free(lboard_data->scheduled_callback_data);
   free(lboard_data);
+
+  /* RustyNES patch 0009: rcheevos #581 (f4abfca) */
+  rc_api_destroy_submit_lboard_entry_response(&submit_lboard_entry_response);
 }
 
 static void rc_client_submit_leaderboard_entry_server_call(rc_client_submit_leaderboard_entry_callback_data_t* lboard_data)
@@ -5449,6 +5514,11 @@ static void rc_client_submit_leaderboard_entry_server_call(rc_client_submit_lead
   result = rc_api_init_submit_lboard_entry_request_hosted(&request, &api_params, &lboard_data->client->state.host);
   if (result != RC_OK) {
     RC_CLIENT_LOG_ERR_FORMATTED(lboard_data->client, "Error constructing submit leaderboard entry for leaderboard %u: %s", lboard_data->id, rc_error_str(result));
+    /* RustyNES patch 0015: ours, not upstream */
+    if (lboard_data->scheduled_callback_data)
+      free(lboard_data->scheduled_callback_data);
+    /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+    free(lboard_data);
     return;
   }
 
@@ -5579,7 +5649,8 @@ static void rc_client_fetch_leaderboard_entries_callback(const rc_api_server_res
       char* user = (char*)((uint8_t*)list + list_size);
       const rc_api_lboard_info_entry_t* lbentry = lbinfo_response.entries;
       const rc_api_lboard_info_entry_t* stop = lbentry + lbinfo_response.num_entries;
-      const size_t logged_in_user_len = strlen(client->user.display_name) + 1;
+      /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+      const size_t logged_in_user_len = client->user.display_name ? strlen(client->user.display_name) + 1 : 0;
       info->destroy_func = NULL;
       list->user_index = -1;
 
@@ -5766,6 +5837,9 @@ static void rc_client_ping(rc_client_scheduled_callback_data_t* callback_data, r
     else {
       client->callbacks.server_call(&request, rc_client_ping_callback, client, client);
     }
+
+    /* RustyNES patch 0010: rcheevos #584 (094616b) */
+    rc_api_destroy_request(&request);
   }
 
   callback_data->when = now + 120 * 1000;

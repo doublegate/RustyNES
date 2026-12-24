@@ -306,7 +306,10 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
 
 * rcheevos v12.5.0 -- RetroAchievements client runtime, vendored at
   crates/rustynes-cheevos/vendor/rcheevos/ (compiled only under the optional
-  `retroachievements` feature).
+  `retroachievements` feature). MODIFIED: fixes that upstream made after the
+  release, and four of our own, are applied to it, each with a marker comment at
+  the place it changes. crates/rustynes-cheevos/vendor/PATCHES.md lists them with
+  their upstream commits and authors, and patches/ beside it holds each one.
   https://github.com/RetroAchievements/rcheevos
       Copyright (c) 2018 RetroAchievements.org -- MIT
 

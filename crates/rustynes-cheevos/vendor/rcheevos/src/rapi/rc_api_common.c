@@ -17,6 +17,9 @@ rc_api_host_t g_host = { NULL, NULL };
 
 /* --- rc_json --- */
 
+/* RustyNES patch 0007: rcheevos #577 (8409479) */
+#define RC_JSON_MAX_DEPTH 32
+
 static int rc_json_parse_object(rc_json_iterator_t* iterator, rc_json_field_t* fields, size_t field_count, uint32_t* fields_seen);
 static int rc_json_parse_array(rc_json_iterator_t* iterator, rc_json_field_t* field);
 
@@ -108,17 +111,30 @@ static int rc_json_parse_field(rc_json_iterator_t* iterator, rc_json_field_t* fi
       break;
 
     case '[': /* array */
+      /* RustyNES patch 0007: rcheevos #577 (8409479) */
+      if (iterator->depth > RC_JSON_MAX_DEPTH)
+        return RC_INVALID_JSON;
+      ++iterator->depth;
+
       result = rc_json_parse_array(iterator, field);
       if (result != RC_OK)
         return result;
 
+      /* RustyNES patch 0007: rcheevos #577 (8409479) */
+      --iterator->depth;
       break;
 
     case '{': /* object */
+      if (iterator->depth > RC_JSON_MAX_DEPTH)
+        return RC_INVALID_JSON;
+      ++iterator->depth;
+
       result = rc_json_parse_object(iterator, NULL, 0, &field->array_size);
       if (result != RC_OK)
         return result;
 
+      /* RustyNES patch 0007: rcheevos #577 (8409479) */
+      --iterator->depth;
       break;
 
     default: /* non-quoted text [true,false,null] */
@@ -365,7 +381,8 @@ int rc_json_parse_server_response(rc_api_response_t* response, const rc_api_serv
     return RC_NO_RESPONSE;
   }
 
-  if (!server_response->body || !*server_response->body) {
+  /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
+  if (!server_response->body || !server_response->body_length) {
     /* expect valid HTTP status codes to have bodies that we can extract the message from,
      * but provide some default messages in case they don't. */
     switch (server_response->http_status_code) {
@@ -851,7 +868,8 @@ void rc_json_get_optional_string(const char** out, rc_api_response_t* response, 
 }
 
 int rc_json_get_required_string(const char** out, rc_api_response_t* response, const rc_json_field_t* field, const char* field_name) {
-  if (rc_json_get_string(out, &response->buffer, field, field_name))
+  /* RustyNES patch 0007: rcheevos #577 (8409479) */
+  if (rc_json_get_string(out, &response->buffer, field, field_name) && *out)
     return 1;
 
   return rc_json_missing_field(response, field);
@@ -1616,6 +1634,8 @@ int rc_api_init_fetch_image_request_hosted(rc_api_request_t* request, const rc_a
 const char* rc_api_build_avatar_url(rc_buffer_t* buffer, uint32_t image_type, const char* image_name) {
   rc_api_fetch_image_request_t image_request;
   rc_api_request_t request;
+  /* RustyNES patch 0010: rcheevos #584 (094616b) */
+  const char* url = NULL;
   int result;
 
   memset(&image_request, 0, sizeof(image_request));
@@ -1623,8 +1643,11 @@ const char* rc_api_build_avatar_url(rc_buffer_t* buffer, uint32_t image_type, co
   image_request.image_name = image_name;
 
   result = rc_api_init_fetch_image_request(&request, &image_request);
-  if (result == RC_OK)
-    return rc_buffer_strcpy(buffer, request.url);
+  /* RustyNES patch 0010: rcheevos #584 (094616b) */
+  if (result == RC_OK) {
+    url = rc_buffer_strcpy(buffer, request.url);
+    rc_api_destroy_request(&request);
+  }
 
-  return NULL;
+  return url;
 }

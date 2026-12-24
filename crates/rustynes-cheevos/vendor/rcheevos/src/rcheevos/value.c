@@ -285,7 +285,9 @@ int rc_value_size(const char* memaddr) {
   rc_init_preparse_state(&preparse);
 
   value = RC_ALLOC(rc_value_with_memrefs_t, &preparse.parse);
-  rc_parse_value_internal(&value->value, &memaddr, &preparse.parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (value)
+    rc_parse_value_internal(&value->value, &memaddr, &preparse.parse);
   rc_preparse_alloc_memrefs(NULL, &preparse);
 
   rc_destroy_preparse_state(&preparse);
@@ -305,7 +307,9 @@ rc_value_t* rc_parse_value(void* buffer, const char* memaddr, void* unused_L, in
 
   rc_init_preparse_state(&preparse);
   value = RC_ALLOC(rc_value_with_memrefs_t, &preparse.parse);
-  rc_parse_value_internal(&value->value, &preparse_memaddr, &preparse.parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (value)
+    rc_parse_value_internal(&value->value, &preparse_memaddr, &preparse.parse);
 
   rc_reset_parse_state(&preparse.parse, buffer);
   value = RC_ALLOC(rc_value_with_memrefs_t, &preparse.parse);
@@ -441,6 +445,10 @@ rc_value_t* rc_alloc_variable(const char* memaddr, size_t memaddr_len, rc_parse_
 
   /* no match found, create a new entry */
   value = RC_ALLOC_SCRATCH(rc_value_t, parse);
+  /* RustyNES patch 0003: rcheevos #559 (e3e7e86) */
+  if (!value)
+    return NULL;
+
   memset(value, 0, sizeof(*value));
   value->value.size = RC_MEMSIZE_VARIABLE;
   value->next = NULL;
@@ -494,6 +502,18 @@ void rc_typed_value_from_memref_value(rc_typed_value_t* value, const rc_memref_v
   value->type = memref->type;
 }
 
+/* RustyNES patch 0017: ours, not upstream */
+/* A float that does not fit the integer (NaN, infinity, or just too large) is undefined to cast.
+ * Give it what x86-64 gives, which every definition was written against. */
+static uint32_t rc_float_to_u32(float f) {
+  /* the bounds are -2^63 and 2^63, both exact as a float. NaN fails both comparisons */
+  return (f >= -9223372036854775808.0f && f < 9223372036854775808.0f) ? (uint32_t)(int64_t)f : 0;
+}
+
+static int32_t rc_float_to_i32(float f) {
+  return (f >= -2147483648.0f && f < 2147483648.0f) ? (int32_t)f : (-2147483647 - 1);
+}
+
 void rc_typed_value_convert(rc_typed_value_t* value, char new_type) {
   switch (new_type) {
     case RC_VALUE_TYPE_UNSIGNED:
@@ -504,7 +524,10 @@ void rc_typed_value_convert(rc_typed_value_t* value, char new_type) {
           value->value.u32 = (unsigned)value->value.i32;
           break;
         case RC_VALUE_TYPE_FLOAT:
-          value->value.u32 = (unsigned)value->value.f32;
+          /* RustyNES patch 0011: rcheevos #582 (d3c55b9) */
+          /* through int64_t: defined for negatives and for every unsigned 32-bit value */
+          /* RustyNES patch 0017: ours, not upstream */
+          value->value.u32 = rc_float_to_u32(value->value.f32);
           break;
         default:
           value->value.u32 = 0;
@@ -520,7 +543,8 @@ void rc_typed_value_convert(rc_typed_value_t* value, char new_type) {
           value->value.i32 = (int)value->value.u32;
           break;
         case RC_VALUE_TYPE_FLOAT:
-          value->value.i32 = (int)value->value.f32;
+          /* RustyNES patch 0017: ours, not upstream */
+          value->value.i32 = rc_float_to_i32(value->value.f32);
           break;
         default:
           value->value.i32 = 0;

@@ -27,7 +27,9 @@ typedef struct rc_runtime_progress_t {
   uint8_t* buffer;
   uint32_t buffer_size;
 
-  uint32_t chunk_size_offset;
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  uint32_t chunk_size_offset; /* size field when writing, chunk end when reading */
+  int result;
 } rc_runtime_progress_t;
 
 #define assert_chunk_size(expected_size) assert((uint32_t)(progress->offset - progress->chunk_size_offset - 4) == (uint32_t)(expected_size))
@@ -56,12 +58,34 @@ static void rc_runtime_progress_write_uint(rc_runtime_progress_t* progress, uint
   progress->offset += 4;
 }
 
+/* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+static int rc_runtime_progress_can_read(rc_runtime_progress_t* progress, uint32_t size)
+{
+  if (progress->result != RC_OK)
+    return 0;
+
+  if (progress->offset > progress->buffer_size ||
+      progress->buffer_size - progress->offset < size ||
+      progress->offset > progress->chunk_size_offset ||
+      progress->chunk_size_offset - progress->offset < size) {
+    progress->result = RC_INSUFFICIENT_BUFFER;
+    return 0;
+  }
+
+  return 1;
+}
+
 static uint32_t rc_runtime_progress_read_uint(rc_runtime_progress_t* progress)
 {
-  uint32_t value = progress->buffer[progress->offset + 0] |
-      (progress->buffer[progress->offset + 1] << 8) |
-      (progress->buffer[progress->offset + 2] << 16) |
-      (progress->buffer[progress->offset + 3] << 24);
+  uint32_t value;
+
+  if (!rc_runtime_progress_can_read(progress, 4))
+    return 0;
+
+  value = (uint32_t)progress->buffer[progress->offset + 0] |
+      ((uint32_t)progress->buffer[progress->offset + 1] << 8) |
+      ((uint32_t)progress->buffer[progress->offset + 2] << 16) |
+      ((uint32_t)progress->buffer[progress->offset + 3] << 24);
 
   progress->offset += 4;
   return value;
@@ -78,6 +102,11 @@ static void rc_runtime_progress_write_md5(rc_runtime_progress_t* progress, uint8
 static int rc_runtime_progress_match_md5(rc_runtime_progress_t* progress, uint8_t* md5)
 {
   int result = 0;
+
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  if (!rc_runtime_progress_can_read(progress, 16))
+    return 0;
+
   if (progress->buffer)
     result = (memcmp(&progress->buffer[progress->offset], md5, 16) == 0);
 
@@ -166,10 +195,9 @@ static int rc_runtime_progress_write_memrefs(rc_runtime_progress_t* progress)
 
 static void rc_runtime_progress_update_modified_memrefs(rc_runtime_progress_t* progress)
 {
-  rc_typed_value_t value, prior_value, modifier, prior_modifier;
+  /* RustyNES patch 0012: rcheevos #586 (d4e50f2) */
   rc_modified_memref_list_t* modified_memref_list;
-  rc_modified_memref_t* modified_memref;
-  rc_operand_t prior_parent_operand, prior_modifier_operand;
+  rc_modified_memref_t* modified_memref, prior_modified_memref;
   rc_memref_t prior_parent_memref, prior_modifier_memref;
 
   modified_memref_list = &progress->runtime->memrefs->modified_memrefs;
@@ -185,44 +213,24 @@ static void rc_runtime_progress_update_modified_memrefs(rc_runtime_progress_t* p
         continue;
 
       /* non-indirect memref values can be reconstructed from the parents */
-      memcpy(&prior_parent_operand, &modified_memref->parent, sizeof(prior_parent_operand));
-      if (rc_operand_is_memref(&prior_parent_operand)) {
+      /* RustyNES patch 0012: rcheevos #586 (d4e50f2) */
+      memcpy(&prior_modified_memref, modified_memref, sizeof(prior_modified_memref));
+      if (rc_operand_is_memref(&prior_modified_memref.parent)) {
         memcpy(&prior_parent_memref, modified_memref->parent.value.memref, sizeof(prior_parent_memref));
         prior_parent_memref.value.value = prior_parent_memref.value.prior;
         modified_memref->memref.value.changed |= prior_parent_memref.value.changed;
-        prior_parent_operand.value.memref = &prior_parent_memref;
+        prior_modified_memref.parent.value.memref = &prior_parent_memref;
       }
 
-      memcpy(&prior_modifier_operand, &modified_memref->modifier, sizeof(prior_modifier_operand));
-      if (rc_operand_is_memref(&prior_modifier_operand)) {
+      if (rc_operand_is_memref(&prior_modified_memref.modifier)) {
         memcpy(&prior_modifier_memref, modified_memref->modifier.value.memref, sizeof(prior_modifier_memref));
         prior_modifier_memref.value.value = prior_modifier_memref.value.prior;
         modified_memref->memref.value.changed |= prior_modifier_memref.value.changed;
-        prior_modifier_operand.value.memref = &prior_modifier_memref;
+        prior_modified_memref.modifier.value.memref = &prior_modifier_memref;
       }
 
-      rc_evaluate_operand(&value, &modified_memref->parent, NULL);
-      rc_evaluate_operand(&modifier, &modified_memref->modifier, NULL);
-      rc_evaluate_operand(&prior_value, &prior_parent_operand, NULL);
-      rc_evaluate_operand(&prior_modifier, &prior_modifier_operand, NULL);
-
-      if (modified_memref->modifier_type == RC_OPERATOR_SUB_PARENT) {
-        rc_typed_value_negate(&value);
-        rc_typed_value_add(&value, &modifier);
-
-        rc_typed_value_negate(&prior_value);
-        rc_typed_value_add(&prior_value, &prior_modifier);
-      }
-      else {
-        rc_typed_value_combine(&value, &modifier, modified_memref->modifier_type);
-        rc_typed_value_combine(&prior_value, &prior_modifier, modified_memref->modifier_type);
-      }
-
-      rc_typed_value_convert(&value, modified_memref->memref.value.type);
-      modified_memref->memref.value.value = value.value.u32;
-
-      rc_typed_value_convert(&prior_value, modified_memref->memref.value.type);
-      modified_memref->memref.value.prior = prior_value.value.u32;
+      modified_memref->memref.value.value = rc_get_modified_memref_value(modified_memref, NULL, NULL);
+      modified_memref->memref.value.prior = rc_get_modified_memref_value(&prior_modified_memref, NULL, NULL);
     }
   }
 }
@@ -239,6 +247,11 @@ static int rc_runtime_progress_read_memrefs(rc_runtime_progress_t* progress)
   /* re-read the chunk size to determine how many memrefs are present */
   progress->offset -= 4;
   entries = rc_runtime_progress_read_uint(progress) / RC_RUNTIME_SERIALIZED_MEMREF_SIZE;
+
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  /* A state may contain references from achievements that are no longer active. */
+  if (entries && unmatched_memref_list->count == 0)
+    return RC_OK;
 
   while (entries != 0) {
     address = rc_runtime_progress_read_uint(progress);
@@ -544,8 +557,11 @@ static int rc_runtime_progress_read_variables(rc_runtime_progress_t* progress)
   }
 
   result = RC_OK;
-  for (; serialized_count > 0 && result == RC_OK; --serialized_count) {
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  for (; serialized_count > 0 && result == RC_OK && progress->result == RC_OK; --serialized_count) {
     uint32_t djb2 = rc_runtime_progress_read_uint(progress);
+    if (progress->result != RC_OK)
+      break;
     for (i = (int32_t)count - 1; i >= 0; --i) {
       if (pending_variables[i].djb2 == djb2) {
         value = pending_variables[i].variable;
@@ -954,7 +970,8 @@ int rc_runtime_deserialize_progress_sized(rc_runtime_t* runtime, const uint8_t* 
   uint32_t next_chunk_offset;
   uint32_t i;
   int seen_rich_presence = 0;
-  int result = RC_OK;
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  int chunk_result;
 
   (void)unused_L;
 
@@ -964,7 +981,10 @@ int rc_runtime_deserialize_progress_sized(rc_runtime_t* runtime, const uint8_t* 
   }
 
   rc_runtime_progress_init(&progress, runtime);
-  progress.buffer = (uint8_t*)serialized;
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  progress.buffer            = (uint8_t*)serialized;
+  progress.buffer_size       = serialized_size;
+  progress.chunk_size_offset = serialized_size;
 
   if (rc_runtime_progress_read_uint(&progress) != RC_RUNTIME_MARKER) {
     rc_runtime_reset(runtime);
@@ -996,60 +1016,71 @@ int rc_runtime_deserialize_progress_sized(rc_runtime_t* runtime, const uint8_t* 
   }
 
   do {
-    if (progress.offset + 8 >= serialized_size) {
-      result = RC_INSUFFICIENT_BUFFER;
+    /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+    if (progress.offset >= serialized_size ||
+        serialized_size - progress.offset <= 8) {
+      progress.result = RC_INSUFFICIENT_BUFFER;
       break;
     }
 
     chunk_id = rc_runtime_progress_read_uint(&progress);
     chunk_size = rc_runtime_progress_read_uint(&progress);
-    next_chunk_offset = progress.offset + chunk_size;
-
-    if (next_chunk_offset > serialized_size) {
-      result = RC_INSUFFICIENT_BUFFER;
+    /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+    if (chunk_size > serialized_size - progress.offset) {
+      progress.result = RC_INSUFFICIENT_BUFFER;
       break;
     }
+    next_chunk_offset = progress.offset + chunk_size;
+    progress.chunk_size_offset = next_chunk_offset;
+    chunk_result = RC_OK;
 
     switch (chunk_id) {
       case RC_RUNTIME_CHUNK_MEMREFS:
-        result = rc_runtime_progress_read_memrefs(&progress);
+        chunk_result = rc_runtime_progress_read_memrefs(&progress);
         break;
 
       case RC_RUNTIME_CHUNK_VARIABLES:
-        result = rc_runtime_progress_read_variables(&progress);
+        chunk_result = rc_runtime_progress_read_variables(&progress);
         break;
 
       case RC_RUNTIME_CHUNK_ACHIEVEMENT:
-        result = rc_runtime_progress_read_achievement(&progress);
+        chunk_result = rc_runtime_progress_read_achievement(&progress);
         break;
 
       case RC_RUNTIME_CHUNK_LEADERBOARD:
-        result = rc_runtime_progress_read_leaderboard(&progress);
+        chunk_result = rc_runtime_progress_read_leaderboard(&progress);
         break;
 
       case RC_RUNTIME_CHUNK_RICHPRESENCE:
         seen_rich_presence = 1;
-        result = rc_runtime_progress_read_rich_presence(&progress);
+        /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+        chunk_result = rc_runtime_progress_read_rich_presence(&progress);
         break;
 
       case RC_RUNTIME_CHUNK_DONE:
         md5_init(&state);
         md5_append(&state, progress.buffer, progress.offset);
         md5_finish(&state, md5);
-        if (!rc_runtime_progress_match_md5(&progress, md5))
-          result = RC_INVALID_STATE;
+        /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+        if (!rc_runtime_progress_match_md5(&progress, md5) && progress.result == RC_OK)
+          progress.result = RC_INVALID_STATE;
         break;
 
       default:
         if (chunk_size & 0xFFFF0000)
-          result = RC_INVALID_STATE; /* assume unknown chunk > 64KB is invalid */
+          /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+          chunk_result = RC_INVALID_STATE; /* assume unknown chunk > 64KB is invalid */
         break;
     }
 
-    progress.offset = next_chunk_offset;
-  } while (result == RC_OK && chunk_id != RC_RUNTIME_CHUNK_DONE);
+    if (progress.result == RC_OK)
+      progress.result = chunk_result;
 
-  if (result != RC_OK) {
+    progress.offset = next_chunk_offset;
+    progress.chunk_size_offset = serialized_size;
+  } while (progress.result == RC_OK && chunk_id != RC_RUNTIME_CHUNK_DONE);
+
+  if (progress.result != RC_OK) {
     rc_runtime_reset(runtime);
   }
   else {
@@ -1069,5 +1100,6 @@ int rc_runtime_deserialize_progress_sized(rc_runtime_t* runtime, const uint8_t* 
       rc_reset_richpresence_triggers(runtime->richpresence->richpresence);
   }
 
-  return result;
+  /* RustyNES patch 0001: rcheevos #554 (e9a6d58) */
+  return progress.result;
 }

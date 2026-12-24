@@ -1,0 +1,24 @@
+diff --git a/src/rc_client.c b/src/rc_client.c
+index 19a5d124ae1e..08fac1fa6201 100644
+--- a/src/rc_client.c
++++ b/src/rc_client.c
+@@ -4827,6 +4827,9 @@ static void rc_client_award_achievement_server_call(rc_client_award_achievement_
+   result = rc_api_init_award_achievement_request_hosted(&request, &api_params, &ach_data->client->state.host);
+   if (result != RC_OK) {
+     RC_CLIENT_LOG_ERR_FORMATTED(ach_data->client, "Error constructing unlock request for achievement %u: %s", ach_data->id, rc_error_str(result));
++    /* RustyNES patch 0015: ours, not upstream */
++    if (ach_data->scheduled_callback_data)
++      free(ach_data->scheduled_callback_data);
+     free(ach_data);
+     return;
+   }
+@@ -5511,6 +5514,9 @@ static void rc_client_submit_leaderboard_entry_server_call(rc_client_submit_lead
+   result = rc_api_init_submit_lboard_entry_request_hosted(&request, &api_params, &lboard_data->client->state.host);
+   if (result != RC_OK) {
+     RC_CLIENT_LOG_ERR_FORMATTED(lboard_data->client, "Error constructing submit leaderboard entry for leaderboard %u: %s", lboard_data->id, rc_error_str(result));
++    /* RustyNES patch 0015: ours, not upstream */
++    if (lboard_data->scheduled_callback_data)
++      free(lboard_data->scheduled_callback_data);
+     /* RustyNES patch 0006: rcheevos #570 (db8ca2e) */
+     free(lboard_data);
+     return;

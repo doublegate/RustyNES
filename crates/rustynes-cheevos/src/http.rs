@@ -162,13 +162,23 @@ impl HttpTransport {
             };
             let callback_data = done.callback_data as *mut c_void;
 
+            // rcheevos may look at the first byte of a body whose length is 0
+            // (v12.5.0 does, for every reply), and the pointer of an empty `Vec`
+            // is dangling: an empty reply crashed the process until v3.8.2. Hand
+            // it an empty C string instead.
+            let body = if done.body.is_empty() {
+                c"".as_ptr()
+            } else {
+                done.body.as_ptr().cast::<std::os::raw::c_char>()
+            };
             let response = ffi::rc_api_server_response_t {
-                body: done.body.as_ptr().cast::<std::os::raw::c_char>(),
+                body,
                 body_length: done.body.len(),
                 http_status_code: done.http_status_code,
             };
             // SAFETY: `cb` is a valid rcheevos completion callback; `response`
-            // borrows `done.body` which outlives this call.
+            // points at `done.body`, which outlives this call, or at a static
+            // empty string.
             if let Some(cb_fn) = cb {
                 cb_fn(&raw const response, callback_data);
             }

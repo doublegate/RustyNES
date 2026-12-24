@@ -96,6 +96,14 @@ mkdir -p "$out"
 # native `crates/rustynes-cheevos/src/ffi.rs` declares — MINUS the hardcore
 # toggle. Casual-only is STRUCTURAL: `_rc_client_set_hardcore_enabled` is
 # deliberately NOT exported, so DevTools cannot reach it through this module.
+#
+# Saving and restoring progress is not exported either (v3.8.2): the page has no
+# such feature. No caller loses anything: this prints nothing outside the native
+# crate and this comment,
+#   git grep -nE 'rc_client_((de)?serialize_progress|progress_size)'
+# To add the feature, export `_rc_client_progress_size` and the two `_sized`
+# functions. `_rc_client_deserialize_progress` must stay out: it takes no length
+# and reads past the end of a truncated blob.
 EXPORTS='[
   "_rc_client_create","_rc_client_destroy",
   "_rc_client_set_event_handler",
@@ -107,8 +115,6 @@ EXPORTS='[
   "_rc_client_get_rich_presence_message",
   "_rc_client_create_achievement_list","_rc_client_destroy_achievement_list",
   "_rc_client_get_user_game_summary",
-  "_rc_client_progress_size","_rc_client_serialize_progress_sized",
-  "_rc_client_deserialize_progress",
   "_rc_version_string",
   "_malloc","_free"
 ]'

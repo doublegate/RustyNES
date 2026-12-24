@@ -109,11 +109,11 @@ int rc_api_process_fetch_code_notes_server_response(rc_api_fetch_code_notes_resp
         note->author = last_author;
       }
       else {
-        if (!rc_json_get_required_string(&note->author, &response->response, &note_fields[1], "User"))
-          return RC_MISSING_VALUE;
+        /* RustyNES patch 0007: rcheevos #577 (8409479) */
+        rc_json_get_optional_string(&note->author, &response->response, &note_fields[1], "User", "");
 
         if (note->author == NULL) {
-          /* ensure we don't pass NULL out to client */
+          /* Deleted user. Ensure we don't pass NULL out to client */
           last_author = note->author = "";
           last_author_len = 0;
         } else {
@@ -123,6 +123,12 @@ int rc_api_process_fetch_code_notes_server_response(rc_api_fetch_code_notes_resp
       }
 
       ++note;
+    }
+
+    /* RustyNES patch 0002: rcheevos #553 (c0a3ebd) */
+    if (note < response->notes + response->num_notes) {
+      response->num_notes = (uint32_t)(note - response->notes);
+      return RC_INVALID_VALUE;
     }
   }
 

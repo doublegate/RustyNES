@@ -42,3 +42,7 @@ rustls.workspace = true
 # `android/app/build.gradle.kts`) and 32-bit glibc, where a hard-coded `i64`
 # would shift every later field and grow the struct.
 libc = "0.2.192"
+
+# `tests/vendored_tree.rs` hashes the vendored C against the upstream release.
+[dev-dependencies]
+sha2.workspace = true

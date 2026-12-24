@@ -5,28 +5,7 @@
 #include <math.h>
 #include <string.h>
 
-static int rc_parse_operand_func_call(rc_operand_t* self, const char** memaddr) {
-  const char* aux = *memaddr;
-
-  if (*aux++ != '@') {
-    return RC_INVALID_FUNC_OPERAND;
-  }
-
-  if (!isalpha((unsigned char)*aux)) {
-    return RC_INVALID_FUNC_OPERAND;
-  }
-
-  while (isalnum((unsigned char)*aux) || *aux == '_') {
-    aux++;
-  }
-
-  self->type = RC_OPERAND_FUNC;
-  self->size = RC_MEMSIZE_32_BITS;
-  self->memref_access_type = RC_OPERAND_ADDRESS;
-  *memaddr = aux;
-  return RC_OK;
-}
-
+/* RustyNES patch 0014: rcheevos #595 (5af87f6) */
 static int rc_parse_operand_variable(rc_operand_t* self, const char** memaddr, rc_parse_state_t* parse) {
   const char* aux = *memaddr;
   size_t i;
@@ -147,7 +126,8 @@ int rc_parse_operand(rc_operand_t* self, const char** memaddr, rc_parse_state_t*
 
   switch (*aux) {
     case 'h': case 'H': /* hex constant */
-      if (aux[2] == 'x' || aux[2] == 'X') {
+      /* RustyNES patch 0013: rcheevos #588 (1d15e5c) */
+      if (aux[1] != '\0' && (aux[2] == 'x' || aux[2] == 'X')) {
         /* H0x1234 is a typo - either H1234 or 0xH1234 was probably meant */
         return RC_INVALID_CONST_OPERAND;
       }
@@ -278,14 +258,7 @@ int rc_parse_operand(rc_operand_t* self, const char** memaddr, rc_parse_state_t*
 
       aux = end;
       break;
-
-    case '@':
-      ret = rc_parse_operand_func_call(self, &aux);
-
-      if (ret < 0)
-        return ret;
-
-      break;
+  /* RustyNES patch 0014: rcheevos #595 (5af87f6) */
   }
 
   *memaddr = aux;
@@ -318,6 +291,9 @@ int rc_operands_are_equal(const rc_operand_t* left, const rc_operand_t* right) {
       return (left->value.num == right->value.num);
     case RC_OPERAND_FP:
       return (left->value.dbl == right->value.dbl);
+    /* RustyNES patch 0014: rcheevos #595 (5af87f6) */
+    case RC_OPERAND_FUNC: /* this feature was never actualized - value struct will be uninitialized */
+      return 0;
     case RC_OPERAND_RECALL:
       if (left->memref_access_type != right->memref_access_type)
         return 0;
@@ -331,6 +307,8 @@ int rc_operands_are_equal(const rc_operand_t* left, const rc_operand_t* right) {
             return 0;
           break; /* fallthrough to memref comparison */
       }
+      /* RustyNES patch 0014: rcheevos #595 (5af87f6) */
+      /* fallthrough to memref comparison */
     default:
       break;
   }
