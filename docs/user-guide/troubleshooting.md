@@ -221,7 +221,10 @@ Close the game first. Then it depends on the reason, which the message ends with
 After a movie, TAStudio, a ghost race or a netplay session, the battery save of
 the game is not written until the game is loaded again (v3.8.0). Those sessions
 start from their own copy of the cartridge's memory, and writing it back would
-replace your save. Load the game again (File ▸ Open Recent) before playing on.
+replace your save. Load the game again (File ▸ Open Recent) before playing on,
+or use **Power Cycle** (`F3`), which brings your own save back from v3.8.2 on.
+Reset does not: the game goes on from the movie's progress after it, and its next
+save would put that over yours.
 On the desktop, a movie, TAStudio or netplay session is refused, with the
 reason, when the save could not be written first, for example on a full disk.
 The browser works differently: starting a movie there sends the save to the

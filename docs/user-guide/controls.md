@@ -229,7 +229,8 @@ closed.
 
 A movie runs the game on its own save memory, not yours. After recording or
 playing one, the status bar shows **Saving is off: load the game again**:
-nothing the game saves is kept until you load the game again (see
+nothing the game saves is kept until you press **Power Cycle** (from v3.8.2)
+or load the game again (see
 [Menu reference → Status bar](./menus.md#status-bar)). Before the movie starts
 your own save is written to disk; if that cannot be done, the movie is refused
 with the reason. A movie records the Settings → Emulation hardware options,

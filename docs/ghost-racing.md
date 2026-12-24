@@ -109,8 +109,8 @@ To give someone a run, use **Save last run...** and send both files.
 Your own settings are back as soon as the race is over. Before a race starts your
 game's save is written, and the race never touches the file; if the save cannot be
 written, the race does not start. The game then goes on from the race's save
-memory, so nothing more is saved until you load the game again, which brings your
-own save back. The status bar says **Saving is off: load the game again** for as
+memory, so nothing more is saved until you use Power Cycle (since v3.8.2) or load the
+game again, which brings your own save back. The status bar says **Saving is off: load the game again** for as
 long as that is so. A movie recording or playback, and
 TAStudio, do the same.
 

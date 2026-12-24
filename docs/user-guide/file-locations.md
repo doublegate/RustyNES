@@ -176,7 +176,8 @@ directory. It keeps everything in the browser's own storage for the site:
   From v2.9.7 to v3.7.6, playing online or recording or playing a movie
   wrote an empty save (or the movie's) over the stored one within about a
   second. From v3.8.0 the stored save is left alone during those; after a
-  movie, load the game again to go on saving (the status bar says so). This
+  movie, load the game again (or, from v3.8.2, use Power Cycle) to go on
+  saving (the status bar says so). This
   was tried in Chromium only.
 - Where `IndexedDB` is unavailable (some private-browsing modes), both fall
   back to `localStorage`.

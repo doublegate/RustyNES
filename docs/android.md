@@ -130,6 +130,13 @@ and rendering decisions (UniFFI bridge plus the hybrid wgpu/Compose host).
   during a movie (`np_*` return `Netplay`). Existing error variants, so the
   generated bindings are unchanged; the hosts should grey the controls to match.
   The desktop's rule (`docs/frontend.md`, "Session lockout"). Shared with iOS.
+- **A session never reaches the player's save (v2.9.0; disks from v3.8.2).** While
+  a movie or netplay session has the console, and after it, `battery_ram` reports
+  the save RAM from before it, and since v3.8.2 `disk_image_bytes`,
+  `disk_is_dirty` and `clear_disk_dirty` answer for the disk from before it too;
+  until then a movie played on a disk game had its disk stored over the
+  player's. The game gets its own save back, and saving goes on, at the next load
+  or (v3.8.2) at a `power_cycle` once the session has ended. Shared with iOS.
   **v3.5.0:** an FDS disk swap (`set_disk_side`) and a Vs. coin (`insert_coin`)
   are refused too, during a netplay session (`Netplay`) and during playback
   (`Movie`), and allowed during a recording, which records them (`.rnm` format

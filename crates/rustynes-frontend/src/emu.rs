@@ -1174,10 +1174,16 @@ pub struct EmuCore {
     #[cfg(any(target_arch = "wasm32", test))]
     pub web_battery: crate::web_battery::WebBattery,
     /// v3.8.0 — a session (a movie, `TAStudio`, netplay, a race) took the save RAM
-    /// from a game whose saves were being kept, and it has not been loaded again
-    /// ([`Self::saving_is_off`]).
+    /// from a game whose saves were being kept, and it has not been given back
+    /// ([`Self::saving_is_off`]). v3.8.2: what it takes to give it back
+    /// ([`Self::power_cycle_console`]).
     #[cfg(not(target_arch = "wasm32"))]
-    save_let_go: bool,
+    save_let_go: Option<SaveLetGo>,
+    /// v3.8.2 — the console as it was when the FDS disk was last written for a
+    /// session about to start ([`Self::flush_battery_now`]): the player's own
+    /// disk, which the session's writes then replace.
+    #[cfg(not(target_arch = "wasm32"))]
+    fds_before: Option<Vec<u8>>,
     /// v1.2.0 (T-110-E2) — Lua `emu.setInput` per-port button override, applied
     /// at the next [`Self::latch`] (the deterministic late-latch point, the same
     /// place a real keypress enters) then consumed (one-shot per command).
@@ -1229,6 +1235,18 @@ struct FdsSave {
     /// The last write failed: write at the next check even if the disk is
     /// clean (its dirty latch was cleared when that write's copy was taken).
     retry: bool,
+}
+
+/// v3.8.2 — the player's save while a session has the console: the bindings
+/// [`EmuCore::release_battery_for_session`] took off it, and what they held.
+/// The battery's bytes are its policy's baseline, since a session starts only
+/// once they were written.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct SaveLetGo {
+    battery: Option<crate::battery_save::BatterySave>,
+    /// The disk's binding, and a snapshot of the console with the disk in it.
+    disk: Option<(FdsSave, Vec<u8>)>,
 }
 
 /// v2.9.9 (NF-16) — a copy of the FDS disk taken under the emu lock, to be
@@ -1609,7 +1627,8 @@ impl EmuCore {
         self.end_movie_session();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.save_let_go = false;
+            self.save_let_go = None;
+            self.fds_before = None;
         }
         self.nes = None;
         self.dual = None;
@@ -1743,7 +1762,9 @@ impl EmuCore {
             #[cfg(any(target_arch = "wasm32", test))]
             web_battery: crate::web_battery::WebBattery::new(),
             #[cfg(not(target_arch = "wasm32"))]
-            save_let_go: false,
+            save_let_go: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            fds_before: None,
             #[cfg(feature = "scripting")]
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
@@ -3330,7 +3351,8 @@ impl EmuCore {
     #[must_use]
     pub fn attach_battery(&mut self, data_dir: Option<&std::path::Path>) -> Option<String> {
         self.battery = None;
-        self.save_let_go = false;
+        self.save_let_go = None;
+        self.fds_before = None;
         let (Some(dir), Some(nes)) = (data_dir, self.nes.as_mut()) else {
             return None;
         };
@@ -3441,6 +3463,14 @@ impl EmuCore {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.save_unwritten = !(self.flush_battery(true) & self.flush_fds_now());
+            // v3.8.2 — the disk is about to be the session's. There is no way
+            // to put another disk image into a running console, but a snapshot
+            // carries it.
+            self.fds_before = self.fds_save.as_ref().and(self.nes.as_ref()).map(|nes| {
+                let mut out = Vec::new();
+                nes.snapshot_core_into_slim(&mut out);
+                out
+            });
         }
         #[cfg(target_arch = "wasm32")]
         if let Some(write) = self.web_battery_due(true) {
@@ -3549,26 +3579,120 @@ impl EmuCore {
         // a movie replayed on a disk game wrote the movie's saves over the
         // player's file. `fds_disk_sha256` stays: it is the save identity.
         #[cfg(not(target_arch = "wasm32"))]
-        let released = self.battery.take().is_some() | self.fds_save.take().is_some();
+        let released = {
+            let battery = self.battery.take();
+            // Without the snapshot (no session start took one) the disk cannot
+            // be given back, and only a load does it.
+            let bound = self.fds_save.take();
+            let released = battery.is_some() || bound.is_some();
+            if released {
+                let disk = bound.zip(self.fds_before.take());
+                self.save_let_go = Some(SaveLetGo { battery, disk });
+            }
+            released
+        };
         // v2.9.7 — the browser record likewise. A read still in flight is
         // discarded when it lands, so it cannot overwrite the session's RAM.
         #[cfg(target_arch = "wasm32")]
         let released = self.web_battery.release();
         if released {
             let note = "rustynes: battery saving paused for this session (movie, TAStudio \
-                        or netplay); reload the ROM to resume";
+                        or netplay); once it has ended, Power Cycle or reload the ROM to resume";
             #[cfg(not(target_arch = "wasm32"))]
-            {
-                eprintln!("{note}");
-                self.save_let_go = true;
-            }
+            eprintln!("{note}");
             #[cfg(target_arch = "wasm32")]
             crate::wasm_io::log(note);
         }
     }
 
-    /// v3.8.0 — nothing the game saves is being kept, until it is loaded again: a
-    /// session (a movie, `TAStudio`, netplay, a race) took its save RAM. It
+    /// v3.8.2 — whether a session still has the console: a movie, a race,
+    /// `TAStudio`, or, as the caller says, netplay.
+    const fn session_has_console(&self, netplay: bool) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let racing = self.race.is_active();
+        #[cfg(target_arch = "wasm32")]
+        let racing = false;
+        let movie = self.movie.is_playing() || self.movie.is_recording();
+        netplay || racing || movie || self.tas_session_active
+    }
+
+    /// v3.8.2 — power-cycle the console, and give the game its own save back if
+    /// a session that has ended left it with another's
+    /// ([`Self::saving_is_off`]). Returns whether it did, so saving is on again.
+    ///
+    /// # Why here, and nowhere sooner
+    ///
+    /// When a movie ends, the game runs on in the movie's progress: its work RAM
+    /// holds the movie's score, items and place. Binding the player's file at
+    /// that moment, even with the player's bytes put back into the save RAM,
+    /// would have the game's next save write that progress over the player's
+    /// own. A soft reset is no cure, since work RAM outlives it. Only a console
+    /// that starts from nothing holds nothing of the movie, which until v3.8.2
+    /// meant loading the game again. A power cycle is the same start, so it may
+    /// do the same: the save RAM as it was written when the session began, the
+    /// disk as it was then, and the rewind buffer emptied, because a step back
+    /// into the movie would bring its save RAM with it.
+    ///
+    /// A cabinet has no save (`Self::attach_battery`), and nothing here.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn power_cycle_console(&mut self, netplay: bool) -> bool {
+        let taken = if self.session_has_console(netplay) {
+            None
+        } else {
+            self.save_let_go.take()
+        };
+        let Some(nes) = self.nes.as_mut() else {
+            return false;
+        };
+        let Some(SaveLetGo { battery, disk }) = taken else {
+            nes.power_cycle();
+            return false;
+        };
+        // The disk, first: a power cycle leaves it in the drive as it is.
+        let had_disk = nes.disk_side_count() != 0;
+        let disk_back = match &disk {
+            Some((_, before)) => nes.restore(before).is_ok(),
+            None => !had_disk,
+        };
+        nes.power_cycle();
+        // The battery, second: a power cycle keeps the RAM it finds.
+        let ram_back = battery
+            .as_ref()
+            .is_none_or(|save| nes.load_save_data(save.baseline()));
+        if !(disk_back && ram_back) {
+            // Neither can fail for this console's own bytes. If one does, the
+            // save stays let go and the status bar goes on saying so.
+            self.save_let_go = Some(SaveLetGo { battery, disk });
+            return false;
+        }
+        nes.clear_save_data_dirty();
+        nes.rewind_clear();
+        self.battery = battery;
+        self.fds_save = disk.map(|(save, _)| save);
+        true
+    }
+
+    /// v3.8.2 — [`Self::power_cycle_console`] in the browser, where the save is
+    /// read back from its record as after a load: returns the ROM hash to read
+    /// when there is one, and production waits until
+    /// [`Self::restore_web_battery`] delivers it.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn web_power_cycle_console(&mut self, netplay: bool) -> Option<[u8; 32]> {
+        let back = self.web_saving_is_off() && !self.session_has_console(netplay);
+        let nes = self.nes.as_mut()?;
+        nes.power_cycle();
+        if !back {
+            return None;
+        }
+        // The cycle kept the session's save RAM. With no record in the store
+        // the game starts as one never saved to, as a load has it.
+        nes.clear_save_data();
+        nes.rewind_clear();
+        self.web_battery.begin(nes)
+    }
+
+    /// v3.8.0 — nothing the game saves is being kept, until it is loaded again (or,
+    /// v3.8.2, power-cycled once the session is over): a session (a movie, `TAStudio`, netplay, a race) took its save RAM. It
     /// outlasts the session, as a movie that has played to its end leaves its own
     /// save RAM behind. The status bar says so for as long as it holds.
     // Not const in the browser, so not here either.
@@ -3577,7 +3701,7 @@ impl EmuCore {
     pub fn saving_is_off(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.save_let_go
+            self.save_let_go.is_some()
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -5963,10 +6087,164 @@ pub(crate) mod tests {
             assert!(!core.movie.is_playing(), "it has ended by itself");
             assert_eq!(core.saving_is_off(), battery, "after its end");
             load(&mut core, &rom);
-            core.save_let_go = true;
+            core.save_let_go = Some(SaveLetGo {
+                battery: None,
+                disk: None,
+            });
             core.clear_rom();
             assert!(!core.saving_is_off(), "closed");
         }
+    }
+
+    /// v3.8.2: after a movie, a power cycle gives the game its own save back and
+    /// saving goes on. Not while the movie plays, nor while `TAStudio` or netplay
+    /// has the console, and no movie byte reaches the file by any of it: not the
+    /// movie's save RAM, and not a step back into the movie.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_power_cycle_after_a_movie_brings_saving_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let rom = battery_rom();
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&rom).unwrap());
+        assert!(core.attach_battery(Some(dir.path())).is_none());
+        let path = core.battery.as_ref().unwrap().path().to_path_buf();
+        let nes = core.nes.as_mut().unwrap();
+        nes.enable_rewind();
+        nes.sram_mut()[0x10] = 0x77; // the player's; the program never writes it
+        let mut movie = rustynes_core::MovieRecorder::power_on(nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 3];
+        assert!(core.start_sandboxed_session(|core| {
+            let nes = core.nes.as_mut().unwrap();
+            core.movie.start_playback(nes, movie).is_ok()
+        }));
+        let players = std::fs::read(&path).unwrap();
+        assert_eq!(players[0x10], 0x77);
+        let live = |core: &EmuCore| core.nes.as_ref().unwrap().sram()[0x10];
+
+        assert!(!core.power_cycle_console(false), "the movie plays");
+        assert!(core.saving_is_off());
+        for _ in 0..6 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        assert!(!core.movie.is_playing(), "it has ended by itself");
+        core.nes.as_mut().unwrap().sram_mut()[0x10] = 0x11; // the movie's
+        assert!(!core.power_cycle_console(true), "netplay has the console");
+        core.tas_session_active = true;
+        assert!(!core.power_cycle_console(false), "TAStudio has it");
+        core.tas_session_active = false;
+        assert!(core.saving_is_off() && core.battery_due_write().is_none());
+        assert_eq!(live(&core), 0x11, "a cycle keeps the RAM it finds");
+        assert_ne!(core.nes.as_ref().unwrap().rewind_len(), 0, "fixture");
+
+        assert!(core.power_cycle_console(false));
+        assert!(!core.saving_is_off());
+        assert_eq!(live(&core), 0x77, "the player's save");
+        assert_eq!(core.nes.as_ref().unwrap().rewind_len(), 0);
+        assert!(core.flush_battery_now());
+        assert_eq!(std::fs::read(&path).unwrap(), players, "and the file's");
+        core.nes.as_mut().unwrap().sram_mut()[0x10] = 0x78;
+        assert!(core.flush_battery_now());
+        assert_eq!(std::fs::read(&path).unwrap()[0x10], 0x78, "saving goes on");
+        // Nothing was let go, so another cycle is a plain one.
+        assert!(!core.power_cycle_console(false));
+        assert_eq!(live(&core), 0x78);
+    }
+
+    /// v3.8.2: the same for a disk game, whose save is the disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_power_cycle_after_a_session_brings_the_disk_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let nes = Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+        let pristine = *nes.rom_sha256();
+        let mut core = EmuCore::new();
+        core.set_nes(nes);
+        core.bind_fds_save(Some(pristine), Some(dir.path()));
+        run_until_disk_dirty(core.nes.as_mut().unwrap());
+        let players = core.nes.as_ref().unwrap().disk_image_bytes();
+        assert!(core.start_sandboxed_session(|_| true));
+        let path = core
+            .save_let_go
+            .as_ref()
+            .unwrap()
+            .disk
+            .as_ref()
+            .unwrap()
+            .0
+            .path
+            .clone();
+        // The session's disk: a movie brings one in its start state.
+        let mut other = synthetic_fds_disk();
+        *other.last_mut().unwrap() = 0x5A;
+        let mut theirs = Nes::from_disk(&other, &disk_writing_fds_bios()).unwrap();
+        theirs.set_rom_identity(pristine);
+        core.nes
+            .as_mut()
+            .unwrap()
+            .restore(&theirs.snapshot())
+            .unwrap();
+        // Not `assert_eq!` on a disk: a failure would print all of it.
+        let live = |core: &EmuCore| core.nes.as_ref().unwrap().disk_image_bytes();
+        assert!(live(&core) != players, "fixture: the session's own disk");
+
+        assert!(core.power_cycle_console(false));
+        assert!(!core.saving_is_off());
+        assert!(live(&core) == players, "the player's disk");
+        // Work the panels queued for this game (`after_ui::For::Game`) is still its own.
+        assert_eq!(*core.nes.as_ref().unwrap().rom_sha256(), pristine);
+        assert!(core.flush_battery_now());
+        assert!(std::fs::read(&path).unwrap() == players);
+        run_until_disk_dirty(core.nes.as_mut().unwrap());
+        assert!(core.fds_due_write(true).is_some(), "saving goes on");
+    }
+
+    /// v3.8.2: a disk save that must be left as it is (`FdsBoot::keep_save`) is not
+    /// bound, and the Power Cycle that follows a session does not bind it either.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_power_cycle_does_not_bind_a_save_that_is_kept_as_it_is() {
+        let nes = Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+        let pristine = *nes.rom_sha256();
+        let mut core = EmuCore::new();
+        core.set_nes(nes);
+        core.bind_fds_save(Some(pristine), None);
+        assert!(core.start_sandboxed_session(|_| true));
+        assert!(!core.power_cycle_console(false), "nothing to give back");
+        run_until_disk_dirty(core.nes.as_mut().unwrap());
+        assert!(core.fds_due_write(true).is_none());
+    }
+
+    /// v3.8.2: and in the browser, where the save is read back from its record
+    /// and the game waits for it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_power_cycle_after_a_session_reads_the_browser_save_again() {
+        let rom = crate::web_battery::tests::rom(true);
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&rom).unwrap());
+        let sha = core.begin_web_battery().expect("persists");
+        assert!(core.restore_web_battery(sha, Ok(None)).is_none());
+        assert_eq!(core.web_power_cycle_console(false), None, "bound");
+        core.nes.as_mut().unwrap().sram_mut()[0x10] = 0x77;
+        let store = core.web_battery_due(true).expect("unsaved");
+        let stored = store.bytes().to_vec();
+        assert!(core.web_battery_written(store, true).is_none());
+        assert!(core.web_battery.release());
+        core.nes.as_mut().unwrap().sram_mut()[0x10] = 0x11; // the session's
+
+        assert_eq!(core.web_power_cycle_console(true), None, "netplay");
+        assert!(core.web_saving_is_off());
+        assert_eq!(core.web_power_cycle_console(false), Some(sha));
+        assert!(core.web_battery.is_pending(), "the game waits for the read");
+        assert_eq!(
+            core.nes.as_ref().unwrap().sram()[0x10],
+            0,
+            "never the session's"
+        );
+        assert!(core.restore_web_battery(sha, Ok(Some(stored))).is_none());
+        assert_eq!(core.nes.as_ref().unwrap().sram()[0x10], 0x77);
+        assert!(!core.web_saving_is_off());
     }
 
     /// A session that fails to start (a movie for another ROM) changes nothing,
