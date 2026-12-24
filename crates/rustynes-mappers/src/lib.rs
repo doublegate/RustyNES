@@ -783,7 +783,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             } else {
                 let m021_vrc4 = Vrc4::new(prg_rom, chr_rom, h.mapper_id, h.submapper, h.mirroring)
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
-                Box::new(m021_vrc4)
+                Box::new(m021_vrc4.with_wram_control())
             }
         }
         22 => {

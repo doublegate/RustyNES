@@ -1335,6 +1335,17 @@ write on a line its board leaves unconnected aliases the register it would on
 the board; submapper 0 keeps the OR of both candidate lines
 (`vrc4_explicit_submapper_ignores_unconnected_lines`, review of #713).
 
+**VRC4 WRAM control (v3.8.2, `T-VRC4-SWAP-WRAM`).** Bit 0 of chip `$9002`: "When
+'W' is clear: the 8 KiB page at $6000 is open bus, and WRAM content cannot be read
+nor written" (`VRC2_and_VRC4`). The bit used to be dropped and the RAM always
+answered. It is obeyed where the header names a VRC4: mapper 21, and 23 and 25 with
+NES 2.0 submapper 1 or 2. Without a submapper 23 and 25 may be a VRC2, which has no
+such register, so their RAM stays on the bus. The page does not give the bit's
+power-on value; it starts clear, as the chip's other registers do here. The clones
+built on this core (27, 183, 252, 266, 298, 529, 530) are not on the page and keep the
+RAM. A save state from before loads with the bit set. The other half of the ticket,
+which register holds the swap mode, was done in v3.7.4 (above).
+
 **VRC4 IRQ mode bit, corrected (v3.2.0).** `m021_vrc4.rs` (mappers 21, 23,
 25) read bit 2 of the IRQ control register the wrong way round: `VRC_IRQ`
 gives "IRQ Mode (1 = cycle mode, 0 = scanline mode)", and VRC6 and VRC7 had it

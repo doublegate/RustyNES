@@ -52,8 +52,10 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// saved one (core audit v2.9.2 AUD-02). **v2** appends the PRG-RAM, then the
 /// CHR-RAM when present. Since v2.9.8 (ADR 0042)
 /// `load_state` reads v2 only and refuses a v1 blob, which it used to load
-/// with the RAM left untouched.
-const VRC4_SECTION_VERSION: u8 = 2;
+/// with the RAM left untouched. **v3** (v3.8.2) puts the register's W bit beside
+/// the swap mode, as bit 1 of that byte; a v2 blob, from a build where the RAM
+/// always answered, loads with W set.
+const VRC4_SECTION_VERSION: u8 = 3;
 
 fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
     let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
@@ -143,6 +145,14 @@ pub struct Vrc4 {
     prg_lo: u8,
     prg_mid: u8,
     prg_swap: bool, // PRG mode: $9002 bit 1 swaps $8000/$C000.
+    /// `$9002` bit 0, "WRAM Control" (v3.8.2, `T-VRC4-SWAP-WRAM`): while it is
+    /// clear, "the 8 KiB page at $6000 is open bus, and WRAM content cannot be
+    /// read nor written" (`VRC2_and_VRC4`). Kept on every board, obeyed with
+    /// [`Self::wram_control`].
+    wram_enabled: bool,
+    /// Whether the board is known to obey `wram_enabled`
+    /// ([`Self::with_wram_control`]). Fixed by the header, so not in a state.
+    wram_control: bool,
     chr: [u8; 8],
     /// CHR bank bit 8 of each slot, bit `n` for slot `n` (v3.8.0). "VRC4 has 5
     /// high bits of CHR select" (`VRC2_and_VRC4`); the fifth matters above
@@ -207,6 +217,8 @@ impl Vrc4 {
             prg_lo: 0,
             prg_mid: 1,
             prg_swap: false,
+            wram_enabled: false,
+            wram_control: false,
             chr: [0; 8],
             chr_bit8: 0,
             mirroring,
@@ -238,6 +250,25 @@ impl Vrc4 {
             _ => 0,
         };
         bank * PRG_BANK_8K + (addr as usize & 0x1FFF)
+    }
+
+    /// The board as mapper 21, 23 or 25 names it: a VRC4's W bit decides whether
+    /// the RAM at `$6000-$7FFF` is on the bus (v3.8.2, `T-VRC4-SWAP-WRAM`).
+    ///
+    /// Mapper 21 is a VRC4 always; 23 and 25 are when an NES 2.0 submapper 1 or 2
+    /// names one (the page's variant tables). Without that they may be a VRC2,
+    /// which has no such register: its boards with RAM keep it on the bus, and a
+    /// game for one never sets the bit. The clones built on this core do not ask
+    /// for this, as the page is not about them.
+    #[must_use]
+    pub(crate) const fn with_wram_control(mut self) -> Self {
+        self.wram_control = matches!((self.mapper_id, self.submapper), (21, _) | (23 | 25, 1 | 2));
+        self
+    }
+
+    /// Whether the RAM at `$6000-$7FFF` is on the bus.
+    const fn wram_answers(&self) -> bool {
+        self.wram_enabled || !self.wram_control
     }
 
     fn chr_offset(&self, addr: u16) -> usize {
@@ -305,8 +336,15 @@ impl Mapper for Vrc4 {
         MapperCaps::CYCLE_IRQ
     }
 
+    fn cpu_read_unmapped(&self, addr: u16) -> bool {
+        (0x4020..=0x5FFF).contains(&addr)
+            || ((0x6000..=0x7FFF).contains(&addr) && !self.wram_answers())
+    }
+
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
+            // The bus answers for itself while `cpu_read_unmapped` says so.
+            0x6000..=0x7FFF if !self.wram_answers() => 0,
             // T-60-003b (2026-05-17): VRC4 carts (Konami's mid-life
             // mappers — Ganbare Goemon 2, Wai Wai World, etc.) expose
             // 8KB battery-backed WRAM at $6000-$7FFF. Pre-fix returned
@@ -324,6 +362,9 @@ impl Mapper for Vrc4 {
         // T-60-003b (2026-05-17): WRAM at $6000-$7FFF (paired with the
         // read fix above).
         if (0x6000..=0x7FFF).contains(&addr) {
+            if !self.wram_answers() {
+                return;
+            }
             let len = self.prg_ram.len();
             self.prg_ram[(addr - 0x6000) as usize % len] = value;
             return;
@@ -353,7 +394,10 @@ impl Mapper for Vrc4 {
                         _ => Mirroring::SingleScreenB,
                     };
                 }
-                (false, true) => self.prg_swap = (value & 0x02) != 0,
+                (false, true) => {
+                    self.prg_swap = (value & 0x02) != 0;
+                    self.wram_enabled = (value & 0x01) != 0;
+                }
                 (true, _) => {}
             },
             0xA000 => self.prg_mid = value & 0x1F,
@@ -465,6 +509,10 @@ impl Mapper for Vrc4 {
             .push(("PRG_mid".into(), format!("{:#04x}", self.prg_mid)));
         info.prg_banks
             .push(("swap".into(), format!("{}", self.prg_swap)));
+        if self.wram_control {
+            info.extra
+                .push(("wram".into(), format!("{}", self.wram_enabled)));
+        }
         for i in 0..self.chr.len() {
             info.chr_banks
                 .push((format!("CHR{i}"), format!("{:#04x}", self.chr_bank(i))));
@@ -489,7 +537,7 @@ impl Mapper for Vrc4 {
         out.push(VRC4_SECTION_VERSION);
         out.push(self.prg_lo);
         out.push(self.prg_mid);
-        out.push(u8::from(self.prg_swap));
+        out.push(u8::from(self.prg_swap) | (u8::from(self.wram_enabled) << 1));
         out.extend_from_slice(&self.chr);
         out.push(self.mirroring as u8);
         out.push(self.irq_latch);
@@ -514,10 +562,10 @@ impl Mapper for Vrc4 {
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let scalar_len = 1 + 1 + 1 + 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 1;
         let version = data.first().copied().unwrap_or(0);
-        // Only the current layout is read (v2.9.8, ADR 0042). A v1 blob, which
-        // stopped before the RAM block, is refused rather than loaded with the
-        // RAM left as it was.
-        if version != VRC4_SECTION_VERSION {
+        // A v1 blob, which stopped before the RAM block, is refused rather than
+        // loaded with the RAM left as it was (v2.9.8, ADR 0042). v2 and v3 have one
+        // length.
+        if !matches!(version, 2 | VRC4_SECTION_VERSION) {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let ram_len = self.ram_block_len();
@@ -554,7 +602,13 @@ impl Mapper for Vrc4 {
         }
         self.prg_lo = data[1];
         self.prg_mid = data[2];
-        self.prg_swap = data[3] != 0;
+        if version == 2 {
+            self.prg_swap = data[3] != 0;
+            self.wram_enabled = true;
+        } else {
+            self.prg_swap = data[3] & 1 != 0;
+            self.wram_enabled = data[3] & 2 != 0;
+        }
         self.chr.copy_from_slice(&data[4..12]);
         self.mirroring = mirroring;
         self.irq_latch = data[13];
@@ -754,6 +808,66 @@ mod tests {
 
     /// v2.9.8 (ADR 0042): a v1 blob (no RAM tail, written through v2.9.1)
     /// is refused. Until then it loaded and left the RAM as it was.
+    /// v3.8.2 (`T-VRC4-SWAP-WRAM`): `$9002` bit 0 puts the RAM on the bus
+    /// (`VRC2_and_VRC4`, "PRG Swap Mode/WRAM control"), on the boards known to
+    /// carry a VRC4, through each one's own address lines.
+    #[test]
+    fn vrc4_wram_is_open_bus_until_the_w_bit_is_set() {
+        for (mapper, sub, reg2) in [
+            (21u16, 1u8, 0x9004u16),
+            (21, 2, 0x9080),
+            (21, 0, 0x9004),
+            (23, 1, 0x9002),
+            (23, 2, 0x9008),
+            (25, 1, 0x9001),
+            (25, 2, 0x9004),
+        ] {
+            let mut m = Vrc4::new(synth(32), synth_chr(128), mapper, sub, Mirroring::Vertical)
+                .unwrap()
+                .with_wram_control();
+            let what = format!("{mapper}/{sub}");
+            assert!(m.cpu_read_unmapped(0x6000) && m.cpu_read_unmapped(0x7FFF));
+            m.cpu_write(0x6000, 0x11);
+            m.cpu_write(reg2, 0x01);
+            assert!(!m.cpu_read_unmapped(0x6000), "{what}: W set");
+            assert_eq!(m.cpu_read(0x6000), 0, "{what}: the write was not taken");
+            m.cpu_write(0x6000, 0x5A);
+            // The swap mode alone, W clear: off the bus, and kept.
+            m.cpu_write(reg2, 0x02);
+            m.cpu_write(0x6000, 0x22);
+            assert!(m.cpu_read_unmapped(0x6000) && m.prg_swap, "{what}");
+            assert!(!m.cpu_read_unmapped(0x8000), "{what}: PRG stays");
+            m.cpu_write(reg2, 0x03);
+            assert_eq!(m.cpu_read(0x6000), 0x5A, "{what}: kept");
+            let set = m.save_state();
+            m.cpu_write(reg2, 0x00);
+            m.load_state(&set).unwrap();
+            assert!(
+                !m.cpu_read_unmapped(0x6000) && m.prg_swap,
+                "{what}: v3, set"
+            );
+
+            // The bit is in the state, and one from before it has the RAM.
+            m.cpu_write(reg2, 0x02);
+            let mut state = m.save_state();
+            m.cpu_write(reg2, 0x01);
+            m.load_state(&state).unwrap();
+            assert!(m.cpu_read_unmapped(0x6000) && m.prg_swap, "{what}: v3");
+            (state[0], state[3]) = (2, 1);
+            m.load_state(&state).unwrap();
+            assert!(!m.cpu_read_unmapped(0x6000) && m.prg_swap, "{what}: v2");
+        }
+        // A VRC2, or a header that does not say which: no W bit to wait for.
+        for (mapper, sub) in [(23u16, 0u8), (23, 3), (25, 0), (25, 3)] {
+            let mut m = Vrc4::new(synth(32), synth_chr(128), mapper, sub, Mirroring::Vertical)
+                .unwrap()
+                .with_wram_control();
+            m.cpu_write(0x6000, 0x5A);
+            assert!(!m.cpu_read_unmapped(0x6000), "{mapper}/{sub}");
+            assert_eq!(m.cpu_read(0x6000), 0x5A, "{mapper}/{sub}");
+        }
+    }
+
     #[test]
     fn vrc4_v1_blob_is_refused() {
         let mut m = Vrc4::new(synth(8), synth_chr(8), 21, 0, Mirroring::Vertical).unwrap();
