@@ -186,6 +186,10 @@ is itself a result — it confirms the R1 change is localized to the scheduler.
 
 ### `mapper_dispatch` — `Box<dyn Mapper>::cpu_read`, per 1024 reads
 
+*Correction (v3.8.2):* these reads go to the register space and PRG-RAM only
+(`$4020-$6C15`). The ROM window has a group of its own since
+(`docs/performance.md`, "What two of these rows did not measure").
+
 | Mapper | Time / 1024 reads | Notes |
 |---|---|---|
 | NROM (0) | 1.67 µs | baseline; no banking logic |

@@ -326,6 +326,23 @@ accuracy machinery, doing its job.
 | `spectral::blip_square_wave_0_1s_ntsc` | `rustynes-apu`   | ~611 µs per 0.1 s NTSC audio (~179k samples) | BLEP synthesis ≈ 164× realtime; ~3.4 ns/sample. |
 | `spectral::blip_silence_0_1s_ntsc`     | `rustynes-apu`   | ~593 µs | Drain-path baseline. |
 
+> **What two of these rows did not measure (v3.8.2, S3.4).** `mapper_dispatch`
+> was described as reading `$4020-$FFFF`. Its 1,024 reads, eleven bytes apart from
+> `$4020`, end at `$6C15`: 742 of them hit the register space and 282 PRG-RAM,
+> and none ROM, which is what a game reads most. `ppu_tick_one_frame` never turned
+> rendering on, so no background or sprite was ever fetched, shifted or drawn.
+> Both keep their names and their numbers, here and in every later table. New
+> beside them: `mapper_dispatch_prg_rom_read` (about 256 reads in each 8 KiB
+> window from `$8000`), and `ppu_tick_one_frame_rendering` and
+> `ppu_tick_one_frame_rendering_fast` (background and 64 sprites, through the
+> general and the fast dot path). Each prints what it reached (reads per window,
+> each of which must return more than one value; background and sprite pixels
+> drawn, 30,720 and 2,048) and panics at zero. That check paid for itself while it
+> was written: an MMC5 powers on with PRG-RAM at `$8000-$DFFF`, so the obvious
+> version of its row read no ROM either, and a PPU without a CPU never leaves the
+> span in which it ignores `$2001`, so the obvious rendering row drew nothing.
+> No times for the new rows yet: they want a quiet host.
+
 The mapper-dispatch spread (~1.5 µs NROM → ~2.78 µs FME-7) is the evidence for
 the D1 ADR on `Box<dyn Mapper>` vs. monomorphized `MapperEnum`: even the dearest
 mapper is well under 1% of frame cost, so dynamic dispatch is not the
@@ -376,8 +393,8 @@ Top 5 hot functions get a focused optimization pass. Specifically watch:
 ### Benchmarks (criterion) — landed in v0.9.0
 
 - `crates/rustynes-cpu/benches/cpu_throughput.rs` — NOP `Cpu::step` x1000 latency.
-- `crates/rustynes-ppu/benches/ppu_throughput.rs` — `Ppu::tick` x 89,342 dots (one NTSC frame).
-- `crates/rustynes-mappers/benches/mapper_dispatch.rs` — `Box<dyn Mapper>::cpu_read` x1024 across NROM / MMC1 / MMC3 / MMC5 / M34 / FME-7.
+- `crates/rustynes-ppu/benches/ppu_throughput.rs` — `Ppu::tick` x 89,342 dots (one NTSC frame), with rendering off and, since v3.8.2, on.
+- `crates/rustynes-mappers/benches/mapper_dispatch.rs` — `Box<dyn Mapper>::cpu_read` x1024 across NROM / MMC1 / MMC3 / MMC5 / M34 / FME-7, over the registers and PRG-RAM and, since v3.8.2, over PRG-ROM.
 - `crates/rustynes-core/benches/full_frame.rs` — end-to-end `Nes::run_frame` on `nestest.nes` (`nes_run_frame_nestest`) and the CC0 `flowing_palette.nes` (`nes_run_frame_flowing_palette`, added v1.6.0), a rendering-disabled control; since 2026-09-23 each also has a `*_fast` twin that selects the shipped fast dot path explicitly ("Current figures" above).
 
 See **"Measured baselines"** and **"Current figures"** above for the values, or

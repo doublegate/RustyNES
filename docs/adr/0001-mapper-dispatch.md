@@ -80,7 +80,9 @@ after Phase 4 profiling."*
 **Stay with `Box<dyn Mapper>`** as of v0.9.0.
 
 The Track B6 bench (`crates/rustynes-mappers/benches/mapper_dispatch.rs`)
-produced the following baseline on the development host:
+produced the following baseline on the development host (reads of the register
+space and PRG-RAM only, which was found at v3.8.2: see "What two of these rows did
+not measure" in `docs/performance.md`):
 
 | Mapper | Per 1024 `cpu_read` calls | Notes |
 |--------|---------------------------|-------|
