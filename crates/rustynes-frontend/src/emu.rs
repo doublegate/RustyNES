@@ -851,6 +851,10 @@ pub struct EmuCore {
     /// v3.8.0 — counts the consoles installed and closed, so a request made for
     /// one is not carried out on the next, the same ROM reloaded included.
     installs: u32,
+    /// v3.8.2 — the frame a breakpoint stopped part-way, by its number, and the
+    /// input it began with. The next produce finishes it: to a movie and the
+    /// history that is the same frame, not another.
+    split_frame: Option<(u64, rustynes_core::FrameInput)>,
     /// v3.8.0 — the last attempt to write the game's save failed
     /// ([`Self::save_is_unwritten`]).
     save_unwritten: bool,
@@ -1643,6 +1647,7 @@ impl EmuCore {
             movie: MovieUi::default(),
             interrupted_recording: None,
             installs: 0,
+            split_frame: None,
             save_unwritten: false,
             perf: PerfStats::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2534,13 +2539,29 @@ impl EmuCore {
             // claimed the coin held one frame longer than the frame ran with.
             // The live run is unchanged (the clear still lands before the
             // frame).
-            if self.vs_coin_frames > 0 {
+            // v3.8.2 — unless this finishes a frame a breakpoint split, which has
+            // had all of this. A recording gained an input there and playback
+            // skipped one. While a movie runs the frame also keeps the input it
+            // began with, which is the one the movie holds for it.
+            let resumed = self
+                .split_frame
+                .take()
+                .filter(|(frame, _)| nes.is_mid_frame() && nes.frame() == *frame);
+            if let Some((_, input)) = resumed
+                && self.movie.mode() != crate::movie_ui::MovieMode::Idle
+            {
+                // Not its events (a swiped barcode): those have happened.
+                let mut input = input;
+                input.extra = input.extra.map(rustynes_core::ExtraInput::held);
+                input.apply_to(nes);
+            }
+            if resumed.is_none() && self.vs_coin_frames > 0 {
                 self.vs_coin_frames -= 1;
                 if self.vs_coin_frames == 0 {
                     nes.clear_coin();
                 }
             }
-            if !self.movie.before_frame(nes) {
+            if resumed.is_none() && !self.movie.before_frame(nes) {
                 self.movie.stop_playback(Some(nes));
                 eprintln!("rustynes: movie playback finished");
             }
@@ -2566,7 +2587,9 @@ impl EmuCore {
             // `self.nes`). Output-only — it reads the latched input + copies the
             // pre-frame save-state, so it never perturbs emulation. Skipped on
             // rewind (this branch is the non-rewind path).
-            self.history.record_frame(nes);
+            if resumed.is_none() {
+                self.history.record_frame(nes);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             self.race.before_frame(nes);
             // v2.8.0 Phase 3 — run-ahead (native): run the persistent frame
@@ -2632,6 +2655,10 @@ impl EmuCore {
                 // one is armed, `effective_run_ahead`, so this is the only
                 // place a frame can stop.)
                 fx.breakpoint_hit = nes.take_break_hit();
+                if fx.breakpoint_hit.is_some() {
+                    // What is held is still what the frame began with.
+                    self.split_frame = Some((nes.frame(), rustynes_core::FrameInput::held_on(nes)));
+                }
                 // v1.4.0 Workstream D (D2) — surface an event-breakpoint hit so
                 // `App` can pause + open the debugger (reached whenever one is
                 // armed, for the same reason as exec breakpoints).
@@ -2659,7 +2686,10 @@ impl EmuCore {
                 // leaves the attestation short, which `Movie::deserialize` detects
                 // and discards the tail for: the failure mode is "no attestation",
                 // never "a wrong one".
-                self.movie.after_frame(&self.present_fb);
+                // v3.8.2: a frame split by a breakpoint, once, when it is finished.
+                if fx.breakpoint_hit.is_none() {
+                    self.movie.after_frame(&self.present_fb);
+                }
 
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -4266,6 +4296,76 @@ mod tests {
                 .abs_diff((frames + 1) * 44_100 * 1_000 / 60_099)
                 <= 8
         );
+    }
+
+    /// v3.8.2 — a frame that a breakpoint splits in two calls is one frame of a
+    /// movie: a recording holds one input for it, the one it began with, and
+    /// playback uses one. Recorded and played with and without a stop, the movie
+    /// and the machine come out the same.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_is_one_frame_of_a_movie() {
+        // C000: strobe the pad, read it once, add A to $10, again.
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..23].copy_from_slice(&[
+            0xA9, 0x01, 0x8D, 0x16, 0x40, 0xA9, 0x00, 0x8D, 0x16, 0x40, 0xAD, 0x16, 0x40, 0x29,
+            0x01, 0x18, 0x65, 0x10, 0x85, 0x10, 0x4C, 0x00, 0xC0,
+        ]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        // One frame, held `buttons`; with `split`, stopped in it and resumed with
+        // other buttons held, as a player at the debugger may.
+        let frame = |core: &mut EmuCore, buttons: Buttons, split: bool| {
+            let mut inputs = quiet_inputs();
+            inputs.buttons[0] = buttons;
+            core.latch(&inputs);
+            if split {
+                core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+                let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+                assert!(fx.break_stop().is_some());
+                core.nes.as_mut().unwrap().clear_breakpoints();
+                inputs.buttons[0] = !buttons;
+                core.latch(&inputs);
+            }
+            core.produce_one_frame(&inputs, &mut no_sinks());
+        };
+        let record = |split_at: Option<u32>| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&rom).unwrap());
+            let EmuCore { movie, nes, .. } = &mut core;
+            movie.start_recording_power_on(nes.as_mut().unwrap(), true);
+            for n in 0..20 {
+                let a = if n % 3 == 0 { Buttons::A } else { Buttons::B };
+                frame(&mut core, a, split_at == Some(n));
+            }
+            let movie = core.movie.finish_recording().expect("recorded");
+            (movie, core.nes.as_ref().unwrap().snapshot())
+        };
+        let (plain, end) = record(None);
+        assert_eq!(plain.len(), 20);
+        for n in [5, 6, 19] {
+            let (movie, machine) = record(Some(n));
+            assert_eq!(movie.frames, plain.frames, "split in frame {n}");
+            assert!(machine == end, "split in frame {n}: the machine");
+            assert_eq!(movie.serialize(), plain.serialize(), "the attestation too");
+        }
+        for split_at in [None, Some(5), Some(6)] {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&rom).unwrap());
+            let EmuCore { movie, nes, .. } = &mut core;
+            movie
+                .start_playback(nes.as_mut().unwrap(), plain.clone())
+                .expect("plays");
+            for n in 0..20 {
+                frame(&mut core, Buttons::empty(), split_at == Some(n));
+            }
+            assert!(
+                core.nes.as_ref().unwrap().snapshot() == end,
+                "played, split in {split_at:?}"
+            );
+        }
     }
 
     /// v2.9.7 — the Settings overclock reaches the core, clamped, and a movie

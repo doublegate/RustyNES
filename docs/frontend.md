@@ -215,7 +215,9 @@ not the winit thread:
   pending. The winit thread (`App::deliver_break_stop`) pauses, opens the CPU panel
   and only then releases the thread, so nothing runs between the hit and the pause.
   Before v3.8.2 the thread discarded the hit, and breakpoints paused the game only
-  in builds without `emu-thread` and in the browser.
+  in builds without `emu-thread` and in the browser. The next produce finishes the
+  frame the breakpoint split (`EmuCore::split_frame`): to a movie, its attestation
+  and the history viewer the two calls are one frame, with the input it began with.
 - The winit thread services window events, builds + submits egui, and
   presents — it takes the emu lock only briefly (input commands, the
   framebuffer copy for the debugger-hidden present path, the per-frame RA
