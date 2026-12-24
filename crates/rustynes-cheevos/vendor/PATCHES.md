@@ -168,3 +168,20 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`:
   `the_last_unlock_may_be_confirmed_after_the_game_is_closed`.
 - **Drop it when:** the release contains the commit.
+
+
+### 0007-rcheevos-577-null-strings-and-json-depth.patch
+
+- **Upstream:**
+  [#577](https://github.com/RetroAchievements/rcheevos/pull/577), commit
+  `8409479`, by Jamiras: "don't accept null when looking for required string
+  in JSON response".
+- **Files:** `src/rapi/rc_api_common.c`, `rc_api_common.h`, `rc_api_editor.c`,
+  `rc_api_info.c`, `rc_api_runtime.c`
+- **Why:** a `null` title or definition counted as present and reached
+  `strlen`; and the parser recursed without limit, so a deeply nested reply
+  exhausted the stack (the limit is 32 levels now). The fields that may be
+  null, such as a deleted user's name, stay accepted.
+- **Test:** `src/regressions.rs`: `a_null_title_or_definition_is_refused`,
+  `a_null_author_still_loads`, `a_deeply_nested_reply_is_refused`.
+- **Drop it when:** the release contains the commit.

@@ -40,6 +40,8 @@ rc_json_field_t;
 typedef struct rc_json_iterator_t {
   const char* json;
   const char* end;
+  /* RustyNES patch 0007: rcheevos #577 (8409479) */
+  uint32_t depth;
 }
 rc_json_iterator_t;
 

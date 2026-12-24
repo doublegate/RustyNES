@@ -502,3 +502,54 @@ fn the_last_unlock_may_be_confirmed_after_the_game_is_closed() {
         c.user_info().is_some_and(|u| u.score == 15)
     });
 }
+
+// ---- 0007, rcheevos #577 --------------------------------------------------
+
+/// `null` for a string the API always sends. It counted as present, and the null
+/// pointer went on to `strlen` and the definition parser.
+#[test]
+fn a_null_title_or_definition_is_refused() {
+    let whole = achievement("0xH0000=1");
+    for (field, value) in [
+        ("Title", r#""One""#),
+        ("Description", r#""d""#),
+        ("MemAddr", r#""0xH0000=1""#),
+    ] {
+        let bad = whole.replace(
+            &format!(r#""{field}":{value}"#),
+            &format!(r#""{field}":null"#),
+        );
+        assert_ne!(bad, whole);
+        let server = server_for(&game(&bad, "", ""));
+        let mut client = client_with(&server);
+        login(&mut client).unwrap();
+        let outcome = load(&mut client, &[]);
+        assert!(outcome.is_err(), "{field} null: {outcome:?}");
+    }
+}
+
+/// A deleted author is a real case, and stays accepted.
+#[test]
+fn a_null_author_still_loads() {
+    let bad = achievement("0xH0000=1").replace(r#""Author":"a""#, r#""Author":null"#);
+    let server = server_for(&game(&bad, "", ""));
+    let mut client = loaded(&server, &[]);
+    assert_eq!(state_of(&mut client, 5501), Some(1));
+}
+
+/// The JSON parser recurses for each nested array or object, with no limit: a
+/// deep enough reply exhausted the stack.
+#[test]
+fn a_deeply_nested_reply_is_refused() {
+    for open in ["[", r#"{"a":"#] {
+        let server = server_for("");
+        let body = format!(r#"{{"Success":true,"x":{}"#, open.repeat(400_000));
+        server
+            .lock()
+            .unwrap()
+            .replies
+            .insert("login2", (body.into_bytes(), 200));
+        let mut client = client_with(&server);
+        assert!(login(&mut client).is_err());
+    }
+}

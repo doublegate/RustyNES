@@ -1,0 +1,141 @@
+diff --git a/src/rapi/rc_api_common.c b/src/rapi/rc_api_common.c
+index 537dc7510f24..f425a557c9b0 100644
+--- a/src/rapi/rc_api_common.c
++++ b/src/rapi/rc_api_common.c
+@@ -17,6 +17,9 @@ rc_api_host_t g_host = { NULL, NULL };
+ 
+ /* --- rc_json --- */
+ 
++/* RustyNES patch 0007: rcheevos #577 (8409479) */
++#define RC_JSON_MAX_DEPTH 32
++
+ static int rc_json_parse_object(rc_json_iterator_t* iterator, rc_json_field_t* fields, size_t field_count, uint32_t* fields_seen);
+ static int rc_json_parse_array(rc_json_iterator_t* iterator, rc_json_field_t* field);
+ 
+@@ -108,17 +111,30 @@ static int rc_json_parse_field(rc_json_iterator_t* iterator, rc_json_field_t* fi
+       break;
+ 
+     case '[': /* array */
++      /* RustyNES patch 0007: rcheevos #577 (8409479) */
++      if (iterator->depth > RC_JSON_MAX_DEPTH)
++        return RC_INVALID_JSON;
++      ++iterator->depth;
++
+       result = rc_json_parse_array(iterator, field);
+       if (result != RC_OK)
+         return result;
+ 
++      /* RustyNES patch 0007: rcheevos #577 (8409479) */
++      --iterator->depth;
+       break;
+ 
+     case '{': /* object */
++      if (iterator->depth > RC_JSON_MAX_DEPTH)
++        return RC_INVALID_JSON;
++      ++iterator->depth;
++
+       result = rc_json_parse_object(iterator, NULL, 0, &field->array_size);
+       if (result != RC_OK)
+         return result;
+ 
++      /* RustyNES patch 0007: rcheevos #577 (8409479) */
++      --iterator->depth;
+       break;
+ 
+     default: /* non-quoted text [true,false,null] */
+@@ -852,7 +868,8 @@ void rc_json_get_optional_string(const char** out, rc_api_response_t* response,
+ }
+ 
+ int rc_json_get_required_string(const char** out, rc_api_response_t* response, const rc_json_field_t* field, const char* field_name) {
+-  if (rc_json_get_string(out, &response->buffer, field, field_name))
++  /* RustyNES patch 0007: rcheevos #577 (8409479) */
++  if (rc_json_get_string(out, &response->buffer, field, field_name) && *out)
+     return 1;
+ 
+   return rc_json_missing_field(response, field);
+diff --git a/src/rapi/rc_api_common.h b/src/rapi/rc_api_common.h
+index 06a7485da35a..4678710bf146 100644
+--- a/src/rapi/rc_api_common.h
++++ b/src/rapi/rc_api_common.h
+@@ -40,6 +40,8 @@ rc_json_field_t;
+ typedef struct rc_json_iterator_t {
+   const char* json;
+   const char* end;
++  /* RustyNES patch 0007: rcheevos #577 (8409479) */
++  uint32_t depth;
+ }
+ rc_json_iterator_t;
+ 
+diff --git a/src/rapi/rc_api_editor.c b/src/rapi/rc_api_editor.c
+index 2a22146151e8..b703b5ed68da 100644
+--- a/src/rapi/rc_api_editor.c
++++ b/src/rapi/rc_api_editor.c
+@@ -109,11 +109,11 @@ int rc_api_process_fetch_code_notes_server_response(rc_api_fetch_code_notes_resp
+         note->author = last_author;
+       }
+       else {
+-        if (!rc_json_get_required_string(&note->author, &response->response, &note_fields[1], "User"))
+-          return RC_MISSING_VALUE;
++        /* RustyNES patch 0007: rcheevos #577 (8409479) */
++        rc_json_get_optional_string(&note->author, &response->response, &note_fields[1], "User", "");
+ 
+         if (note->author == NULL) {
+-          /* ensure we don't pass NULL out to client */
++          /* Deleted user. Ensure we don't pass NULL out to client */
+           last_author = note->author = "";
+           last_author_len = 0;
+         } else {
+diff --git a/src/rapi/rc_api_info.c b/src/rapi/rc_api_info.c
+index 65fa6b599345..809ee77158ff 100644
+--- a/src/rapi/rc_api_info.c
++++ b/src/rapi/rc_api_info.c
+@@ -245,8 +245,10 @@ int rc_api_process_fetch_leaderboard_info_server_response(rc_api_fetch_leaderboa
+     return RC_MISSING_VALUE;
+   if (!rc_json_get_required_unum(&response->game_id, &response->response, &leaderboarddata_fields[6], "GameID"))
+     return RC_MISSING_VALUE;
+-  if (!rc_json_get_required_string(&response->author, &response->response, &leaderboarddata_fields[7], "LBAuthor"))
+-    return RC_MISSING_VALUE;
++  /* RustyNES patch 0007: rcheevos #577 (8409479) */
++  rc_json_get_optional_string(&response->author, &response->response, &leaderboarddata_fields[7], "LBAuthor", "");
++  if (!response->author)
++    response->author = ""; /* Deleted user. Ensure we don't pass NULL out to client */
+   if (!rc_json_get_required_datetime(&response->created, &response->response, &leaderboarddata_fields[8], "LBCreated"))
+     return RC_MISSING_VALUE;
+   if (!rc_json_get_required_datetime(&response->updated, &response->response, &leaderboarddata_fields[9], "LBUpdated"))
+@@ -523,8 +525,8 @@ int rc_api_process_fetch_game_titles_server_response(rc_api_fetch_game_titles_re
+ 
+       /* ImageIcon will be '/Images/0123456.png' - only return the '0123456' */
+       rc_json_extract_filename(&entry_fields[2]);
+-      if (!rc_json_get_required_string(&entry->image_name, &response->response, &entry_fields[2], "ImageIcon"))
+-        return RC_MISSING_VALUE;
++      /* RustyNES patch 0007: rcheevos #577 (8409479) */
++      rc_json_get_optional_string(&entry->image_name, &response->response, &entry_fields[2], "ImageIcon", NULL);
+ 
+       rc_json_get_optional_string(&entry->image_url, &response->response, &entry_fields[3], "ImageUrl", "");
+       if (!entry->image_url || !entry->image_url[0])
+diff --git a/src/rapi/rc_api_runtime.c b/src/rapi/rc_api_runtime.c
+index 94c3832d7973..dafa3f925d5a 100644
+--- a/src/rapi/rc_api_runtime.c
++++ b/src/rapi/rc_api_runtime.c
+@@ -168,8 +168,8 @@ static int rc_api_process_fetch_game_data_achievements(rc_api_response_t* respon
+       achievement->author = last_author;
+     }
+     else {
+-      if (!rc_json_get_required_string(&achievement->author, response, &achievement_fields[6], "Author"))
+-        return RC_MISSING_VALUE;
++      /* RustyNES patch 0007: rcheevos #577 (8409479) */
++      rc_json_get_optional_string(&achievement->author, response, &achievement_fields[6], "Author", "");
+ 
+       if (achievement->author == NULL) {
+         /* ensure we don't pass NULL out to client */
+@@ -451,8 +451,8 @@ static int rc_api_process_fetch_game_sets_achievement_sets(rc_api_fetch_game_set
+     if (!rc_json_get_required_unum(&subset->game_id, &response->response, &subset_fields[1], "GameId"))
+       return RC_MISSING_VALUE;
+ 
+-    if (!rc_json_get_required_string(&subset->title, &response->response, &subset_fields[2], "Title"))
+-      return RC_MISSING_VALUE;
++    /* RustyNES patch 0007: rcheevos #577 (8409479) */
++    rc_json_get_optional_string(&subset->title, &response->response, &subset_fields[2], "Title", "");
+     if (!subset->title || !subset->title[0])
+       subset->title = response->title;
+ 
