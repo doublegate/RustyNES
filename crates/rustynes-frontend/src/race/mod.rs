@@ -516,7 +516,8 @@ impl RaceHost {
                     .map(|g| g.movie.len())
             }),
             ghost: s.map_or(GhostState::Off, |s| s.ghost_state),
-            ghost_late: s.is_some_and(|s| s.ghost_late),
+            // A ghost that is not drawn at all is not "hidden until it catches up".
+            ghost_late: s.is_some_and(|s| s.ghost_late && s.setup.map.draws()),
             can_restart: self.setup.is_some(),
             last: self.last.as_ref().map(|r| (r.end, r.movie.len())),
             note: self.note.clone(),

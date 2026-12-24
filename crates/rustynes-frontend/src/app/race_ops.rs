@@ -642,10 +642,11 @@ impl App {
         match req {
             RaceRequest::WholeScreen(on) => {
                 self.config.race.whole_screen = on;
-                self.save_config_or_warn();
                 if self.emu.lock().race.is_active() {
                     self.race_say("Restart the race to see the change");
                 }
+                // Last, so that a refusal to save is what stays on the screen.
+                self.save_config_or_warn();
             }
             RaceRequest::Open => {}
             RaceRequest::Record => {
@@ -859,6 +860,10 @@ impl App {
         });
         drop(emu);
         self.race_ui.follow_group(setup.as_ref());
+        let running = setup
+            .as_ref()
+            .filter(|_| status.active)
+            .map(|s| Arc::clone(&s.map));
         let challenge = setup.and_then(|s| s.challenge.clone());
         let u = &self.race_ui;
         let goal = u.map.as_ref().and_then(|m| m.goal.clone());
@@ -869,6 +874,8 @@ impl App {
             hz,
             map: u.map.as_ref().map(|m| m.name.clone()),
             whole_screen: self.config.race.whole_screen,
+            // A race under way keeps the map it began with.
+            draws: running.map_or(self.config.race.whole_screen, |m| m.draws()),
             goal: goal.unwrap_or_default(),
             kept: u
                 .kept

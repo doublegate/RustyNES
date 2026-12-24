@@ -4,7 +4,8 @@
 
 Accepted (maintainer, 2026-12-23; v3.8.2). Replaces the fallback of
 [ADR 0053](0053-a-ghost-is-checked-not-refused.md). Its checkpoint rules stand:
-a ghost frame is shown only when a checkpoint after it has matched.
+a ghost of a run with a record is shown only as far as a checkpoint has matched, and one
+of a run without a record only after the notice that nothing can check it.
 
 ## Context
 

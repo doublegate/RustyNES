@@ -203,6 +203,9 @@ pub struct RaceView {
     pub map: Option<String>,
     /// With no map, the ghost's whole screen is asked for.
     pub whole_screen: bool,
+    /// With no map, whether the ghost of the race under way is drawn, or of the next
+    /// one when there is none.
+    pub draws: bool,
     /// The map's goal, offered as the default.
     pub goal: String,
     /// Kept runs, best first.
@@ -361,7 +364,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         match &view.map {
             Some(name) if name.is_empty() => ui.label("Ghost map loaded."),
             Some(name) => ui.label(format!("Ghost map: {name}")),
-            None if view.whole_screen => ui.weak("No ghost map: its whole screen is drawn."),
+            None if view.draws => ui.weak("No ghost map: its whole screen is drawn."),
             None => ui.weak("No ghost map: no ghost is drawn.").on_hover_text(
                 "Nothing says which sprites are the player. The race is timed as usual.",
             ),
@@ -720,7 +723,10 @@ mod tests {
         v.map = None;
         let t = drawn(v.clone());
         assert!(t.contains("no ghost is drawn") && t.contains("enemies too"));
+        // Ticked during a race: the picture is what it was, and so is what is said.
         v.whole_screen = true;
+        assert!(drawn(v.clone()).contains("no ghost is drawn"));
+        v.draws = true;
         assert!(drawn(v.clone()).contains("whole screen is drawn"));
         v.map = Some("Demo".into());
         let t = drawn(v);

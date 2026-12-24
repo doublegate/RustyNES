@@ -333,6 +333,12 @@ impl GhostMap {
         Ok(map)
     }
 
+    /// Whether a ghost with this map can be seen at all.
+    #[must_use]
+    pub const fn draws(&self) -> bool {
+        !matches!(self.sprites, SpriteRule::Unknown)
+    }
+
     /// Whether this is the no-map fallback.
     #[must_use]
     pub const fn is_fallback(&self) -> bool {
