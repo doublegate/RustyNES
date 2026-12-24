@@ -2258,6 +2258,16 @@ and the feature-off build is byte-identical).
 - **PPU scanline-trace viewer + CHR→PNG export (A3)** — the **Scanline trace** tab
   plus the CHR→PNG export described under the **PPU** panel above.
 
+- **HD-Pack Builder** (v1.7.0 G5, corrected in v3.8.2) — **Tools → HD Pack → Build HD
+  Pack**. It records the distinct tiles the game shows and writes a starter pack
+  (`tiles.png` + `hires.txt`). Each visible pixel gives the texel of the tile it
+  samples, so scrolled and sprite tiles come out whole; texels that never showed are
+  transparent. A CHR-ROM tile is written by its index in the ROM and a CHR-RAM tile
+  by its 16 bytes, the two keys the loader has. A redraw with the Builder on takes
+  the emulator lock instead of the lock-free picture, and both render branches feed
+  it (`App::snapshot_hd_inputs`). A cancelled or failed save keeps the capture.
+  Before v3.8.2 it captured nothing in the default build unless a pack was loaded,
+  nor with a tool panel open, and its packs did nothing in CHR-ROM games.
 - **HD-pack per-pixel inspector (A4)** — **Tools → HD Pack → Pixel Inspector**
   (native + `hd-pack`). For a chosen NES pixel it shows the HD-pack composition
   trace via a new `HdCompositor::inspect_pixel` query: the dominant tile's CHR

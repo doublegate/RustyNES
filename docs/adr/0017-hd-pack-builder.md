@@ -82,3 +82,17 @@ compositor and writes a Mesen-compatible starter pack.
   change needed): condition/background authoring, sprite-vs-BG separation in the
   sheet, per-palette tile variants, and `.zip` pack output. HD-pack remains an
   output-only, default-off, native-oriented feature.
+
+## Amendment (2026-12-23, v3.8.2)
+
+Two parts of the decision above did not hold against the loader as it now is, and
+the Builder's packs did not work because of them.
+
+- **Key.** The loader keys a CHR-ROM tile on its absolute index in the ROM and only
+  a CHR-RAM tile on its bytes. The Builder keyed and wrote every tile by its bytes,
+  so no rule of a pack built from a CHR-ROM game matched. It now uses the loader's
+  two identities, both for telling tiles apart and in `hires.txt`.
+- **Pixels.** The compositor substitutes pixel by pixel, at the texel each pixel
+  samples, not by 8x8 screen cell. The Builder does the same in reverse: each
+  visible pixel gives one texel of its tile. A tile's texels are all taken in the
+  first palette it was seen in, and texels that never showed stay transparent.
