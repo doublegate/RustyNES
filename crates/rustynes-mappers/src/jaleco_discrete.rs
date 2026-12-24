@@ -136,16 +136,7 @@ impl Mapper for Jaleco86 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -285,16 +276,7 @@ impl Mapper for Jaleco140 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -752,16 +734,7 @@ impl Mapper for Jaleco101 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

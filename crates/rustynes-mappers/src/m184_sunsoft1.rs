@@ -148,12 +148,7 @@ impl Mapper for Sunsoft1 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_rom[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[self.nametable_offset(addr)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

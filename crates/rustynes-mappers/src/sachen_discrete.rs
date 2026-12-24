@@ -144,16 +144,7 @@ impl Mapper for Sachen133 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -295,16 +286,7 @@ impl Mapper for Sachen145 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -451,16 +433,7 @@ impl Mapper for Sachen146 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -709,12 +682,7 @@ impl Mapper for Sachen3018M147 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_rom[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -908,12 +876,7 @@ impl Mapper for Sachen148 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_rom[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1080,16 +1043,7 @@ impl Mapper for Sachen149 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = (self.chr_bank as usize) % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1377,12 +1331,7 @@ impl Mapper for Sachen150 {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_rom[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[self.resolve_nametable(addr)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1601,16 +1550,7 @@ impl Mapper for SachenTca01M143 {
     fn cpu_write(&mut self, _addr: u16, _value: u8) {}
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = 0 % count;
-                self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

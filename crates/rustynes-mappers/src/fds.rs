@@ -3194,10 +3194,7 @@ impl Mapper for Fds {
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[(addr & 0x1FFF) as usize],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
