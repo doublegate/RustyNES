@@ -713,3 +713,21 @@ fn restored_progress_does_not_award_a_chained_condition() {
         );
     }
 }
+
+// ---- 0013, rcheevos #588 --------------------------------------------------
+
+/// A definition that ends in a bare `h` was read one byte past its end. The
+/// result is the same error either way, so this shows only under an address
+/// sanitizer, which the exact-size allocation of the `CString` lets it see.
+#[test]
+fn a_definition_ending_in_a_hex_marker_is_refused() {
+    unsafe extern "C" {
+        fn rc_trigger_size(definition: *const std::os::raw::c_char) -> std::os::raw::c_int;
+    }
+    for text in ["h", "H", "0xH0000=h"] {
+        let definition = std::ffi::CString::new(text).unwrap();
+        // SAFETY: a valid NUL-terminated string.
+        let size = unsafe { rc_trigger_size(definition.as_ptr()) };
+        assert!(size < 0, "{text} parsed ({size})");
+    }
+}

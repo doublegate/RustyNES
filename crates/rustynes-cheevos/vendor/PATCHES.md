@@ -264,3 +264,17 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`:
   `restored_progress_does_not_award_a_chained_condition`.
 - **Drop it when:** the release contains the commit.
+
+
+### 0013-rcheevos-588-hex-operand-overread.patch
+
+- **Upstream:**
+  [#588](https://github.com/RetroAchievements/rcheevos/pull/588), commit
+  `1d15e5c`, by Riley Nielsen: "fix operant overread, add test cases".
+- **Files:** `src/rcheevos/operand.c`
+- **Why:** a definition that ends in a bare `h` was read one byte past its
+  end.
+- **Test:** `src/regressions.rs`:
+  `a_definition_ending_in_a_hex_marker_is_refused` (it can fail only with an
+  address sanitizer).
+- **Drop it when:** the release contains the commit.
