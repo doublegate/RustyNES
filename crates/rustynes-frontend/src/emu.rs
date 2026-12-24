@@ -330,7 +330,15 @@ pub(crate) const fn effective_extra_scanlines(configured: u16, timeline_shared: 
 /// [`EmuCore::produce_one_frame`]), and every peer must run the same timeline,
 /// so a locally configured overclock never applies there. The comparison keeps
 /// the common case (already 0) to a read.
+///
+/// v3.8.2 — and with breakpoints off. The session runs whole frames, in step with
+/// its peers and again on a rollback; one cut short by a breakpoint would count as
+/// finished here and nowhere else. The list is kept, and can be switched on again
+/// after the session. (Event breakpoints only report, and stop nothing.)
 pub(crate) const fn force_stock_timing(nes: &mut Nes) {
+    if nes.breakpoints_enabled() {
+        nes.set_breakpoints_enabled(false);
+    }
     if nes.extra_scanlines() != 0 {
         nes.set_extra_scanlines(0);
     }
@@ -855,6 +863,10 @@ pub struct EmuCore {
     /// input it began with. The next produce finishes it: to a movie and the
     /// history that is the same frame, not another.
     split_frame: Option<(u64, rustynes_core::FrameInput)>,
+    /// v3.8.2 — the sound of the part of that frame that has run, for the A/V
+    /// recording: kept until the frame is finished, and dropped if it never is.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    av_split_audio: Vec<f32>,
     /// v3.8.0 — the last attempt to write the game's save failed
     /// ([`Self::save_is_unwritten`]).
     save_unwritten: bool,
@@ -1648,6 +1660,8 @@ impl EmuCore {
             interrupted_recording: None,
             installs: 0,
             split_frame: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            av_split_audio: Vec::new(),
             save_unwritten: false,
             perf: PerfStats::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1885,10 +1899,13 @@ impl EmuCore {
         // v3.8.2 (S4.2) — an armed breakpoint can stop a frame half-way. Run-ahead
         // took the return for a finished frame, saved it and ran hidden frames on
         // from it, past the stop and without reporting it. Debugging does without
-        // run-ahead's latency gain.
+        // run-ahead's latency gain. Nor may it take the rest of a frame already
+        // split for a whole one, with the breakpoint cleared before going on or
+        // after a single step: that frame is finished first, by itself.
         if self.nes.as_ref().is_some_and(|nes| {
             (nes.breakpoints_enabled() && !nes.breakpoints().is_empty())
                 || nes.event_breakpoints() != 0
+                || nes.is_mid_frame()
         }) {
             return 0;
         }
@@ -2509,6 +2526,10 @@ impl EmuCore {
         #[cfg(not(target_arch = "wasm32"))]
         let rewinding = rewinding && !self.race.is_active();
         if rewinding {
+            // A frame a breakpoint split is left behind.
+            self.split_frame = None;
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            self.av_split_audio.clear();
             // Rewind is a live-only gesture; it never advances a movie
             // cursor or captures a frame.
             // v2.3.2 "Lucid": a SUCCESSFUL rewind moves the emulator off the
@@ -2570,6 +2591,10 @@ impl EmuCore {
                 let mut input = input;
                 input.extra = input.extra.map(rustynes_core::ExtraInput::held);
                 input.apply_to(nes);
+            }
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            if resumed.is_none() {
+                self.av_split_audio.clear();
             }
             if resumed.is_none() && self.vs_coin_frames > 0 {
                 self.vs_coin_frames -= 1;
@@ -2870,7 +2895,9 @@ impl EmuCore {
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
             if let Some(ra) = sinks.ra.as_deref_mut() {
-                fx.ra_status = Some(drive_ra(self.nes.as_mut(), ra, !rewinding));
+                // Not a frame of the game yet when a breakpoint stopped inside it.
+                let ran = !rewinding && fx.breakpoint_hit.is_none();
+                fx.ra_status = Some(drive_ra(self.nes.as_mut(), ra, ran));
                 fx.ra_just_logged_in = rustynes_ra::RaSession::take_just_logged_in(ra);
             }
         }
@@ -2883,8 +2910,23 @@ impl EmuCore {
         // per-frame output.
         #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
         {
-            if av_audio_n > 0 {
-                self.av_capture_audio(av_audio_n);
+            if fx.breakpoint_hit.is_some() {
+                // Part of a frame: its sound waits, and is recorded with the
+                // picture when the frame is finished.
+                if self.av_recorder.is_some() {
+                    self.av_split_audio
+                        .extend_from_slice(&self.audio_buf[..av_audio_n]);
+                }
+            } else if av_audio_n > 0 {
+                if !self.av_split_audio.is_empty() {
+                    let first = core::mem::take(&mut self.av_split_audio);
+                    self.av_capture_audio(&first);
+                    self.av_split_audio = first;
+                    self.av_split_audio.clear();
+                }
+                let audio = core::mem::take(&mut self.audio_buf);
+                self.av_capture_audio(&audio[..av_audio_n]);
+                self.audio_buf = audio;
             } else if rewinding && let Some(rec) = self.av_recorder.as_mut() {
                 // v3.8.2 (S4.7) — a rewind step is a picture without sound.
                 if let Err(e) = rec.push_silent_frame() {
@@ -2892,8 +2934,6 @@ impl EmuCore {
                     self.av_recorder = None;
                 }
             }
-            // The first part of a frame a breakpoint split has given its sound; the
-            // picture is the finished frame's.
             if fx.breakpoint_hit.is_none() {
                 self.av_capture_video();
             }
@@ -3036,17 +3076,16 @@ impl EmuCore {
         }
     }
 
-    /// v1.6.0 "Studio" Workstream G — feed `n` of this frame's drained audio
-    /// samples (`audio_buf[..n]`, mono `f32`) to the active A/V recorder, if
-    /// any. Called at each per-frame drain site (the audio is captured from the
-    /// SAME samples pushed to the audio sink, keeping A/V in sync). Read-only;
-    /// a sidecar write failure drops the recorder.
+    /// v1.6.0 "Studio" Workstream G — feed `samples`, a frame's drained audio
+    /// (mono `f32`), to the active A/V recorder, if any: the SAME samples the audio
+    /// sink gets, keeping A/V in sync. Read-only; a sidecar write failure drops the
+    /// recorder.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-    fn av_capture_audio(&mut self, n: usize) {
+    fn av_capture_audio(&mut self, samples: &[f32]) {
         let Some(rec) = self.av_recorder.as_mut() else {
             return;
         };
-        if let Err(e) = rec.push_audio(&self.audio_buf[..n]) {
+        if let Err(e) = rec.push_audio(samples) {
             eprintln!("rustynes: A/V recording stopped (audio): {e}");
             self.av_recorder = None;
         }
@@ -3386,6 +3425,12 @@ impl EmuCore {
     #[must_use]
     pub const fn save_is_unwritten(&self) -> bool {
         self.save_unwritten
+    }
+
+    /// v3.8.2 — whether the last produce ended inside a frame, at a breakpoint.
+    #[must_use]
+    pub const fn stopped_in_a_frame(&self) -> bool {
+        self.split_frame.is_some()
     }
 
     /// v3.8.0 — how many consoles have been installed or closed.
@@ -4141,6 +4186,26 @@ mod tests {
                 assert_eq!(stop(depth, event), plain, "depth {depth}, event {event}");
             }
         }
+        // Nor once nothing is armed: the breakpoint cleared before going on, or a
+        // single step into a frame. That frame is finished first, by itself.
+        for step in [false, true] {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = 1;
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            if step {
+                core.nes.as_mut().unwrap().step_instruction();
+            } else {
+                core.nes.as_mut().unwrap().add_breakpoint(0xC005);
+                core.produce_one_frame(&inputs, &mut no_sinks());
+                core.nes.as_mut().unwrap().clear_breakpoints();
+            }
+            assert!(core.nes.as_ref().unwrap().is_mid_frame());
+            assert_eq!(core.effective_run_ahead(1), 0, "stepped: {step}");
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            assert_eq!(core.effective_run_ahead(1), 1, "stepped: {step}");
+        }
     }
 
     /// A sink that counts what each push hands it.
@@ -4284,7 +4349,18 @@ mod tests {
             AvRecordOptions::default(),
         );
         let mut core = EmuCore::new();
-        let mut nes = Nes::from_rom(&battery_rom()).unwrap();
+        // Wait for the vertical blank, count down 10,000 cycles, reach C00F: once a
+        // frame, a third of the way through it.
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..19].copy_from_slice(&[
+            0x2C, 0x02, 0x20, 0x10, 0xFB, 0xA0, 0x08, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0,
+            0xFA, 0xEA, 0x4C, 0x00, 0xC0,
+        ]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let mut nes = Nes::from_rom(&rom).unwrap();
         nes.enable_rewind();
         core.nes = Some(nes);
         let mut rewind = quiet_inputs();
@@ -4318,21 +4394,45 @@ mod tests {
                 rec.samples()
             );
         }
-        // A frame a breakpoint splits is one frame.
-        core.nes.as_mut().unwrap().add_breakpoint(0xC005);
-        assert!(
-            core.produce_one_frame(&quiet_inputs(), &mut no_sinks())
+        // Stop inside a frame. Now and then the wait reads the flag in the very
+        // cycle it is set and misses that blank; such a frame runs to its end.
+        let split = |core: &mut EmuCore, inputs: &FrameInputs, frames: &mut u64| {
+            core.nes.as_mut().unwrap().add_breakpoint(0xC00F);
+            while core
+                .produce_one_frame(inputs, &mut no_sinks())
                 .break_stop()
-                .is_some()
-        );
-        core.nes.as_mut().unwrap().clear_breakpoints();
-        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+                .is_none()
+            {
+                *frames += 1;
+            }
+            core.nes.as_mut().unwrap().clear_breakpoints();
+        };
+        // A frame a breakpoint splits is one frame; with run-ahead on too, though
+        // the breakpoint is cleared before going on.
+        let mut ahead = quiet_inputs();
+        ahead.run_ahead = 1;
+        for inputs in [quiet_inputs(), ahead] {
+            for _ in 0..10 {
+                split(&mut core, &inputs, &mut frames);
+                core.produce_one_frame(&inputs, &mut no_sinks());
+                frames += 1;
+            }
+        }
+        // And one given up half-way: its sound goes with it.
+        let here = core.nes.as_ref().unwrap().snapshot();
+        for _ in 0..10 {
+            split(&mut core, &ahead, &mut frames);
+            core.nes.as_mut().unwrap().restore(&here).unwrap();
+            core.produce_one_frame(&ahead, &mut no_sinks());
+            frames += 1;
+        }
         let rec = core.av_recorder.as_ref().expect("recording");
-        assert_eq!(rec.frames(), frames + 1, "split");
+        assert_eq!(rec.frames(), frames, "split under run-ahead");
+        let due = frames * 44_100 * 1_000 / 60_099;
         assert!(
+            rec.samples().abs_diff(due) <= 30,
+            "{} samples, {due} due",
             rec.samples()
-                .abs_diff((frames + 1) * 44_100 * 1_000 / 60_099)
-                <= 8
         );
     }
 
@@ -4404,6 +4504,21 @@ mod tests {
                 "played, split in {split_at:?}"
             );
         }
+    }
+
+    /// v3.8.2 — a netplay session runs whole frames: its tick begins by switching
+    /// breakpoints off, and the player's list stays.
+    #[test]
+    fn a_netplay_tick_runs_past_a_breakpoint() {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        nes.run_frame();
+        nes.add_breakpoint(0xC000);
+        force_stock_timing(&mut nes);
+        let before = nes.frame();
+        nes.run_frame();
+        assert_eq!(nes.frame(), before + 1);
+        assert_eq!(nes.breakpoints(), [0xC000]);
+        assert!(!nes.breakpoints_enabled());
     }
 
     /// v2.9.7 — the Settings overclock reaches the core, clamped, and a movie

@@ -6044,7 +6044,7 @@ impl Ppu {
         // `spr_extra_count` is 0 unless the option is on. Armed HD telemetry also
         // scans them under a hardware sprite, for its list of covering sprites.
         #[cfg(feature = "hd-pack")]
-        let scan_extra = spr_idx == 0 || self.hd_armed;
+        let scan_extra = spr_idx == 0 || (self.hd_armed && hd_spr_n < 4);
         #[cfg(not(feature = "hd-pack"))]
         let scan_extra = spr_idx == 0;
         if self.spr_extra_count != 0 && scan_extra && sprites_active {
@@ -6074,8 +6074,9 @@ impl Ppu {
                             spr_slot = 8 + e;
                         }
                     }
+                    // On for the covering list, until it is full.
                     #[cfg(feature = "hd-pack")]
-                    if self.hd_armed {
+                    if self.hd_armed && hd_spr_n < 4 {
                         continue;
                     }
                     break;

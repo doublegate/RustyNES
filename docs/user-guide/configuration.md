@@ -1,7 +1,8 @@
 # Configuration
 
 RustyNES reads a single TOML file on startup. Missing keys fall back
-to documented defaults; a missing file is treated as "all defaults". A
+to documented defaults, in every table since v3.8.2; a missing file is
+treated as "all defaults". A
 parse error logs a warning to stderr and the in-process config falls
 back to defaults — your save data is unaffected.
 

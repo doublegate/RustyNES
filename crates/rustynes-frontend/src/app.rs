@@ -2867,9 +2867,9 @@ impl App {
             if let Some(builder) = self.hd_pack_builder.as_mut() {
                 builder.rom_changed(emu.nes.as_ref().map(rustynes_core::Nes::rom_sha256));
             }
+            // On again, before the next frame can run, if the Builder records on.
+            emu.set_hd_capture(self.hd_in_use());
         }
-        // On again if the Builder records on.
-        self.sync_hd_capture();
     }
 
     /// v1.2.0 beta.2 (Workstream C3) — load the HD-pack configured for the

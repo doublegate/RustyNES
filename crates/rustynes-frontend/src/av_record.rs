@@ -712,7 +712,13 @@ impl AvRecorder {
                 / u128::from(self.params.fps_num.max(1))
         };
         let n = samples_at(self.frames + 1) - samples_at(self.frames);
-        self.push_audio(&vec![0.0; usize::try_from(n).unwrap_or(0)])
+        let mut left = usize::try_from(n).unwrap_or(0);
+        while left > 0 {
+            let some = left.min(1024);
+            self.push_audio(&[0.0; 1024][..some])?;
+            left -= some;
+        }
+        Ok(())
     }
 
     /// Audio samples written so far.

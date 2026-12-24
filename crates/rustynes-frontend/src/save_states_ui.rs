@@ -254,16 +254,20 @@ impl SaveStatesUi {
                     rect
                 };
                 ui.weak(tile.map_or("Empty", |t| t.when.as_str()).to_string());
-                let clicked = ui
-                    .interact(rect, picture_id(slot), egui::Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked();
                 let occupied = tile.is_some_and(|t| t.occupied);
-                if clicked && rom_loaded {
-                    if self.save_mode {
-                        self.request = Some(SaveStateRequest::Save(slot));
-                    } else if occupied {
-                        self.request = Some(SaveStateRequest::Load(slot));
+                let picture = ui.interact(rect, picture_id(slot), egui::Sense::click());
+                let asks = if self.save_mode {
+                    Some(SaveStateRequest::Save(slot))
+                } else {
+                    occupied.then_some(SaveStateRequest::Load(slot))
+                };
+                if rom_loaded && let Some(request) = asks {
+                    // The hand only where a click does something.
+                    if picture
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.request = Some(request);
                     }
                 }
                 ui.horizontal(|ui| {

@@ -217,7 +217,11 @@ not the winit thread:
   Before v3.8.2 the thread discarded the hit, and breakpoints paused the game only
   in builds without `emu-thread` and in the browser. The next produce finishes the
   frame the breakpoint split (`EmuCore::split_frame`): to a movie, its attestation
-  and the history viewer the two calls are one frame, with the input it began with.
+  and the history viewer the two calls are one frame, with the input it began with. An
+  A/V recording keeps the first part's sound until the frame is finished, and
+  RetroAchievements counts no frame at the stop. A netplay session switches
+  breakpoints off (`emu::force_stock_timing`): it runs whole frames, in step with its
+  peers. The list stays.
 - The winit thread services window events, builds + submits egui, and
   presents — it takes the emu lock only briefly (input commands, the
   framebuffer copy for the debugger-hidden present path, the per-frame RA
@@ -1323,7 +1327,8 @@ RA process the real timeline. Auto-disabled during netplay + movie
 record/playback, and (v3.8.2) while a breakpoint or an event breakpoint is armed: a
 breakpoint can stop a frame half-way, and run-ahead took that for a finished frame
 and ran hidden frames on from it, so with the default depth of 1 the stop was
-overrun and never reported. Budget-throttled (hysteresis on produce-cost p95) on hosts
+overrun and never reported. The rest of a frame already split runs without run-ahead
+as well, whether or not the breakpoint is still there. Budget-throttled (hysteresis on produce-cost p95) on hosts
 that can't afford the extra frames. Cost: N extra `run_frame`s + ~140 µs of
 state churn per visible frame (`docs/benchmarks.md` §8).
 

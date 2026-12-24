@@ -2029,24 +2029,21 @@ impl HdCompositor {
                 }
             )
         });
-        let content_hashes: Vec<u32> = if needs_content {
-            tile_source
-                .iter()
-                .map(|rec| {
-                    if rec.chr_addr == HD_TILE_NONE {
-                        0
-                    } else {
-                        let mut td = [0u8; 16];
-                        for (j, b) in td.iter_mut().enumerate() {
-                            *b = chr_peek(rec.chr_addr.wrapping_add(u16::try_from(j).unwrap_or(0)));
-                        }
-                        calculate_hash(&td)
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // The last frame's list, filled again.
+        let mut content_hashes = core::mem::take(&mut self.content_hashes);
+        content_hashes.clear();
+        if needs_content {
+            content_hashes.extend(tile_source.iter().map(|rec| {
+                if rec.chr_addr == HD_TILE_NONE {
+                    return 0;
+                }
+                let mut td = [0u8; 16];
+                for (j, b) in td.iter_mut().enumerate() {
+                    *b = chr_peek(rec.chr_addr.wrapping_add(u16::try_from(j).unwrap_or(0)));
+                }
+                calculate_hash(&td)
+            }));
+        }
         // Overscan-cropped: iterate the visible region; `tile_source` is still
         // indexed in full-frame NES coords (conditions key on the NES position).
         for y in ov_top..ov_top + crop_h {

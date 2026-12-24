@@ -763,8 +763,8 @@ impl Drop for EmuThread {
 pub enum Drove {
     /// The core was not touched.
     Nothing,
-    /// The picture was made, but the game did not move: a race waits for its
-    /// ghost's head start.
+    /// A picture was made, but no frame of the game was finished: a race waits for
+    /// its ghost's head start, or a breakpoint stopped inside the frame.
     Held,
     /// The game ran.
     Frame,
@@ -773,7 +773,7 @@ pub enum Drove {
 impl Drove {
     /// What `core` did just now; call it under the lock the turn was made with.
     const fn by(core: &crate::emu::EmuCore) -> Self {
-        if core.race_held_frame {
+        if core.race_held_frame || core.stopped_in_a_frame() {
             Self::Held
         } else {
             Self::Frame
@@ -1409,7 +1409,8 @@ mod tests {
                 .as_mut()
                 .expect("loaded")
                 .add_breakpoint(0xC000);
-            assert_eq!(drive(&emu, &input, &control), Drove::Frame, "{name}");
+            // Not a frame yet, for whoever counts them (`RetroAchievements`).
+            assert_eq!(drive(&emu, &input, &control), Drove::Held, "{name}");
             let stopped = at(&emu);
             assert_eq!(stopped.0, 0xC000, "{name}: at the breakpoint");
             for _ in 0..5 {
@@ -1424,7 +1425,7 @@ mod tests {
             assert!(control.should_signal_frame(true), "{name}");
             // Resumed, it steps off the breakpoint once and stops at it again.
             control.release_break_stop();
-            assert_eq!(drive(&emu, &input, &control), Drove::Frame, "{name}");
+            assert_eq!(drive(&emu, &input, &control), Drove::Held, "{name}");
             assert_eq!(at(&emu), (0xC000, stopped.1 + 8), "{name}: one time round");
             assert!(control.break_stop().is_some(), "{name}: stopped again");
 

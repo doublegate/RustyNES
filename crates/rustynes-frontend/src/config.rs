@@ -103,20 +103,35 @@ pub struct RememberedLatency {
 // unrelated settings.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct InputConfig {
     /// Player 1 keyboard mapping.
+    #[serde(
+        default = "PadBindings::default_player1",
+        deserialize_with = "PadBindings::over_player1"
+    )]
     pub player1: PadBindings,
     /// Player 2 keyboard mapping.
+    #[serde(
+        default = "PadBindings::default_player2",
+        deserialize_with = "PadBindings::over_player2"
+    )]
     pub player2: PadBindings,
     /// Player 3 keyboard mapping (v1.7.0, Four Score). `#[serde(default)]`
     /// so older configs without an `[input.player3]` section get the
     /// default IJKL-cluster layout.
-    #[serde(default = "PadBindings::default_player3")]
+    #[serde(
+        default = "PadBindings::default_player3",
+        deserialize_with = "PadBindings::over_player3"
+    )]
     pub player3: PadBindings,
     /// Player 4 keyboard mapping (v1.7.0, Four Score). `#[serde(default)]`
     /// so older configs without an `[input.player4]` section get the
     /// default numpad layout.
-    #[serde(default = "PadBindings::default_player4")]
+    #[serde(
+        default = "PadBindings::default_player4",
+        deserialize_with = "PadBindings::over_player4"
+    )]
     pub player4: PadBindings,
     /// Player 1 gamepad mapping (v1.6.0). `#[serde(default)]` so older
     /// configs without an `[input.gamepad1]` section keep the legacy
@@ -184,7 +199,11 @@ pub struct InputConfig {
     /// separation v2.3.6 built deliberately ("measured" and "applied" are two
     /// auditable steps). Persisting the recommendation would quietly convert one
     /// into the other across a restart.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "entries_that_load",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub latency_reports: std::collections::BTreeMap<String, RememberedLatency>,
     /// v1.1.0 beta.1 (T-110-B2) — turbo/autofire on the A button: while held, A
     /// rapid-fires. Off by default (`false`) = byte-identical input. Applied
@@ -768,6 +787,68 @@ pub struct PadBindings {
     pub start: String,
 }
 
+/// A map of the player's own entries, without those that do not load. An entry
+/// that lacks a key means nothing without it (a palette with no colours, a
+/// measurement with no number); it is left out, and the file is still read.
+fn entries_that_load<'de, D, T>(from: D) -> Result<std::collections::BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let all = std::collections::BTreeMap::<String, toml::Value>::deserialize(from)?;
+    Ok(all
+        .into_iter()
+        .filter_map(|(name, entry)| Some((name, entry.try_into().ok()?)))
+        .collect())
+}
+
+/// The keys of one player's table that are there.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SomePadBindings {
+    up: Option<String>,
+    down: Option<String>,
+    left: Option<String>,
+    right: Option<String>,
+    a: Option<String>,
+    b: Option<String>,
+    select: Option<String>,
+    start: Option<String>,
+}
+
+impl PadBindings {
+    /// Read a player's table; a button it leaves out has that player's default.
+    fn over<'de, D: serde::Deserializer<'de>>(from: D, base: Self) -> Result<Self, D::Error> {
+        let some = SomePadBindings::deserialize(from)?;
+        Ok(Self {
+            up: some.up.unwrap_or(base.up),
+            down: some.down.unwrap_or(base.down),
+            left: some.left.unwrap_or(base.left),
+            right: some.right.unwrap_or(base.right),
+            a: some.a.unwrap_or(base.a),
+            b: some.b.unwrap_or(base.b),
+            select: some.select.unwrap_or(base.select),
+            start: some.start.unwrap_or(base.start),
+        })
+    }
+
+    fn over_player1<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player1())
+    }
+
+    fn over_player2<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player2())
+    }
+
+    fn over_player3<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player3())
+    }
+
+    fn over_player4<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player4())
+    }
+}
+
 impl PadBindings {
     /// Reasonable player-1 defaults (arrows + Z/X + `RShift` + Enter).
     #[must_use]
@@ -848,6 +929,7 @@ impl PadBindings {
 /// for the lookup. The analog-stick D-pad emulation reads
 /// [`Self::axis_deadzone`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct GamepadBindings {
     /// D-pad up.
     pub up: String,
@@ -904,6 +986,7 @@ impl Default for GamepadBindings {
 
 /// System bindings (non-pad).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct SystemBindings {
     /// Quit (closes window cleanly).
     pub quit: String,
@@ -1131,8 +1214,8 @@ impl RewindConfig {
         u32::try_from(self.budget_bytes().div_ceil(1024 * 1024)).unwrap_or(u32::MAX)
     }
 
-    /// Choose a limit, held to [`Self::MEMORY_MIB`]. The old key gets the nearest budget an older version can
-    /// make of it, for one that reads this file later.
+    /// Choose a limit, held to [`Self::MEMORY_MIB`]. The old key gets the smallest budget an older
+    /// version can make that is not below it (its largest, 32 MiB, above that), for one that reads this file later.
     pub const fn set_memory_mib(&mut self, mib: u32) {
         let mib = if mib > *Self::MEMORY_MIB.end() {
             *Self::MEMORY_MIB.end()
@@ -1153,6 +1236,7 @@ impl RewindConfig {
 /// Graphics configuration.
 // `crt_scanline` is an `f32`, so this config is `PartialEq` only (not `Eq`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct GraphicsConfig {
     /// wgpu present mode: `"Mailbox"` (default), `"Fifo"`, or
     /// `"Immediate"`. The native frontend paces frames on a wall clock,
@@ -1476,7 +1560,7 @@ impl CustomPalette {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PaletteBank {
     /// Saved custom palettes, keyed by user-chosen name.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "entries_that_load")]
     pub palettes: std::collections::BTreeMap<String, CustomPalette>,
 }
 
@@ -1616,6 +1700,7 @@ pub fn load_pal_file(path: &std::path::Path) -> Result<[[u8; 3]; 64], String> {
 // gamepad deadzone). Not `Copy` since v1.7.0 H3: the `output_device` name is an
 // owned `Option<String>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 // Several independent on/off audio settings (mute / DRC / EQ enable / 20-band
 // mode); they are unrelated config flags, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
@@ -2085,6 +2170,7 @@ impl Default for UiConfig {
 /// build without the `av-record` feature, and the arming path (gated) parses the
 /// codec / preset ids via `AvRecordOptions::from_parts`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RecordingConfig {
     /// Video codec id: `h264` | `h265` | `vp9`.
     pub video_codec: String,
@@ -4425,6 +4511,90 @@ sample_rate = 48000
         }
         assert_eq!(refused, [""; 0]);
         assert!(rewind >= 3, "the pages show the table: {rewind}");
+    }
+
+    /// Every table of the file with each of its keys taken away in turn: the rest
+    /// still loads, and the key is its default. A new required key fails here,
+    /// before it costs a player every setting in a file that lacks it.
+    #[test]
+    fn no_missing_key_refuses_the_file() {
+        /// The paths of every key in `table`, the keys of tables in it included.
+        fn paths(table: &toml::Table, at: &[String], out: &mut Vec<Vec<String>>) {
+            for (key, value) in table {
+                let path = [at, std::slice::from_ref(key)].concat();
+                match value {
+                    toml::Value::Table(inner) => paths(inner, &path, out),
+                    toml::Value::Array(items) => {
+                        for (n, item) in items.iter().enumerate() {
+                            if let toml::Value::Table(inner) = item {
+                                paths(inner, &[&path[..], &[n.to_string()]].concat(), out);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                out.push(path);
+            }
+        }
+        fn remove(table: &mut toml::Table, path: &[String]) {
+            let (key, rest) = path.split_first().expect("a path");
+            if rest.is_empty() {
+                assert!(table.remove(key).is_some());
+                return;
+            }
+            match table.get_mut(key) {
+                Some(toml::Value::Table(inner)) => remove(inner, rest),
+                Some(toml::Value::Array(items)) => {
+                    let n: usize = rest[0].parse().expect("an index");
+                    let item = items[n].as_table_mut().expect("a table");
+                    remove(item, &rest[1..]);
+                }
+                _ => panic!("no table at {key}"),
+            }
+        }
+        // The default file, with an entry in each list and map it leaves empty.
+        let mut full = Config::default();
+        full.input.latency_reports.insert(
+            "a game".into(),
+            RememberedLatency {
+                frames: 2,
+                unanimous: true,
+                frame_micros: 16_639,
+            },
+        );
+        full.graphics
+            .palettes
+            .palettes
+            .insert("mine".into(), CustomPalette::from_base([[1, 2, 3]; 64]));
+        let text = toml::to_string(&full).unwrap();
+        let table: toml::Table = toml::from_str(&text).unwrap();
+        let mut keys = Vec::new();
+        paths(&table, &[], &mut keys);
+        assert!(keys.len() > 150, "{}", keys.len());
+        let mut refused = Vec::new();
+        let mut moved = Vec::new();
+        for key in &keys {
+            let mut less = table.clone();
+            remove(&mut less, key);
+            let name = key.join(".");
+            match toml::from_str::<Config>(&toml::to_string(&less).unwrap()) {
+                Err(e) => refused.push(format!("{name}: {}", e.message())),
+                Ok(cfg) if cfg != full => moved.push(name),
+                Ok(_) => {}
+            }
+        }
+        assert_eq!(refused, [""; 0]);
+        // What does change the config: this test's own two entries, which go when a
+        // key of theirs does, and two keys whose absence says how old a file is.
+        moved.retain(|key| {
+            !["graphics.palettes", "input.latency_reports"]
+                .iter()
+                .any(|own| key.starts_with(own) || own.starts_with(&format!("{key}.")))
+        });
+        assert_eq!(
+            moved,
+            ["netplay.edge_match_v370_checked", "rewind.memory_mib"]
+        );
     }
 
     /// Any one key of `[rewind]` may stand alone, and its budget is what it says.
