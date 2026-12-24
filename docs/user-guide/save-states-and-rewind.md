@@ -38,6 +38,9 @@ menu bar:
   to Slot 8) used by `F1` / `F4`.
 - **File → Save States → Save to Slot ▸ / Load from Slot ▸** — write or
   read a chosen slot (Slot 1 to Slot 8) without changing the active slot.
+- **File → Save States → Manage States…** — a window with every slot's
+  picture and age. **Save** and **Load** work on that slot; a click on the
+  picture loads it, or saves to it while **Save mode** is ticked.
 
 The file names count from 0, so menu "Slot 1" is `slot0.rns` and "Slot 8"
 is `slot7.rns`.

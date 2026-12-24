@@ -189,8 +189,9 @@ fn tile_ui(
                 .slots
                 .get(slot as usize)
                 .and_then(|v| v.texture.as_ref());
-            if let Some(tex) = texture {
-                ui.add(egui::Image::new(tex).fit_to_exact_size(desired));
+            let rect = if let Some(tex) = texture {
+                ui.add(egui::Image::new(tex).fit_to_exact_size(desired))
+                    .rect
             } else {
                 let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
                 ui.painter()
@@ -203,6 +204,17 @@ fn tile_ui(
                     egui::FontId::proportional(13.0),
                     egui::Color32::GRAY,
                 );
+                rect
+            };
+            // v3.8.2 — "Save mode" says what a click on the picture does; until
+            // then nothing took the click. As in the desktop's `save_states_ui`.
+            let picture = egui::Id::unique(("save-state-picture", slot));
+            if ui.interact(rect, picture, egui::Sense::click()).clicked() && rom_loaded {
+                if state.save_mode {
+                    state.request = Some(SlotRequest::Save(slot));
+                } else if occupied {
+                    state.request = Some(SlotRequest::Load(slot));
+                }
             }
             ui.horizontal(|ui| {
                 if ui

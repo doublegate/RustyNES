@@ -3441,7 +3441,7 @@ impl App {
     /// Save state to a filesystem slot. Native-only; wasm32 uses the
     /// `localStorage` path in `wasm.rs` (F1).
     #[cfg(not(target_arch = "wasm32"))]
-    fn handle_save_state(&self, slot: u8) -> Result<(), String> {
+    fn handle_save_state(&mut self, slot: u8) -> Result<(), String> {
         // Snapshot under a short lock; the file write runs with it dropped.
         // v2.9.7 (`T-PS-dual-savestate`): `save_state_blob` covers a Vs.
         // DualSystem cabinet too (both consoles, one "RVSD" container); before,
@@ -3457,6 +3457,8 @@ impl App {
         match save_state::save_to_slot(dir, &rom_sha256, slot, &blob) {
             Ok(path) => {
                 eprintln!("rustynes: saved state -> {}", path.display());
+                // Whatever asked for it, the open window shows the new save.
+                self.save_states_ui.invalidate_slot(slot);
                 Ok(())
             }
             Err(e) => {
@@ -13604,7 +13606,6 @@ impl ApplicationHandler<AppEvent> for App {
                     match req {
                         SaveStateRequest::Save(slot) => {
                             let result = self.handle_save_state(slot);
-                            self.save_states_ui.invalidate_slot(slot);
                             self.report_state_result(result, format!("Saved to slot {}", slot + 1));
                         }
                         // v2.9.9 (NF-11) — the manager checked hardcore only;
