@@ -200,6 +200,22 @@ safe to copy. Save data is keyed by ROM SHA-256, so as long as the
 recipient has the same dump of the ROM, your save states load on their
 machine.
 
+## "Disk save could not be read; this session will not save"
+
+A Famicom Disk System game's save is there (`fds-saves/` in the data folder), but
+RustyNES may not read it: its permissions do not allow it, or the drive reported an
+error. The game starts from the original disk, and RustyNES leaves your file alone
+for as long as it runs (from v3.8.2; before, the game's next save replaced it).
+
+Close the game first. Then it depends on the reason, which the message ends with:
+
+- **Permission denied:** let your user read and write the file again, and load the
+  game.
+- **Anything else, such as an input/output error:** the drive is the problem, and
+  changing permissions does not help. Copy what can still be copied to another drive,
+  the `fds-saves/` folder first, and repair or replace the drive. Then put the file
+  back and load the game.
+
 ## "The status bar says: Saving is off: load the game again"
 
 After a movie, TAStudio, a ghost race or a netplay session, the battery save of

@@ -166,6 +166,14 @@ impl MovieUi {
         self.recorder.is_some()
     }
 
+    /// Whether a recording is under way that holds no frame yet.
+    #[must_use]
+    pub fn is_recording_unstarted(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(rustynes_core::MovieRecorder::is_empty)
+    }
+
     /// Which recording is under way, if one is: no other has the same number.
     #[must_use]
     pub fn recording_id(&self) -> Option<u32> {
@@ -377,15 +385,24 @@ impl MovieUi {
         if pb.movie.seek_to_start(nes).is_err() {
             return false;
         }
-        for i in 0..target {
-            let Some(input) = pb.movie.frames.get(i).copied() else {
-                break;
-            };
-            input.apply_to(nes);
-            nes.run_frame();
-        }
+        crate::emu::without_breakpoints(nes, |nes| {
+            for input in &pb.movie.frames[..target] {
+                input.apply_to(nes);
+                nes.run_frame();
+            }
+        });
         pb.cursor = target;
         true
+    }
+
+    /// The options part of [`Self::before_frame`] alone, for the rest of a frame a
+    /// breakpoint split: it takes no input of the movie's and records none.
+    pub fn hold_options(&self, nes: &mut Nes) {
+        if let Some(rec) = self.recorder.as_ref() {
+            hold(rec.options(), nes);
+        } else if let Some(pb) = self.playback.as_ref() {
+            hold(&pb.movie.options, nes);
+        }
     }
 
     /// Per-frame hook, called from `App::produce_one_frame` AFTER the
@@ -403,8 +420,7 @@ impl MovieUi {
         if let Some(rec) = self.recorder.as_mut() {
             // v2.9.8 — hold the recording's options in place; the movie
             // records them once, at the start.
-            let held = rec.options().apply_live(nes);
-            debug_assert!(held.is_ok(), "captured options re-apply");
+            hold(rec.options(), nes);
             rec.capture(nes);
             return true;
         }
@@ -421,14 +437,19 @@ impl MovieUi {
             // the app pushed since the last frame (a Settings change, the
             // cheat panel's per-frame resync, a game-database edit). Codes
             // were validated when the movie was parsed.
-            let held = pb.movie.options.apply_live(nes);
-            debug_assert!(held.is_ok(), "movie options re-apply");
+            hold(&pb.movie.options, nes);
             input.apply_to(nes);
             pb.cursor += 1;
             return true;
         }
         true
     }
+}
+
+/// Put a movie's options in place.
+fn hold(options: &rustynes_core::HardwareOptions, nes: &mut Nes) {
+    let held = options.apply_live(nes);
+    debug_assert!(held.is_ok(), "the movie's options apply");
 }
 
 #[cfg(test)]
@@ -683,7 +704,14 @@ mod tests {
         // Seek to frame 7 from a fresh playback.
         let mut seeked = Nes::from_rom(&rom).unwrap();
         ui.start_playback(&mut seeked, movie).unwrap();
+        // Armed breakpoints do not cut the frames on the way, and stay armed.
+        let pc = seeked.cpu().pc;
+        seeked.add_breakpoint(pc);
+        seeked.set_event_breakpoints(0xFFFF);
         assert!(ui.seek_playback(&mut seeked, 7));
+        assert_eq!(seeked.breakpoints(), [pc]);
+        assert!(seeked.breakpoints_enabled() && seeked.event_breakpoints() == 0xFFFF);
+        assert!(!seeked.is_mid_frame());
         assert_eq!(ui.status().cursor, 7);
         assert_eq!(seeked.framebuffer(), linear_fb.as_slice());
         assert_eq!(seeked.cycle(), linear_cycle);

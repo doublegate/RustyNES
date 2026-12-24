@@ -1091,6 +1091,15 @@ impl Nes {
         self.rewind_capture_enabled
     }
 
+    /// v3.8.2 — whether the machine is inside a frame a breakpoint or a step
+    /// split: the next [`Self::run_frame`] finishes that frame instead of
+    /// starting one. A reset or a restored state leaves it.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn is_mid_frame(&self) -> bool {
+        self.logs_mid_frame
+    }
+
     /// v3.7.4 `DB-4` — clear the per-frame logs if this run or step starts a
     /// frame, and mark the frame begun. See `logs_mid_frame`.
     #[cfg(feature = "debug-hooks")]

@@ -609,7 +609,12 @@ impl AvRecorder {
         // Probe ffmpeg up front so arming fails fast + gracefully when it is
         // absent (the actual mux runs at stop()). `-version` exits immediately.
         Self::probe_ffmpeg().map_err(AvError::FfmpegMissing)?;
+        Self::open(params)
+    }
 
+    /// [`Self::start`] past the check for `ffmpeg`, which only
+    /// [`Self::stop`] runs.
+    pub(crate) fn open(params: AvParams) -> Result<Self, AvError> {
         // Capture temps live next to the output so they share its filesystem
         // (cheap cleanup) and are unique per recording.
         let video_path = capture_path(&params.out_path, ".video.rustynes-avtmp");
@@ -690,6 +695,36 @@ impl AvRecorder {
         }
         self.samples += samples.len() as u64;
         Ok(())
+    }
+
+    /// Append one video frame's worth of silence, for a frame that shows a picture
+    /// and makes no sound (a rewind step), so that the sound after it does not
+    /// come early. The lengths are taken from the frame's place in the video, so
+    /// their fractions do not add up.
+    ///
+    /// # Errors
+    /// As [`Self::push_audio`].
+    pub fn push_silent_frame(&mut self) -> Result<(), AvError> {
+        let samples_at = |frame: u64| {
+            u128::from(frame)
+                * u128::from(self.params.sample_rate)
+                * u128::from(self.params.fps_den)
+                / u128::from(self.params.fps_num.max(1))
+        };
+        let n = samples_at(self.frames + 1) - samples_at(self.frames);
+        let mut left = usize::try_from(n).unwrap_or(0);
+        while left > 0 {
+            let some = left.min(1024);
+            self.push_audio(&[0.0; 1024][..some])?;
+            left -= some;
+        }
+        Ok(())
+    }
+
+    /// Audio samples written so far.
+    #[must_use]
+    pub const fn samples(&self) -> u64 {
+        self.samples
     }
 
     /// Frames written so far.

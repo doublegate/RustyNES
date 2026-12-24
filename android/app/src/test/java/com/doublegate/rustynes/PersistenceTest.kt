@@ -156,4 +156,20 @@ class PersistenceTest {
         assertFalse(s.flushIfChanged { ByteArray(8) { 1 } })
         assertFalse(tmp.root.resolve("battery/rom.sav").exists())
     }
+
+    /**
+     * v3.8.2: "no disk save" and "a disk save I could not read" are told apart. The
+     * second must never be written over. A folder cannot be read as a file, whoever
+     * runs the test.
+     */
+    @Test
+    fun a_disk_save_that_cannot_be_read_is_not_a_missing_one() {
+        val f = tmp.root.resolve("fds-saves/abc.fds.sav")
+        assertTrue(readSavedDisk(f, 16) is SavedBattery.None)
+        writeAtomic(f, byteArrayOf(1, 2, 3))
+        assertArrayEquals(byteArrayOf(1, 2, 3), (readSavedDisk(f, 16) as SavedBattery.Found).bytes)
+        assertTrue(readSavedDisk(f, 2) is SavedBattery.Unusable)
+        assertTrue(f.delete() && f.mkdirs())
+        assertTrue(readSavedDisk(f, 1L shl 24) is SavedBattery.Unusable)
+    }
 }

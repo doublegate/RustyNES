@@ -80,6 +80,7 @@ skip() {
 
 cosim=crates/rustynes-cosim/Cargo.toml
 
+gate citation-scan python3 -I scripts/provenance/citation_scan.py --check
 gate fmt cargo fmt --all --check
 gate fmt-cosim cargo fmt --manifest-path "$cosim" --check
 gate clippy-workspace cargo clippy --workspace --all-targets -- -D warnings

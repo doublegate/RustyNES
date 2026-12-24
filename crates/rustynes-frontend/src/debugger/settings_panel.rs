@@ -35,7 +35,7 @@
 //!   (`[audio] sample_rate`): persisted only, labelled "(restart to apply)"
 //!   — both need a surface / audio-stream rebuild that the produce path
 //!   doesn't do live.
-//! - **Rewind window / keyframe period** (`[rewind] max_seconds`,
+//! - **Rewind memory limit / keyframe period** (`[rewind] memory_mib`,
 //!   `keyframe_period`): persisted only, labelled "(restart to apply)" —
 //!   they size the ring at the point it is armed, so a live edit while
 //!   rewind is already enabled does not resize the existing buffer.
@@ -1027,7 +1027,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                 if ui.button(crate::t!(SetSaveAs)).clicked() {
                     let name = state.palette_editor.name_input.trim().to_string();
                     if !name.is_empty() {
-                        config.graphics.palettes.palettes.insert(
+                        config.save_palette(
                             name.clone(),
                             CustomPalette::from_base(state.palette_editor.working),
                         );
@@ -1057,11 +1057,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                     || "imported".to_string(),
                     |s| s.to_string_lossy().into_owned(),
                 );
-                config
-                    .graphics
-                    .palettes
-                    .palettes
-                    .insert(name.clone(), CustomPalette::from_base(base));
+                config.save_palette(name.clone(), CustomPalette::from_base(base));
                 PaletteChoice::Named(name).store(config);
                 state.palette_editor.working = base;
                 state.apply.palette_select = true;
@@ -1306,14 +1302,7 @@ pub fn shader_stack_section(
             if config.graphics.shader_presets.presets.is_empty()
                 && ui.button(crate::t!(SetAddCrtPresets)).clicked()
             {
-                for (name, stack) in crate::shader_pass::ShaderPresetBank::builtins() {
-                    config
-                        .graphics
-                        .shader_presets
-                        .presets
-                        .entry(name)
-                        .or_insert(stack);
-                }
+                config.add_builtin_presets();
                 save_config(config);
             }
             ui.horizontal(|ui| {
@@ -1325,11 +1314,7 @@ pub fn shader_stack_section(
                 if ui.button(crate::t!(SetSavePreset)).clicked() {
                     let name = state.preset_name_input.trim().to_string();
                     if !name.is_empty() {
-                        config
-                            .graphics
-                            .shader_presets
-                            .presets
-                            .insert(name.clone(), config.graphics.shader_stack.clone());
+                        config.save_preset(name.clone());
                         state.selected_preset = name;
                         save_config(config);
                     }
@@ -1987,12 +1972,8 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
     // is armed, so editing them while rewind is already on does not resize
     // the live buffer.
     ui.horizontal(|ui| {
-        ui.label(crate::t!(SetWindowSeconds));
-        ui.add(
-            egui::DragValue::new(&mut config.rewind.max_seconds)
-                .speed(1.0)
-                .range(1..=600),
-        );
+        ui.label(crate::t!(SetRewindMemory));
+        rewind_memory(ui, &mut config.rewind);
         ui.weak(crate::t!(SetRestartToApply));
     });
     ui.horizontal(|ui| {
@@ -2198,7 +2179,7 @@ fn reset_advanced(state: &mut SettingsPanelState, config: &mut Config) {
 /// labelled, and **never part of the determinism oracle / `AccuracyCoin` / TAS /
 /// netplay paths**.
 ///
-/// The max-rewind window (above, in the Rewind group) is the third
+/// The rewind memory limit (above, in the Rewind group) is the third
 /// enhancement-adjacent knob. The sprite-limit toggle below is staged: the
 /// cycle-accurate core has no hook to disable the sprite limit, so it persists
 /// the user's intent and changes nothing. The overclock is live since v2.9.7
@@ -2294,21 +2275,12 @@ fn enhancements_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
                 ui.weak(crate::t!(SetEnhCpuOverclockNote));
             });
 
-            // The max-rewind window cross-links the Rewind group above (the
+            // The rewind memory limit cross-links the Rewind group above (the
             // enhancement-adjacent third knob), surfaced here for grouping.
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(crate::t!(SetMaxRewind));
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut config.rewind.max_seconds)
-                            .speed(1.0)
-                            .range(1..=600),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
+                changed |= rewind_memory(ui, &mut config.rewind);
                 ui.weak(crate::t!(SetMaxRewindNote));
             });
 
@@ -2319,6 +2291,26 @@ fn enhancements_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
     // The enhancement toggles do not yet drive a live core apply (no core hook);
     // they are persisted by the auto-save backstop + the explicit save above.
     let _ = state;
+}
+
+/// The rewind memory limit (v3.8.2), as both the Rewind and the Enhancements
+/// group offer it. Whether the player changed it: an old file's budget is left as
+/// it is until then.
+fn rewind_memory(ui: &mut egui::Ui, rewind: &mut crate::config::RewindConfig) -> bool {
+    let mut mib = rewind.memory_mib();
+    let changed = ui
+        .add(
+            egui::DragValue::new(&mut mib)
+                .speed(1.0)
+                .range(crate::config::RewindConfig::MEMORY_MIB)
+                .suffix(" MiB"),
+        )
+        .on_hover_text(crate::t!(SetRewindMemoryHover))
+        .changed();
+    if changed {
+        rewind.set_memory_mib(mib);
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -2342,6 +2334,48 @@ mod tests {
                 egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
                 _ => None,
             })
+    }
+
+    /// v3.8.2 (S4.9) — showing the rewind memory limit leaves an old file's odd
+    /// budget alone (one "second" was 11.7 MiB); dragging it chooses a new one.
+    #[test]
+    fn the_rewind_limit_is_only_set_by_the_player() {
+        use egui::{Event, PointerButton, pos2, vec2};
+        let old = crate::config::RewindConfig {
+            memory_mib: None,
+            max_seconds: 1,
+            ..Default::default()
+        };
+        let mut rewind = old;
+        let ctx = egui::Context::default();
+        let mut show = |events| {
+            find_text(&ctx, screen(events), "12", |ui| {
+                rewind_memory(ui, &mut rewind);
+            })
+        };
+        show(vec![]);
+        let at = show(vec![]).expect("shown rounded up").center();
+        let button = |pressed, pos| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        show(vec![Event::PointerMoved(at)]);
+        show(vec![Event::PointerMoved(pos2(500.0, 500.0))]);
+        let shown = rewind;
+        let mut show = |events| {
+            find_text(&ctx, screen(events), "12", |ui| {
+                rewind_memory(ui, &mut rewind);
+            })
+        };
+        show(vec![Event::PointerMoved(at)]);
+        show(vec![button(true, at)]);
+        let to = at + vec2(60.0, 0.0);
+        show(vec![Event::PointerMoved(to)]);
+        show(vec![button(false, to)]);
+        assert_eq!(shown, old, "not by being looked at");
+        assert!(rewind.memory_mib > Some(12), "{rewind:?}");
     }
 
     fn screen(events: Vec<egui::Event>) -> egui::RawInput {

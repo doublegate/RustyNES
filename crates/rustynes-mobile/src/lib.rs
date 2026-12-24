@@ -923,12 +923,14 @@ fn seat_cabinet(
         Nes::from_rom_with_sample_rate(rom, sample_rate).map_err(|e| MobileError::RomLoad {
             reason: e.to_string(),
         })?;
-    core::mem::swap(&mut nes, system.main_mut());
-    // v3.8.2 (S3.1) — nothing composites an HD pack from the cabinet's slots
-    // (the spare and the sub). The main console follows `sync_hd_telemetry`.
+    // v3.8.2 (S3.1) — all three off before the swap, so none is ever seated
+    // recording HD tiles. Nothing composites from the cabinet's own slots (the
+    // spare and the sub); the main console follows `sync_hd_telemetry`.
+    nes.set_hd_tile_telemetry(false);
     for console in <[&mut Nes; 2]>::from(system.split_mut()) {
         console.set_hd_tile_telemetry(false);
     }
+    core::mem::swap(&mut nes, system.main_mut());
     Ok((nes, system))
 }
 
@@ -5372,8 +5374,21 @@ mod tests {
     /// that builds them all again.
     #[test]
     fn a_cabinet_has_no_hd_telemetry() {
-        let ctrl = NesController::new(synthetic_dual_cabinet(), DEFAULT_SAMPLE_RATE)
-            .expect("the cabinet loads");
+        // Off as they are seated, before any caller has switched them.
+        let rom = synthetic_dual_cabinet();
+        let made = Emu::from_rom_with_sample_rate(&rom, DEFAULT_SAMPLE_RATE);
+        let Ok(Emu::Dual(system)) = made else {
+            panic!("a cabinet");
+        };
+        let (main, system) = seat_cabinet(system, &rom, DEFAULT_SAMPLE_RATE).expect("seated");
+        for (name, nes) in [
+            ("main", &main),
+            ("spare", system.main()),
+            ("sub", system.sub()),
+        ] {
+            assert!(!nes.hd_tile_telemetry(), "{name}");
+        }
+        let ctrl = NesController::new(rom, DEFAULT_SAMPLE_RATE).expect("the cabinet loads");
         for pass in ["loaded", "power-cycled"] {
             let g = ctrl.lock();
             let cab = g.dual.as_ref().expect("a cabinet");

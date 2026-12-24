@@ -209,6 +209,19 @@ not the winit thread:
   The mutex is not fair, so between two turns the emulation thread lets a thread that
   waits for it go first (`EmuHandle::let_waiters_in`, v3.8.0): where no pacing sleep
   comes between two frames, the window could otherwise wait for thousands of them.
+- A **breakpoint** stops the thread at once (v3.8.2): the hit is stored in
+  `EmuControl::note_break` under the lock the frame ran with, and the thread runs no
+  frame while it is there. Its wakeup is posted even when fast-forward has one
+  pending. The winit thread (`App::deliver_break_stop`) pauses, opens the CPU panel
+  and only then releases the thread, so nothing runs between the hit and the pause.
+  Before v3.8.2 the thread discarded the hit, and breakpoints paused the game only
+  in builds without `emu-thread` and in the browser. The next produce finishes the
+  frame the breakpoint split (`EmuCore::split_frame`): to a movie, its attestation
+  and the history viewer the two calls are one frame, with the input it began with. An
+  A/V recording keeps the first part's sound until the frame is finished, and
+  RetroAchievements counts no frame at the stop. A netplay session switches
+  breakpoints off (`emu::force_stock_timing`): it runs whole frames, in step with its
+  peers. The list stays.
 - The winit thread services window events, builds + submits egui, and
   presents — it takes the emu lock only briefly (input commands, the
   framebuffer copy for the debugger-hidden present path, the per-frame RA
@@ -619,7 +632,20 @@ Edits are applied to the core immediately (after the egui pass, no emu lock held
 inside the closure) and persisted to `config.audio` on change, exactly like the
 other audio preferences.
 
+### HD-pack conditions and the frame shown (v3.8.2)
+
+The memory a pack's `<condition>`s watch is captured when a frame is produced,
+together with its tiles (`EmuCore::capture_hd`), not when it is drawn. With run-ahead
+the console has gone back to an earlier frame by then, and a condition on a flag that
+changes every frame chose the replacement for the wrong one.
+
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
+
+A pack belongs to its game, picture and music together (v3.8.2,
+`App::drop_hd_pack`): closing the game, opening another, unloading the pack and a
+pack that fails to load each take both away. The saved mapping from ROM to pack is
+only removed by **Unload**. The compositor runs only on a whole frame of tile
+sources (`App::composite_hd_frame`).
 
 An HD-pack can ship external, studio-quality OGG Vorbis tracks that replace /
 layer over the game's audio — the biggest Mesen2 gap vs ADR 0014. The
@@ -994,6 +1020,9 @@ Advanced, Sony Megatron, Raw NTSC Signal). **Per-game shader presets**:
 against the user preset bank then the built-ins (`ShaderPresetBank::resolve`) and
 applied to the live stack — `None` / an unknown name applies nothing, so the
 default load path stays byte-identical and the core is untouched.
+Since v3.8.2 it holds for that game only: a save writes the player's own stack, and
+the next game gets it back, unless the player changed the stack while the game ran
+(`Config::set_game_stack`).
 
 **Raw NTSC signal-decode pass (v2.1.9 P4).** `signal_decode.wgsl` is the display
 companion to the new core `rustynes-ppu::raw_signal` model. Like `CompositeRt`
@@ -1298,7 +1327,11 @@ video+audio, and rolls back (`Nes::restore_quiet`). The persistent timeline
 is byte-identical to a plain run (unit-proven in
 `crates/rustynes-frontend/src/runahead.rs`), so save-states, rewind, movies and
 RA process the real timeline. Auto-disabled during netplay + movie
-record/playback; budget-throttled (hysteresis on produce-cost p95) on hosts
+record/playback, and (v3.8.2) while a breakpoint or an event breakpoint is armed: a
+breakpoint can stop a frame half-way, and run-ahead took that for a finished frame
+and ran hidden frames on from it, so with the default depth of 1 the stop was
+overrun and never reported. The rest of a frame already split runs without run-ahead
+as well, whether or not the breakpoint is still there. Budget-throttled (hysteresis on produce-cost p95) on hosts
 that can't afford the extra frames. Cost: N extra `run_frame`s + ~140 µs of
 state churn per visible frame (`docs/benchmarks.md` §8).
 
@@ -1381,7 +1414,12 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   per-side **Overscan** group (D2).
 - **Emulation** — run-ahead + rewind, plus the **Enhancements (non-accuracy)**
   group (v1.5.0 D3): `[enhancements]` disable-sprite-limit / overclock-scanlines
-  (off by default, clearly labelled) and a cross-linked max-rewind-window knob.
+  (off by default, clearly labelled) and the rewind memory limit again, cross-linked from Rewind.
+  That limit (v3.8.2, `[rewind] memory_mib`, 1 to 256 MiB, default 32) is what the
+  "seconds" setting always was. `RewindConfig::budget_bytes` gives a file without
+  the new key exactly its old budget, and the old `max_seconds` is still written,
+  because an older version refuses a config without it and would start from defaults.
+  This version takes a table with any of its keys left out.
   **Overclock** (v2.9.7) reaches the core: `App::apply_overclock` hands the
   configured value to `EmuCore`, and `produce_one_frame` applies
   `effective_extra_scanlines` at the top of every frame. That clamps it to
@@ -1869,7 +1907,9 @@ focus, leaving a manual pause and netplay sessions untouched.
 Two playback quality-of-life keys ride alongside rewind: **fast-forward**
 (hold `Tab`) runs the emulator unthrottled in a bounded back-to-back burst
 with audio muted (a `None` audio sink) so the producer never overruns the
-ring; **frame-advance** (press `\`) single-steps exactly one frame, meant for
+ring (each frame's samples are still taken from the console and dropped,
+`EmuCore::take_audio`: until v3.8.2 they stayed in the console, there and with no
+audio device, and played late once a sink returned); **frame-advance** (press `\`) single-steps exactly one frame, meant for
 use while paused. Both are default-bound in `[input.system]` and rebindable.
 Under RetroAchievements hardcore (v3.4.0) frame advance and every speed below
 100% are refused; fast forward stays (see "Hardcore mode" below).
@@ -2208,9 +2248,9 @@ build byte-identical).
   logs already use (`Bus::cpu_read` / `cpu_write` / `notify_irq_service` / the
   DMC GET), record-only — they never perturb emulator-visible state, so the
   determinism contract holds. The default (no category armed) is a single
-  `mask == 0` early-out, so the unarmed hot path is unchanged. Like exec
-  breakpoints, only the persistent run path checks them (run-ahead's
-  speculative frames don't).
+  `mask == 0` early-out, so the unarmed hot path is unchanged. As with exec
+  breakpoints, run-ahead is off while one is armed (v3.8.2), so every frame
+  that runs is one that can stop.
 
 - **HD-pack per-pixel inspector (D3)** — **landed in v1.5.0 "Lens" Workstream A4**
   (see below). The v1.4.0 documented deferral is resolved.
@@ -2242,6 +2282,18 @@ and the feature-off build is byte-identical).
 - **PPU scanline-trace viewer + CHR→PNG export (A3)** — the **Scanline trace** tab
   plus the CHR→PNG export described under the **PPU** panel above.
 
+- **HD-Pack Builder** (v1.7.0 G5, corrected in v3.8.2) — **Tools → HD Pack → Build HD
+  Pack**. It records the distinct tiles the game shows and writes a starter pack
+  (`tiles.png` + `hires.txt`). Each visible pixel gives the texel of the tile it
+  samples, so scrolled and sprite tiles come out whole; texels that never showed are
+  transparent. A CHR-ROM tile is written by its index in the ROM and a CHR-RAM tile
+  by its 16 bytes, the two keys the loader has. A redraw with the Builder on takes
+  the emulator lock instead of the lock-free picture, and both render branches feed
+  it (`App::snapshot_hd_inputs`). A cancelled or failed save keeps the capture.
+  The capture belongs to the game it was started in: with another one loaded, or
+  none, it waits, can still be saved, and goes on when its own game is back.
+  Before v3.8.2 it captured nothing in the default build unless a pack was loaded,
+  nor with a tool panel open, and its packs did nothing in CHR-ROM games.
 - **HD-pack per-pixel inspector (A4)** — **Tools → HD Pack → Pixel Inspector**
   (native + `hd-pack`). For a chosen NES pixel it shows the HD-pack composition
   trace via a new `HdCompositor::inspect_pixel` query: the dominant tile's CHR
@@ -2253,6 +2305,9 @@ and the feature-off build is byte-identical).
   the per-frame snapshots (`present_hd_tiles` / `present_watched_mem` /
   `present_chr_snapshot`) the app captured under the emu lock for `composite`; the
   inspector only reads those already-deterministic snapshots and mutates nothing.
+  Since v3.8.2 it stays while a tool panel is open, and reports the tile of the
+  pixel itself instead of the one at its 8x8 cell's corner, with `<fallback>` tiles,
+  content conditions and `<overscan>` taken into account.
 
 All panels are floating windows in egui's window system. The tool panels
 (Cheats / Settings / Netplay / Cheevos / Perf / Input / Input Display /
@@ -2658,6 +2713,12 @@ pattern or a hard movement puzzle frame-by-frame.
 
 ### v1.6.0 "Studio" Workstream G — A/V recording (`av_record`, native + `av-record` feature)
 
+A recording's sound is always as long as its picture (v3.8.2). Fast-forward and a
+machine without an audio device record the sound they do not play, a rewind step
+records its picture with one frame of silence, and a frame that a breakpoint splits
+is recorded once. Before, those pictures went in without sound, and everything after
+them was heard that much too early.
+
 Records the running game to a `.mp4` / `.mkv` (video + synchronized audio), and
 since v2.1.9 to an animated `.gif` (video-only) or a `.wav` (audio-only).
 **Native-only + behind the default-OFF `av-record` feature**, so the shipped /
@@ -2985,6 +3046,23 @@ file is then `$RUSTYNES_CONFIG_DIR/config.toml`), and a non-empty
 cheats, RA progress, per-game overlays), on every platform. CI uses them to
 keep tests away from a real home; they also give a portable or second
 profile.
+
+**What cannot be read is kept (v3.8.2).** An entry of
+`[graphics.palettes.palettes]`, `[graphics.shader_presets.presets]` or
+`[input.latency_reports]` that does not load is left out of the settings, logged
+with the reason, counted once in the status bar, and written back with its
+values unchanged by every save (`Config::unread`); an entry saved under the same
+name since takes its place. A cheat file or an FDS disk save that does not load
+is copied to `<name>.corrupt.bak` before anything replaces it. Where that name
+is taken it is `<name>.corrupt.2.bak`, up to `.corrupt.9.bak`: no copy is
+replaced, and the same content is not copied twice (`atomic_write::set_aside`).
+A copy is readable by its owner only, and copies of `config.toml` that were
+wider are narrowed. Where no copy can be made, nothing replaces it: the cheats
+are not saved, which the Cheats panel says, and the disk game plays on without
+saving, as it does when its save cannot be read at all, which the status bar
+says. `config.toml` follows the same rule: with no copy of it, no setting is
+saved over it (`Config::kept_file`). Lines of the game-database overlay that are
+no entry stay in it.
 
 **Previous versions are kept (v3.7.2).** A save that CHANGES the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to
@@ -3683,8 +3761,12 @@ resolved mirroring/DIP live in the save-state, rollback stays consistent — the
 same contract as the game-DB. Edited from **Tools → ROM Database**: the editor's
 DIP-switch section (shown for Vs. System carts) exposes the 8 DIP bits with
 numbered switches, applies edits live via `set_vs_dip`, and persists them to the
-config-dir overlay (atomic temp-file + rename; an inert overlay deletes the
-file). See [ADR 0019](adr/0019-per-game-config-overlay.md) for the
+config-dir overlay (atomic temp-file + rename). That edit
+(`per_game::edit_overlay`) starts from what the file holds, keys this version does
+not know included, and deletes the file only when nothing at all is left in it; a
+file that does not parse is refused and left as it is. Until v3.8.2 a file was
+deleted once it had no overrides and no DIP, with any shader choice, notes and
+reserved blocks in it. See [ADR 0019](adr/0019-per-game-config-overlay.md) for the
 precedence/firewall decision.
 
 ## Lua Script console (`scripting` feature, native-only)

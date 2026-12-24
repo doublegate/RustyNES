@@ -803,14 +803,27 @@ internal object FdsSaves {
         java.io.File(java.io.File(context.filesDir, "fds-saves"), "$sha.fds.sav")
 
     /** Boot the saved copy if there is one; on any failure keep the pristine disk. */
-    fun bootIfSaved(context: Context, ctrl: NesController, sha: String) {
-        val f = file(context, sha)
-        if (!f.isFile) return
-        runCatching {
-            require(f.length() <= MAX_BYTES) { "saved disk is ${f.length()} bytes" }
-            ctrl.bootSavedDisk(f.readBytes())
-        }.onFailure { android.util.Log.w("RustyNES", "saved FDS disk not used", it) }
+    fun bootIfSaved(context: Context, ctrl: NesController, sha: String): String? {
+        val saved = readSavedDisk(file(context, sha), MAX_BYTES)
+        if (saved is SavedBattery.Unusable) unread.add(sha) else unread.remove(sha)
+        when (saved) {
+            SavedBattery.None -> Unit
+            is SavedBattery.Found ->
+                runCatching { ctrl.bootSavedDisk(saved.bytes) }
+                    .onFailure { android.util.Log.w("RustyNES", "saved FDS disk not used", it) }
+            is SavedBattery.Unusable -> {
+                android.util.Log.w("RustyNES", saved.reason)
+                return saved.reason
+            }
+        }
+        return null
     }
+
+    /**
+     * v3.8.2: disks whose save is there and could not be read. Nothing writes those
+     * files until a load reads them, or finds them gone.
+     */
+    private val unread: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * Disks whose last write failed: flushed again even though now clean. A
@@ -875,7 +888,7 @@ internal object FdsSaves {
      * failed file write is remembered in [retry] and flushed again.
      */
     private fun writeIfDirty(context: Context, ctrl: NesController, sha: String) {
-        if (!ctrl.diskIsDirty() && sha !in retry) return
+        if (sha in unread || (!ctrl.diskIsDirty() && sha !in retry)) return
         ctrl.clearDiskDirty()
         val bytes = ctrl.diskImageBytes()
         runCatching {
@@ -929,7 +942,7 @@ private fun prepareRom(
     // v3.2.0: an FDS disk boots the copy it saved last session, under the pristine
     // disk's identity (so `sha` above keys everything, the save file included).
     // Before the battery and the auto-resume state below, which are newer.
-    FdsSaves.bootIfSaved(context, ctrl, sha)
+    val diskNotice = FdsSaves.bootIfSaved(context, ctrl, sha)
     // Load the cartridge's `.sav` before its first frame, and before the auto-resume
     // state below (a save state is newer and restores cartridge RAM too).
     val (battery, batteryNotice) = attachBattery(context, ctrl, sha)
@@ -979,7 +992,7 @@ private fun prepareRom(
     // (`enforce_hardcore` / `drop_hardcore_codes` in `tick_frame`) removes every
     // code on that first frame, the same frame its power cycle happens.
     for (code in CheatStore.picks(context, sha)) runCatching { ctrl.cheatAddGenie(code) }
-    return PreparedRom(ctrl, sha, bytes, name, GameConfig.filter(context, sha), battery, batteryNotice, resume)
+    return PreparedRom(ctrl, sha, bytes, name, GameConfig.filter(context, sha), battery, batteryNotice ?: diskNotice, resume)
 }
 
 /**

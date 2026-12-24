@@ -61,7 +61,8 @@ struct SlotTile {
 pub struct SaveStatesUi {
     /// Whether the window is shown.
     pub open: bool,
-    /// Save-mode toggle: when on, a tile click saves to that slot; off = load.
+    /// Save-mode toggle: when on, a click on a tile's picture saves to that slot;
+    /// off = load. (v3.8.2: before, nothing took the click.)
     /// (The explicit per-tile Save / Load buttons work regardless.)
     save_mode: bool,
     /// Per-slot cached tiles (`None` until the cache is (re)built on open).
@@ -171,8 +172,10 @@ impl SaveStatesUi {
             return;
         }
         // Re-resolve the cache if the ROM changed since it was built (e.g. the
-        // user loaded a different game with the window left open).
-        if self.cached_for != rom_sha256 {
+        // user loaded a different game with the window left open), and v3.8.2
+        // where a slot was invalidated: it was drawn as empty until the window
+        // was opened again.
+        if self.cached_for != rom_sha256 || self.tiles.iter().any(Option::is_none) {
             self.rebuild(ctx, data_dir, rom_sha256);
         }
         let mut open = self.open;
@@ -229,8 +232,9 @@ impl SaveStatesUi {
                 // Thumbnail (or a placeholder sized like one so the grid is
                 // even). The 128x120 source is shown at 2x for visibility.
                 let desired = egui::vec2(128.0, 120.0);
-                if let Some(tex) = tile.and_then(|t| t.texture.as_ref()) {
-                    ui.add(egui::Image::new(tex).fit_to_exact_size(desired));
+                let rect = if let Some(tex) = tile.and_then(|t| t.texture.as_ref()) {
+                    ui.add(egui::Image::new(tex).fit_to_exact_size(desired))
+                        .rect
                 } else {
                     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
                     ui.painter()
@@ -247,9 +251,25 @@ impl SaveStatesUi {
                         egui::FontId::proportional(13.0),
                         egui::Color32::GRAY,
                     );
-                }
+                    rect
+                };
                 ui.weak(tile.map_or("Empty", |t| t.when.as_str()).to_string());
                 let occupied = tile.is_some_and(|t| t.occupied);
+                let picture = ui.interact(rect, picture_id(slot), egui::Sense::click());
+                let asks = if self.save_mode {
+                    Some(SaveStateRequest::Save(slot))
+                } else {
+                    occupied.then_some(SaveStateRequest::Load(slot))
+                };
+                if rom_loaded && let Some(request) = asks {
+                    // The hand only where a click does something.
+                    if picture
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.request = Some(request);
+                    }
+                }
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(rom_loaded, egui::Button::new("Save"))
@@ -267,6 +287,11 @@ impl SaveStatesUi {
             });
         });
     }
+}
+
+/// The id a slot's picture takes clicks under.
+fn picture_id(slot: u8) -> egui::Id {
+    egui::Id::unique(("save-state-picture", slot))
 }
 
 /// Decode a 128x120 RGBA8 thumbnail into an egui texture. Returns `None` if
@@ -352,6 +377,86 @@ mod tests {
         ui.invalidate_slot(2);
         assert!(ui.tiles[2].is_none(), "slot 2 invalidated");
         assert!(ui.tiles[5].is_some(), "slot 5 untouched");
+    }
+
+    const SHA: [u8; 32] = [7; 32];
+
+    /// One pass of the window over `dir`, with the events of a click at `at`.
+    fn show(ui: &mut SaveStatesUi, ctx: &egui::Context, dir: &Path, at: Option<egui::Pos2>) {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 2000.0),
+            )),
+            ..Default::default()
+        };
+        if let Some(pos) = at {
+            input.events.push(egui::Event::PointerMoved(pos));
+            for pressed in [true, false] {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+        let mut out = ctx.run_ui(input, |_| ui.show(ctx, Some(dir), Some(SHA), 0, true));
+        out.textures_delta.clear();
+    }
+
+    /// v3.8.2 (S4.11) — a slot saved while the window is open shows the save on
+    /// the next pass, and is read once, not on every pass.
+    #[test]
+    fn a_slot_saved_with_the_window_open_shows_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ctx = egui::Context::default();
+        let mut ui = SaveStatesUi {
+            open: true,
+            ..Default::default()
+        };
+        show(&mut ui, &ctx, dir.path(), None);
+        let occupied =
+            |ui: &SaveStatesUi, slot: usize| ui.tiles[slot].as_ref().is_some_and(|t| t.occupied);
+        assert!(!occupied(&ui, 2));
+        save_state::save_to_slot(dir.path(), &SHA, 2, b"any state").expect("saved");
+        show(&mut ui, &ctx, dir.path(), None);
+        assert!(!occupied(&ui, 2), "not read again unasked");
+        ui.invalidate_slot(2);
+        show(&mut ui, &ctx, dir.path(), None);
+        assert!(occupied(&ui, 2), "the save shows, and can be loaded");
+        assert!(!occupied(&ui, 3));
+        assert!(ui.tiles.iter().all(Option::is_some));
+    }
+
+    /// v3.8.2 (S4.11) — a click on a slot's picture loads it, or saves to it with
+    /// "Save mode" on, as the window says. An empty slot has nothing to load.
+    #[test]
+    fn a_click_on_a_picture_does_what_save_mode_says() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        save_state::save_to_slot(dir.path(), &SHA, 1, b"any state").expect("saved");
+        let ctx = egui::Context::default();
+        let mut ui = SaveStatesUi {
+            open: true,
+            ..Default::default()
+        };
+        for (save_mode, slot, wanted) in [
+            (false, 1, Some(SaveStateRequest::Load(1))),
+            (false, 0, None),
+            (true, 1, Some(SaveStateRequest::Save(1))),
+            (true, 0, Some(SaveStateRequest::Save(0))),
+        ] {
+            ui.save_mode = save_mode;
+            for _ in 0..3 {
+                show(&mut ui, &ctx, dir.path(), None);
+            }
+            assert_eq!(ui.take_request(), None);
+            let at = ctx.read_response(picture_id(slot)).map(|r| r.rect.center());
+            assert!(at.is_some(), "slot {slot} is drawn");
+            show(&mut ui, &ctx, dir.path(), at);
+            show(&mut ui, &ctx, dir.path(), None);
+            assert_eq!(ui.take_request(), wanted, "{save_mode}, slot {slot}");
+        }
     }
 
     #[test]

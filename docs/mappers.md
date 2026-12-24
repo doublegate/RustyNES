@@ -412,6 +412,11 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     A refusal when the motor stops or the side comes out is recorded once for the
     host to log (`Nes::take_disk_save_refusal`; the desktop and libretro builds
     do). After a block it is not: a save passes through states that are not whole.
+    A save file that is there and cannot be read (v3.8.2: no permission, an I/O
+    error) is not taken for a missing one: the original disk boots, the host says
+    so, and nothing is written over the file for that session, on every host. A
+    damaged file, which was read, is replaced by the game's next write; the desktop
+    first copies it (`docs/frontend.md`), and never writes it where that fails.
     A finished write marks the disk dirty again: a host that saved and cleared
     the mark halfway through has the image from before it.
   - **A side written with short gaps fits again.** The wire built from an image

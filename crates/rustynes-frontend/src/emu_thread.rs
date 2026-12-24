@@ -38,9 +38,9 @@
 // nursery drop-tightening lint would split it without changing behavior.
 #![allow(clippy::significant_drop_tightening)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -50,7 +50,7 @@ use winit::event_loop::EventLoopProxy;
 use crate::app::AppEvent;
 use crate::audio::AudioProducer;
 use crate::config::ExpansionDevice;
-use crate::emu::{EmuHandle, FrameInputs, FrameSinks};
+use crate::emu::{BreakStop, EmuHandle, FrameInputs, FrameSinks, ProduceFx};
 
 /// Native-only precise-pacing spin margin (see [`block_until_native`]).
 /// Mirrors `App`'s wall-clock pacer constant: sleep until ~2 ms before the
@@ -298,6 +298,16 @@ pub struct EmuControl {
     /// one per wakeup; coalescing would change how they count. Set by the
     /// winit thread from [`Self::set_ra_every_frame`].
     ra_every_frame: AtomicBool,
+    /// v3.8.2 (S4.1) — a breakpoint stopped the game and the winit thread has not
+    /// acted on it yet. Written by the emulation thread under the emulator lock
+    /// ([`Self::note_break`]); while it is set that thread runs nothing, so the
+    /// stop cannot be overrun while its wakeup waits in the event queue. The
+    /// winit thread pauses first and releases it second
+    /// ([`Self::release_break_stop`]).
+    ///
+    /// With the console it happened in ([`crate::emu::EmuCore::installs`]): a game
+    /// closed or replaced before the winit thread gets here takes its stop with it.
+    break_stop: Mutex<Option<(BreakStop, u32)>>,
     /// v2.3.3 — display-regime tick accounting. Diagnostic only; nothing reads
     /// these to make a decision.
     ///
@@ -371,6 +381,7 @@ impl EmuControl {
             frame_advance: AtomicU32::new(0),
             frame_event_pending: AtomicBool::new(false),
             ra_every_frame: AtomicBool::new(false),
+            break_stop: Mutex::new(None),
             tick_ok: AtomicU64::new(0),
             tick_timeout: AtomicU64::new(0),
             tick_dropped: AtomicU64::new(0),
@@ -528,9 +539,63 @@ impl EmuControl {
     /// before v2.7.3 (review on #551). Even then the handler reads the core as
     /// it is when the handler runs, not as each frame left it, so RA was never
     /// frame-exact during fast-forward; what is kept is the `do_frame` count.
+    ///
+    /// v3.8.2 (S4.1) — a frame the debugger stopped always gets its own.
     pub fn should_signal_frame(&self, fast_forward: bool) -> bool {
         let first = !self.frame_event_pending.swap(true, Ordering::AcqRel);
-        first || !fast_forward || self.ra_every_frame.load(Ordering::Acquire)
+        first
+            || !fast_forward
+            || self.ra_every_frame.load(Ordering::Acquire)
+            || self.break_stop().is_some()
+    }
+
+    /// v3.8.2 (S4.1) — hold the thread at the stop `fx` reports, if it reports
+    /// one, in the console numbered `installs`. Call it under the emulator lock
+    /// the frame ran with.
+    fn note_break(&self, fx: &ProduceFx, installs: u32) {
+        if let Some(stop) = fx.break_stop() {
+            *self.break_slot() = Some((stop, installs));
+        }
+    }
+
+    /// The debugger stop the winit thread has still to act on, and the console
+    /// it happened in.
+    #[must_use]
+    pub fn break_stop(&self) -> Option<(BreakStop, u32)> {
+        *self.break_slot()
+    }
+
+    /// The winit thread has acted on the stop: it paused, or could not (a
+    /// netplay session, hardcore's pause limit), and then the game goes on, as
+    /// it does without this thread.
+    pub fn release_break_stop(&self) {
+        *self.break_slot() = None;
+    }
+
+    /// A stop at `pc`, for the window thread's own test.
+    #[cfg(test)]
+    pub(crate) fn stop_for_test(&self, pc: u16, installs: u32) {
+        let fx = ProduceFx {
+            breakpoint_hit: Some(pc),
+            ..ProduceFx::default()
+        };
+        self.note_break(&fx, installs);
+    }
+
+    fn break_slot(&self) -> std::sync::MutexGuard<'_, Option<(BreakStop, u32)>> {
+        // One `Copy` value is stored whole, so a poisoned lock hides nothing.
+        self.break_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the thread may not run a frame of its own accord: netplay has the
+    /// core, the player paused, or the debugger stopped the game. The drives ask
+    /// it again under the emulator lock.
+    fn held(&self) -> bool {
+        self.netplay_paused.load(Ordering::Acquire)
+            || self.user_paused.load(Ordering::Acquire)
+            || self.break_stop().is_some()
     }
 
     /// Review on #551 — whether a `RetroAchievements` session is live; see
@@ -698,8 +763,8 @@ impl Drop for EmuThread {
 pub enum Drove {
     /// The core was not touched.
     Nothing,
-    /// The picture was made, but the game did not move: a race waits for its
-    /// ghost's head start.
+    /// A picture was made, but no frame of the game was finished: a race waits for
+    /// its ghost's head start, or a breakpoint stopped inside the frame.
     Held,
     /// The game ran.
     Frame,
@@ -708,7 +773,7 @@ pub enum Drove {
 impl Drove {
     /// What `core` did just now; call it under the lock the turn was made with.
     const fn by(core: &crate::emu::EmuCore) -> Self {
-        if core.race_held_frame {
+        if core.race_held_frame || core.stopped_in_a_frame() {
             Self::Held
         } else {
             Self::Frame
@@ -740,15 +805,14 @@ fn run_loop(
         // threads stepping one core in turn would desync it. A v3.2.0 import
         // dropped this term (to stop the UI thread waiting on the lock); that
         // goal is kept by the netplay tick's `try_lock` instead.
-        let idle = !control.has_rom.load(Ordering::Acquire)
-            || control.netplay_paused.load(Ordering::Acquire)
-            || control.user_paused.load(Ordering::Acquire);
+        let idle = !control.has_rom.load(Ordering::Acquire) || control.held();
         if idle {
             // Frame-advance: while user-paused (but with a ROM and not in
             // netplay), a pending step produces EXACTLY ONE unthrottled frame
             // then re-parks. The netplay/no-ROM idle never single-steps.
             if control.has_rom.load(Ordering::Acquire)
                 && !control.netplay_paused.load(Ordering::Acquire)
+                && control.break_stop().is_none()
                 && control.take_frame_advance()
             {
                 // `drive_one` would bail under the user-pause re-check (the
@@ -876,14 +940,15 @@ fn drive_one(
     // flag and never advance the core out from under the rollback session.
     // v1.0.0 (BUG-9) — also honor a just-issued user pause under the lock so
     // the thread cannot produce one extra frame after `set_user_paused(true)`.
-    if control.netplay_paused.load(Ordering::Acquire) || control.user_paused.load(Ordering::Acquire)
-    {
+    if control.held() {
         return Drove::Nothing;
     }
     let core = &mut *guard;
     core.latch(&inputs);
-    // RA is None in `sinks`, so `fx` is always default — discard it.
-    let _ = core.produce_one_frame(&inputs, &mut sinks);
+    // RA is `None` in `sinks`, so a debugger stop is all `fx` can report.
+    // Until v3.8.2 it was discarded and breakpoints never paused the game here.
+    let fx = core.produce_one_frame(&inputs, &mut sinks);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_cost(t0.elapsed());
     core.perf.record_produce_wait(t_wait);
     core.perf.record_tick_timing(tick_lat_ns, tick_iv_ns);
@@ -921,13 +986,14 @@ fn drive_frame_advance(
     // frame. The blocking is still measured, just under its own name.
     let t_wait = t_wait.elapsed();
     let t0 = Instant::now();
-    if control.netplay_paused.load(Ordering::Acquire) {
+    if control.netplay_paused.load(Ordering::Acquire) || control.break_stop().is_some() {
         return Drove::Nothing;
     }
     let core = &mut *guard;
     core.finish_getting_ready();
     core.latch(&inputs);
-    let _ = core.produce_one_frame(&inputs, &mut sinks);
+    let fx = core.produce_one_frame(&inputs, &mut sinks);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_cost(t0.elapsed());
     core.perf.record_produce_wait(t_wait);
     core.perf.record_produced(Instant::now());
@@ -958,13 +1024,13 @@ fn drive_fast_forward(
     // frame. The blocking is still measured, just under its own name.
     let t_wait = t_wait.elapsed();
     let t0 = Instant::now();
-    if control.netplay_paused.load(Ordering::Acquire) || control.user_paused.load(Ordering::Acquire)
-    {
+    if control.held() {
         return Drove::Nothing;
     }
     let core = &mut *guard;
     core.latch(&inputs);
-    let _ = core.produce_one_frame(&inputs, &mut sinks);
+    let fx = core.produce_one_frame(&inputs, &mut sinks);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_cost(t0.elapsed());
     core.perf.record_produce_wait(t_wait);
     core.perf.record_produced(Instant::now());
@@ -994,8 +1060,7 @@ fn drive_wallclock(
     let t_wait = t_wait.elapsed();
     // v1.0.0 (BUG-9) — see `drive_one`: honor netplay + user pause under the
     // lock so a just-issued pause stops the next produce.
-    if control.netplay_paused.load(Ordering::Acquire) || control.user_paused.load(Ordering::Acquire)
-    {
+    if control.held() {
         return Drove::Nothing;
     }
     let core = &mut *guard;
@@ -1005,7 +1070,8 @@ fn drive_wallclock(
         return Drove::Nothing;
     }
     core.latch(&inputs);
-    let _ = core.produce_due_frames(now, next, &inputs, &mut sinks);
+    let fx = core.produce_due_frames(now, next, &inputs, &mut sinks);
+    control.note_break(&fx, core.installs());
     core.perf.record_produce_wait(t_wait);
     // v1.5.0 H1 — publish the latest produced frame (after any catch-up
     // burst, `present_fb` holds the most-recent frame) into the lock-free
@@ -1284,6 +1350,100 @@ mod tests {
             waited[50] <= 2 && waited[55] < 50,
             "turns waited: {waited:?}"
         );
+    }
+
+    /// A core stopped by the debugger must stay stopped: `C000: INC $10 / JMP
+    /// $C000` with a breakpoint on `$C000`, driven by each of the thread's four
+    /// ways of running a frame.
+    fn core_at_a_breakpoint() -> crate::emu::EmuCore {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..5].copy_from_slice(&[0xE6, 0x10, 0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let mut core = crate::emu::EmuCore::new();
+        core.set_nes(rustynes_core::Nes::from_rom(&rom).expect("loads"));
+        core
+    }
+
+    type Drive = fn(&EmuHandle, &SharedInput, &EmuControl) -> Drove;
+
+    /// The four drives, each as the main loop calls it.
+    fn drives() -> [(&'static str, Drive); 4] {
+        use crate::present_buffer::PresentBuffer;
+        [
+            ("display", |e, i, c| {
+                drive_one(e, None, i, c, &PresentBuffer::new())
+            }),
+            ("advance", |e, i, c| {
+                drive_frame_advance(e, None, i, c, &PresentBuffer::new())
+            }),
+            ("fast-forward", |e, i, c| {
+                drive_fast_forward(e, i, c, &PresentBuffer::new())
+            }),
+            ("wall clock", |e, i, c| {
+                // Always due.
+                e.lock().next_frame_time = Some(Instant::now());
+                drive_wallclock(e, None, i, c, &PresentBuffer::new())
+            }),
+        ]
+    }
+
+    fn at(emu: &EmuHandle) -> (u16, u64) {
+        let core = emu.lock();
+        let nes = core.nes.as_ref().expect("loaded");
+        (nes.cpu().pc, nes.cycle())
+    }
+
+    /// v3.8.2 (S4.1) — a breakpoint stops the machine on every threaded path:
+    /// the turns that follow the hit run nothing.
+    #[test]
+    fn a_breakpoint_stops_every_threaded_path() {
+        for (name, drive) in drives() {
+            let emu = EmuHandle::new(core_at_a_breakpoint());
+            let (control, input) = (EmuControl::new(), SharedInput::default());
+            assert_eq!(drive(&emu, &input, &control), Drove::Frame, "{name}");
+            emu.lock()
+                .nes
+                .as_mut()
+                .expect("loaded")
+                .add_breakpoint(0xC000);
+            // Not a frame yet, for whoever counts them (`RetroAchievements`).
+            assert_eq!(drive(&emu, &input, &control), Drove::Held, "{name}");
+            let stopped = at(&emu);
+            assert_eq!(stopped.0, 0xC000, "{name}: at the breakpoint");
+            for _ in 0..5 {
+                drive(&emu, &input, &control);
+                assert_eq!(at(&emu), stopped, "{name}: it ran past the stop");
+            }
+            // The stop waits for the window thread, and is posted even with
+            // fast-forward's one wakeup already in the queue.
+            let (hit, _) = control.break_stop().expect("handed over");
+            assert_eq!((hit.pc, hit.event), (Some(0xC000), None), "{name}");
+            assert!(control.should_signal_frame(true), "{name}");
+            assert!(control.should_signal_frame(true), "{name}");
+            // Resumed, it steps off the breakpoint once and stops at it again.
+            control.release_break_stop();
+            assert_eq!(drive(&emu, &input, &control), Drove::Held, "{name}");
+            assert_eq!(at(&emu), (0xC000, stopped.1 + 8), "{name}: one time round");
+            assert!(control.break_stop().is_some(), "{name}: stopped again");
+
+            // An event breakpoint ends its frame, and nothing runs after it.
+            control.release_break_stop();
+            {
+                let mut core = emu.lock();
+                let nes = core.nes.as_mut().expect("loaded");
+                nes.clear_breakpoints();
+                nes.set_event_breakpoints(rustynes_core::EventBpKind::MapperRead.bit());
+            }
+            assert_eq!(drive(&emu, &input, &control), Drove::Frame, "{name}");
+            let stopped = at(&emu);
+            drive(&emu, &input, &control);
+            assert_eq!(at(&emu), stopped, "{name}: it ran past the event");
+            let (hit, _) = control.break_stop().expect("handed over");
+            assert!(hit.pc.is_none() && hit.event.is_some(), "{name}");
+        }
     }
 
     /// A wakeup says what its own turn did, though the core has gone on since.

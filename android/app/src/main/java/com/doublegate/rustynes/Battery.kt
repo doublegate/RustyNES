@@ -27,7 +27,25 @@ object BatteryStore {
     fun file(ctx: Context, sha: String): File = File(ctx.filesDir, "battery/$sha.sav")
 }
 
-/** What [BatterySaver.read] found on disk. */
+/**
+ * Read an FDS disk's saved copy, which is a whole disk image of up to [max] bytes
+ * (v3.8.2). A file that is there and cannot be read is [SavedBattery.Unusable] and
+ * not [SavedBattery.None]: with no save the game's first disk write makes one, and
+ * over an unread one it would destroy it.
+ */
+fun readSavedDisk(file: File, max: Long): SavedBattery {
+    if (!file.exists()) return SavedBattery.None
+    val left = "It was left untouched and this session will not be saved."
+    if (file.length() > max) {
+        return SavedBattery.Unusable("The disk save is ${file.length()} bytes, too large for a disk. $left")
+    }
+    return runCatching { file.readBytes() }.fold(
+        { SavedBattery.Found(it) },
+        { SavedBattery.Unusable("The disk save could not be read (${it.message}). $left") },
+    )
+}
+
+/** What [BatterySaver.read] or [readSavedDisk] found on disk. */
 sealed interface SavedBattery {
     /** No save yet; the game starts from its power-on RAM. */
     data object None : SavedBattery

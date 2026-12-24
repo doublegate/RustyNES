@@ -330,7 +330,15 @@ pub(crate) const fn effective_extra_scanlines(configured: u16, timeline_shared: 
 /// [`EmuCore::produce_one_frame`]), and every peer must run the same timeline,
 /// so a locally configured overclock never applies there. The comparison keeps
 /// the common case (already 0) to a read.
+///
+/// v3.8.2 — and with breakpoints off. The session runs whole frames, in step with
+/// its peers and again on a rollback; one cut short by a breakpoint would count as
+/// finished here and nowhere else. The list is kept, and can be switched on again
+/// after the session. (Event breakpoints only report, and stop nothing.)
 pub(crate) const fn force_stock_timing(nes: &mut Nes) {
+    if nes.breakpoints_enabled() {
+        nes.set_breakpoints_enabled(false);
+    }
     if nes.extra_scanlines() != 0 {
         nes.set_extra_scanlines(0);
     }
@@ -733,7 +741,30 @@ pub struct ProduceFx {
     pub event_break_hit: Option<rustynes_core::EventBreakHit>,
 }
 
+/// v3.8.2 (S4.1) — why the debugger stopped the game: the part of
+/// [`ProduceFx`] the emulation thread hands to the window thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BreakStop {
+    /// The breakpoint's PC, if one was hit.
+    pub pc: Option<u16>,
+    /// The event breakpoint that fired, if one did.
+    pub event: Option<rustynes_core::EventBreakHit>,
+}
+
 impl ProduceFx {
+    /// The debugger stop this produce ran into. Whoever drives production must
+    /// run no further frame until the window thread has acted on it.
+    #[must_use]
+    pub const fn break_stop(&self) -> Option<BreakStop> {
+        if self.breakpoint_hit.is_none() && self.event_break_hit.is_none() {
+            return None;
+        }
+        Some(BreakStop {
+            pc: self.breakpoint_hit,
+            event: self.event_break_hit,
+        })
+    }
+
     /// Merge a later frame's effects into the accumulated set (statuses:
     /// last-wins; edges: sticky-OR).
     // On the default build (RA off) the body is empty — self/later unused
@@ -779,6 +810,18 @@ impl core::fmt::Display for RestoreStateError {
             Self::Snapshot(e) => write!(f, "{e}"),
         }
     }
+}
+
+/// Run `replay` with the breakpoints off, and arm them again after it. They stop the
+/// game; a replay that has to land on a given frame would be cut inside one.
+pub(crate) fn without_breakpoints<R>(nes: &mut Nes, replay: impl FnOnce(&mut Nes) -> R) -> R {
+    let (enabled, events) = (nes.breakpoints_enabled(), nes.event_breakpoints());
+    nes.set_breakpoints_enabled(false);
+    nes.set_event_breakpoints(0);
+    let out = replay(nes);
+    nes.set_breakpoints_enabled(enabled);
+    nes.set_event_breakpoints(events);
+    out
 }
 
 /// The emulation core: the per-frame produce state extracted from `App`.
@@ -828,6 +871,14 @@ pub struct EmuCore {
     /// v3.8.0 — counts the consoles installed and closed, so a request made for
     /// one is not carried out on the next, the same ROM reloaded included.
     installs: u32,
+    /// v3.8.2 — the frame a breakpoint stopped part-way, by its number, and the
+    /// input it began with. The next produce finishes it: to a movie and the
+    /// history that is the same frame, not another.
+    split_frame: Option<(u64, rustynes_core::FrameInput)>,
+    /// v3.8.2 — the sound of the part of that frame that has run, for the A/V
+    /// recording: kept until the frame is finished, and dropped if it never is.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    av_split_audio: Vec<f32>,
     /// v3.8.0 — the last attempt to write the game's save failed
     /// ([`Self::save_is_unwritten`]).
     save_unwritten: bool,
@@ -865,6 +916,16 @@ pub struct EmuCore {
     /// [`Self::set_hd_capture`], which keeps the console's arm flag with it.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     hd_capture: bool,
+    /// v3.8.2 (S4.5) — the memory the loaded pack's conditions watch, captured with
+    /// [`Self::hd_chr_snapshot`] and for the same reason: with run-ahead the
+    /// console is back on the persistent frame by the time the picture is drawn,
+    /// and a condition would be decided by an earlier frame than the one it
+    /// changes. Valid while the snapshot is.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub hd_watched_mem: crate::hdpack::WatchedMemory,
+    /// Which addresses those are (`HdCompositor::watched_addresses`).
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    hd_watched: Vec<u32>,
     /// v1.7.0 "Forge" Workstream D1 — the scrubbable-session `HistoryViewer`: a
     /// per-frame input log + periodic start-anchors recorded in lock-step with
     /// the rewind ring, used to scrub the timeline and export the last N seconds
@@ -1285,6 +1346,7 @@ impl EmuCore {
         self.game_correction_default = nes.coherent_midline_copy();
         self.dual = None;
         self.nes = Some(nes);
+        self.leave_split_frame();
         // v3.8.2 (S3.1) — a new console starts with the HD telemetry on.
         #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
         self.set_hd_capture(self.hd_capture);
@@ -1403,6 +1465,7 @@ impl EmuCore {
         }
         self.nes = None;
         self.dual = Some(dual);
+        self.leave_split_frame();
     }
 
     /// v2.9.9 (NF-22) — run `f` on every loaded console: the single console,
@@ -1496,6 +1559,7 @@ impl EmuCore {
         // viewer's input log continues from; start a fresh timeline.
         if restored.is_ok() {
             self.history.clear();
+            self.leave_split_frame();
         }
         restored
     }
@@ -1549,6 +1613,7 @@ impl EmuCore {
         }
         self.nes = None;
         self.dual = None;
+        self.leave_split_frame();
         self.mapper_name.clear();
         // v3.5.0 — the speedrun timer and the memory-export block describe
         // the game that just went away: drop its timer and publish "no game"
@@ -1610,6 +1675,9 @@ impl EmuCore {
             movie: MovieUi::default(),
             interrupted_recording: None,
             installs: 0,
+            split_frame: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            av_split_audio: Vec::new(),
             save_unwritten: false,
             perf: PerfStats::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1620,6 +1688,10 @@ impl EmuCore {
             hd_chr_snapshot: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd_capture: false,
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_watched_mem: crate::hdpack::WatchedMemory::new(),
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_watched: Vec::new(),
             history: crate::history_viewer::HistoryViewer::default(),
             raw_cheats: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1838,6 +1910,19 @@ impl EmuCore {
     #[cfg(not(target_arch = "wasm32"))]
     fn effective_run_ahead(&self, configured: u32) -> u32 {
         if self.movie.status().mode != crate::movie_ui::MovieMode::Idle {
+            return 0;
+        }
+        // v3.8.2 (S4.2) — an armed breakpoint can stop a frame half-way. Run-ahead
+        // took the return for a finished frame, saved it and ran hidden frames on
+        // from it, past the stop and without reporting it. Debugging does without
+        // run-ahead's latency gain. Nor may it take the rest of a frame already
+        // split for a whole one, with the breakpoint cleared before going on or
+        // after a single step: that frame is finished first, by itself.
+        if self.nes.as_ref().is_some_and(|nes| {
+            (nes.breakpoints_enabled() && !nes.breakpoints().is_empty())
+                || nes.event_breakpoints() != 0
+                || nes.is_mid_frame()
+        }) {
             return 0;
         }
         // F21 — step DOWN, do not zero. `saturating_sub` bottoms out at 0, so a
@@ -2107,6 +2192,38 @@ impl EmuCore {
         }
     }
 
+    /// v3.8.2 (S4.3) — the pack is gone: its music, and the tile capture with
+    /// what it captured.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub fn drop_hd_pack(&mut self) {
+        self.hd_audio = None;
+        self.hd_watched.clear();
+        self.hd_watched_mem = crate::hdpack::WatchedMemory::new();
+        self.set_hd_capture(false);
+    }
+
+    /// Take every sample the console has finished into `buf`, which grows as
+    /// needed and is kept from frame to frame; the count is how much is new.
+    ///
+    /// v3.8.2 (S4.6) — every produce path calls it, whether or not anything
+    /// listens. The console keeps what is not drained, so without a sink
+    /// (fast-forward, no audio device) it used to collect all the sound since:
+    /// 10 MiB a minute, played back late once a sink returned.
+    pub(crate) fn take_audio(nes: &mut Nes, buf: &mut Vec<f32>) -> usize {
+        let mut n = 0;
+        loop {
+            if buf.len() == n {
+                // The first call, or more than fits: a frame is under 4,000
+                // samples up to a 192 kHz device.
+                buf.resize((n * 2).max(4096), 0.0);
+            }
+            n += nes.drain_audio_into(&mut buf[n..]);
+            if n < buf.len() {
+                return n;
+            }
+        }
+    }
+
     /// v1.8.9 — peek the HD-pack HD-audio register file `$4100..=$4106`
     /// (side-effect-free) into the array `apply_registers` expects.
     #[cfg(feature = "hd-pack")]
@@ -2122,16 +2239,54 @@ impl EmuCore {
     /// the visible frame is harvested and a present-time CHR peek would be stale,
     /// flickering animated HD tiles. No-op unless a pack is loaded (`hd_capture`).
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    fn capture_hd_chr(snapshot: &mut Vec<u8>, capture: bool, nes: &mut Nes) {
+    fn capture_hd(
+        chr: &mut Vec<u8>,
+        watched: &[u32],
+        watched_mem: &mut crate::hdpack::WatchedMemory,
+        capture: bool,
+        nes: &mut Nes,
+    ) {
         if !capture {
             return;
         }
-        if snapshot.len() != 0x2000 {
-            snapshot.resize(0x2000, 0);
+        if chr.len() != 0x2000 {
+            chr.resize(0x2000, 0);
         }
-        for (addr, slot) in (0u16..0x2000).zip(snapshot.iter_mut()) {
+        for (addr, slot) in (0u16..0x2000).zip(chr.iter_mut()) {
             *slot = nes.peek_ppu(addr);
         }
+        Self::peek_watched(watched, watched_mem, nes);
+    }
+
+    /// Read a pack's watched addresses (Mesen's `WatchedAddressValues`). Bit 31
+    /// (`PPU_MEMORY_MARKER`) selects PPU- vs CPU-space; every peek is free of side
+    /// effects.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub(crate) fn peek_watched(
+        addresses: &[u32],
+        mem: &mut crate::hdpack::WatchedMemory,
+        nes: &mut Nes,
+    ) {
+        for &tagged in addresses {
+            let lo = (tagged & 0xFFFF) as u16;
+            let val = if tagged & crate::hdpack::PPU_MEMORY_MARKER != 0 {
+                nes.ppu_bus_peek(lo)
+            } else {
+                nes.cpu_bus_peek(lo)
+            };
+            mem.set(tagged, val);
+        }
+    }
+
+    /// A pack is loaded: its music, and the memory its conditions watch. What was
+    /// captured without them is dropped.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub fn set_hd_pack(&mut self, audio: Option<crate::hd_audio::HdAudioMixer>, watched: Vec<u32>) {
+        self.drop_hd_pack();
+        self.hd_audio = audio;
+        self.hd_watched = watched;
+        // Under the same lock, so that the very next frame is captured.
+        self.set_hd_capture(true);
     }
 
     /// v3.8.0 — for a frame advance, which is one frame of the game: a ghost's
@@ -2397,6 +2552,21 @@ impl EmuCore {
             // truthful outcome. (Review catch on PR #356.)
             if nes.rewind_step_back() {
                 self.movie.invalidate_attestation();
+                // v3.8.2 — a frame a breakpoint split is left behind. (With nothing
+                // to step back to, the machine is still in it.)
+                self.split_frame = None;
+                #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+                self.av_split_audio.clear();
+                // v3.8.2 — an HD pack's tiles and conditions go by the machine
+                // stepped back to, not by the last frame played.
+                #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                Self::capture_hd(
+                    &mut self.hd_chr_snapshot,
+                    &self.hd_watched,
+                    &mut self.hd_watched_mem,
+                    self.hd_capture,
+                    nes,
+                );
                 // v2.9.9 (NF-13) — and the history viewer's timeline, whose
                 // input log no longer describes the machine's past.
                 self.history.clear();
@@ -2420,13 +2590,43 @@ impl EmuCore {
             // claimed the coin held one frame longer than the frame ran with.
             // The live run is unchanged (the clear still lands before the
             // frame).
-            if self.vs_coin_frames > 0 {
+            // v3.8.2 — unless this finishes a frame a breakpoint split, which has
+            // had all of this. A recording gained an input there and playback
+            // skipped one. While a movie runs the frame also keeps the input it
+            // began with, which is the one the movie holds for it.
+            let resumed = self
+                .split_frame
+                .take()
+                // `is_mid_frame` needs the core's `debug-hooks`, as every
+                // breakpoint call in this file does. This crate's dependency on
+                // the core always turns it on, whatever features are chosen.
+                .filter(|(frame, _)| nes.is_mid_frame() && nes.frame() == *frame);
+            // A recording branched off at the stop starts here, inside the frame,
+            // and holds no input yet: the rest of the frame is its first. Its input
+            // is the one the frame began with, not what is held now: the game may
+            // have latched or read that already, and a movie has one input for a
+            // frame. So it is applied before the hook below records it.
+            let branched = resumed.is_some() && self.movie.is_recording_unstarted();
+            if let Some((_, input)) = resumed {
+                // Not its events (a swiped barcode): those have happened.
+                let mut input = input;
+                input.extra = input.extra.map(rustynes_core::ExtraInput::held);
+                input.apply_to(nes);
+            }
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            if resumed.is_none() {
+                self.av_split_audio.clear();
+            }
+            if resumed.is_none() && self.vs_coin_frames > 0 {
                 self.vs_coin_frames -= 1;
                 if self.vs_coin_frames == 0 {
                     nes.clear_coin();
                 }
             }
-            if !self.movie.before_frame(nes) {
+            if resumed.is_some() && !branched {
+                // Its input is in; the movie's options hold for the rest of it too.
+                self.movie.hold_options(nes);
+            } else if !self.movie.before_frame(nes) {
                 self.movie.stop_playback(Some(nes));
                 eprintln!("rustynes: movie playback finished");
             }
@@ -2452,9 +2652,14 @@ impl EmuCore {
             // `self.nes`). Output-only — it reads the latched input + copies the
             // pre-frame save-state, so it never perturbs emulation. Skipped on
             // rewind (this branch is the non-rewind path).
-            self.history.record_frame(nes);
+            if resumed.is_none() {
+                self.history.record_frame(nes);
+            }
+            // (No race is left to finish a split frame: a breakpoint ends it.)
             #[cfg(not(target_arch = "wasm32"))]
-            self.race.before_frame(nes);
+            if resumed.is_none() {
+                self.race.before_frame(nes);
+            }
             // v2.8.0 Phase 3 — run-ahead (native): run the persistent frame
             // + N hidden/visible frames, harvest the VISIBLE frame's
             // framebuffer + audio, then roll back to the persistent frame.
@@ -2466,29 +2671,43 @@ impl EmuCore {
                 // v1.8.9 — capture CHR from the VISIBLE frame BEFORE `finish()`
                 // rolls back, so animated HD-pack tiles stay in sync (no flicker).
                 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                Self::capture_hd_chr(&mut self.hd_chr_snapshot, self.hd_capture, nes);
-                if let Some(audio) = sinks.audio.as_mut() {
-                    let target = ((u64::from(audio.sample_rate()) / 50) as usize).max(1024);
-                    if self.audio_buf.len() < target {
-                        self.audio_buf.resize(target, 0.0);
+                Self::capture_hd(
+                    &mut self.hd_chr_snapshot,
+                    &self.hd_watched,
+                    &mut self.hd_watched_mem,
+                    self.hd_capture,
+                    nes,
+                );
+                {
+                    let n = Self::take_audio(nes, &mut self.audio_buf);
+                    // v1.6.0 G — the A/V tap records the same samples (at the tail,
+                    // after the `nes` borrow ends). v3.8.2 (S4.7): also when they
+                    // are not played, or the sound after a muted stretch came early.
+                    #[cfg(feature = "av-record")]
+                    let recording = self.av_recorder.is_some();
+                    #[cfg(not(feature = "av-record"))]
+                    let recording = false;
+                    #[cfg(feature = "av-record")]
+                    {
+                        av_audio_n = n;
                     }
-                    let n = nes.drain_audio_into(&mut self.audio_buf);
                     // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
                     // `$4100..=$4106` register file (side-effect-free) and mix the
                     // selected OGG track into the drained buffer IN PLACE before it
                     // reaches the queue. Output-only (see `hd_audio` docs); skipped
                     // when no audio pack is loaded.
                     #[cfg(feature = "hd-pack")]
-                    if let Some(mixer) = self.hd_audio.as_mut() {
+                    if (recording || sinks.audio.is_some())
+                        && let Some(mixer) = self.hd_audio.as_mut()
+                    {
                         let regs = Self::peek_hd_audio_regs(nes);
                         mixer.mix_registers(&mut self.audio_buf[..n], regs);
                     }
-                    audio.push_samples(&self.audio_buf[..n]);
-                    // v1.6.0 G — record the same samples for the A/V tap (after
-                    // the `nes` borrow ends, at the tail).
-                    #[cfg(feature = "av-record")]
-                    {
-                        av_audio_n = n;
+                    #[cfg(not(feature = "hd-pack"))]
+                    let _ = recording;
+                    // v2.8.0 Phase 1 — through the DRC resampler stage.
+                    if let Some(audio) = sinks.audio.as_mut() {
+                        audio.push_samples(&self.audio_buf[..n]);
                     }
                 }
                 self.runahead.finish(nes);
@@ -2500,13 +2719,17 @@ impl EmuCore {
             if !ran_ahead {
                 nes.run_frame();
                 // v1.1.0 beta.2 (Workstream C) — surface a breakpoint hit so
-                // `App` can pause + open the debugger. (Run-ahead's speculative
-                // frames don't check breakpoints — only this persistent path.)
+                // `App` can pause + open the debugger. (Run-ahead is off while
+                // one is armed, `effective_run_ahead`, so this is the only
+                // place a frame can stop.)
                 fx.breakpoint_hit = nes.take_break_hit();
+                if fx.breakpoint_hit.is_some() {
+                    // What is held is still what the frame began with.
+                    self.split_frame = Some((nes.frame(), rustynes_core::FrameInput::held_on(nes)));
+                }
                 // v1.4.0 Workstream D (D2) — surface an event-breakpoint hit so
-                // `App` can pause + open the debugger (same persistent-path-only
-                // policy as exec breakpoints; run-ahead's speculative frames
-                // don't check it).
+                // `App` can pause + open the debugger (reached whenever one is
+                // armed, for the same reason as exec breakpoints).
                 fx.event_break_hit = nes.take_event_break_hit();
                 // v2.8.0 Phase 3 — harvest the presented framebuffer into a
                 // reused buffer.
@@ -2515,7 +2738,13 @@ impl EmuCore {
                 // v1.8.9 — keep the HD-pack CHR snapshot in lock-step with the
                 // presented frame (uniform with the run-ahead path above).
                 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                Self::capture_hd_chr(&mut self.hd_chr_snapshot, self.hd_capture, nes);
+                Self::capture_hd(
+                    &mut self.hd_chr_snapshot,
+                    &self.hd_watched,
+                    &mut self.hd_watched_mem,
+                    self.hd_capture,
+                    nes,
+                );
                 // v2.3.2 "Lucid" — fold this frame's output into the movie
                 // attestation. Deliberately ONLY on this path: the run-ahead
                 // branch above presents the frame N ahead of the persistent
@@ -2525,30 +2754,42 @@ impl EmuCore {
                 // leaves the attestation short, which `Movie::deserialize` detects
                 // and discards the tail for: the failure mode is "no attestation",
                 // never "a wrong one".
-                self.movie.after_frame(&self.present_fb);
+                // v3.8.2: a frame split by a breakpoint, once, when it is finished.
+                if fx.breakpoint_hit.is_none() {
+                    self.movie.after_frame(&self.present_fb);
+                }
 
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(audio) = sinks.audio.as_mut() {
-                    let target = ((u64::from(audio.sample_rate()) / 50) as usize).max(1024);
-                    if self.audio_buf.len() < target {
-                        self.audio_buf.resize(target, 0.0);
-                    }
-                    let n = nes.drain_audio_into(&mut self.audio_buf);
-                    // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
-                    // `$4100..=$4106` register file (side-effect-free) and mix the
-                    // selected OGG track into the drained buffer IN PLACE before
-                    // the DRC stage. Output-only; skipped when no audio pack.
-                    #[cfg(feature = "hd-pack")]
-                    if let Some(mixer) = self.hd_audio.as_mut() {
-                        let regs = Self::peek_hd_audio_regs(nes);
-                        mixer.mix_registers(&mut self.audio_buf[..n], regs);
-                    }
-                    // v2.8.0 Phase 1 — through the DRC resampler stage.
-                    audio.push_samples(&self.audio_buf[..n]);
-                    // v1.6.0 G — record the same samples for the A/V tap.
+                {
+                    let n = Self::take_audio(nes, &mut self.audio_buf);
+                    // v1.6.0 G — the A/V tap records the same samples (at the tail,
+                    // after the `nes` borrow ends). v3.8.2 (S4.7): also when they
+                    // are not played, or the sound after a muted stretch came early.
+                    #[cfg(feature = "av-record")]
+                    let recording = self.av_recorder.is_some();
+                    #[cfg(not(feature = "av-record"))]
+                    let recording = false;
                     #[cfg(feature = "av-record")]
                     {
                         av_audio_n = n;
+                    }
+                    // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
+                    // `$4100..=$4106` register file (side-effect-free) and mix the
+                    // selected OGG track into the drained buffer IN PLACE before it
+                    // reaches the queue. Output-only (see `hd_audio` docs); skipped
+                    // when no audio pack is loaded.
+                    #[cfg(feature = "hd-pack")]
+                    if (recording || sinks.audio.is_some())
+                        && let Some(mixer) = self.hd_audio.as_mut()
+                    {
+                        let regs = Self::peek_hd_audio_regs(nes);
+                        mixer.mix_registers(&mut self.audio_buf[..n], regs);
+                    }
+                    #[cfg(not(feature = "hd-pack"))]
+                    let _ = recording;
+                    // v2.8.0 Phase 1 — through the DRC resampler stage.
+                    if let Some(audio) = sinks.audio.as_mut() {
+                        audio.push_samples(&self.audio_buf[..n]);
                     }
                 }
                 // wasm32 (Sprint 1.4c): push this frame's APU samples into
@@ -2578,7 +2819,7 @@ impl EmuCore {
                 nes,
                 &mut self.movie,
                 &mut self.present_fb,
-                fx.breakpoint_hit.is_some() || fx.event_break_hit.is_some(),
+                fx.break_stop().is_some(),
             );
 
             // v1.7.0 — apply the enabled raw RAM cheats AFTER the frame,
@@ -2681,7 +2922,9 @@ impl EmuCore {
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
             if let Some(ra) = sinks.ra.as_deref_mut() {
-                fx.ra_status = Some(drive_ra(self.nes.as_mut(), ra, !rewinding));
+                // Not a frame of the game yet when a breakpoint stopped inside it.
+                let ran = !rewinding && fx.breakpoint_hit.is_none();
+                fx.ra_status = Some(drive_ra(self.nes.as_mut(), ra, ran));
                 fx.ra_just_logged_in = rustynes_ra::RaSession::take_just_logged_in(ra);
             }
         }
@@ -2694,10 +2937,32 @@ impl EmuCore {
         // per-frame output.
         #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
         {
-            if av_audio_n > 0 {
-                self.av_capture_audio(av_audio_n);
+            if fx.breakpoint_hit.is_some() {
+                // Part of a frame: its sound waits, and is recorded with the
+                // picture when the frame is finished. Also with no recorder yet:
+                // one started at the stop gets that picture, and so its sound.
+                self.av_split_audio
+                    .extend_from_slice(&self.audio_buf[..av_audio_n]);
+            } else if !rewinding {
+                // The waiting part first, also when the rest of the frame was too
+                // short for a sample of its own.
+                let first = core::mem::take(&mut self.av_split_audio);
+                self.av_capture_audio(&first);
+                self.av_split_audio = first;
+                self.av_split_audio.clear();
+                let audio = core::mem::take(&mut self.audio_buf);
+                self.av_capture_audio(&audio[..av_audio_n]);
+                self.audio_buf = audio;
+            } else if let Some(rec) = self.av_recorder.as_mut() {
+                // v3.8.2 (S4.7) — a rewind step is a picture without sound.
+                if let Err(e) = rec.push_silent_frame() {
+                    eprintln!("rustynes: A/V recording stopped (audio): {e}");
+                    self.av_recorder = None;
+                }
             }
-            self.av_capture_video();
+            if fx.breakpoint_hit.is_none() {
+                self.av_capture_video();
+            }
         }
         fx
     }
@@ -2802,25 +3067,19 @@ impl EmuCore {
         // Under run-ahead this is the visible frame's audio, harvested before
         // the rollback below, exactly as the single path does.
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(audio) = sinks.audio.as_mut() {
-            let target = ((u64::from(audio.sample_rate()) / 50) as usize).max(1024);
-            if self.audio_buf.len() < target {
-                self.audio_buf.resize(target, 0.0);
+        {
+            let n = Self::take_audio(dual.main_mut(), &mut self.audio_buf);
+            if let Some(audio) = sinks.audio.as_mut() {
+                audio.push_samples(&self.audio_buf[..n]);
             }
-            let n = dual.main_mut().drain_audio_into(&mut self.audio_buf);
-            audio.push_samples(&self.audio_buf[..n]);
         }
         // The browser plays the MAIN console through the Web Audio ring, the
         // sink the single-console wasm path feeds.
         #[cfg(target_arch = "wasm32")]
         crate::wasm_audio::push_samples(&dual.main_mut().drain_audio());
         // Bound the SUB console's APU buffer even though its audio is not played:
-        // drain it into the reusable `audio_buf` scratch (never a fresh `Vec`),
-        // looping until a partial fill signals the buffer is empty.
-        if self.audio_buf.is_empty() {
-            self.audio_buf.resize(1024, 0.0);
-        }
-        while dual.sub_mut().drain_audio_into(&mut self.audio_buf) == self.audio_buf.len() {}
+        // drain it into the reusable `audio_buf` scratch (never a fresh `Vec`).
+        Self::take_audio(dual.sub_mut(), &mut self.audio_buf);
         #[cfg(not(target_arch = "wasm32"))]
         if ran_ahead {
             self.runahead.finish_cabinet(dual);
@@ -2843,17 +3102,16 @@ impl EmuCore {
         }
     }
 
-    /// v1.6.0 "Studio" Workstream G — feed `n` of this frame's drained audio
-    /// samples (`audio_buf[..n]`, mono `f32`) to the active A/V recorder, if
-    /// any. Called at each per-frame drain site (the audio is captured from the
-    /// SAME samples pushed to the audio sink, keeping A/V in sync). Read-only;
-    /// a sidecar write failure drops the recorder.
+    /// v1.6.0 "Studio" Workstream G — feed `samples`, a frame's drained audio
+    /// (mono `f32`), to the active A/V recorder, if any: the SAME samples the audio
+    /// sink gets, keeping A/V in sync. Read-only; a sidecar write failure drops the
+    /// recorder.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-    fn av_capture_audio(&mut self, n: usize) {
+    fn av_capture_audio(&mut self, samples: &[f32]) {
         let Some(rec) = self.av_recorder.as_mut() else {
             return;
         };
-        if let Err(e) = rec.push_audio(&self.audio_buf[..n]) {
+        if let Err(e) = rec.push_audio(samples) {
             eprintln!("rustynes: A/V recording stopped (audio): {e}");
             self.av_recorder = None;
         }
@@ -2927,7 +3185,7 @@ impl EmuCore {
             // A breakpoint stops the (partial) frame; don't run the rest of the
             // catch-up burst past it, or the core would advance beyond the stop
             // PC before the UI pauses (Copilot #41).
-            if fx.breakpoint_hit.is_some() || fx.event_break_hit.is_some() {
+            if fx.break_stop().is_some() {
                 break;
             }
         }
@@ -2963,6 +3221,9 @@ impl EmuCore {
     /// disk: until v2.9.9 the load path set the key while the previous game
     /// was still running, so a flush in between would have written the old
     /// disk under the new game's name.
+    ///
+    /// The save itself is read once, by the loader: `App::build_fds_nes` says whether
+    /// it may be written (`FdsBoot::keep_save`), and passes no `data_dir` here if not.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn bind_fds_save(
         &mut self,
@@ -3193,6 +3454,22 @@ impl EmuCore {
     #[must_use]
     pub const fn save_is_unwritten(&self) -> bool {
         self.save_unwritten
+    }
+
+    /// v3.8.2 — whether the last produce ended inside a frame, at a breakpoint.
+    #[must_use]
+    pub const fn stopped_in_a_frame(&self) -> bool {
+        self.split_frame.is_some()
+    }
+
+    /// The machine leaves the frame a breakpoint split (a reset, a loaded state,
+    /// another game): what comes next is no rest of it.
+    // `const` only in a build without `av-record`.
+    #[allow(clippy::missing_const_for_fn)]
+    pub(crate) fn leave_split_frame(&mut self) {
+        self.split_frame = None;
+        #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+        self.av_split_audio.clear();
     }
 
     /// v3.8.0 — how many consoles have been installed or closed.
@@ -3506,7 +3783,7 @@ fn apply_player_options(nes: &mut Nes, cpu: u8, sprites_unlimited: bool, correct
 
 #[cfg(test)]
 #[allow(clippy::suboptimal_flops)] // readability over FMA in assertions.
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// v3.7.4 (review on #739) — switching to the Network Controller
@@ -3912,6 +4189,602 @@ mod tests {
             bandai_hyper_shot: 0,
             network_keys: 0,
         }
+    }
+
+    /// v3.8.2 (S4.2) — a frame the debugger stops is never the base of hidden
+    /// frames. With a breakpoint or an event breakpoint armed, every configured
+    /// run-ahead depth stops at the same instruction and cycle, and reports it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn run_ahead_never_runs_on_from_a_stopped_frame() {
+        let stop = |depth: u32, event: bool| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = depth;
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            let nes = core.nes.as_mut().unwrap();
+            if event {
+                nes.set_event_breakpoints(rustynes_core::EventBpKind::MapperRead.bit());
+            } else {
+                nes.add_breakpoint(0xC005);
+            }
+            let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+            let nes = core.nes.as_ref().unwrap();
+            (
+                fx.breakpoint_hit,
+                fx.event_break_hit,
+                nes.cpu().pc,
+                nes.cycle(),
+            )
+        };
+        for event in [false, true] {
+            let plain = stop(0, event);
+            assert!(plain.0.is_some() || plain.1.is_some(), "it stops");
+            for depth in 1..=3 {
+                assert_eq!(stop(depth, event), plain, "depth {depth}, event {event}");
+            }
+        }
+        // Nor once nothing is armed: the breakpoint cleared before going on, or a
+        // single step into a frame. That frame is finished first, by itself.
+        for step in [false, true] {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = 1;
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            if step {
+                core.nes.as_mut().unwrap().step_instruction();
+            } else {
+                core.nes.as_mut().unwrap().add_breakpoint(0xC005);
+                core.produce_one_frame(&inputs, &mut no_sinks());
+                core.nes.as_mut().unwrap().clear_breakpoints();
+            }
+            assert!(core.nes.as_ref().unwrap().is_mid_frame());
+            assert_eq!(core.effective_run_ahead(1), 0, "stepped: {step}");
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            assert_eq!(core.effective_run_ahead(1), 1, "stepped: {step}");
+        }
+    }
+
+    /// A sink that counts what each push hands it.
+    #[cfg(not(target_arch = "wasm32"))]
+    struct CountingSink(Vec<usize>);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl crate::audio::AudioSink for CountingSink {
+        fn sample_rate(&self) -> u32 {
+            44_100
+        }
+        fn push_samples(&mut self, samples: &[f32]) {
+            self.0.push(samples.len());
+        }
+    }
+
+    /// v3.8.2 (S4.6) — with no audio sink (fast-forward, no device) the sound of
+    /// a frame goes with the frame: nothing piles up, the first push after a sink
+    /// comes back is that frame's own sound, and the console is none the wiser.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sound_nobody_plays_does_not_pile_up() {
+        let with_sink = |core: &mut EmuCore, inputs: &FrameInputs| {
+            let mut sink = CountingSink(Vec::new());
+            let mut sinks = no_sinks();
+            sinks.audio = Some(&mut sink);
+            core.produce_one_frame(inputs, &mut sinks);
+            assert_eq!(sink.0.len(), 1);
+            sink.0[0]
+        };
+        // 44,100 / 60.0988 = 733.8 samples a frame.
+        let one_frame = 730..=738;
+        for run_ahead in [0, 1] {
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = run_ahead;
+            let start = || {
+                let mut core = EmuCore::new();
+                core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
+                // Past the power-on call and its short frame.
+                for _ in 0..3 {
+                    with_sink(&mut core, &inputs);
+                }
+                core
+            };
+            let (mut muted, mut heard) = (start(), start());
+            for _ in 0..200 {
+                muted.produce_one_frame(&inputs, &mut no_sinks());
+                with_sink(&mut heard, &inputs);
+            }
+            let n = with_sink(&mut muted, &inputs);
+            assert!(one_frame.contains(&n), "run-ahead {run_ahead}: {n} pushed");
+            let left = muted.nes.as_mut().unwrap().drain_audio().len();
+            assert_eq!(left, 0, "run-ahead {run_ahead}: left behind");
+            with_sink(&mut heard, &inputs);
+            assert_eq!(
+                muted.nes.as_ref().unwrap().snapshot(),
+                heard.nes.as_ref().unwrap().snapshot(),
+                "run-ahead {run_ahead}: the same machine"
+            );
+        }
+        let mut core = EmuCore::new();
+        core.set_dual(Box::new(
+            rustynes_core::VsDualSystem::from_rom(&crate::runahead::tests::flashing_cabinet())
+                .unwrap(),
+        ));
+        for _ in 0..200 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        let dual = core.dual.as_mut().unwrap();
+        assert_eq!(dual.main_mut().drain_audio().len(), 0, "the cabinet");
+        assert_eq!(dual.sub_mut().drain_audio().len(), 0);
+    }
+
+    /// v3.8.2 (S4.5) — a pack's conditions read the memory of the frame shown.
+    /// With run-ahead that is a frame the console has gone back from.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn hd_conditions_read_the_frame_shown() {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        // C000: BIT $2002 / BPL C000 / INC $10 / JMP C000: one count a frame.
+        prg[..10].copy_from_slice(&[0x2C, 0x02, 0x20, 0x10, 0xFB, 0xE6, 0x10, 0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let shown = |run_ahead: u32, frames: usize| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&rom).unwrap());
+            core.set_hd_pack(None, vec![0x10]);
+            core.set_hd_capture(true);
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = run_ahead;
+            for _ in 0..frames {
+                core.produce_one_frame(&inputs, &mut no_sinks());
+            }
+            core.hd_watched_mem.get(0x10)
+        };
+        assert_ne!(shown(0, 20), shown(0, 21), "it counts frames");
+        for ahead in 1..=3 {
+            assert_eq!(
+                shown(u32::try_from(ahead).unwrap(), 20),
+                shown(0, 20 + ahead)
+            );
+        }
+        // Loading the pack captures at once, and a rewound picture goes by the
+        // machine it was made from, not by the last frame played.
+        let mut core = EmuCore::new();
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        nes.enable_rewind();
+        core.nes = Some(nes);
+        core.set_hd_pack(None, vec![0x10]);
+        for _ in 0..20 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        let played = core.hd_watched_mem.get(0x10);
+        assert_ne!(played, 0, "captured");
+        let mut rewind = quiet_inputs();
+        rewind.rewind_held = true;
+        for _ in 0..5 {
+            core.produce_one_frame(&rewind, &mut no_sinks());
+            let now = core.nes.as_mut().unwrap().cpu_bus_peek(0x10);
+            assert_eq!(core.hd_watched_mem.get(0x10), now, "rewound");
+        }
+        assert!(core.hd_watched_mem.get(0x10) < played);
+        core.drop_hd_pack();
+        assert_eq!(core.hd_watched_mem.get(0x10), 0, "gone with the pack");
+    }
+
+    /// A recorder at the NTSC rate, writing into `dir`.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn recorder_in(dir: &std::path::Path) -> crate::av_record::AvRecorder {
+        let params = crate::av_record::AvParams::new(
+            dir.join("out.mp4"),
+            44_100,
+            60_099,
+            1_000,
+            crate::av_record::AvRecordOptions::default(),
+        );
+        crate::av_record::AvRecorder::open(params).unwrap()
+    }
+
+    /// v3.8.2 (S4.7) — a recording's sound is as long as its picture, whatever is
+    /// done while it runs: rewinding, a muted stretch, a stop at a breakpoint.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    #[test]
+    fn a_recording_keeps_its_sound_and_picture_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = EmuCore::new();
+        // Wait for the vertical blank, count down 10,000 cycles, reach C00F: once a
+        // frame, a third of the way through it.
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..19].copy_from_slice(&[
+            0x2C, 0x02, 0x20, 0x10, 0xFB, 0xA0, 0x08, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0,
+            0xFA, 0xEA, 0x4C, 0x00, 0xC0,
+        ]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        nes.enable_rewind();
+        core.nes = Some(nes);
+        let mut rewind = quiet_inputs();
+        rewind.rewind_held = true;
+        for _ in 0..60 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        core.av_recorder = Some(recorder_in(dir.path()));
+        let mut frames = 0;
+        for (what, inputs, heard, count) in [
+            ("played", quiet_inputs(), true, 30),
+            ("rewound", rewind, true, 40),
+            ("muted", quiet_inputs(), false, 40),
+            ("played again", quiet_inputs(), true, 30),
+        ] {
+            for _ in 0..count {
+                let mut sink = CountingSink(Vec::new());
+                let mut sinks = no_sinks();
+                if heard {
+                    sinks.audio = Some(&mut sink);
+                }
+                core.produce_one_frame(&inputs, &mut sinks);
+            }
+            frames += count;
+            let rec = core.av_recorder.as_ref().expect("recording");
+            assert_eq!(rec.frames(), frames, "{what}");
+            let due = frames * 44_100 * 1_000 / 60_099;
+            assert!(
+                rec.samples().abs_diff(due) <= 8,
+                "{what}: {} samples for {frames} frames, {due} due",
+                rec.samples()
+            );
+        }
+        // Stop inside a frame. Now and then the wait reads the flag in the very
+        // cycle it is set and misses that blank; such a frame runs to its end.
+        let split = |core: &mut EmuCore, inputs: &FrameInputs, frames: &mut u64| {
+            core.nes.as_mut().unwrap().add_breakpoint(0xC00F);
+            while core
+                .produce_one_frame(inputs, &mut no_sinks())
+                .break_stop()
+                .is_none()
+            {
+                *frames += 1;
+            }
+            core.nes.as_mut().unwrap().clear_breakpoints();
+        };
+        // A frame a breakpoint splits is one frame; with run-ahead on too, though
+        // the breakpoint is cleared before going on.
+        let mut ahead = quiet_inputs();
+        ahead.run_ahead = 1;
+        for inputs in [quiet_inputs(), ahead] {
+            for _ in 0..10 {
+                split(&mut core, &inputs, &mut frames);
+                core.produce_one_frame(&inputs, &mut no_sinks());
+                frames += 1;
+            }
+        }
+        // And one given up half-way: its sound goes with it.
+        let here = core.nes.as_ref().unwrap().snapshot();
+        for _ in 0..10 {
+            split(&mut core, &ahead, &mut frames);
+            core.nes.as_mut().unwrap().restore(&here).unwrap();
+            core.produce_one_frame(&ahead, &mut no_sinks());
+            frames += 1;
+        }
+        // And one left by rewinding, first with nothing to go back to: then the
+        // machine is still in that frame.
+        let mut back = quiet_inputs();
+        back.rewind_held = true;
+        let mut left_behind = 0;
+        for step in 0..20 {
+            if step == 10 {
+                core.nes.as_mut().unwrap().enable_rewind();
+            }
+            split(&mut core, &ahead, &mut frames);
+            let stays = core.nes.as_ref().unwrap().rewind_len() == 0;
+            core.produce_one_frame(&back, &mut no_sinks());
+            assert_eq!(core.stopped_in_a_frame(), stays, "step {step}");
+            assert_eq!(core.av_split_audio.is_empty(), !stays, "step {step}");
+            left_behind += u32::from(!stays);
+            frames += 1;
+        }
+        assert!(
+            (1..20).contains(&left_behind),
+            "{left_behind} steps went back"
+        );
+        let rec = core.av_recorder.as_ref().expect("recording");
+        assert_eq!(rec.frames(), frames, "split under run-ahead");
+        let due = frames * 44_100 * 1_000 / 60_099;
+        assert!(
+            rec.samples().abs_diff(due) <= 30,
+            "{} samples, {due} due",
+            rec.samples()
+        );
+    }
+
+    /// A game that reads the pad and nothing else, stopped at C00A between the
+    /// latch and the read.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pad_reading_rom() -> Vec<u8> {
+        // C000: strobe the pad, read it once, add A to $10, again.
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..23].copy_from_slice(&[
+            0xA9, 0x01, 0x8D, 0x16, 0x40, 0xA9, 0x00, 0x8D, 0x16, 0x40, 0xAD, 0x16, 0x40, 0x29,
+            0x01, 0x18, 0x65, 0x10, 0x85, 0x10, 0x4C, 0x00, 0xC0,
+        ]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        rom
+    }
+
+    /// Without a movie, too, the rest of a split frame runs with the input the frame
+    /// began with: the history viewer holds one input for it, and a clip taken from
+    /// there has to come out as the game was played.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_keeps_its_input() {
+        let play = |split: bool| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&pad_reading_rom()).unwrap());
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            let mut inputs = quiet_inputs();
+            inputs.buttons[0] = Buttons::A;
+            core.latch(&inputs);
+            if split {
+                core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+                let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+                assert!(fx.break_stop().is_some());
+                core.nes.as_mut().unwrap().clear_breakpoints();
+                inputs.buttons[0] = Buttons::empty();
+                core.latch(&inputs);
+            }
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            core.nes.as_mut().unwrap().cpu_bus_peek(0x10)
+        };
+        assert_ne!(play(false), 0, "the game counts the presses");
+        assert_eq!(play(true), play(false));
+    }
+
+    /// v3.8.2 — a frame that a breakpoint splits in two calls is one frame of a
+    /// movie: a recording holds one input for it, the one it began with, and
+    /// playback uses one. Recorded and played with and without a stop, the movie
+    /// and the machine come out the same.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_is_one_frame_of_a_movie() {
+        let rom = pad_reading_rom();
+        // One frame, held `buttons`; with `split`, stopped in it and resumed with
+        // other buttons held, as a player at the debugger may.
+        let frame = |core: &mut EmuCore, buttons: Buttons, split: bool| {
+            let mut inputs = quiet_inputs();
+            inputs.buttons[0] = buttons;
+            core.latch(&inputs);
+            if split {
+                core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+                let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+                assert!(fx.break_stop().is_some());
+                core.nes.as_mut().unwrap().clear_breakpoints();
+                inputs.buttons[0] = !buttons;
+                core.latch(&inputs);
+            }
+            core.produce_one_frame(&inputs, &mut no_sinks());
+        };
+        let record = |split_at: Option<u32>| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&rom).unwrap());
+            let EmuCore { movie, nes, .. } = &mut core;
+            movie.start_recording_power_on(nes.as_mut().unwrap(), true);
+            for n in 0..20 {
+                let a = if n % 3 == 0 { Buttons::A } else { Buttons::B };
+                frame(&mut core, a, split_at == Some(n));
+            }
+            let movie = core.movie.finish_recording().expect("recorded");
+            (movie, core.nes.as_ref().unwrap().snapshot())
+        };
+        let (plain, end) = record(None);
+        assert_eq!(plain.len(), 20);
+        for n in [5, 6, 19] {
+            let (movie, machine) = record(Some(n));
+            assert_eq!(movie.frames, plain.frames, "split in frame {n}");
+            assert!(machine == end, "split in frame {n}: the machine");
+            assert_eq!(movie.serialize(), plain.serialize(), "the attestation too");
+        }
+        for split_at in [None, Some(5), Some(6)] {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&rom).unwrap());
+            let EmuCore { movie, nes, .. } = &mut core;
+            movie
+                .start_playback(nes.as_mut().unwrap(), plain.clone())
+                .expect("plays");
+            for n in 0..20 {
+                frame(&mut core, Buttons::empty(), split_at == Some(n));
+            }
+            assert!(
+                core.nes.as_ref().unwrap().snapshot() == end,
+                "played, split in {split_at:?}"
+            );
+        }
+    }
+
+    /// v3.8.2 — a netplay session runs whole frames: its tick begins by switching
+    /// breakpoints off, and the player's list stays.
+    #[test]
+    fn a_netplay_tick_runs_past_a_breakpoint() {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        nes.run_frame();
+        nes.add_breakpoint(0xC000);
+        force_stock_timing(&mut nes);
+        let before = nes.frame();
+        nes.run_frame();
+        assert_eq!(nes.frame(), before + 1);
+        assert_eq!(nes.breakpoints(), [0xC000]);
+        assert!(!nes.breakpoints_enabled());
+    }
+
+    /// A breakpoint so late in a frame that the rest of it is over before the next
+    /// sample: the sound of the frame is still recorded with its picture.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    #[test]
+    fn a_stop_at_the_very_end_of_a_frame_keeps_its_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = EmuCore::new();
+        // Two instructions, no more: every cycle is near one of them.
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..4].copy_from_slice(&[0xEA, 0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        core.nes = Some(Nes::from_rom(&rom).unwrap());
+        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        core.av_recorder = Some(recorder_in(dir.path()));
+        let mut whole = Nes::from_rom(&rom).unwrap();
+        whole
+            .restore(&core.nes.as_ref().unwrap().snapshot())
+            .unwrap();
+        let mut due = 0;
+        for frames in 1..=3 {
+            // Up to a few instructions before the end, in one go: a step at a time
+            // on a copy says how many cycles that is.
+            let nes = core.nes.as_mut().unwrap();
+            let mut copy = Nes::from_rom(&rom).unwrap();
+            copy.restore(&nes.snapshot()).unwrap();
+            copy.run_frame();
+            let end = copy.cycle();
+            nes.add_breakpoint(0xC000);
+            // Every pass stops; go on until the last one.
+            loop {
+                let fx = core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+                assert!(fx.break_stop().is_some());
+                if core.nes.as_ref().unwrap().cycle() + 12 > end {
+                    break;
+                }
+            }
+            core.nes.as_mut().unwrap().clear_breakpoints();
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            let rec = core.av_recorder.as_ref().expect("recording");
+            assert_eq!(rec.frames(), frames);
+            // What the same frames give without a stop (the first one is short).
+            whole.run_frame();
+            due += whole.drain_audio().len() as u64;
+            assert_eq!(rec.samples(), due, "{frames} frames");
+        }
+    }
+
+    #[test]
+    fn a_replay_runs_with_every_breakpoint_off() {
+        let mut nes = Nes::from_rom(&battery_rom()).unwrap();
+        nes.set_event_breakpoints(3);
+        let armed = |nes: &Nes| (nes.breakpoints_enabled(), nes.event_breakpoints());
+        assert_eq!(without_breakpoints(&mut nes, |nes| armed(nes)), (false, 0));
+        assert_eq!(armed(&nes), (true, 3));
+    }
+
+    /// A setting changed while the game stands inside a frame of a movie waits, as it
+    /// does between frames: the movie holds its own options for the rest too.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_movie_frame_keeps_its_options() {
+        use rustynes_core::ConsoleModel;
+        for play in [false, true] {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&pad_reading_rom()).unwrap());
+            let EmuCore { movie, nes, .. } = &mut core;
+            let nes = nes.as_mut().unwrap();
+            let own = nes.console_model();
+            movie.start_recording_power_on(nes, true);
+            for _ in 0..3 {
+                core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            }
+            if play {
+                let EmuCore { movie, nes, .. } = &mut core;
+                let recorded = movie.finish_recording().expect("recorded");
+                movie
+                    .start_playback(nes.as_mut().unwrap(), recorded)
+                    .unwrap();
+                core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            }
+            core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+            let fx = core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            assert!(fx.break_stop().is_some());
+            let nes = core.nes.as_mut().unwrap();
+            nes.clear_breakpoints();
+            let other = match own {
+                ConsoleModel::Famicom => ConsoleModel::Nes,
+                ConsoleModel::Nes => ConsoleModel::Famicom,
+            };
+            nes.set_console_model(other);
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            assert!(core.nes.as_ref().unwrap().console_model() == own, "{play}");
+        }
+    }
+
+    /// A loaded state, a reset or another game ends the frame a breakpoint split,
+    /// also if the console stands inside a frame of the same number again.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_ends_with_a_loaded_state_or_another_game() {
+        type Leave = fn(&mut EmuCore, &[u8]);
+        let ways: [(&str, Leave); 3] = [
+            ("a state", |c, state| c.restore_state_blob(state).unwrap()),
+            ("a game", |c, _| {
+                c.set_nes(Nes::from_rom(&pad_reading_rom()).unwrap());
+            }),
+            ("no game", |c, _| c.clear_rom()),
+        ];
+        for (what, leave) in ways {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&pad_reading_rom()).unwrap());
+            let (_, state) = core.save_state_blob().unwrap();
+            core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+            // The first call after power-on runs nothing.
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            assert!(core.stopped_in_a_frame());
+            leave(&mut core, &state);
+            assert!(!core.stopped_in_a_frame(), "{what}");
+        }
+    }
+
+    /// A recording branched off at a breakpoint starts inside the frame: the rest
+    /// of that frame is its first, with an input of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_movie_branched_at_a_breakpoint_has_its_first_frame() {
+        let mut core = EmuCore::new();
+        core.nes = Some(Nes::from_rom(&pad_reading_rom()).unwrap());
+        // The player holds A as the frame begins and B from the stop on.
+        let mut inputs = quiet_inputs();
+        inputs.buttons[0] = Buttons::A;
+        for _ in 0..3 {
+            core.latch(&inputs);
+            core.produce_one_frame(&inputs, &mut no_sinks());
+        }
+        core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+        core.latch(&inputs);
+        let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+        assert!(fx.break_stop().is_some());
+        core.nes.as_mut().unwrap().clear_breakpoints();
+        let EmuCore { movie, nes, .. } = &mut core;
+        movie.start_recording_branch(nes.as_mut().unwrap(), true);
+        inputs.buttons[0] = Buttons::B;
+        for _ in 0..5 {
+            core.latch(&inputs);
+            core.produce_one_frame(&inputs, &mut no_sinks());
+        }
+        let movie = core.movie.finish_recording().expect("recorded");
+        let held: Vec<Buttons> = movie.frames.iter().map(|f| f.p1).collect();
+        assert_eq!(held[0], Buttons::A, "the frame's own");
+        assert_eq!(held[1..], [Buttons::B; 4]);
+        let end = core.nes.as_ref().unwrap().snapshot();
+        let EmuCore { movie: ui, nes, .. } = &mut core;
+        ui.start_playback(nes.as_mut().unwrap(), movie)
+            .expect("plays");
+        for _ in 0..5 {
+            core.produce_one_frame(&inputs, &mut no_sinks());
+        }
+        assert!(core.nes.as_ref().unwrap().snapshot() == end);
     }
 
     /// v2.9.7 — the Settings overclock reaches the core, clamped, and a movie
@@ -5203,7 +6076,7 @@ mod tests {
     /// A one-sided fwNES-headed disk image: the disk-info block signature is
     /// all the container parser needs.
     #[cfg(not(target_arch = "wasm32"))]
-    fn synthetic_fds_disk() -> Vec<u8> {
+    pub fn synthetic_fds_disk() -> Vec<u8> {
         let mut disk = vec![0u8; 16 + 65_500];
         disk[..4].copy_from_slice(b"FDS\x1A");
         disk[4] = 1;
@@ -5269,7 +6142,7 @@ mod tests {
     /// Every byte the drive stores marks the image dirty, which is the only
     /// effect the save tests below need from it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn disk_writing_fds_bios() -> Vec<u8> {
+    pub fn disk_writing_fds_bios() -> Vec<u8> {
         let mut bios = synthetic_fds_bios();
         bios[..18].copy_from_slice(&[
             0xA9, 0x01, 0x8D, 0x23, 0x40, // LDA #$01; STA $4023
@@ -5282,7 +6155,7 @@ mod tests {
 
     /// Run `nes` until its disk is dirty (the drive spins up first).
     #[cfg(not(target_arch = "wasm32"))]
-    fn run_until_disk_dirty(nes: &mut Nes) {
+    pub fn run_until_disk_dirty(nes: &mut Nes) {
         for _ in 0..600 {
             if nes.disk_is_dirty() {
                 return;

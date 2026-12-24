@@ -88,7 +88,14 @@ pub struct PerGameOverrides {
     /// Nametable-mirroring token (`"Horizontal"`, `"Vertical"`, `"FourScreen"`,
     /// `"SingleScreenA"`, `"SingleScreenB"`).
     pub mirroring: Option<String>,
+    /// Keys this version does not know, kept as written.
+    #[serde(flatten)]
+    pub unknown: Unknown,
 }
+
+/// The keys of an overlay this version does not know: a newer version's, or the
+/// player's own. An edit made here writes them back (v3.8.2).
+pub type Unknown = std::collections::BTreeMap<String, serde_json::Value>;
 
 impl PerGameOverrides {
     /// `true` when no correction field is set (the whole block is inert).
@@ -151,15 +158,27 @@ pub struct PerGameConfig {
     pub shader_preset: Option<String>,
     /// Free-form user notes (display only).
     pub notes: Option<String>,
+    /// Keys this version does not know, kept as written.
+    #[serde(flatten)]
+    pub unknown: Unknown,
 }
 
 impl PerGameConfig {
     /// `true` when the overlay carries nothing the load path acts on (no
     /// overrides, no DIP). A blank overlay applies nothing, so the default load
-    /// path stays byte-identical.
+    /// path stays byte-identical. It may still hold what the player wrote:
+    /// [`Self::is_blank`] is the question to ask before removing a file.
     #[must_use]
     pub const fn is_inert(&self) -> bool {
         self.overrides.is_empty() && self.dip_switches.is_none()
+    }
+
+    /// `true` when there is nothing in the overlay at all, so that its file can
+    /// go. A shader choice, notes, a reserved block or an unknown key is
+    /// something.
+    #[must_use]
+    pub fn is_blank(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -243,32 +262,59 @@ fn resolve_from_paths(
 ///
 /// Never touches a sibling ROM file. Writes atomically (temp file + rename) so a
 /// crash/kill mid-write can't corrupt the overlay — the same discipline the
-/// game-DB user overlay uses. An inert overlay (no overrides, no DIP) deletes
-/// the file instead of writing an empty one, so "clear everything" reverts to
-/// the byte-identical default load path.
+/// game-DB user overlay uses. A blank overlay ([`PerGameConfig::is_blank`])
+/// deletes the file instead of writing an empty one, so "clear everything"
+/// reverts to the byte-identical default load path. Until v3.8.2 an overlay with
+/// no overrides and no DIP was deleted whatever else it held.
+///
+/// `edit` changes what the file holds now. A file that is there but cannot be
+/// read or parsed is left alone: starting from an empty overlay would replace
+/// what the player wrote.
 ///
 /// # Errors
 ///
-/// Returns the underlying I/O / serialization error if the file can't be
-/// written, or if no config dir is resolvable.
+/// Returns the underlying I/O / parse / serialization error if the file can't be
+/// read or written, or if no config dir is resolvable.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_overlay(crc: u32, cfg: &PerGameConfig) -> std::io::Result<()> {
+pub fn edit_overlay(crc: u32, edit: impl FnOnce(&mut PerGameConfig)) -> std::io::Result<()> {
     let Some(path) = overlay_path(crc) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "no config directory available for the per-game overlay",
         ));
     };
-    if cfg.is_inert() {
+    edit_overlay_at(&path, edit)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn edit_overlay_at(
+    path: &std::path::Path,
+    edit: impl FnOnce(&mut PerGameConfig),
+) -> std::io::Result<()> {
+    let mut cfg = match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "{} is not a valid overlay ({e}); it was not changed",
+                    path.display()
+                ),
+            )
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => PerGameConfig::default(),
+        Err(e) => return Err(e),
+    };
+    edit(&mut cfg);
+    if cfg.is_blank() {
         // Nothing to persist — remove any prior overlay so the load path reverts
         // to byte-identical. A missing file is fine.
-        match std::fs::remove_file(&path) {
+        match std::fs::remove_file(path) {
             Ok(()) => return Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         }
     }
-    let json = serde_json::to_vec_pretty(cfg)
+    let json = serde_json::to_vec_pretty(&cfg)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
     // Atomic + durable, via the shared helper (v2.4.0 item C).
@@ -288,7 +334,7 @@ pub fn save_overlay(crc: u32, cfg: &PerGameConfig) -> std::io::Result<()> {
     //
     // A partially-correct implementation is harder to spot than an absent one,
     // which is the argument for a shared helper rather than a per-site pattern.
-    crate::atomic_write::write_atomic(&path, &json)
+    crate::atomic_write::write_atomic(path, &json)
 }
 
 #[cfg(test)]
@@ -362,6 +408,7 @@ mod tests {
                 mapper: Some(1),
                 submapper: None,
                 mirroring: Some("Horizontal".into()),
+                ..Default::default()
             },
             dip_switches: Some(0x0F),
             video: None,
@@ -369,10 +416,62 @@ mod tests {
             input: None,
             shader_preset: Some("CRT-Royale".into()),
             notes: Some("note".into()),
+            ..Default::default()
         };
         let json = serde_json::to_vec(&cfg).expect("serialize");
         let back = parse(&json).expect("re-parse");
         assert_eq!(cfg, back);
+    }
+
+    /// v3.8.2 (S4.8) — clearing the DIP switches, the one edit the program makes
+    /// to these files, removes nothing the player wrote.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clearing_the_dip_keeps_everything_else() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("0BADF00D.json");
+        let clear = || edit_overlay_at(&path, |cfg| cfg.dip_switches = None);
+        for kept in [
+            r#""shader_preset": "CRT-Royale""#,
+            r#""notes": "beat it on 3 credits""#,
+            r#""video": { "scale": 3 }"#,
+            r#""audio": { "volume": 0.5 }"#,
+            r#""input": ["pad"]"#,
+            r#""my_own_key": [1, 2]"#,
+            r#""overrides": { "region": "PAL" }"#,
+            r#""overrides": { "later_version": true }"#,
+        ] {
+            std::fs::write(&path, format!(r#"{{ "dip_switches": 5, {kept} }}"#)).expect("written");
+            clear().expect("saved");
+            let was: serde_json::Value =
+                serde_json::from_str(&format!("{{ {kept} }}")).expect("valid");
+            let text = std::fs::read(&path).unwrap_or_else(|e| panic!("{kept}: {e}"));
+            let now: serde_json::Value = serde_json::from_slice(&text).expect("valid");
+            assert_eq!(now["dip_switches"], serde_json::Value::Null, "{kept}");
+            for (key, value) in was.as_object().expect("an object") {
+                match value.as_object() {
+                    Some(block) => {
+                        for (k, v) in block {
+                            assert_eq!(&now[key][k], v, "{kept}");
+                        }
+                    }
+                    None => assert_eq!(&now[key], value, "{kept}"),
+                }
+            }
+        }
+        // A file that does not parse is refused, and is still there.
+        std::fs::write(&path, r#"{ "notes": "half an ed"#).expect("written");
+        assert!(clear().is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("there"),
+            r#"{ "notes": "half an ed"#
+        );
+        // With nothing else in it the file goes, and an absent one stays absent.
+        std::fs::write(&path, r#"{ "dip_switches": 5 }"#).expect("written");
+        clear().expect("saved");
+        assert!(!path.exists());
+        clear().expect("nothing to do");
+        assert!(!path.exists());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

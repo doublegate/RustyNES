@@ -366,14 +366,9 @@ fn dip_switch_section(ui: &mut egui::Ui, state: &mut GameDbPanelState, nes: &mut
 /// short user-facing status string. v1.7.0 "Forge" Workstream H4.
 #[cfg(not(target_arch = "wasm32"))]
 fn persist_dip(crc: u32, state: &GameDbPanelState) -> String {
-    // Merge over any existing overlay so we don't clobber `overrides` / `notes`.
-    let mut cfg = crate::per_game::resolve(crc, None).unwrap_or_default();
-    cfg.dip_switches = if state.dip_override {
-        Some(dip_byte(state.dip_bits))
-    } else {
-        None
-    };
-    match crate::per_game::save_overlay(crc, &cfg) {
+    // An edit of what the file holds, so nothing else in it is lost.
+    let dip = state.dip_override.then(|| dip_byte(state.dip_bits));
+    match crate::per_game::edit_overlay(crc, |cfg| cfg.dip_switches = dip) {
         Ok(()) if state.dip_override => "Saved DIP to the per-game overlay.".to_string(),
         Ok(()) => "Cleared the per-game DIP override.".to_string(),
         Err(e) => format!("Save failed: {e}"),

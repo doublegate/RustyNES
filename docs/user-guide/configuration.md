@@ -1,7 +1,10 @@
 # Configuration
 
 RustyNES reads a single TOML file on startup. Missing keys fall back
-to documented defaults; a missing file is treated as "all defaults". A
+to documented defaults, in every table since v3.8.2, except in an entry of
+your own that means nothing without them (a saved palette, a latency
+measurement; [below](#reload-behavior)); a missing file is
+treated as "all defaults". A
 parse error logs a warning to stderr and the in-process config falls
 back to defaults — your save data is unaffected.
 
@@ -95,6 +98,7 @@ speed_reset = "Digit0"
 
 [rewind]
 enabled = true
+memory_mib = 32
 max_seconds = 60
 keyframe_period = 60
 
@@ -219,14 +223,16 @@ launches at 100% and is not persisted to `config.toml`.
 ```toml
 [rewind]
 enabled = true        # default
-max_seconds = 60      # default — rewind window length in seconds
+memory_mib = 32       # default — memory the rewind history may use, in MiB
+max_seconds = 60      # kept for older versions; memory_mib decides
 keyframe_period = 60  # default — frames per LZ4 keyframe (rest are XOR deltas)
 ```
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `enabled` | bool | `true` | Set to `false` to disable rewind capture at startup |
-| `max_seconds` | u32 | `60` | Upper bound on the rewind window. Memory is also capped at 32 MiB regardless of this value |
+| `memory_mib` | u32 | `32` | Memory the rewind history may use, 1 to 256 MiB. How long it lasts depends on the game: 32 MiB held about 6 to 24 minutes over 31 games, typically 13 (an estimate, not a promise) |
+| `max_seconds` | u32 | `60` | Before v3.8.2 this set the same memory budget under a wrong name: 32 MiB for every value from 3 up, 11.7 MiB for 1 and 23.4 MiB for 2. A file without `memory_mib` keeps the budget it had. The key stays in the file because older versions need it |
 | `keyframe_period` | u32 | `60` | How often a full LZ4-compressed keyframe is stored (1/sec at NTSC). Smaller = faster step-back, more memory |
 
 Disabling rewind reclaims the memory the ring would have used and skips
@@ -357,6 +363,13 @@ Settings window and the recent-ROMs list all persist as you change them. The
 Input panel's **Export config…** writes a copy to a file you choose.
 Before each save the previous file is kept as `config.toml.bak` (see
 [File locations](./file-locations.md#config-directory)).
+
+A saved palette, shader preset or latency measurement with a mistake in it, or
+without a value it needs, is not used, and its values stay in the file; the
+status bar says how many there are, and the log names each one. A file that
+cannot be read at all is kept as `config.toml.corrupt.bak` (`.corrupt.2.bak` to
+`.corrupt.9.bak` for later ones), and the settings start from their defaults. If
+no copy can be made, the file is left alone and settings are not saved.
 
 ## Backing up your config
 

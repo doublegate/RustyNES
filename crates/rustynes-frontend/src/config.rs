@@ -103,20 +103,35 @@ pub struct RememberedLatency {
 // unrelated settings.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct InputConfig {
     /// Player 1 keyboard mapping.
+    #[serde(
+        default = "PadBindings::default_player1",
+        deserialize_with = "PadBindings::over_player1"
+    )]
     pub player1: PadBindings,
     /// Player 2 keyboard mapping.
+    #[serde(
+        default = "PadBindings::default_player2",
+        deserialize_with = "PadBindings::over_player2"
+    )]
     pub player2: PadBindings,
     /// Player 3 keyboard mapping (v1.7.0, Four Score). `#[serde(default)]`
     /// so older configs without an `[input.player3]` section get the
     /// default IJKL-cluster layout.
-    #[serde(default = "PadBindings::default_player3")]
+    #[serde(
+        default = "PadBindings::default_player3",
+        deserialize_with = "PadBindings::over_player3"
+    )]
     pub player3: PadBindings,
     /// Player 4 keyboard mapping (v1.7.0, Four Score). `#[serde(default)]`
     /// so older configs without an `[input.player4]` section get the
     /// default numpad layout.
-    #[serde(default = "PadBindings::default_player4")]
+    #[serde(
+        default = "PadBindings::default_player4",
+        deserialize_with = "PadBindings::over_player4"
+    )]
     pub player4: PadBindings,
     /// Player 1 gamepad mapping (v1.6.0). `#[serde(default)]` so older
     /// configs without an `[input.gamepad1]` section keep the legacy
@@ -184,7 +199,11 @@ pub struct InputConfig {
     /// separation v2.3.6 built deliberately ("measured" and "applied" are two
     /// auditable steps). Persisting the recommendation would quietly convert one
     /// into the other across a restart.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "entries_that_load",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub latency_reports: std::collections::BTreeMap<String, RememberedLatency>,
     /// v1.1.0 beta.1 (T-110-B2) — turbo/autofire on the A button: while held, A
     /// rapid-fires. Off by default (`false`) = byte-identical input. Applied
@@ -768,6 +787,71 @@ pub struct PadBindings {
     pub start: String,
 }
 
+/// A map of the player's own entries, without those that do not load. An entry
+/// that lacks a key means nothing without it (a palette with no colours, a
+/// measurement with no number); it is left out, and the file is still read.
+/// [`Config::from_text`] logs it and keeps it for the next save.
+pub(crate) fn entries_that_load<'de, D, T>(
+    from: D,
+) -> Result<std::collections::BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let all = std::collections::BTreeMap::<String, toml::Value>::deserialize(from)?;
+    Ok(all
+        .into_iter()
+        .filter_map(|(name, entry)| Some((name, entry.try_into().ok()?)))
+        .collect())
+}
+
+/// The keys of one player's table that are there.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SomePadBindings {
+    up: Option<String>,
+    down: Option<String>,
+    left: Option<String>,
+    right: Option<String>,
+    a: Option<String>,
+    b: Option<String>,
+    select: Option<String>,
+    start: Option<String>,
+}
+
+impl PadBindings {
+    /// Read a player's table; a button it leaves out has that player's default.
+    fn over<'de, D: serde::Deserializer<'de>>(from: D, base: Self) -> Result<Self, D::Error> {
+        let some = SomePadBindings::deserialize(from)?;
+        Ok(Self {
+            up: some.up.unwrap_or(base.up),
+            down: some.down.unwrap_or(base.down),
+            left: some.left.unwrap_or(base.left),
+            right: some.right.unwrap_or(base.right),
+            a: some.a.unwrap_or(base.a),
+            b: some.b.unwrap_or(base.b),
+            select: some.select.unwrap_or(base.select),
+            start: some.start.unwrap_or(base.start),
+        })
+    }
+
+    fn over_player1<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player1())
+    }
+
+    fn over_player2<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player2())
+    }
+
+    fn over_player3<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player3())
+    }
+
+    fn over_player4<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::over(from, Self::default_player4())
+    }
+}
+
 impl PadBindings {
     /// Reasonable player-1 defaults (arrows + Z/X + `RShift` + Enter).
     #[must_use]
@@ -848,6 +932,7 @@ impl PadBindings {
 /// for the lookup. The analog-stick D-pad emulation reads
 /// [`Self::axis_deadzone`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct GamepadBindings {
     /// D-pad up.
     pub up: String,
@@ -904,6 +989,7 @@ impl Default for GamepadBindings {
 
 /// System bindings (non-pad).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct SystemBindings {
     /// Quit (closes window cleanly).
     pub quit: String,
@@ -1070,11 +1156,24 @@ impl Default for SystemBindings {
 }
 
 /// Rewind capture configuration.
+///
+/// A key the table leaves out is a default. Until v3.8.2 one missing key had the
+/// whole file refused.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RewindConfig {
     /// Whether the rewind ring is enabled at startup.
     pub enabled: bool,
-    /// Rewind window in seconds.
+    /// The memory the history may use, in MiB. `None` in a file from before
+    /// v3.8.2, where [`Self::max_seconds`] still decides. Read it through
+    /// [`Self::budget_bytes`] / [`Self::memory_mib`]. (Its own `default`: absent
+    /// has to stay `None`, not become the new default of 32.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<u32>,
+    /// What `memory_mib` was until v3.8.2: called seconds, but only ever a memory
+    /// budget, the same 32 MiB for every value from 3 up. Still written, always: an
+    /// older version refuses a `[rewind]` table without it, and with it the whole
+    /// file, and would start from defaults.
     pub max_seconds: u32,
     /// Keyframe period in frames.
     pub keyframe_period: u32,
@@ -1084,15 +1183,64 @@ impl Default for RewindConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            memory_mib: Some(32),
             max_seconds: 60,
             keyframe_period: 60,
         }
     }
 }
 
+impl RewindConfig {
+    /// The limits a player can choose, in MiB. The top is eight times what every
+    /// version before v3.8.2 used at most: hours of most games.
+    pub const MEMORY_MIB: core::ops::RangeInclusive<u32> = 1..=256;
+
+    /// The memory the rewind history may use, in bytes.
+    ///
+    /// A file without `memory_mib` keeps exactly the budget it had: `max_seconds`
+    /// of 60 fps frames at 200 KiB, one second at least and 32 MiB at most. That
+    /// is 32 MiB for 3 seconds and more, and less for 1 and 2.
+    #[must_use]
+    pub fn budget_bytes(&self) -> usize {
+        const MIB: u64 = 1024 * 1024;
+        let bytes = self.memory_mib.map_or_else(
+            || ((u64::from(self.max_seconds) * 60).max(60) * 200 * 1024).min(32 * MIB),
+            |mib| u64::from(mib.clamp(*Self::MEMORY_MIB.start(), *Self::MEMORY_MIB.end())) * MIB,
+        );
+        // At most 256 MiB, which fits every target's `usize`.
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// The limit to show, in whole MiB (an old budget of 11.7 shows as 12).
+    #[must_use]
+    pub fn memory_mib(&self) -> u32 {
+        u32::try_from(self.budget_bytes().div_ceil(1024 * 1024)).unwrap_or(u32::MAX)
+    }
+
+    /// Choose a limit, held to [`Self::MEMORY_MIB`]. The old key gets the budget an older version
+    /// would show as this one or the next above it: 12 or 24 (11.7 and 23.4 MiB),
+    /// else its largest, 32, for one that reads this file later.
+    pub const fn set_memory_mib(&mut self, mib: u32) {
+        let mib = if mib > *Self::MEMORY_MIB.end() {
+            *Self::MEMORY_MIB.end()
+        } else if mib < *Self::MEMORY_MIB.start() {
+            *Self::MEMORY_MIB.start()
+        } else {
+            mib
+        };
+        self.memory_mib = Some(mib);
+        self.max_seconds = match mib {
+            0..=12 => 1,
+            13..=24 => 2,
+            _ => 60,
+        };
+    }
+}
+
 /// Graphics configuration.
 // `crt_scanline` is an `f32`, so this config is `PartialEq` only (not `Eq`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct GraphicsConfig {
     /// wgpu present mode: `"Mailbox"` (default), `"Fifo"`, or
     /// `"Immediate"`. The native frontend paces frames on a wall clock,
@@ -1416,7 +1564,7 @@ impl CustomPalette {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PaletteBank {
     /// Saved custom palettes, keyed by user-chosen name.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "entries_that_load")]
     pub palettes: std::collections::BTreeMap<String, CustomPalette>,
 }
 
@@ -1556,6 +1704,7 @@ pub fn load_pal_file(path: &std::path::Path) -> Result<[[u8; 3]; 64], String> {
 // gamepad deadzone). Not `Copy` since v1.7.0 H3: the `output_device` name is an
 // owned `Option<String>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 // Several independent on/off audio settings (mute / DRC / EQ enable / 20-band
 // mode); they are unrelated config flags, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
@@ -2025,6 +2174,7 @@ impl Default for UiConfig {
 /// build without the `av-record` feature, and the arming path (gated) parses the
 /// codec / preset ids via `AvRecordOptions::from_parts`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct RecordingConfig {
     /// Video codec id: `h264` | `h265` | `vp9`.
     pub video_codec: String,
@@ -2060,6 +2210,21 @@ impl Default for RecordingConfig {
 // the whole tree is `PartialEq` only.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Config {
+    /// v3.8.2 — entries of the file that did not load, as `(table, name, value)`:
+    /// the player's, so every save writes them back as they were.
+    #[serde(skip)]
+    pub(crate) unread: Vec<(&'static [&'static str], String, toml::Value)>,
+    /// v3.8.2 — a file that could not be used and of which no copy could be made:
+    /// saves leave it alone.
+    #[serde(skip)]
+    pub(crate) kept_file: Option<PathBuf>,
+    /// v3.8.2 — while a game's own shader preset is in use: the player's stack, and
+    /// the game's ([`Self::set_game_stack`]).
+    #[serde(skip)]
+    pub(crate) game_stack: Option<(
+        crate::shader_pass::ShaderStackConfig,
+        crate::shader_pass::ShaderStackConfig,
+    )>,
     /// Input bindings.
     #[serde(default)]
     pub input: InputConfig,
@@ -2471,7 +2636,7 @@ impl Config {
     /// v3.7.2 — `None` in this crate's unit tests (`cfg(test)`), so no test
     /// can reach the developer's real data directory through it: battery
     /// saves, cheats, RA progress, the per-game overlays
-    /// (`per_game::save_overlay`) and the script data folder all hang off it.
+    /// (`per_game::edit_overlay`) and the script data folder all hang off it.
     /// A test that needs a data directory passes a tempdir explicitly.
     ///
     /// Outside unit tests, a non-empty [`DATA_DIR_ENV`]
@@ -2550,8 +2715,7 @@ impl Config {
             Ok(s) => s,
             Err(e) => {
                 let reason = format!("not valid UTF-8: {}", e.utf8_error());
-                Self::preserve_corrupt(path, e.as_bytes(), &reason);
-                return Self::default();
+                return Self::instead_of(path, e.as_bytes(), &reason);
             }
         };
 
@@ -2564,7 +2728,7 @@ impl Config {
             return migrated;
         }
 
-        match toml::from_str::<Self>(&bytes) {
+        match Self::from_text(&bytes) {
             Ok(mut cfg) => {
                 // v3.7.1 — a v3.7.0-minted spectate id must not outlive the
                 // upgrade (`NetplayConfig::retire_v370_minted_match_id`).
@@ -2583,34 +2747,34 @@ impl Config {
                 }
                 cfg
             }
-            Err(e) => {
-                Self::preserve_corrupt(path, bytes.as_bytes(), &e.to_string());
-                Self::default()
-            }
+            Err(e) => Self::instead_of(path, bytes.as_bytes(), &e.to_string()),
         }
     }
 
-    /// Keep a config that cannot be used as `<path>.corrupt.bak` BEFORE
-    /// defaults replace it (frontend audit CON-04): the next settings save
-    /// overwrites `config.toml`, so without this copy one corrupt byte costs
-    /// the user every setting they had. Written atomically, beside the
-    /// original, and never fatal -- the outcome is logged either way.
-    fn preserve_corrupt(path: &Path, bytes: &[u8], reason: &str) {
-        let mut backup_os = path.as_os_str().to_os_string();
-        backup_os.push(".corrupt.bak");
-        let backup = PathBuf::from(backup_os);
-        match crate::atomic_write::write_atomic(&backup, bytes) {
-            Ok(()) => eprintln!(
+    /// The defaults, for a config that cannot be used. It is copied first
+    /// ([`crate::atomic_write::set_aside`]; frontend audit CON-04): the next settings
+    /// save replaces `config.toml`, so without the copy one corrupt byte costs the
+    /// user every setting they had. Where no copy can be made, no save replaces it
+    /// ([`Self::kept_file`]). Never fatal, and logged either way.
+    fn instead_of(path: &Path, bytes: &[u8], reason: &str) -> Self {
+        let mut defaults = Self::default();
+        let copy = crate::atomic_write::set_aside(path, bytes);
+        tighten_damaged_copies(path);
+        match copy {
+            Ok(backup) => eprintln!(
                 "rustynes: config {} unusable, using defaults (original kept as {}): {reason}",
                 path.display(),
                 backup.display()
             ),
-            Err(be) => eprintln!(
-                "rustynes: config {} unusable, using defaults; could NOT keep a copy at {} ({be}): {reason}",
-                path.display(),
-                backup.display()
-            ),
+            Err(be) => {
+                eprintln!(
+                    "rustynes: config {} unusable, using defaults; could NOT keep a copy ({be}), so it will not be written: {reason}",
+                    path.display()
+                );
+                defaults.kept_file = Some(path.to_path_buf());
+            }
         }
+        defaults
     }
 
     /// Best-effort migration of a pre-v1.3.1 config schema.
@@ -2738,6 +2902,159 @@ impl Config {
         }
     }
 
+    /// Read the text of a config file. An entry of one of the player's own lists
+    /// that does not load is logged and kept ([`Self::to_text`]).
+    fn from_text(text: &str) -> Result<Self, toml::de::Error> {
+        let mut cfg: Self = toml::from_str(text)?;
+        let file: toml::Table = toml::from_str(text)?;
+        cfg.keep_unread::<CustomPalette>(&file, &["graphics", "palettes", "palettes"]);
+        cfg.keep_unread::<crate::shader_pass::ShaderStackConfig>(
+            &file,
+            &["graphics", "shader_presets", "presets"],
+        );
+        cfg.keep_unread::<RememberedLatency>(&file, &["input", "latency_reports"]);
+        Ok(cfg)
+    }
+
+    /// Set aside the entries of `file`'s `table` that are no `T`.
+    fn keep_unread<T: serde::de::DeserializeOwned>(
+        &mut self,
+        file: &toml::Table,
+        table: &'static [&'static str],
+    ) {
+        let Some(entries) = table
+            .iter()
+            .try_fold(file, |at, key| at.get(*key)?.as_table())
+        else {
+            return;
+        };
+        for (name, entry) in entries {
+            if let Err(e) = entry.clone().try_into::<T>() {
+                eprintln!(
+                    "rustynes: config: [{}] \"{name}\" could not be read and is left as it is: {}",
+                    table.join("."),
+                    e.message()
+                );
+                self.unread.push((table, name.clone(), entry.clone()));
+            }
+        }
+    }
+
+    /// Save `palette` in the player's bank. What could not be read under that name is
+    /// replaced, and does not come back when the new one is deleted.
+    pub(crate) fn save_palette(&mut self, name: String, palette: CustomPalette) {
+        self.replaced("palettes", &name);
+        self.graphics.palettes.palettes.insert(name, palette);
+    }
+
+    /// Save the shader stack in use as a preset, as [`Self::save_palette`] does.
+    pub(crate) fn save_preset(&mut self, name: String) {
+        self.replaced("presets", &name);
+        let stack = self.graphics.shader_stack.clone();
+        self.graphics.shader_presets.presets.insert(name, stack);
+    }
+
+    /// Add the built-in shader presets whose names are free. One that could not be
+    /// read has its name: nobody asked to replace it.
+    pub(crate) fn add_builtin_presets(&mut self) {
+        for (name, stack) in crate::shader_pass::ShaderPresetBank::builtins() {
+            if !self.is_unread("presets", &name) {
+                let presets = &mut self.graphics.shader_presets.presets;
+                presets.entry(name).or_insert(stack);
+            }
+        }
+    }
+
+    /// Whether the entry `name` of the list that ends in `list` could not be read.
+    fn is_unread(&self, list: &str, name: &str) -> bool {
+        self.unread
+            .iter()
+            .any(|(table, unread, _)| table.last() == Some(&list) && unread == name)
+    }
+
+    /// Give up what could not be read as `name` of the list that ends in `list`.
+    fn replaced(&mut self, list: &str, name: &str) {
+        self.unread
+            .retain(|(table, unread, _)| table.last() != Some(&list) || unread != name);
+    }
+
+    /// Whether a save would write something else than for `before`. By the text where
+    /// the two are unequal: a NaN in the file (it is a TOML number) is unequal to
+    /// itself, and asked for a save with every redraw.
+    pub(crate) fn differs(&self, before: &Self) -> bool {
+        self != before
+            && match (self.to_text(), before.to_text()) {
+                (Ok(now), Ok(then)) => now != then,
+                _ => true,
+            }
+    }
+
+    /// Put a game's own shader stack in use, or none. It is not the player's: it
+    /// goes with the game, and no save writes it. Until v3.8.2 it became the setting
+    /// for every game. A stack the player changed meanwhile is theirs, and stays.
+    /// Returns whether the stack in use changed.
+    pub(crate) fn set_game_stack(
+        &mut self,
+        stack: Option<crate::shader_pass::ShaderStackConfig>,
+    ) -> bool {
+        let used = &mut self.graphics.shader_stack;
+        let mut before = self.game_stack.take();
+        let left = before.take_if(|(_, game)| used == game);
+        let changed = left.is_some() || stack.is_some();
+        if let Some((own, _)) = left {
+            *used = own;
+        }
+        if let Some(stack) = stack {
+            let own = std::mem::replace(used, stack.clone());
+            self.game_stack = Some((own, stack));
+        }
+        changed
+    }
+
+    /// Every setting back to its default. What could not be read is no setting, and
+    /// stays as it is in the file.
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            unread: std::mem::take(&mut self.unread),
+            kept_file: self.kept_file.take(),
+            ..Self::default()
+        };
+    }
+
+    /// How many entries of the file could not be read.
+    #[must_use]
+    pub const fn unread_entries(&self) -> usize {
+        self.unread.len()
+    }
+
+    /// The text to save: the settings, and the entries that could not be read, as
+    /// they were. One saved since then under the same name has the place.
+    fn to_text(&self) -> Result<String, toml::ser::Error> {
+        if self.game_stack.is_some() {
+            let mut own = self.clone();
+            own.set_game_stack(None);
+            return own.to_text();
+        }
+        if self.unread.is_empty() {
+            return toml::to_string_pretty(self);
+        }
+        let mut file = toml::Table::try_from(self)?;
+        for (table, name, entry) in &self.unread {
+            let mut at = &mut file;
+            for key in *table {
+                let inner = at
+                    .entry(*key)
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                let toml::Value::Table(inner) = inner else {
+                    unreachable!("the settings hold a table here");
+                };
+                at = inner;
+            }
+            at.entry(name.clone()).or_insert_with(|| entry.clone());
+        }
+        toml::to_string_pretty(&file)
+    }
+
     /// Load from an explicit path.
     ///
     /// # Errors
@@ -2745,8 +3062,7 @@ impl Config {
     /// Returns [`ConfigError`] on I/O or parse failure.
     pub fn load_from(path: &Path) -> Result<Self, ConfigError> {
         let bytes = fs::read_to_string(path)?;
-        let cfg: Self = toml::from_str(&bytes)?;
-        Ok(cfg)
+        Ok(Self::from_text(&bytes)?)
     }
 
     /// Save to the default path, creating parent directories if missing.
@@ -2792,6 +3108,11 @@ impl Config {
     ///
     /// Returns [`ConfigError`] on I/O or serialization failure.
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
+        if self.kept_file.as_deref() == Some(path) {
+            return Err(ConfigError::Io(io::Error::other(
+                "the file is damaged and no copy of it could be made, so it is left as it is",
+            )));
+        }
         // Serialize, then hand the bytes to the shared atomic writer.
         //
         // The seven-property write sequence that used to live inline here moved
@@ -2806,7 +3127,7 @@ impl Config {
         // The full rationale for each property, and the platform table, is in
         // that module's docs rather than duplicated at each of the four call
         // sites it now serves.
-        let s = toml::to_string_pretty(self)?;
+        let s = self.to_text()?;
         // The owner-only writer: `config.toml` holds the `RetroAchievements`
         // token, so a replacement never inherits a mode wider than 0600 from
         // the file it replaces (see `write_atomic_owner_only`).
@@ -2889,6 +3210,7 @@ fn save_bytes_keeping_backups_with(
     replace: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
     resync: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), ConfigError> {
+    tighten_damaged_copies(path);
     match fs::read(path) {
         Ok(old) if old == bytes => {
             // Nothing rotates, so nothing else would reach the slots.
@@ -2919,6 +3241,14 @@ fn save_bytes_keeping_backups_with(
 fn tighten_all_backup_slots(path: &Path) {
     for slot in &config_backup_paths(path) {
         tighten_backup_slot(slot);
+    }
+}
+
+/// The same for the copies of a damaged `config.toml`, which hold the token too: those
+/// made before v3.2.0 can be readable by others.
+fn tighten_damaged_copies(path: &Path) {
+    for copy in crate::atomic_write::set_aside_names(path) {
+        tighten_backup_slot(&copy);
     }
 }
 
@@ -4259,6 +4589,365 @@ sample_rate = 48000
         assert_eq!(cfg.graphics.present_mode, "Mailbox");
     }
 
+    /// What a version before v3.8.2 reads of `[rewind]`, every key required, and
+    /// the budget it makes of it.
+    #[derive(Serialize, Deserialize)]
+    struct OldRewind {
+        enabled: bool,
+        max_seconds: u32,
+        keyframe_period: u32,
+    }
+
+    impl OldRewind {
+        fn budget(&self) -> usize {
+            let bytes = (u64::from(self.max_seconds) * 60).max(60) * 200 * 1024;
+            usize::try_from(bytes.min(32 * 1024 * 1024)).expect("32 MiB at most")
+        }
+    }
+
+    /// v3.8.2 (S4.9) — the rewind length in seconds became a memory limit. A file
+    /// from before keeps exactly its budget, whether it is only read, saved
+    /// again, or changed in some other setting.
+    #[test]
+    fn an_old_rewind_setting_keeps_its_budget() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        for max_seconds in [0, 1, 2, 3, 30, 60, 600, 100_000] {
+            let old = OldRewind {
+                enabled: false,
+                max_seconds,
+                keyframe_period: 17,
+            };
+            // The old file: today's with the old table and one other setting.
+            let mut file: toml::Table =
+                toml::from_str(&toml::to_string_pretty(&Config::default()).unwrap()).unwrap();
+            file.insert("rewind".into(), toml::Value::try_from(&old).unwrap());
+            file["audio"]["sample_rate"] = 48_000.into();
+            std::fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+
+            let mut cfg = Config::load_from(&path).unwrap();
+            assert_eq!(cfg.rewind.budget_bytes(), old.budget(), "{max_seconds}");
+            cfg.input.run_ahead = 2;
+            cfg.save_to(&path).unwrap();
+            let again = Config::load_from(&path).unwrap();
+            assert_eq!(again.rewind.budget_bytes(), old.budget(), "{max_seconds}");
+            assert_eq!(
+                (again.rewind.enabled, again.rewind.keyframe_period),
+                (false, 17)
+            );
+            assert_eq!(
+                (again.audio.sample_rate, again.input.run_ahead),
+                (48_000, 2)
+            );
+
+            // And the older version still reads what this one saved.
+            let saved: toml::Table =
+                toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let back: OldRewind = saved["rewind"].clone().try_into().expect("it parses");
+            assert_eq!(back.budget(), old.budget(), "{max_seconds}");
+        }
+    }
+
+    /// The `toml` blocks of a page of the user guide, with the line each is on.
+    fn documented_tables(page: &str) -> Vec<(usize, String)> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/user-guide")
+            .join(page);
+        let text = std::fs::read_to_string(&path).expect("the page");
+        let mut blocks: Vec<(usize, String)> = Vec::new();
+        let mut inside = false;
+        for (n, line) in text.lines().enumerate() {
+            match line.trim() {
+                "```toml" => {
+                    inside = true;
+                    blocks.push((n + 1, String::new()));
+                }
+                "```" => inside = false,
+                _ if inside => {
+                    let block = &mut blocks.last_mut().expect("opened").1;
+                    block.push_str(line);
+                    block.push('\n');
+                }
+                _ => {}
+            }
+        }
+        blocks
+    }
+
+    /// Every table the user guide shows, word for word, is a config this version
+    /// reads. A key a table leaves out is a default, not a reason to refuse the
+    /// file: then every other setting in it would be lost.
+    #[test]
+    fn every_table_in_the_user_guide_loads() {
+        let mut refused = Vec::new();
+        let mut rewind = 0;
+        for page in ["configuration.md", "save-states-and-rewind.md"] {
+            for (line, text) in documented_tables(page) {
+                match toml::from_str::<Config>(&text) {
+                    Ok(cfg) if text.contains("[rewind]") => {
+                        assert_eq!(cfg.rewind, RewindConfig::default(), "{page}:{line}");
+                        rewind += 1;
+                    }
+                    Ok(_) => {}
+                    Err(e) => refused.push(format!("{page}:{line}: {}", e.message())),
+                }
+            }
+        }
+        assert_eq!(refused, [""; 0]);
+        assert!(rewind >= 3, "the pages show the table: {rewind}");
+    }
+
+    /// Every table of the file with each of its keys taken away in turn: the rest
+    /// still loads, and the key is its default. A new required key fails here,
+    /// before it costs a player every setting in a file that lacks it.
+    #[test]
+    fn no_missing_key_refuses_the_file() {
+        /// The paths of every key in `table`, the keys of tables in it included.
+        fn paths(table: &toml::Table, at: &[String], out: &mut Vec<Vec<String>>) {
+            for (key, value) in table {
+                let path = [at, std::slice::from_ref(key)].concat();
+                match value {
+                    toml::Value::Table(inner) => paths(inner, &path, out),
+                    toml::Value::Array(items) => {
+                        for (n, item) in items.iter().enumerate() {
+                            if let toml::Value::Table(inner) = item {
+                                paths(inner, &[&path[..], &[n.to_string()]].concat(), out);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                out.push(path);
+            }
+        }
+        fn remove(table: &mut toml::Table, path: &[String]) {
+            let (key, rest) = path.split_first().expect("a path");
+            if rest.is_empty() {
+                assert!(table.remove(key).is_some());
+                return;
+            }
+            match table.get_mut(key) {
+                Some(toml::Value::Table(inner)) => remove(inner, rest),
+                Some(toml::Value::Array(items)) => {
+                    let n: usize = rest[0].parse().expect("an index");
+                    let item = items[n].as_table_mut().expect("a table");
+                    remove(item, &rest[1..]);
+                }
+                _ => panic!("no table at {key}"),
+            }
+        }
+        // The default file, with an entry in each list and map it leaves empty.
+        let mut full = Config::default();
+        full.input.latency_reports.insert(
+            "a game".into(),
+            RememberedLatency {
+                frames: 2,
+                unanimous: true,
+                frame_micros: 16_639,
+            },
+        );
+        full.graphics
+            .palettes
+            .palettes
+            .insert("mine".into(), CustomPalette::from_base([[1, 2, 3]; 64]));
+        let (_, stack) = crate::shader_pass::ShaderPresetBank::builtins().remove(0);
+        full.graphics.shader_stack = stack.clone();
+        full.graphics
+            .shader_presets
+            .presets
+            .insert("mine".into(), stack);
+        let text = toml::to_string(&full).unwrap();
+        let table: toml::Table = toml::from_str(&text).unwrap();
+        let mut keys = Vec::new();
+        paths(&table, &[], &mut keys);
+        assert!(keys.len() > 150, "{}", keys.len());
+        let mut refused = Vec::new();
+        let mut moved = Vec::new();
+        for key in &keys {
+            let mut less = table.clone();
+            remove(&mut less, key);
+            let name = key.join(".");
+            match toml::from_str::<Config>(&toml::to_string(&less).unwrap()) {
+                Err(e) => refused.push(format!("{name}: {}", e.message())),
+                Ok(cfg) if cfg != full => moved.push(name),
+                Ok(_) => {}
+            }
+        }
+        assert_eq!(refused, [""; 0]);
+        // What does change the config: this test's own entries, which go or change
+        // when a key of theirs goes, and two keys whose absence says how old a file is.
+        moved.retain(|key| {
+            ![
+                "graphics.palettes",
+                "graphics.shader_",
+                "input.latency_reports",
+            ]
+            .iter()
+            .any(|own| key.starts_with(own) || own.starts_with(&format!("{key}.")))
+        });
+        assert_eq!(
+            moved,
+            ["netplay.edge_match_v370_checked", "rewind.memory_mib"]
+        );
+    }
+
+    /// What cannot be read is not the program's to delete: an entry with a mistake
+    /// in it is set aside, and written back as it was with every save. A good one
+    /// saved under its name since then takes its place.
+    #[test]
+    fn an_entry_that_does_not_load_is_kept_in_the_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        let good = CustomPalette::from_base([[9, 8, 7]; 64]);
+        cfg.graphics
+            .palettes
+            .palettes
+            .insert("good".into(), good.clone());
+        let mut file: toml::Table = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let typo: toml::Value = toml::from_str::<toml::Table>(
+            "colours = [[1, 2, 3], [4, 5, 6]]\nmade = 2026-12-24\nnote = \"mine, 0x10\"\n",
+        )
+        .unwrap()
+        .into();
+        let wrong: toml::Value = toml::from_str::<toml::Table>("frames = \"two\"\n")
+            .unwrap()
+            .into();
+        let palettes = file["graphics"]["palettes"]["palettes"]
+            .as_table_mut()
+            .unwrap();
+        palettes.insert("typo".into(), typo.clone());
+        let mut reports = toml::Table::new();
+        reports.insert("a game".into(), wrong.clone());
+        file["input"]
+            .as_table_mut()
+            .unwrap()
+            .insert("latency_reports".into(), reports.into());
+        let preset: toml::Value = toml::from_str::<toml::Table>("passes = \"crt\"\n")
+            .unwrap()
+            .into();
+        let bank: toml::Table = std::iter::once(("typo".to_owned(), preset.clone())).collect();
+        file["graphics"].as_table_mut().unwrap().insert(
+            "shader_presets".into(),
+            toml::Table::from_iter([("presets".to_owned(), bank.into())]).into(),
+        );
+        fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+
+        // Twice: what was written back is read, and kept, again.
+        for _ in 0..2 {
+            let mut cfg = Config::load_from(&path).unwrap();
+            assert_eq!(cfg.graphics.palettes.palettes.len(), 1);
+            assert_eq!(cfg.graphics.palettes.palettes["good"], good);
+            cfg.input.run_ahead = 2;
+            cfg.save_to(&path).unwrap();
+            let saved: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(saved["graphics"]["palettes"]["palettes"]["typo"], typo);
+            assert_eq!(saved["input"]["latency_reports"]["a game"], wrong);
+            assert_eq!(
+                saved["graphics"]["shader_presets"]["presets"]["typo"],
+                preset
+            );
+            assert_eq!(saved["input"]["run_ahead"].as_integer(), Some(2));
+        }
+        let mut cfg = Config::load_from(&path).unwrap();
+        cfg.graphics
+            .palettes
+            .palettes
+            .insert("typo".into(), good.clone());
+        cfg.save_to(&path).unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.graphics.palettes.palettes["typo"], good);
+
+        // Replaced and then deleted in one session: neither comes back.
+        fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+        let mut cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.unread_entries(), 3);
+        cfg.save_palette("typo".into(), good);
+        cfg.graphics.palettes.palettes.remove("typo");
+        assert_eq!(cfg.unread_entries(), 2, "the preset of that name stays");
+        assert!(!cfg.to_text().unwrap().contains("colours"));
+    }
+
+    /// "Add CRT presets" does not take the name of a preset that could not be read:
+    /// the next save would have dropped it. Saving one under that name does.
+    #[test]
+    fn builtin_presets_leave_an_unread_name_alone() {
+        let bank = crate::shader_pass::ShaderPresetBank::builtins();
+        let name = &bank[0].0;
+        let text = format!("[graphics.shader_presets.presets.\"{name}\"]\npasses = 7\n");
+        let mut cfg = Config::from_text(&text).unwrap();
+        assert_eq!(cfg.unread_entries(), 1);
+        cfg.input.run_ahead = 3;
+        cfg.reset();
+        assert_eq!(cfg.input.run_ahead, Config::default().input.run_ahead);
+        cfg.add_builtin_presets();
+        assert_eq!(cfg.graphics.shader_presets.presets.len(), bank.len() - 1);
+        let saved: toml::Table = toml::from_str(&cfg.to_text().unwrap()).unwrap();
+        let kept = &saved["graphics"]["shader_presets"]["presets"][name];
+        assert_eq!(kept["passes"].as_integer(), Some(7));
+        cfg.save_preset(name.clone());
+        assert_eq!(cfg.unread_entries(), 0);
+        assert_eq!(cfg.graphics.shader_presets.presets.len(), bank.len());
+    }
+
+    /// A NaN in the file, in an entry that is kept or in a setting, is no change.
+    #[test]
+    fn a_nan_does_not_ask_for_a_save() {
+        let text = "[input]\naxis_deadzone = nan\n\n[input.latency_reports.x]\nframes = nan\n";
+        let mut cfg = Config::from_text(text).unwrap();
+        assert_eq!(cfg.unread_entries(), 1);
+        let before = cfg.clone();
+        assert!(cfg != before && !cfg.differs(&before));
+        cfg.input.run_ahead += 1;
+        assert!(cfg.differs(&before));
+    }
+
+    /// Any one key of `[rewind]` may stand alone, and its budget is what it says.
+    #[test]
+    fn a_partial_rewind_table_loads() {
+        const MIB: usize = 1024 * 1024;
+        for (table, budget) in [
+            ("", 32 * MIB),
+            ("enabled = false", 32 * MIB),
+            ("keyframe_period = 30", 32 * MIB),
+            ("memory_mib = 64", 64 * MIB),
+            ("max_seconds = 1", 60 * 200 * 1024),
+        ] {
+            let cfg: Config = toml::from_str(&format!("[rewind]\n{table}\n")).expect(table);
+            assert_eq!(cfg.rewind.budget_bytes(), budget, "{table}");
+        }
+        let mut rewind = RewindConfig::default();
+        rewind.set_memory_mib(5_000);
+        assert_eq!(rewind.memory_mib, Some(256), "held in range as it is set");
+    }
+
+    /// v3.8.2 (S4.9) — the new limit: 32 MiB by default, what was chosen after a
+    /// trip to disk, held in range when written by hand, and close to it for an
+    /// older version, which drops the key it does not know when it saves.
+    #[test]
+    fn a_rewind_memory_limit_survives_the_disk_and_an_older_version() {
+        const MIB: usize = 1024 * 1024;
+        assert_eq!(RewindConfig::default().budget_bytes(), 32 * MIB);
+        for (mib, older) in [(1, 12), (12, 12), (20, 24), (32, 32), (100, 32), (256, 32)] {
+            let mut rewind = RewindConfig::default();
+            rewind.set_memory_mib(mib);
+            let text = toml::to_string(&rewind).unwrap();
+            let back: RewindConfig = toml::from_str(&text).unwrap();
+            assert_eq!(back.budget_bytes(), mib as usize * MIB);
+            assert_eq!(back.memory_mib(), mib);
+            let old: OldRewind = toml::from_str(&text).expect("an older version reads it");
+            let after: RewindConfig = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+            assert_eq!(after.memory_mib(), older, "{mib} after an older version");
+        }
+        for (by_hand, held) in [(0, 1), (5_000, 256)] {
+            let rewind = RewindConfig {
+                memory_mib: Some(by_hand),
+                ..RewindConfig::default()
+            };
+            assert_eq!(rewind.budget_bytes(), held * MIB, "{by_hand}");
+        }
+    }
+
     #[test]
     fn save_then_load_round_trips_through_disk() {
         let tmp = TempDir::new().unwrap();
@@ -4815,6 +5504,54 @@ start = "Start"
         }
         // `AppTheme::all()` covers every variant exactly once.
         assert_eq!(AppTheme::all().len(), 5);
+    }
+
+    /// The copy holds what the file held, the `RetroAchievements` token included: it is
+    /// for the owner only, and one that is there already is narrowed to that.
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_configs_copy_is_for_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        fs::write(&path, "token = \"dummy-not-a-token\"\nbad = [").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = Config::load_or_default_at(&path);
+        let copy = crate::atomic_write::set_aside_names(&path).next().unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap());
+        assert_eq!(mode(&copy), 0o600);
+        // Of these bytes, then of others.
+        for text in ["", "another = ["] {
+            fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+            if !text.is_empty() {
+                fs::write(&path, text).unwrap();
+            }
+            let _ = Config::load_or_default_at(&path);
+            assert_eq!(mode(&copy), 0o600, "{text}");
+        }
+        // And with every save of a good one.
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+        Config::default().save_to(&path).unwrap();
+        assert_eq!(mode(&copy), 0o600);
+    }
+
+    /// With no name free for a copy, the damaged file is the only one there is.
+    #[test]
+    fn a_config_without_a_copy_is_not_replaced() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "mine = [").unwrap();
+        for copy in crate::atomic_write::set_aside_names(&path) {
+            fs::create_dir(copy).unwrap();
+        }
+        let mut cfg = Config::load_or_default_at(&path);
+        for _ in 0..2 {
+            assert!(cfg.save_to(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), "mine = [");
+            cfg.reset();
+        }
+        cfg.save_to(&dir.path().join("exported.toml")).unwrap();
     }
 
     #[test]

@@ -362,7 +362,9 @@ impl WatchedMemory {
         self.values.insert(addr, value);
     }
 
-    fn get(&self, addr: u32) -> u8 {
+    /// The value recorded for the (marker-tagged) `addr`, `0` if none was.
+    #[must_use]
+    pub fn get(&self, addr: u32) -> u8 {
         self.values.get(&addr).copied().unwrap_or(0)
     }
 }
@@ -392,6 +394,9 @@ pub struct PixelInspection {
     pub base: [u8; 4],
     /// Final (composited) RGBA at this pixel.
     pub final_rgba: [u8; 4],
+    /// Whether the composited picture has this pixel: not one the pack's
+    /// `<overscan>` crops away, whatever rule matches there.
+    pub drawn: bool,
     /// The dominant tile's CHR base address, or [`HD_TILE_NONE`].
     pub chr_addr: u16,
     /// Whether the dominant tile came from a sprite.
@@ -404,8 +409,11 @@ pub struct PixelInspection {
     pub palette: u8,
     /// The Mesen CHR hash of the dominant tile (`None` if no tile here).
     pub chr_hash: Option<u32>,
-    /// Whether a replacement rule's conditions all held (a substitution applied).
+    /// Whether a replacement rule's conditions all held.
     pub matched: bool,
+    /// Whether that rule's image changes the pixel: not one the pack crops away, nor one
+    /// where the image is transparent and leaves the original.
+    pub replaced: bool,
     /// The replacement image index of the matched / candidate rule (`None` if no
     /// rule keys this hash).
     pub replacement_image: Option<usize>,
@@ -478,6 +486,24 @@ struct HdAddition {
 }
 
 impl HdPack {
+    /// The rules for a live tile, by its two keys ([`tile_keys`]): the exact
+    /// palette+content key first, then the palette-agnostic default key (Mesen
+    /// `GetMatchingTile`), then the `<fallback>` map for an undefined CHR-ROM
+    /// tile.
+    fn rules_for(&self, rec: HdTileSource, exact: u32, wild: u32) -> Option<&Vec<TileRule>> {
+        let by = |exact, wild| self.tiles.get(&exact).or_else(|| self.tiles.get(&wild));
+        by(exact, wild).or_else(|| {
+            if rec.chr_tile_index == HD_CHR_RAM {
+                return None;
+            }
+            let fallback = *self.fallback_tiles.get(&rec.chr_tile_index)?;
+            by(
+                chr_rom_key(fallback, rec.palette_colors),
+                chr_rom_key(fallback, 0xFFFF_FFFF),
+            )
+        })
+    }
+
     /// The upscale factor (replacement tile edge = `8 * scale`).
     #[must_use]
     pub const fn scale(&self) -> u32 {
@@ -1788,9 +1814,15 @@ pub struct HdCompositor {
     out: Vec<u8>,
     out_w: u32,
     out_h: u32,
-    /// CHR-hash cache keyed on `(chr_addr, flip_h, flip_v)` -> hash, refreshed
-    /// per frame. Avoids re-reading + re-hashing 16 CHR bytes for repeated tiles.
-    hash_cache: HashMap<(u16, bool, bool, u32), (u32, u32)>,
+    /// The keys of each tile identity `(chr_addr, chr_tile_index,
+    /// palette_colors)`, refreshed per frame. Avoids re-reading + re-hashing 16
+    /// CHR bytes for repeated tiles. v3.8.2: the tile index is part of it, or
+    /// two CHR-ROM banks shown at one address in one frame shared the keys of
+    /// whichever came first.
+    hash_cache: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// The CHR-content hashes the last [`Self::composite`] used (see
+    /// [`SpatialCtx::content_hashes`]), for [`Self::inspect_pixel`].
+    content_hashes: Vec<u32>,
     /// Monotonic frame counter for `frameRange` conditions. Advances once per
     /// [`Self::composite`]; presentation-only, never serialized.
     frame: u32,
@@ -1843,6 +1875,7 @@ impl HdCompositor {
             out_w,
             out_h,
             hash_cache: HashMap::new(),
+            content_hashes: Vec::new(),
             frame: 0,
             ov_left: left,
             ov_top: top,
@@ -2002,24 +2035,23 @@ impl HdCompositor {
                 }
             )
         });
-        let content_hashes: Vec<u32> = if needs_content {
-            tile_source
-                .iter()
-                .map(|rec| {
-                    if rec.chr_addr == HD_TILE_NONE {
-                        0
-                    } else {
-                        let mut td = [0u8; 16];
-                        for (j, b) in td.iter_mut().enumerate() {
-                            *b = chr_peek(rec.chr_addr.wrapping_add(u16::try_from(j).unwrap_or(0)));
-                        }
-                        calculate_hash(&td)
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Read through the banks of the frame's end, like the content key of a
+        // CHR-RAM tile ([`tile_keys`]): `chr_peek` knows no others.
+        // The last frame's list, filled again.
+        let mut content_hashes = core::mem::take(&mut self.content_hashes);
+        content_hashes.clear();
+        if needs_content {
+            content_hashes.extend(tile_source.iter().map(|rec| {
+                if rec.chr_addr == HD_TILE_NONE {
+                    return 0;
+                }
+                let mut td = [0u8; 16];
+                for (j, b) in td.iter_mut().enumerate() {
+                    *b = chr_peek(rec.chr_addr.wrapping_add(u16::try_from(j).unwrap_or(0)));
+                }
+                calculate_hash(&td)
+            }));
+        }
         // Overscan-cropped: iterate the visible region; `tile_source` is still
         // indexed in full-frame NES coords (conditions key on the NES position).
         for y in ov_top..ov_top + crop_h {
@@ -2029,7 +2061,7 @@ impl HdCompositor {
                     continue;
                 }
                 // Tile identity (incl. palette) -> (exact, wildcard) keys, cached.
-                let cache_key = (rec.chr_addr, rec.flip_h, rec.flip_v, rec.palette_colors);
+                let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
                 let (exact, wild) = if let Some(&kw) = self.hash_cache.get(&cache_key) {
                     kw
                 } else {
@@ -2040,24 +2072,7 @@ impl HdCompositor {
                 // Two-stage lookup (Mesen `GetMatchingTile`): exact palette+content
                 // key first, then the palette-agnostic default key; then the
                 // `<fallback>` map for an undefined CHR-ROM tile.
-                let Some(rules) = self
-                    .pack
-                    .tiles
-                    .get(&exact)
-                    .or_else(|| self.pack.tiles.get(&wild))
-                    .or_else(|| {
-                        if rec.chr_tile_index == HD_CHR_RAM {
-                            return None;
-                        }
-                        let fb = *self.pack.fallback_tiles.get(&rec.chr_tile_index)?;
-                        let fb_exact = chr_rom_key(fb, rec.palette_colors);
-                        let fb_wild = chr_rom_key(fb, 0xFFFF_FFFF);
-                        self.pack
-                            .tiles
-                            .get(&fb_exact)
-                            .or_else(|| self.pack.tiles.get(&fb_wild))
-                    })
-                else {
+                let Some(rules) = self.pack.rules_for(rec, exact, wild) else {
                     continue;
                 };
                 // First rule whose conditions all hold wins (unconditional rules
@@ -2137,8 +2152,9 @@ impl HdCompositor {
         // 4) `<addition>` post-pass — GATED: skipped (and the composite stays
         //    byte-identical) unless a pack declares additions.
         if !self.pack.additions.is_empty() {
-            self.draw_additions(tile_source, watched, frame, &mut chr_peek);
+            self.draw_additions(tile_source, &content_hashes, watched, frame, &mut chr_peek);
         }
+        self.content_hashes = content_hashes;
 
         self.frame = self.frame.wrapping_add(1);
         &self.out
@@ -2158,6 +2174,7 @@ impl HdCompositor {
     fn draw_additions(
         &mut self,
         tile_source: &[HdTileSource],
+        content_hashes: &[u32],
         watched: &WatchedMemory,
         frame: u32,
         chr_peek: &mut impl FnMut(u16) -> u8,
@@ -2178,7 +2195,7 @@ impl HdCompositor {
                 if rec.chr_addr == HD_TILE_NONE {
                     continue;
                 }
-                let cache_key = (rec.chr_addr, rec.flip_h, rec.flip_v, rec.palette_colors);
+                let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
                 let (exact, wild) = if let Some(&kw) = self.hash_cache.get(&cache_key) {
                     kw
                 } else {
@@ -2227,7 +2244,7 @@ impl HdCompositor {
                         cell_x: x / TILE,
                         cell_y: y / TILE,
                         tile_source,
-                        content_hashes: &[],
+                        content_hashes,
                     };
                     let Some(rule) = rules.iter().find(|r| {
                         self.pack
@@ -2315,30 +2332,34 @@ impl HdCompositor {
             framebuffer[bsrc + 2],
             framebuffer[bsrc + 3],
         ];
-        // Final (composited) pixel: nearest-neighbour, so the cell's top-left
-        // scaled pixel is representative.
+        // Final (composited) pixel: nearest-neighbour, so its top-left scaled
+        // pixel is representative. The composited picture starts at the
+        // `<overscan>` origin; a pixel cropped away has no colour in it.
         let scale = self.pack.scale as usize;
-        let fx = ux * scale;
-        let fy = uy * scale;
-        let fsrc = (fy * self.out_w as usize + fx) * 4;
-        let final_rgba = [
-            self.out[fsrc],
-            self.out[fsrc + 1],
-            self.out[fsrc + 2],
-            self.out[fsrc + 3],
-        ];
+        let (left, top) = (self.ov_left as usize, self.ov_top as usize);
+        let shown = (left..left + self.crop_w as usize).contains(&ux)
+            && (top..top + self.crop_h as usize).contains(&uy);
+        let final_rgba = if shown {
+            let fsrc = ((uy - top) * scale * self.out_w as usize + (ux - left) * scale) * 4;
+            [
+                self.out[fsrc],
+                self.out[fsrc + 1],
+                self.out[fsrc + 2],
+                self.out[fsrc + 3],
+            ]
+        } else {
+            [0; 4]
+        };
 
-        // Dominant tile identity for the containing 8x8 cell (composite keys on
-        // the cell's top-left pixel).
-        let cell_x = ux / TILE;
-        let cell_y = uy / TILE;
-        let cell_px = cell_y * TILE * NES_W as usize + cell_x * TILE;
-        let rec = tile_source[cell_px];
+        // The tile this pixel shows, as the compositor resolves it: per pixel.
+        // (Until v3.8.2 the one at the corner of its 8x8 cell.) Its conditions
+        // are anchored on the cell.
+        let rec = tile_source[uy * NES_W as usize + ux];
         let spatial = SpatialCtx {
-            cell_x,
-            cell_y,
+            cell_x: ux / TILE,
+            cell_y: uy / TILE,
             tile_source,
-            content_hashes: &[],
+            content_hashes: &self.content_hashes,
         };
 
         let mut out = PixelInspection {
@@ -2346,6 +2367,7 @@ impl HdCompositor {
             y: py,
             base,
             final_rgba,
+            drawn: shown,
             chr_addr: rec.chr_addr,
             is_sprite: rec.is_sprite,
             flip_h: rec.flip_h,
@@ -2353,6 +2375,7 @@ impl HdCompositor {
             palette: rec.palette,
             chr_hash: None,
             matched: false,
+            replaced: false,
             replacement_image: None,
             conditions: Vec::new(),
         };
@@ -2361,12 +2384,7 @@ impl HdCompositor {
         }
         let (exact, wild) = tile_keys(rec, &mut chr_peek);
         out.chr_hash = Some(exact);
-        let Some(rules) = self
-            .pack
-            .tiles
-            .get(&exact)
-            .or_else(|| self.pack.tiles.get(&wild))
-        else {
+        let Some(rules) = self.pack.rules_for(rec, exact, wild) else {
             return Some(out);
         };
         // Walk the rules in priority order (conditional first); record the gating
@@ -2392,10 +2410,26 @@ impl HdCompositor {
             out.replacement_image = Some(rule.image);
             if holds {
                 out.matched = true;
+                out.replaced = shown && self.covers(rule, &rec);
                 break;
             }
         }
         Some(out)
+    }
+
+    /// Whether `rule`'s image has a texel that is not transparent for the pixel `rec`:
+    /// those are what [`Self::composite`] draws of it.
+    fn covers(&self, rule: &TileRule, rec: &HdTileSource) -> bool {
+        let scale = self.pack.scale as usize;
+        let Some(img) = self.pack.images.get(rule.image) else {
+            return false;
+        };
+        let (width, height) = (img.width as usize, img.height as usize);
+        let left = rule.x as usize + usize::from(rec.offset_x) * scale;
+        let top = rule.y as usize + usize::from(rec.offset_y) * scale;
+        (top..(top + scale).min(height)).any(|y| {
+            (left..(left + scale).min(width)).any(|x| img.rgba[(y * width + x) * 4 + 3] != 0)
+        })
     }
 
     /// Alpha-blit the background regions of one priority half (under = priority
@@ -3676,6 +3710,134 @@ mod tests {
             sprite_count: 0,
         };
         (fb, ts)
+    }
+
+    /// A pack read from a folder: `rules` after a header declaring a red and a
+    /// green image, `0` and `1`.
+    fn red_green_pack(rules: &str) -> HdCompositor {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        for (file, color) in [("red.png", RED), ("green.png", GREEN)] {
+            let out = std::fs::File::create(dir.join(file)).unwrap();
+            let mut png = png::Encoder::new(out, 8, 8);
+            png.set_color(png::ColorType::Rgba);
+            png.write_header()
+                .unwrap()
+                .write_image_data(&color.repeat(64))
+                .unwrap();
+        }
+        let text = format!("<ver>106\n<scale>1\n<img>red.png\n<img>green.png\n{rules}");
+        std::fs::write(dir.join("hires.txt"), text).unwrap();
+        let pack = HdPack::load(dir).expect("loads");
+        HdCompositor::new(pack)
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+    /// `one_tile_scene` with a CHR-ROM tile at each of `(pixel, tile index)`.
+    fn rom_tile_scene(tiles: &[(usize, u32)]) -> (Vec<u8>, Vec<HdTileSource>) {
+        let (fb, mut ts) = one_tile_scene(0x0010);
+        let tile = ts[0];
+        ts[0] = HdTileSource {
+            chr_addr: HD_TILE_NONE,
+            ..HdTileSource::default()
+        };
+        for t in &mut ts {
+            t.chr_addr = HD_TILE_NONE;
+        }
+        for &(px, chr_tile_index) in tiles {
+            ts[px] = HdTileSource {
+                chr_tile_index,
+                ..tile
+            };
+        }
+        (fb, ts)
+    }
+
+    fn pixel(frame: &[u8], at: usize) -> [u8; 4] {
+        frame[at * 4..at * 4 + 4].try_into().unwrap()
+    }
+
+    /// v3.8.2 (S4.5) — a bank switched within the frame puts two CHR-ROM tiles at
+    /// one address; each keeps its own replacement, and its own additions.
+    #[test]
+    fn two_banks_at_one_address_are_two_tiles() {
+        for (a, b) in [(0xA, 0x20A), (0x20A, 0xA)] {
+            let mut comp = red_green_pack(
+                "<tile>0,A,00000000,0,0,1,Y\n<tile>1,20A,00000000,0,0,1,Y\n\
+                 <addition>20A,00000000,0,8,20A,00000000,1\n",
+            );
+            let (fb, ts) = rom_tile_scene(&[(0, a), (1, b)]);
+            let out = comp.composite(&fb, &ts, &WatchedMemory::new(), |_| 0);
+            let want = |tile| if tile == 0xA { RED } else { GREEN };
+            assert_eq!(pixel(out, 0), want(a));
+            assert_eq!(pixel(out, 1), want(b));
+            let below = |tile| if tile == 0xA { [0; 4] } else { GREEN };
+            assert_eq!(pixel(out, 8 * 256), below(a), "addition");
+            assert_eq!(pixel(out, 8 * 256 + 1), below(b), "addition");
+        }
+    }
+
+    /// v3.8.2 (S4.5) — a condition on a neighbour's CHR content counts for an
+    /// added tile and in the pixel inspector as it does for the tile itself.
+    #[test]
+    fn a_content_condition_holds_for_additions_and_the_inspector() {
+        let near = "0".repeat(32);
+        let mut comp = red_green_pack(&format!(
+            "<condition>near,tileNearby,8,0,{near},00000000\n\
+                 [near]<tile>0,A,00000000,0,0,1,Y\n[near]<tile>1,B,00000000,0,0,1,Y\n\
+                 <addition>A,00000000,0,8,B,00000000,1\n"
+        ));
+        let (fb, ts) = rom_tile_scene(&[(0, 0xA), (8, 0xC)]);
+        let watched = WatchedMemory::new();
+        for (byte, held) in [(0, true), (1, false)] {
+            let out = comp.composite(&fb, &ts, &watched, |_| byte);
+            let or_black = |color| if held { color } else { [0; 4] };
+            assert_eq!(pixel(out, 0), or_black(RED), "the tile, {byte}");
+            assert_eq!(pixel(out, 8 * 256), or_black(GREEN), "the addition, {byte}");
+            let seen = comp
+                .inspect_pixel(0, 0, &fb, &ts, &watched, |_| byte)
+                .unwrap();
+            assert_eq!(seen.matched, held, "the inspector, {byte}");
+        }
+    }
+
+    /// v3.8.2 (S4.5) — the inspector reports the tile of the pixel asked about, as
+    /// the compositor draws it: not the one at its 8x8 cell's corner, and in a
+    /// cropped picture not another pixel's colour, or an index past its end.
+    #[test]
+    fn the_inspector_reports_the_pixel_it_is_asked_about() {
+        let mut comp = red_green_pack(
+            "<overscan>8,8,8,8\n<fallback>C,B\n\
+             <tile>0,A,00000000,0,0,1,Y\n<tile>1,B,00000000,0,0,1,Y\n",
+        );
+        let at = |x: usize, y: usize| y * 256 + x;
+        let (fb, ts) = rom_tile_scene(&[(at(8, 8), 0xA), (at(9, 8), 0xB), (at(10, 8), 0xC)]);
+        let watched = WatchedMemory::new();
+        comp.composite(&fb, &ts, &watched, |_| 0);
+        let ask = |x, y| comp.inspect_pixel(x, y, &fb, &ts, &watched, |_| 0).unwrap();
+        for (x, image, color) in [(8, 0, RED), (9, 1, GREEN), (10, 1, GREEN)] {
+            let seen = ask(x, 8);
+            assert!(seen.matched && seen.drawn && seen.replaced, "{x}");
+            assert_eq!(seen.replacement_image, Some(image), "{x}");
+            assert_eq!(seen.final_rgba, color, "{x}");
+        }
+        assert_eq!(ask(11, 8).chr_addr, HD_TILE_NONE);
+        for (x, y) in [(0, 0), (255, 239)] {
+            let seen = ask(x, y);
+            assert_eq!((seen.final_rgba, seen.drawn), ([0; 4], false));
+        }
+        // A rule that matches where its image is transparent, and one cropped away.
+        comp.pack.images[0].rgba.fill(0);
+        comp.composite(&fb, &ts, &watched, |_| 0);
+        let ask = |x, y| comp.inspect_pixel(x, y, &fb, &ts, &watched, |_| 0).unwrap();
+        let clear = ask(8, 8);
+        assert!(clear.matched && clear.drawn && !clear.replaced);
+        assert!(ask(9, 8).replaced);
+        let (fb, ts) = rom_tile_scene(&[(0, 0xB)]);
+        let seen = comp.inspect_pixel(0, 0, &fb, &ts, &watched, |_| 0).unwrap();
+        assert!(seen.matched && !seen.drawn && !seen.replaced);
     }
 
     /// The CHR-RAM tile key (palette 0, all-zero CHR) the composite computes for

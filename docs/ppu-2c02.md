@@ -187,7 +187,9 @@ blargg's five sprite-overflow ROMs pass.
   sprites is opaque (a higher OAM index is a lower priority), with their own
   palette and priority bit, never as sprite 0.
 - **Telemetry.** The pixel provenance names each extra sprite's own OAM entry and
-  pattern address, in slots 8 and up (v3.8.2; it reported slot 0's before).
+  pattern address, in slots 8 and up (v3.8.2; it reported slot 0's before). The
+  HD-pack records name its own tile, flips and texel, and list it among the sprites
+  covering the pixel (v3.8.2; slot 0's tile and no entry before).
 - **State.** The pending extras for the next line are PPU snapshot v13
   (`spr_extra_*`), because a snapshot can fall between the fetch and the line.
   The switch is configuration: carried across a power cycle, and in movies and
@@ -956,6 +958,15 @@ release and both mobile apps built the records every frame with no pack loaded, 
   power cycle and a restore keep the setting (it is configuration, never serialized); a
   restore also keeps the records, because run-ahead rolls back after the frame it shows.
   Turning it off frees the buffer.
+- **Known limit: the tiles fetched ahead of a restore**
+  (`T-HDPACK-RESTORE-PREFETCH`). No save state holds the identities of the background
+  tiles already in the shifters, so after a restore they name no tile. A state is
+  taken between frames, with the first two tiles of the top line in the shifters: a
+  player with an HD pack sees the original graphics in at most the first 16 pixels of
+  the top line, in the one picture after the load, a step back or a refused load. A
+  state taken at a breakpoint inside a picture lacks them on that line, with its
+  sprites, instead. With run-ahead on, the picture shown is not the one after the
+  rollback, and lacks nothing. Holding them would take a new save-state section.
 - **Who turns it off.** The desktop, unless a pack is loaded or the HD-Pack Builder
   records: `EmuCore::set_hd_capture` for the console in play, `EmuCore::set_dual` for a
   cabinet, and `hdpack_off::console` for every other console it makes (a race's ghost,

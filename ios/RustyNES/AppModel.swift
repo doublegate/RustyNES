@@ -365,7 +365,7 @@ final class AppModel: ObservableObject {
             // still the outgoing game's here (both change below), so the flush
             // keys and reads the outgoing disk, as it did when it ran later.
             flushBatteryNow()
-            AppModel.bootSavedDiskIfAny(core, sha: entry.sha)
+            let diskNotice = bootSavedDiskIfAny(core, sha: entry.sha)
             core.isMuted = muted
             // v2.9.2 (AUD-14): pace the gamepad turbo pulse by emulated frames.
             // Captures the manager (a plain class), not `self`, so the closure
@@ -383,7 +383,7 @@ final class AppModel: ObservableObject {
             emulator?.shutdown()
             emulator = core
             startWarningPoll()
-            if let batteryNotice { errorMessage = batteryNotice }
+            if let notice = batteryNotice ?? diskNotice { errorMessage = notice }
             currentEntry = entry
             // After `emulator` and `currentEntry` name the new game, so the
             // first tick keys and reads its disk (v3.6.0).
@@ -990,14 +990,31 @@ final class AppModel: ObservableObject {
 
     /// Boot the saved disk copy for `sha`, if there is one; keep the pristine
     /// disk on any failure (logged).
-    static func bootSavedDiskIfAny(_ core: EmulatorCore, sha: String) {
-        let url = fdsSaveUrl(forSha: sha)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+    ///
+    /// v3.8.2: a save that is there and cannot be read is not the same as none.
+    /// The game's first disk write would replace it, so it is never written, and
+    /// the returned text says so.
+    private func bootSavedDiskIfAny(_ core: EmulatorCore, sha: String) -> String? {
+        let url = AppModel.fdsSaveUrl(forSha: sha)
+        fdsSaver.setUnread(sha, false)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let saved: Data
         do {
-            try core.bootSavedDisk(try Data(contentsOf: url))
+            // As on Android: no disk image comes near it.
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= 16 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+            saved = try Data(contentsOf: url)
+        } catch {
+            NSLog("RustyNES: the disk save cannot be read, and will not be written: \(error)")
+            fdsSaver.setUnread(sha, true)
+            return "The disk save could not be read. It was left untouched and this session will not be saved."
+        }
+        do {
+            try core.bootSavedDisk(saved)
         } catch {
             NSLog("RustyNES: saved FDS disk not used: \(error)")
         }
+        return nil
     }
 
     /// v3.6.0 (`T-IOS-FDS-PERIODIC`): the FDS disk writer (off the main actor,

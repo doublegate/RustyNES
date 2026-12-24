@@ -398,16 +398,12 @@ fn load_overlay() -> Vec<GameDbEntry> {
 ///
 /// Returns the underlying I/O error if the overlay file can't be written.
 pub fn upsert_user_entry(entry: GameDbEntry) -> std::io::Result<()> {
-    {
-        let mut ov = user_overlay()
-            .write()
-            .expect("game-db overlay lock poisoned");
+    edit_overlay(user_overlay(), overlay_path().as_deref(), |ov| {
         match ov.binary_search_by_key(&entry.crc, |e| e.crc) {
             Ok(i) => ov[i] = entry,
             Err(i) => ov.insert(i, entry),
         }
-    }
-    persist_overlay()
+    })
 }
 
 /// Remove a user-overlay entry (reverting to the vendored base) and persist.
@@ -416,44 +412,79 @@ pub fn upsert_user_entry(entry: GameDbEntry) -> std::io::Result<()> {
 ///
 /// Returns the underlying I/O error if the overlay file can't be written.
 pub fn remove_user_entry(crc: u32) -> std::io::Result<()> {
-    {
-        let mut ov = user_overlay()
-            .write()
-            .expect("game-db overlay lock poisoned");
+    edit_overlay(user_overlay(), overlay_path().as_deref(), |ov| {
         if let Ok(i) = ov.binary_search_by_key(&crc, |e| e.crc) {
             ov.remove(i);
         }
-    }
-    persist_overlay()
+    })
 }
 
-fn persist_overlay() -> std::io::Result<()> {
-    let Some(path) = overlay_path() else {
-        return Ok(());
-    };
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    // Snapshot the rows under a minimal lock, then serialize + write lock-free.
-    let entries: Vec<GameDbEntry> = user_overlay()
+/// Change the overlay in the file, then in memory: an edit that cannot be saved is
+/// refused, and must not apply to the next game either. The lock is not held across
+/// the write, only a lock of the edits' own, so that each starts from the one before.
+fn edit_overlay(
+    overlay: &std::sync::RwLock<Vec<GameDbEntry>>,
+    path: Option<&std::path::Path>,
+    edit: impl FnOnce(&mut Vec<GameDbEntry>),
+) -> std::io::Result<()> {
+    static EDITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // It guards no data: after a panic in another edit it is as good as before.
+    let _one = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut entries = overlay
         .read()
         .expect("game-db overlay lock poisoned")
         .clone();
-    let mut out = String::from(
-        "# RustyNES per-game user overrides (v1.2.0). Edited via Tools -> ROM Database.\n\
-         # Columns: CRC, Region, Mapper, Sub-Mapper, ChrBanks, PrgRomBanks, PrgRamBanks, \
-         Battery, Mirroring, Title\n",
-    );
-    for e in &entries {
-        out.push_str(&serialize_row(e));
-        out.push('\n');
+    edit(&mut entries);
+    if let Some(path) = path {
+        persist_overlay(&entries, path)?;
     }
+    *overlay.write().expect("game-db overlay lock poisoned") = entries;
+    Ok(())
+}
+
+fn persist_overlay(entries: &[GameDbEntry], path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // What the player wrote and this reader does not understand stays. A file that
+    // cannot be read at all is not replaced.
+    let old = match std::fs::read_to_string(path) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let out = overlay_text(entries, &old);
     // Atomic write: serialize to a sibling temp file, then rename over the
     // target. A crash/kill mid-write can't truncate or corrupt the user overlay
     // (rename is atomic on the same filesystem) — Gemini review, PR #74.
     let tmp = path.with_extension("txt.tmp");
     std::fs::write(&tmp, out)?;
-    std::fs::rename(&tmp, &path)
+    std::fs::rename(&tmp, path)
+}
+
+/// The head of the overlay file.
+const OVERLAY_HEAD: &str = "# RustyNES per-game user overrides (v1.2.0). Edited via Tools -> ROM Database.\n\
+     # Columns: CRC, Region, Mapper, Sub-Mapper, ChrBanks, PrgRomBanks, PrgRamBanks, \
+     Battery, Mirroring, Title\n";
+
+/// The overlay file with `entries`. Lines of the `old` file that are no entry (a
+/// row with a mistake in it, a comment) are kept, as they are, after the head.
+fn overlay_text(entries: &[GameDbEntry], old: &str) -> String {
+    let mut out = String::from(OVERLAY_HEAD);
+    for line in old.lines() {
+        let ours = OVERLAY_HEAD.lines().any(|head| head == line);
+        if !line.trim().is_empty() && !ours && parse_overlay_row(line).is_none() {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    for e in entries {
+        out.push_str(&serialize_row(e));
+        out.push('\n');
+    }
+    out
 }
 
 /// Serialize a [`GameDbEntry`] back to the 10-column row format `parse_row`
@@ -1510,6 +1541,60 @@ mod tests {
         };
         assert!(!apply_header_overrides(&mut rom2, &entry0));
         assert_eq!(rom2[7] & 0x0C, 0, "sub-0 override does not promote");
+    }
+
+    /// Edits made at the same time all count.
+    #[test]
+    fn edits_at_the_same_time_are_all_kept() {
+        let row = |crc: u32| {
+            parse_overlay_row(&format!("{crc:08X}, PAL, 4, , , , , , , \"x\"")).expect("a row")
+        };
+        let overlay = std::sync::RwLock::new(Vec::new());
+        std::thread::scope(|s| {
+            for crc in 1..=8 {
+                let overlay = &overlay;
+                s.spawn(move || {
+                    edit_overlay(overlay, None, |ov| {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        ov.push(row(crc));
+                    })
+                });
+            }
+        });
+        assert_eq!(overlay.read().unwrap().len(), 8);
+    }
+
+    /// v3.8.2 — an edit that cannot be saved is not in force either.
+    #[test]
+    fn a_refused_edit_changes_nothing() {
+        let entry = parse_overlay_row("0000BEEF, PAL, 4, , , , , , , \"One\"").expect("a row");
+        let overlay = std::sync::RwLock::new(Vec::new());
+        // Named by the process: tests of two builds may run at once.
+        let dir = std::env::temp_dir().join(format!("rustynes-gamedb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("overlay.txt");
+        std::fs::write(&path, [0xFF]).unwrap();
+        assert!(edit_overlay(&overlay, Some(&path), |ov| ov.push(entry.clone())).is_err());
+        assert!(overlay.read().unwrap().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), [0xFF]);
+        std::fs::remove_file(&path).unwrap();
+        edit_overlay(&overlay, Some(&path), |ov| ov.push(entry.clone())).unwrap();
+        assert_eq!(overlay.read().unwrap().len(), 1);
+        assert!(path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v3.8.2 — a row with a mistake in it, and the player's comments, survive an
+    /// edit of another game. They used to go with it.
+    #[test]
+    fn an_edit_keeps_the_lines_it_does_not_understand() {
+        let entry = parse_overlay_row("0000BEEF, PAL, 4, , , , , , , \"One\"").expect("a row");
+        let mine = "# my notes\nOOPS, PAL, 1, , , , , , , \"Typo\"\n";
+        let old = format!("{OVERLAY_HEAD}{mine}0000BEEF, NTSC, 1, , , , , , , \"One\"\n");
+        let new = overlay_text(&[entry], &old);
+        assert!(new.contains(mine), "{new}");
+        assert_eq!(new.lines().filter_map(parse_overlay_row).count(), 1);
+        assert_eq!(overlay_text(&[], &new), format!("{OVERLAY_HEAD}{mine}"));
     }
 
     #[test]

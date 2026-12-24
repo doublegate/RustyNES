@@ -293,6 +293,8 @@ pub struct UiShell {
     pub menu_visible: bool,
     /// Whether the tabbed settings window is open.
     pub show_settings_window: bool,
+    /// v3.8.2 — a change made in it is not in the file yet.
+    settings_unsaved: bool,
     /// Whether the About window is open.
     pub show_about: bool,
     /// Whether the keyboard-shortcuts window is open.
@@ -389,6 +391,7 @@ impl UiShell {
         Self {
             menu_visible: true,
             show_settings_window: false,
+            settings_unsaved: false,
             show_about: false,
             show_shortcuts: false,
             show_welcome: !config.welcome_shown,
@@ -2165,6 +2168,13 @@ impl UiShell {
             });
     }
 
+    /// Write a setting whose change is not saved yet: a drag that has not ended.
+    pub fn save_unsaved_settings(&mut self, config: &Config) {
+        if std::mem::take(&mut self.settings_unsaved) {
+            save_config(config);
+        }
+    }
+
     /// Render the tabbed settings window.
     #[allow(clippy::too_many_lines)] // the Video tab inlines the display + accessibility chrome.
     fn settings_window(
@@ -2175,6 +2185,8 @@ impl UiShell {
         input_body: &mut impl FnMut(&mut egui::Ui, &mut Config),
     ) {
         if !self.show_settings_window {
+            // Closed in the middle of a drag.
+            self.save_unsaved_settings(config);
             return;
         }
         let mut open = self.show_settings_window;
@@ -2340,10 +2352,12 @@ impl UiShell {
         // per-control `save_config` calls in the panel sections remain (harmless
         // double-save) but this is the backstop that makes EVERY setting sticky.
         // Skip while a pointer button is held so an in-progress slider drag
-        // doesn't write the config to disk every frame; the release-edge save
-        // (and this backstop on the next idle frame) still persists the change.
-        if *config != config_before && !ctx.input(|i| i.pointer.any_down()) {
-            save_config(config);
+        // doesn't write the config to disk every frame. The change is remembered
+        // until the button is up (v3.8.2: `config_before` holds it from the next
+        // frame on, so a control without a save of its own was never written).
+        self.settings_unsaved |= config.differs(&config_before);
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.save_unsaved_settings(config);
         }
         // v1.5.0 accessibility — Esc dismisses the modal for keyboard-only users.
         esc_closes(ctx, &mut open);
@@ -2556,9 +2570,21 @@ fn colorblind_visuals() -> egui::Visuals {
     v
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    /// Where [`save_config`] writes in a test, which has no config path of its own.
+    static SAVED_TO: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Persist `config` to disk (native) or no-op (wasm: no filesystem).
 #[cfg(not(target_arch = "wasm32"))]
 fn save_config(config: &Config) {
+    #[cfg(test)]
+    if let Some(path) = SAVED_TO.with_borrow(Clone::clone) {
+        config.save_to(&path).expect("a test's own folder");
+        return;
+    }
     if let Err(e) = config.save() {
         eprintln!("rustynes: failed to save config: {e}");
     }
@@ -2998,6 +3024,61 @@ mod tests {
             ra_status: None,
             netplay_detail: None,
             lag_frames: Some(0),
+        }
+    }
+
+    /// A value dragged over several frames is in the file once the button is up, and
+    /// also when the window or the program closes while it is still down. It is not
+    /// written with every frame of the drag.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_dragged_setting_is_saved_when_the_drag_ends() {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum End {
+            Released,
+            WindowClosed,
+            ProgramClosed,
+        }
+        for end in [End::Released, End::WindowClosed, End::ProgramClosed] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            SAVED_TO.set(Some(path.clone()));
+            let ctx = egui::Context::default();
+            let mut config = Config::default();
+            let mut shell = UiShell::new(&config);
+            shell.show_settings_window = true;
+            shell.settings_tab = SettingsTab::Audio;
+            let button = |pressed| egui::Event::PointerButton {
+                pos: egui::pos2(300.0, 200.0),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for frame in 0..6 {
+                let mut raw = egui::RawInput::default();
+                match frame {
+                    1 => raw.events.push(button(true)),
+                    4 if end == End::Released => raw.events.push(button(false)),
+                    4 if end == End::WindowClosed => shell.show_settings_window = false,
+                    _ => {}
+                }
+                let mut out = ctx.run_ui(raw, |ui| {
+                    // The slider follows the pointer while the button is down.
+                    let mut body = |_: &mut egui::Ui, config: &mut Config, _: SettingsTab| {
+                        if (1..4).contains(&frame) {
+                            config.audio.sample_rate = 48_000 + frame;
+                        }
+                    };
+                    let ctx = ui.ctx().clone();
+                    shell.settings_window(&ctx, &mut config, &mut body, &mut |_, _| {});
+                });
+                out.textures_delta.clear();
+                assert!(frame >= 4 || !path.exists(), "written in the drag: {frame}");
+            }
+            shell.save_unsaved_settings(&config);
+            SAVED_TO.set(None);
+            let saved = Config::load_from(&path).expect("saved");
+            assert_eq!(saved.audio.sample_rate, 48_003, "{end:?}");
         }
     }
 

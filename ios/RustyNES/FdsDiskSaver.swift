@@ -39,6 +39,21 @@ final class FdsDiskSaver: @unchecked Sendable {
     private let lock = NSLock()
     /// Disks (by identity) whose last write failed.
     private var retry: Set<String> = []
+    /// v3.8.2: disks whose save is there and could not be read. Nothing writes
+    /// those files until a load reads them, or finds them gone.
+    private var unread: Set<String> = []
+
+    func setUnread(_ sha: String, _ on: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if on { unread.insert(sha) } else { unread.remove(sha) }
+    }
+
+    private func isUnread(_ sha: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return unread.contains(sha)
+    }
 
     /// Whether any disk still needs a write that failed.
     var hasRetries: Bool {
@@ -59,7 +74,7 @@ final class FdsDiskSaver: @unchecked Sendable {
     /// ending, which returns only after the write is done.
     func flush(_ core: EmulatorCore, sha: String, to url: URL, wait: Bool) {
         if wait { queue.sync {} } // an earlier queued write finishes and records first
-        guard core.diskIsDirty || needsRetry(sha) else { return }
+        guard !isUnread(sha), core.diskIsDirty || needsRetry(sha) else { return }
         core.clearDiskDirty()
         let bytes = core.diskImageBytes()
         let job = { self.write(bytes, sha: sha, to: url) }

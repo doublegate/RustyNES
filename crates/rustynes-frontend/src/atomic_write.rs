@@ -546,6 +546,59 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     write_atomic_with(path, contents, None, scratch_name, sync_parent_dir)
 }
 
+/// The names a copy of a damaged file at `path` may have, in order:
+/// `<path>.corrupt.bak`, then `<path>.corrupt.2.bak` to `<path>.corrupt.9.bak`. The
+/// other hosts use the same for an FDS disk save.
+pub fn set_aside_names(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (1..=9).map(move |n| {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".corrupt");
+        if n > 1 {
+            name.push(format!(".{n}"));
+        }
+        name.push(".bak");
+        PathBuf::from(name)
+    })
+}
+
+/// Keep the content of a file of the player's that could not be read, before
+/// something else is written in its place.
+///
+/// The copy takes the first free one of [`set_aside_names`]. No copy is ever
+/// replaced, and content that has one already gets no second (in a file of its own:
+/// a link to the original would go with it). A copy is created for its owner only,
+/// since a `config.toml` holds the `RetroAchievements` token. Returns the copy's path.
+///
+/// # Errors
+///
+/// The copy could not be written, or every name is taken; the file at `path` should
+/// then be left alone.
+pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+    let mut free = None;
+    for aside in set_aside_names(path) {
+        match std::fs::symlink_metadata(&aside) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                free.get_or_insert(aside);
+            }
+            Err(e) => return Err(e),
+            Ok(meta)
+                if meta.is_file() && std::fs::read(&aside).is_ok_and(|kept| kept == contents) =>
+            {
+                return Ok(aside);
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Some(aside) = free {
+        write_atomic_owner_only(&aside, contents)?;
+        return Ok(aside);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "every name for a copy is taken",
+    ))
+}
+
 /// `write_atomic`, with the inherited mode capped at owner-only on Unix.
 ///
 /// The mode carried across from the file being replaced is `existing & 0o600`:
@@ -1589,5 +1642,36 @@ mod tests {
                  unsupported barrier"
             );
         }
+    }
+
+    /// A copy is a file of its own: a link to the original is none, since the bytes
+    /// go with the original. A second name of the same file (a hard link) is one: the
+    /// original is replaced by a rename, which leaves the old content to that name.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_the_original_is_no_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x");
+        fs::write(&file, b"old").unwrap();
+        let names: Vec<_> = set_aside_names(&file).collect();
+        std::os::unix::fs::symlink(&file, &names[0]).unwrap();
+        assert_eq!(set_aside(&file, b"old").unwrap(), names[1]);
+        fs::remove_file(&names[1]).unwrap();
+        fs::hard_link(&file, &names[1]).unwrap();
+        assert_eq!(set_aside(&file, b"old").unwrap(), names[1]);
+        write_atomic(&file, b"new").unwrap();
+        assert_eq!(fs::read(&names[1]).unwrap(), b"old");
+    }
+
+    /// Content that has a copy gets no second, wherever among the names it is.
+    #[test]
+    fn a_copy_is_found_behind_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x");
+        let names: Vec<_> = set_aside_names(&file).collect();
+        fs::write(&names[1], b"second").unwrap();
+        assert_eq!(set_aside(&file, b"second").unwrap(), names[1]);
+        assert!(!names[0].exists());
+        assert_eq!(set_aside(&file, b"third").unwrap(), names[0]);
     }
 }

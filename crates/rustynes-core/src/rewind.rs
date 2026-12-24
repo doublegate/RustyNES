@@ -39,8 +39,9 @@ use alloc::{format, vec};
 use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 use thiserror::Error;
 
-/// Default ring capacity in bytes — 60 s × 60 fps with our typical
-/// compression ratio fits comfortably under 32 MiB.
+/// Default ring capacity in bytes. Over 31 cartridge games (v3.8.2, 5,400
+/// scripted frames each) it held between 370 and 1,434 seconds, median 765: 390
+/// to 1,512 bytes a frame.
 pub const REWIND_DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// Default keyframe period (1 keyframe per second of capture).
@@ -328,7 +329,7 @@ impl RewindRing {
         while self.cur_bytes > self.max_bytes {
             let Some(front) = self.entries.pop_front() else {
                 self.cur_bytes = 0;
-                return;
+                break;
             };
             self.cur_bytes = self.cur_bytes.saturating_sub(front.approx_bytes);
             // After evicting we may have orphaned deltas at the front
@@ -341,6 +342,14 @@ impl RewindRing {
                 self.entries.pop_front();
                 self.cur_bytes = self.cur_bytes.saturating_sub(bytes);
             }
+        }
+        // v3.8.2 — an eviction that empties the ring takes the newest keyframe
+        // too, and nothing may refer to it any more: the next capture has to be a
+        // keyframe. The cached copy used to stay, so deltas were stored that
+        // decoded only until the first pop refreshed the cache.
+        if self.entries.is_empty() {
+            self.last_keyframe_decoded = None;
+            self.since_keyframe = 0;
         }
     }
 }
@@ -433,6 +442,84 @@ mod tests {
         }
         assert!(r.bytes_used() <= 80);
         assert!(r.len() < 5);
+    }
+
+    /// v3.8.2 (S4.10) — whatever the budget, the period and the states, every
+    /// entry the ring keeps decodes, to the state that was pushed. Random runs of
+    /// pushes and pops from a fixed seed, against a plain list of the states.
+    #[test]
+    fn every_kept_entry_decodes() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed >> 33).unwrap() % below
+        };
+        let mut emptied = 0;
+        for run in 0..2_000 {
+            let budget = 1 + random(4_000);
+            let period = 1 + u32::try_from(random(12)).unwrap();
+            let mut ring = RewindRing::new(budget, period);
+            let mut states: Vec<Vec<u8>> = Vec::new();
+            let mut state = vec![0; 300];
+            for step in 0..60 {
+                if random(4) == 0 {
+                    let kept = ring.len();
+                    match ring.pop_back() {
+                        Some(got) => {
+                            let got = got.unwrap_or_else(|e| {
+                                panic!("run {run}, step {step}, budget {budget}, period {period}, {kept} kept: {e}")
+                            });
+                            assert_eq!(Some(got), states.pop(), "run {run}, step {step}");
+                        }
+                        None => assert_eq!(kept, 0),
+                    }
+                    continue;
+                }
+                match random(4) {
+                    // A state like the last, which makes a tiny delta.
+                    0 | 1 => state[random(300)] = 1,
+                    // One with nothing in common with it, which makes a big one.
+                    2 => state.fill_with(|| random(256).to_le_bytes()[0]),
+                    _ => {}
+                }
+                ring.push(step, &state);
+                states.push(state.clone());
+                assert!(ring.bytes_used() <= budget);
+                // The oldest go first.
+                states.drain(..states.len() - ring.len());
+                emptied += u32::from(ring.is_empty());
+            }
+        }
+        assert!(emptied > 1_000, "eviction empties the ring: {emptied}");
+    }
+
+    /// v3.8.2 (S4.9) — the ends of the range the frontend offers, 1 and 256 MiB,
+    /// with states the size of a large cartridge's that hardly compress.
+    #[test]
+    fn the_smallest_and_largest_limits_offered_hold() {
+        for (mib, states, evicts) in [(1, 60, true), (256, 60, false)] {
+            let mut ring = RewindRing::new(mib * 1024 * 1024, 8);
+            let state = |n: u32| -> Vec<u8> {
+                let mut x = n | 1;
+                (0..100_000)
+                    .map(|_| {
+                        x = x.wrapping_mul(0x915F_77F5).wrapping_add(0x2545_F491);
+                        x.to_le_bytes()[3]
+                    })
+                    .collect()
+            };
+            for n in 0..states {
+                ring.push(u64::from(n), &state(n));
+                assert!(ring.bytes_used() <= mib * 1024 * 1024);
+            }
+            let kept = u32::try_from(ring.len()).unwrap();
+            assert!(kept > 0 && (kept < states) == evicts, "{mib}: {kept}");
+            for n in (states - kept..states).rev() {
+                assert!(ring.pop_back().unwrap().unwrap() == state(n), "{mib}: {n}");
+            }
+        }
     }
 
     #[test]

@@ -504,19 +504,16 @@ fn configure_game_db_and_patch_startup_rom(
 /// the frontend enables rewind on (v3.1.0; it was written out at three sites
 /// before the cabinet made it four).
 ///
-/// The budget is `max_seconds` of 60 fps frames at about 200 KiB each, at
-/// least one second's worth, and never above
-/// [`rustynes_core::REWIND_DEFAULT_MAX_BYTES`]; the ring's delta encoding
-/// stores far less per frame than that, so the cap is what binds in practice.
+/// The budget is the player's memory limit
+/// ([`RewindConfig::budget_bytes`](crate::config::RewindConfig::budget_bytes)). How
+/// long it lasts depends on how much of the console's state a game changes.
 fn rewind_budget(config: &Config) -> Option<(usize, u32)> {
-    if !config.rewind.enabled {
-        return None;
-    }
-    let max_bytes = ((config.rewind.max_seconds as usize) * 60).max(60) * 200 * 1024;
-    Some((
-        max_bytes.min(rustynes_core::REWIND_DEFAULT_MAX_BYTES),
-        config.rewind.keyframe_period.max(1),
-    ))
+    config.rewind.enabled.then(|| {
+        (
+            config.rewind.budget_bytes(),
+            config.rewind.keyframe_period.max(1),
+        )
+    })
 }
 
 /// v2.9.8 — every config-derived setting the frontend pushes into a console,
@@ -1530,6 +1527,19 @@ fn base64_std(bytes: &[u8]) -> String {
     out
 }
 
+/// v3.8.2 — an FDS game as [`App::build_fds_nes`] made it.
+#[cfg(not(target_arch = "wasm32"))]
+struct FdsBoot {
+    nes: Nes,
+    /// The hash of the original disk: the game's identity, and its save's name.
+    pristine: [u8; 32],
+    /// The save on disk must not be written while the game runs. It keeps its
+    /// identity and plays on without saving.
+    keep_save: bool,
+    /// What the player should know of the save.
+    notice: Option<String>,
+}
+
 impl App {
     /// Build an app from a path to a `.nes` file (native).
     ///
@@ -1637,7 +1647,7 @@ impl App {
         if startup_rom_path.is_none() {
             Self::blank_present_staging(&mut present_staging, &mut present_index_staging, true);
         }
-        Self {
+        let mut app = Self {
             rom_bytes,
             startup_rom_path,
             rom_label,
@@ -1736,7 +1746,11 @@ impl App {
             family_keyboard: [0; 9],
             #[cfg(feature = "retroachievements")]
             ra: Some(ra),
+        };
+        if let Some(notice) = app.unread_config_notice() {
+            app.ui.set_status(notice);
         }
+        app
     }
 
     /// v2.7.0 — build the `RetroAchievements` session. When the
@@ -2191,13 +2205,15 @@ impl App {
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         self.present_buffer.reset();
         self.stage_no_rom_present();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.apply_per_game_shader(None);
         // Drop the sibling presentation buffers too, so a stale frame can't be
         // re-presented after the ROM is closed.
-        #[cfg(feature = "hd-pack")]
-        {
-            self.present_hd_tiles.clear();
-            self.present_chr_snapshot.clear();
-        }
+        // v3.8.2 (S4.3) — and the pack itself: kept, the next redraw composited
+        // the black picture with no tile sources and panicked, and its music went
+        // on into the next game.
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        self.drop_hd_pack();
         // v3.7.2 — and the title says so, as on a bare launch (it kept the
         // closed game's name before).
         if let Some(gfx) = self.gfx.as_ref() {
@@ -2412,20 +2428,6 @@ impl App {
         apply_load_time_header_overrides(&mut bytes, Some(path));
         let rom_crc = crate::game_db::rom_crc32(&bytes);
         let per_game = rom_crc.and_then(|crc| crate::per_game::resolve(crc, Some(path)));
-        // v2.1.9 B6 — per-game shader preset. A named preset in the per-game
-        // overlay is resolved against the user preset bank (then the built-ins)
-        // and applied to the live shader stack, so a game can auto-select a CRT
-        // look on load. Presentation-only: `None` / unknown-name applies nothing,
-        // so the default load path stays byte-identical (and the core untouched).
-        if let Some(name) = per_game.as_ref().and_then(|c| c.shader_preset.as_deref())
-            && let Some(stack) = self.config.graphics.shader_presets.resolve(name)
-        {
-            self.config.graphics.shader_stack = stack;
-            if let Some(gfx) = self.gfx.as_mut() {
-                gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
-                gfx.apply_shader_stack(&self.config.graphics.shader_stack);
-            }
-        }
         let sample_rate = self.audio.as_ref().map_or(44_100, |a| a.sample_rate);
         // v2.2.0 — a Famicom Disk System `.fds` image needs the disksys.rom
         // BIOS + the writable-disk save path; the standard cartridge `.nes`
@@ -2438,6 +2440,7 @@ impl App {
         // new game's name. `None` for a cartridge or an NSF.
         #[cfg(not(target_arch = "wasm32"))]
         let mut fds_key: Option<[u8; 32]> = None;
+        let (mut fds_keep, mut fds_notice) = (false, None);
         let mut nes = if is_nsf_image(&bytes) {
             // v1.1.0 beta.2 — NSF music file: no cartridge, no CHR; a synthetic
             // driver runs init/play through the standard lockstep loop.
@@ -2455,9 +2458,10 @@ impl App {
             }
         } else if is_fds_image(&bytes) {
             match self.build_fds_nes(&bytes, sample_rate) {
-                Some((n, pristine)) => {
-                    fds_key = Some(pristine);
-                    n
+                Some(boot) => {
+                    fds_key = Some(boot.pristine);
+                    (fds_keep, fds_notice) = (boot.keep_save, boot.notice);
+                    boot.nes
                 }
                 // BIOS cancelled / wrong size / unparseable disk: keep the
                 // running session (already logged), don't crash.
@@ -2546,6 +2550,8 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         let data_dir = self.data_dir.clone();
         #[cfg(not(target_arch = "wasm32"))]
+        // The new game is built: a load that failed has left the running one its look.
+        self.apply_per_game_shader(per_game.as_ref());
         let battery_notice;
         // v3.7.2 — whether a console was installed before this load. When none
         // was (the first ROM after a bare launch, or after File > Close ROM),
@@ -2566,13 +2572,20 @@ impl App {
             emu.detach_battery();
             // v2.9.9 (NF-16) — the outgoing disk is written; bind the incoming.
             #[cfg(not(target_arch = "wasm32"))]
-            emu.bind_fds_save(fds_key, data_dir.as_deref());
+            {
+                let dir = data_dir.as_deref().filter(|_| !fds_keep);
+                emu.bind_fds_save(fds_key, dir);
+            }
             emu.frame_duration = nes.frame_duration();
             emu.next_frame_time = Some(Instant::now() + emu.frame_duration);
             emu.audio_buf.clear();
             emu.perf.clear();
             emu.present_fb.clear();
             emu.present_fb_sub.clear();
+            // v3.8.2 (S4.3) — the last game's HD-pack music stops with it, under
+            // the lock the new console goes in with.
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            emu.drop_hd_pack();
             // v1.7.0 "Forge" D1 — a new ROM starts a fresh session timeline.
             emu.history.clear();
             // v1.7.0 "Forge" H4 — a new ROM starts a fresh lag-frame tally.
@@ -2614,9 +2627,7 @@ impl App {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(notice) = battery_notice {
-            self.ui.set_status(StatusMessage::error(notice));
-        }
+        let save_notice = battery_notice.or(fds_notice);
         // v2.9.9 (NF-12) — the install ended any movie session; a recording
         // of the outgoing game is offered for saving.
         self.deliver_interrupted_recording();
@@ -2697,9 +2708,13 @@ impl App {
         }
         let loaded = format!("Loaded: {}", self.rom_label);
         // An EPSM game's drum notice goes with it: one status line at a time.
-        self.ui.set_status(match rhythm_notice {
-            Some(notice) => crate::ui_shell::StatusMessage::info(format!("{loaded}. {notice}")),
-            None => crate::ui_shell::StatusMessage::success(loaded),
+        // A save that is not used comes first: until v3.8.2 "Loaded" replaced it.
+        self.ui.set_status(match (save_notice, rhythm_notice) {
+            (Some(notice), _) => StatusMessage::error(notice),
+            (None, Some(notice)) => {
+                crate::ui_shell::StatusMessage::info(format!("{loaded}. {notice}"))
+            }
+            (None, None) => crate::ui_shell::StatusMessage::success(loaded),
         });
         // After the "Loaded" status, so a failed save's error replaces it
         // (#719 review).
@@ -2760,13 +2775,155 @@ impl App {
         raw
     }
 
+    /// What to say of a config file, or entries in it, that could not be read, if there
+    /// are any. Which ones, and why, is in the log.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn unread_config_notice(&self) -> Option<StatusMessage> {
+        if self.config.kept_file.is_some() {
+            return Some(StatusMessage::error(
+                "config.toml is damaged and no copy could be made; settings will not be saved",
+            ));
+        }
+        let unread = self.config.unread_entries();
+        (unread > 0).then(|| {
+            StatusMessage::error(format!(
+                "config.toml: entries that could not be read, left as they are: {unread}"
+            ))
+        })
+    }
+
+    /// v2.1.9 B6 — per-game shader preset. A named preset in the per-game
+    /// overlay is resolved against the user preset bank (then the built-ins)
+    /// and applied to the live shader stack, so a game can auto-select a CRT
+    /// look on load. Presentation-only: `None` / unknown-name applies nothing,
+    /// so the default load path stays byte-identical (and the core untouched).
+    /// For the menu load and, since v3.8.2, the ROM given on the command line. Also
+    /// since v3.8.2 it holds for that game only ([`Config::set_game_stack`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_per_game_shader(&mut self, per_game: Option<&crate::per_game::PerGameConfig>) {
+        let stack = per_game
+            .and_then(|c| c.shader_preset.as_deref())
+            .and_then(|name| self.config.graphics.shader_presets.resolve(name));
+        if self.config.set_game_stack(stack)
+            && let Some(gfx) = self.gfx.as_mut()
+        {
+            gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
+            Self::apply_post_process(gfx, &self.config.graphics);
+        }
+    }
+
+    /// Whether a redraw needs the HD inputs, so that the lock-free framebuffer
+    /// handoff, which carries only the picture, will not do. v3.8.2 (S4.4): the
+    /// Builder counts too. With the emulation thread and no pack loaded it was
+    /// never shown a frame, and captured nothing.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn hd_in_use(&self) -> bool {
+        self.hd_compositor.is_some()
+            || self
+                .hd_pack_builder
+                .as_ref()
+                .is_some_and(crate::hdpack_builder::HdPackBuilder::active)
+    }
+
+    /// Copy what the HD-pack compositor and the HD-Pack Builder read of the
+    /// presented frame: the per-pixel tile sources, the 8 KiB of tiles and, for a
+    /// pack, the memory its conditions watch (a finite set the pack declares;
+    /// every peek is free of side effects). Both render branches call it with the
+    /// emulator lock held. It does nothing while neither is in use, and it is the
+    /// one place that turns the produce-time capture on and off.
+    ///
+    /// v3.8.2 (S4.4) — one function for both: the branch taken with a tool panel
+    /// open had left the Builder out.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn snapshot_hd_inputs(
+        emu: &mut crate::emu::EmuCore,
+        comp: Option<&crate::hdpack::HdCompositor>,
+        building: bool,
+        tiles: &mut Vec<rustynes_core::rustynes_ppu::HdTileSource>,
+        chr: &mut Vec<u8>,
+        watched: &mut crate::hdpack::WatchedMemory,
+        scroll: &mut (i32, i32),
+    ) {
+        let wanted = comp.is_some() || building;
+        emu.set_hd_capture(wanted);
+        let Some(nes) = emu.nes.as_mut().filter(|_| wanted) else {
+            return;
+        };
+        tiles.clear();
+        tiles.extend_from_slice(nes.hd_tile_source());
+        // v1.8.9 — the frame's BG scroll, for parallax `<background>` layers.
+        *scroll = nes.hd_bg_scroll();
+        // v1.8.9 — the produce-time CHR snapshot (the visible frame, in step with
+        // `present_fb` and the tile sources) so run-ahead doesn't flicker animated
+        // tiles; a live peek before the first capture lands.
+        let captured = emu.hd_chr_snapshot.len() == 0x2000;
+        chr.clear();
+        if captured {
+            chr.extend_from_slice(&emu.hd_chr_snapshot);
+        } else {
+            chr.extend((0u16..0x2000).map(|addr| nes.peek_ppu(addr)));
+        }
+        // v1.3.0 E1 — and the watched memory, of the same frame.
+        if let Some(comp) = comp {
+            if captured {
+                watched.clone_from(&emu.hd_watched_mem);
+            } else {
+                crate::emu::EmuCore::peek_watched(comp.watched_addresses(), watched, nes);
+            }
+        }
+    }
+
+    /// Run the HD-pack compositor on the captured frame, for both render
+    /// branches; the size of its picture, or `None` for the stock one. Call it
+    /// with the emulator lock released: this is the heavy part.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn composite_hd_frame(
+        comp: Option<&mut crate::hdpack::HdCompositor>,
+        (picture, tiles): (&[u8], &[rustynes_core::rustynes_ppu::HdTileSource]),
+        chr: &[u8],
+        watched: &crate::hdpack::WatchedMemory,
+        scroll: (i32, i32),
+    ) -> Option<(u32, u32)> {
+        // Both buffers whole, or nothing: with no game there is a black picture
+        // and no tile sources, and the compositor indexes one by the other.
+        let pixels = (NES_W * NES_H) as usize;
+        if tiles.len() != pixels || picture.len() != pixels * 4 {
+            return None;
+        }
+        let comp = comp?;
+        comp.set_frame_scroll(scroll.0, scroll.1);
+        comp.composite(picture, tiles, watched, |addr| {
+            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+        });
+        Some(comp.dimensions())
+    }
+
+    /// v3.8.2 (S4.3) — take the HD pack away, picture and music together. The
+    /// saved per-ROM mapping is not touched.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn drop_hd_pack(&mut self) {
+        self.hd_compositor = None;
+        self.present_hd_tiles.clear();
+        self.present_chr_snapshot.clear();
+        {
+            let mut emu = self.emu.lock();
+            emu.drop_hd_pack();
+            // Every change of game comes through here.
+            if let Some(builder) = self.hd_pack_builder.as_mut() {
+                builder.rom_changed(emu.nes.as_ref().map(rustynes_core::Nes::rom_sha256));
+            }
+            // On again, before the next frame can run, if the Builder records on.
+            emu.set_hd_capture(self.hd_in_use());
+        }
+    }
+
     /// v1.2.0 beta.2 (Workstream C3) — load the HD-pack configured for the
-    /// current ROM (if any) into a compositor. No-op when no entry is configured
-    /// for the loaded ROM's hash — so the default presentation is byte-identical.
+    /// current ROM (if any) into a compositor, after taking the last game's away.
+    /// With no entry for the loaded ROM's hash the default presentation is
+    /// byte-identical.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn maybe_load_hd_pack_for_rom(&mut self) {
-        self.hd_compositor = None;
-        self.sync_hd_capture();
+        self.drop_hd_pack();
         let key = {
             let guard = self.emu.lock();
             let Some(nes) = guard.nes.as_ref() else {
@@ -2787,9 +2944,7 @@ impl App {
     /// pack the frame comes from the lock-free handoff.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn sync_hd_capture(&self) {
-        self.emu
-            .lock()
-            .set_hd_capture(self.hd_compositor.is_some() || self.hd_pack_builder.is_some());
+        self.emu.lock().set_hd_capture(self.hd_in_use());
     }
 
     /// v1.2.0 C3 — open a folder/zip picker, load the HD-pack, and persist the
@@ -2854,12 +3009,15 @@ impl App {
                 Vec::new()
             };
             let track_count = audio_tracks.len();
+            let comp = crate::hdpack::HdCompositor::new(pack);
             {
                 let rate = self.audio.as_ref().map_or(44_100, |a| a.sample_rate);
-                let mut guard = self.emu.lock();
-                guard.hd_audio = crate::hd_audio::HdAudioMixer::new(audio_tracks, rate);
+                self.emu.lock().set_hd_pack(
+                    crate::hd_audio::HdAudioMixer::new(audio_tracks, rate),
+                    comp.watched_addresses().to_vec(),
+                );
             }
-            self.hd_compositor = Some(crate::hdpack::HdCompositor::new(pack));
+            self.hd_compositor = Some(comp);
             self.sync_hd_capture();
             let audio_note = if track_count > 0 {
                 format!(", {track_count} audio tracks")
@@ -2872,8 +3030,7 @@ impl App {
                 )));
             true
         } else {
-            self.hd_compositor = None;
-            self.sync_hd_capture();
+            self.drop_hd_pack();
             self.ui.set_status(crate::ui_shell::StatusMessage::new(
                 "No usable hires.txt rules found in HD pack".to_string(),
                 egui::Color32::from_rgb(230, 90, 90),
@@ -2886,13 +3043,11 @@ impl App {
     /// v1.2.0 C3 — unload the active HD-pack and drop the per-ROM mapping.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn unload_hd_pack(&mut self) {
-        self.hd_compositor = None;
-        self.sync_hd_capture();
+        // v1.6.0 H — the HD-audio mixer too, so the audio path returns to
+        // byte-identical stock output.
+        self.drop_hd_pack();
         let key = {
-            let mut guard = self.emu.lock();
-            // v1.6.0 H — drop the HD-audio mixer so the audio path returns to
-            // byte-identical stock output.
-            guard.hd_audio = None;
+            let guard = self.emu.lock();
             guard
                 .nes
                 .as_ref()
@@ -2918,13 +3073,14 @@ impl App {
         if self.hd_pack_builder.is_some() {
             return;
         }
-        if self.emu.lock().nes.is_none() {
+        let rom = self.emu.lock().nes.as_ref().map(|nes| *nes.rom_sha256());
+        let Some(rom) = rom else {
             self.ui.set_status(crate::ui_shell::StatusMessage::error(
                 "Load a ROM before building an HD pack".to_string(),
             ));
             return;
-        }
-        self.hd_pack_builder = Some(crate::hdpack_builder::HdPackBuilder::new());
+        };
+        self.hd_pack_builder = Some(crate::hdpack_builder::HdPackBuilder::new(rom));
         self.sync_hd_capture();
         self.ui.set_status(StatusMessage::info(
             "HD-Pack Builder recording — play through the scenes you want to capture".to_string(),
@@ -2936,11 +3092,13 @@ impl App {
     /// if not recording.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn hd_pack_builder_stop(&mut self) {
-        let Some(builder) = self.hd_pack_builder.take() else {
+        let Some(builder) = self.hd_pack_builder.as_ref() else {
             return;
         };
-        self.sync_hd_capture();
-        if builder.tile_count() == 0 {
+        let tiles = builder.tile_count();
+        if tiles == 0 {
+            self.hd_pack_builder = None;
+            self.sync_hd_capture();
             self.ui.set_status(crate::ui_shell::StatusMessage::error(
                 "HD-Pack Builder captured no tiles (was anything rendered?)".to_string(),
             ));
@@ -2950,25 +3108,49 @@ impl App {
         if let Some(d) = self.data_dir.clone() {
             dialog = dialog.set_directory(d);
         }
-        let Some(dir) = dialog.pick_folder() else {
-            self.ui.set_status(StatusMessage::info(
-                "HD-Pack Builder save cancelled".to_string(),
-            ));
+        let dir = dialog.pick_folder();
+        // v3.8.2 — a cancelled save asks before it throws the capture away. Where
+        // no such dialog can be shown the answer is "no".
+        let discard = dir.is_none()
+            && rfd::MessageDialog::new()
+                .set_title("HD-Pack Builder")
+                .set_description(format!("Discard the {tiles} captured tile(s)?"))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes;
+        self.finish_hd_pack(dir.as_deref(), discard);
+    }
+
+    /// Write the captured tiles to `dir`, or with none chosen keep recording, or
+    /// `discard` them. v3.8.2 (S4.4) — the capture is let go only once it is
+    /// written or given up: a cancelled dialog or a full disk used to lose it.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn finish_hd_pack(&mut self, dir: Option<&Path>, discard: bool) {
+        let Some(builder) = self.hd_pack_builder.as_ref() else {
             return;
         };
-        match builder.write_pack(&dir) {
-            Ok(n) => self
-                .ui
-                .set_status(crate::ui_shell::StatusMessage::success(format!(
-                    "HD pack written: {n} tile(s) -> {}",
-                    dir.display()
-                ))),
-            Err(e) => self
-                .ui
-                .set_status(crate::ui_shell::StatusMessage::error(format!(
-                    "HD-Pack Builder write failed: {e}"
-                ))),
-        }
+        // It waits while another game is loaded.
+        let kept = if builder.active() {
+            "still recording"
+        } else {
+            "the capture is kept"
+        };
+        let status = match dir.map(|dir| (dir, builder.write_pack(dir))) {
+            Some((dir, Ok(n))) => {
+                self.hd_pack_builder = None;
+                StatusMessage::success(format!("HD pack written: {n} tile(s) -> {}", dir.display()))
+            }
+            Some((_, Err(e))) => {
+                StatusMessage::error(format!("HD-Pack Builder write failed, {kept}: {e}"))
+            }
+            None if discard => {
+                self.hd_pack_builder = None;
+                StatusMessage::info("HD-Pack Builder capture discarded".to_string())
+            }
+            None => StatusMessage::info(format!("HD-Pack Builder: nothing saved, {kept}")),
+        };
+        self.sync_hd_capture();
+        self.ui.set_status(status);
     }
 
     /// Per-ROM FDS writable-disk save directory (`<data_dir>/fds-saves/`).
@@ -3061,7 +3243,8 @@ impl App {
     /// resolution is cancelled or the disk/BIOS fails to parse. Native-only
     /// (filesystem + rfd).
     #[cfg(not(target_arch = "wasm32"))]
-    fn build_fds_nes(&mut self, disk_bytes: &[u8], sample_rate: u32) -> Option<(Nes, [u8; 32])> {
+    fn build_fds_nes(&mut self, disk_bytes: &[u8], sample_rate: u32) -> Option<FdsBoot> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
         let bios = self.resolve_fds_bios()?;
         // Build from the ORIGINAL disk first so `rom_sha256()` reports the
         // canonical hash; that is the key under which the `.fds.sav` is stored.
@@ -3081,23 +3264,60 @@ impl App {
         // save keeps the same on-disk key, and (v2.9.9, NF-17) the console
         // reports that hash as its `rom_sha256` too, so a disk save does not
         // move the game's slots, cheats, movies, netplay or per-game keys.
-        if let Some(saved) = self
-            .fds_save_path(&original_sha)
-            .and_then(|p| std::fs::read(&p).ok())
+        let (mut keep_save, mut notice) = (false, None);
+        let path = self.fds_save_path(&original_sha);
+        let saved = path.as_deref().map(crate::bounded_read::read);
+        if let (Some(path), Some(Err(e))) = (&path, &saved)
+            && !matches!(e.kind(), NotFound | NotADirectory)
         {
+            // Not the same as no save: the game's first write would put the disk as
+            // it was bought over the player's file, which a rename does without
+            // asking that file's permissions.
+            eprintln!(
+                "rustynes: the disk save {} cannot be read, and will not be written: {e}",
+                path.display()
+            );
+            keep_save = true;
+            notice = Some(format!(
+                "Disk save could not be read; this session will not save: {e}"
+            ));
+        }
+        if let (Some(path), Some(Ok(saved))) = (path, saved) {
             match crate::emu::boot_saved_disk(&saved, &bios, sample_rate, original_sha) {
                 Ok(n) => {
                     eprintln!("rustynes: restored FDS writable disk from save");
-                    return Some((n, original_sha));
+                    return Some(FdsBoot {
+                        nes: n,
+                        pristine: original_sha,
+                        keep_save: false,
+                        notice: None,
+                    });
                 }
                 Err(e) => {
-                    eprintln!(
-                        "rustynes: FDS save corrupt ({e}); falling back to the pristine disk"
-                    );
+                    // v3.8.2 — the game's next disk write replaces it, so a copy is
+                    // kept. Without one it may be the player's only save: then
+                    // nothing writes it while this game runs.
+                    eprintln!("rustynes: FDS save corrupt ({e}); starting from the original disk");
+                    notice = Some(match crate::atomic_write::set_aside(&path, &saved) {
+                        Ok(_) => "The disk save is damaged; the game starts from the original disk (a copy is kept beside it)".to_owned(),
+                        Err(e) => {
+                            eprintln!(
+                                "rustynes: no copy of {} could be made, and it will not be written: {e}",
+                                path.display()
+                            );
+                            keep_save = true;
+                            format!("Disk save is damaged and no copy could be made; this session will not save: {e}")
+                        }
+                    });
                 }
             }
         }
-        Some((nes, original_sha))
+        Some(FdsBoot {
+            nes,
+            pristine: original_sha,
+            keep_save,
+            notice,
+        })
     }
 
     /// The once-per-produced-frame host I/O: flush the FDS writable disk
@@ -3316,7 +3536,7 @@ impl App {
     /// Save state to a filesystem slot. Native-only; wasm32 uses the
     /// `localStorage` path in `wasm.rs` (F1).
     #[cfg(not(target_arch = "wasm32"))]
-    fn handle_save_state(&self, slot: u8) -> Result<(), String> {
+    fn handle_save_state(&mut self, slot: u8) -> Result<(), String> {
         // Snapshot under a short lock; the file write runs with it dropped.
         // v2.9.7 (`T-PS-dual-savestate`): `save_state_blob` covers a Vs.
         // DualSystem cabinet too (both consoles, one "RVSD" container); before,
@@ -3332,6 +3552,8 @@ impl App {
         match save_state::save_to_slot(dir, &rom_sha256, slot, &blob) {
             Ok(path) => {
                 eprintln!("rustynes: saved state -> {}", path.display());
+                // Whatever asked for it, the open window shows the new save.
+                self.save_states_ui.invalidate_slot(slot);
                 Ok(())
             }
             Err(e) => {
@@ -4945,6 +5167,7 @@ impl App {
                     None => false,
                 };
                 if seeked {
+                    emu.leave_split_frame();
                     // The seek re-derived emulator state; restart the frame
                     // clock so the next replayed frame is due now.
                     emu.next_frame_time = Some(Instant::now());
@@ -5888,11 +6111,32 @@ impl App {
                 }
             }
         }
+        // v3.8.2 (S4.1) — after RA has been driven, as the synchronous path drives
+        // it inside the produce.
+        if let Some(thread) = self.emu_thread.as_ref() {
+            let control = std::sync::Arc::clone(thread.control());
+            self.deliver_break_stop(&control);
+        }
         self.post_produce_housekeeping();
         self.pump_gamepad();
         self.publish_shared_input();
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.request_redraw();
+        }
+    }
+
+    /// v3.8.2 (S4.1) — a breakpoint stopped the emulation thread: pause and open
+    /// the debugger, then let the thread go. In that order, or it could run a
+    /// frame between the two.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    fn deliver_break_stop(&mut self, control: &crate::emu_thread::EmuControl) {
+        if let Some((stop, console)) = control.break_stop() {
+            // Not for a game closed or replaced in the meantime: the next one
+            // would pause with this one's address.
+            if self.emu.lock().installs() == console {
+                self.stop_at_break(stop);
+            }
+            control.release_break_stop();
         }
     }
 
@@ -5908,33 +6152,8 @@ impl App {
         unused_variables
     )]
     fn apply_produce_fx(&mut self, fx: crate::emu::ProduceFx) {
-        // v1.1.0 beta.2 (Workstream C) — a breakpoint fired: pause emulation and
-        // open the CPU debugger so the user lands on the stopped PC.
-        if let Some(pc) = fx.breakpoint_hit {
-            self.set_paused(true);
-            if let Some(d) = self.debugger.as_mut() {
-                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
-            }
-            self.ui.set_status(StatusMessage::info(format!(
-                "Breakpoint hit at ${pc:04X} — paused"
-            )));
-        }
-        // v1.4.0 Workstream D (D2) — an event-driven breakpoint fired: pause +
-        // open the CPU debugger and report the kind + timing context.
-        if let Some(hit) = fx.event_break_hit {
-            self.set_paused(true);
-            if let Some(d) = self.debugger.as_mut() {
-                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
-            }
-            self.ui.set_status(StatusMessage::info(format!(
-                "Event breakpoint: {} (${:04X}) — frame {} cyc {} sl {} dot {} — paused",
-                hit.kind.label(),
-                hit.addr,
-                hit.frame,
-                hit.cycle,
-                hit.scanline,
-                hit.dot
-            )));
+        if let Some(stop) = fx.break_stop() {
+            self.stop_at_break(stop);
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
@@ -5952,6 +6171,40 @@ impl App {
                     self.load_ra_game();
                 }
             }
+        }
+    }
+
+    /// The debugger stopped the game: pause, open the CPU panel and say where.
+    /// One place for the synchronous drive and the emulation thread's.
+    fn stop_at_break(&mut self, stop: crate::emu::BreakStop) {
+        self.set_paused(true);
+        if !self.ui.paused {
+            // Refused (netplay, hardcore's pause limit): it has said why, and the
+            // game goes on.
+            return;
+        }
+        if let Some(d) = self.debugger.as_mut() {
+            d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
+        }
+        // v1.1.0 beta.2 (Workstream C) — a breakpoint fired: the user lands on the
+        // stopped PC.
+        if let Some(pc) = stop.pc {
+            self.ui.set_status(StatusMessage::info(format!(
+                "Breakpoint hit at ${pc:04X} — paused"
+            )));
+        }
+        // v1.4.0 Workstream D (D2) — an event-driven breakpoint fired: report the
+        // kind + timing context.
+        if let Some(hit) = stop.event {
+            self.ui.set_status(StatusMessage::info(format!(
+                "Event breakpoint: {} (${:04X}) — frame {} cyc {} sl {} dot {} — paused",
+                hit.kind.label(),
+                hit.addr,
+                hit.frame,
+                hit.cycle,
+                hit.scanline,
+                hit.dot
+            )));
         }
     }
 
@@ -6310,6 +6563,7 @@ impl App {
     fn do_reset(&mut self) {
         {
             let mut guard = self.emu.lock();
+            guard.leave_split_frame();
             if let Some(nes) = guard.nes.as_mut() {
                 nes.reset();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
@@ -8512,6 +8766,7 @@ impl App {
         {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
+            emu.leave_split_frame();
             if let Some(nes) = emu.nes.as_mut() {
                 nes.power_cycle();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
@@ -8664,12 +8919,8 @@ impl App {
         // path. Only on an actual produced frame (a connecting / stalled / error
         // tick advances nothing, so there are no new samples to drain).
         if tick.produced_frame {
+            let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             if let Some(audio) = &mut self.audio {
-                let target = ((u64::from(audio.sample_rate) / 50) as usize).max(1024);
-                if emu.audio_buf.len() < target {
-                    emu.audio_buf.resize(target, 0.0);
-                }
-                let n = nes.drain_audio_into(&mut emu.audio_buf);
                 // v1.6.0 H — HD-pack HD audio: peek `$4100` (side-effect-free)
                 // and mix the selected OGG track into the drained buffer in
                 // place before the DRC stage. Output-only; skipped when no audio
@@ -10507,11 +10758,16 @@ impl App {
                 };
                 self.emu.lock().produce_one_frame(&inputs, &mut sinks)
             };
+            // v3.8.2 (S4.1) — the rest of the burst would run past a stop.
+            let stopped = fx.break_stop().is_some();
             self.apply_produce_fx(fx);
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
             emu.perf.record_produce_cost(t0.elapsed());
             emu.perf.record_produced(Instant::now());
+            if stopped {
+                break;
+            }
         }
         // Rebase so leaving fast-forward resumes paced play from "now".
         self.emu.lock().next_frame_time = Some(Instant::now());
@@ -10731,6 +10987,18 @@ impl App {
         }
     }
 
+    /// Put the shader stack in use or, where it is empty, the CRT or NTSC filter of the
+    /// config: a stack turns those off, so without it they have to be set again.
+    fn apply_post_process(gfx: &mut Gfx, graphics: &crate::config::GraphicsConfig) {
+        if !gfx.apply_shader_stack(&graphics.shader_stack) {
+            if graphics.crt_filter {
+                gfx.enable_crt(graphics.crt_scanline);
+            } else {
+                Self::apply_ntsc_mode(gfx, graphics);
+            }
+        }
+    }
+
     /// v1.3.0 Sprint 1.4 — shared post-wgpu-init setup, called by
     /// `resumed` on native and by `user_event(GfxReady)` on wasm32.
     /// Installs the NTSC filter + egui debugger, then starts the
@@ -10746,13 +11014,7 @@ impl App {
         if self.config.graphics.shader_stack.has_enabled_passes() {
             gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
         }
-        if !gfx.apply_shader_stack(&self.config.graphics.shader_stack) {
-            if self.config.graphics.crt_filter {
-                gfx.enable_crt(self.config.graphics.crt_scanline);
-            } else {
-                Self::apply_ntsc_mode(&mut gfx, &self.config.graphics);
-            }
-        }
+        Self::apply_post_process(&mut gfx, &self.config.graphics);
         // Sprint 5-3 — egui debugger overlay.
         let surface_format = gfx.surface_format();
         let mut debugger = DebuggerOverlay::new(&gfx.device, gfx.window.as_ref(), surface_format);
@@ -10893,8 +11155,9 @@ impl App {
             } else {
                 // The index half can only be decided now that `Gfx` exists.
                 self.stage_no_rom_present();
+                let hint = StatusMessage::info("No ROM loaded: File > Open or F12");
                 self.ui
-                    .set_status(StatusMessage::info("No ROM loaded: File > Open or F12"));
+                    .set_status(self.unread_config_notice().unwrap_or(hint));
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -10930,14 +11193,17 @@ impl App {
             let disk = std::mem::take(&mut self.rom_bytes);
             let built = self.build_fds_nes(&disk, sample_rate);
             self.rom_bytes = disk;
-            if let Some((nes, pristine)) = built {
+            if let Some(boot) = built {
                 // The first game: nothing is running yet, so the key can be
                 // bound before `finish_start_nes` installs the console.
                 let data_dir = self.data_dir.clone();
-                self.emu
-                    .lock()
-                    .bind_fds_save(Some(pristine), data_dir.as_deref());
-                return self.finish_start_nes(nes, sample_rate, event_loop);
+                let dir = data_dir.as_deref().filter(|_| !boot.keep_save);
+                self.emu.lock().bind_fds_save(Some(boot.pristine), dir);
+                self.finish_start_nes(boot.nes, sample_rate, event_loop);
+                if let Some(notice) = boot.notice {
+                    self.ui.set_status(StatusMessage::error(notice));
+                }
+                return;
             }
             // BIOS cancelled / wrong size: a startup FDS load can't proceed.
             // Native: fatal (no running session yet).
@@ -11196,6 +11462,7 @@ impl App {
             let per_game = crate::game_db::rom_crc32(&self.rom_bytes)
                 .and_then(|crc| crate::per_game::resolve(crc, self.startup_rom_path.as_deref()));
             apply_per_game_overlay(&mut nes, per_game.as_ref());
+            self.apply_per_game_shader(per_game.as_ref());
         }
         // v2.9.8 — every power-on setting and the persisted cheats go onto the
         // console BEFORE it is installed, as on the menu load path (see
@@ -11287,6 +11554,9 @@ impl App {
         if let Some(thread) = self.emu_thread.as_ref() {
             thread.control().set_has_rom(true);
         }
+        // v3.8.2 — and its HD pack, which only a menu load brought in before.
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        self.maybe_load_hd_pack_for_rom();
         // v1.0.0 — a new ROM was loaded: drop the Save-States manager's cached
         // thumbnail textures so the next open rebuilds for the new game (and
         // the old game's GPU textures are freed).
@@ -12415,11 +12685,6 @@ impl ApplicationHandler<AppEvent> for App {
                     // No overlay yet (pre-`resumed`): nothing to render.
                     return;
                 } else if needs_nes {
-                    // v1.2.0 C3 — `(width, height)` of a composited HD-pack frame
-                    // when an HD compositor is active; `None` means the stock
-                    // NES-resolution present path (byte-identical).
-                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let mut hd_dims: Option<(u32, u32)> = None;
                     // v1.7.1 (#154 review) — snapshot ALL HD-composite inputs into
                     // owned locals under a BRIEF lock, then DROP the guard before the
                     // CPU-heavy `comp.composite` runs (the frontend discipline: never
@@ -12446,12 +12711,6 @@ impl ApplicationHandler<AppEvent> for App {
                     {
                         let mut guard = self.emu.lock_timed(&mut lock_wait);
                         let emu = &mut *guard;
-                        // Arms the telemetry read below (v3.8.2), and gates the
-                        // produce-time CHR snapshot (v1.8.9).
-                        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                        emu.set_hd_capture(
-                            self.hd_compositor.is_some() || self.hd_pack_builder.is_some(),
-                        );
                         #[cfg(feature = "debug-hooks")]
                         {
                             cycle_at_fb = emu.nes.as_ref().map(rustynes_core::Nes::cycle);
@@ -12475,58 +12734,20 @@ impl ApplicationHandler<AppEvent> for App {
                             if want_phase {
                                 self.present_phase = nes.ntsc_phase();
                             }
-                            // v1.7.1 (#3) — the deep-overlay / nes-tool branch must
-                            // STILL run the HD-pack composite, or a loaded pack is
-                            // silently inert whenever the debugger overlay or a Cheats
-                            // / ROM-Database panel is open (it would always present the
-                            // stock framebuffer below). Snapshot the same inputs the
-                            // common `else` branch does — the per-pixel tile-source,
-                            // the 8 KiB CHR pattern space, and the watched-memory set —
-                            // while the lock is held. The `&mut nes` here only drives
-                            // side-effect-free peeks; `nes_for_render` (`as_mut`) is
-                            // re-taken below for the debugger pass. The composite +
-                            // present then mirror the common `else` branch. Skipped
-                            // (no snapshot, no cost) when no pack is loaded.
+                            // The HD-pack inputs, while the lock is held; the
+                            // composite runs after it drops.
                             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                            if self.hd_compositor.is_some() {
-                                self.present_hd_tiles.clear();
-                                self.present_hd_tiles
-                                    .extend_from_slice(nes.hd_tile_source());
-                                // v1.8.9 — capture the frame's BG scroll for
-                                // parallax `<background>` layers.
-                                self.present_bg_scroll = nes.hd_bg_scroll();
-                                // v1.8.9 — use the produce-time CHR snapshot (the
-                                // visible frame) so run-ahead doesn't flicker
-                                // animated tiles; fall back to a live peek before
-                                // the first capture lands.
-                                if emu.hd_chr_snapshot.len() == 0x2000 {
-                                    self.present_chr_snapshot.clear();
-                                    self.present_chr_snapshot
-                                        .extend_from_slice(&emu.hd_chr_snapshot);
-                                } else {
-                                    if self.present_chr_snapshot.len() != 0x2000 {
-                                        self.present_chr_snapshot.resize(0x2000, 0);
-                                    }
-                                    for (addr, slot) in
-                                        (0u16..0x2000).zip(self.present_chr_snapshot.iter_mut())
-                                    {
-                                        *slot = nes.peek_ppu(addr);
-                                    }
-                                }
-                                let watched = &mut self.present_watched_mem;
-                                if let Some(comp) = self.hd_compositor.as_ref() {
-                                    for &tagged in comp.watched_addresses() {
-                                        let lo = (tagged & 0xFFFF) as u16;
-                                        let val = if tagged & crate::hdpack::PPU_MEMORY_MARKER != 0
-                                        {
-                                            nes.ppu_bus_peek(lo)
-                                        } else {
-                                            nes.cpu_bus_peek(lo)
-                                        };
-                                        watched.set(tagged, val);
-                                    }
-                                }
-                            }
+                            Self::snapshot_hd_inputs(
+                                emu,
+                                self.hd_compositor.as_ref(),
+                                self.hd_pack_builder
+                                    .as_ref()
+                                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                                &mut self.present_hd_tiles,
+                                &mut self.present_chr_snapshot,
+                                &mut self.present_watched_mem,
+                                &mut self.present_bg_scroll,
+                            );
                         } else {
                             Self::blank_present_staging(
                                 &mut self.present_staging,
@@ -12543,17 +12764,25 @@ impl ApplicationHandler<AppEvent> for App {
                     // so no `Nes` borrow is held; the `&mut self.hd_compositor` +
                     // `&self.present_*` borrows are disjoint from the emu lock.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(comp) = self.hd_compositor.as_mut() {
-                        let (w, h) = comp.dimensions();
-                        comp.set_frame_scroll(self.present_bg_scroll.0, self.present_bg_scroll.1);
+                    let hd_dims = Self::composite_hd_frame(
+                        self.hd_compositor.as_mut(),
+                        (&self.present_staging, &self.present_hd_tiles),
+                        &self.present_chr_snapshot,
+                        &self.present_watched_mem,
+                        self.present_bg_scroll,
+                    );
+                    // v1.7.0 "Forge" G5 — feed the HD-Pack BUILDER the same
+                    // already-captured snapshots (the *native* framebuffer, the
+                    // per-pixel tile-source, and the CHR snapshot). Output-only:
+                    // it records distinct tiles + their native pixels and mutates
+                    // nothing, so the present path stays byte-identical. Runs after
+                    // the lock drops (CPU-heavy hashing) like the composite.
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    if let Some(builder) = self.hd_pack_builder.as_mut() {
                         let chr = &self.present_chr_snapshot;
-                        comp.composite(
-                            &self.present_staging,
-                            &self.present_hd_tiles,
-                            &self.present_watched_mem,
-                            |addr| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0),
-                        );
-                        hd_dims = Some((w, h));
+                        builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
+                            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+                        });
                     }
                     // v2.3.0 "Datum II" (perf) — the emulator lock is NOT taken here.
                     // It is acquired below, scoped to phase 1 (the egui UI build, the
@@ -12588,6 +12817,29 @@ impl ApplicationHandler<AppEvent> for App {
                     let hd_frame: Option<&[u8]> = hd_dims
                         .and(self.hd_compositor.as_ref())
                         .map(crate::hdpack::HdCompositor::frame);
+                    // v1.5.0 A4 — the HD pixel inspector, as in the common branch.
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_pixel_open = self
+                        .debugger
+                        .as_ref()
+                        .is_some_and(crate::debugger::DebuggerOverlay::hd_pixel_open);
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let mut hd_pixel_state = self
+                        .debugger
+                        .as_ref()
+                        .map(crate::debugger::DebuggerOverlay::hd_pixel_state);
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_comp_ref = self.hd_compositor.as_ref();
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_fb = &self.present_staging;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_ts = &self.present_hd_tiles;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_watched = &self.present_watched_mem;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_chr = &self.present_chr_snapshot;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let mut hd_pixel_open_after = hd_pixel_open;
                     let gfx = self.gfx.as_mut().expect("checked above");
                     let debugger = self
                         .debugger
@@ -12655,6 +12907,23 @@ impl ApplicationHandler<AppEvent> for App {
                                 script_par,
                                 script_overscan,
                             );
+                            // v1.5.0 "Lens" Workstream A4 — HD-pack pixel inspector,
+                            // rendered here (not in the debugger pass) so it can
+                            // read the captured compositor + per-frame snapshots.
+                            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                            if hd_pixel_open && let Some(state) = hd_pixel_state.as_mut() {
+                                crate::debugger::hd_pixel_panel::show(
+                                    ctx,
+                                    &mut hd_pixel_open_after,
+                                    state,
+                                    hd_comp_ref.is_some(),
+                                    hd_comp_ref,
+                                    hd_fb,
+                                    hd_ts,
+                                    hd_watched,
+                                    hd_chr,
+                                );
+                            }
                         };
                         // v2.3.3 — the UI-phase clock exists only where
                         // `ui_cost` does. On wasm the render loop is the rAF
@@ -12701,6 +12970,10 @@ impl ApplicationHandler<AppEvent> for App {
                         }
                         prepared
                     };
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    if hd_pixel_open && let Some(state) = hd_pixel_state {
+                        debugger.set_hd_pixel_state(state, hd_pixel_open_after);
+                    }
                     // ---- PHASE 2 — paint it, with the emulator lock RELEASED ----
                     // Runs inside `Gfx`'s render (after the blocking swapchain
                     // acquire), so the emulation thread is free to produce throughout.
@@ -12777,11 +13050,6 @@ impl ApplicationHandler<AppEvent> for App {
                 } else {
                     // Common path: copy the presented framebuffer under a brief
                     // lock, DROP the guard, then encode + present from staging.
-                    // v1.2.0 C3 — `(width, height)` of a composited HD-pack frame
-                    // when an HD compositor is active for the loaded ROM; `None`
-                    // means the stock NES-resolution present path (byte-identical).
-                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let mut hd_dims: Option<(u32, u32)> = None;
                     // v1.5.0 H1 — when the dedicated emu thread is producing AND
                     // this present needs nothing from the live `Nes` beyond the
                     // RGBA framebuffer (no NTSC composite-rt index buffer, no live
@@ -12804,11 +13072,7 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
                     let lockfree_fb = {
                         #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                        // The builder too (v3.8.2): it observes the snapshots
-                        // that only the locked path takes, so with no pack
-                        // loaded it recorded nothing from the handoff.
-                        let hd_active =
-                            self.hd_compositor.is_some() || self.hd_pack_builder.is_some();
+                        let hd_active = self.hd_in_use();
                         #[cfg(not(all(feature = "hd-pack", not(target_arch = "wasm32"))))]
                         let hd_active = false;
                         self.emu_thread_drives()
@@ -12844,12 +13108,6 @@ impl ApplicationHandler<AppEvent> for App {
                     } else {
                         let mut guard = self.emu.lock_timed(&mut lock_wait);
                         let emu = &mut *guard;
-                        // Arms the telemetry read below (v3.8.2), and gates the
-                        // produce-time CHR snapshot (v1.8.9).
-                        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                        emu.set_hd_capture(
-                            self.hd_compositor.is_some() || self.hd_pack_builder.is_some(),
-                        );
                         // v2.1.2 F2.1 — Vs. `DualSystem`: compose the two harvested
                         // console framebuffers (main = `present_fb`, sub =
                         // `present_fb_sub`) into `present_dual` per the configured
@@ -12879,62 +13137,20 @@ impl ApplicationHandler<AppEvent> for App {
                             if want_phase {
                                 self.present_phase = nes.ntsc_phase();
                             }
-                            // v1.2.0 C3 — under the lock, snapshot ONLY the inputs
-                            // the HD composite needs: the PPU per-pixel tile-source
-                            // telemetry + the 8 KiB CHR pattern space. The CPU-heavy
-                            // composite (upscale + tile-hash + blit) runs AFTER the
-                            // lock is dropped (below), honouring the frontend's
-                            // "never hold the emu lock during heavy work" discipline.
-                            // Skipped entirely when no pack is loaded AND the
-                            // G5 builder is not recording (the builder needs the
-                            // same tile-source + CHR snapshot to capture tiles).
+                            // The HD-pack inputs, while the lock is held; the
+                            // composite runs after it drops.
                             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                            if self.hd_compositor.is_some() || self.hd_pack_builder.is_some() {
-                                self.present_hd_tiles.clear();
-                                self.present_hd_tiles
-                                    .extend_from_slice(nes.hd_tile_source());
-                                self.present_bg_scroll = nes.hd_bg_scroll();
-                                // v1.8.9 — prefer the produce-time CHR snapshot (the
-                                // visible frame, in lock-step with `present_fb` +
-                                // the tile-source) so run-ahead doesn't flicker
-                                // animated tiles; live-peek fallback before the
-                                // first capture lands.
-                                if emu.hd_chr_snapshot.len() == 0x2000 {
-                                    self.present_chr_snapshot.clear();
-                                    self.present_chr_snapshot
-                                        .extend_from_slice(&emu.hd_chr_snapshot);
-                                } else {
-                                    if self.present_chr_snapshot.len() != 0x2000 {
-                                        self.present_chr_snapshot.resize(0x2000, 0);
-                                    }
-                                    for (addr, slot) in
-                                        (0u16..0x2000).zip(self.present_chr_snapshot.iter_mut())
-                                    {
-                                        *slot = nes.peek_ppu(addr);
-                                    }
-                                }
-                                // v1.3.0 E1 — snapshot ONLY the finite set of
-                                // watched memory addresses referenced by the
-                                // pack's `<condition>` declarations (Mesen's
-                                // `WatchedAddressValues`). Read under the lock so
-                                // the compositor evaluates conditions after the
-                                // lock drops without touching `Nes`. Each address
-                                // carries bit 31 (`PPU_MEMORY_MARKER`) to select
-                                // PPU- vs CPU-space; both peeks are side-effect-free.
-                                let watched = &mut self.present_watched_mem;
-                                if let Some(comp) = self.hd_compositor.as_ref() {
-                                    for &tagged in comp.watched_addresses() {
-                                        let lo = (tagged & 0xFFFF) as u16;
-                                        let val = if tagged & crate::hdpack::PPU_MEMORY_MARKER != 0
-                                        {
-                                            nes.ppu_bus_peek(lo)
-                                        } else {
-                                            nes.cpu_bus_peek(lo)
-                                        };
-                                        watched.set(tagged, val);
-                                    }
-                                }
-                            }
+                            Self::snapshot_hd_inputs(
+                                emu,
+                                self.hd_compositor.as_ref(),
+                                self.hd_pack_builder
+                                    .as_ref()
+                                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                                &mut self.present_hd_tiles,
+                                &mut self.present_chr_snapshot,
+                                &mut self.present_watched_mem,
+                                &mut self.present_bg_scroll,
+                            );
                         } else {
                             // No ROM: present a black NES image (the shell still
                             // draws on top) -- the index half too, when the
@@ -12950,18 +13166,13 @@ impl ApplicationHandler<AppEvent> for App {
                     // off the captured snapshots (framebuffer + tile-source + CHR).
                     // `chr_peek` reads the local snapshot, so no `Nes` borrow is held.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(comp) = self.hd_compositor.as_mut() {
-                        let (w, h) = comp.dimensions();
-                        comp.set_frame_scroll(self.present_bg_scroll.0, self.present_bg_scroll.1);
-                        let chr = &self.present_chr_snapshot;
-                        comp.composite(
-                            &self.present_staging,
-                            &self.present_hd_tiles,
-                            &self.present_watched_mem,
-                            |addr| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0),
-                        );
-                        hd_dims = Some((w, h));
-                    }
+                    let hd_dims = Self::composite_hd_frame(
+                        self.hd_compositor.as_mut(),
+                        (&self.present_staging, &self.present_hd_tiles),
+                        &self.present_chr_snapshot,
+                        &self.present_watched_mem,
+                        self.present_bg_scroll,
+                    );
                     // v1.7.0 "Forge" G5 — feed the HD-Pack BUILDER the same
                     // already-captured snapshots (the *native* framebuffer, the
                     // per-pixel tile-source, and the CHR snapshot). Output-only:
@@ -13186,7 +13397,7 @@ impl ApplicationHandler<AppEvent> for App {
                     // + the (possibly closed) open flag back into the debugger now
                     // that the `extra` closure that mutated the clone is consumed.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(state) = hd_pixel_state {
+                    if hd_pixel_open && let Some(state) = hd_pixel_state {
                         debugger.set_hd_pixel_state(state, hd_pixel_open_after);
                     }
                     render_result
@@ -13466,7 +13677,7 @@ impl ApplicationHandler<AppEvent> for App {
                     && let Some(gfx) = self.gfx.as_mut()
                 {
                     gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
-                    gfx.apply_shader_stack(&self.config.graphics.shader_stack);
+                    Self::apply_post_process(gfx, &self.config.graphics);
                 }
                 // v3.7.2 — with no console loaded nothing else re-stages the
                 // present frame, so switching into an index-reading filter (the
@@ -13557,7 +13768,6 @@ impl ApplicationHandler<AppEvent> for App {
                     match req {
                         SaveStateRequest::Save(slot) => {
                             let result = self.handle_save_state(slot);
-                            self.save_states_ui.invalidate_slot(slot);
                             self.report_state_result(result, format!("Saved to slot {}", slot + 1));
                         }
                         // v2.9.9 (NF-11) — the manager checked hardcore only;
@@ -13810,7 +14020,10 @@ fn drive_native(
     {
         app.event_proxy = Some(event_loop.create_proxy());
     }
-    event_loop.run_app(&mut app)?;
+    let ended = event_loop.run_app(&mut app);
+    // Closed with a setting being dragged.
+    app.ui.save_unsaved_settings(&app.config);
+    ended?;
     Ok(())
 }
 
@@ -13980,6 +14193,626 @@ mod tests {
     fn nestest_path() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/roms/nestest/nestest.nes")
+    }
+
+    /// A reset or a power cycle ends the frame a breakpoint split.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_ends_with_a_reset() {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..4].copy_from_slice(&[0xEA, 0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        for again in [super::App::do_reset, super::App::do_power_cycle] {
+            let mut app = test_app(None);
+            let inputs = app.frame_inputs();
+            {
+                let mut core = app.emu.lock();
+                core.set_nes(Nes::from_rom(&rom).unwrap());
+                core.nes.as_mut().unwrap().run_frame();
+                core.nes.as_mut().unwrap().add_breakpoint(0xC000);
+                let mut sinks = crate::emu::FrameSinks {
+                    audio: None,
+                    #[cfg(feature = "retroachievements")]
+                    ra: None,
+                };
+                core.produce_one_frame(&inputs, &mut sinks);
+                assert!(core.stopped_in_a_frame());
+            }
+            again(&mut app);
+            assert!(!app.emu.lock().stopped_in_a_frame());
+        }
+    }
+
+    /// A disk save that does not load is replaced at the game's next disk write.
+    /// What the player had is kept beside it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_disk_save_that_does_not_load_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bios = vec![0u8; 8 * 1024];
+        bios[..3].copy_from_slice(&[0x4C, 0x00, 0xE0]); // $E000: JMP $E000
+        bios[0x1FFA..].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+        let bios_path = dir.path().join("bios.bin");
+        std::fs::write(&bios_path, bios).unwrap();
+        let mut disk = vec![0u8; 16 + 65_500];
+        disk[..4].copy_from_slice(b"FDS\x1A");
+        disk[4] = 1;
+        disk[16] = 0x01;
+        disk[17..31].copy_from_slice(b"*NINTENDO-HVC*");
+        let mut config = crate::config::Config::default();
+        config.fds.bios_path = Some(bios_path);
+        let data = Some(dir.path().to_path_buf());
+        let mut app = super::App::new_native(None, config, None, data);
+        let sha = app.build_fds_nes(&disk, 44_100).expect("boots").pristine;
+        let save = app.fds_save_path(&sha).expect("a data folder");
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"half a disk").unwrap();
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        assert!(!boot.keep_save && boot.notice.is_some());
+        let mut aside = save.into_os_string();
+        aside.push(".corrupt.bak");
+        assert_eq!(std::fs::read(aside).unwrap(), b"half a disk");
+    }
+
+    /// Where no copy of a damaged disk save can be made, it may be the player's only
+    /// one: nothing writes that file while the game runs, and the player is told.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_damaged_disk_save_without_a_copy_is_never_written() {
+        use crate::emu::tests::{disk_writing_fds_bios, run_until_disk_dirty, synthetic_fds_disk};
+        let dir = tempfile::tempdir().unwrap();
+        let bios = dir.path().join("bios.bin");
+        std::fs::write(&bios, disk_writing_fds_bios()).unwrap();
+        let game = dir.path().join("game.fds");
+        std::fs::write(&game, synthetic_fds_disk()).unwrap();
+        let mut config = crate::config::Config::default();
+        config.fds.bios_path = Some(bios);
+        let data = Some(dir.path().to_path_buf());
+        let mut app = super::App::new_native(None, config, None, data);
+        let mut play = |save: Option<&std::path::Path>| {
+            app.load_rom_at(&game, 0);
+            let mut core = app.emu.lock();
+            run_until_disk_dirty(core.nes.as_mut().expect("the game"));
+            assert!(core.flush_battery_now());
+            let sha = core.fds_disk_sha256.expect("a disk");
+            drop(core);
+            let path = app.fds_save_path(&sha).expect("a data folder");
+            assert!(save.is_none_or(|p| p == path));
+            let said = app.ui.status_message.as_ref();
+            (path, said.map_or_default(|s| s.text.clone()))
+        };
+        let (save, _) = play(None);
+        assert!(save.exists(), "fixture: the game saves");
+
+        std::fs::write(&save, b"half a disk").unwrap();
+        // A folder in the copy's place: the save itself could be written.
+        let mut aside = save.clone().into_os_string();
+        aside.push(".corrupt.bak");
+        // (In the place of every copy there may be.)
+        let copies: Vec<_> = crate::atomic_write::set_aside_names(&save).collect();
+        for copy in &copies {
+            std::fs::create_dir_all(copy.join("x")).unwrap();
+        }
+        let (_, said) = play(Some(&save));
+        assert_eq!(std::fs::read(&save).unwrap(), b"half a disk");
+        assert!(said.contains("this session will not save"), "{said}");
+
+        // With a copy the game saves again.
+        for copy in &copies {
+            std::fs::remove_dir_all(copy).unwrap();
+        }
+        let (_, said) = play(Some(&save));
+        assert!(said.ends_with("(a copy is kept beside it)"), "{said}");
+        assert_eq!(std::fs::read(&aside).unwrap(), b"half a disk");
+        assert!(std::fs::read(&save).unwrap().len() > 65_000);
+    }
+
+    /// A disk save that cannot be read is still the player's: the session says so and
+    /// never writes it, also when the file can be read again a moment later.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_save_that_cannot_be_read_is_never_written() {
+        use crate::emu::tests::{disk_writing_fds_bios, run_until_disk_dirty, synthetic_fds_disk};
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let bios = dir.path().join("bios.bin");
+        std::fs::write(&bios, disk_writing_fds_bios()).unwrap();
+        let mut config = crate::config::Config::default();
+        config.fds.bios_path = Some(bios);
+        let data = Some(dir.path().to_path_buf());
+        let mut app = super::App::new_native(None, config, None, data);
+        let disk = synthetic_fds_disk();
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        assert!(!boot.keep_save && boot.notice.is_none(), "no save yet");
+        let save = app.fds_save_path(&boot.pristine).unwrap();
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"the player's disk").unwrap();
+        let mode = |m| {
+            std::fs::set_permissions(&save, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(0o000);
+        // Root may read anything, and then this has nothing to show.
+        if std::fs::read(&save).is_err() {
+            let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+            mode(0o600);
+            assert!(boot.notice.is_some_and(|n| n.contains("will not save")));
+            let mut core = app.emu.lock();
+            core.set_nes(boot.nes);
+            let folder = (!boot.keep_save).then_some(dir.path());
+            core.bind_fds_save(Some(boot.pristine), folder);
+            run_until_disk_dirty(core.nes.as_mut().unwrap());
+            assert!(core.flush_battery_now());
+            drop(core);
+            assert_eq!(std::fs::read(&save).unwrap(), b"the player's disk");
+        }
+        mode(0o600);
+        // Something that is no file in its place is not written either.
+        std::fs::remove_file(&save).unwrap();
+        std::fs::create_dir(&save).unwrap();
+        assert!(app.build_fds_nes(&disk, 44_100).expect("boots").keep_save);
+    }
+
+    /// Entries of the config file that could not be read are reported to the player.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn unread_config_entries_are_reported() {
+        let mut config = crate::config::Config::default();
+        config
+            .unread
+            .push((&["input"], "x".into(), toml::Value::Integer(1)));
+        let mut app = super::App::new_native(None, config, None, None);
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert!(said.ends_with("left as they are: 1"), "{said}");
+        app.config.kept_file = Some("config.toml".into());
+        let notice = app.unread_config_notice().expect("said");
+        assert!(notice.text.ends_with("settings will not be saved"));
+        // Without a ROM the window's first message must not replace it; that needs a
+        // window, so it is read from the source.
+        let ready = include_str!("app.rs")
+            .split("\n    fn on_gfx_ready(")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("there");
+        assert!(ready.contains(".set_status(self.unread_config_notice().unwrap_or(hint));"));
+    }
+
+    /// v3.8.2 (S4.1) — the window thread's half of a breakpoint: the emulation
+    /// thread's stop pauses the game before it lets the thread go, and the
+    /// synchronous fast-forward burst ends at the hit.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    #[test]
+    fn a_breakpoint_pauses_the_game_on_both_drives() {
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        app.set_paused(false);
+        let control = crate::emu_thread::EmuControl::new();
+        app.deliver_break_stop(&control);
+        assert!(!app.ui.paused, "nothing stopped");
+        control.stop_for_test(0xC000, app.emu.lock().installs());
+        app.deliver_break_stop(&control);
+        assert!(app.ui.paused, "paused");
+        assert!(control.break_stop().is_none(), "and let go");
+
+        // A pause that is refused is not reported as one: the game goes on.
+        app.set_paused(false);
+        let identity = {
+            let core = app.emu.lock();
+            rustynes_netplay::SessionIdentity::of(core.nes.as_ref().expect("loaded"))
+        };
+        app.netplay.start_host(0, 2, identity);
+        assert!(app.netplay_is_active());
+        control.stop_for_test(0xC000, app.emu.lock().installs());
+        app.deliver_break_stop(&control);
+        assert!(!app.ui.paused);
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert_eq!(said, "Cannot pause during netplay");
+        app.netplay.leave();
+
+        // A stop in a game that was closed or replaced before the window thread
+        // got to it: the thread is let go, and nothing pauses.
+        for close in [true, false] {
+            app.load_rom_at(&nestest_path(), 0);
+            app.set_paused(false);
+            control.stop_for_test(0xC000, app.emu.lock().installs());
+            if close {
+                app.close_rom();
+            } else {
+                app.load_rom_at(&nestest_path(), 0);
+            }
+            app.deliver_break_stop(&control);
+            assert!(!app.ui.paused, "closed: {close}");
+            assert!(control.break_stop().is_none(), "closed: {close}");
+        }
+        app.load_rom_at(&nestest_path(), 0);
+
+        app.set_paused(false);
+        let (pc, cycle) = {
+            let mut core = app.emu.lock();
+            let nes = core.nes.as_mut().expect("loaded");
+            // Past the power-on call, then armed where the machine stands.
+            nes.run_frame();
+            nes.run_frame();
+            let pc = nes.cpu().pc;
+            nes.add_breakpoint(pc);
+            (pc, nes.cycle())
+        };
+        app.produce_fast_forward_frames();
+        assert!(app.ui.paused, "the burst pauses too");
+        let core = app.emu.lock();
+        let nes = core.nes.as_ref().expect("loaded");
+        assert_eq!((nes.cpu().pc, nes.cycle()), (pc, cycle), "and ends there");
+    }
+
+    /// Write an 8-pixel-wide RGBA image.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn write_sheet(path: &std::path::Path, rgba: &[u8]) {
+        let rows = u32::try_from(rgba.len() / 32).expect("small");
+        let file = std::fs::File::create(path).expect("created");
+        let mut png = png::Encoder::new(file, 8, rows);
+        png.set_color(png::ColorType::Rgba);
+        png.write_header()
+            .and_then(|mut w| w.write_image_data(rgba))
+            .expect("written");
+    }
+
+    /// An app running nestest with an HD pack and its music on.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn app_with_hd_pack(dir: &std::path::Path) -> super::App {
+        use crate::hd_audio::{HdAudioMixer, HdAudioTrack, TrackKind};
+        std::fs::write(
+            dir.join("hires.txt"),
+            "<ver>106\n<scale>1\n<img>tiles.png\n<tile>0,20,00000000,0,0,1,Y\n",
+        )
+        .expect("hires.txt");
+        write_sheet(&dir.join("tiles.png"), &[255; 8 * 8 * 4]);
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        assert!(app.load_hd_pack_from_path(dir), "the pack loads");
+        let track = HdAudioTrack {
+            kind: TrackKind::Bgm,
+            album: 0,
+            track: 0,
+            pcm: vec![0.5; 64].into(),
+        };
+        let mut core = app.emu.lock();
+        core.hd_audio = HdAudioMixer::new(vec![track], 44_100);
+        assert!(core.hd_audio.is_some());
+        assert!(core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry));
+        core.hd_chr_snapshot = vec![1; 0x2000];
+        drop(core);
+        app
+    }
+
+    /// v3.8.2 (S4.3) — an HD pack belongs to its game: closing the game, opening
+    /// another and a pack that fails to load each drop the picture half and the
+    /// music half together, and the redraw after a close composites nothing.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn an_hd_pack_goes_with_its_game() {
+        let gone = |app: &super::App, when: &str| {
+            assert!(app.hd_compositor.is_none(), "{when}: picture");
+            let core = app.emu.lock();
+            assert!(core.hd_audio.is_none(), "{when}: music");
+            let armed = core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry);
+            assert!(!armed, "{when}: the console's telemetry");
+            assert!(core.hd_chr_snapshot.is_empty(), "{when}: tiles");
+        };
+        let composite = |app: &mut super::App| {
+            super::App::composite_hd_frame(
+                app.hd_compositor.as_mut(),
+                (&app.present_staging, &app.present_hd_tiles),
+                &app.present_chr_snapshot,
+                &app.present_watched_mem,
+                app.present_bg_scroll,
+            )
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let mut app = app_with_hd_pack(dir.path());
+        app.close_rom();
+        // What the redraw does next: the picture is there, the tile sources not.
+        assert_eq!(app.present_staging.len(), 256 * 240 * 4);
+        assert_eq!(app.present_hd_tiles.len(), 0);
+        assert_eq!(composite(&mut app), None, "nothing to draw over");
+        gone(&app, "closed");
+
+        // Tile sources that are not a whole picture are never composited.
+        let mut app = app_with_hd_pack(dir.path());
+        app.stage_no_rom_present();
+        app.present_hd_tiles.clear();
+        assert_eq!(composite(&mut app), None);
+
+        // The next game has no pack.
+        app.load_rom_at(&nestest_path(), 0);
+        gone(&app, "switched");
+
+        let mut app = app_with_hd_pack(dir.path());
+        assert!(!app.load_hd_pack_from_path(&dir.path().join("absent")));
+        gone(&app, "failed");
+    }
+
+    /// v3.8.2 (S4.8) — a ROM given on the command line gets the shader and the HD
+    /// pack chosen for it, as one opened from the menu does. `finish_start_nes`
+    /// needs an event loop, so that it asks for them is read from the source.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_startup_rom_gets_its_per_game_look() {
+        let mut app = test_app(None);
+        let before = app.config.graphics.shader_stack.clone();
+        let mut cfg = crate::per_game::PerGameConfig::default();
+        app.apply_per_game_shader(Some(&cfg));
+        cfg.shader_preset = Some("no such preset".into());
+        app.apply_per_game_shader(Some(&cfg));
+        assert_eq!(
+            app.config.graphics.shader_stack, before,
+            "nothing asked for"
+        );
+        cfg.shader_preset = Some("CRT-Royale".into());
+        let wanted = app.config.graphics.shader_presets.resolve("CRT-Royale");
+        assert!(wanted.is_some() && wanted.as_ref() != Some(&before));
+        app.apply_per_game_shader(Some(&cfg));
+        assert_eq!(Some(&app.config.graphics.shader_stack), wanted.as_ref());
+        // It is the game's: a save keeps the player's own, and so does the next game.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        app.config.save_to(&path).unwrap();
+        let saved = crate::config::Config::load_from(&path).unwrap();
+        assert_eq!(saved.graphics.shader_stack, before);
+        app.apply_per_game_shader(None);
+        assert_eq!(app.config.graphics.shader_stack, before);
+        // A load that fails leaves the running game its look; closing it does not.
+        app.apply_per_game_shader(Some(&cfg));
+        std::fs::write(dir.path().join("bad.nes"), b"no game").unwrap();
+        app.load_rom_at(&dir.path().join("bad.nes"), 0);
+        assert_eq!(Some(&app.config.graphics.shader_stack), wanted.as_ref());
+        app.close_rom();
+        assert_eq!(app.config.graphics.shader_stack, before);
+        // One the player changes while the game runs is the player's from then on.
+        app.apply_per_game_shader(Some(&cfg));
+        app.config.graphics.shader_stack.passes[0].enabled = false;
+        let changed = app.config.graphics.shader_stack.clone();
+        app.config.save_to(&path).unwrap();
+        let saved = crate::config::Config::load_from(&path).unwrap();
+        assert_eq!(saved.graphics.shader_stack, changed);
+        app.apply_per_game_shader(None);
+        assert_eq!(app.config.graphics.shader_stack, changed);
+
+        // An empty stack leaves the picture to the player's CRT or NTSC filter, which a
+        // stack turns off. That needs a window, so it is read from the source: every
+        // stack is applied by the one function that puts the filter back.
+        let code = include_str!("app.rs")
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("there");
+        assert_eq!(code.matches(".apply_shader_stack(").count(), 1);
+        assert_eq!(code.matches("Self::apply_post_process(").count(), 3);
+
+        let start = include_str!("app.rs")
+            .split("\n    fn finish_start_nes(")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("there");
+        for call in ["apply_per_game_shader(", "maybe_load_hd_pack_for_rom("] {
+            assert_eq!(start.matches(call).count(), 1, "{call}");
+        }
+    }
+
+    /// A game that shows one tile (the bytes 16 down to 1) at column 5, row 5,
+    /// scrolled three pixels, from CHR-ROM or from CHR-RAM it fills itself.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn one_tile_rom(chr_rom: bool) -> Vec<u8> {
+        #[rustfmt::skip]
+        let code = [
+            0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB, // two vblanks
+            0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x01, 0x8D, 0x06, 0x20, // $3F01:
+            0xA9, 0x16, 0x8D, 0x07, 0x20, 0xA9, 0x2A, 0x8D, 0x07, 0x20, // three colours
+            0xA9, 0x12, 0x8D, 0x07, 0x20,
+            0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x10, 0x8D, 0x06, 0x20, // $0010:
+            0xA2, 0x10, 0x8A, 0x8D, 0x07, 0x20, 0xCA, 0xD0, 0xF9,       // X, 16 down to 1
+            0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0xA5, 0x8D, 0x06, 0x20, // $20A5:
+            0xA9, 0x01, 0x8D, 0x07, 0x20,                               // tile 1
+            0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20,             // address back
+            0xA9, 0x03, 0x8D, 0x05, 0x20, 0xA9, 0x00, 0x8D, 0x05, 0x20, // scroll 3, 0
+            0xA9, 0x0A, 0x8D, 0x01, 0x20,                               // background on
+        ];
+        let mut prg = vec![0xEA; 0x4000];
+        prg[..code.len()].copy_from_slice(&code);
+        let end = 0xC000 + u16::try_from(code.len()).expect("small");
+        prg[code.len()] = 0x4C;
+        prg[code.len() + 1..code.len() + 3].copy_from_slice(&end.to_le_bytes());
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        let mut rom = b"NES\x1A\x01\x00\0\0\0\0\0\0\0\0\0\0".to_vec();
+        rom[5] = u8::from(chr_rom);
+        rom.extend_from_slice(&prg);
+        if chr_rom {
+            let mut chr = vec![0; 0x2000];
+            for (i, b) in (0..16).zip(&mut chr[0x10..0x20]) {
+                *b = 16 - i;
+            }
+            rom.extend_from_slice(&chr);
+        }
+        rom
+    }
+
+    /// One redraw's worth of HD work, as both render branches do it.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn hd_redraw(app: &mut super::App) -> Option<(u32, u32)> {
+        {
+            let mut core = app.emu.lock();
+            app.present_staging.clone_from(&core.present_fb);
+            super::App::snapshot_hd_inputs(
+                &mut core,
+                app.hd_compositor.as_ref(),
+                app.hd_pack_builder
+                    .as_ref()
+                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                &mut app.present_hd_tiles,
+                &mut app.present_chr_snapshot,
+                &mut app.present_watched_mem,
+                &mut app.present_bg_scroll,
+            );
+        }
+        if let Some(builder) = app.hd_pack_builder.as_mut() {
+            let chr = &app.present_chr_snapshot;
+            builder.observe(&app.present_staging, &app.present_hd_tiles, |addr| {
+                chr[usize::from(addr)]
+            });
+        }
+        super::App::composite_hd_frame(
+            app.hd_compositor.as_mut(),
+            (&app.present_staging, &app.present_hd_tiles),
+            &app.present_chr_snapshot,
+            &app.present_watched_mem,
+            app.present_bg_scroll,
+        )
+    }
+
+    /// v3.8.2 (S4.4) — the HD-Pack Builder from end to end: capture a game's tile,
+    /// repaint the sheet, load the pack and see the new picture, for a CHR-ROM and
+    /// a CHR-RAM game, scrolled, with run-ahead off and on.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_built_hd_pack_replaces_what_it_captured() {
+        const PAINT: [u8; 4] = [255, 0, 255, 255];
+        let armed = |app: &super::App| {
+            let core = app.emu.lock();
+            core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry)
+        };
+        for (chr_rom, run_ahead) in [(true, 0), (false, 0), (true, 1), (false, 1)] {
+            let name = format!("CHR-ROM {chr_rom}, run-ahead {run_ahead}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let rom = dir.path().join("one.nes");
+            std::fs::write(&rom, one_tile_rom(chr_rom)).expect("written");
+            let mut app = test_app(None);
+            app.load_rom_at(&rom, 0);
+            app.config.input.run_ahead = run_ahead;
+            // Past the frame it switches the picture on in the middle of.
+            for _ in 0..8 {
+                app.produce_one_frame();
+            }
+            assert!(!app.hd_in_use());
+            app.hd_pack_builder_start();
+            assert!(app.hd_in_use(), "{name}: no lock-free picture");
+            assert!(armed(&app), "{name}: before the first frame it reads");
+            for _ in 0..3 {
+                app.produce_one_frame();
+                assert_eq!(hd_redraw(&mut app), None, "{name}: no pack yet");
+            }
+            let builder = app.hd_pack_builder.as_ref().expect("recording");
+            assert_eq!(builder.tile_count(), 1, "{name}: the one tile");
+
+            // Nothing is lost by a save that is cancelled or fails.
+            app.finish_hd_pack(None, false);
+            app.finish_hd_pack(Some(&rom), false);
+            assert!(app.hd_pack_builder.is_some(), "{name}: kept");
+            assert!(armed(&app), "{name}: and going on");
+            let pack = dir.path().join("pack");
+            app.finish_hd_pack(Some(&pack), false);
+            assert!(app.hd_pack_builder.is_none(), "{name}: written");
+            assert!(!armed(&app), "{name}: with nothing to read it");
+
+            // The sheet holds the tile as it is, not as the screen's cells cut it.
+            let mut png = png::Decoder::new(std::io::BufReader::new(
+                std::fs::File::open(pack.join("tiles.png")).expect("written"),
+            ))
+            .read_info()
+            .expect("a png");
+            let mut sheet = vec![0; png.output_buffer_size().expect("small")];
+            let info = png.next_frame(&mut sheet).expect("decoded");
+            assert_eq!((info.width, info.height), (128, 8), "{name}");
+            for (row, (lo, hi)) in (1..=8u8).rev().map(|n| (n + 8, n)).enumerate() {
+                for col in 0..8 {
+                    let shown = (lo | hi) & (0x80 >> col) != 0;
+                    let alpha = sheet[(row * 128 + col) * 4 + 3];
+                    assert_eq!(alpha == 255, shown, "{name}: texel {col},{row}");
+                }
+            }
+
+            write_sheet(&pack.join("tiles.png"), &PAINT.repeat(64));
+            assert!(app.load_hd_pack_from_path(&pack), "{name}: loads");
+            // Armed, with a whole buffer that no frame has filled: the stock picture.
+            assert!(armed(&app), "{name}: the pack");
+            assert_eq!(hd_redraw(&mut app), Some((256, 240)), "{name}");
+            assert_eq!(app.present_hd_tiles.len(), 256 * 240);
+            let frame = app.hd_compositor.as_ref().expect("loaded").frame();
+            assert!(frame == app.present_staging, "{name}: not yet");
+            app.produce_one_frame();
+            assert_eq!(hd_redraw(&mut app), Some((256, 240)), "{name}");
+            let frame = app.hd_compositor.as_ref().expect("loaded").frame();
+            let mut painted = 0;
+            for (px, rec) in app.present_hd_tiles.iter().enumerate() {
+                let was = &app.present_staging[px * 4..px * 4 + 4];
+                let is = &frame[px * 4..px * 4 + 4];
+                if rec.chr_addr == rustynes_core::rustynes_ppu::HD_TILE_NONE {
+                    assert_eq!(is, was, "{name}: pixel {px}");
+                } else {
+                    assert_eq!(is, PAINT, "{name}: pixel {px}");
+                    painted += 1;
+                }
+            }
+            assert!(painted > 20, "{name}: {painted}");
+        }
+        // The redraw needs a window: that it asks, and that both of its branches
+        // show the Builder the frame, is read from the source.
+        let src = include_str!("app.rs");
+        let src = &src[..src.find("\n#[cfg(test)]\nmod tests {").expect("there")];
+        for (what, times) in [
+            ("let hd_active = self.hd_in_use();", 1),
+            ("Self::snapshot_hd_inputs(", 2),
+            ("builder.observe(&self.present_staging", 2),
+            // v3.8.2 (S4.5) — and the pixel inspector, which went away while a
+            // tool panel was open.
+            ("hd_pixel_panel::show(", 2),
+            ("debugger.set_hd_pixel_state(", 2),
+        ] {
+            assert_eq!(src.matches(what).count(), times, "{what}");
+        }
+    }
+
+    /// v3.8.2 — the HD-Pack Builder records the game it was started in: another
+    /// game's tiles stay out of the pack, nothing is lost by the change, and back
+    /// in the first game it goes on.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_hd_pack_builder_records_one_game() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rom = dir.path().join("one.nes");
+        std::fs::write(&rom, one_tile_rom(true)).expect("written");
+        let mut app = test_app(None);
+        app.load_rom_at(&rom, 0);
+        let play = |app: &mut super::App| {
+            for _ in 0..8 {
+                app.produce_one_frame();
+            }
+            hd_redraw(app);
+            app.produce_one_frame();
+            hd_redraw(app);
+            let core = app.emu.lock();
+            let armed = core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry);
+            drop(core);
+            let builder = app.hd_pack_builder.as_ref().expect("kept");
+            (builder.tile_count(), armed)
+        };
+        for _ in 0..8 {
+            app.produce_one_frame();
+        }
+        app.hd_pack_builder_start();
+        assert_eq!(play(&mut app), (1, true));
+        app.load_rom_at(&nestest_path(), 0);
+        assert_eq!(play(&mut app), (1, false), "another game");
+        app.finish_hd_pack(None, false);
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert!(!said.contains("still recording"), "it waits: {said}");
+        app.close_rom();
+        assert_eq!(play(&mut app), (1, false), "no game");
+        app.load_rom_at(&rom, 0);
+        assert!(play(&mut app).1, "the first again");
+        app.load_rom_at(&nestest_path(), 0);
+        app.finish_hd_pack(Some(&dir.path().join("pack")), false);
+        assert!(app.hd_pack_builder.is_none(), "saved from the other game");
     }
 
     /// v3.7.2 — a test-built `App` has no config destination, and the paths

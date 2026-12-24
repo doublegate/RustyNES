@@ -38,6 +38,9 @@ menu bar:
   to Slot 8) used by `F1` / `F4`.
 - **File → Save States → Save to Slot ▸ / Load from Slot ▸** — write or
   read a chosen slot (Slot 1 to Slot 8) without changing the active slot.
+- **File → Save States → Manage States…** — a window with every slot's
+  picture and age. **Save** and **Load** work on that slot; a click on the
+  picture loads it, or saves to it while **Save mode** is ticked.
 
 The file names count from 0, so menu "Slot 1" is `slot0.rns` and "Slot 8"
 is `slot7.rns`.
@@ -158,23 +161,30 @@ machine state into a ring buffer:
 
 When the ring exceeds its byte budget (default 32 MiB), oldest entries
 are evicted first. Orphaned deltas whose keyframe was evicted are
-themselves dropped.
+themselves dropped, and if that empties the history the next capture is a
+full snapshot again.
 
 ### Configuration
 
-Three keys in `[rewind]` in `config.toml`:
+The `[rewind]` table in `config.toml`. A key you leave out is a default:
 
 ```toml
 [rewind]
 enabled = true        # default — set to false to disable rewind entirely
-max_seconds = 60      # default — rewind window length in seconds
+memory_mib = 32       # default — memory the history may use, in MiB (1 to 256)
+max_seconds = 60      # kept for older versions; memory_mib decides
 keyframe_period = 60  # default — one keyframe per second (at NTSC)
 ```
 
 Lowering `keyframe_period` makes step-back faster (less delta work) at
-the cost of memory. Raising it does the opposite. The 32 MiB memory cap
-takes precedence — even if `max_seconds` would otherwise need more,
-oldest frames evict.
+the cost of memory. Raising it does the opposite. When the history
+reaches `memory_mib` the oldest frames go. How long it lasts depends on the
+game: over 31 games 32 MiB held about 6 to 24 minutes, typically 13. That is
+an estimate, not a promise.
+
+Until v3.8.2 the setting was called `max_seconds`, but it never limited the
+time: every value from 3 up gave the same 32 MiB. An existing file keeps
+exactly the memory it had.
 
 ### What gets captured
 

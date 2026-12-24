@@ -989,6 +989,11 @@ impl Ppu {
         self.dot0_replaced = r.u8()? != 0;
 
         // v13: the sprite-limit option's extra sprites for the next line.
+        // What the HD telemetry knew of the tiles being drawn belongs to another
+        // moment: no tile, until the next ones are fetched. The finished picture's
+        // records stay (run-ahead reads them after its restore).
+        #[cfg(feature = "hd-pack")]
+        self.forget_hd_tiles();
         self.spr_extra_count = bounded(
             "spr_extra_count",
             r.u8()?,
