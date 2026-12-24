@@ -14169,6 +14169,8 @@ fn refuse_movie_in_netplay() {
 
 // v3.8.0 (`T-GHOST-RACE`) — the ghost-race handlers, kept out of this file.
 #[cfg(not(target_arch = "wasm32"))]
+mod find_ops;
+#[cfg(not(target_arch = "wasm32"))]
 mod race_ops;
 
 #[cfg(test)]

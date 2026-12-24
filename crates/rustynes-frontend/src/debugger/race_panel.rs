@@ -9,6 +9,7 @@
 //! part is only in a build with the `race-online` feature, and its buttons
 //! appear only once the player has switched it on.
 
+use super::find_view::{FindPanel, FindRequest, FindView};
 use crate::race::{GhostState, RaceEnd, RaceStatus};
 
 /// What the player asked for.
@@ -42,6 +43,8 @@ pub enum RaceRequest {
     LoadMap,
     /// With no map, draw the ghost's whole screen (true) or no ghost.
     WholeScreen(bool),
+    /// Something for "Find my character".
+    Find(FindRequest),
     /// Run a new challenge from a seed (empty: a random one).
     NewSeed {
         /// 16 hex digits, or empty.
@@ -201,6 +204,11 @@ pub struct RaceView {
     pub hz: f64,
     /// The ghost map's name, when the game has one.
     pub map: Option<String>,
+    /// "Find my character".
+    pub find: FindView,
+    /// The ghost on show, or of the next race, is drawn from an answer the player
+    /// gave, which they can take back.
+    pub not_me: bool,
     /// With no map, the ghost's whole screen is asked for.
     pub whole_screen: bool,
     /// With no map, whether the ghost of the race under way is drawn, or of the next
@@ -236,6 +244,7 @@ pub struct RacePanelState {
     goal: String,
     /// The goal last offered by a map, so a new game refreshes the field.
     offered: String,
+    find: FindPanel,
     #[cfg(feature = "race-online")]
     join: String,
     #[cfg(feature = "race-online")]
@@ -282,7 +291,7 @@ pub(super) fn show(
     open: &mut bool,
     state: &mut RacePanelState,
 ) {
-    if state.view.busy {
+    if state.view.busy || state.view.find.is_moving() {
         // The worker's answer arrives between frames; look for it while paused.
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
@@ -309,7 +318,8 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         return;
     }
     let mut ask = None;
-    let mut whole = None;
+    // What is asked for without `button`, which holds `ask`.
+    let mut other = None;
     let mut button = |ui: &mut egui::Ui, enabled: bool, text: &str, r: RaceRequest| {
         if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
             ask = Some(r);
@@ -327,6 +337,11 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     }
     if !view.message.is_empty() {
         ui.label(&view.message);
+    }
+    if view.find.is_open() {
+        // First, so that the question and its answers are on show without scrolling.
+        let find = state.find.show(ui, &view.find, view.hz);
+        other = find.map(RaceRequest::Find);
     }
     let active = view.status.active;
     ui.horizontal_wrapped(|ui| {
@@ -357,11 +372,26 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         let has_last = view.status.last.is_some();
         button(ui, has_last, "Save last run...", RaceRequest::SaveLast);
         button(ui, has_last, "Keep last run", RaceRequest::KeepLast);
+        // Last in the row: when it goes, no other button comes under the pointer, where
+        // a second click would end the run.
+        if view.not_me {
+            let not_me = ui.button("That's not me").on_hover_text(
+                "Hides the ghost, takes back the answer you gave for this game and offers to \
+                 look again. Your run is not affected.",
+            );
+            other = not_me
+                .clicked()
+                .then_some(RaceRequest::Find(FindRequest::NotMe))
+                .or_else(|| other.take());
+        }
     });
 
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         match &view.map {
+            Some(_) if view.not_me => ui
+                .label("The ghost is the character you confirmed.")
+                .on_hover_text("It is hidden wherever it is not certain to be right."),
             Some(name) if name.is_empty() => ui.label("Ghost map loaded."),
             Some(name) => ui.label(format!("Ghost map: {name}")),
             None if view.draws => ui.weak("No ghost map: its whole screen is drawn."),
@@ -378,7 +408,11 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
             .checkbox(&mut on, text)
             .on_hover_text("Right only for a game that does not scroll")
             .changed();
-        whole = changed.then_some(RaceRequest::WholeScreen(on));
+        other = changed.then_some(RaceRequest::WholeScreen(on)).or(other);
+    }
+    if !view.find.is_open() {
+        let find = state.find.show(ui, &view.find, view.hz);
+        other = find.map(RaceRequest::Find).or(other);
     }
 
     if !view.kept.is_empty() {
@@ -459,7 +493,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     }
     #[cfg(not(feature = "race-online"))]
     ui.weak("This build has no online challenges; a daily challenge needs them.");
-    let ask = ask.or(whole);
+    let ask = ask.or(other);
     if ask.is_some() {
         state.request = ask;
     }
@@ -731,6 +765,80 @@ mod tests {
         v.map = Some("Demo".into());
         let t = drawn(v);
         assert!(t.contains("Ghost map: Demo") && !t.contains("enemies too"));
+    }
+
+    /// The way back from a wrong answer is there exactly while a ghost is drawn from
+    /// one, before the race, during it and after.
+    #[test]
+    fn an_answer_can_be_taken_back_from_the_window() {
+        let mut v = ready();
+        v.map = Some("Your character".into());
+        assert!(!drawn(v.clone()).contains("That's not me"));
+        v.not_me = true;
+        for active in [false, true] {
+            v.status.active = active;
+            let t = drawn(v.clone());
+            assert!(t.contains("That's not me") && t.contains("you confirmed"));
+        }
+        let mut v = ready();
+        v.find = FindView::Offer {
+            blocked: None,
+            more: false,
+        };
+        assert!(drawn(v).contains("Find my character"));
+    }
+
+    /// Every answer reaches the app from the whole window, whatever else is on it, with
+    /// the keyboard alone.
+    #[test]
+    fn a_question_in_the_window_is_heard() {
+        let mut view = ready();
+        view.map = Some("Your character".into());
+        view.not_me = true;
+        view.status.active = true;
+        view.find = FindView::Asking {
+            pictures: Vec::new(),
+            more: true,
+            saved: true,
+        };
+        let mut heard = Vec::new();
+        for tabs in 0..16 {
+            let (ctx, mut state) = (egui::Context::default(), RacePanelState::default());
+            state.set(view.clone());
+            let mut keys = vec![None, None];
+            keys.extend(vec![Some(egui::Key::Tab); tabs]);
+            keys.extend([None, Some(egui::Key::Enter)]);
+            for key in keys {
+                let press = |key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let size = egui::vec2(900.0, 1400.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events: key.map(press).into_iter().collect(),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let (mut detached, mut open) = (std::collections::HashSet::new(), true);
+                    show(ui.ctx(), &mut detached, &mut open, &mut state);
+                });
+                out.textures_delta.clear();
+            }
+            heard.extend(state.take_request());
+        }
+        for want in [
+            RaceRequest::Find(FindRequest::Yes),
+            RaceRequest::Find(FindRequest::No),
+            RaceRequest::Find(FindRequest::Cancel),
+            RaceRequest::Find(FindRequest::NotMe),
+            RaceRequest::End,
+        ] {
+            assert!(heard.contains(&want), "{want:?} not in {heard:?}");
+        }
     }
 
     /// A ghost this computer cannot keep up with is said to be hidden.
