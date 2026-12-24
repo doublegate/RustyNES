@@ -146,8 +146,8 @@ type Frame = (Overlay, RamSample);
 /// of the race; that is what it has to ride out a stall.
 const BLOCKS_AHEAD: usize = 4;
 
-/// How long the worker sleeps after every frame it makes, about a fiftieth of the
-/// time the frame took. A thread at real-time priority (`raise_ghost_priority`)
+/// How long a real-time worker sleeps after every frame it makes, about a fiftieth
+/// of the time the frame took. A thread at real-time priority (`raise_ghost_priority`)
 /// that runs on without a blocking system call for longer than `RLIMIT_RTTIME`,
 /// often 200 ms on a desktop set up for audio, gets the whole process killed.
 const BREATH: Duration = Duration::from_micros(100);
@@ -324,10 +324,12 @@ impl Console {
     }
 
     /// The worker: make blocks until the run ends or the race has gone.
-    fn work(mut self, blocks: &SyncSender<Block>, spares: &Receiver<Overlay>) {
+    fn work(mut self, blocks: &SyncSender<Block>, spares: &Receiver<Overlay>, real_time: bool) {
         loop {
             let block = self.block(|| {
-                std::thread::sleep(BREATH);
+                if real_time {
+                    std::thread::sleep(BREATH);
+                }
                 spares.try_recv().unwrap_or_default()
             });
             let last = block.end.is_some();
@@ -396,8 +398,8 @@ impl Ghost {
             .spawn(move || {
                 #[cfg(test)]
                 super::record::set_interval(every);
-                super::raise_priority();
-                console.work(&send, &used);
+                let real_time = super::raise_priority();
+                console.work(&send, &used, real_time);
             })
             .map_err(|e| format!("the ghost could not be started: {e}"))?;
         Ok(Self::over(blocks, spares, gone))

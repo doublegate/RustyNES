@@ -116,14 +116,16 @@ use record::{Checkpoints, RunRecord, interval};
 /// Ask for a priority just below the emulation thread's for the calling thread. The
 /// ghost has to be made as reliably as the game it is raced against; without this a
 /// busy machine starves it first. It works without a pause until its queue is full,
-/// so only where that leaves most of the machine to everything else.
+/// so only where that leaves most of the machine to everything else. Returns whether
+/// the thread is now real-time.
 #[cfg_attr(not(feature = "emu-thread"), allow(clippy::missing_const_for_fn))]
-fn raise_priority() {
+fn raise_priority() -> bool {
     // Not in tests, which run many ghosts at once beside each other.
     #[cfg(feature = "emu-thread")]
     if !cfg!(test) && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
-        crate::emu_thread::raise_ghost_priority();
+        return crate::emu_thread::raise_ghost_priority();
     }
+    false
 }
 
 fn discard_audio(nes: &mut Nes, sink: &mut Vec<f32>) {

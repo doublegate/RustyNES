@@ -1185,27 +1185,32 @@ fn elevate_thread_priority() {}
 /// wins wherever the two have to share a core, and other programs do not starve the
 /// ghost first. Silent, because a race can be started again every few seconds.
 ///
-/// The caller must sleep every few milliseconds: see `BREATH` in `race/ghost.rs`.
+/// Returns whether the thread is now real-time. If it is, the caller must sleep every
+/// few milliseconds: see `BREATH` in `race/ghost.rs`.
 ///
 /// Only on Linux, where there is a step in between. On Windows and macOS the
 /// thread keeps the normal priority, which is the next one below.
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
-pub(crate) fn raise_ghost_priority() {
+pub(crate) fn raise_ghost_priority() -> bool {
     let param = libc::sched_param { sched_priority: 4 };
     // SAFETY: both act on the CALLING thread (pid/who 0) with valid arguments, read
     // `param`, which outlives the call, and return an error code; refused, the
     // thread stays as it was.
     unsafe {
-        if libc::sched_setscheduler(0, libc::SCHED_RR, &raw const param) != 0 {
+        let real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const param) == 0;
+        if !real_time {
             libc::setpriority(libc::PRIO_PROCESS, 0, -8);
         }
+        real_time
     }
 }
 
 /// See the Linux variant.
 #[cfg(not(target_os = "linux"))]
-pub(crate) const fn raise_ghost_priority() {}
+pub(crate) const fn raise_ghost_priority() -> bool {
+    false
+}
 
 #[cfg(test)]
 mod tests {
