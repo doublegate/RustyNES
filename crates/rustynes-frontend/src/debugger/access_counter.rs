@@ -65,6 +65,8 @@ pub struct MemoryAccessCounter {
     counters: Box<[AddressCounters; 0x10000]>,
     /// Whether tracking is enabled (arms the core's access + exec logs).
     enabled: bool,
+    /// The Memory window is open: see [`Self::set_window_open`].
+    window_open: bool,
     /// Total uninitialized reads observed since the last reset (a quick
     /// summary for the UI).
     uninit_total: u32,
@@ -80,6 +82,7 @@ impl Default for MemoryAccessCounter {
                 .try_into()
                 .expect("0x10000-element vec converts to the fixed array"),
             enabled: false,
+            window_open: false,
             uninit_total: 0,
         }
     }
@@ -98,17 +101,27 @@ impl MemoryAccessCounter {
         self.enabled = on;
     }
 
+    /// The Memory window has been opened or closed (v3.8.2): nothing is counted
+    /// while it is closed. Opened again with tracking on, the counts start
+    /// afresh: a byte written meanwhile would otherwise read as uninitialised.
+    pub fn set_window_open(&mut self, open: bool) {
+        if open && !self.window_open && self.enabled {
+            self.reset();
+        }
+        self.window_open = open;
+    }
+
     /// Whether the counter wants the core's per-frame access log armed.
     #[must_use]
     pub const fn wants_access_log(&self) -> bool {
-        self.enabled
+        self.enabled && self.window_open
     }
 
     /// Whether the counter wants the core's per-frame exec log armed (for the
     /// per-address execute counts).
     #[must_use]
     pub const fn wants_exec_log(&self) -> bool {
-        self.enabled
+        self.enabled && self.window_open
     }
 
     /// The counters for a single address.
@@ -140,7 +153,7 @@ impl MemoryAccessCounter {
     /// the frame's end stamp is the available approximation — sufficient for the
     /// "recently touched" UI sort).
     pub fn replay_frame(&mut self, nes: &Nes) {
-        if !self.enabled {
+        if !self.wants_access_log() {
             return;
         }
         let stamp = nes.cpu_snapshot().cycles;
@@ -266,10 +279,30 @@ mod tests {
     #[test]
     fn enabling_arms_logs() {
         let mut c = MemoryAccessCounter::default();
+        c.set_window_open(true);
         c.set_enabled(true);
         assert!(c.enabled());
         assert!(c.wants_access_log());
         assert!(c.wants_exec_log());
+    }
+
+    /// v3.8.2 — nothing is counted with the window closed, and opened again the
+    /// counts start afresh: a byte written meanwhile would read as uninitialised.
+    #[test]
+    fn a_closed_window_counts_nothing_and_an_opened_one_starts_afresh() {
+        let mut c = MemoryAccessCounter::default();
+        c.set_window_open(true);
+        c.set_enabled(true);
+        c.counters[0x0010].reads = 5;
+        c.set_window_open(true);
+        assert_eq!(c.at(0x0010).reads, 5, "still open: nothing happened");
+        c.set_window_open(false);
+        assert!(c.enabled(), "the tick stays");
+        assert!(!c.wants_access_log() && !c.wants_exec_log());
+        assert_eq!(c.at(0x0010).reads, 5, "what was gathered stays");
+        c.set_window_open(true);
+        assert!(c.wants_access_log());
+        assert_eq!(c.at(0x0010).reads, 0);
     }
 
     #[test]

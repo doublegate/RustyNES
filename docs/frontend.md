@@ -2213,6 +2213,27 @@ AccuracyCoin are unaffected):
   register reads (`$2000-$3FFF`); each record now carries the accessed byte. Backed
   by the same `debug-hooks` event log (output-only, per-frame reset).
 
+**A recording stops when its window is closed (v3.8.2, S3.5,
+`debugger/recordings.rs`).** Until then a window opened once could go on costing
+every frame for the rest of the session: Pixel Provenance, Audio Provenance, the
+Event Viewer (and the PPU window's Scanline tab, which shares its log), the Trace
+Logger, the profiler, the Memory window's heatmap and access counters and the Watch
+window's lists all kept their core recording on, and the execution and interrupt
+logs the CPU window's call stack uses could not be switched off at all, because the
+pump only ever added to them. Now the overlay compares the windows that are open
+with what it settled last and switches off what belongs to the ones that closed: at
+the end of the egui pass that closed them, or in the pump after the next frame. A
+recording two windows share stops with the second. What was gathered stays, and so
+do the settings; the access counters start afresh, because a byte written while
+nobody counted would read as uninitialised. Two things go on with their window
+closed, on purpose: a CPU breakpoint, which stops the game, and the performance log,
+which is a file.
+
+The per-frame execution, access and interrupt logs have two owners, the debugger's
+windows and a running Lua script. Each used to write the switches for itself, so a
+script with no `onExec` switched off the log a Watch breakpoint needed. Each now
+writes both needs (`LogNeeds`).
+
 ### v1.4.0 Workstream D — symbol loading + event breakpoints
 
 These extend the existing devtools; both are output-only and live behind the

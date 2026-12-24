@@ -152,6 +152,13 @@ for the full flow.
 
 ## Notes on panel behavior
 
+- **Closing a window stops its recording.** The Trace Logger, the Event Viewer,
+  Pixel and Audio Provenance, the profiler, the Memory heatmap and access counters
+  and the Watch lists record only while their window is open, because each of them
+  costs time on every frame. Move or detach the window if you want it out of the
+  way; what it has recorded is still there when you open it again, except that a
+  profile ends and the access counts start afresh. CPU breakpoints stop the game
+  whether or not a window is open.
 - The inspection panels are **read-only**: opening, closing, or
   interacting with them never advances emulator-visible state. Snapshot
   APIs are designed so the inspection methods only peek; the determinism

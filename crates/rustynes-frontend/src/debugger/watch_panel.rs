@@ -137,6 +137,10 @@ struct HitRec {
 pub struct WatchPanelState {
     /// Master arm switch — when off, the pump does nothing (logs stay disarmed).
     armed: bool,
+    /// The window is open (v3.8.2). Everything here only fills the window's lists
+    /// (nothing in it stops the game), so with it closed the pump does nothing
+    /// either, and the lists go on from there when it is opened again.
+    window_open: bool,
     breakpoints: Vec<CondBreakpoint>,
     watchpoints: Vec<Watchpoint>,
     watch_rows: Vec<WatchRow>,
@@ -165,6 +169,7 @@ impl Default for WatchPanelState {
     fn default() -> Self {
         Self {
             armed: true,
+            window_open: false,
             breakpoints: Vec::new(),
             watchpoints: Vec::new(),
             watch_rows: Vec::new(),
@@ -286,11 +291,21 @@ impl WatchPanelState {
             wp.hits = 0;
         }
     }
+    /// Whether anything is evaluated: switched on, with the window open.
+    const fn active(&self) -> bool {
+        self.armed && self.window_open
+    }
+
+    /// The window has been opened or closed (see the field).
+    pub const fn set_window_open(&mut self, open: bool) {
+        self.window_open = open;
+    }
+
     /// `true` when any breakpoint or watchpoint exists (used to decide whether
     /// the per-frame exec/access logs must be armed).
     #[must_use]
     pub fn needs_exec_log(&self) -> bool {
-        self.armed
+        self.active()
             && (self.breakpoints.iter().any(|b| b.enabled)
                 || self
                     .watchpoints
@@ -302,7 +317,7 @@ impl WatchPanelState {
     /// `true` when any read/write watchpoint exists (needs the bus-access log).
     #[must_use]
     pub fn needs_access_log(&self) -> bool {
-        self.armed
+        self.active()
             && self
                 .watchpoints
                 .iter()
@@ -317,14 +332,11 @@ impl WatchPanelState {
     /// Purely observational: it only *reads* `nes`, exactly like the Lua
     /// `onExec` / `onRead` / `onWrite` replay (ADR 0010).
     pub fn pump(&mut self, nes: &mut Nes) {
-        // Arm / disarm the core's per-frame logs for the NEXT frame based on
-        // what the active tools need (mirrors the scripting engine's policy).
+        // The logs for the NEXT frame are switched by the overlay, for all its
+        // readers at once (`DebuggerOverlay::log_needs`, v3.8.2).
         let want_exec = self.needs_exec_log();
         let want_access = self.needs_access_log();
-        nes.set_exec_logging(want_exec || nes.exec_logging());
-        nes.set_access_logging(want_access);
-
-        if !self.armed {
+        if !self.active() {
             return;
         }
 
@@ -1110,6 +1122,7 @@ mod tests {
     #[test]
     fn needs_logs_reflect_active_tools() {
         let mut s = WatchPanelState::default();
+        s.set_window_open(true);
         assert!(!s.needs_exec_log());
         assert!(!s.needs_access_log());
 
@@ -1124,6 +1137,13 @@ mod tests {
         s.bp_lo_text = "$8000".to_string();
         add_breakpoint(&mut s);
         assert!(s.needs_exec_log());
+
+        // Close the window (v3.8.2) → nothing is needed, and the lists are kept.
+        s.set_window_open(false);
+        assert!(!s.needs_exec_log());
+        assert!(!s.needs_access_log());
+        s.set_window_open(true);
+        assert!(s.needs_exec_log() && s.needs_access_log());
 
         // Disarm → nothing is needed.
         s.armed = false;

@@ -7084,6 +7084,16 @@ impl App {
         }
     }
 
+    /// The per-frame logs `engine`'s registered callbacks need of the core.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    fn script_log_needs(engine: &rustynes_script::ScriptEngine) -> crate::debugger::LogNeeds {
+        crate::debugger::LogNeeds {
+            exec: engine.needs_exec_log(),
+            access: engine.needs_access_log(),
+            interrupt: engine.needs_interrupt_log(),
+        }
+    }
+
     /// v1.1.0 beta.3 (Workstream E, T-110-E5) — pump the Lua engine once this
     /// redraw: handle a console action, then (if a script is loaded) run its
     /// callbacks against the live `Nes` under the emu lock and apply the
@@ -7170,6 +7180,10 @@ impl App {
         // path does NOT clear the latch), so the check never perturbs the
         // deterministic run.
         let mut sprite0_hit_frame: Option<usize> = None;
+        let debugger_logs = self
+            .debugger
+            .as_ref()
+            .map_or_default(DebuggerOverlay::log_needs);
         {
             let mut guard = self.emu.lock_timed(lock_wait);
             // Read the movie flags before the `nes` borrow — a `MutexGuard`
@@ -7186,11 +7200,11 @@ impl App {
             // need. The exec log is independent of the Trace Logger panel's
             // `set_trace_enabled`, so scripting never fights the user's trace
             // setting (Copilot #48).
-            nes.set_exec_logging(engine.needs_exec_log());
-            nes.set_access_logging(engine.needs_access_log());
-            // T-110-E1 — the interrupt-service log for the Lua onNmi/onIrq
-            // callbacks (independent of the access / exec logs).
-            nes.set_interrupt_logging(engine.needs_interrupt_log());
+            // T-110-E1 — and the interrupt-service log for onNmi/onIrq.
+            //
+            // v3.8.2 — with what the debugger's windows need of the same logs: a
+            // script without an onExec used to switch the Watch window's off.
+            Self::script_log_needs(engine).or(debugger_logs).apply(nes);
             if let Err(e) = engine.on_frame(nes) {
                 err = Some(e.to_string());
             }
@@ -7334,17 +7348,18 @@ impl App {
     fn pump_watchpoints_locked(
         debugger: Option<&mut DebuggerOverlay>,
         emu: &mut crate::emu::EmuCore,
+        script: crate::debugger::LogNeeds,
     ) -> (bool, bool) {
         let Some(dbg) = debugger else {
             return (false, false);
         };
-        if !dbg.wants_emu_pump() {
+        if !dbg.wants_emu_pump(script) {
             return (false, false);
         }
         let Some(nes) = emu.nes.as_mut() else {
             return (false, false);
         };
-        dbg.pump_watchpoints(nes);
+        dbg.pump_watchpoints(nes, script);
         (dbg.take_step_satisfied(), dbg.step_pending())
     }
 
@@ -9910,8 +9925,12 @@ impl App {
             // redraw. Once per produced frame is also the correct cadence: at
             // divisor 2 the old redraw-path call replayed each frame's logs
             // twice.
+            #[cfg(feature = "scripting")]
+            let script_logs = self.script.as_ref().map_or_default(Self::script_log_needs);
+            #[cfg(not(feature = "scripting"))]
+            let script_logs = crate::debugger::LogNeeds::default();
             let (step_satisfied, step_still_pending) =
-                Self::pump_watchpoints_locked(self.debugger.as_mut(), emu);
+                Self::pump_watchpoints_locked(self.debugger.as_mut(), emu, script_logs);
             // v2.8.0 Phase 3 — feed the run-ahead budget throttle. Keyed off
             // the median (steady-state) produce cost, not the p95 tail (which
             // on the emu thread is OS-deschedule noise, not run-ahead cost).

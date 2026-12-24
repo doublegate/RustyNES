@@ -192,6 +192,8 @@ pub struct MemoryPanelState {
     frozen: HashMap<u16, u8>,
     /// Whether the access-type heatmap is enabled (arms the core access log).
     heatmap: bool,
+    /// The window is open: see [`Self::set_window_open`].
+    window_open: bool,
     /// Last frame's per-address access flags (CPU domain; `$0000-$FFFF`).
     access: HashMap<u16, AccessFlags>,
     /// Find: the hex byte-sequence search box + the last status line.
@@ -211,6 +213,7 @@ impl Default for MemoryPanelState {
             rom_patch: RomPatchInfo::default(),
             frozen: HashMap::new(),
             heatmap: false,
+            window_open: false,
             access: HashMap::new(),
             find_text: String::new(),
             find_status: None,
@@ -226,7 +229,13 @@ impl MemoryPanelState {
     /// Whether the heatmap wants the core's per-frame access log armed.
     #[must_use]
     pub const fn wants_access_log(&self) -> bool {
-        self.heatmap
+        self.heatmap && self.window_open
+    }
+
+    /// The window has been opened or closed (v3.8.2): the heatmap is for looking
+    /// at, and is not kept up while it is closed.
+    pub const fn set_window_open(&mut self, open: bool) {
+        self.window_open = open;
     }
 
     /// Drop every freeze on a ROM change.
@@ -264,7 +273,7 @@ impl MemoryPanelState {
     /// Refresh the heatmap from the just-finished frame's access log. Called by
     /// the app's per-frame pump under the emu lock (observational; reads only).
     pub fn refresh_heatmap(&mut self, nes: &Nes) {
-        if !self.heatmap {
+        if !self.wants_access_log() {
             if !self.access.is_empty() {
                 self.access.clear();
             }
@@ -752,6 +761,20 @@ mod tests {
         assert_eq!(cheats[0].compare, None);
         assert_eq!(cheats[1].address, 0x0300);
         assert_eq!(cheats[1].value, 0x63);
+    }
+
+    /// v3.8.2 — the heatmap is kept up only while there is a window to see it in.
+    #[test]
+    fn the_heatmap_wants_the_log_only_while_the_window_is_open() {
+        let mut s = MemoryPanelState {
+            heatmap: true,
+            ..Default::default()
+        };
+        assert!(!s.wants_access_log());
+        s.set_window_open(true);
+        assert!(s.wants_access_log());
+        s.set_window_open(false);
+        assert!(!s.wants_access_log());
     }
 
     #[test]
