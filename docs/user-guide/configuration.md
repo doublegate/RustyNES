@@ -1,7 +1,9 @@
 # Configuration
 
 RustyNES reads a single TOML file on startup. Missing keys fall back
-to documented defaults, in every table since v3.8.2; a missing file is
+to documented defaults, in every table since v3.8.2, except in an entry of
+your own that means nothing without them (a saved palette, a latency
+measurement; [below](#reload-behavior)); a missing file is
 treated as "all defaults". A
 parse error logs a warning to stderr and the in-process config falls
 back to defaults — your save data is unaffected.
@@ -362,10 +364,11 @@ Input panel's **Export config…** writes a copy to a file you choose.
 Before each save the previous file is kept as `config.toml.bak` (see
 [File locations](./file-locations.md#config-directory)).
 
-A saved palette or latency measurement with a mistake in it is not used, and it
-stays in the file as you wrote it; the status bar says how many there are, and
-the log names each one. A file that cannot be read at all is kept as
-`config.toml.corrupt.bak`, and the settings start from their defaults.
+A saved palette, shader preset or latency measurement with a mistake in it, or
+without a value it needs, is not used, and its values stay in the file; the
+status bar says how many there are, and the log names each one. A file that cannot be read
+at all is kept as `config.toml.corrupt.bak`, and the settings start from their
+defaults.
 
 ## Backing up your config
 

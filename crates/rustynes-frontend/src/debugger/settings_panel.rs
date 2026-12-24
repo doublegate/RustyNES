@@ -1027,6 +1027,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                 if ui.button(crate::t!(SetSaveAs)).clicked() {
                     let name = state.palette_editor.name_input.trim().to_string();
                     if !name.is_empty() {
+                        config.replaced("palettes", &name);
                         config.graphics.palettes.palettes.insert(
                             name.clone(),
                             CustomPalette::from_base(state.palette_editor.working),
@@ -1325,6 +1326,7 @@ pub fn shader_stack_section(
                 if ui.button(crate::t!(SetSavePreset)).clicked() {
                     let name = state.preset_name_input.trim().to_string();
                     if !name.is_empty() {
+                        config.replaced("presets", &name);
                         config
                             .graphics
                             .shader_presets

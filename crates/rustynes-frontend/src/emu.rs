@@ -1334,6 +1334,7 @@ impl EmuCore {
         self.game_correction_default = nes.coherent_midline_copy();
         self.dual = None;
         self.nes = Some(nes);
+        self.leave_split_frame();
         // v3.8.2 (S3.1) — a new console starts with the HD telemetry on.
         #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
         self.set_hd_capture(self.hd_capture);
@@ -1452,6 +1453,7 @@ impl EmuCore {
         }
         self.nes = None;
         self.dual = Some(dual);
+        self.leave_split_frame();
     }
 
     /// v2.9.9 (NF-22) — run `f` on every loaded console: the single console,
@@ -1545,6 +1547,7 @@ impl EmuCore {
         // viewer's input log continues from; start a fresh timeline.
         if restored.is_ok() {
             self.history.clear();
+            self.leave_split_frame();
         }
         restored
     }
@@ -1598,6 +1601,7 @@ impl EmuCore {
         }
         self.nes = None;
         self.dual = None;
+        self.leave_split_frame();
         self.mapper_name.clear();
         // v3.5.0 — the speedrun timer and the memory-export block describe
         // the game that just went away: drop its timer and publish "no game"
@@ -2584,7 +2588,10 @@ impl EmuCore {
                 // the core always turns it on, whatever features are chosen.
                 .filter(|(frame, _)| nes.is_mid_frame() && nes.frame() == *frame);
             // A recording branched off at the stop starts here, inside the frame,
-            // and holds no input yet: the rest of the frame is its first.
+            // and holds no input yet: the rest of the frame is its first. Its input
+            // is the one the frame began with, not what is held now: the game may
+            // have latched or read that already, and a movie has one input for a
+            // frame. So it is applied before the hook below records it.
             let branched = resumed.is_some() && self.movie.is_recording_unstarted();
             if let Some((_, input)) = resumed
                 && self.movie.mode() != crate::movie_ui::MovieMode::Idle
@@ -3435,6 +3442,16 @@ impl EmuCore {
     #[must_use]
     pub const fn stopped_in_a_frame(&self) -> bool {
         self.split_frame.is_some()
+    }
+
+    /// The machine leaves the frame a breakpoint split (a reset, a loaded state,
+    /// another game): what comes next is no rest of it.
+    // `const` only in a build without `av-record`.
+    #[allow(clippy::missing_const_for_fn)]
+    pub(crate) fn leave_split_frame(&mut self) {
+        self.split_frame = None;
+        #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+        self.av_split_audio.clear();
     }
 
     /// v3.8.0 — how many consoles have been installed or closed.
@@ -4462,13 +4479,10 @@ mod tests {
         );
     }
 
-    /// v3.8.2 — a frame that a breakpoint splits in two calls is one frame of a
-    /// movie: a recording holds one input for it, the one it began with, and
-    /// playback uses one. Recorded and played with and without a stop, the movie
-    /// and the machine come out the same.
+    /// A game that reads the pad and nothing else, stopped at C00A between the
+    /// latch and the read.
     #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn a_split_frame_is_one_frame_of_a_movie() {
+    fn pad_reading_rom() -> Vec<u8> {
         // C000: strobe the pad, read it once, add A to $10, again.
         let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
         let mut prg = vec![0xEAu8; 0x4000];
@@ -4479,6 +4493,17 @@ mod tests {
         prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
         rom.extend_from_slice(&prg);
         rom.resize(rom.len() + 0x2000, 0);
+        rom
+    }
+
+    /// v3.8.2 — a frame that a breakpoint splits in two calls is one frame of a
+    /// movie: a recording holds one input for it, the one it began with, and
+    /// playback uses one. Recorded and played with and without a stop, the movie
+    /// and the machine come out the same.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_is_one_frame_of_a_movie() {
+        let rom = pad_reading_rom();
         // One frame, held `buttons`; with `split`, stopped in it and resumed with
         // other buttons held, as a player at the debugger may.
         let frame = |core: &mut EmuCore, buttons: Buttons, split: bool| {
@@ -4597,28 +4622,63 @@ mod tests {
         }
     }
 
+    /// A loaded state, a reset or another game ends the frame a breakpoint split,
+    /// also if the console stands inside a frame of the same number again.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_ends_with_a_loaded_state_or_another_game() {
+        type Leave = fn(&mut EmuCore, &[u8]);
+        let ways: [(&str, Leave); 3] = [
+            ("a state", |c, state| c.restore_state_blob(state).unwrap()),
+            ("a game", |c, _| {
+                c.set_nes(Nes::from_rom(&pad_reading_rom()).unwrap());
+            }),
+            ("no game", |c, _| c.clear_rom()),
+        ];
+        for (what, leave) in ways {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&pad_reading_rom()).unwrap());
+            let (_, state) = core.save_state_blob().unwrap();
+            core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+            // The first call after power-on runs nothing.
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            assert!(core.stopped_in_a_frame());
+            leave(&mut core, &state);
+            assert!(!core.stopped_in_a_frame(), "{what}");
+        }
+    }
+
     /// A recording branched off at a breakpoint starts inside the frame: the rest
     /// of that frame is its first, with an input of its own.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_movie_branched_at_a_breakpoint_has_its_first_frame() {
         let mut core = EmuCore::new();
-        core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
-        let inputs = quiet_inputs();
+        core.nes = Some(Nes::from_rom(&pad_reading_rom()).unwrap());
+        // The player holds A as the frame begins and B from the stop on.
+        let mut inputs = quiet_inputs();
+        inputs.buttons[0] = Buttons::A;
         for _ in 0..3 {
+            core.latch(&inputs);
             core.produce_one_frame(&inputs, &mut no_sinks());
         }
-        core.nes.as_mut().unwrap().add_breakpoint(0xC005);
+        core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+        core.latch(&inputs);
         let fx = core.produce_one_frame(&inputs, &mut no_sinks());
         assert!(fx.break_stop().is_some());
         core.nes.as_mut().unwrap().clear_breakpoints();
         let EmuCore { movie, nes, .. } = &mut core;
         movie.start_recording_branch(nes.as_mut().unwrap(), true);
+        inputs.buttons[0] = Buttons::B;
         for _ in 0..5 {
+            core.latch(&inputs);
             core.produce_one_frame(&inputs, &mut no_sinks());
         }
         let movie = core.movie.finish_recording().expect("recorded");
-        assert_eq!(movie.len(), 5);
+        let held: Vec<Buttons> = movie.frames.iter().map(|f| f.p1).collect();
+        assert_eq!(held[0], Buttons::A, "the frame's own");
+        assert_eq!(held[1..], [Buttons::B; 4]);
         let end = core.nes.as_ref().unwrap().snapshot();
         let EmuCore { movie: ui, nes, .. } = &mut core;
         ui.start_playback(nes.as_mut().unwrap(), movie)

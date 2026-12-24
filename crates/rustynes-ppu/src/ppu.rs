@@ -2885,6 +2885,13 @@ impl Ppu {
             return;
         }
         self.hd_tile_source = Self::blank_hd_frame();
+        self.forget_hd_tiles();
+    }
+
+    /// Forget what the HD telemetry knows of the tiles being drawn, until the next
+    /// ones are fetched. The picture's records are not touched.
+    #[cfg(feature = "hd-pack")]
+    pub(crate) fn forget_hd_tiles(&mut self) {
         self.hd_bg_addr_latch = HD_TILE_NONE;
         self.hd_bg_addr_cur = HD_TILE_NONE;
         self.hd_bg_addr_next = HD_TILE_NONE;
@@ -9306,12 +9313,16 @@ mod tests {
         p.hd_bg_addr_cur = 0x0020;
         p.hd_bg_addr_next = 0x0030;
         p.hd_spr_addr = [0x0040; 8];
+        p.hd_spr_idx = [4; 8];
+        p.hd_bg_idx_cur = 2;
         p.hd_extra.push((0x0050, 5));
         p.hd_tile_source[7].chr_addr = 0x0060;
         p.restore(&state).unwrap();
         let bg = [p.hd_bg_addr_latch, p.hd_bg_addr_cur, p.hd_bg_addr_next];
         assert_eq!(bg, [HD_TILE_NONE; 3]);
         assert_eq!(p.hd_spr_addr, [HD_TILE_NONE; 8]);
+        assert_eq!(p.hd_spr_idx, [HD_CHR_RAM; 8]);
+        assert_eq!(p.hd_bg_idx_cur, HD_CHR_RAM);
         assert_eq!(p.hd_extra, [] as [(u16, u32); 0]);
         assert_eq!(p.hd_tile_source[7].chr_addr, 0x0060);
     }

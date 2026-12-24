@@ -993,13 +993,7 @@ impl Ppu {
         // moment: no tile, until the next ones are fetched. The finished picture's
         // records stay (run-ahead reads them after its restore).
         #[cfg(feature = "hd-pack")]
-        {
-            self.hd_bg_addr_latch = crate::ppu::HD_TILE_NONE;
-            self.hd_bg_addr_cur = crate::ppu::HD_TILE_NONE;
-            self.hd_bg_addr_next = crate::ppu::HD_TILE_NONE;
-            self.hd_spr_addr = [crate::ppu::HD_TILE_NONE; 8];
-            self.hd_extra.clear();
-        }
+        self.forget_hd_tiles();
         self.spr_extra_count = bounded(
             "spr_extra_count",
             r.u8()?,

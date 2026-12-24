@@ -791,7 +791,9 @@ pub struct PadBindings {
 /// that lacks a key means nothing without it (a palette with no colours, a
 /// measurement with no number); it is left out, and the file is still read.
 /// [`Config::from_text`] logs it and keeps it for the next save.
-fn entries_that_load<'de, D, T>(from: D) -> Result<std::collections::BTreeMap<String, T>, D::Error>
+pub(crate) fn entries_that_load<'de, D, T>(
+    from: D,
+) -> Result<std::collections::BTreeMap<String, T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned,
@@ -2896,6 +2898,10 @@ impl Config {
         let mut cfg: Self = toml::from_str(text)?;
         let file: toml::Table = toml::from_str(text)?;
         cfg.keep_unread::<CustomPalette>(&file, &["graphics", "palettes", "palettes"]);
+        cfg.keep_unread::<crate::shader_pass::ShaderStackConfig>(
+            &file,
+            &["graphics", "shader_presets", "presets"],
+        );
         cfg.keep_unread::<RememberedLatency>(&file, &["input", "latency_reports"]);
         Ok(cfg)
     }
@@ -2922,6 +2928,14 @@ impl Config {
                 self.unread.push((table, name.clone(), entry.clone()));
             }
         }
+    }
+
+    /// The player saved an entry of their own under `name` in the list that ends in
+    /// `list`: what could not be read there is replaced, and does not come back
+    /// when the new one is deleted.
+    pub(crate) fn replaced(&mut self, list: &str, name: &str) {
+        self.unread
+            .retain(|(table, unread, _)| table.last() != Some(&list) || unread != name);
     }
 
     /// How many entries of the file could not be read.
@@ -4634,6 +4648,12 @@ sample_rate = 48000
             .palettes
             .palettes
             .insert("mine".into(), CustomPalette::from_base([[1, 2, 3]; 64]));
+        let (_, stack) = crate::shader_pass::ShaderPresetBank::builtins().remove(0);
+        full.graphics.shader_stack = stack.clone();
+        full.graphics
+            .shader_presets
+            .presets
+            .insert("mine".into(), stack);
         let text = toml::to_string(&full).unwrap();
         let table: toml::Table = toml::from_str(&text).unwrap();
         let mut keys = Vec::new();
@@ -4652,12 +4672,16 @@ sample_rate = 48000
             }
         }
         assert_eq!(refused, [""; 0]);
-        // What does change the config: this test's own two entries, which go when a
-        // key of theirs does, and two keys whose absence says how old a file is.
+        // What does change the config: this test's own entries, which go or change
+        // when a key of theirs goes, and two keys whose absence says how old a file is.
         moved.retain(|key| {
-            !["graphics.palettes", "input.latency_reports"]
-                .iter()
-                .any(|own| key.starts_with(own) || own.starts_with(&format!("{key}.")))
+            ![
+                "graphics.palettes",
+                "graphics.shader_",
+                "input.latency_reports",
+            ]
+            .iter()
+            .any(|own| key.starts_with(own) || own.starts_with(&format!("{key}.")))
         });
         assert_eq!(
             moved,
@@ -4697,6 +4721,14 @@ sample_rate = 48000
             .as_table_mut()
             .unwrap()
             .insert("latency_reports".into(), reports.into());
+        let preset: toml::Value = toml::from_str::<toml::Table>("passes = \"crt\"\n")
+            .unwrap()
+            .into();
+        let bank: toml::Table = std::iter::once(("typo".to_owned(), preset.clone())).collect();
+        file["graphics"].as_table_mut().unwrap().insert(
+            "shader_presets".into(),
+            toml::Table::from_iter([("presets".to_owned(), bank.into())]).into(),
+        );
         fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
 
         // Twice: what was written back is read, and kept, again.
@@ -4709,6 +4741,10 @@ sample_rate = 48000
             let saved: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
             assert_eq!(saved["graphics"]["palettes"]["palettes"]["typo"], typo);
             assert_eq!(saved["input"]["latency_reports"]["a game"], wrong);
+            assert_eq!(
+                saved["graphics"]["shader_presets"]["presets"]["typo"],
+                preset
+            );
             assert_eq!(saved["input"]["run_ahead"].as_integer(), Some(2));
         }
         let mut cfg = Config::load_from(&path).unwrap();
@@ -4719,6 +4755,14 @@ sample_rate = 48000
         cfg.save_to(&path).unwrap();
         let cfg = Config::load_from(&path).unwrap();
         assert_eq!(cfg.graphics.palettes.palettes["typo"], good);
+
+        // Replaced and then deleted in one session: neither comes back.
+        fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+        let mut cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.unread_entries(), 3);
+        cfg.replaced("palettes", "typo");
+        assert_eq!(cfg.unread_entries(), 2, "the preset of that name stays");
+        assert!(!cfg.to_text().unwrap().contains("colours"));
     }
 
     /// Any one key of `[rewind]` may stand alone, and its budget is what it says.

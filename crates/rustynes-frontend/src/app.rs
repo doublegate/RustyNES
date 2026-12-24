@@ -3237,12 +3237,15 @@ impl App {
                 Err(e) => {
                     // v3.8.2 — the game's next disk write replaces it, so keep it.
                     let kept = match crate::atomic_write::set_aside(&path, &saved) {
-                        Ok(()) => "kept beside it".to_owned(),
+                        Ok(()) => "a copy is kept beside it".to_owned(),
                         Err(e) => format!("could NOT keep a copy: {e}"),
                     };
                     eprintln!(
                         "rustynes: FDS save corrupt ({e}), {kept}; falling back to the pristine disk"
                     );
+                    self.ui.set_status(StatusMessage::error(format!(
+                        "The disk save could not be read; the game starts from the original disk ({kept})"
+                    )));
                 }
             }
         }
@@ -6491,6 +6494,7 @@ impl App {
     fn do_reset(&mut self) {
         {
             let mut guard = self.emu.lock();
+            guard.leave_split_frame();
             if let Some(nes) = guard.nes.as_mut() {
                 nes.reset();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
@@ -8693,6 +8697,7 @@ impl App {
         {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
+            emu.leave_split_frame();
             if let Some(nes) = emu.nes.as_mut() {
                 nes.power_cycle();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
@@ -14108,6 +14113,37 @@ mod tests {
             .join("../../tests/roms/nestest/nestest.nes")
     }
 
+    /// A reset or a power cycle ends the frame a breakpoint split.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_ends_with_a_reset() {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..4].copy_from_slice(&[0xEA, 0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        for again in [super::App::do_reset, super::App::do_power_cycle] {
+            let mut app = test_app(None);
+            let inputs = app.frame_inputs();
+            {
+                let mut core = app.emu.lock();
+                core.set_nes(Nes::from_rom(&rom).unwrap());
+                core.nes.as_mut().unwrap().run_frame();
+                core.nes.as_mut().unwrap().add_breakpoint(0xC000);
+                let mut sinks = crate::emu::FrameSinks {
+                    audio: None,
+                    #[cfg(feature = "retroachievements")]
+                    ra: None,
+                };
+                core.produce_one_frame(&inputs, &mut sinks);
+                assert!(core.stopped_in_a_frame());
+            }
+            again(&mut app);
+            assert!(!app.emu.lock().stopped_in_a_frame());
+        }
+    }
+
     /// A disk save that does not load is replaced at the game's next disk write.
     /// What the player had is kept beside it.
     #[cfg(not(target_arch = "wasm32"))]
@@ -14136,6 +14172,11 @@ mod tests {
         let mut aside = save.into_os_string();
         aside.push(".corrupt.bak");
         assert_eq!(std::fs::read(aside).unwrap(), b"half a disk");
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert!(
+            said.starts_with("The disk save could not be read"),
+            "{said}"
+        );
     }
 
     /// Entries of the config file that could not be read are reported to the player.

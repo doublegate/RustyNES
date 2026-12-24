@@ -312,7 +312,9 @@ impl BuiltinPass {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShaderPassDesc {
     /// The built-in pass id (see [`BuiltinPass::id`]). Unknown ids are tolerated
-    /// (and ignored at render time) so a config from a newer build still loads.
+    /// (and ignored at render time) so a config from a newer build still loads;
+    /// so is none at all, which is an unknown one.
+    #[serde(default)]
     pub id: String,
     /// Whether this pass is enabled. A disabled pass is skipped (it does not
     /// occupy a ping-pong slot), so a stack of all-disabled passes is equivalent
@@ -410,7 +412,7 @@ impl ShaderStackConfig {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ShaderPresetBank {
     /// preset name -> stack.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::config::entries_that_load")]
     pub presets: BTreeMap<String, ShaderStackConfig>,
 }
 
