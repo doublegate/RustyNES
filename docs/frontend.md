@@ -1885,7 +1885,9 @@ focus, leaving a manual pause and netplay sessions untouched.
 Two playback quality-of-life keys ride alongside rewind: **fast-forward**
 (hold `Tab`) runs the emulator unthrottled in a bounded back-to-back burst
 with audio muted (a `None` audio sink) so the producer never overruns the
-ring; **frame-advance** (press `\`) single-steps exactly one frame, meant for
+ring (each frame's samples are still taken from the console and dropped,
+`EmuCore::take_audio`: until v3.8.2 they stayed in the console, there and with no
+audio device, and played late once a sink returned); **frame-advance** (press `\`) single-steps exactly one frame, meant for
 use while paused. Both are default-bound in `[input.system]` and rebindable.
 Under RetroAchievements hardcore (v3.4.0) frame advance and every speed below
 100% are refused; fast forward stays (see "Hardcore mode" below).

@@ -2148,6 +2148,28 @@ impl EmuCore {
         self.set_hd_capture(false);
     }
 
+    /// Take every sample the console has finished into `buf`, which grows as
+    /// needed and is kept from frame to frame; the count is how much is new.
+    ///
+    /// v3.8.2 (S4.6) — every produce path calls it, whether or not anything
+    /// listens. The console keeps what is not drained, so without a sink
+    /// (fast-forward, no audio device) it used to collect all the sound since:
+    /// 10 MiB a minute, played back late once a sink returned.
+    pub(crate) fn take_audio(nes: &mut Nes, buf: &mut Vec<f32>) -> usize {
+        let mut n = 0;
+        loop {
+            if buf.len() == n {
+                // The first call, or more than fits: a frame is under 4,000
+                // samples up to a 192 kHz device.
+                buf.resize((n * 2).max(4096), 0.0);
+            }
+            n += nes.drain_audio_into(&mut buf[n..]);
+            if n < buf.len() {
+                return n;
+            }
+        }
+    }
+
     /// v1.8.9 — peek the HD-pack HD-audio register file `$4100..=$4106`
     /// (side-effect-free) into the array `apply_registers` expects.
     #[cfg(feature = "hd-pack")]
@@ -2508,28 +2530,27 @@ impl EmuCore {
                 // rolls back, so animated HD-pack tiles stay in sync (no flicker).
                 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                 Self::capture_hd_chr(&mut self.hd_chr_snapshot, self.hd_capture, nes);
-                if let Some(audio) = sinks.audio.as_mut() {
-                    let target = ((u64::from(audio.sample_rate()) / 50) as usize).max(1024);
-                    if self.audio_buf.len() < target {
-                        self.audio_buf.resize(target, 0.0);
-                    }
-                    let n = nes.drain_audio_into(&mut self.audio_buf);
-                    // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
-                    // `$4100..=$4106` register file (side-effect-free) and mix the
-                    // selected OGG track into the drained buffer IN PLACE before it
-                    // reaches the queue. Output-only (see `hd_audio` docs); skipped
-                    // when no audio pack is loaded.
-                    #[cfg(feature = "hd-pack")]
-                    if let Some(mixer) = self.hd_audio.as_mut() {
-                        let regs = Self::peek_hd_audio_regs(nes);
-                        mixer.mix_registers(&mut self.audio_buf[..n], regs);
-                    }
-                    audio.push_samples(&self.audio_buf[..n]);
-                    // v1.6.0 G — record the same samples for the A/V tap (after
-                    // the `nes` borrow ends, at the tail).
-                    #[cfg(feature = "av-record")]
-                    {
-                        av_audio_n = n;
+                {
+                    let n = Self::take_audio(nes, &mut self.audio_buf);
+                    if let Some(audio) = sinks.audio.as_mut() {
+                        // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
+                        // `$4100..=$4106` register file (side-effect-free) and mix the
+                        // selected OGG track into the drained buffer IN PLACE before it
+                        // reaches the queue. Output-only (see `hd_audio` docs); skipped
+                        // when no audio pack is loaded.
+                        #[cfg(feature = "hd-pack")]
+                        if let Some(mixer) = self.hd_audio.as_mut() {
+                            let regs = Self::peek_hd_audio_regs(nes);
+                            mixer.mix_registers(&mut self.audio_buf[..n], regs);
+                        }
+                        // v2.8.0 Phase 1 — through the DRC resampler stage.
+                        audio.push_samples(&self.audio_buf[..n]);
+                        // v1.6.0 G — record the same samples for the A/V tap (after
+                        // the `nes` borrow ends, at the tail).
+                        #[cfg(feature = "av-record")]
+                        {
+                            av_audio_n = n;
+                        }
                     }
                 }
                 self.runahead.finish(nes);
@@ -2569,27 +2590,27 @@ impl EmuCore {
                 self.movie.after_frame(&self.present_fb);
 
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(audio) = sinks.audio.as_mut() {
-                    let target = ((u64::from(audio.sample_rate()) / 50) as usize).max(1024);
-                    if self.audio_buf.len() < target {
-                        self.audio_buf.resize(target, 0.0);
-                    }
-                    let n = nes.drain_audio_into(&mut self.audio_buf);
-                    // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
-                    // `$4100..=$4106` register file (side-effect-free) and mix the
-                    // selected OGG track into the drained buffer IN PLACE before
-                    // the DRC stage. Output-only; skipped when no audio pack.
-                    #[cfg(feature = "hd-pack")]
-                    if let Some(mixer) = self.hd_audio.as_mut() {
-                        let regs = Self::peek_hd_audio_regs(nes);
-                        mixer.mix_registers(&mut self.audio_buf[..n], regs);
-                    }
-                    // v2.8.0 Phase 1 — through the DRC resampler stage.
-                    audio.push_samples(&self.audio_buf[..n]);
-                    // v1.6.0 G — record the same samples for the A/V tap.
-                    #[cfg(feature = "av-record")]
-                    {
-                        av_audio_n = n;
+                {
+                    let n = Self::take_audio(nes, &mut self.audio_buf);
+                    if let Some(audio) = sinks.audio.as_mut() {
+                        // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
+                        // `$4100..=$4106` register file (side-effect-free) and mix the
+                        // selected OGG track into the drained buffer IN PLACE before it
+                        // reaches the queue. Output-only (see `hd_audio` docs); skipped
+                        // when no audio pack is loaded.
+                        #[cfg(feature = "hd-pack")]
+                        if let Some(mixer) = self.hd_audio.as_mut() {
+                            let regs = Self::peek_hd_audio_regs(nes);
+                            mixer.mix_registers(&mut self.audio_buf[..n], regs);
+                        }
+                        // v2.8.0 Phase 1 — through the DRC resampler stage.
+                        audio.push_samples(&self.audio_buf[..n]);
+                        // v1.6.0 G — record the same samples for the A/V tap (after
+                        // the `nes` borrow ends, at the tail).
+                        #[cfg(feature = "av-record")]
+                        {
+                            av_audio_n = n;
+                        }
                     }
                 }
                 // wasm32 (Sprint 1.4c): push this frame's APU samples into
@@ -2843,25 +2864,19 @@ impl EmuCore {
         // Under run-ahead this is the visible frame's audio, harvested before
         // the rollback below, exactly as the single path does.
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(audio) = sinks.audio.as_mut() {
-            let target = ((u64::from(audio.sample_rate()) / 50) as usize).max(1024);
-            if self.audio_buf.len() < target {
-                self.audio_buf.resize(target, 0.0);
+        {
+            let n = Self::take_audio(dual.main_mut(), &mut self.audio_buf);
+            if let Some(audio) = sinks.audio.as_mut() {
+                audio.push_samples(&self.audio_buf[..n]);
             }
-            let n = dual.main_mut().drain_audio_into(&mut self.audio_buf);
-            audio.push_samples(&self.audio_buf[..n]);
         }
         // The browser plays the MAIN console through the Web Audio ring, the
         // sink the single-console wasm path feeds.
         #[cfg(target_arch = "wasm32")]
         crate::wasm_audio::push_samples(&dual.main_mut().drain_audio());
         // Bound the SUB console's APU buffer even though its audio is not played:
-        // drain it into the reusable `audio_buf` scratch (never a fresh `Vec`),
-        // looping until a partial fill signals the buffer is empty.
-        if self.audio_buf.is_empty() {
-            self.audio_buf.resize(1024, 0.0);
-        }
-        while dual.sub_mut().drain_audio_into(&mut self.audio_buf) == self.audio_buf.len() {}
+        // drain it into the reusable `audio_buf` scratch (never a fresh `Vec`).
+        Self::take_audio(dual.sub_mut(), &mut self.audio_buf);
         #[cfg(not(target_arch = "wasm32"))]
         if ran_ahead {
             self.runahead.finish_cabinet(dual);
@@ -3989,6 +4004,77 @@ mod tests {
                 assert_eq!(stop(depth, event), plain, "depth {depth}, event {event}");
             }
         }
+    }
+
+    /// A sink that counts what each push hands it.
+    #[cfg(not(target_arch = "wasm32"))]
+    struct CountingSink(Vec<usize>);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl crate::audio::AudioSink for CountingSink {
+        fn sample_rate(&self) -> u32 {
+            44_100
+        }
+        fn push_samples(&mut self, samples: &[f32]) {
+            self.0.push(samples.len());
+        }
+    }
+
+    /// v3.8.2 (S4.6) — with no audio sink (fast-forward, no device) the sound of
+    /// a frame goes with the frame: nothing piles up, the first push after a sink
+    /// comes back is that frame's own sound, and the console is none the wiser.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sound_nobody_plays_does_not_pile_up() {
+        let with_sink = |core: &mut EmuCore, inputs: &FrameInputs| {
+            let mut sink = CountingSink(Vec::new());
+            let mut sinks = no_sinks();
+            sinks.audio = Some(&mut sink);
+            core.produce_one_frame(inputs, &mut sinks);
+            assert_eq!(sink.0.len(), 1);
+            sink.0[0]
+        };
+        // 44,100 / 60.0988 = 733.8 samples a frame.
+        let one_frame = 730..=738;
+        for run_ahead in [0, 1] {
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = run_ahead;
+            let start = || {
+                let mut core = EmuCore::new();
+                core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
+                // Past the power-on call and its short frame.
+                for _ in 0..3 {
+                    with_sink(&mut core, &inputs);
+                }
+                core
+            };
+            let (mut muted, mut heard) = (start(), start());
+            for _ in 0..600 {
+                muted.produce_one_frame(&inputs, &mut no_sinks());
+                with_sink(&mut heard, &inputs);
+            }
+            let n = with_sink(&mut muted, &inputs);
+            assert!(one_frame.contains(&n), "run-ahead {run_ahead}: {n} pushed");
+            let left = muted.nes.as_mut().unwrap().drain_audio().len();
+            assert_eq!(left, 0, "run-ahead {run_ahead}: left behind");
+            with_sink(&mut heard, &inputs);
+            assert_eq!(
+                muted.nes.as_ref().unwrap().snapshot(),
+                heard.nes.as_ref().unwrap().snapshot(),
+                "run-ahead {run_ahead}: the same machine"
+            );
+        }
+        let mut core = EmuCore::new();
+        core.set_dual(Box::new(
+            rustynes_core::VsDualSystem::from_rom(&crate::runahead::tests::flashing_cabinet())
+                .unwrap(),
+        ));
+        for _ in 0..600 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        let dual = core.dual.as_mut().unwrap();
+        assert_eq!(dual.main_mut().drain_audio().len(), 0, "the cabinet");
+        assert_eq!(dual.sub_mut().drain_audio().len(), 0);
     }
 
     /// v2.9.7 — the Settings overclock reaches the core, clamped, and a movie

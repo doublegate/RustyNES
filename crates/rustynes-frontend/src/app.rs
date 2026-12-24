@@ -8813,12 +8813,8 @@ impl App {
         // path. Only on an actual produced frame (a connecting / stalled / error
         // tick advances nothing, so there are no new samples to drain).
         if tick.produced_frame {
+            let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             if let Some(audio) = &mut self.audio {
-                let target = ((u64::from(audio.sample_rate) / 50) as usize).max(1024);
-                if emu.audio_buf.len() < target {
-                    emu.audio_buf.resize(target, 0.0);
-                }
-                let n = nes.drain_audio_into(&mut emu.audio_buf);
                 // v1.6.0 H — HD-pack HD audio: peek `$4100` (side-effect-free)
                 // and mix the selected OGG track into the drained buffer in
                 // place before the DRC stage. Output-only; skipped when no audio
