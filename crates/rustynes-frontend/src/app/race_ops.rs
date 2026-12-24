@@ -241,6 +241,7 @@ impl App {
         // The result first: it may be of the game that has just gone.
         if result {
             self.race_collect_result();
+            self.race_ui.view_due = None;
         }
         self.race_follow_rom(rom, install);
         self.race_collect_job();
@@ -321,10 +322,13 @@ impl App {
     }
 
     fn race_map(&self) -> Arc<GhostMap> {
-        self.race_ui
-            .map
-            .clone()
-            .unwrap_or_else(|| Arc::new(GhostMap::fallback()))
+        self.race_ui.map.clone().unwrap_or_else(|| {
+            Arc::new(if self.config.race.whole_screen {
+                GhostMap::whole_screen()
+            } else {
+                GhostMap::fallback()
+            })
+        })
     }
 
     fn race_say(&mut self, text: impl Into<String>) {
@@ -613,6 +617,8 @@ impl App {
         // A menu comes here without a `race_tick` before it: a run that has just
         // ended is kept before the request looks at what is kept.
         self.race_collect_result();
+        // What it changes is shown at the next redraw.
+        self.race_ui.view_due = None;
         let (rom, install) = {
             let emu = self.emu.lock();
             (emu.nes.as_ref().map(|n| *n.rom_sha256()), emu.installs())
@@ -634,6 +640,23 @@ impl App {
             return;
         }
         match req {
+            RaceRequest::WholeScreen(on) => {
+                self.config.race.whole_screen = on;
+                // Only where a restart changes something: a race with a ghost and no map,
+                // begun under the other setting (`start_race` takes the map anew).
+                let stale = {
+                    let emu = self.emu.lock();
+                    emu.race.is_active()
+                        && emu.race.setup().is_some_and(|s| {
+                            s.ghost.is_some() && s.map.is_fallback() && s.map.draws() != on
+                        })
+                };
+                if stale {
+                    self.race_say("Restart the race to see the change");
+                }
+                // Last, so that a refusal to save is what stays on the screen.
+                self.save_config_or_warn();
+            }
             RaceRequest::Open => {}
             RaceRequest::Record => {
                 if let Some(setup) = self.race_from_power_on() {
@@ -846,6 +869,10 @@ impl App {
         });
         drop(emu);
         self.race_ui.follow_group(setup.as_ref());
+        let running = setup
+            .as_ref()
+            .filter(|_| status.active)
+            .map(|s| Arc::clone(&s.map));
         let challenge = setup.and_then(|s| s.challenge.clone());
         let u = &self.race_ui;
         let goal = u.map.as_ref().and_then(|m| m.goal.clone());
@@ -855,6 +882,9 @@ impl App {
             status,
             hz,
             map: u.map.as_ref().map(|m| m.name.clone()),
+            whole_screen: self.config.race.whole_screen,
+            // A race under way keeps the map it began with.
+            draws: running.map_or(self.config.race.whole_screen, |m| m.draws()),
             goal: goal.unwrap_or_default(),
             kept: u
                 .kept

@@ -40,6 +40,8 @@ pub enum RaceRequest {
     KeepLast,
     /// Choose a ghost map for this game.
     LoadMap,
+    /// With no map, draw the ghost's whole screen (true) or no ghost.
+    WholeScreen(bool),
     /// Run a new challenge from a seed (empty: a random one).
     NewSeed {
         /// 16 hex digits, or empty.
@@ -199,6 +201,11 @@ pub struct RaceView {
     pub hz: f64,
     /// The ghost map's name, when the game has one.
     pub map: Option<String>,
+    /// With no map, the ghost's whole screen is asked for.
+    pub whole_screen: bool,
+    /// With no map, whether the ghost of the race under way is drawn, or of the next
+    /// one when there is none.
+    pub draws: bool,
     /// The map's goal, offered as the default.
     pub goal: String,
     /// Kept runs, best first.
@@ -285,7 +292,7 @@ pub(super) fn show(
         "ghost_race",
         "Ghost Race",
         super::WindowCfg {
-            default_size: Some([420.0, 520.0]),
+            default_size: Some([420.0, 560.0]),
             ..Default::default()
         },
         open,
@@ -302,6 +309,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         return;
     }
     let mut ask = None;
+    let mut whole = None;
     let mut button = |ui: &mut egui::Ui, enabled: bool, text: &str, r: RaceRequest| {
         if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
             ask = Some(r);
@@ -356,10 +364,22 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         match &view.map {
             Some(name) if name.is_empty() => ui.label("Ghost map loaded."),
             Some(name) => ui.label(format!("Ghost map: {name}")),
-            None => ui.weak("No ghost map: every sprite of the ghost is drawn."),
+            None if view.draws => ui.weak("No ghost map: its whole screen is drawn."),
+            None => ui.weak("No ghost map: no ghost is drawn.").on_hover_text(
+                "Nothing says which sprites are the player. The race is timed as usual.",
+            ),
         };
         button(ui, true, "Load map...", RaceRequest::LoadMap);
     });
+    if view.map.is_none() {
+        let mut on = view.whole_screen;
+        let text = "Show its whole screen (enemies too)";
+        let changed = ui
+            .checkbox(&mut on, text)
+            .on_hover_text("Right only for a game that does not scroll")
+            .changed();
+        whole = changed.then_some(RaceRequest::WholeScreen(on));
+    }
 
     if !view.kept.is_empty() {
         ui.collapsing("Kept runs", |ui| {
@@ -439,6 +459,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     }
     #[cfg(not(feature = "race-online"))]
     ui.weak("This build has no online challenges; a daily challenge needs them.");
+    let ask = ask.or(whole);
     if ask.is_some() {
         state.request = ask;
     }
@@ -692,6 +713,34 @@ mod tests {
         }
         assert!(!t.contains("Today's challenge"), "online is off");
         assert!(drawn(RaceView::default()).contains("Load a cartridge game"));
+    }
+
+    /// A game with no map says why there is no ghost, and offers the old view. One
+    /// with a map needs neither.
+    #[test]
+    fn a_game_without_a_map_says_what_its_ghost_shows() {
+        let mut v = ready();
+        v.map = None;
+        let t = drawn(v.clone());
+        assert!(t.contains("no ghost is drawn") && t.contains("enemies too"));
+        // Ticked during a race: the picture is what it was, and so is what is said.
+        v.whole_screen = true;
+        assert!(drawn(v.clone()).contains("no ghost is drawn"));
+        v.draws = true;
+        assert!(drawn(v.clone()).contains("whole screen is drawn"));
+        v.map = Some("Demo".into());
+        let t = drawn(v);
+        assert!(t.contains("Ghost map: Demo") && !t.contains("enemies too"));
+    }
+
+    /// A ghost this computer cannot keep up with is said to be hidden.
+    #[test]
+    fn a_late_ghost_is_said_to_be_hidden() {
+        let mut v = ready();
+        v.status.active = true;
+        assert!(!drawn(v.clone()).contains("catches up"));
+        v.status.ghost_late = true;
+        assert!(drawn(v).contains("hidden until this computer catches up"));
     }
 
     #[test]

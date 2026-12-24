@@ -516,7 +516,8 @@ impl RaceHost {
                     .map(|g| g.movie.len())
             }),
             ghost: s.map_or(GhostState::Off, |s| s.ghost_state),
-            ghost_late: s.is_some_and(|s| s.ghost_late),
+            // A ghost that is not drawn at all is not "hidden until it catches up".
+            ghost_late: s.is_some_and(|s| s.ghost_late && s.setup.map.draws()),
             can_restart: self.setup.is_some(),
             last: self.last.as_ref().map(|r| (r.end, r.movie.len())),
             note: self.note.clone(),
@@ -4074,25 +4075,39 @@ mod tests {
         assert!(store.map(&sha).is_err());
     }
 
-    /// With no map the ghost is still drawn, every sprite of it.
+    /// With no map nothing says which sprites are the player, so none is drawn: not
+    /// one pixel, in a room with a hazard moving through it. The race itself is
+    /// what it is with a map. The ghost's whole screen is there for the asking.
     #[test]
-    fn without_a_map_every_sprite_of_the_ghost_is_drawn() {
-        let ghost = GhostRun {
-            record: None,
-            ..first_run(0).as_ghost()
-        };
-        let mut core = core();
-        let setup = RaceSetup::against(rom(), ghost, Arc::new(GhostMap::fallback()));
-        assert_eq!(setup.goal, None, "no finish line without a map or a record");
-        start(&mut core, setup).expect("starts");
-        let mut drawn = 0;
-        for _ in 0..13 {
-            frame(&mut core, Buttons::empty());
-            let nes = core.nes.as_ref().expect("loaded");
-            drawn += usize::from(core.present_fb != nes.framebuffer());
+    fn without_a_map_no_ghost_is_drawn_unless_its_whole_screen_is_asked_for() {
+        let run = first_run(0);
+        for (map, wanted) in [
+            (GhostMap::fallback(), false),
+            (GhostMap::whole_screen(), true),
+        ] {
+            let ghost = GhostRun {
+                record: None,
+                ..run.as_ghost()
+            };
+            let mut core = core();
+            let mut setup = RaceSetup::against(rom(), ghost, Arc::new(map));
+            assert_eq!(setup.goal, None, "no finish line without a map or a record");
+            setup.goal.clone_from(&demo_map().goal);
+            start(&mut core, setup).expect("starts");
+            let mut drawn = 0;
+            for _ in 0..13 {
+                frame(&mut core, Buttons::empty());
+                let nes = core.nes.as_ref().expect("loaded");
+                drawn += usize::from(core.present_fb != nes.framebuffer());
+            }
+            assert_eq!(drawn > 6, wanted, "{drawn}");
+            assert_eq!(drawn == 0, !wanted, "{drawn}");
+            assert_eq!(core.race.status().ghost, GhostState::Racing);
+            let r = run_to_goal(&mut core, 0);
+            assert_eq!(r.end, RaceEnd::Finished, "timed as ever");
         }
-        assert!(drawn > 6, "{drawn}");
     }
+
     /// Runs are grouped by where they start, not by the version that made them, so
     /// the key must not move with the epoch.
     #[test]

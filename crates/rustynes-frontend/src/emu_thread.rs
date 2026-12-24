@@ -1211,9 +1211,17 @@ pub(crate) fn raise_ghost_priority() -> bool {
     // `sched_param` that outlives the call, and return an error code; refused, the
     // thread stays as it was.
     unsafe {
-        let real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const emu) == 0
-            && libc::sched_setscheduler(0, libc::SCHED_RR, &raw const ghost) == 0;
-        if !real_time {
+        let mut real_time = libc::sched_setscheduler(0, libc::SCHED_RR, &raw const emu) == 0;
+        if real_time && libc::sched_setscheduler(0, libc::SCHED_RR, &raw const ghost) != 0 {
+            // Not expected, since a thread may always lower itself. Level with the
+            // emulation thread it could go before the player's console, so it goes back
+            // to an ordinary one; only if that is refused too is it still real-time.
+            let plain = libc::sched_param { sched_priority: 0 };
+            real_time = libc::sched_setscheduler(0, libc::SCHED_OTHER, &raw const plain) != 0;
+        }
+        // The same two steps without it: `elevate_thread_priority` falls back to a nice
+        // value of -10. The second only gives something up, which is always allowed.
+        if !real_time && libc::setpriority(libc::PRIO_PROCESS, 0, -10) == 0 {
             libc::setpriority(libc::PRIO_PROCESS, 0, -8);
         }
         real_time

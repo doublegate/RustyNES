@@ -88,8 +88,8 @@ How it is built:
   the ghost's state and never waits for it, so your run is unchanged by it, sample
   for sample.
 - **Ghost maps** are small TOML files per game that say which sprites are the
-  player, where the camera is and where the finish is. Without one, every sprite
-  of the ghost is drawn. With a goal, a run ends on the frame the goal is
+  player, where the camera is and where the finish is. Without one the
+  ghost is not drawn, unless its whole screen is asked for. With a goal, a run ends on the frame the goal is
   reached, and its time is its length in frames.
 - **Runs survive updates.** A kept run has a `.race.toml` record beside it: its
   time, its version, and a hash of the game's RAM every 30 frames. The ghost is
