@@ -11,6 +11,8 @@
 //!   RAM holds its place (ADR 0058);
 //! - `camera`: the camera of a game whose map names none, from the scroll the PPU
 //!   used;
+//! - `search`: finding that rule in a recording; `find`: playing the recording for
+//!   it, on a thread of its own, and the pictures the player is asked about;
 //! - `challenge`: a start two people can share, its file, and the check of a
 //!   finished run;
 //! - `record`: a run's time and the checkpoints that say whether it still plays
@@ -104,12 +106,14 @@ use crate::movie_ui::{MovieMode, MovieUi};
 
 pub mod camera;
 pub mod challenge;
+pub mod find;
 mod ghost;
 pub mod map;
 #[cfg(feature = "race-online")]
 pub mod online;
 pub mod player;
 pub mod record;
+pub mod search;
 pub mod store;
 
 use camera::Eye;

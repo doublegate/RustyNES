@@ -337,6 +337,8 @@ WARP.md
 # Local salvage of /tmp scratch, never part of the repo under either name
 # (salvaged_tmp/ held session transcripts and the author's address, v3.2.0).
 /salvaged/
+# What scripts/race/finder-lab.sh makes from a developer's own games.
+/labs/
 /salvaged_tmp/
 
 # Release-check and agent scratch kept beside the tree when it lands inside it
