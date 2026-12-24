@@ -1863,6 +1863,16 @@ impl EmuCore {
         if self.movie.status().mode != crate::movie_ui::MovieMode::Idle {
             return 0;
         }
+        // v3.8.2 (S4.2) — an armed breakpoint can stop a frame half-way. Run-ahead
+        // took the return for a finished frame, saved it and ran hidden frames on
+        // from it, past the stop and without reporting it. Debugging does without
+        // run-ahead's latency gain.
+        if self.nes.as_ref().is_some_and(|nes| {
+            (nes.breakpoints_enabled() && !nes.breakpoints().is_empty())
+                || nes.event_breakpoints() != 0
+        }) {
+            return 0;
+        }
         // F21 — step DOWN, do not zero. `saturating_sub` bottoms out at 0, so a
         // host that cannot afford any depth still ends up there; it just takes
         // one median window per step instead of arriving in one jump.
@@ -2523,13 +2533,13 @@ impl EmuCore {
             if !ran_ahead {
                 nes.run_frame();
                 // v1.1.0 beta.2 (Workstream C) — surface a breakpoint hit so
-                // `App` can pause + open the debugger. (Run-ahead's speculative
-                // frames don't check breakpoints — only this persistent path.)
+                // `App` can pause + open the debugger. (Run-ahead is off while
+                // one is armed, `effective_run_ahead`, so this is the only
+                // place a frame can stop.)
                 fx.breakpoint_hit = nes.take_break_hit();
                 // v1.4.0 Workstream D (D2) — surface an event-breakpoint hit so
-                // `App` can pause + open the debugger (same persistent-path-only
-                // policy as exec breakpoints; run-ahead's speculative frames
-                // don't check it).
+                // `App` can pause + open the debugger (reached whenever one is
+                // armed, for the same reason as exec breakpoints).
                 fx.event_break_hit = nes.take_event_break_hit();
                 // v2.8.0 Phase 3 — harvest the presented framebuffer into a
                 // reused buffer.
@@ -3934,6 +3944,42 @@ mod tests {
             konami_hyper_shot: 0,
             bandai_hyper_shot: 0,
             network_keys: 0,
+        }
+    }
+
+    /// v3.8.2 (S4.2) — a frame the debugger stops is never the base of hidden
+    /// frames. With a breakpoint or an event breakpoint armed, every configured
+    /// run-ahead depth stops at the same instruction and cycle, and reports it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn run_ahead_never_runs_on_from_a_stopped_frame() {
+        let stop = |depth: u32, event: bool| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&battery_rom()).unwrap());
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = depth;
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            let nes = core.nes.as_mut().unwrap();
+            if event {
+                nes.set_event_breakpoints(rustynes_core::EventBpKind::MapperRead.bit());
+            } else {
+                nes.add_breakpoint(0xC005);
+            }
+            let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+            let nes = core.nes.as_ref().unwrap();
+            (
+                fx.breakpoint_hit,
+                fx.event_break_hit,
+                nes.cpu().pc,
+                nes.cycle(),
+            )
+        };
+        for event in [false, true] {
+            let plain = stop(0, event);
+            assert!(plain.0.is_some() || plain.1.is_some(), "it stops");
+            for depth in 1..=3 {
+                assert_eq!(stop(depth, event), plain, "depth {depth}, event {event}");
+            }
         }
     }
 

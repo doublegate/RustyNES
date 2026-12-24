@@ -1305,7 +1305,10 @@ video+audio, and rolls back (`Nes::restore_quiet`). The persistent timeline
 is byte-identical to a plain run (unit-proven in
 `crates/rustynes-frontend/src/runahead.rs`), so save-states, rewind, movies and
 RA process the real timeline. Auto-disabled during netplay + movie
-record/playback; budget-throttled (hysteresis on produce-cost p95) on hosts
+record/playback, and (v3.8.2) while a breakpoint or an event breakpoint is armed: a
+breakpoint can stop a frame half-way, and run-ahead took that for a finished frame
+and ran hidden frames on from it, so with the default depth of 1 the stop was
+overrun and never reported. Budget-throttled (hysteresis on produce-cost p95) on hosts
 that can't afford the extra frames. Cost: N extra `run_frame`s + ~140 µs of
 state churn per visible frame (`docs/benchmarks.md` §8).
 
@@ -2215,9 +2218,9 @@ build byte-identical).
   logs already use (`Bus::cpu_read` / `cpu_write` / `notify_irq_service` / the
   DMC GET), record-only — they never perturb emulator-visible state, so the
   determinism contract holds. The default (no category armed) is a single
-  `mask == 0` early-out, so the unarmed hot path is unchanged. Like exec
-  breakpoints, only the persistent run path checks them (run-ahead's
-  speculative frames don't).
+  `mask == 0` early-out, so the unarmed hot path is unchanged. As with exec
+  breakpoints, run-ahead is off while one is armed (v3.8.2), so every frame
+  that runs is one that can stop.
 
 - **HD-pack per-pixel inspector (D3)** — **landed in v1.5.0 "Lens" Workstream A4**
   (see below). The v1.4.0 documented deferral is resolved.
