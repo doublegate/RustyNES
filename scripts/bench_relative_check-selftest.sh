@@ -31,11 +31,15 @@ trap 'rm -rf "${scratch}"' EXIT
 # and the script under test, at the calling repository (Antigravity on #808).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES
-# And no caller's own gate settings: every run below sets what it needs.
+# And no caller's own gate settings: every run below sets what it needs. Most
+# cases are about the verdict, which is the same for every build: they run one.
+export BENCH_SETS=core
 unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
     BENCH_MEASUREMENT_TIME GITHUB_STEP_SUMMARY
 repo="${scratch}/repo"
-mkdir -p "${repo}/scripts"
+mkdir -p "${repo}/scripts" "${repo}/crates/rustynes-core" "${repo}/crates/rustynes-frontend"
+printf '[[bench]]\nname = "full_frame"\n' > "${repo}/crates/rustynes-core/Cargo.toml"
+printf '[[bench]]\nname = "gfx_blit"\n' > "${repo}/crates/rustynes-frontend/Cargo.toml"
 cp "${script}" "${repo}/scripts/bench_relative_check.sh"
 git -C "${repo}" init -q
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
@@ -65,12 +69,21 @@ done
 [[ -n "${name}" ]] || { echo "stub: no --save-baseline" >&2; exit 2; }
 echo "${name}" >> "${STUB_LOG}"
 case "${name}" in
-    relgate_base*) ns=4000000 ;;
-    relgate_head_retry) ns="${STUB_HEAD_RETRY_NS}" ;;
-    relgate_head) ns="${STUB_HEAD_FIRST_NS}" ;;
+    relgate_base_*) ns=4000000 ;;
+    relgate_head_*_retry) ns="${STUB_HEAD_RETRY_NS}" ;;
+    relgate_head_*) ns="${STUB_HEAD_FIRST_NS}" ;;
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
-for id in nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast; do
+# STUB_ONLY=SET: only that build of the head is the slow one.
+case "${name}" in
+    relgate_head_"${STUB_ONLY:-}"*) ;;
+    *) ns=4000000 ;;
+esac
+case "${name}" in
+    *_frontend*) ids="frontend/turn_plain frontend/turn_run_ahead_1 frontend/turn_race frontend/race_ghost_block" ;;
+    *) ids="nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast" ;;
+esac
+for id in ${ids}; do
     d="${CRITERION_HOME}/${id}/${name}"
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
@@ -95,19 +108,29 @@ cat > "${stub}" <<'STUB'
 # both commits shared a target directory.
 set -euo pipefail
 [[ " $* " == *" --no-run "* ]] || { echo "stub: only builds" >&2; exit 2; }
-exe="${CARGO_TARGET_DIR}/full_frame-stub"
+package=""; bench=""; features="-"
+for (( i = 1; i <= $#; i++ )); do
+    next=$(( i + 1 ))
+    case "${!i}" in
+        -p) package="${!next}" ;;
+        --bench) bench="${!next}" ;;
+        --features) features="${!next}" ;;
+    esac
+done
+[[ -z "${STUB_BUILDS:-}" ]] || echo "${package} ${bench} ${features}" >> "${STUB_BUILDS}"
+exe="${CARGO_TARGET_DIR}/${bench}-stub-${features//,/_}"
 mkdir -p "${CARGO_TARGET_DIR}"
 if [[ "${STUB_SAME:-}" == "same-file" && -f "${STUB_SAME_AS}" ]]; then
     cp "${STUB_SAME_AS}" "${exe}"
 else
     { echo '#!/usr/bin/env bash'
-      echo "# built from $(pwd -P)/crates/rustynes-core"
+      echo "# built from $(pwd -P)/crates/${package}"
       cat "${STUB_BENCH}"; } > "${exe}"
     chmod +x "${exe}"
     [[ "${STUB_SAME:-}" != "same-file" ]] || cp -p "${exe}" "${STUB_SAME_AS}"
 fi
 echo '{"reason":"compiler-artifact","target":{"name":"rustynes_core"},"executable":null}'
-printf '{"reason":"compiler-artifact","target":{"name":"full_frame"},"executable":"%s"}\n' "${exe}"
+printf '{"reason":"compiler-artifact","target":{"name":"%s"},"executable":"%s"}\n' "${bench}" "${exe}"
 STUB
 export STUB_BENCH="${scratch}/bench-stub" STUB_SAME_AS="${scratch}/first-built"
 # A scratch file in /tmp keeps its mode bits, unlike a tracked one here.
@@ -176,7 +199,7 @@ check missing_on_the_rerun_fails 1 4500000 MISSING 4 \
     "on the rerun, criterion estimates were missing"
 # Two benches over the limit are listed with a comma between them.
 check failing_benches_are_comma_separated 0 4500000 4000000 4 \
-    "nes_run_frame_nestest_fast +12.50%, nes_run_frame_flowing_palette_fast +12.50%"
+    "core:nes_run_frame_nestest_fast +12.50%, core:nes_run_frame_flowing_palette_fast +12.50%"
 
 # A BENCH_RETRY that is neither 0 nor 1 is refused before anything runs.
 : > "${scratch}/badretry.runs"
@@ -206,7 +229,7 @@ set +e
 relrc=$?
 set -e
 if [[ "${relrc}" == "0" ]] \
-    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base/estimates.json" ]]; then
+    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base_core/estimates.json" ]]; then
     echo "ok   relative_target_dir_is_taken_from_the_repository_root"
     pass=$((pass + 1))
 else
@@ -238,13 +261,56 @@ else
 fi
 
 # Each side is built into a target directory of its own.
-if [[ -f "${repo}/tgt-rel/full_frame-stub" ]] \
-    && grep -qF "built from $(cd "${repo}" && pwd -P)/crates/" "${repo}/tgt-rel/full_frame-stub"; then
+if [[ -f "${repo}/tgt-rel/full_frame-stub--" ]] \
+    && grep -qF "built from $(cd "${repo}" && pwd -P)/crates/" "${repo}/tgt-rel/full_frame-stub--"; then
     echo "ok   the_heads_target_directory_holds_the_heads_binary"
     pass=$((pass + 1))
 else
     echo "FAIL the_heads_target_directory_holds_the_heads_binary"
     fail=$((fail + 1))
+fi
+
+# v3.8.2 (S3.2): the builds that are shipped. sets_case NAME ONLY WANT_RC WANT_TEXT
+# runs all three with only the build ONLY of the head slow (25 %).
+echo 'name = "frame_turn"' >> "${repo}/crates/rustynes-frontend/Cargo.toml"
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -qam "the frontend gets its bench"
+echo more >> "${repo}/file.txt"
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -qam "a change on top"
+sets_case() {
+    local name="$1" base="$2" only="$3" want_rc="$4" want_text="$5" want_builds="$6" rc
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.builds"
+    set +e
+    env -u BENCH_SETS STUB_ONLY="${only}" STUB_BUILDS="${scratch}/${name}.builds" \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=5000000 STUB_HEAD_RETRY_NS=5000000 \
+        bash "${repo}/scripts/bench_relative_check.sh" "${base}" > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out" \
+        && [[ "$(sort -u "${scratch}/${name}.builds" | tr '\n' ';')" == "${want_builds}" ]]; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out" "${scratch}/${name}.builds"
+        fail=$((fail + 1))
+    fi
+}
+all="rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;rustynes-frontend frame_turn full;"
+sets_case only_the_shipped_build_is_slow HEAD~1 shipped 1 "FAIL: shipped:nes_run_frame_nestest_fast regressed +25.00%" "${all}"
+sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "FAIL: frontend:frontend/turn_race regressed +25.00%" "${all}"
+sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
+# A base from before the frontend had the bench: said, and the rest compared.
+sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
+    "NOTE: frontend: the base has no bench 'frame_turn'" \
+    "rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;"
+if BENCH_SETS="core nonsense" bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/sets.out" 2>&1; then
+    echo "FAIL an_unknown_set_is_refused"; fail=$((fail + 1))
+else
+    echo "ok   an_unknown_set_is_refused"; pass=$((pass + 1))
 fi
 
 # The step summary carries the report of a passing rerun.

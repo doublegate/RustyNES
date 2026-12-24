@@ -25,10 +25,6 @@ MEASUREMENT_TIME="${BENCH_MEASUREMENT_TIME:-3}"
 NESTEST_CEILING_NS="${NESTEST_CEILING_NS:-10000000}"
 FLOWING_CEILING_NS="${FLOWING_CEILING_NS:-10000000}"
 
-echo "==> Running full_frame benches (measurement-time=${MEASUREMENT_TIME}s)"
-cargo bench -p rustynes-core --bench full_frame -- \
-    --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}"
-
 check() {
     local id="$1" ceiling="$2"
     local est="target/criterion/${id}/new/estimates.json"
@@ -51,14 +47,25 @@ check() {
 }
 
 rc=0
-# All four: the stock pair runs the EXACT dot path and the `*_fast` pair the
-# shipped fast path. Until 2026-09-23 the stock benches silently ran the fast
-# path too (it became the PPU default in v2.2.3), so the shipped configuration
-# was ceiling-checked only by accident; it is named here now.
-check "nes_run_frame_nestest" "${NESTEST_CEILING_NS}" || rc=1
-check "nes_run_frame_flowing_palette" "${FLOWING_CEILING_NS}" || rc=1
-check "nes_run_frame_nestest_fast" "${NESTEST_CEILING_NS}" || rc=1
-check "nes_run_frame_flowing_palette_fast" "${FLOWING_CEILING_NS}" || rc=1
+# Two builds of the core, both shipped (v3.8.2, S3.2): the default features, as
+# the libretro core has them, and `hd-pack` with `debug-hooks`, as the desktop
+# and mobile apps do. Until v3.8.2 the second was measured by nothing here.
+for features in "" "hd-pack,debug-hooks"; do
+    echo "==> Running full_frame benches (features: ${features:-default}, measurement-time=${MEASUREMENT_TIME}s)"
+    # `new/` is what `check` reads: an estimate left by the build before must not
+    # stand in for one this build did not write.
+    rm -rf target/criterion/nes_run_frame_*/new
+    cargo bench -p rustynes-core --bench full_frame --features "${features}" -- \
+        --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}"
+    # All four: the stock pair runs the EXACT dot path and the `*_fast` pair the
+    # shipped fast path. Until 2026-09-23 the stock benches silently ran the fast
+    # path too (it became the PPU default in v2.2.3), so the shipped configuration
+    # was ceiling-checked only by accident; it is named here now.
+    check "nes_run_frame_nestest" "${NESTEST_CEILING_NS}" || rc=1
+    check "nes_run_frame_flowing_palette" "${FLOWING_CEILING_NS}" || rc=1
+    check "nes_run_frame_nestest_fast" "${NESTEST_CEILING_NS}" || rc=1
+    check "nes_run_frame_flowing_palette_fast" "${FLOWING_CEILING_NS}" || rc=1
+done
 
 if (( rc != 0 )); then
     echo "==> Frame-time regression gate FAILED — see docs/performance.md."

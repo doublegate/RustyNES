@@ -1331,9 +1331,11 @@ jobs:
     needs: [changes, setup]
     if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.full == 'true' }}
     runs-on: ubuntu-26.04
-    # Typical: ~7 min. Bounded so a hung job cannot hold the
-    # concurrency group -- see the block comment above `concurrency`.
-    timeout-minutes: 40
+    # Bounded so a hung job cannot hold the concurrency group -- see the block
+    # comment above `concurrency`. ~7 min until v3.8.2, which made the relative
+    # gate build both commits (it had been running the base twice) and gave it
+    # the two shipped builds it never had, the frontend's among them.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1344,10 +1346,9 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/rust-setup
         with:
-          apt: "false"
           cache-key: bench
-      # The `rustynes-core` full_frame bench is chip-stack-only (no wgpu/winit),
-      # so no apt deps are needed.
+      # The apt packages (the default) are for the relative gate's frontend set,
+      # which links wgpu, winit and cpal. It opens no window and no audio device.
       #
       # TWO gates, deliberately different in kind:
       #

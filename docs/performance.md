@@ -398,6 +398,27 @@ release), not per-PR-push.
    benches them back to back on the same runner, and fails if HEAD is more than
    `BENCH_MAX_REGRESSION_PCT` (default 10%) slower.
 
+   **What both gates build (v3.8.2, S3.2).** Until then they built the core with
+   its default features, which only the libretro core and the headless tools run.
+   The absolute gate now builds it twice, the second time with `hd-pack` and
+   `debug-hooks`, as the desktop and mobile apps do. The relative gate, and
+   `scripts/perf/ab_check.sh` without an option, compare three sets:
+
+   | Set | Bench | Features | Rows |
+   | --- | --- | --- | --- |
+   | `core` | `rustynes-core/full_frame` | default | `nestest`, `flowing_palette` |
+   | `shipped` | the same | `hd-pack,debug-hooks` | the same |
+   | `frontend` | `rustynes-frontend/frame_turn` | `full` | a turn of the emulation thread plain, with run-ahead 1, in a race with a ghost; the ghost's own thread |
+
+   A race row by itself would miss the ghost: since
+   [ADR 0056](adr/0056-a-ghost-runs-on-its-own-thread.md) its console is not on the
+   thread the row times, and a worker that slows down costs a turn nothing until
+   it can no longer keep up. So `race_ghost_block` times the worker, from the start
+   of a race to its first confirmed block. The frontend rows print how many turns
+   were what their name says and panic at none. The CI gate builds that set
+   without LTO, to stay within an hour; `ab_check.sh` uses the release profile.
+   `BENCH_SETS` and `--set` pick sets.
+
    **Until v3.8.2 it compared the base with itself.** Both commits were built
    into one target directory. Cargo names a workspace member's files by its path
    within the workspace, which is the same in both checkouts, and judges them by
