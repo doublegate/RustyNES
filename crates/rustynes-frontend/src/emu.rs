@@ -733,7 +733,30 @@ pub struct ProduceFx {
     pub event_break_hit: Option<rustynes_core::EventBreakHit>,
 }
 
+/// v3.8.2 (S4.1) — why the debugger stopped the game: the part of
+/// [`ProduceFx`] the emulation thread hands to the window thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BreakStop {
+    /// The breakpoint's PC, if one was hit.
+    pub pc: Option<u16>,
+    /// The event breakpoint that fired, if one did.
+    pub event: Option<rustynes_core::EventBreakHit>,
+}
+
 impl ProduceFx {
+    /// The debugger stop this produce ran into. Whoever drives production must
+    /// run no further frame until the window thread has acted on it.
+    #[must_use]
+    pub const fn break_stop(&self) -> Option<BreakStop> {
+        if self.breakpoint_hit.is_none() && self.event_break_hit.is_none() {
+            return None;
+        }
+        Some(BreakStop {
+            pc: self.breakpoint_hit,
+            event: self.event_break_hit,
+        })
+    }
+
     /// Merge a later frame's effects into the accumulated set (statuses:
     /// last-wins; edges: sticky-OR).
     // On the default build (RA off) the body is empty — self/later unused
@@ -2578,7 +2601,7 @@ impl EmuCore {
                 nes,
                 &mut self.movie,
                 &mut self.present_fb,
-                fx.breakpoint_hit.is_some() || fx.event_break_hit.is_some(),
+                fx.break_stop().is_some(),
             );
 
             // v1.7.0 — apply the enabled raw RAM cheats AFTER the frame,
@@ -2927,7 +2950,7 @@ impl EmuCore {
             // A breakpoint stops the (partial) frame; don't run the rest of the
             // catch-up burst past it, or the core would advance beyond the stop
             // PC before the UI pauses (Copilot #41).
-            if fx.breakpoint_hit.is_some() || fx.event_break_hit.is_some() {
+            if fx.break_stop().is_some() {
                 break;
             }
         }

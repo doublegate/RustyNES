@@ -5888,11 +5888,27 @@ impl App {
                 }
             }
         }
+        // v3.8.2 (S4.1) — after RA, as in the synchronous path's order.
+        if let Some(thread) = self.emu_thread.as_ref() {
+            let control = std::sync::Arc::clone(thread.control());
+            self.deliver_break_stop(&control);
+        }
         self.post_produce_housekeeping();
         self.pump_gamepad();
         self.publish_shared_input();
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.request_redraw();
+        }
+    }
+
+    /// v3.8.2 (S4.1) — a breakpoint stopped the emulation thread: pause and open
+    /// the debugger, then let the thread go. In that order, or it could run a
+    /// frame between the two.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    fn deliver_break_stop(&mut self, control: &crate::emu_thread::EmuControl) {
+        if let Some(stop) = control.break_stop() {
+            self.stop_at_break(stop);
+            control.release_break_stop();
         }
     }
 
@@ -5908,33 +5924,8 @@ impl App {
         unused_variables
     )]
     fn apply_produce_fx(&mut self, fx: crate::emu::ProduceFx) {
-        // v1.1.0 beta.2 (Workstream C) — a breakpoint fired: pause emulation and
-        // open the CPU debugger so the user lands on the stopped PC.
-        if let Some(pc) = fx.breakpoint_hit {
-            self.set_paused(true);
-            if let Some(d) = self.debugger.as_mut() {
-                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
-            }
-            self.ui.set_status(StatusMessage::info(format!(
-                "Breakpoint hit at ${pc:04X} — paused"
-            )));
-        }
-        // v1.4.0 Workstream D (D2) — an event-driven breakpoint fired: pause +
-        // open the CPU debugger and report the kind + timing context.
-        if let Some(hit) = fx.event_break_hit {
-            self.set_paused(true);
-            if let Some(d) = self.debugger.as_mut() {
-                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
-            }
-            self.ui.set_status(StatusMessage::info(format!(
-                "Event breakpoint: {} (${:04X}) — frame {} cyc {} sl {} dot {} — paused",
-                hit.kind.label(),
-                hit.addr,
-                hit.frame,
-                hit.cycle,
-                hit.scanline,
-                hit.dot
-            )));
+        if let Some(stop) = fx.break_stop() {
+            self.stop_at_break(stop);
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
@@ -5952,6 +5943,39 @@ impl App {
                     self.load_ra_game();
                 }
             }
+        }
+    }
+
+    /// The debugger stopped the game: pause, open the CPU panel and say where.
+    /// One place for the synchronous drive and the emulation thread's.
+    fn stop_at_break(&mut self, stop: crate::emu::BreakStop) {
+        // v1.1.0 beta.2 (Workstream C) — a breakpoint fired: pause emulation and
+        // open the CPU debugger so the user lands on the stopped PC.
+        if let Some(pc) = stop.pc {
+            self.set_paused(true);
+            if let Some(d) = self.debugger.as_mut() {
+                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
+            }
+            self.ui.set_status(StatusMessage::info(format!(
+                "Breakpoint hit at ${pc:04X} — paused"
+            )));
+        }
+        // v1.4.0 Workstream D (D2) — an event-driven breakpoint fired: pause +
+        // open the CPU debugger and report the kind + timing context.
+        if let Some(hit) = stop.event {
+            self.set_paused(true);
+            if let Some(d) = self.debugger.as_mut() {
+                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
+            }
+            self.ui.set_status(StatusMessage::info(format!(
+                "Event breakpoint: {} (${:04X}) — frame {} cyc {} sl {} dot {} — paused",
+                hit.kind.label(),
+                hit.addr,
+                hit.frame,
+                hit.cycle,
+                hit.scanline,
+                hit.dot
+            )));
         }
     }
 
@@ -10507,11 +10531,16 @@ impl App {
                 };
                 self.emu.lock().produce_one_frame(&inputs, &mut sinks)
             };
+            // v3.8.2 (S4.1) — the rest of the burst would run past a stop.
+            let stopped = fx.break_stop().is_some();
             self.apply_produce_fx(fx);
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
             emu.perf.record_produce_cost(t0.elapsed());
             emu.perf.record_produced(Instant::now());
+            if stopped {
+                break;
+            }
         }
         // Rebase so leaving fast-forward resumes paced play from "now".
         self.emu.lock().next_frame_time = Some(Instant::now());
@@ -13980,6 +14009,41 @@ mod tests {
     fn nestest_path() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/roms/nestest/nestest.nes")
+    }
+
+    /// v3.8.2 (S4.1) — the window thread's half of a breakpoint: the emulation
+    /// thread's stop pauses the game before it lets the thread go, and the
+    /// synchronous fast-forward burst ends at the hit.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    #[test]
+    fn a_breakpoint_pauses_the_game_on_both_drives() {
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        app.set_paused(false);
+        let control = crate::emu_thread::EmuControl::new();
+        app.deliver_break_stop(&control);
+        assert!(!app.ui.paused, "nothing stopped");
+        control.stop_for_test(0xC000);
+        app.deliver_break_stop(&control);
+        assert!(app.ui.paused, "paused");
+        assert!(control.break_stop().is_none(), "and let go");
+
+        app.set_paused(false);
+        let (pc, cycle) = {
+            let mut core = app.emu.lock();
+            let nes = core.nes.as_mut().expect("loaded");
+            // Past the power-on call, then armed where the machine stands.
+            nes.run_frame();
+            nes.run_frame();
+            let pc = nes.cpu().pc;
+            nes.add_breakpoint(pc);
+            (pc, nes.cycle())
+        };
+        app.produce_fast_forward_frames();
+        assert!(app.ui.paused, "the burst pauses too");
+        let core = app.emu.lock();
+        let nes = core.nes.as_ref().expect("loaded");
+        assert_eq!((nes.cpu().pc, nes.cycle()), (pc, cycle), "and ends there");
     }
 
     /// v3.7.2 — a test-built `App` has no config destination, and the paths

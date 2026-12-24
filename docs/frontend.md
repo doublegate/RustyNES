@@ -209,6 +209,13 @@ not the winit thread:
   The mutex is not fair, so between two turns the emulation thread lets a thread that
   waits for it go first (`EmuHandle::let_waiters_in`, v3.8.0): where no pacing sleep
   comes between two frames, the window could otherwise wait for thousands of them.
+- A **breakpoint** stops the thread at once (v3.8.2): the hit is stored in
+  `EmuControl::note_break` under the lock the frame ran with, and the thread runs no
+  frame while it is there. Its wakeup is posted even when fast-forward has one
+  pending. The winit thread (`App::deliver_break_stop`) pauses, opens the CPU panel
+  and only then releases the thread, so nothing runs between the hit and the pause.
+  Before v3.8.2 the thread discarded the hit, and breakpoints paused the game only
+  in builds without `emu-thread` and in the browser.
 - The winit thread services window events, builds + submits egui, and
   presents — it takes the emu lock only briefly (input commands, the
   framebuffer copy for the debugger-hidden present path, the per-frame RA
