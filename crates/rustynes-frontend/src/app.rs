@@ -1634,7 +1634,8 @@ impl App {
         if startup_rom_path.is_none() {
             Self::blank_present_staging(&mut present_staging, &mut present_index_staging, true);
         }
-        Self {
+        let unread = config.unread_entries();
+        let mut app = Self {
             rom_bytes,
             startup_rom_path,
             rom_label,
@@ -1733,7 +1734,14 @@ impl App {
             family_keyboard: [0; 9],
             #[cfg(feature = "retroachievements")]
             ra: Some(ra),
+        };
+        if unread > 0 {
+            // Once a session; which ones, and why, is in the log.
+            app.ui.set_status(StatusMessage::error(format!(
+                "config.toml: entries that could not be read, left as they are: {unread}"
+            )));
         }
+        app
     }
 
     /// v2.7.0 — build the `RetroAchievements` session. When the
@@ -3218,9 +3226,8 @@ impl App {
         // save keeps the same on-disk key, and (v2.9.9, NF-17) the console
         // reports that hash as its `rom_sha256` too, so a disk save does not
         // move the game's slots, cheats, movies, netplay or per-game keys.
-        if let Some(saved) = self
-            .fds_save_path(&original_sha)
-            .and_then(|p| std::fs::read(&p).ok())
+        if let Some(path) = self.fds_save_path(&original_sha)
+            && let Ok(saved) = std::fs::read(&path)
         {
             match crate::emu::boot_saved_disk(&saved, &bios, sample_rate, original_sha) {
                 Ok(n) => {
@@ -3228,8 +3235,13 @@ impl App {
                     return Some((n, original_sha));
                 }
                 Err(e) => {
+                    // v3.8.2 — the game's next disk write replaces it, so keep it.
+                    let kept = match crate::atomic_write::set_aside(&path, &saved) {
+                        Ok(()) => "kept beside it".to_owned(),
+                        Err(e) => format!("could NOT keep a copy: {e}"),
+                    };
                     eprintln!(
-                        "rustynes: FDS save corrupt ({e}); falling back to the pristine disk"
+                        "rustynes: FDS save corrupt ({e}), {kept}; falling back to the pristine disk"
                     );
                 }
             }
@@ -6027,7 +6039,8 @@ impl App {
                 }
             }
         }
-        // v3.8.2 (S4.1) — after RA, as in the synchronous path's order.
+        // v3.8.2 (S4.1) — after RA has been driven, as the synchronous path drives
+        // it inside the produce.
         if let Some(thread) = self.emu_thread.as_ref() {
             let control = std::sync::Arc::clone(thread.control());
             self.deliver_break_stop(&control);
@@ -6092,24 +6105,25 @@ impl App {
     /// The debugger stopped the game: pause, open the CPU panel and say where.
     /// One place for the synchronous drive and the emulation thread's.
     fn stop_at_break(&mut self, stop: crate::emu::BreakStop) {
-        // v1.1.0 beta.2 (Workstream C) — a breakpoint fired: pause emulation and
-        // open the CPU debugger so the user lands on the stopped PC.
+        self.set_paused(true);
+        if !self.ui.paused {
+            // Refused (netplay, hardcore's pause limit): it has said why, and the
+            // game goes on.
+            return;
+        }
+        if let Some(d) = self.debugger.as_mut() {
+            d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
+        }
+        // v1.1.0 beta.2 (Workstream C) — a breakpoint fired: the user lands on the
+        // stopped PC.
         if let Some(pc) = stop.pc {
-            self.set_paused(true);
-            if let Some(d) = self.debugger.as_mut() {
-                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
-            }
             self.ui.set_status(StatusMessage::info(format!(
                 "Breakpoint hit at ${pc:04X} — paused"
             )));
         }
-        // v1.4.0 Workstream D (D2) — an event-driven breakpoint fired: pause +
-        // open the CPU debugger and report the kind + timing context.
+        // v1.4.0 Workstream D (D2) — an event-driven breakpoint fired: report the
+        // kind + timing context.
         if let Some(hit) = stop.event {
-            self.set_paused(true);
-            if let Some(d) = self.debugger.as_mut() {
-                d.open_chip_panel(crate::debugger::ChipPanel::Cpu);
-            }
             self.ui.set_status(StatusMessage::info(format!(
                 "Event breakpoint: {} (${:04X}) — frame {} cyc {} sl {} dot {} — paused",
                 hit.kind.label(),
@@ -14094,6 +14108,49 @@ mod tests {
             .join("../../tests/roms/nestest/nestest.nes")
     }
 
+    /// A disk save that does not load is replaced at the game's next disk write.
+    /// What the player had is kept beside it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_disk_save_that_does_not_load_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bios = vec![0u8; 8 * 1024];
+        bios[..3].copy_from_slice(&[0x4C, 0x00, 0xE0]); // $E000: JMP $E000
+        bios[0x1FFA..].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+        let bios_path = dir.path().join("bios.bin");
+        std::fs::write(&bios_path, bios).unwrap();
+        let mut disk = vec![0u8; 16 + 65_500];
+        disk[..4].copy_from_slice(b"FDS\x1A");
+        disk[4] = 1;
+        disk[16] = 0x01;
+        disk[17..31].copy_from_slice(b"*NINTENDO-HVC*");
+        let mut config = crate::config::Config::default();
+        config.fds.bios_path = Some(bios_path);
+        let data = Some(dir.path().to_path_buf());
+        let mut app = super::App::new_native(None, config, None, data);
+        let (_, sha) = app.build_fds_nes(&disk, 44_100).expect("boots");
+        let save = app.fds_save_path(&sha).expect("a data folder");
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"half a disk").unwrap();
+        assert!(app.build_fds_nes(&disk, 44_100).is_some());
+        let mut aside = save.into_os_string();
+        aside.push(".corrupt.bak");
+        assert_eq!(std::fs::read(aside).unwrap(), b"half a disk");
+    }
+
+    /// Entries of the config file that could not be read are reported to the player.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn unread_config_entries_are_reported() {
+        let mut config = crate::config::Config::default();
+        config
+            .unread
+            .push((&["input"], "x".into(), toml::Value::Integer(1)));
+        let app = super::App::new_native(None, config, None, None);
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert!(said.ends_with("left as they are: 1"), "{said}");
+    }
+
     /// v3.8.2 (S4.1) — the window thread's half of a breakpoint: the emulation
     /// thread's stop pauses the game before it lets the thread go, and the
     /// synchronous fast-forward burst ends at the hit.
@@ -14110,6 +14167,21 @@ mod tests {
         app.deliver_break_stop(&control);
         assert!(app.ui.paused, "paused");
         assert!(control.break_stop().is_none(), "and let go");
+
+        // A pause that is refused is not reported as one: the game goes on.
+        app.set_paused(false);
+        let identity = {
+            let core = app.emu.lock();
+            rustynes_netplay::SessionIdentity::of(core.nes.as_ref().expect("loaded"))
+        };
+        app.netplay.start_host(0, 2, identity);
+        assert!(app.netplay_is_active());
+        control.stop_for_test(0xC000, app.emu.lock().installs());
+        app.deliver_break_stop(&control);
+        assert!(!app.ui.paused);
+        let said = &app.ui.status_message.as_ref().expect("said").text;
+        assert_eq!(said, "Cannot pause during netplay");
+        app.netplay.leave();
 
         // A stop in a game that was closed or replaced before the window thread
         // got to it: the thread is let go, and nothing pauses.

@@ -362,6 +362,11 @@ Input panel's **Export config…** writes a copy to a file you choose.
 Before each save the previous file is kept as `config.toml.bak` (see
 [File locations](./file-locations.md#config-directory)).
 
+A saved palette or latency measurement with a mistake in it is not used, and it
+stays in the file as you wrote it; the status bar says how many there are, and
+the log names each one. A file that cannot be read at all is kept as
+`config.toml.corrupt.bak`, and the settings start from their defaults.
+
 ## Backing up your config
 
 The file is plain TOML and safe to copy to another machine. Save data

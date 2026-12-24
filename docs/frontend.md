@@ -3044,6 +3044,14 @@ cheats, RA progress, per-game overlays), on every platform. CI uses them to
 keep tests away from a real home; they also give a portable or second
 profile.
 
+**What cannot be read is kept (v3.8.2).** An entry of `[graphics.palettes]` or
+`[input.latency_reports]` that does not load is left out of the settings, logged
+with the reason, counted once in the status bar, and written back unchanged with
+every save (`Config::unread`); an entry saved under the same name since takes its
+place. A cheat file or an FDS disk save that does not load is copied to
+`<name>.corrupt.bak` before anything replaces it, as `config.toml` is. Lines of
+the game-database overlay that are no entry stay in it.
+
 **Previous versions are kept (v3.7.2).** A save that CHANGES the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to
 `config.toml.bak.1` and `config.toml.bak.2` (three in all; the oldest is

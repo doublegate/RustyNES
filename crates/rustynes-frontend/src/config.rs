@@ -790,6 +790,7 @@ pub struct PadBindings {
 /// A map of the player's own entries, without those that do not load. An entry
 /// that lacks a key means nothing without it (a palette with no colours, a
 /// measurement with no number); it is left out, and the file is still read.
+/// [`Config::from_text`] logs it and keeps it for the next save.
 fn entries_that_load<'de, D, T>(from: D) -> Result<std::collections::BTreeMap<String, T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1214,8 +1215,9 @@ impl RewindConfig {
         u32::try_from(self.budget_bytes().div_ceil(1024 * 1024)).unwrap_or(u32::MAX)
     }
 
-    /// Choose a limit, held to [`Self::MEMORY_MIB`]. The old key gets the smallest budget an older
-    /// version can make that is not below it (its largest, 32 MiB, above that), for one that reads this file later.
+    /// Choose a limit, held to [`Self::MEMORY_MIB`]. The old key gets the budget an older version
+    /// would show as this one or the next above it: 12 or 24 (11.7 and 23.4 MiB),
+    /// else its largest, 32, for one that reads this file later.
     pub const fn set_memory_mib(&mut self, mib: u32) {
         let mib = if mib > *Self::MEMORY_MIB.end() {
             *Self::MEMORY_MIB.end()
@@ -2206,6 +2208,10 @@ impl Default for RecordingConfig {
 // the whole tree is `PartialEq` only.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Config {
+    /// v3.8.2 — entries of the file that did not load, as `(table, name, value)`:
+    /// the player's, so every save writes them back as they were.
+    #[serde(skip)]
+    pub(crate) unread: Vec<(&'static [&'static str], String, toml::Value)>,
     /// Input bindings.
     #[serde(default)]
     pub input: InputConfig,
@@ -2710,7 +2716,7 @@ impl Config {
             return migrated;
         }
 
-        match toml::from_str::<Self>(&bytes) {
+        match Self::from_text(&bytes) {
             Ok(mut cfg) => {
                 // v3.7.1 — a v3.7.0-minted spectate id must not outlive the
                 // upgrade (`NetplayConfig::retire_v370_minted_match_id`).
@@ -2884,6 +2890,69 @@ impl Config {
         }
     }
 
+    /// Read the text of a config file. An entry of one of the player's own lists
+    /// that does not load is logged and kept ([`Self::to_text`]).
+    fn from_text(text: &str) -> Result<Self, toml::de::Error> {
+        let mut cfg: Self = toml::from_str(text)?;
+        let file: toml::Table = toml::from_str(text)?;
+        cfg.keep_unread::<CustomPalette>(&file, &["graphics", "palettes", "palettes"]);
+        cfg.keep_unread::<RememberedLatency>(&file, &["input", "latency_reports"]);
+        Ok(cfg)
+    }
+
+    /// Set aside the entries of `file`'s `table` that are no `T`.
+    fn keep_unread<T: serde::de::DeserializeOwned>(
+        &mut self,
+        file: &toml::Table,
+        table: &'static [&'static str],
+    ) {
+        let Some(entries) = table
+            .iter()
+            .try_fold(file, |at, key| at.get(*key)?.as_table())
+        else {
+            return;
+        };
+        for (name, entry) in entries {
+            if let Err(e) = entry.clone().try_into::<T>() {
+                eprintln!(
+                    "rustynes: config: [{}] \"{name}\" could not be read and is left as it is: {}",
+                    table.join("."),
+                    e.message()
+                );
+                self.unread.push((table, name.clone(), entry.clone()));
+            }
+        }
+    }
+
+    /// How many entries of the file could not be read.
+    #[must_use]
+    pub const fn unread_entries(&self) -> usize {
+        self.unread.len()
+    }
+
+    /// The text to save: the settings, and the entries that could not be read, as
+    /// they were. One saved since then under the same name has the place.
+    fn to_text(&self) -> Result<String, toml::ser::Error> {
+        if self.unread.is_empty() {
+            return toml::to_string_pretty(self);
+        }
+        let mut file = toml::Table::try_from(self)?;
+        for (table, name, entry) in &self.unread {
+            let mut at = &mut file;
+            for key in *table {
+                let inner = at
+                    .entry(*key)
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                let toml::Value::Table(inner) = inner else {
+                    unreachable!("the settings hold a table here");
+                };
+                at = inner;
+            }
+            at.entry(name.clone()).or_insert_with(|| entry.clone());
+        }
+        toml::to_string_pretty(&file)
+    }
+
     /// Load from an explicit path.
     ///
     /// # Errors
@@ -2891,8 +2960,7 @@ impl Config {
     /// Returns [`ConfigError`] on I/O or parse failure.
     pub fn load_from(path: &Path) -> Result<Self, ConfigError> {
         let bytes = fs::read_to_string(path)?;
-        let cfg: Self = toml::from_str(&bytes)?;
-        Ok(cfg)
+        Ok(Self::from_text(&bytes)?)
     }
 
     /// Save to the default path, creating parent directories if missing.
@@ -2952,7 +3020,7 @@ impl Config {
         // The full rationale for each property, and the platform table, is in
         // that module's docs rather than duplicated at each of the four call
         // sites it now serves.
-        let s = toml::to_string_pretty(self)?;
+        let s = self.to_text()?;
         // The owner-only writer: `config.toml` holds the `RetroAchievements`
         // token, so a replacement never inherits a mode wider than 0600 from
         // the file it replaces (see `write_atomic_owner_only`).
@@ -4595,6 +4663,62 @@ sample_rate = 48000
             moved,
             ["netplay.edge_match_v370_checked", "rewind.memory_mib"]
         );
+    }
+
+    /// What cannot be read is not the program's to delete: an entry with a mistake
+    /// in it is set aside, and written back as it was with every save. A good one
+    /// saved under its name since then takes its place.
+    #[test]
+    fn an_entry_that_does_not_load_is_kept_in_the_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        let good = CustomPalette::from_base([[9, 8, 7]; 64]);
+        cfg.graphics
+            .palettes
+            .palettes
+            .insert("good".into(), good.clone());
+        let mut file: toml::Table = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let typo: toml::Value = toml::from_str::<toml::Table>(
+            "colours = [[1, 2, 3], [4, 5, 6]]\nmade = 2026-12-24\nnote = \"mine, 0x10\"\n",
+        )
+        .unwrap()
+        .into();
+        let wrong: toml::Value = toml::from_str::<toml::Table>("frames = \"two\"\n")
+            .unwrap()
+            .into();
+        let palettes = file["graphics"]["palettes"]["palettes"]
+            .as_table_mut()
+            .unwrap();
+        palettes.insert("typo".into(), typo.clone());
+        let mut reports = toml::Table::new();
+        reports.insert("a game".into(), wrong.clone());
+        file["input"]
+            .as_table_mut()
+            .unwrap()
+            .insert("latency_reports".into(), reports.into());
+        fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+
+        // Twice: what was written back is read, and kept, again.
+        for _ in 0..2 {
+            let mut cfg = Config::load_from(&path).unwrap();
+            assert_eq!(cfg.graphics.palettes.palettes.len(), 1);
+            assert_eq!(cfg.graphics.palettes.palettes["good"], good);
+            cfg.input.run_ahead = 2;
+            cfg.save_to(&path).unwrap();
+            let saved: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(saved["graphics"]["palettes"]["palettes"]["typo"], typo);
+            assert_eq!(saved["input"]["latency_reports"]["a game"], wrong);
+            assert_eq!(saved["input"]["run_ahead"].as_integer(), Some(2));
+        }
+        let mut cfg = Config::load_from(&path).unwrap();
+        cfg.graphics
+            .palettes
+            .palettes
+            .insert("typo".into(), good.clone());
+        cfg.save_to(&path).unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.graphics.palettes.palettes["typo"], good);
     }
 
     /// Any one key of `[rewind]` may stand alone, and its budget is what it says.

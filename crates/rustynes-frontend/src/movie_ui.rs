@@ -166,6 +166,14 @@ impl MovieUi {
         self.recorder.is_some()
     }
 
+    /// Whether a recording is under way that holds no frame yet.
+    #[must_use]
+    pub fn is_recording_unstarted(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(rustynes_core::MovieRecorder::is_empty)
+    }
+
     /// Which recording is under way, if one is: no other has the same number.
     #[must_use]
     pub fn recording_id(&self) -> Option<u32> {

@@ -162,6 +162,20 @@ pub fn save(
     raw: &[RawCheat],
 ) -> std::io::Result<()> {
     let path = cheat_path(data_dir, rom_sha256);
+    // v3.8.2 — a file that is there and did not parse read as an empty list. It is
+    // the player's: set it aside before a new one takes its place, and if that
+    // fails, leave it.
+    match fs::read(&path) {
+        Ok(old) => {
+            let parses =
+                core::str::from_utf8(&old).is_ok_and(|t| toml::from_str::<CheatFile>(t).is_ok());
+            if !parses {
+                crate::atomic_write::set_aside(&path, &old)?;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     // No `create_dir_all` here: `write_atomic` creates the parent itself, and doing
     // it twice meant a failure surfaced with one function's path context or the
     // other's depending on which won. Removed on review, matching `save_state.rs`.
@@ -188,6 +202,25 @@ mod tests {
 
     const fn h(byte: u8) -> [u8; 32] {
         [byte; 32]
+    }
+
+    /// A cheat file with a mistake in it reads as empty. The next change of a
+    /// cheat then replaced it, and the whole list was gone.
+    #[test]
+    fn a_file_that_does_not_parse_is_set_aside_not_replaced() {
+        let tmp = TempDir::new().unwrap();
+        let path = cheat_path(tmp.path(), &h(0x07));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mine = "[[cheats]]\ncode = \"SXIOPO\"\nenabled = yes\n";
+        fs::write(&path, mine).unwrap();
+        assert_eq!(load(tmp.path(), &h(0x07)).genie, [] as [CheatEntry; 0]);
+        save(tmp.path(), &h(0x07), &[], &[]).unwrap();
+        let mut aside = path.into_os_string();
+        aside.push(".corrupt.bak");
+        assert_eq!(fs::read_to_string(&aside).unwrap(), mine);
+        // A later save of a good file leaves the copy alone.
+        save(tmp.path(), &h(0x07), &[], &[]).unwrap();
+        assert_eq!(fs::read_to_string(&aside).unwrap(), mine);
     }
 
     #[test]

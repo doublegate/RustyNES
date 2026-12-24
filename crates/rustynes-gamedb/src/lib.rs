@@ -439,21 +439,43 @@ fn persist_overlay() -> std::io::Result<()> {
         .read()
         .expect("game-db overlay lock poisoned")
         .clone();
-    let mut out = String::from(
-        "# RustyNES per-game user overrides (v1.2.0). Edited via Tools -> ROM Database.\n\
-         # Columns: CRC, Region, Mapper, Sub-Mapper, ChrBanks, PrgRomBanks, PrgRamBanks, \
-         Battery, Mirroring, Title\n",
-    );
-    for e in &entries {
-        out.push_str(&serialize_row(e));
-        out.push('\n');
-    }
+    // What the player wrote and this reader does not understand stays. A file that
+    // cannot be read at all is not replaced.
+    let old = match std::fs::read_to_string(&path) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let out = overlay_text(&entries, &old);
     // Atomic write: serialize to a sibling temp file, then rename over the
     // target. A crash/kill mid-write can't truncate or corrupt the user overlay
     // (rename is atomic on the same filesystem) — Gemini review, PR #74.
     let tmp = path.with_extension("txt.tmp");
     std::fs::write(&tmp, out)?;
     std::fs::rename(&tmp, &path)
+}
+
+/// The head of the overlay file.
+const OVERLAY_HEAD: &str = "# RustyNES per-game user overrides (v1.2.0). Edited via Tools -> ROM Database.\n\
+     # Columns: CRC, Region, Mapper, Sub-Mapper, ChrBanks, PrgRomBanks, PrgRamBanks, \
+     Battery, Mirroring, Title\n";
+
+/// The overlay file with `entries`. Lines of the `old` file that are no entry (a
+/// row with a mistake in it, a comment) are kept, as they are, after the head.
+fn overlay_text(entries: &[GameDbEntry], old: &str) -> String {
+    let mut out = String::from(OVERLAY_HEAD);
+    for line in old.lines() {
+        let ours = OVERLAY_HEAD.lines().any(|head| head == line);
+        if !line.trim().is_empty() && !ours && parse_overlay_row(line).is_none() {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    for e in entries {
+        out.push_str(&serialize_row(e));
+        out.push('\n');
+    }
+    out
 }
 
 /// Serialize a [`GameDbEntry`] back to the 10-column row format `parse_row`
@@ -1510,6 +1532,19 @@ mod tests {
         };
         assert!(!apply_header_overrides(&mut rom2, &entry0));
         assert_eq!(rom2[7] & 0x0C, 0, "sub-0 override does not promote");
+    }
+
+    /// v3.8.2 — a row with a mistake in it, and the player's comments, survive an
+    /// edit of another game. They used to go with it.
+    #[test]
+    fn an_edit_keeps_the_lines_it_does_not_understand() {
+        let entry = parse_overlay_row("0000BEEF, PAL, 4, , , , , , , \"One\"").expect("a row");
+        let mine = "# my notes\nOOPS, PAL, 1, , , , , , , \"Typo\"\n";
+        let old = format!("{OVERLAY_HEAD}{mine}0000BEEF, NTSC, 1, , , , , , , \"One\"\n");
+        let new = overlay_text(&[entry], &old);
+        assert!(new.contains(mine), "{new}");
+        assert_eq!(new.lines().filter_map(parse_overlay_row).count(), 1);
+        assert_eq!(overlay_text(&[], &new), format!("{OVERLAY_HEAD}{mine}"));
     }
 
     #[test]

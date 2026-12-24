@@ -546,6 +546,18 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     write_atomic_with(path, contents, None, scratch_name, sync_parent_dir)
 }
 
+/// Keep the content of a file of the player's that could not be read, as
+/// `<path>.corrupt.bak`, before something else is written in its place.
+///
+/// # Errors
+///
+/// The copy could not be written; the file at `path` should then be left alone.
+pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut aside = path.as_os_str().to_os_string();
+    aside.push(".corrupt.bak");
+    write_atomic(Path::new(&aside), contents)
+}
+
 /// `write_atomic`, with the inherited mode capped at owner-only on Unix.
 ///
 /// The mode carried across from the file being replaced is `existing & 0o600`:

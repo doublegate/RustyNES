@@ -9294,6 +9294,28 @@ mod tests {
         assert_eq!(p.hd_spr_idx, [HD_CHR_RAM; 8]);
     }
 
+    /// A restored state carries no telemetry, so what the fields hold is of some
+    /// other moment: no tile, too. The finished picture's records stay.
+    #[cfg(feature = "hd-pack")]
+    #[test]
+    fn a_restore_forgets_the_tiles_being_drawn() {
+        let (mut p, _b) = fresh_ppu();
+        p.set_hd_tile_telemetry(true);
+        let state = p.snapshot();
+        p.hd_bg_addr_latch = 0x0010;
+        p.hd_bg_addr_cur = 0x0020;
+        p.hd_bg_addr_next = 0x0030;
+        p.hd_spr_addr = [0x0040; 8];
+        p.hd_extra.push((0x0050, 5));
+        p.hd_tile_source[7].chr_addr = 0x0060;
+        p.restore(&state).unwrap();
+        let bg = [p.hd_bg_addr_latch, p.hd_bg_addr_cur, p.hd_bg_addr_next];
+        assert_eq!(bg, [HD_TILE_NONE; 3]);
+        assert_eq!(p.hd_spr_addr, [HD_TILE_NONE; 8]);
+        assert_eq!(p.hd_extra, [] as [(u16, u32); 0]);
+        assert_eq!(p.hd_tile_source[7].chr_addr, 0x0060);
+    }
+
     /// A PPU on scanline 10 whose dot-0 reset has already run with
     /// OAMADDR 0, so only a later seed can pick up `oam_addr`.
     fn ppu_after_dot0(oam_addr: u8, oam: &[(usize, u8)]) -> Ppu {

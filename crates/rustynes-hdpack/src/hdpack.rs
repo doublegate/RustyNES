@@ -2029,6 +2029,8 @@ impl HdCompositor {
                 }
             )
         });
+        // Read through the banks of the frame's end, like the content key of a
+        // CHR-RAM tile ([`tile_keys`]): `chr_peek` knows no others.
         // The last frame's list, filled again.
         let mut content_hashes = core::mem::take(&mut self.content_hashes);
         content_hashes.clear();

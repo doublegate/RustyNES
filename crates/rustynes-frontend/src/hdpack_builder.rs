@@ -46,6 +46,9 @@ struct CapturedTile {
     /// The palette the tile was first seen in: its texels are all taken in that
     /// one, or a tile seen under two would be a mixture.
     palette_colors: u32,
+    /// And with the emphasis and grayscale bits it was first seen with, which are
+    /// in the picture's colours too.
+    color_mask: u8,
     /// What the tile is, emitted as the `<tile>` rule's `tileData` field.
     id: TileId,
 }
@@ -194,7 +197,7 @@ impl HdPackBuilder {
                 }
             };
             let tile = &mut self.tiles[at];
-            if tile.palette_colors == rec.palette_colors {
+            if tile.palette_colors == rec.palette_colors && tile.color_mask == rec.color_mask {
                 let texel = usize::from(rec.offset_y & 7) * TILE + usize::from(rec.offset_x & 7);
                 let texel = &mut tile.rgba[texel * 4..texel * 4 + 4];
                 if texel[3] == 0 {
@@ -218,6 +221,7 @@ impl HdPackBuilder {
             self.tiles.push(CapturedTile {
                 rgba: [0; TILE * TILE * 4],
                 palette_colors: rec.palette_colors,
+                color_mask: rec.color_mask,
                 id,
             });
             self.tiles.len() - 1
@@ -408,6 +412,41 @@ mod tests {
         b.observe(&fb, &ts, chr_for);
         assert_eq!(b.tile_count(), 2);
         assert_eq!(b.frame_count(), 2);
+    }
+
+    /// The picture's colours include the emphasis bits, so the rest of a tile is
+    /// taken only while they are as they were when it was first seen.
+    #[test]
+    fn a_tile_is_taken_in_one_emphasis() {
+        let mut b = HdPackBuilder::new([0; 32]);
+        let (fb, mut ts) = synth_frame(&[(0, 0, 0x0010, [10, 20, 30, 255])]);
+        let hidden: Vec<HdTileSource> = ts
+            .iter()
+            .map(|t| HdTileSource {
+                chr_addr: if t.offset_x < 4 {
+                    t.chr_addr
+                } else {
+                    HD_TILE_NONE
+                },
+                ..*t
+            })
+            .collect();
+        b.observe(&fb, &hidden, chr_for);
+        let red: Vec<u8> = fb.iter().map(|c| c / 2).collect();
+        for t in &mut ts {
+            t.color_mask = 0x20;
+        }
+        b.observe(&red, &ts, chr_for);
+        let (w, _, sheet) = b.render_sheet();
+        let texel = |x: usize| &sheet[x * 4..x * 4 + 4];
+        assert!(w >= 8);
+        assert_eq!(texel(0), [10, 20, 30, 255]);
+        assert_eq!(texel(7), [0; 4], "not in the other emphasis");
+        for t in &mut ts {
+            t.color_mask = 0;
+        }
+        b.observe(&fb, &ts, chr_for);
+        assert_eq!(b.render_sheet().2[7 * 4..8 * 4], [10, 20, 30, 255]);
     }
 
     #[test]
