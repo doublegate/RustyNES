@@ -30,7 +30,8 @@ line plans; no plan gives dates, so none are drawn.*
 | `T-MISTER-OFFDIE-CHR-BANKWRITE`, `T-MISTER-WRITE-COMMIT-POINT`, `T-EPSM-DMC-SYNC-PARITY` | Questions only a board or a console can answer | the hardware release |
 | The D33 rows (`T-DEBUG-REVERSE` to `T-RL-ENV`) and the D34 rows (`T-CORE-FORK` to `T-GPU-SEARCH`) | The power-user and agents-and-scale lines | v4.1-v4.9 |
 
-The full open list is every row below whose slot is not marked done, and
+The full open list is every row below whose slot is not marked done, the rows of
+[`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md) while it is in progress, and
 [`DEFERRED-AND-CARRYOVER-FEATURES.md`](DEFERRED-AND-CARRYOVER-FEATURES.md),
 "At a glance".
 
