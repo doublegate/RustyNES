@@ -203,7 +203,8 @@ scanline and dot, the winning layer (`Backdrop` / `Background` / `Sprite`), the
 exact `$3Fxx` palette address and its post-mirroring index, the resulting 6-bit
 color and the `$2001` grayscale/emphasis bits, the displayed tile's nametable /
 attribute / pattern addresses, both layers' pattern and palette indices, the
-winning sprite slot with its priority and sprite-0 flags, and fine-X / fine-Y.
+winning sprite's slot and primary OAM entry with its priority and sprite-0 flags,
+and fine-X / fine-Y.
 
 `palette_index` indexes `WriteAttribution::palette` directly, and `nt_addr`
 resolves through the mapper's mirroring to a CIRAM offset for
@@ -250,21 +251,16 @@ untouched by the sprite-0-hit insert, so hoisting it is behaviour-preserving.
 
 ### Not recorded, and why
 
-- **The primary OAM sprite number.** Sprite evaluation copies bytes from primary
-  to secondary OAM without retaining the source index, so it does not exist at
-  emit time. The record reports the secondary-OAM *slot*; the panel matches its
-  Y/tile/attribute against OAM rather than being handed an index the PPU never
-  kept.
 - **Sprites that lost the priority decision.** Phase 2 records the winner. The
   `hd-pack` path already collects up to four covering sprites for its own
   conditions; folding that in is a Phase 3 concern if the panel wants it.
 
-Because the primary index is absent, the panel shows **no write-attribution row
-for OAM**. `WriteAttribution::oam` is keyed on primary OAM byte addresses, so
-indexing it with a secondary slot would confidently name a different sprite's
-writer whenever evaluation skipped an earlier one. The first version of the panel
-did exactly that, a paragraph after documenting that the index does not exist;
-caught in review on PR #356.
+- **Who wrote the sprite's OAM bytes.** The panel shows **no write-attribution row
+  for OAM**. Until v3.8.2 the reason was that the primary entry was unknown, and the
+  first version of the panel indexed the store with the slot instead, which names a
+  different sprite's writer (caught in review on PR #356). The entry is recorded now,
+  but the store holds the *last* write to each byte, and a game sends its next sprite
+  table in the vertical blank that ends the frame on screen.
 
 The per-pixel frame is also cleared on restore, for the same reason attribution
 is. The framebuffer analogy does not excuse skipping it: the framebuffer *is*
@@ -272,6 +268,49 @@ serialized and returns consistent with the restored state, whereas this frame is
 not, so a restore landing mid-frame would leave pre-restore addresses for every
 pixel above the current scanline with nothing marking them stale. The first
 version of this document argued the opposite.
+
+### Which OAM entry drew a sprite pixel (v3.8.2, S2.1)
+
+The hardware forgets: evaluation copies four bytes from primary to secondary OAM and
+keeps no number. The PPU model now carries the number beside those bytes, as a side
+band that nothing in emulation reads: the address the evaluation latch was read from,
+one tag per secondary-OAM slot, moved to the sprite slot when its pattern is fetched.
+`PixelProvenance::sprite_owner` is that tag for a sprite pixel, `SPRITE_OWNER_NONE` for
+any other.
+
+The extra sprites of the sprite-limit option have a number too. Their `sprite_slot` is 8
+or more; until v3.8.2 they reported slot 0, and **slot 0's pattern address** with it.
+
+A slot has a number only if its four bytes are bytes 0 to 3 of one entry, in order.
+Everything else is `SPRITE_OWNER_UNKNOWN`, never the nearest entry:
+
+| Case | Owner |
+|---|---|
+| OAMADDR not a multiple of four at dot 65 | Unknown for the sprite copied across two entries; the walk re-aligns after it |
+| OAMADDR a multiple of four, not zero | The entry's own number (the first one is what the PPU treats as sprite 0) |
+| The overflow search's diagonal reads | None: the search sets a flag and copies nothing, so it draws nothing |
+| OAM written, decayed or corrupted after evaluation | The entry evaluated, with the bytes it had then |
+| Secondary OAM overwritten (row corruption, or a clear cut short by a `$2001` write) | Unknown for that slot |
+| Rendering switched off between a read and its write | Unknown, when the byte written is no longer the next one |
+| Sprite fetch frozen by "OAM2 Overflowed" | Unknown: every byte is secondary OAM's first |
+| A sprite left in the shifters, since rendering was off when the next was due | Keeps its number |
+| Sprites already evaluated when a state is restored | Unknown until the next evaluation |
+
+**The cheap form.** `Nes::set_sprite_owner_capture(true)` records, for the pixels a
+sprite wins and no others, `(x, y, owner, index)` in raster order. After each
+`run_frame`, `Nes::sprite_owner_frame()` is the frame that just finished; the colour is
+an `index_framebuffer` value, which `Nes::index_to_rgba` turns into RGBA through that
+console's palette. It keeps two lists and swaps them when a picture ends, because
+`run_frame` returns a few pixels into the next one, and it allocates only when armed.
+`SpriteOwnerFrame::is_whole` is `false` for a frame that a restore, a power cycle, a
+reset or the arming itself cut into. A covered sprite pixel is not in the list: the
+sprite did not win it. It is armed separately from the per-pixel frame, and
+`take_provenance` / `put_provenance` carry it across run-ahead's rollback.
+
+`crates/rustynes-core/tests/sprite_owner.rs` compares both forms, pixel by pixel, with
+an answer worked out from the sprite table alone, on random crowded scenes with short
+and tall sprites, with and without the limit, on both dot paths. The corners in the
+table are unit tests in the PPU crate.
 
 ## Phase 3 — the inspector panel (implemented)
 
@@ -290,10 +329,9 @@ The panel pins a screen coordinate and reports, in four sections:
    CIRAM offsets and the instructions that wrote those bytes, the palette group,
    the pattern bits, fine scroll, and the pattern address. Shown for sprite
    pixels too, since the background is what the sprite won priority *over*.
-4. **Sprite** — slot, priority, pattern bits and address, and the sprite-0 flag.
-   Deliberately **no OAM write-attribution row**: the primary OAM index does not
-   exist at emit time, so naming a writer would name a different sprite's. See
-   "Not recorded, and why" above, which this line used to contradict.
+4. **Sprite** — primary OAM entry, slot, priority, pattern bits and address, and the
+   sprite-0 flag. Deliberately **no OAM write-attribution row**; see "Not recorded,
+   and why" above.
 
 **Selecting a pixel.** Click anywhere on the game view to pin that pixel, or set
 the X/Y spinboxes directly. The click is captured in the winit mouse handler

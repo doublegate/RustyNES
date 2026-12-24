@@ -186,6 +186,8 @@ blargg's five sprite-overflow ROMs pass.
 - **How they draw.** In `emit_pixel`, only where none of the eight hardware
   sprites is opaque (a higher OAM index is a lower priority), with their own
   palette and priority bit, never as sprite 0.
+- **Telemetry.** The pixel provenance names each extra sprite's own OAM entry and
+  pattern address, in slots 8 and up (v3.8.2; it reported slot 0's before).
 - **State.** The pending extras for the next line are PPU snapshot v13
   (`spr_extra_*`), because a snapshot can fall between the fetch and the line.
   The switch is configuration: carried across a power cycle, and in movies and
@@ -421,6 +423,11 @@ behavior across dots 0..=256 of every visible / pre-render scanline:
   remaining 56 entries with the documented buggy `n+m` increment —
   the diagonal-read pattern that `sprite_overflow_tests/4-Obscure` and
   `sprite_overflow_tests/5-Emulator` exercise.
+- **Which entry a sprite came from** is not hardware state, but the model carries it
+  beside the copied bytes for telemetry (v3.8.2, `debug-hooks` only: `owner_eval_src`,
+  `owner_secondary`, `owner_slot`). Nothing in evaluation, fetch or timing reads it and
+  no snapshot holds it. The rules, and what is "unknown", are in
+  [`pixel-provenance.md`](pixel-provenance.md#which-oam-entry-drew-a-sprite-pixel-v382-s21).
 - **Dot 256**: commit `spr_count` and pre-clear unused slot
   rendering-side arrays.
 

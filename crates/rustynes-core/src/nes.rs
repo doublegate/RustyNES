@@ -896,6 +896,7 @@ impl Nes {
         {
             self.bus.ppu.clear_write_attribution();
             self.bus.ppu.clear_pixel_provenance();
+            self.bus.ppu.clear_sprite_owners();
             // v2.3.7 — same for audio: a cold boot ends the history the
             // register attribution describes.
             self.bus.apu.clear_audio_provenance_history();
@@ -1388,6 +1389,40 @@ impl Nes {
     #[must_use]
     pub fn pixel_provenance(&self) -> Option<&rustynes_ppu::PixelProvenanceFrame> {
         self.bus.ppu.pixel_provenance()
+    }
+
+    /// v3.8.2 (S2.1) — arm or disarm the **sprite-owner capture**: for every
+    /// pixel a sprite wins, which of the 64 primary OAM entries drew it, and its
+    /// colour. Off by default.
+    ///
+    /// Arm it once, then read [`Self::sprite_owner_frame`] after each
+    /// [`Self::run_frame`]. It is the cheap way to pick one object's pixels out
+    /// of a frame; [`Self::set_pixel_provenance`] records everything about all
+    /// 61,440 pixels. Arming allocates once, and running allocates nothing.
+    /// The setting survives a power cycle and every restore. Output-only.
+    #[cfg(feature = "debug-hooks")]
+    pub fn set_sprite_owner_capture(&mut self, enabled: bool) {
+        self.bus.ppu.set_sprite_owner_capture(enabled);
+    }
+
+    /// The sprite pixels of the frame [`Self::run_frame`] just finished, in
+    /// raster order, or `None` while the capture is not armed.
+    ///
+    /// Check [`rustynes_ppu::SpriteOwnerFrame::is_whole`] first: a frame during
+    /// which the capture was armed, or that a restore cut into, may lack pixels.
+    /// A pixel's owner can be [`rustynes_ppu::SPRITE_OWNER_UNKNOWN`].
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub fn sprite_owner_frame(&self) -> Option<&rustynes_ppu::SpriteOwnerFrame> {
+        self.bus.ppu.sprite_owner_frame()
+    }
+
+    /// The RGBA this console draws an [`Self::index_framebuffer`] value (or a
+    /// [`rustynes_ppu::SpriteOwnerPixel::index`]) with, through its own palette.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn index_to_rgba(&self, index: u16) -> [u8; 4] {
+        self.bus.ppu.index_to_rgba(index)
     }
 
     /// Arm or disarm **audio** provenance (v2.3.7 "Overtone").
@@ -3244,6 +3279,7 @@ impl Nes {
         {
             self.bus.ppu.clear_write_attribution();
             self.bus.ppu.clear_pixel_provenance();
+            self.bus.ppu.clear_sprite_owners();
             // v2.3.7 — the audio register attribution is the same kind of claim
             // about the same replaced timeline: a restored state's APU registers
             // were not written by any instruction this session executed, so

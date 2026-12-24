@@ -1523,7 +1523,47 @@ pub struct Ppu {
     /// separate so neither feature's telemetry depends on the other being on.
     #[cfg(feature = "debug-hooks")]
     pub(crate) prov_spr_addr: [u16; 8],
+
+    /// v3.8.2 (S2.1) — the primary OAM address `sprite_eval_read_latch` was read
+    /// from (`0..=255`), or [`OWNER_SRC_UNKNOWN`].
+    ///
+    /// This and the three fields after it are a side band to sprite evaluation:
+    /// they follow the bytes the hardware moves and remember where they came
+    /// from, which the hardware does not. Nothing in emulation reads them, and
+    /// no save-state holds them. They are kept whether or not anything is armed,
+    /// at a few byte stores a line, so that arming a capture has the numbers of
+    /// sprites evaluated before it.
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_eval_src: u16,
+    /// The primary OAM entry whose bytes each secondary-OAM slot holds, or
+    /// [`SPRITE_OWNER_UNKNOWN`](crate::provenance::SPRITE_OWNER_UNKNOWN).
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_secondary: [u8; 8],
+    /// The entry behind each sprite slot's SHIFTERS: `owner_secondary` as of the
+    /// slot's pattern fetch.
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_slot: [u8; 8],
+    /// The entry and the pattern row address of each extra sprite
+    /// (`spr_extra_*`).
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_extra: [u8; MAX_EXTRA_SPRITES],
+    /// See [`Self::owner_extra`].
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) prov_extra_addr: [u16; MAX_EXTRA_SPRITES],
+    /// The sprite-owner capture, `None` until
+    /// [`Self::set_sprite_owner_capture`] arms it.
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_capture: Option<Box<crate::provenance::SpriteOwnerCapture>>,
+    /// Mirrors `owner_capture.is_some()`, for the per-pixel test in
+    /// [`Self::emit_pixel`]; see [`Self::prov_armed`] for why it is a `bool`.
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_armed: bool,
 }
+
+/// [`Ppu::owner_eval_src`] when the latch was not read on this timeline. Its low
+/// two bits are set and no entry is `>> 2` of it, so it can match nothing.
+#[cfg(feature = "debug-hooks")]
+const OWNER_SRC_UNKNOWN: u16 = 0xFFFF;
 
 /// The three VRAM addresses that produced one background tile.
 ///
@@ -1927,6 +1967,20 @@ impl Ppu {
             // future reader should not have to re-derive why 0 was safe.
             #[cfg(feature = "debug-hooks")]
             prov_spr_addr: [crate::provenance::PATTERN_ADDR_NONE; 8],
+            #[cfg(feature = "debug-hooks")]
+            owner_eval_src: OWNER_SRC_UNKNOWN,
+            #[cfg(feature = "debug-hooks")]
+            owner_secondary: [crate::provenance::SPRITE_OWNER_UNKNOWN; 8],
+            #[cfg(feature = "debug-hooks")]
+            owner_slot: [crate::provenance::SPRITE_OWNER_UNKNOWN; 8],
+            #[cfg(feature = "debug-hooks")]
+            owner_extra: [crate::provenance::SPRITE_OWNER_UNKNOWN; MAX_EXTRA_SPRITES],
+            #[cfg(feature = "debug-hooks")]
+            prov_extra_addr: [crate::provenance::PATTERN_ADDR_NONE; MAX_EXTRA_SPRITES],
+            #[cfg(feature = "debug-hooks")]
+            owner_capture: None,
+            #[cfg(feature = "debug-hooks")]
+            owner_armed: false,
         };
         // Clear status flags that match power-on per nesdev wiki: VBL is
         // unspecified on power-on. We start clear.
@@ -2154,6 +2208,8 @@ impl Ppu {
     /// Every carried value is a selector or an output override, so with
     /// every setting at its default this leaves the PPU byte-identical to
     /// [`Self::new`].
+    // Not `const`: with the `hd-pack` feature it can allocate.
+    #[cfg_attr(not(feature = "hd-pack"), allow(clippy::missing_const_for_fn))]
     pub fn adopt_settings_from(&mut self, prev: &Self) {
         self.custom_palette = prev.custom_palette;
         self.rebuild_rgba_lut();
@@ -2475,7 +2531,9 @@ impl Ppu {
     /// frame in progress to start over under its own number calls
     /// [`Self::drop_frame_end`] after it. The frame number is not touched here,
     /// so calling this twice is calling it once.
-    pub const fn reset(&mut self) {
+    // Not `const`: with `debug-hooks` it empties a capture list.
+    #[cfg_attr(not(feature = "debug-hooks"), allow(clippy::missing_const_for_fn))]
+    pub fn reset(&mut self) {
         self.ctrl = PpuCtrl::empty();
         self.mask = PpuMask::empty();
         self.update_emph_offset();
@@ -2500,6 +2558,12 @@ impl Ppu {
         self.odd_frame = true;
         self.frame_complete = false;
         self.extra_lines_remaining = 0;
+        // The picture in progress will never finish: what was captured of it
+        // must not join the one that starts here.
+        #[cfg(feature = "debug-hooks")]
+        if let Some(capture) = self.owner_capture.as_mut() {
+            capture.restart(false);
+        }
         // The colour phase is this count modulo 3. The count itself runs on: the
         // OAM-decay ages are read against it. The decay clock restarts on the
         // same phase: the shift a restore left belongs to the old one.
@@ -2987,7 +3051,120 @@ impl Ppu {
         }
     }
 
-    /// Move both provenance stores out, leaving the PPU unarmed.
+    /// v3.8.2 (S2.1) — arm or disarm the sprite-owner capture: for every pixel a
+    /// sprite wins, which primary OAM entry drew it, and its colour. Off by
+    /// default, and separate from [`Self::set_pixel_provenance`], which records
+    /// everything about every pixel and costs accordingly; a background pixel
+    /// costs this one nothing beyond a test.
+    ///
+    /// Arming allocates room for two frames once and nothing after that. The
+    /// frame in progress is whole ([`crate::SpriteOwnerFrame::is_whole`]) if
+    /// none of its sprite pixels has been drawn yet, which is so right after
+    /// `run_frame` in any ordinary game, since line 0 shows no sprites. Arming
+    /// an armed console changes nothing. Output-only.
+    #[cfg(feature = "debug-hooks")]
+    pub fn set_sprite_owner_capture(&mut self, enabled: bool) {
+        if enabled == self.owner_armed {
+            return;
+        }
+        self.owner_armed = enabled;
+        self.owner_capture = enabled.then(|| {
+            Box::new(crate::provenance::SpriteOwnerCapture::new(
+                self.no_sprite_pixel_drawn_yet(),
+            ))
+        });
+    }
+
+    /// The sprite pixels of the last frame that FINISHED, or `None` when the
+    /// capture is not armed. Read it after `run_frame`.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub fn sprite_owner_frame(&self) -> Option<&crate::provenance::SpriteOwnerFrame> {
+        self.owner_capture.as_deref().map(|c| &c.shown)
+    }
+
+    /// The RGBA this console draws an [`Self::index_framebuffer`] value with,
+    /// through its own palette.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn index_to_rgba(&self, index: u16) -> [u8; 4] {
+        self.rgba_lut[(index & 0x1FF) as usize]
+    }
+
+    /// Forget which OAM entry every pending sprite came from, and every captured
+    /// pixel, keeping the capture armed. For a restore and a power cycle: the
+    /// side band describes bytes the restore replaced.
+    #[cfg(feature = "debug-hooks")]
+    pub fn clear_sprite_owners(&mut self) {
+        use crate::provenance::{PATTERN_ADDR_NONE, SPRITE_OWNER_UNKNOWN};
+        self.owner_eval_src = OWNER_SRC_UNKNOWN;
+        self.owner_secondary = [SPRITE_OWNER_UNKNOWN; 8];
+        self.owner_slot = [SPRITE_OWNER_UNKNOWN; 8];
+        self.owner_extra = [SPRITE_OWNER_UNKNOWN; MAX_EXTRA_SPRITES];
+        self.prov_extra_addr = [PATTERN_ADDR_NONE; MAX_EXTRA_SPRITES];
+        let nothing_missed = self.no_sprite_pixel_drawn_yet();
+        if let Some(capture) = self.owner_capture.as_mut() {
+            capture.clear(nothing_missed);
+        }
+    }
+
+    /// Whether the picture in progress can have shown no sprite pixel so far:
+    /// it is on line 0, and no sprite is on that line or it has not started.
+    /// The sprite count is line 0's own until dot 256, where evaluation sets the
+    /// next line's.
+    #[cfg(feature = "debug-hooks")]
+    const fn no_sprite_pixel_drawn_yet(&self) -> bool {
+        self.scanline == 0
+            && (self.dot == 0
+                || (self.dot < 256 && self.spr_count == 0 && self.spr_extra_count == 0))
+    }
+
+    /// A byte is about to be copied from the evaluation latch into secondary OAM
+    /// at `sec_idx`: keep the slot's owner in step.
+    ///
+    /// The first byte of a slot names its entry, if it is the first byte of one;
+    /// each later byte must then be the next one of the same entry, or the slot
+    /// holds a mixture and has no owner. Comparing addresses, rather than
+    /// trusting the state machine's `(n, m)`, is what keeps this right when
+    /// rendering stops between a read and its write and resumes elsewhere.
+    #[cfg(feature = "debug-hooks")]
+    #[inline]
+    const fn note_secondary_copy(&mut self, sec_idx: usize) {
+        let src = self.owner_eval_src;
+        let slot = &mut self.owner_secondary[(sec_idx >> 2) & 7];
+        let byte = (sec_idx & 3) as u16;
+        if byte == 0 && src.trailing_zeros() >= 2 {
+            *slot = (src >> 2) as u8;
+        } else if byte == 0 || src != ((*slot as u16) << 2 | byte) {
+            *slot = crate::provenance::SPRITE_OWNER_UNKNOWN;
+        }
+    }
+
+    /// `slot`'s shifters have just been loaded: they carry the owner of the
+    /// secondary-OAM bytes the fetch read. Not called for a slot that loads
+    /// nothing, which keeps what its shifters held, and so its owner.
+    #[cfg(feature = "debug-hooks")]
+    const fn note_sprite_load(&mut self, slot: usize) {
+        self.owner_slot[slot] = if self.oam2_fetch_frozen {
+            crate::provenance::SPRITE_OWNER_UNKNOWN
+        } else {
+            self.owner_secondary[slot]
+        };
+    }
+
+    /// The primary OAM entry of the sprite in `slot`: a hardware slot below 8,
+    /// an extra sprite from 8 on ([`crate::PixelProvenance::sprite_slot`]).
+    #[cfg(feature = "debug-hooks")]
+    #[inline]
+    const fn sprite_owner(&self, slot: usize) -> u8 {
+        if slot < 8 {
+            self.owner_slot[slot]
+        } else {
+            self.owner_extra[slot - 8]
+        }
+    }
+
+    /// Move the provenance stores out, leaving the PPU unarmed.
     ///
     /// Paired with [`Self::put_provenance`] to carry the stores across a
     /// same-timeline restore that would otherwise clear them — see
@@ -3003,8 +3180,10 @@ impl Ppu {
             write_attrib: self.write_attrib.take(),
             prov_frame: self.prov_frame.take(),
             prov_armed: self.prov_armed,
+            owners: self.owner_capture.take(),
         };
         self.prov_armed = false;
+        self.owner_armed = false;
         stash
     }
 
@@ -3019,6 +3198,14 @@ impl Ppu {
         self.write_attrib = stash.write_attrib;
         self.prov_frame = stash.prov_frame;
         self.prov_armed = stash.prov_armed;
+        // The finished frame is the one to keep. The one in progress belongs to
+        // the position the console left, so it begins again at this one.
+        self.owner_armed = stash.owners.is_some();
+        self.owner_capture = stash.owners;
+        let nothing_missed = self.no_sprite_pixel_drawn_yet();
+        if let Some(capture) = self.owner_capture.as_mut() {
+            capture.restart(nothing_missed);
+        }
     }
 
     /// Freeze the current instruction context as the cause of an OAM DMA burst.
@@ -5805,6 +5992,12 @@ impl Ppu {
                     spr_idx = val;
                     spr_pal = self.spr_extra_attr[e] & 0x03;
                     spr_priority_front = (self.spr_extra_attr[e] & 0x20) == 0;
+                    // Past the eight hardware slots, so that no telemetry takes
+                    // it for one of them.
+                    #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
+                    {
+                        spr_slot = 8 + e;
+                    }
                     break;
                 }
             }
@@ -5906,10 +6099,27 @@ impl Ppu {
                 spr_idx,
                 spr_pal,
                 spr_priority_front,
-                spr_slot,
+                // An extra sprite reports slot 0's tile here, as it always has:
+                // its own is not among the HD telemetry's eight.
+                spr_slot: if spr_slot < 8 { spr_slot } else { 0 },
                 covering: hd_sprites,
                 covering_n: hd_spr_n,
             });
+        }
+
+        // v3.8.2 (S2.1) — which OAM entry drew this pixel, when a sprite won it.
+        // The same condition as `final_idx` above, with the arm flag first.
+        #[cfg(feature = "debug-hooks")]
+        if self.owner_armed && spr_idx != 0 && (bg_idx == 0 || spr_priority_front) {
+            let pixel = crate::provenance::SpriteOwnerPixel {
+                x: pixel_x as u8,
+                y: pixel_y as u8,
+                owner: self.sprite_owner(spr_slot),
+                index: lut_idx as u16,
+            };
+            if let Some(capture) = self.owner_capture.as_mut() {
+                capture.push(pixel);
+            }
         }
 
         // v2.3.2 "Lucid" phase 2 — the per-pixel causal record.
@@ -5950,7 +6160,8 @@ impl Ppu {
                 nt_addr: self.prov_bg_cur.nt,
                 at_addr: self.prov_bg_cur.at,
                 pattern_addr: match layer {
-                    PixelLayer::Sprite => self.prov_spr_addr[spr_slot],
+                    PixelLayer::Sprite if spr_slot < 8 => self.prov_spr_addr[spr_slot],
+                    PixelLayer::Sprite => self.prov_extra_addr[spr_slot - 8],
                     PixelLayer::Background => self.prov_bg_cur.pattern,
                     PixelLayer::Backdrop => PATTERN_ADDR_NONE,
                 },
@@ -5962,6 +6173,11 @@ impl Ppu {
                     u8::try_from(spr_slot).unwrap_or(0)
                 } else {
                     crate::provenance::SPRITE_SLOT_NONE
+                },
+                sprite_owner: if shows_sprite {
+                    self.sprite_owner(spr_slot)
+                } else {
+                    crate::provenance::SPRITE_OWNER_NONE
                 },
                 sprite_front: spr_priority_front,
                 sprite_zero: spr_zero_pixel,
@@ -6494,6 +6710,11 @@ impl Ppu {
                     let idx = ((self.dot - 1) >> 1) as usize;
                     if idx < self.secondary_oam.len() {
                         self.secondary_oam[idx] = 0xFF;
+                        #[cfg(feature = "debug-hooks")]
+                        {
+                            self.owner_secondary[idx >> 2] =
+                                crate::provenance::SPRITE_OWNER_UNKNOWN;
+                        }
                     }
                 }
             }
@@ -6583,6 +6804,10 @@ impl Ppu {
             // eval models keep OAM alive identically during rendering.
             self.oam_decay_on_read((addr & 0xFF) as u8);
             self.sprite_eval_read_latch = self.oam[addr & 0xFF];
+            #[cfg(feature = "debug-hooks")]
+            {
+                self.owner_eval_src = (addr & 0xFF) as u16;
+            }
             // Expose the current eval index via the OAMADDR register
             // (truncated to u8 via the `& 0xFF` mask). This is the
             // documented hardware behavior — see AccuracyCoin
@@ -6612,6 +6837,8 @@ impl Ppu {
                 let sec_idx = self.sprite_eval_sec_idx as usize;
                 if sec_idx < self.secondary_oam.len() {
                     self.secondary_oam[sec_idx] = latch;
+                    #[cfg(feature = "debug-hooks")]
+                    self.note_secondary_copy(sec_idx);
                 }
                 self.sprite_eval_sec_idx += 1;
                 self.sprite_eval_m += 1;
@@ -6677,6 +6904,8 @@ impl Ppu {
                     let sec_idx = self.sprite_eval_sec_idx as usize;
                     if sec_idx < self.secondary_oam.len() {
                         self.secondary_oam[sec_idx] = latch;
+                        #[cfg(feature = "debug-hooks")]
+                        self.note_secondary_copy(sec_idx);
                     }
                     self.sprite_eval_sec_idx += 1;
                     // Sprite-zero-hit eligibility: per nesdev wiki +
@@ -6893,6 +7122,12 @@ impl Ppu {
         // Also corrupt secondary OAM: OAM2[index] = OAM2[0].
         if index < self.secondary_oam.len() {
             self.secondary_oam[index] = self.secondary_oam[0];
+            // Onto itself, index 0 changes nothing; anywhere else the slot now
+            // holds a byte of another sprite.
+            #[cfg(feature = "debug-hooks")]
+            if index != 0 {
+                self.owner_secondary[index >> 2] = crate::provenance::SPRITE_OWNER_UNKNOWN;
+            }
         }
         self.oam_corruption_pending = false;
     }
@@ -7074,6 +7309,7 @@ impl Ppu {
             #[cfg(feature = "debug-hooks")]
             {
                 self.prov_spr_addr[slot] = addr_lo;
+                self.note_sprite_load(slot);
             }
         } else {
             #[cfg(feature = "hd-pack")]
@@ -7173,7 +7409,20 @@ impl Ppu {
             self.spr_extra_hi[count] = hi;
             self.spr_extra_attr[count] = attr;
             self.spr_extra_x[count] = x;
+            #[cfg(feature = "debug-hooks")]
+            {
+                self.owner_extra[count] = n as u8;
+                self.prov_extra_addr[count] = addr;
+            }
             self.spr_extra_count += 1;
+        }
+    }
+
+    /// The picture ended: hand the sprite-owner capture's frame over.
+    #[cfg(feature = "debug-hooks")]
+    fn finish_owner_frame(&mut self) {
+        if let Some(capture) = self.owner_capture.as_mut() {
+            capture.finish_frame();
         }
     }
 
@@ -7211,6 +7460,8 @@ impl Ppu {
             self.odd_frame = !self.odd_frame;
             self.frame_complete = true;
             self.snapshot_ntsc_phase();
+            #[cfg(feature = "debug-hooks")]
+            self.finish_owner_frame();
             self.dot0_replaced = true;
             // The skipped dot is where the loaded shifters would have seen the
             // dot-339 re-arm, so it has not happened yet: they enter scanline 0
@@ -7238,6 +7489,8 @@ impl Ppu {
                 self.odd_frame = !self.odd_frame;
                 self.frame_complete = true;
                 self.snapshot_ntsc_phase();
+                #[cfg(feature = "debug-hooks")]
+                self.finish_owner_frame();
             } else if self.extra_scanlines != 0 && self.scanline + 1 == self.region.prerender_line()
             {
                 // v1.7.0 F3 — PPU extra-scanlines overclock. The line just
@@ -7520,30 +7773,6 @@ mod tests {
     /// one-byte copy from `m = 3`, an unconditional realign).
     #[test]
     fn misaligned_oam_eval_starts_at_dot_65_copies_four_bytes_and_tests_x() {
-        /// A PPU on scanline 10 whose dot-0 reset has already run with
-        /// OAMADDR 0, so only a later seed can pick up `oam_addr`.
-        fn ppu_after_dot0(oam_addr: u8, oam: &[(usize, u8)]) -> Ppu {
-            let mut ppu = Ppu::new(PpuRegion::Ntsc);
-            ppu.mask = PpuMask::SHOW_SPRITE;
-            ppu.scanline = 10;
-            ppu.oam.fill(0xFF);
-            for &(i, v) in oam {
-                ppu.oam[i] = v;
-            }
-            ppu.oam_addr = 0;
-            ppu.dot = 0;
-            ppu.tick_sprite_eval_per_dot();
-            // The write lands during the clear, after the dot-0 reset.
-            ppu.oam_addr = oam_addr;
-            ppu
-        }
-        fn run_dots(ppu: &mut Ppu, from: u16, to: u16) {
-            for d in from..=to {
-                ppu.dot = d;
-                ppu.tick_sprite_eval_per_dot();
-            }
-        }
-
         // (1) Seed at dot 65: OAMADDR 2 written after dot 0. Y at OAM[2] is in
         // range for scanline 10 (Y = 8), and the walk must start there.
         let mut ppu = ppu_after_dot0(0x02, &[(2, 8), (3, 0x11), (4, 0x22), (5, 0x33)]);
@@ -8869,6 +9098,126 @@ mod tests {
         assert_eq!(idx, [HD_CHR_RAM; 3]);
         assert_eq!(p.hd_spr_addr, [HD_TILE_NONE; 8]);
         assert_eq!(p.hd_spr_idx, [HD_CHR_RAM; 8]);
+    }
+
+    /// A PPU on scanline 10 whose dot-0 reset has already run with
+    /// OAMADDR 0, so only a later seed can pick up `oam_addr`.
+    fn ppu_after_dot0(oam_addr: u8, oam: &[(usize, u8)]) -> Ppu {
+        let mut ppu = Ppu::new(PpuRegion::Ntsc);
+        ppu.mask = PpuMask::SHOW_SPRITE;
+        ppu.scanline = 10;
+        ppu.oam.fill(0xFF);
+        for &(i, v) in oam {
+            ppu.oam[i] = v;
+        }
+        ppu.oam_addr = 0;
+        ppu.dot = 0;
+        ppu.tick_sprite_eval_per_dot();
+        // The write lands during the clear, after the dot-0 reset.
+        ppu.oam_addr = oam_addr;
+        ppu
+    }
+
+    fn run_dots(ppu: &mut Ppu, from: u16, to: u16) {
+        for d in from..=to {
+            ppu.dot = d;
+            ppu.tick_sprite_eval_per_dot();
+        }
+    }
+
+    /// v3.8.2 (S2.1): the owner of a sprite in the corners of evaluation. Where
+    /// the four bytes are not one entry's, the answer is "unknown", never the
+    /// nearest entry. `rustynes-core/tests/sprite_owner.rs` covers the ordinary
+    /// case, on whole pictures.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn sprite_owner_in_the_corners_of_evaluation() {
+        use crate::provenance::SPRITE_OWNER_UNKNOWN as UNKNOWN;
+        // Y = 8 is in range on scanline 10, $F0 is not.
+        let y = |n: usize| (n * 4, 8);
+
+        // OAMADDR aligned but not zero: the walk starts at entry 5, and the
+        // sprites keep their numbers.
+        let mut ppu = ppu_after_dot0(0x14, &[y(0), y(5), y(9)]);
+        run_dots(&mut ppu, 65, 256);
+        assert_eq!(ppu.owner_secondary[..2], [5, 9]);
+        assert_eq!(ppu.spr_count, 2);
+
+        // OAMADDR misaligned: entry 0's last byte and entry 1's first three are
+        // nobody's sprite. The X test then re-aligns, and entry 2 is itself.
+        // It is nobody's from the first byte on, should the copy stop there.
+        let mut ppu = ppu_after_dot0(0x03, &[(3, 8), (4, 0xF0), (6, 0xF0), y(2)]);
+        run_dots(&mut ppu, 65, 66);
+        assert_eq!(ppu.secondary_oam[0], 8);
+        assert_eq!(ppu.owner_secondary[0], UNKNOWN);
+        run_dots(&mut ppu, 67, 256);
+        assert_eq!(ppu.owner_secondary[..2], [UNKNOWN, 2]);
+
+        // Eight found, then the diagonal search raises the overflow flag from
+        // some byte that is not a Y at all: it copies nothing, so it owns
+        // nothing. Entry 8 is out of range; entry 9's TILE is what matches.
+        let mut oam = [(9 * 4 + 1, 8); 9];
+        for (n, entry) in oam.iter_mut().take(8).enumerate() {
+            *entry = y(n);
+        }
+        let mut ppu = ppu_after_dot0(0, &oam);
+        run_dots(&mut ppu, 65, 256);
+        assert!(ppu.status.contains(PpuStatus::SPRITE_OVERFLOW));
+        assert_eq!(ppu.owner_secondary, [0, 1, 2, 3, 4, 5, 6, 7]);
+
+        // Rendering stops after entry 0's Y was copied and starts again on a
+        // write dot: the Y is copied a second time, as the tile.
+        let mut ppu = ppu_after_dot0(0, &[y(0)]);
+        run_dots(&mut ppu, 65, 66);
+        assert_eq!(ppu.owner_secondary[0], 0, "so far it is entry 0");
+        run_dots(&mut ppu, 100, 256);
+        assert_eq!(ppu.secondary_oam[..2], [8, 8]);
+        assert_eq!(ppu.owner_secondary[0], UNKNOWN);
+
+        // The next line's clear is cut short after one byte of slot 1.
+        let mut ppu = ppu_after_dot0(0, &[y(0), y(1)]);
+        run_dots(&mut ppu, 65, 256);
+        run_dots(&mut ppu, 12, 12);
+        assert_eq!(ppu.secondary_oam[4..6], [8, 0xFF]);
+        assert_eq!(ppu.owner_secondary[..2], [0, UNKNOWN]);
+
+        // The row corruption of switching rendering off overwrites one byte.
+        let mut ppu = ppu_after_dot0(0, &[y(0), y(1), y(2)]);
+        run_dots(&mut ppu, 65, 256);
+        ppu.oam_corruption_index = 5;
+        ppu.process_oam_corruption();
+        assert_eq!(ppu.owner_secondary[..3], [0, UNKNOWN, 2]);
+        ppu.oam_corruption_index = 0; // byte 0 onto itself
+        ppu.process_oam_corruption();
+        assert_eq!(ppu.owner_secondary[..3], [0, UNKNOWN, 2]);
+    }
+
+    /// v3.8.2 (S2.1): the owner a slot's SHIFTERS carry. It moves at the pattern
+    /// fetch, stays with a slot that loads nothing, and is unknown when the
+    /// fetch reads one frozen byte for everything.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn sprite_owner_moves_with_the_shifters() {
+        use crate::provenance::SPRITE_OWNER_UNKNOWN as UNKNOWN;
+        let (_, mut bus) = fresh_ppu();
+        let mut ppu = ppu_after_dot0(0, &[(12, 8), (28, 8)]);
+        run_dots(&mut ppu, 65, 256);
+        ppu.owner_slot = [40; 8];
+        for slot in 0..8 {
+            ppu.fetch_sprite_tile(&mut bus, slot);
+        }
+        assert_eq!(ppu.owner_slot, [3, 7, 40, 40, 40, 40, 40, 40]);
+
+        // The game writes OAM after the fetch: the sprite is still entry 3's.
+        ppu.oam[12] = 0xFF;
+        assert_eq!(ppu.sprite_owner(0), 3);
+
+        ppu.oam2_fetch_frozen = true;
+        ppu.fetch_sprite_tile(&mut bus, 0);
+        assert_eq!(ppu.owner_slot[0], UNKNOWN);
+
+        ppu.clear_sprite_owners();
+        assert_eq!(ppu.owner_slot, [UNKNOWN; 8], "a restore knows nothing");
     }
 
     /// An OAM DMA byte is a `$2004` write, and "writing any value to any PPU

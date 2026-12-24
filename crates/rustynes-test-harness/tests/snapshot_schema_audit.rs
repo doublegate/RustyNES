@@ -335,6 +335,39 @@ const CHIPS: &[Chip] = &[
                  `Ppu::set_pixel_provenance`; a host-side toggle, not machine state",
             ),
             (
+                "owner_eval_src",
+                "output-only: v3.8.2 sprite-owner side band (`debug-hooks`): where the \
+                 evaluation latch was read from. Never read by emulation; set to unknown on \
+                 power-cycle and both restore paths (`Ppu::clear_sprite_owners`)",
+            ),
+            (
+                "owner_secondary",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "owner_slot",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "owner_extra",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "prov_extra_addr",
+                "output-only: v3.8.2 pattern address of each extra sprite, for the pixel \
+                 provenance; cleared with `owner_eval_src`",
+            ),
+            (
+                "owner_capture",
+                "output-only: v3.8.2 captured sprite pixels of the last frame; cleared with \
+                 `owner_eval_src`, kept armed",
+            ),
+            (
+                "owner_armed",
+                "derived: mirrors `owner_capture.is_some()`, set only by \
+                 `Ppu::set_sprite_owner_capture` and the provenance stash; a host-side toggle",
+            ),
+            (
                 "prov_nt_pending",
                 "output-only: v2.3.2 provenance address awaiting commit, overwritten by the \
                  next nametable fetch — at most 8 dots after any restore",
