@@ -2332,6 +2332,16 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     if matches!(h.mapper_id, 168 | 529) && !mapper.save_data().is_empty() {
         cart.has_battery = true;
     }
+    // v3.8.2 (`T-EEPROM-NO-BATTERY-BIT`): the Bandai boards with a serial EEPROM.
+    // Its cells keep their contents with no battery, so a header without the bit
+    // is no reason to lose them, and many dumps have such a header. 159 always
+    // carries an X24C01 and 157's main unit a 24C02 (`INES_Mapper_159`,
+    // `INES_Mapper_157`). 16 has one unless the header says otherwise, and then
+    // the board is built without it and has no `save_data()`. A game that never
+    // writes the chip leaves it erased, and no host writes a file for that.
+    if matches!(h.mapper_id, 16 | 157 | 159) && !mapper.save_data().is_empty() {
+        cart.has_battery = true;
+    }
 
     Ok((cart, mapper))
 }

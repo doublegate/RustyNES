@@ -1166,9 +1166,9 @@ every power-off (it was kept only in save states).
   **Known limit, what a player sees:** what one Datach game stored in the add-on
   is not there when another Datach game is loaded, as it would be on the
   hardware. Keeping them apart loses nothing: each game's file holds all 256
-  bytes as that game left them, and no game writes another's. A Datach dump
-  whose header has no battery bit is a separate matter: its save is not written
-  to a file at all (`T-EEPROM-NO-BATTERY-BIT`).
+  bytes as that game left them, and no game writes another's. Since
+  v3.8.2 that holds for a dump whose header has no battery bit too
+  (`T-EEPROM-NO-BATTERY-BIT`, below).
 - **Movies and netplay start where they did.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). The 24C02 still clears to
   `$00` (the trait default it always used); the cartridge chip clears to its
@@ -1184,6 +1184,15 @@ every power-off (it was kept only in save states).
   keeps every battery save (`Nes::power_cycle`, v2.9.0); in v3.3.0 the
   rebuild erased it. A console keeps an EEPROM across power-off. Power Cycle
   is refused during a movie or netplay session, so no replay sees it.
+- **The header's battery bit does not decide (v3.8.2,
+  `T-EEPROM-NO-BATTERY-BIT`).** An EEPROM needs no battery, and many dumps of these
+  games have a header without the bit, so nothing they saved was kept. Wherever a
+  board of mapper 16, 157 or 159 is built with an EEPROM, `Cartridge::has_battery`
+  is set: the hosts persist it and a Power Cycle keeps it. An NES 2.0 mapper 16 image
+  that declares no save memory, or submapper 4, is built without one and stays as it
+  was. An iNES 1.0 mapper 16 image cannot say, and is built with one; a game that
+  never writes it leaves it erased, and a host writes no file for contents that
+  have not changed.
 - **Save states are byte-identical to v3.3.0.** The blob still writes the
   main chip's 256 bytes where it always did and the cartridge chip's 128 in
   the mapper-157 tail; `eeprom_save_state_bytes_are_unchanged_since_v3_3_0`
@@ -2043,7 +2052,8 @@ the board does not report screens it lacks and an MMC3 keeps obeying `$A000`.
 
 **What is kept without power.** 168's second CHR-RAM chip and 529's EEPROM raise
 the cartridge's battery flag themselves, as 558's does. 190's RAM is never a save.
-Everything else follows the header's battery bit (`tests/v380_persistence.rs`).
+Since v3.8.2 the EEPROMs of 16, 157 and 159 do too. Everything else follows the
+header's battery bit (`tests/v380_persistence.rs`).
 
 **Save states of older versions that are refused.** Three kinds of image from
 v3.7.6 or earlier, each because the state lacks or misplaces something: VRC4 with
