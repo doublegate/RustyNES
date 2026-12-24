@@ -276,6 +276,11 @@ const CHIPS: &[Chip] = &[
                 "hd_tile_source",
                 "output-only: `hd-pack` per-pixel telemetry, refilled every frame",
             ),
+            (
+                "hd_armed",
+                "config: v3.8.2, whether a host wants the `hd-pack` telemetry; output-only, \
+                 kept by a restore and carried across a power cycle",
+            ),
             ("hd_bg_addr_latch", "output-only: `hd-pack` fetch telemetry"),
             ("hd_bg_addr_cur", "output-only: `hd-pack` fetch telemetry"),
             ("hd_bg_addr_next", "output-only: `hd-pack` fetch telemetry"),

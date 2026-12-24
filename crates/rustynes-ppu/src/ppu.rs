@@ -148,6 +148,27 @@ impl Default for HdTileSource {
     }
 }
 
+/// What [`Ppu::emit_pixel`] knows about a pixel when it hands it to
+/// `Ppu::record_hd_pixel`.
+#[cfg(feature = "hd-pack")]
+struct HdPixel {
+    /// Screen X.
+    x: u16,
+    /// Index of the pixel in the frame.
+    px: usize,
+    /// Background pattern bits and palette group.
+    bg_idx: u8,
+    bg_pal: u8,
+    /// The winning sprite's pattern bits, palette group, priority and slot.
+    spr_idx: u8,
+    spr_pal: u8,
+    spr_priority_front: bool,
+    spr_slot: usize,
+    /// The slots of the opaque sprites covering the pixel, front to back.
+    covering: [usize; 4],
+    covering_n: usize,
+}
+
 /// Sentinel `chr_addr` for a transparent / universal-background HD-pack pixel.
 #[cfg(feature = "hd-pack")]
 pub const HD_TILE_NONE: u16 = 0xFFFF;
@@ -1349,8 +1370,22 @@ pub struct Ppu {
     /// in lockstep with [`Self::index_framebuffer`]. Output-only telemetry,
     /// gated on the `hd-pack` cargo feature so the default build pays no
     /// memory or codegen cost. Not part of the save-state.
+    ///
+    /// v3.8.2: empty until [`Self::set_hd_tile_telemetry`] arms it.
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_tile_source: Box<[HdTileSource]>,
+    /// v3.8.2 (S3.1): whether the HD-pack telemetry runs, off by default.
+    ///
+    /// Compiled in is not the same as wanted: until v3.8.2 every build with the
+    /// `hd-pack` feature, which is every desktop release and both mobile apps,
+    /// filled the 61,440 records of every frame with no pack loaded, for about
+    /// 11% of the frame time. While this is `false` none of the `hd_*` fields
+    /// is written, no record is built, and the sprite scan in
+    /// [`Self::emit_pixel`] stops at the winner as the plain build does.
+    ///
+    /// `true` exactly when [`Self::hd_tile_source`] holds a frame of records.
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_armed: bool,
 
     /// v1.2.0 beta.2 (Workstream C3) — BG tile CHR base address latched at
     /// `fetch_bg_lo` time, then reloaded into the 2-stage `hd_bg_addr_*`
@@ -1838,7 +1873,9 @@ impl Ppu {
             #[cfg(feature = "ppu-fetch-trace")]
             fetch_trace: None,
             #[cfg(feature = "hd-pack")]
-            hd_tile_source: vec![HdTileSource::default(); FRAMEBUFFER_PIXELS].into_boxed_slice(),
+            hd_tile_source: Box::default(),
+            #[cfg(feature = "hd-pack")]
+            hd_armed: false,
             #[cfg(feature = "hd-pack")]
             hd_bg_addr_latch: HD_TILE_NONE,
             #[cfg(feature = "hd-pack")]
@@ -2097,8 +2134,10 @@ impl Ppu {
     ///
     /// Carried: [`Self::custom_palette`] (the lookup table is rebuilt to
     /// honour it), [`Self::extra_scanlines`], [`Self::sprite_limit_disabled`],
-    /// [`Self::coherent_midline_copy`], [`Self::fast_dotloop`] and
-    /// [`Self::oam_decay_enabled`]. The decay switch goes through
+    /// [`Self::coherent_midline_copy`], [`Self::fast_dotloop`],
+    /// [`Self::oam_decay_enabled`] and, with the `hd-pack` feature, whether the
+    /// HD-pack telemetry is armed (`hd_armed`; its records start blank, as
+    /// arming always leaves them). The decay switch goes through
     /// [`Self::set_oam_decay`], exactly as a host enabling it on a fresh
     /// console would, so the result is what a fresh boot with the setting
     /// applied produces.
@@ -2115,7 +2154,7 @@ impl Ppu {
     /// Every carried value is a selector or an output override, so with
     /// every setting at its default this leaves the PPU byte-identical to
     /// [`Self::new`].
-    pub const fn adopt_settings_from(&mut self, prev: &Self) {
+    pub fn adopt_settings_from(&mut self, prev: &Self) {
         self.custom_palette = prev.custom_palette;
         self.rebuild_rgba_lut();
         self.set_extra_scanlines(prev.extra_scanlines);
@@ -2124,6 +2163,8 @@ impl Ppu {
         self.fast_dotloop = prev.fast_dotloop;
         self.set_oam_decay(prev.oam_decay_enabled);
         self.set_open_bus_decay_cycles(prev.open_bus_decay_setting);
+        #[cfg(feature = "hd-pack")]
+        self.set_hd_tile_telemetry(prev.hd_armed);
     }
 
     /// v3.7.4 wave 3D (synthesis AO-4, maintainer decision MD-3) — set how
@@ -2701,10 +2742,65 @@ impl Ppu {
     /// produced the pixel. Output-only telemetry; the determinism /
     /// `AccuracyCoin` contract is unaffected. See
     /// `docs/ppu-2c02.md` §HD-pack tile-source export.
+    ///
+    /// EMPTY while the telemetry is not armed ([`Self::set_hd_tile_telemetry`]),
+    /// so a host that forgot to arm it gets a length it can test, not a picture
+    /// from the last time something did.
     #[cfg(feature = "hd-pack")]
     #[must_use]
     pub fn hd_tile_source(&self) -> &[HdTileSource] {
         &self.hd_tile_source
+    }
+
+    /// v3.8.2 (S3.1) — arm or disarm the HD-pack telemetry behind
+    /// [`Self::hd_tile_source`]. Off by default.
+    ///
+    /// Arming allocates the buffer with every record naming no tile
+    /// ([`HD_TILE_NONE`]), and blanks the fetch-time addresses for the same
+    /// reason: a tile fetched while the telemetry was off left no address, and
+    /// the one still stored belongs to some earlier tile. So until the next
+    /// frame has been run, and for any pixel whose tile was fetched before the
+    /// call, the answer is "no tile": a compositor shows the console's own
+    /// pixel there. From the first whole frame on, the records are those of a
+    /// console armed since power-on, except for a sprite whose pattern stays in
+    /// the shifters from before the call because rendering is off (it has no
+    /// address until it is fetched again).
+    ///
+    /// Arming an armed console changes nothing and keeps the frame, so a host
+    /// may call this once per frame. Disarming frees the buffer. Output-only:
+    /// nothing in emulation reads any of it, and no save-state holds it.
+    #[cfg(feature = "hd-pack")]
+    pub fn set_hd_tile_telemetry(&mut self, enabled: bool) {
+        if enabled == self.hd_armed {
+            return;
+        }
+        self.hd_armed = enabled;
+        if !enabled {
+            self.hd_tile_source = Box::default();
+            return;
+        }
+        let blank = HdTileSource {
+            chr_addr: HD_TILE_NONE,
+            ..HdTileSource::default()
+        };
+        self.hd_tile_source = vec![blank; FRAMEBUFFER_PIXELS].into_boxed_slice();
+        self.hd_bg_addr_latch = HD_TILE_NONE;
+        self.hd_bg_addr_cur = HD_TILE_NONE;
+        self.hd_bg_addr_next = HD_TILE_NONE;
+        self.hd_bg_idx_latch = HD_CHR_RAM;
+        self.hd_bg_idx_cur = HD_CHR_RAM;
+        self.hd_bg_idx_next = HD_CHR_RAM;
+        self.hd_spr_addr = [HD_TILE_NONE; 8];
+        self.hd_spr_idx = [HD_CHR_RAM; 8];
+        self.hd_spr_x = [0; 8];
+        self.hd_spr_off_y = [0; 8];
+    }
+
+    /// v3.8.2 — whether the HD-pack telemetry is armed.
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub const fn hd_tile_telemetry(&self) -> bool {
+        self.hd_armed
     }
 
     /// The per-frame NTSC composite colour phase — the `videoPhase` the
@@ -5277,7 +5373,7 @@ impl Ppu {
         // next shifter reload so it tracks the BG pattern shifters tile-for-tile.
         // Output-only; no new VRAM read, no A12.
         #[cfg(feature = "hd-pack")]
-        {
+        if self.hd_armed {
             self.hd_bg_addr_latch = addr & 0x1FF0;
             // CHR-ROM absolute tile index (offset/16), or the CHR-RAM sentinel.
             self.hd_bg_idx_latch = bus.chr_phys(addr).map_or(HD_CHR_RAM, |o| o / 16);
@@ -5485,7 +5581,7 @@ impl Ppu {
         // v1.2.0 C3 (hd-pack): the `<<= 8` promotes the low (next) tile into the
         // high (displayed) byte — mirror the address queue. Telemetry only.
         #[cfg(feature = "hd-pack")]
-        {
+        if self.hd_armed {
             self.hd_bg_addr_cur = self.hd_bg_addr_next;
             self.hd_bg_idx_cur = self.hd_bg_idx_next;
         }
@@ -5534,7 +5630,7 @@ impl Ppu {
         // tile is now in the high byte (displayed), and the freshly-latched
         // tile fills the low byte. Telemetry only; no state effect.
         #[cfg(feature = "hd-pack")]
-        {
+        if self.hd_armed {
             self.hd_bg_addr_cur = self.hd_bg_addr_next;
             self.hd_bg_addr_next = self.hd_bg_addr_latch;
             self.hd_bg_idx_cur = self.hd_bg_idx_next;
@@ -5663,7 +5759,7 @@ impl Ppu {
                 }
                 // hd-pack: record every opaque sprite covering this pixel.
                 #[cfg(feature = "hd-pack")]
-                if hd_spr_n < 4 {
+                if self.hd_armed && hd_spr_n < 4 {
                     hd_sprites[hd_spr_n] = i;
                     hd_spr_n += 1;
                 }
@@ -5681,10 +5777,13 @@ impl Ppu {
                         spr_zero_pixel = true;
                     }
                 }
-                // Default build stops at the winner (byte-identical); the hd-pack
-                // build keeps scanning to collect the hidden sprites above (which
-                // never touch the winner state, so the framebuffer is unchanged).
-                #[cfg(not(feature = "hd-pack"))]
+                // Stop at the winner, unless the HD-pack telemetry is armed: then
+                // keep scanning to collect the hidden sprites above (which never
+                // touch the winner state, so the framebuffer is unchanged).
+                #[cfg(feature = "hd-pack")]
+                if self.hd_armed {
+                    continue;
+                }
                 break;
             }
         }
@@ -5794,105 +5893,23 @@ impl Ppu {
         // and a unit test all read. See `docs/performance.md`.
         self.index_framebuffer[px] = lut_idx as u16;
 
-        // v1.2.0 C3 (hd-pack): record the CHR tile that produced this pixel,
-        // mirroring the BG-vs-sprite priority decision above. Output-only; this
-        // reads only already-computed local state, so the framebuffer and all
-        // timing are byte-identical whether the feature is on or off.
+        // v1.2.0 C3 (hd-pack): record the CHR tile that produced this pixel, while
+        // a host wants it (v3.8.2). Out of line, so that the unarmed cost here is
+        // one predicted branch and none of the record's code.
         #[cfg(feature = "hd-pack")]
-        {
-            // A pixel shows the SPRITE iff the sprite pixel is opaque AND
-            // (the BG pixel is transparent OR the sprite has front priority) —
-            // the same condition the `final_idx` priority match encodes.
-            let shows_sprite = spr_idx != 0 && (bg_idx == 0 || spr_priority_front);
-            // Multi-sprite telemetry: the identity of every opaque sprite covering
-            // this pixel (front-to-back), for `spriteAtPosition` / `spriteNearby`.
-            let hd_sprite_list: [HdSprite; 4] = {
-                let mut arr = [HdSprite::default(); 4];
-                for (k, slot) in hd_sprites.iter().take(hd_spr_n).enumerate() {
-                    arr[k] = HdSprite {
-                        chr_tile_index: self.hd_spr_idx[*slot],
-                        palette_colors: self.hd_sprite_palette_colors(self.spr_attr[*slot] & 0x03),
-                    };
-                }
-                arr
-            };
-            let hd_sprite_n = u8::try_from(hd_spr_n).unwrap_or(4);
-            let rec = if shows_sprite {
-                let attr = self.spr_attr[spr_slot];
-                let flip_h = (attr & 0x40) != 0;
-                // Column within the sprite (screen X minus the sprite's origin X),
-                // then flip so the captured offset samples the UNFLIPPED
-                // replacement directly (composite is flip-free).
-                // v2.9.5: on the odd-frame-deferred pixel (scanline 0, X=0,
-                // `spr_rearm_deferred` still set) every drawing sprite emits
-                // its FIRST column there regardless of its X, so the column is
-                // 0, not `pixel_x - x`. CodeRabbit on #575: with X=10 the old
-                // arithmetic gave column 6 and sampled the wrong HD texel.
-                let col = if self.spr_rearm_deferred {
-                    0
-                } else {
-                    pixel_x.wrapping_sub(u16::from(self.hd_spr_x[spr_slot])) & 7
-                };
-                let off_x = if flip_h { 7 - col } else { col };
-                HdTileSource {
-                    chr_addr: self.hd_spr_addr[spr_slot],
-                    palette: spr_pal,
-                    is_sprite: true,
-                    flip_h,
-                    flip_v: (attr & 0x80) != 0,
-                    palette_colors: self.hd_sprite_palette_colors(spr_pal),
-                    offset_x: u8::try_from(off_x).unwrap_or(0),
-                    offset_y: self.hd_spr_off_y[spr_slot], // already flip-baked at fetch
-                    chr_tile_index: self.hd_spr_idx[spr_slot],
-                    color_mask: self.mask.bits() & 0xE1,
-                    sprites: hd_sprite_list,
-                    sprite_count: hd_sprite_n,
-                }
-            } else if bg_idx != 0 {
-                // Fine-X picks which of the two shifter tiles this pixel shows +
-                // the column within it (Mesen usePrev / OffsetX); fine-Y is the row.
-                let pos = u16::from(fx) + (pixel_x & 7);
-                let chr = if pos < 8 {
-                    self.hd_bg_addr_cur
-                } else {
-                    self.hd_bg_addr_next
-                };
-                HdTileSource {
-                    chr_addr: chr,
-                    palette: bg_pal,
-                    is_sprite: false,
-                    flip_h: false,
-                    flip_v: false,
-                    palette_colors: self.hd_bg_palette_colors(bg_pal),
-                    offset_x: u8::try_from(pos & 7).unwrap_or(0),
-                    offset_y: u8::try_from((self.v >> 12) & 7).unwrap_or(0),
-                    chr_tile_index: if pos < 8 {
-                        self.hd_bg_idx_cur
-                    } else {
-                        self.hd_bg_idx_next
-                    },
-                    color_mask: self.mask.bits() & 0xE1,
-                    sprites: hd_sprite_list,
-                    sprite_count: hd_sprite_n,
-                }
-            } else {
-                // Universal background — no tile to substitute.
-                HdTileSource {
-                    chr_addr: HD_TILE_NONE,
-                    palette: 0,
-                    is_sprite: false,
-                    flip_h: false,
-                    flip_v: false,
-                    offset_x: 0,
-                    offset_y: 0,
-                    chr_tile_index: HD_CHR_RAM,
-                    palette_colors: 0,
-                    color_mask: 0,
-                    sprites: hd_sprite_list,
-                    sprite_count: hd_sprite_n,
-                }
-            };
-            self.hd_tile_source[off >> 2] = rec;
+        if self.hd_armed {
+            self.record_hd_pixel(&HdPixel {
+                x: pixel_x,
+                px,
+                bg_idx,
+                bg_pal,
+                spr_idx,
+                spr_pal,
+                spr_priority_front,
+                spr_slot,
+                covering: hd_sprites,
+                covering_n: hd_spr_n,
+            });
         }
 
         // v2.3.2 "Lucid" phase 2 — the per-pixel causal record.
@@ -5996,6 +6013,109 @@ impl Ppu {
                 self.spr_halted[i] = false;
             }
         }
+    }
+
+    /// v1.2.0 C3 (hd-pack): record the CHR tile that produced one pixel,
+    /// mirroring the BG-vs-sprite priority decision of [`Self::emit_pixel`], which
+    /// passes what it worked out. Output-only; it reads only already-computed
+    /// state, so the framebuffer and all timing are byte-identical whether the
+    /// telemetry runs or not. Called only while it is armed.
+    #[cfg(feature = "hd-pack")]
+    #[inline(never)]
+    fn record_hd_pixel(&mut self, p: &HdPixel) {
+        // A pixel shows the SPRITE iff the sprite pixel is opaque AND
+        // (the BG pixel is transparent OR the sprite has front priority) —
+        // the same condition the `final_idx` priority match encodes.
+        let shows_sprite = p.spr_idx != 0 && (p.bg_idx == 0 || p.spr_priority_front);
+        // Multi-sprite telemetry: the identity of every opaque sprite covering
+        // this pixel (front-to-back), for `spriteAtPosition` / `spriteNearby`.
+        let hd_sprite_list: [HdSprite; 4] = {
+            let mut arr = [HdSprite::default(); 4];
+            for (k, slot) in p.covering.iter().take(p.covering_n).enumerate() {
+                arr[k] = HdSprite {
+                    chr_tile_index: self.hd_spr_idx[*slot],
+                    palette_colors: self.hd_sprite_palette_colors(self.spr_attr[*slot] & 0x03),
+                };
+            }
+            arr
+        };
+        let hd_sprite_n = u8::try_from(p.covering_n).unwrap_or(4);
+        let rec = if shows_sprite {
+            let attr = self.spr_attr[p.spr_slot];
+            let flip_h = (attr & 0x40) != 0;
+            // Column within the sprite (screen X minus the sprite's origin X),
+            // then flip so the captured offset samples the UNFLIPPED
+            // replacement directly (composite is flip-free).
+            // v2.9.5: on the odd-frame-deferred pixel (scanline 0, X=0,
+            // `spr_rearm_deferred` still set) every drawing sprite emits
+            // its FIRST column there regardless of its X, so the column is
+            // 0, not `pixel_x - x`. CodeRabbit on #575: with X=10 the old
+            // arithmetic gave column 6 and sampled the wrong HD texel.
+            let col = if self.spr_rearm_deferred {
+                0
+            } else {
+                p.x.wrapping_sub(u16::from(self.hd_spr_x[p.spr_slot])) & 7
+            };
+            let off_x = if flip_h { 7 - col } else { col };
+            HdTileSource {
+                chr_addr: self.hd_spr_addr[p.spr_slot],
+                palette: p.spr_pal,
+                is_sprite: true,
+                flip_h,
+                flip_v: (attr & 0x80) != 0,
+                palette_colors: self.hd_sprite_palette_colors(p.spr_pal),
+                offset_x: u8::try_from(off_x).unwrap_or(0),
+                offset_y: self.hd_spr_off_y[p.spr_slot], // already flip-baked at fetch
+                chr_tile_index: self.hd_spr_idx[p.spr_slot],
+                color_mask: self.mask.bits() & 0xE1,
+                sprites: hd_sprite_list,
+                sprite_count: hd_sprite_n,
+            }
+        } else if p.bg_idx != 0 {
+            // Fine-X picks which of the two shifter tiles this pixel shows +
+            // the column within it (Mesen usePrev / OffsetX); fine-Y is the row.
+            let pos = u16::from(self.x) + (p.x & 7);
+            let chr = if pos < 8 {
+                self.hd_bg_addr_cur
+            } else {
+                self.hd_bg_addr_next
+            };
+            HdTileSource {
+                chr_addr: chr,
+                palette: p.bg_pal,
+                is_sprite: false,
+                flip_h: false,
+                flip_v: false,
+                palette_colors: self.hd_bg_palette_colors(p.bg_pal),
+                offset_x: u8::try_from(pos & 7).unwrap_or(0),
+                offset_y: u8::try_from((self.v >> 12) & 7).unwrap_or(0),
+                chr_tile_index: if pos < 8 {
+                    self.hd_bg_idx_cur
+                } else {
+                    self.hd_bg_idx_next
+                },
+                color_mask: self.mask.bits() & 0xE1,
+                sprites: hd_sprite_list,
+                sprite_count: hd_sprite_n,
+            }
+        } else {
+            // Universal background — no tile to substitute.
+            HdTileSource {
+                chr_addr: HD_TILE_NONE,
+                palette: 0,
+                is_sprite: false,
+                flip_h: false,
+                flip_v: false,
+                offset_x: 0,
+                offset_y: 0,
+                chr_tile_index: HD_CHR_RAM,
+                palette_colors: 0,
+                color_mask: 0,
+                sprites: hd_sprite_list,
+                sprite_count: hd_sprite_n,
+            }
+        };
+        self.hd_tile_source[p.px] = rec;
     }
 
     // ------------------------------------------------------------------
@@ -6938,7 +7058,7 @@ impl Ppu {
             // masked off) for this sprite slot so `emit_pixel` can name the
             // CHR tile. Telemetry only; no new VRAM read here.
             #[cfg(feature = "hd-pack")]
-            {
+            if self.hd_armed {
                 self.hd_spr_addr[slot] = addr_lo & 0x1FF0;
                 self.hd_spr_x[slot] = xpos;
                 // `in_tile_row` is the post-flip-V fetch row, i.e. exactly the
@@ -6957,7 +7077,7 @@ impl Ppu {
             }
         } else {
             #[cfg(feature = "hd-pack")]
-            {
+            if self.hd_armed {
                 self.hd_spr_addr[slot] = HD_TILE_NONE;
             }
             #[cfg(feature = "debug-hooks")]
@@ -8706,6 +8826,7 @@ mod tests {
     #[test]
     fn hd_source_records_column_zero_on_the_deferred_pixel() {
         let (mut p, _b) = fresh_ppu();
+        p.set_hd_tile_telemetry(true);
         p.mask = PpuMask::SHOW_SPRITE | PpuMask::SHOW_SPRITE_LEFT;
         p.scanline = 0;
         p.dot = 1; // pixel 0
@@ -8721,6 +8842,33 @@ mod tests {
         assert!(rec.is_sprite, "the deferred pixel must be the sprite's");
         assert_eq!(rec.offset_x, 0, "the first column is drawn at X=0");
         assert!(!p.spr_rearm_deferred, "released after pixel 0");
+    }
+
+    /// v3.8.2 (S3.1): a tile fetched while the HD telemetry was off left no
+    /// address, and what the fields still hold belongs to some earlier tile. So
+    /// arming again blanks every one of them, and the pixels they would have
+    /// described name no tile.
+    #[cfg(feature = "hd-pack")]
+    #[test]
+    fn arming_hd_telemetry_blanks_the_fetch_addresses() {
+        let (mut p, _b) = fresh_ppu();
+        p.set_hd_tile_telemetry(true);
+        p.hd_bg_addr_latch = 0x0010;
+        p.hd_bg_addr_cur = 0x0020;
+        p.hd_bg_addr_next = 0x0030;
+        p.hd_bg_idx_latch = 1;
+        p.hd_bg_idx_cur = 2;
+        p.hd_bg_idx_next = 3;
+        p.hd_spr_addr = [0x0040; 8];
+        p.hd_spr_idx = [4; 8];
+        p.set_hd_tile_telemetry(false);
+        p.set_hd_tile_telemetry(true);
+        let bg = [p.hd_bg_addr_latch, p.hd_bg_addr_cur, p.hd_bg_addr_next];
+        assert_eq!(bg, [HD_TILE_NONE; 3]);
+        let idx = [p.hd_bg_idx_latch, p.hd_bg_idx_cur, p.hd_bg_idx_next];
+        assert_eq!(idx, [HD_CHR_RAM; 3]);
+        assert_eq!(p.hd_spr_addr, [HD_TILE_NONE; 8]);
+        assert_eq!(p.hd_spr_idx, [HD_CHR_RAM; 8]);
     }
 
     /// An OAM DMA byte is a `$2004` write, and "writing any value to any PPU

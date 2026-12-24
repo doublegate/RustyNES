@@ -1,0 +1,270 @@
+//! v3.8.2 S3.1: the HD-pack telemetry runs only while a host arms it.
+//!
+//! Until v3.8.2 every build with the `hd-pack` feature filled
+//! [`Nes::hd_tile_source`] for all 61,440 pixels of every frame, pack or no
+//! pack. These tests pin the two halves of gating it:
+//!
+//! * **armed, nothing changed.** [`PINNED`] holds the hash of the buffer after
+//!   each frame, taken from the code BEFORE the gate existed, so a record the
+//!   gate altered would show;
+//! * **unarmed, nothing else changed.** The picture, the audio, the CPU clock
+//!   and the serialized state match an armed run, and there is no buffer at all.
+//!
+//! Plus the arm flag's life cycle: arming in the middle of a game, a power
+//! cycle, a save-state restore, and disarming.
+
+#![cfg(feature = "hd-pack")]
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::{Scene, sprite_rom};
+use rustynes_core::Nes;
+use rustynes_core::rustynes_ppu::{HD_TILE_NONE, HdTileSource};
+
+const FRAMES: usize = 60;
+
+/// Not a file: twelve overlapping sprites on the same lines, of mixed
+/// palettes and flips, some behind the background flag (see [`crowded`]).
+const CROWDED: &str = "crowded";
+
+fn crowded() -> Vec<u8> {
+    let mut scene = Scene::default();
+    // A second tile whose texels differ by row and column.
+    scene.chr[0x20..0x30].copy_from_slice(&[
+        0xF0, 0x3C, 0x81, 0xFF, 0x0F, 0x42, 0x99, 0x7E, //
+        0x0F, 0xC3, 0x7E, 0x18, 0xFF, 0x24, 0x66, 0x81,
+    ]);
+    for n in 0..12u8 {
+        let entry = [100 + n % 3, 1 + n % 2, (n << 5) | (n & 3), 40 + n * 5];
+        scene = scene.sprite(usize::from(n), entry);
+    }
+    sprite_rom(&scene)
+}
+
+/// `(ROM, sprite limit disabled, hash)`: the buffer after each of the first
+/// [`FRAMES`] frames that draw, folded into one FNV-1a value, measured at `bec6e221`
+/// (v3.8.1 plus its closing documents), where the telemetry always ran.
+const PINNED: &[(&str, bool, u64)] = &[
+    ("ghost/ghost_demo.nes", false, 0x074b_c769_9819_2ba9),
+    (
+        "extra/ppu/ppu_spr_hit_double_height.nes",
+        false,
+        0xff8d_e6ad_c135_8ad5,
+    ),
+    (
+        "extra/ppu/ppu_spr_hit_flip.nes",
+        false,
+        0xee5d_48d5_845b_5e2d,
+    ),
+    (
+        "nes-test-roms/scanline/scanline.nes",
+        false,
+        0x14ed_4881_7370_0b05,
+    ),
+    (
+        "holy_mapperel/M9_P128K_C64K.nes",
+        false,
+        0x546e_69e7_e263_82ec,
+    ),
+    (CROWDED, false, 0x3f34_bc21_5bae_7b9f),
+    (CROWDED, true, 0x97af_c342_5d45_f7c3),
+];
+
+fn load(rom: &str) -> Nes {
+    if rom == CROWDED {
+        return Nes::from_rom(&crowded()).expect("the built ROM parses");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/roms")
+        .join(rom);
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    Nes::from_rom(&bytes).expect("the ROM parses")
+}
+
+fn fold(mut h: u64, bytes: &[u8]) -> u64 {
+    for b in bytes {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Every field of every record, so no part of one can change unseen.
+fn fold_tiles(mut h: u64, tiles: &[HdTileSource]) -> u64 {
+    for t in tiles {
+        h = fold(h, &t.chr_addr.to_le_bytes());
+        h = fold(
+            h,
+            &[
+                t.palette,
+                u8::from(t.is_sprite),
+                u8::from(t.flip_h),
+                u8::from(t.flip_v),
+                t.offset_x,
+                t.offset_y,
+                t.color_mask,
+                t.sprite_count,
+            ],
+        );
+        h = fold(h, &t.palette_colors.to_le_bytes());
+        h = fold(h, &t.chr_tile_index.to_le_bytes());
+        for s in &t.sprites {
+            h = fold(h, &s.chr_tile_index.to_le_bytes());
+            h = fold(h, &s.palette_colors.to_le_bytes());
+        }
+    }
+    h
+}
+
+#[test]
+fn armed_telemetry_matches_the_ungated_build() {
+    let mut got = Vec::new();
+    for &(rom, no_limit, _) in PINNED {
+        let mut nes = load(rom);
+        nes.set_sprite_limit_disabled(no_limit);
+        nes.set_hd_tile_telemetry(true);
+        let mut h = 0xcbf2_9ce4_8422_2325;
+        let mut sprites = 0usize;
+        // The console starts one dot before a frame ends, so the first frame
+        // draws nothing: its buffer is the blank one, which used to be 61,440
+        // records of tile 0.
+        nes.run_frame();
+        for _ in 0..FRAMES {
+            nes.run_frame();
+            sprites += nes.hd_tile_source().iter().filter(|t| t.is_sprite).count();
+            h = fold_tiles(h, nes.hd_tile_source());
+        }
+        println!("{rom}: {h:#018x} ({sprites} sprite pixels)");
+        got.push((rom, no_limit, h));
+    }
+    assert_eq!(got, PINNED);
+}
+
+/// Whether every record is the "no tile" one: nothing to substitute anywhere.
+fn names_no_tile(nes: &Nes) -> bool {
+    nes.hd_tile_source().len() == 256 * 240
+        && nes
+            .hd_tile_source()
+            .iter()
+            .all(|t| t.chr_addr == HD_TILE_NONE && t.sprite_count == 0)
+}
+
+/// Everything the telemetry could disturb: the picture, its indices, the
+/// audio, the CPU's clock and the whole serialized machine (which holds the
+/// buses' latches and the mapper).
+fn observe(nes: &mut Nes, audio: &mut [f32]) -> (u64, u64, Vec<f32>, u64, Vec<u8>) {
+    nes.run_frame();
+    let picture = fold(0, nes.framebuffer());
+    let indices = nes
+        .index_framebuffer()
+        .iter()
+        .fold(0, |h, i| fold(h, &i.to_le_bytes()));
+    let n = nes.drain_audio_into(audio);
+    let state = nes.snapshot();
+    (picture, indices, audio[..n].to_vec(), nes.cycle(), state)
+}
+
+/// Off by default, with no buffer; and every observable of the machine is the
+/// same as an armed console's, frame by frame.
+#[test]
+fn unarmed_console_matches_an_armed_one() {
+    for &(rom, no_limit, _) in PINNED {
+        let (mut off, mut on) = (load(rom), load(rom));
+        for nes in [&mut off, &mut on] {
+            nes.set_sprite_limit_disabled(no_limit);
+        }
+        on.set_hd_tile_telemetry(true);
+        assert!(!off.hd_tile_telemetry());
+        let mut audio = vec![0.0; 4096];
+        for frame in 0..20 {
+            let (a, b) = (observe(&mut off, &mut audio), observe(&mut on, &mut audio));
+            assert!(a == b, "{rom}: frame {frame} differs");
+            assert!(off.hd_tile_source().is_empty(), "no buffer while off");
+        }
+    }
+}
+
+/// Loading a pack in the middle of a game: "no tile" everywhere until a frame
+/// has run, and from that frame on the records of a console armed since
+/// power-on. The one exception is the start of line 0 in that first frame. The
+/// CPU instruction that ends a frame has already drawn those pixels when the
+/// host gets to arm, so they stay "no tile" for one frame.
+#[test]
+fn arming_mid_game_is_blank_then_whole() {
+    for &(rom, no_limit, _) in PINNED {
+        let (mut always, mut late) = (load(rom), load(rom));
+        always.set_hd_tile_telemetry(true);
+        for nes in [&mut always, &mut late] {
+            nes.set_sprite_limit_disabled(no_limit);
+            for _ in 0..30 {
+                nes.run_frame();
+            }
+        }
+        late.set_hd_tile_telemetry(true);
+        assert!(names_no_tile(&late), "{rom}: nothing recorded yet");
+        for frame in 0..5 {
+            always.run_frame();
+            late.run_frame();
+            let (want, got) = (always.hd_tile_source(), late.hd_tile_source());
+            for (i, (w, g)) in want.iter().zip(got).enumerate() {
+                let undrawn = frame == 0 && i < 32 && g.chr_addr == HD_TILE_NONE;
+                assert!(w == g || undrawn, "{rom}: frame {frame}, pixel {i}: {g:?}");
+            }
+        }
+    }
+}
+
+/// Removing the pack frees the buffer, and putting one back never shows the
+/// records of the first: arming always starts blank. Arming twice keeps the
+/// frame, since the frontend arms on every redraw.
+#[test]
+fn disarming_frees_and_rearming_starts_blank() {
+    let mut nes = load(CROWDED);
+    nes.set_hd_tile_telemetry(true);
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    let frame = nes.hd_tile_source().to_vec();
+    assert!(frame.iter().any(|t| t.is_sprite), "something to forget");
+    nes.set_hd_tile_telemetry(true);
+    assert!(nes.hd_tile_source() == frame, "arming twice is nothing");
+
+    nes.set_hd_tile_telemetry(false);
+    assert_eq!(nes.hd_tile_source(), []);
+    nes.run_frame();
+    assert_eq!(nes.hd_tile_source(), []);
+    nes.set_hd_tile_telemetry(true);
+    assert!(names_no_tile(&nes));
+}
+
+/// A power cycle keeps the setting and blanks the records; a restore, which is
+/// also what run-ahead does after the frame it shows, keeps the setting and the
+/// shown frame's records.
+#[test]
+fn the_setting_survives_a_power_cycle_and_a_restore() {
+    let mut nes = load(CROWDED);
+    nes.set_hd_tile_telemetry(true);
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    let state = nes.snapshot();
+    nes.run_frame();
+    let shown = nes.hd_tile_source().to_vec();
+    nes.restore(&state).expect("its own state");
+    assert!(nes.hd_tile_telemetry());
+    assert!(nes.hd_tile_source() == shown, "the frame shown stays");
+
+    nes.power_cycle();
+    assert!(nes.hd_tile_telemetry());
+    assert!(names_no_tile(&nes));
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    assert!(nes.hd_tile_source().iter().any(|t| t.is_sprite));
+
+    nes.set_hd_tile_telemetry(false);
+    nes.restore(&state).expect("its own state");
+    nes.power_cycle();
+    assert!(!nes.hd_tile_telemetry() && nes.hd_tile_source().is_empty());
+}

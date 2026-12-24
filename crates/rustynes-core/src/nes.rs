@@ -1669,6 +1669,28 @@ impl Nes {
         self.bus.hd_tile_source()
     }
 
+    /// v3.8.2 (S3.1) — arm or disarm the HD-pack telemetry behind
+    /// [`Self::hd_tile_source`], which is EMPTY while this is off, the default.
+    ///
+    /// Arm it while a pack is loaded or being recorded, and only then: it costs
+    /// about a tenth of the frame time. The records are useful from the next
+    /// frame that runs; until then each names no tile, so a compositor shows the
+    /// console's own picture. Calling it again with the same value does nothing,
+    /// so a host may do so every frame. The setting survives a power cycle and
+    /// every restore; a new console starts without it. See
+    /// [`rustynes_ppu::Ppu::set_hd_tile_telemetry`].
+    #[cfg(feature = "hd-pack")]
+    pub fn set_hd_tile_telemetry(&mut self, enabled: bool) {
+        self.bus.ppu.set_hd_tile_telemetry(enabled);
+    }
+
+    /// v3.8.2 — whether the HD-pack telemetry is armed.
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub const fn hd_tile_telemetry(&self) -> bool {
+        self.bus.ppu.hd_tile_telemetry()
+    }
+
     /// The frame's background scroll `(x, y)` in NES pixels, for offsetting
     /// parallax HD-pack `<background>` layers (see
     /// [`rustynes_ppu::Ppu::hd_bg_scroll`]). Output-only.

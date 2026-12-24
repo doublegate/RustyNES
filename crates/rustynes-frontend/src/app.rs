@@ -2766,6 +2766,7 @@ impl App {
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn maybe_load_hd_pack_for_rom(&mut self) {
         self.hd_compositor = None;
+        self.sync_hd_capture();
         let key = {
             let guard = self.emu.lock();
             let Some(nes) = guard.nes.as_ref() else {
@@ -2777,6 +2778,18 @@ impl App {
             return;
         };
         self.load_hd_pack_from_path(&path);
+    }
+
+    /// v3.8.2 (S3.1) — make the emulator's HD capture match whether anything
+    /// uses it: a loaded pack or the recording builder. Call it after either
+    /// changes. The present path repeats it under its own lock before reading,
+    /// so this one is what stops the work when nothing takes that path: with no
+    /// pack the frame comes from the lock-free handoff.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn sync_hd_capture(&self) {
+        self.emu
+            .lock()
+            .set_hd_capture(self.hd_compositor.is_some() || self.hd_pack_builder.is_some());
     }
 
     /// v1.2.0 C3 — open a folder/zip picker, load the HD-pack, and persist the
@@ -2847,6 +2860,7 @@ impl App {
                 guard.hd_audio = crate::hd_audio::HdAudioMixer::new(audio_tracks, rate);
             }
             self.hd_compositor = Some(crate::hdpack::HdCompositor::new(pack));
+            self.sync_hd_capture();
             let audio_note = if track_count > 0 {
                 format!(", {track_count} audio tracks")
             } else {
@@ -2859,6 +2873,7 @@ impl App {
             true
         } else {
             self.hd_compositor = None;
+            self.sync_hd_capture();
             self.ui.set_status(crate::ui_shell::StatusMessage::new(
                 "No usable hires.txt rules found in HD pack".to_string(),
                 egui::Color32::from_rgb(230, 90, 90),
@@ -2872,6 +2887,7 @@ impl App {
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn unload_hd_pack(&mut self) {
         self.hd_compositor = None;
+        self.sync_hd_capture();
         let key = {
             let mut guard = self.emu.lock();
             // v1.6.0 H — drop the HD-audio mixer so the audio path returns to
@@ -2909,6 +2925,7 @@ impl App {
             return;
         }
         self.hd_pack_builder = Some(crate::hdpack_builder::HdPackBuilder::new());
+        self.sync_hd_capture();
         self.ui.set_status(StatusMessage::info(
             "HD-Pack Builder recording — play through the scenes you want to capture".to_string(),
         ));
@@ -2922,6 +2939,7 @@ impl App {
         let Some(builder) = self.hd_pack_builder.take() else {
             return;
         };
+        self.sync_hd_capture();
         if builder.tile_count() == 0 {
             self.ui.set_status(crate::ui_shell::StatusMessage::error(
                 "HD-Pack Builder captured no tiles (was anything rendered?)".to_string(),
@@ -12428,6 +12446,12 @@ impl ApplicationHandler<AppEvent> for App {
                     {
                         let mut guard = self.emu.lock_timed(&mut lock_wait);
                         let emu = &mut *guard;
+                        // Arms the telemetry read below (v3.8.2), and gates the
+                        // produce-time CHR snapshot (v1.8.9).
+                        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                        emu.set_hd_capture(
+                            self.hd_compositor.is_some() || self.hd_pack_builder.is_some(),
+                        );
                         #[cfg(feature = "debug-hooks")]
                         {
                             cycle_at_fb = emu.nes.as_ref().map(rustynes_core::Nes::cycle);
@@ -12463,11 +12487,6 @@ impl ApplicationHandler<AppEvent> for App {
                             // re-taken below for the debugger pass. The composite +
                             // present then mirror the common `else` branch. Skipped
                             // (no snapshot, no cost) when no pack is loaded.
-                            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                            {
-                                // v1.8.9 — gate the produce-time CHR snapshot.
-                                emu.hd_capture = self.hd_compositor.is_some();
-                            }
                             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                             if self.hd_compositor.is_some() {
                                 self.present_hd_tiles.clear();
@@ -12785,7 +12804,11 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
                     let lockfree_fb = {
                         #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                        let hd_active = self.hd_compositor.is_some();
+                        // The builder too (v3.8.2): it observes the snapshots
+                        // that only the locked path takes, so with no pack
+                        // loaded it recorded nothing from the handoff.
+                        let hd_active =
+                            self.hd_compositor.is_some() || self.hd_pack_builder.is_some();
                         #[cfg(not(all(feature = "hd-pack", not(target_arch = "wasm32"))))]
                         let hd_active = false;
                         self.emu_thread_drives()
@@ -12821,6 +12844,12 @@ impl ApplicationHandler<AppEvent> for App {
                     } else {
                         let mut guard = self.emu.lock_timed(&mut lock_wait);
                         let emu = &mut *guard;
+                        // Arms the telemetry read below (v3.8.2), and gates the
+                        // produce-time CHR snapshot (v1.8.9).
+                        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                        emu.set_hd_capture(
+                            self.hd_compositor.is_some() || self.hd_pack_builder.is_some(),
+                        );
                         // v2.1.2 F2.1 — Vs. `DualSystem`: compose the two harvested
                         // console framebuffers (main = `present_fb`, sub =
                         // `present_fb_sub`) into `present_dual` per the configured
@@ -12859,12 +12888,6 @@ impl ApplicationHandler<AppEvent> for App {
                             // Skipped entirely when no pack is loaded AND the
                             // G5 builder is not recording (the builder needs the
                             // same tile-source + CHR snapshot to capture tiles).
-                            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                            {
-                                // v1.8.9 — gate the produce-time CHR snapshot.
-                                emu.hd_capture =
-                                    self.hd_compositor.is_some() || self.hd_pack_builder.is_some();
-                            }
                             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                             if self.hd_compositor.is_some() || self.hd_pack_builder.is_some() {
                                 self.present_hd_tiles.clear();

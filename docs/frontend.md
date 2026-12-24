@@ -1199,6 +1199,14 @@ branches in `RedrawRequested`:
   open (v1.7.1 #3; previously this branch silently presented the stock
   framebuffer). The deep-overlay panels still draw on top via the `overlay`
   closure.
+- **The HD telemetry runs only while something uses it (v3.8.2, S3.1).**
+  `EmuCore::set_hd_capture` holds the PPU's arm flag and the CHR snapshot's
+  together: on while a pack is loaded or the HD-Pack Builder records, off
+  otherwise. `App::sync_hd_capture` calls it at each change, both locked branches
+  call it again just before they read, and `EmuCore::set_nes` puts it on a new
+  console. The lock-free branch is skipped while the builder records too: it
+  carries only the framebuffer, so with no pack loaded the builder used to
+  observe no tiles at all under the emulation thread.
 
 A snapshot of core facts the status bar / menu IA need (ROM loaded, FPS, FDS
 disk-side count, Vs.-System flag, mapper + region labels, movie state) is

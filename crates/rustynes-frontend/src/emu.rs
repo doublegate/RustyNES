@@ -859,8 +859,10 @@ pub struct EmuCore {
     /// telemetry. Empty unless [`Self::hd_capture`] is set (a pack is loaded).
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     pub hd_chr_snapshot: Vec<u8>,
-    /// v1.8.9 — set by `App` while an HD-pack compositor is loaded; gates the
-    /// produce-time CHR snapshot above (no cost when no pack is active).
+    /// v1.8.9 — set by `App` while an HD-pack compositor is loaded or the builder
+    /// records; gates the produce-time CHR snapshot above and, since v3.8.2, the
+    /// PPU's own HD telemetry (no cost when no pack is active). Written only by
+    /// [`Self::set_hd_capture`], which keeps the console's arm flag with it.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     pub hd_capture: bool,
     /// v1.7.0 "Forge" Workstream D1 — the scrubbable-session `HistoryViewer`: a
@@ -1283,6 +1285,29 @@ impl EmuCore {
         self.game_correction_default = nes.coherent_midline_copy();
         self.dual = None;
         self.nes = Some(nes);
+        // v3.8.2 (S3.1) — a new console starts with the HD telemetry off.
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        self.set_hd_capture(self.hd_capture);
+    }
+
+    /// v3.8.2 (S3.1) — turn the HD-pack capture on or off: the produce-time CHR
+    /// snapshot, and the per-pixel tile telemetry of the console
+    /// ([`Nes::set_hd_tile_telemetry`]). `App` calls it when a pack or the
+    /// builder starts or stops, and again under the lock just before it reads
+    /// the telemetry, so that no reader can meet an unarmed console. Repeating a
+    /// value does nothing.
+    ///
+    /// Turning it off drops the CHR snapshot, which the next pack would
+    /// otherwise hash its first tiles against.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub fn set_hd_capture(&mut self, wanted: bool) {
+        self.hd_capture = wanted;
+        if !wanted {
+            self.hd_chr_snapshot.clear();
+        }
+        if let Some(nes) = self.nes.as_mut() {
+            nes.set_hd_tile_telemetry(wanted);
+        }
     }
 
     /// v3.7.0 — whether the session's ROM differs from the clean image
@@ -3755,6 +3780,47 @@ mod tests {
             c.runahead_throttle_toggles, toggles_after_engage,
             "no toggle may occur while cost sits in the hysteresis gap"
         );
+    }
+
+    /// v3.8.2 (S3.1) — the console's HD telemetry follows the capture switch, on
+    /// the console in the machine and on every one installed after it.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_hd_telemetry_follows_the_capture_switch() {
+        let rom = synth_nrom();
+        let mut core = EmuCore::new();
+        let armed = |core: &EmuCore| core.nes.as_ref().unwrap().hd_tile_telemetry();
+        core.set_nes(Nes::from_rom(&rom).unwrap());
+        assert!(!armed(&core), "off with no pack");
+        core.set_hd_capture(true);
+        assert!(armed(&core), "a pack loaded in the middle of a game");
+        core.set_nes(Nes::from_rom(&rom).unwrap());
+        assert!(armed(&core), "a console installed under a loaded pack");
+        core.hd_chr_snapshot.resize(0x2000, 1);
+        core.set_hd_capture(false);
+        assert!(!armed(&core), "the pack removed");
+        assert_eq!(core.hd_chr_snapshot, [0u8; 0]);
+    }
+
+    /// v3.8.2 (S3.1) — run-ahead rolls the console back after the frame it
+    /// shows, and `App` reads the telemetry after that: it must still be the
+    /// shown frame's, and the console still armed.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn run_ahead_keeps_the_shown_frames_hd_telemetry() {
+        let rom = include_bytes!("../../../tests/roms/ghost/ghost_demo.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        nes.set_hd_tile_telemetry(true);
+        for _ in 0..30 {
+            nes.run_frame();
+        }
+        let mut ahead = crate::runahead::RunAhead::default();
+        ahead.run_frame_ahead(&mut nes, 1);
+        let shown = nes.hd_tile_source().to_vec();
+        ahead.finish(&mut nes);
+        assert!(nes.hd_tile_telemetry());
+        assert_eq!(nes.hd_tile_source(), shown);
+        assert!(shown.iter().any(|t| t.is_sprite), "a frame worth keeping");
     }
 
     /// v1.7.0 "Forge" Workstream A1 — a minimal NES 2.0 NROM (16 KiB PRG / 8 KiB
