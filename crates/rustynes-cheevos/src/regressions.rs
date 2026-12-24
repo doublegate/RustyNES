@@ -635,3 +635,39 @@ fn replies_to_unlocks_are_freed() {
         "{grown} bytes still in use after {UNLOCKS} replies of {REPLY}"
     );
 }
+
+// ---- 0011, rcheevos #582 --------------------------------------------------
+
+/// A negative floating point value read as an unsigned one. The direct cast is
+/// undefined in C: x86-64 happens to wrap, and 64-bit ARM (Apple silicon, every
+/// phone) gives 0, so the same definition decided differently there. This test
+/// can only fail on such a machine, or on any with
+/// `-fsanitize=float-cast-overflow`.
+#[test]
+fn a_negative_float_wraps_when_read_as_unsigned() {
+    /// `rc_typed_value_t`: a 4-byte union, then the type.
+    #[repr(C)]
+    struct TypedValue {
+        bits: u32,
+        kind: std::os::raw::c_char,
+    }
+    const UNSIGNED: std::os::raw::c_char = 1; // RC_VALUE_TYPE_UNSIGNED
+    const FLOAT: std::os::raw::c_char = 3; // RC_VALUE_TYPE_FLOAT
+    unsafe extern "C" {
+        fn rc_typed_value_convert(value: *mut TypedValue, new_type: std::os::raw::c_char);
+    }
+    for (float, wanted) in [
+        (-1.0f32, u32::MAX),
+        (-2.5, u32::MAX - 1),
+        (3.75, 3),
+        (4_000_000_000.0, 4_000_000_000),
+    ] {
+        let mut value = TypedValue {
+            bits: float.to_bits(),
+            kind: FLOAT,
+        };
+        // SAFETY: `TypedValue` mirrors the C struct.
+        unsafe { rc_typed_value_convert(&raw mut value, UNSIGNED) };
+        assert_eq!(value.bits, wanted, "{float}");
+    }
+}

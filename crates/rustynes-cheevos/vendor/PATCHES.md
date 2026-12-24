@@ -233,3 +233,19 @@ under `src/client/`), so expect the paths to change.
 - **Test:** none: the ping runs on a two-minute clock. Checked with a leak
   sanitizer: 20 pings leaked 20 buffers before, and none after.
 - **Drop it when:** the release contains the commit.
+
+
+### 0011-rcheevos-582-negative-float-to-unsigned.patch
+
+- **Upstream:**
+  [#582](https://github.com/RetroAchievements/rcheevos/pull/582), commit
+  `d3c55b9`, by Eric Warmenhoven: "Convert float to unsigned through int64_t
+  so negative values wrap on ARM".
+- **Files:** `src/rcheevos/value.c`
+- **Why:** converting a negative floating point number straight to an unsigned
+  one is undefined in C. x86-64 wraps; 64-bit ARM, so Apple silicon and
+  phones, gives 0, and the same definition decided differently there.
+- **Test:** `src/regressions.rs`:
+  `a_negative_float_wraps_when_read_as_unsigned` (it can fail only on ARM, or
+  with `-fsanitize=float-cast-overflow`).
+- **Drop it when:** the release contains the commit.
