@@ -39,8 +39,9 @@ use alloc::{format, vec};
 use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 use thiserror::Error;
 
-/// Default ring capacity in bytes — 60 s × 60 fps with our typical
-/// compression ratio fits comfortably under 32 MiB.
+/// Default ring capacity in bytes. Over 31 cartridge games (v3.8.2, 5,400
+/// scripted frames each) it held between 370 and 1,434 seconds, median 765: 390
+/// to 1,512 bytes a frame.
 pub const REWIND_DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// Default keyframe period (1 keyframe per second of capture).
@@ -492,6 +493,33 @@ mod tests {
             }
         }
         assert!(emptied > 1_000, "eviction empties the ring: {emptied}");
+    }
+
+    /// v3.8.2 (S4.9) — the ends of the range the frontend offers, 1 and 256 MiB,
+    /// with states the size of a large cartridge's that hardly compress.
+    #[test]
+    fn the_smallest_and_largest_limits_offered_hold() {
+        for (mib, states, evicts) in [(1, 60, true), (256, 60, false)] {
+            let mut ring = RewindRing::new(mib * 1024 * 1024, 8);
+            let state = |n: u32| -> Vec<u8> {
+                let mut x = n | 1;
+                (0..100_000)
+                    .map(|_| {
+                        x = x.wrapping_mul(0x915F_77F5).wrapping_add(0x2545_F491);
+                        x.to_le_bytes()[3]
+                    })
+                    .collect()
+            };
+            for n in 0..states {
+                ring.push(u64::from(n), &state(n));
+                assert!(ring.bytes_used() <= mib * 1024 * 1024);
+            }
+            let kept = u32::try_from(ring.len()).unwrap();
+            assert!(kept > 0 && (kept < states) == evicts, "{mib}: {kept}");
+            for n in (states - kept..states).rev() {
+                assert!(ring.pop_back().unwrap().unwrap() == state(n), "{mib}: {n}");
+            }
+        }
     }
 
     #[test]

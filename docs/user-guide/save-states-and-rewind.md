@@ -171,14 +171,19 @@ Three keys in `[rewind]` in `config.toml`:
 ```toml
 [rewind]
 enabled = true        # default — set to false to disable rewind entirely
-max_seconds = 60      # default — rewind window length in seconds
+memory_mib = 32       # default — memory the history may use (1 to 256)
 keyframe_period = 60  # default — one keyframe per second (at NTSC)
 ```
 
 Lowering `keyframe_period` makes step-back faster (less delta work) at
-the cost of memory. Raising it does the opposite. The 32 MiB memory cap
-takes precedence — even if `max_seconds` would otherwise need more,
-oldest frames evict.
+the cost of memory. Raising it does the opposite. When the history
+reaches `memory_mib` the oldest frames go. How long it lasts depends on the
+game: over 31 games 32 MiB held about 6 to 24 minutes, typically 13. That is
+an estimate, not a promise.
+
+Until v3.8.2 the setting was called `max_seconds`, but it never limited the
+time: every value from 3 up gave the same 32 MiB. An existing file keeps
+exactly the memory it had.
 
 ### What gets captured
 

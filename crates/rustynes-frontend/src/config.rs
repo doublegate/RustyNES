@@ -1074,7 +1074,15 @@ impl Default for SystemBindings {
 pub struct RewindConfig {
     /// Whether the rewind ring is enabled at startup.
     pub enabled: bool,
-    /// Rewind window in seconds.
+    /// The memory the history may use, in MiB. `None` in a file from before
+    /// v3.8.2, where [`Self::max_seconds`] still decides. Read it through
+    /// [`Self::budget_bytes`] / [`Self::memory_mib`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<u32>,
+    /// What `memory_mib` was until v3.8.2: called seconds, but only ever a memory
+    /// budget, the same 32 MiB for every value from 3 up. Still written, always: an
+    /// older version refuses a `[rewind]` table without it, and with it the whole
+    /// file, and would start from defaults.
     pub max_seconds: u32,
     /// Keyframe period in frames.
     pub keyframe_period: u32,
@@ -1084,9 +1092,49 @@ impl Default for RewindConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            memory_mib: Some(32),
             max_seconds: 60,
             keyframe_period: 60,
         }
+    }
+}
+
+impl RewindConfig {
+    /// The limits a player can choose, in MiB. The top is eight times what every
+    /// version before v3.8.2 used at most: hours of most games.
+    pub const MEMORY_MIB: core::ops::RangeInclusive<u32> = 1..=256;
+
+    /// The memory the rewind history may use, in bytes.
+    ///
+    /// A file without `memory_mib` keeps exactly the budget it had: `max_seconds`
+    /// of 60 fps frames at 200 KiB, one second at least and 32 MiB at most. That
+    /// is 32 MiB for 3 seconds and more, and less for 1 and 2.
+    #[must_use]
+    pub fn budget_bytes(&self) -> usize {
+        const MIB: u64 = 1024 * 1024;
+        let bytes = self.memory_mib.map_or_else(
+            || ((u64::from(self.max_seconds) * 60).max(60) * 200 * 1024).min(32 * MIB),
+            |mib| u64::from(mib.clamp(*Self::MEMORY_MIB.start(), *Self::MEMORY_MIB.end())) * MIB,
+        );
+        // At most 256 MiB, which fits every target's `usize`.
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// The limit to show, in whole MiB (an old budget of 11.7 shows as 12).
+    #[must_use]
+    pub fn memory_mib(&self) -> u32 {
+        u32::try_from(self.budget_bytes().div_ceil(1024 * 1024)).unwrap_or(u32::MAX)
+    }
+
+    /// Choose a limit. The old key gets the nearest budget an older version can
+    /// make of it, for one that reads this file later.
+    pub const fn set_memory_mib(&mut self, mib: u32) {
+        self.memory_mib = Some(mib);
+        self.max_seconds = match mib {
+            0..=12 => 1,
+            13..=24 => 2,
+            _ => 60,
+        };
     }
 }
 
@@ -4257,6 +4305,91 @@ sample_rate = 48000
         assert!(!cfg.rewind.enabled);
         assert_eq!(cfg.audio.sample_rate, 48_000);
         assert_eq!(cfg.graphics.present_mode, "Mailbox");
+    }
+
+    /// What a version before v3.8.2 reads of `[rewind]`, every key required, and
+    /// the budget it makes of it.
+    #[derive(Serialize, Deserialize)]
+    struct OldRewind {
+        enabled: bool,
+        max_seconds: u32,
+        keyframe_period: u32,
+    }
+
+    impl OldRewind {
+        fn budget(&self) -> usize {
+            ((self.max_seconds as usize * 60).max(60) * 200 * 1024).min(32 * 1024 * 1024)
+        }
+    }
+
+    /// v3.8.2 (S4.9) — the rewind length in seconds became a memory limit. A file
+    /// from before keeps exactly its budget, whether it is only read, saved
+    /// again, or changed in some other setting.
+    #[test]
+    fn an_old_rewind_setting_keeps_its_budget() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        for max_seconds in [0, 1, 2, 3, 30, 60, 600, 100_000] {
+            let old = OldRewind {
+                enabled: false,
+                max_seconds,
+                keyframe_period: 17,
+            };
+            // The old file: today's with the old table and one other setting.
+            let mut file: toml::Table =
+                toml::from_str(&toml::to_string_pretty(&Config::default()).unwrap()).unwrap();
+            file.insert("rewind".into(), toml::Value::try_from(&old).unwrap());
+            file["audio"]["sample_rate"] = 48_000.into();
+            std::fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+
+            let mut cfg = Config::load_from(&path).unwrap();
+            assert_eq!(cfg.rewind.budget_bytes(), old.budget(), "{max_seconds}");
+            cfg.input.run_ahead = 2;
+            cfg.save_to(&path).unwrap();
+            let again = Config::load_from(&path).unwrap();
+            assert_eq!(again.rewind.budget_bytes(), old.budget(), "{max_seconds}");
+            assert_eq!(
+                (again.rewind.enabled, again.rewind.keyframe_period),
+                (false, 17)
+            );
+            assert_eq!(
+                (again.audio.sample_rate, again.input.run_ahead),
+                (48_000, 2)
+            );
+
+            // And the older version still reads what this one saved.
+            let saved: toml::Table =
+                toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let back: OldRewind = saved["rewind"].clone().try_into().expect("it parses");
+            assert_eq!(back.budget(), old.budget(), "{max_seconds}");
+        }
+    }
+
+    /// v3.8.2 (S4.9) — the new limit: 32 MiB by default, what was chosen after a
+    /// trip to disk, held in range when written by hand, and close to it for an
+    /// older version, which drops the key it does not know when it saves.
+    #[test]
+    fn a_rewind_memory_limit_survives_the_disk_and_an_older_version() {
+        const MIB: usize = 1024 * 1024;
+        assert_eq!(RewindConfig::default().budget_bytes(), 32 * MIB);
+        for (mib, older) in [(1, 12), (12, 12), (20, 24), (32, 32), (100, 32), (256, 32)] {
+            let mut rewind = RewindConfig::default();
+            rewind.set_memory_mib(mib);
+            let text = toml::to_string(&rewind).unwrap();
+            let back: RewindConfig = toml::from_str(&text).unwrap();
+            assert_eq!(back.budget_bytes(), mib as usize * MIB);
+            assert_eq!(back.memory_mib(), mib);
+            let old: OldRewind = toml::from_str(&text).expect("an older version reads it");
+            let after: RewindConfig = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+            assert_eq!(after.memory_mib(), older, "{mib} after an older version");
+        }
+        for (by_hand, held) in [(0, 1), (5_000, 256)] {
+            let rewind = RewindConfig {
+                memory_mib: Some(by_hand),
+                ..RewindConfig::default()
+            };
+            assert_eq!(rewind.budget_bytes(), held * MIB, "{by_hand}");
+        }
     }
 
     #[test]

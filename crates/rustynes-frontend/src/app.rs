@@ -504,19 +504,16 @@ fn configure_game_db_and_patch_startup_rom(
 /// the frontend enables rewind on (v3.1.0; it was written out at three sites
 /// before the cabinet made it four).
 ///
-/// The budget is `max_seconds` of 60 fps frames at about 200 KiB each, at
-/// least one second's worth, and never above
-/// [`rustynes_core::REWIND_DEFAULT_MAX_BYTES`]; the ring's delta encoding
-/// stores far less per frame than that, so the cap is what binds in practice.
+/// The budget is the player's memory limit
+/// ([`RewindConfig::budget_bytes`](crate::config::RewindConfig::budget_bytes)). How
+/// long it lasts depends on how much of the console's state a game changes.
 fn rewind_budget(config: &Config) -> Option<(usize, u32)> {
-    if !config.rewind.enabled {
-        return None;
-    }
-    let max_bytes = ((config.rewind.max_seconds as usize) * 60).max(60) * 200 * 1024;
-    Some((
-        max_bytes.min(rustynes_core::REWIND_DEFAULT_MAX_BYTES),
-        config.rewind.keyframe_period.max(1),
-    ))
+    config.rewind.enabled.then(|| {
+        (
+            config.rewind.budget_bytes(),
+            config.rewind.keyframe_period.max(1),
+        )
+    })
 }
 
 /// v2.9.8 — every config-derived setting the frontend pushes into a console,

@@ -1404,7 +1404,11 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   per-side **Overscan** group (D2).
 - **Emulation** — run-ahead + rewind, plus the **Enhancements (non-accuracy)**
   group (v1.5.0 D3): `[enhancements]` disable-sprite-limit / overclock-scanlines
-  (off by default, clearly labelled) and a cross-linked max-rewind-window knob.
+  (off by default, clearly labelled) and the rewind memory limit again, cross-linked from Rewind.
+  That limit (v3.8.2, `[rewind] memory_mib`, 1 to 256 MiB, default 32) is what the
+  "seconds" setting always was. `RewindConfig::budget_bytes` gives a file without
+  the new key exactly its old budget, and the old `max_seconds` is still written,
+  because an older version refuses a config without it and would start from defaults.
   **Overclock** (v2.9.7) reaches the core: `App::apply_overclock` hands the
   configured value to `EmuCore`, and `produce_one_frame` applies
   `effective_extra_scanlines` at the top of every frame. That clamps it to

@@ -763,7 +763,8 @@ catalog! {
     SetRunAheadNote => "(removes the game's internal input lag; 1 fits most games)", Some("(elimina el retraso de entrada interno del juego; 1 sirve para la mayoría de los juegos)");
     SetRewind => "Rewind", Some("Rebobinado");
     SetEnabled => "Enabled", Some("Activado");
-    SetWindowSeconds => "Window (seconds)", Some("Ventana (segundos)");
+    SetRewindMemory => "Memory limit", Some("Límite de memoria");
+    SetRewindMemoryHover => "How far back you can rewind depends on the game. An estimate, not a promise: 32 MiB held between about 6 and 24 minutes in 31 games, typically 13.", Some("Cuánto puedes rebobinar depende del juego. Es una estimación, no una promesa: 32 MiB guardaron entre unos 6 y 24 minutos en 31 juegos, normalmente 13.");
     SetKeyframePeriod => "Keyframe period (frames)", Some("Periodo de fotogramas clave (fotogramas)");
     SetAccuracy => "Accuracy", Some("Precisión");
     SetOamDecay => "OAM decay (accuracy)", Some("Degradación de OAM (precisión)");
@@ -791,7 +792,7 @@ catalog! {
     SetCpuOverclock => "CPU overclock", Some("Overclock de la CPU");
     SetCpuOverclockOff => "Off (x1)", Some("Desactivado (x1)");
     SetEnhCpuOverclockNote => "Runs the game's CPU 2 to 4 times faster against the same picture and sound, which removes slowdown. Movies record it and replay with it; netplay players must all use the same setting.", Some("Ejecuta la CPU del juego de 2 a 4 veces más rápido con la misma imagen y el mismo sonido, lo que elimina la ralentización. Las películas lo graban y lo reproducen; en el juego en red todos los jugadores deben usar el mismo ajuste.");
-    SetMaxRewind => "Max rewind (seconds)", Some("Rebobinado máximo (segundos)");
+    SetMaxRewind => "Rewind memory limit", Some("Límite de memoria del rebobinado");
     SetMaxRewindNote => "(also in Rewind; restart to resize the buffer)", Some("(también en Rebobinado; reinicia para redimensionar el búfer)");
     SetConfirmReset => "Confirm reset {0}?", Some("¿Confirmar restablecimiento de {0}?");
     SetSectionGraphics => "graphics", Some("gráficos");
