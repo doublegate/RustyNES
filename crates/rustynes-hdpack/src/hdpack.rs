@@ -394,6 +394,9 @@ pub struct PixelInspection {
     pub base: [u8; 4],
     /// Final (composited) RGBA at this pixel.
     pub final_rgba: [u8; 4],
+    /// Whether the composited picture has this pixel: not one the pack's
+    /// `<overscan>` crops away, whatever rule matches there.
+    pub drawn: bool,
     /// The dominant tile's CHR base address, or [`HD_TILE_NONE`].
     pub chr_addr: u16,
     /// Whether the dominant tile came from a sprite.
@@ -2361,6 +2364,7 @@ impl HdCompositor {
             y: py,
             base,
             final_rgba,
+            drawn: shown,
             chr_addr: rec.chr_addr,
             is_sprite: rec.is_sprite,
             flip_h: rec.flip_h,
@@ -3795,13 +3799,14 @@ mod tests {
         let ask = |x, y| comp.inspect_pixel(x, y, &fb, &ts, &watched, |_| 0).unwrap();
         for (x, image, color) in [(8, 0, RED), (9, 1, GREEN), (10, 1, GREEN)] {
             let seen = ask(x, 8);
-            assert!(seen.matched, "{x}");
+            assert!(seen.matched && seen.drawn, "{x}");
             assert_eq!(seen.replacement_image, Some(image), "{x}");
             assert_eq!(seen.final_rgba, color, "{x}");
         }
         assert_eq!(ask(11, 8).chr_addr, HD_TILE_NONE);
         for (x, y) in [(0, 0), (255, 239)] {
-            assert_eq!(ask(x, y).final_rgba, [0; 4], "cropped away");
+            let seen = ask(x, y);
+            assert_eq!((seen.final_rgba, seen.drawn), ([0; 4], false));
         }
     }
 

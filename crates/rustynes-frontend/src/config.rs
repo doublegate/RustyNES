@@ -2214,6 +2214,13 @@ pub struct Config {
     /// the player's, so every save writes them back as they were.
     #[serde(skip)]
     pub(crate) unread: Vec<(&'static [&'static str], String, toml::Value)>,
+    /// v3.8.2 — while a game's own shader preset is in use: the player's stack, and
+    /// the game's ([`Self::set_game_stack`]).
+    #[serde(skip)]
+    pub(crate) game_stack: Option<(
+        crate::shader_pass::ShaderStackConfig,
+        crate::shader_pass::ShaderStackConfig,
+    )>,
     /// Input bindings.
     #[serde(default)]
     pub input: InputConfig,
@@ -2938,6 +2945,28 @@ impl Config {
             .retain(|(table, unread, _)| table.last() != Some(&list) || unread != name);
     }
 
+    /// Put a game's own shader stack in use, or none. It is not the player's: it
+    /// goes with the game, and no save writes it. Until v3.8.2 it became the setting
+    /// for every game. A stack the player changed meanwhile is theirs, and stays.
+    /// Returns whether the stack in use changed.
+    pub(crate) fn set_game_stack(
+        &mut self,
+        stack: Option<crate::shader_pass::ShaderStackConfig>,
+    ) -> bool {
+        let used = &mut self.graphics.shader_stack;
+        let mut before = self.game_stack.take();
+        let left = before.take_if(|(_, game)| used == game);
+        let changed = left.is_some() || stack.is_some();
+        if let Some((own, _)) = left {
+            *used = own;
+        }
+        if let Some(stack) = stack {
+            let own = std::mem::replace(used, stack.clone());
+            self.game_stack = Some((own, stack));
+        }
+        changed
+    }
+
     /// How many entries of the file could not be read.
     #[must_use]
     pub const fn unread_entries(&self) -> usize {
@@ -2947,6 +2976,11 @@ impl Config {
     /// The text to save: the settings, and the entries that could not be read, as
     /// they were. One saved since then under the same name has the place.
     fn to_text(&self) -> Result<String, toml::ser::Error> {
+        if self.game_stack.is_some() {
+            let mut own = self.clone();
+            own.set_game_stack(None);
+            return own.to_text();
+        }
         if self.unread.is_empty() {
             return toml::to_string_pretty(self);
         }

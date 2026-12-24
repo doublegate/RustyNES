@@ -2593,9 +2593,7 @@ impl EmuCore {
             // have latched or read that already, and a movie has one input for a
             // frame. So it is applied before the hook below records it.
             let branched = resumed.is_some() && self.movie.is_recording_unstarted();
-            if let Some((_, input)) = resumed
-                && self.movie.mode() != crate::movie_ui::MovieMode::Idle
-            {
+            if let Some((_, input)) = resumed {
                 // Not its events (a swiped barcode): those have happened.
                 let mut input = input;
                 input.extra = input.extra.map(rustynes_core::ExtraInput::held);
@@ -3794,7 +3792,7 @@ fn apply_player_options(nes: &mut Nes, cpu: u8, sprites_unlimited: bool, correct
 
 #[cfg(test)]
 #[allow(clippy::suboptimal_flops)] // readability over FMA in assertions.
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// v3.7.4 (review on #739) — switching to the Network Controller
@@ -4523,6 +4521,34 @@ mod tests {
         rom.extend_from_slice(&prg);
         rom.resize(rom.len() + 0x2000, 0);
         rom
+    }
+
+    /// Without a movie, too, the rest of a split frame runs with the input the frame
+    /// began with: the history viewer holds one input for it, and a clip taken from
+    /// there has to come out as the game was played.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_frame_keeps_its_input() {
+        let play = |split: bool| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&pad_reading_rom()).unwrap());
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            let mut inputs = quiet_inputs();
+            inputs.buttons[0] = Buttons::A;
+            core.latch(&inputs);
+            if split {
+                core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+                let fx = core.produce_one_frame(&inputs, &mut no_sinks());
+                assert!(fx.break_stop().is_some());
+                core.nes.as_mut().unwrap().clear_breakpoints();
+                inputs.buttons[0] = Buttons::empty();
+                core.latch(&inputs);
+            }
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            core.nes.as_mut().unwrap().cpu_bus_peek(0x10)
+        };
+        assert_ne!(play(false), 0, "the game counts the presses");
+        assert_eq!(play(true), play(false));
     }
 
     /// v3.8.2 — a frame that a breakpoint splits in two calls is one frame of a
@@ -6007,7 +6033,7 @@ mod tests {
     /// A one-sided fwNES-headed disk image: the disk-info block signature is
     /// all the container parser needs.
     #[cfg(not(target_arch = "wasm32"))]
-    fn synthetic_fds_disk() -> Vec<u8> {
+    pub fn synthetic_fds_disk() -> Vec<u8> {
         let mut disk = vec![0u8; 16 + 65_500];
         disk[..4].copy_from_slice(b"FDS\x1A");
         disk[4] = 1;
@@ -6073,7 +6099,7 @@ mod tests {
     /// Every byte the drive stores marks the image dirty, which is the only
     /// effect the save tests below need from it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn disk_writing_fds_bios() -> Vec<u8> {
+    pub fn disk_writing_fds_bios() -> Vec<u8> {
         let mut bios = synthetic_fds_bios();
         bios[..18].copy_from_slice(&[
             0xA9, 0x01, 0x8D, 0x23, 0x40, // LDA #$01; STA $4023
@@ -6086,7 +6112,7 @@ mod tests {
 
     /// Run `nes` until its disk is dirty (the drive spins up first).
     #[cfg(not(target_arch = "wasm32"))]
-    fn run_until_disk_dirty(nes: &mut Nes) {
+    pub fn run_until_disk_dirty(nes: &mut Nes) {
         for _ in 0..600 {
             if nes.disk_is_dirty() {
                 return;

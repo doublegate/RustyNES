@@ -1527,6 +1527,19 @@ fn base64_std(bytes: &[u8]) -> String {
     out
 }
 
+/// v3.8.2 — an FDS game as [`App::build_fds_nes`] made it.
+#[cfg(not(target_arch = "wasm32"))]
+struct FdsBoot {
+    nes: Nes,
+    /// The hash of the original disk: the game's identity, and its save's name.
+    pristine: [u8; 32],
+    /// The save on disk must not be written while the game runs. It keeps its
+    /// identity and plays on without saving.
+    keep_save: bool,
+    /// What the player should know of the save.
+    notice: Option<String>,
+}
+
 impl App {
     /// Build an app from a path to a `.nes` file (native).
     ///
@@ -2430,6 +2443,7 @@ impl App {
         // new game's name. `None` for a cartridge or an NSF.
         #[cfg(not(target_arch = "wasm32"))]
         let mut fds_key: Option<[u8; 32]> = None;
+        let (mut fds_keep, mut fds_notice) = (false, None);
         let mut nes = if is_nsf_image(&bytes) {
             // v1.1.0 beta.2 — NSF music file: no cartridge, no CHR; a synthetic
             // driver runs init/play through the standard lockstep loop.
@@ -2447,9 +2461,10 @@ impl App {
             }
         } else if is_fds_image(&bytes) {
             match self.build_fds_nes(&bytes, sample_rate) {
-                Some((n, pristine)) => {
-                    fds_key = Some(pristine);
-                    n
+                Some(boot) => {
+                    fds_key = Some(boot.pristine);
+                    (fds_keep, fds_notice) = (boot.keep_save, boot.notice);
+                    boot.nes
                 }
                 // BIOS cancelled / wrong size / unparseable disk: keep the
                 // running session (already logged), don't crash.
@@ -2559,7 +2574,8 @@ impl App {
             // v2.9.9 (NF-16) — the outgoing disk is written; bind the incoming.
             #[cfg(not(target_arch = "wasm32"))]
             {
-                disk_notice = emu.bind_fds_save(fds_key, data_dir.as_deref());
+                let dir = data_dir.as_deref().filter(|_| !fds_keep);
+                disk_notice = emu.bind_fds_save(fds_key, dir).or(fds_notice);
             }
             emu.frame_duration = nes.frame_duration();
             emu.next_frame_time = Some(Instant::now() + emu.frame_duration);
@@ -2612,9 +2628,7 @@ impl App {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(notice) = battery_notice.or(disk_notice) {
-            self.ui.set_status(StatusMessage::error(notice));
-        }
+        let save_notice = battery_notice.or(disk_notice);
         // v2.9.9 (NF-12) — the install ended any movie session; a recording
         // of the outgoing game is offered for saving.
         self.deliver_interrupted_recording();
@@ -2695,9 +2709,13 @@ impl App {
         }
         let loaded = format!("Loaded: {}", self.rom_label);
         // An EPSM game's drum notice goes with it: one status line at a time.
-        self.ui.set_status(match rhythm_notice {
-            Some(notice) => crate::ui_shell::StatusMessage::info(format!("{loaded}. {notice}")),
-            None => crate::ui_shell::StatusMessage::success(loaded),
+        // A save that is not used comes first: until v3.8.2 "Loaded" replaced it.
+        self.ui.set_status(match (save_notice, rhythm_notice) {
+            (Some(notice), _) => StatusMessage::error(notice),
+            (None, Some(notice)) => {
+                crate::ui_shell::StatusMessage::info(format!("{loaded}. {notice}"))
+            }
+            (None, None) => crate::ui_shell::StatusMessage::success(loaded),
         });
         // After the "Loaded" status, so a failed save's error replaces it
         // (#719 review).
@@ -2763,17 +2781,18 @@ impl App {
     /// and applied to the live shader stack, so a game can auto-select a CRT
     /// look on load. Presentation-only: `None` / unknown-name applies nothing,
     /// so the default load path stays byte-identical (and the core untouched).
-    /// For the menu load and, since v3.8.2, the ROM given on the command line.
+    /// For the menu load and, since v3.8.2, the ROM given on the command line. Also
+    /// since v3.8.2 it holds for that game only ([`Config::set_game_stack`]).
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_per_game_shader(&mut self, per_game: Option<&crate::per_game::PerGameConfig>) {
-        if let Some(name) = per_game.and_then(|c| c.shader_preset.as_deref())
-            && let Some(stack) = self.config.graphics.shader_presets.resolve(name)
+        let stack = per_game
+            .and_then(|c| c.shader_preset.as_deref())
+            .and_then(|name| self.config.graphics.shader_presets.resolve(name));
+        if self.config.set_game_stack(stack)
+            && let Some(gfx) = self.gfx.as_mut()
         {
-            self.config.graphics.shader_stack = stack;
-            if let Some(gfx) = self.gfx.as_mut() {
-                gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
-                gfx.apply_shader_stack(&self.config.graphics.shader_stack);
-            }
+            gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
+            gfx.apply_shader_stack(&self.config.graphics.shader_stack);
         }
     }
 
@@ -3208,7 +3227,7 @@ impl App {
     /// resolution is cancelled or the disk/BIOS fails to parse. Native-only
     /// (filesystem + rfd).
     #[cfg(not(target_arch = "wasm32"))]
-    fn build_fds_nes(&mut self, disk_bytes: &[u8], sample_rate: u32) -> Option<(Nes, [u8; 32])> {
+    fn build_fds_nes(&mut self, disk_bytes: &[u8], sample_rate: u32) -> Option<FdsBoot> {
         let bios = self.resolve_fds_bios()?;
         // Build from the ORIGINAL disk first so `rom_sha256()` reports the
         // canonical hash; that is the key under which the `.fds.sav` is stored.
@@ -3228,30 +3247,45 @@ impl App {
         // save keeps the same on-disk key, and (v2.9.9, NF-17) the console
         // reports that hash as its `rom_sha256` too, so a disk save does not
         // move the game's slots, cheats, movies, netplay or per-game keys.
+        let (mut keep_save, mut notice) = (false, None);
         if let Some(path) = self.fds_save_path(&original_sha)
             && let Ok(saved) = std::fs::read(&path)
         {
             match crate::emu::boot_saved_disk(&saved, &bios, sample_rate, original_sha) {
                 Ok(n) => {
                     eprintln!("rustynes: restored FDS writable disk from save");
-                    return Some((n, original_sha));
+                    return Some(FdsBoot {
+                        nes: n,
+                        pristine: original_sha,
+                        keep_save: false,
+                        notice: None,
+                    });
                 }
                 Err(e) => {
-                    // v3.8.2 — the game's next disk write replaces it, so keep it.
-                    let kept = match crate::atomic_write::set_aside(&path, &saved) {
-                        Ok(()) => "a copy is kept beside it".to_owned(),
-                        Err(e) => format!("could NOT keep a copy: {e}"),
-                    };
-                    eprintln!(
-                        "rustynes: FDS save corrupt ({e}), {kept}; falling back to the pristine disk"
-                    );
-                    self.ui.set_status(StatusMessage::error(format!(
-                        "The disk save could not be read; the game starts from the original disk ({kept})"
-                    )));
+                    // v3.8.2 — the game's next disk write replaces it, so a copy is
+                    // kept. Without one it may be the player's only save: then
+                    // nothing writes it while this game runs.
+                    eprintln!("rustynes: FDS save corrupt ({e}); starting from the original disk");
+                    notice = Some(match crate::atomic_write::set_aside(&path, &saved) {
+                        Ok(()) => "The disk save is damaged; the game starts from the original disk (a copy is kept beside it)".to_owned(),
+                        Err(e) => {
+                            eprintln!(
+                                "rustynes: no copy of {} could be made, and it will not be written: {e}",
+                                path.display()
+                            );
+                            keep_save = true;
+                            format!("Disk save is damaged and no copy could be made; this session will not save: {e}")
+                        }
+                    });
                 }
             }
         }
-        Some((nes, original_sha))
+        Some(FdsBoot {
+            nes,
+            pristine: original_sha,
+            keep_save,
+            notice,
+        })
     }
 
     /// The once-per-produced-frame host I/O: flush the FDS writable disk
@@ -11119,15 +11153,17 @@ impl App {
             let disk = std::mem::take(&mut self.rom_bytes);
             let built = self.build_fds_nes(&disk, sample_rate);
             self.rom_bytes = disk;
-            if let Some((nes, pristine)) = built {
+            if let Some(boot) = built {
                 // The first game: nothing is running yet, so the key can be
                 // bound before `finish_start_nes` installs the console.
                 let data_dir = self.data_dir.clone();
+                let dir = data_dir.as_deref().filter(|_| !boot.keep_save);
                 let notice = self
                     .emu
                     .lock()
-                    .bind_fds_save(Some(pristine), data_dir.as_deref());
-                self.finish_start_nes(nes, sample_rate, event_loop);
+                    .bind_fds_save(Some(boot.pristine), dir)
+                    .or(boot.notice);
+                self.finish_start_nes(boot.nes, sample_rate, event_loop);
                 if let Some(notice) = notice {
                     self.ui.set_status(StatusMessage::error(notice));
                 }
@@ -14171,19 +14207,62 @@ mod tests {
         config.fds.bios_path = Some(bios_path);
         let data = Some(dir.path().to_path_buf());
         let mut app = super::App::new_native(None, config, None, data);
-        let (_, sha) = app.build_fds_nes(&disk, 44_100).expect("boots");
+        let sha = app.build_fds_nes(&disk, 44_100).expect("boots").pristine;
         let save = app.fds_save_path(&sha).expect("a data folder");
         std::fs::create_dir_all(save.parent().unwrap()).unwrap();
         std::fs::write(&save, b"half a disk").unwrap();
-        assert!(app.build_fds_nes(&disk, 44_100).is_some());
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        assert!(!boot.keep_save && boot.notice.is_some());
         let mut aside = save.into_os_string();
         aside.push(".corrupt.bak");
         assert_eq!(std::fs::read(aside).unwrap(), b"half a disk");
-        let said = &app.ui.status_message.as_ref().expect("said").text;
-        assert!(
-            said.starts_with("The disk save could not be read"),
-            "{said}"
-        );
+    }
+
+    /// Where no copy of a damaged disk save can be made, it may be the player's only
+    /// one: nothing writes that file while the game runs, and the player is told.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_damaged_disk_save_without_a_copy_is_never_written() {
+        use crate::emu::tests::{disk_writing_fds_bios, run_until_disk_dirty, synthetic_fds_disk};
+        let dir = tempfile::tempdir().unwrap();
+        let bios = dir.path().join("bios.bin");
+        std::fs::write(&bios, disk_writing_fds_bios()).unwrap();
+        let game = dir.path().join("game.fds");
+        std::fs::write(&game, synthetic_fds_disk()).unwrap();
+        let mut config = crate::config::Config::default();
+        config.fds.bios_path = Some(bios);
+        let data = Some(dir.path().to_path_buf());
+        let mut app = super::App::new_native(None, config, None, data);
+        let mut play = |save: Option<&std::path::Path>| {
+            app.load_rom_at(&game, 0);
+            let mut core = app.emu.lock();
+            run_until_disk_dirty(core.nes.as_mut().expect("the game"));
+            assert!(core.flush_battery_now());
+            let sha = core.fds_disk_sha256.expect("a disk");
+            drop(core);
+            let path = app.fds_save_path(&sha).expect("a data folder");
+            assert!(save.is_none_or(|p| p == path));
+            let said = app.ui.status_message.as_ref();
+            (path, said.map_or_default(|s| s.text.clone()))
+        };
+        let (save, _) = play(None);
+        assert!(save.exists(), "fixture: the game saves");
+
+        std::fs::write(&save, b"half a disk").unwrap();
+        // A folder in the copy's place: the save itself could be written.
+        let mut aside = save.clone().into_os_string();
+        aside.push(".corrupt.bak");
+        std::fs::create_dir_all(std::path::Path::new(&aside).join("x")).unwrap();
+        let (_, said) = play(Some(&save));
+        assert_eq!(std::fs::read(&save).unwrap(), b"half a disk");
+        assert!(said.contains("this session will not save"), "{said}");
+
+        // With a copy the game saves again.
+        std::fs::remove_dir_all(&aside).unwrap();
+        let (_, said) = play(Some(&save));
+        assert!(said.ends_with("(a copy is kept beside it)"), "{said}");
+        assert_eq!(std::fs::read(&aside).unwrap(), b"half a disk");
+        assert!(std::fs::read(&save).unwrap().len() > 65_000);
     }
 
     /// Entries of the config file that could not be read are reported to the player.
@@ -14375,6 +14454,23 @@ mod tests {
         assert!(wanted.is_some() && wanted.as_ref() != Some(&before));
         app.apply_per_game_shader(Some(&cfg));
         assert_eq!(Some(&app.config.graphics.shader_stack), wanted.as_ref());
+        // It is the game's: a save keeps the player's own, and so does the next game.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        app.config.save_to(&path).unwrap();
+        let saved = crate::config::Config::load_from(&path).unwrap();
+        assert_eq!(saved.graphics.shader_stack, before);
+        app.apply_per_game_shader(None);
+        assert_eq!(app.config.graphics.shader_stack, before);
+        // One the player changes while the game runs is the player's from then on.
+        app.apply_per_game_shader(Some(&cfg));
+        app.config.graphics.shader_stack.passes[0].enabled = false;
+        let changed = app.config.graphics.shader_stack.clone();
+        app.config.save_to(&path).unwrap();
+        let saved = crate::config::Config::load_from(&path).unwrap();
+        assert_eq!(saved.graphics.shader_stack, changed);
+        app.apply_per_game_shader(None);
+        assert_eq!(app.config.graphics.shader_stack, changed);
 
         let start = include_str!("app.rs")
             .split("\n    fn finish_start_nes(")

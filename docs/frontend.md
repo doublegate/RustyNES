@@ -1020,6 +1020,9 @@ Advanced, Sony Megatron, Raw NTSC Signal). **Per-game shader presets**:
 against the user preset bank then the built-ins (`ShaderPresetBank::resolve`) and
 applied to the live stack — `None` / an unknown name applies nothing, so the
 default load path stays byte-identical and the core is untouched.
+Since v3.8.2 it holds for that game only: a save writes the player's own stack, and
+the next game gets it back, unless the player changed the stack while the game ran
+(`Config::set_game_stack`).
 
 **Raw NTSC signal-decode pass (v2.1.9 P4).** `signal_decode.wgsl` is the display
 companion to the new core `rustynes-ppu::raw_signal` model. Like `CompositeRt`
@@ -3044,13 +3047,18 @@ cheats, RA progress, per-game overlays), on every platform. CI uses them to
 keep tests away from a real home; they also give a portable or second
 profile.
 
-**What cannot be read is kept (v3.8.2).** An entry of `[graphics.palettes]`,
-`[graphics.shader_presets]` or `[input.latency_reports]` that does not load is
-left out of the settings, logged with the reason, counted once in the status bar,
-and written back with its values unchanged by every save (`Config::unread`); an
-entry saved under the same name since takes its place. A cheat file or an FDS disk save that does not load is copied to
-`<name>.corrupt.bak` before anything replaces it, as `config.toml` is. Lines of
-the game-database overlay that are no entry stay in it.
+**What cannot be read is kept (v3.8.2).** An entry of
+`[graphics.palettes.palettes]`, `[graphics.shader_presets.presets]` or
+`[input.latency_reports]` that does not load is left out of the settings, logged
+with the reason, counted once in the status bar, and written back with its
+values unchanged by every save (`Config::unread`); an entry saved under the same
+name since takes its place. A cheat file or an FDS disk save that does not load
+is copied to `<name>.corrupt.bak` before anything replaces it. Where no copy can
+be made, nothing replaces it: the cheats are not saved, and the disk game plays
+on without saving, as it does when its save cannot be read at all; the status
+bar says so. A `config.toml` that does not load is copied the same way, and the
+next save keeps it as `.bak` like any other. Lines of the game-database overlay
+that are no entry stay in it.
 
 **Previous versions are kept (v3.7.2).** A save that CHANGES the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to

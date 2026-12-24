@@ -145,7 +145,11 @@ pub fn show(
 fn report(ui: &mut egui::Ui, rep: &PixelInspection) {
     ui.monospace(format!("Pixel ({}, {})", rep.x, rep.y));
     swatch(ui, "base ", rep.base);
-    swatch(ui, "final", rep.final_rgba);
+    if rep.drawn {
+        swatch(ui, "final", rep.final_rgba);
+    } else {
+        ui.weak("Not drawn: the pack's overscan crops this pixel away.");
+    }
     ui.separator();
 
     if rep.chr_addr == 0xFFFF {
@@ -176,7 +180,11 @@ fn report(ui: &mut egui::Ui, rep: &PixelInspection) {
         (Some(img), true) => {
             ui.colored_label(
                 Color32::from_rgb(0x60, 0xC0, 0x60),
-                format!("Replacement APPLIED (image #{img})."),
+                if rep.drawn {
+                    format!("Replacement APPLIED (image #{img}).")
+                } else {
+                    format!("The rule for image #{img} matches, but the pixel is not drawn.")
+                },
             );
         }
         (Some(img), false) => {

@@ -146,7 +146,10 @@ fn production_code_writes_user_data_atomically() {
         let text = fs::read_to_string(f).expect("read source");
         for (n, line) in text.lines().enumerate() {
             let t = line.trim_start();
-            if t.starts_with("mod tests") || t.starts_with("pub mod tests") {
+            if ["mod tests", "pub mod tests", "pub(crate) mod tests"]
+                .iter()
+                .any(|m| t.starts_with(m))
+            {
                 break; // fixtures below here may seed files with fs::write
             }
             if t.starts_with("//") {
