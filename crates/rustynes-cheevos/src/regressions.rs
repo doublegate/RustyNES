@@ -553,3 +553,34 @@ fn a_deeply_nested_reply_is_refused() {
         assert!(login(&mut client).is_err());
     }
 }
+
+// ---- 0008, rcheevos #569 (one hunk) ----------------------------------------
+
+/// A rich presence script that names a macro which does not exist prints
+/// `[Unknown macro]` and the name. The length used for the copy was the length
+/// the whole text would have had, not what fits the 256-byte scratch buffer it
+/// was printed into, so a long name copied the stack behind that buffer into the
+/// message.
+///
+/// Called directly with a 1024-byte buffer. [`RaClient::rich_presence`] and the
+/// library's own ping both use 256 bytes, which hides the defect; a larger
+/// buffer in either would have sent stack bytes to the server.
+#[test]
+fn a_long_unknown_macro_name_does_not_copy_the_stack() {
+    let script = format!(r"Display:\n@{}(0xH0000)", "M".repeat(700));
+    let server = server_for(&game(&achievement("0xH0000=1"), "", &script));
+    let client = loaded(&server, &[]);
+    let mut out = [0u8; 1024];
+    // SAFETY: a valid client, and a buffer of the length passed.
+    let len = unsafe {
+        crate::ffi::rc_client_get_rich_presence_message(
+            client.raw(),
+            out.as_mut_ptr().cast(),
+            out.len(),
+        )
+    };
+    let text = String::from_utf8_lossy(&out[..len.min(out.len())]).into_owned();
+    let shown = text.strip_prefix("[Unknown macro]").expect("the message");
+    assert!(shown.bytes().all(|b| b == b'M'), "stack bytes: {text:?}");
+    assert_eq!(len, 255, "what fits the scratch buffer");
+}

@@ -355,6 +355,12 @@ impl RaClient {
         Self::with_transport(HttpTransport::with_fetch(fetch))
     }
 
+    /// The library's own handle, for the tests that call the C API directly.
+    #[cfg(test)]
+    pub(crate) const fn raw(&self) -> *mut ffi::rc_client_t {
+        self.raw
+    }
+
     fn with_transport(transport: HttpTransport) -> Self {
         // SAFETY: trampolines are valid function pointers with the rc_client ABI.
         let raw = unsafe { ffi::rc_client_create(read_trampoline, http::server_call_trampoline) };

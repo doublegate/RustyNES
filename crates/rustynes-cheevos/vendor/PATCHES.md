@@ -185,3 +185,21 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`: `a_null_title_or_definition_is_refused`,
   `a_null_author_still_loads`, `a_deeply_nested_reply_is_refused`.
 - **Drop it when:** the release contains the commit.
+
+
+### 0008-rcheevos-569-unknown-macro-bound.patch
+
+- **Upstream:**
+  [#569](https://github.com/RetroAchievements/rcheevos/pull/569), commit
+  `cab7f7f`, by Jamiras: "keep lookup tree semi-balanced while building".
+- **Files:** `src/rcheevos/richpresence.c`
+- **Why:** one hunk of that commit. A rich presence script that uses an
+  undefined macro with a long name copied up to the caller's buffer size from
+  a 256-byte array on the stack. Every caller in this project, and the
+  library's ping, passes 256 bytes, which hides it. The rest of the commit
+  builds the lookup tables in another way, for speed, and is not taken: the
+  time to load a script grows with the square of its lookup lines, which is a
+  cost (seconds at 30,000 lines) and not a memory error.
+- **Test:** `src/regressions.rs`:
+  `a_long_unknown_macro_name_does_not_copy_the_stack`.
+- **Drop it when:** the release contains the commit.

@@ -900,6 +900,12 @@ static int rc_evaluate_richpresence_display(rc_richpresence_display_part_t* part
 
       case RC_FORMAT_UNKNOWN_MACRO:
         chars = snprintf(tmp, sizeof(tmp), "[Unknown macro]%s", part->text);
+        /* RustyNES patch 0008: rcheevos #569, one hunk (cab7f7f) */
+        if (chars >= sizeof(tmp)) { /* In case the user tried to name their macro something huge. */
+          chars = sizeof(tmp) - 1;
+          tmp[chars] = '\0';
+        }
+
         text = tmp;
         break;
 
