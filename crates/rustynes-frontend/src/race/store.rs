@@ -7,7 +7,8 @@
 //!     run-<start>-e<epoch>-<sequence>.rnm       runs kept with no goal to time
 //!     <either>.race.toml                        its run record (`super::record`)
 //!     challenge-<id>-<goal>.toml        challenges from the online service
-//! <data>/ghost-maps/<rom sha-256>.toml  a ghost map found automatically
+//! <data>/ghost-maps/<rom sha-256>.toml  the game's ghost map: the player's own, or
+//!                                       the answer "Find my character" kept
 //! ```
 //!
 //! `<start>` is [`super::challenge::start_key`]: two runs share it exactly when
@@ -21,7 +22,8 @@
 //! one the player wrote, copied here or changed does not, whatever it is called.
 //!
 //! Only the store's own files are written over or deleted: a challenge whose terms
-//! changed, and what is past a cap. That is a run slower than [`KEEP_RUNS`] others
+//! changed, a found ghost map the player adds to or takes back, and what is past a
+//! cap. That is a run slower than [`KEEP_RUNS`] others
 //! of the same start, goal and emulation epoch (with no goal, older than them), and
 //! the oldest downloaded challenges. A recording goes by the record beside it, and
 //! one without its record stays. A run is never deleted because it is from an older
@@ -424,14 +426,56 @@ impl RaceStore {
     ///
     /// The file exists but was refused.
     pub fn map(&self, rom_sha256: &[u8; 32]) -> Result<Option<GhostMap>, String> {
-        let path = self
-            .root
-            .join("ghost-maps")
-            .join(format!("{}.toml", hex::encode(rom_sha256)));
+        let path = self.map_path(rom_sha256);
         if !path.exists() {
             return Ok(None);
         }
-        load_map(&path, rom_sha256).map(Some)
+        let map = load_map(&path, rom_sha256)?;
+        Ok(Some(if is_ours(&path, MAX_MAP_BYTES) {
+            map.into_found()
+        } else {
+            map
+        }))
+    }
+
+    /// Keep `map`, made from the player's answer, as the game's ghost map.
+    ///
+    /// # Errors
+    ///
+    /// The game has a map of the player's own (one they put there, or this one after
+    /// they changed it), which stays as it is; `map` is not one `RustyNES` made; or the
+    /// write failed.
+    pub fn keep_found_map(&self, map: &GhostMap) -> Result<(), String> {
+        let (Some(rom), Some(text)) = (&map.rom_sha256, map.to_toml()) else {
+            return Err("only a map RustyNES made is saved".to_string());
+        };
+        let path = self.map_path(rom);
+        clear_way(&path, MAX_MAP_BYTES)?;
+        let text = marked(&path, &text, MAX_MAP_BYTES)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        write_new(&path, &text)
+    }
+
+    /// Remove the ghost map [`Self::keep_found_map`] kept for a game. One of the
+    /// player's own stays, and so does none.
+    ///
+    /// # Errors
+    ///
+    /// It is still there.
+    pub fn drop_found_map(&self, rom_sha256: &[u8; 32]) -> Result<(), String> {
+        let path = self.map_path(rom_sha256);
+        if !is_ours(&path, MAX_MAP_BYTES) {
+            return Ok(());
+        }
+        std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))
+    }
+
+    fn map_path(&self, rom_sha256: &[u8; 32]) -> PathBuf {
+        let name = format!("{}.toml", hex::encode(rom_sha256));
+        self.root.join("ghost-maps").join(name)
     }
 }
 

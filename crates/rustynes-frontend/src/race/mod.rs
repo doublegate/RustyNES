@@ -7,6 +7,10 @@
 //!
 //! - `map`: the per-game file naming the player's sprites, the camera and the
 //!   finish line;
+//! - `player`: the rule of a map that says what the player looks like and where
+//!   RAM holds its place (ADR 0058);
+//! - `camera`: the camera of a game whose map names none, from the scroll the PPU
+//!   used;
 //! - `challenge`: a start two people can share, its file, and the check of a
 //!   finished run;
 //! - `record`: a run's time and the checkpoints that say whether it still plays
@@ -98,14 +102,17 @@ use rustynes_core::{BoardDescription, EMULATION_EPOCH, HardwareOptions, Movie, N
 
 use crate::movie_ui::{MovieMode, MovieUi};
 
+pub mod camera;
 pub mod challenge;
 mod ghost;
 pub mod map;
 #[cfg(feature = "race-online")]
 pub mod online;
+pub mod player;
 pub mod record;
 pub mod store;
 
+use camera::Eye;
 use challenge::{Challenge, GoalClock, start_of};
 use ghost::{Ghost, Ready, Step};
 use map::{GhostMap, RamSampler};
@@ -418,8 +425,17 @@ struct RaceSession {
     /// rewind, a reset or a power cycle takes the console off this run.
     generation: u64,
     ram: RamSampler,
+    /// Follows the player's camera, for a map that does not say where it is.
+    eye: Eye,
     /// The player's own options, put back when the race ends.
     player_options: HardwareOptions,
+}
+
+impl RaceSession {
+    /// Whether the player's camera has to be found by looking at each picture.
+    fn looks(&self) -> bool {
+        self.ghost.is_some() && self.setup.map.has_seen_camera()
+    }
 }
 
 /// What the panel shows.
@@ -605,6 +621,7 @@ impl RaceHost {
             frames: 0,
             generation: nes.timeline_generation(),
             ram: RamSampler::default(),
+            eye: Eye::default(),
             player_options,
             setup: Arc::clone(&setup),
         });
@@ -733,6 +750,7 @@ impl RaceHost {
     pub fn before_frame(&mut self, nes: &mut Nes) {
         if let Some(s) = self.session.as_mut() {
             s.ram.sample(&s.setup.map, nes);
+            nes.set_sprite_owner_capture(s.looks());
         }
     }
 
@@ -765,6 +783,7 @@ impl RaceHost {
         }
         s.frames += 1;
         s.checkpoints.frame(nes, s.frames);
+        let view = if s.looks() { s.eye.look(nes) } else { None };
         if let Some(ghost) = s.ghost.as_mut() {
             let step = ghost.step();
             s.ghost_late = step == Step::Late;
@@ -773,7 +792,7 @@ impl RaceHost {
                 Step::Late => {}
                 Step::Shown => {
                     if let Some(player) = s.ram.shown(&s.setup.map) {
-                        ghost.draw(player, picture);
+                        ghost.draw(&s.setup.map, player, view.as_ref(), picture);
                     }
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
@@ -860,6 +879,7 @@ impl RaceHost {
     }
 
     fn give_back_options(player: &HardwareOptions, nes: &mut Nes) {
+        nes.set_sprite_owner_capture(false);
         // The codes were valid when captured from this console.
         let restored = player.restore_after_playback(nes);
         if let Err(e) = &restored {
@@ -935,6 +955,29 @@ mod tests {
         let mut map = (*example_map()).clone();
         // Y is 120 once the game has set it; before that RAM may be anything.
         map.goal = Some("0xH0010=44_0xH0012=120".to_string());
+        Arc::new(map)
+    }
+
+    /// The demo's player as "Find my character" has it: its X in the world, its Y on
+    /// the screen, and the look of its sprites. Nothing about the camera or the room.
+    pub(super) fn found_map() -> Arc<GhostMap> {
+        use player::{Axis, Kind, Mark, Part, Source};
+        let axis = |at, world| Axis {
+            source: Source::Byte(at),
+            world,
+            offset: 0,
+        };
+        let look = Kind {
+            tile: 1,
+            palette: 0,
+        };
+        let part = Part {
+            x: axis(0x10, true),
+            y: axis(0x12, false),
+            kinds: [(look, Mark::Certain)].into(),
+        };
+        let mut map = GhostMap::of_player(sha(), vec![part]);
+        map.goal = demo_map().goal.clone();
         Arc::new(map)
     }
 
@@ -1268,11 +1311,12 @@ mod tests {
     #[test]
     fn the_players_run_is_identical_with_and_without_a_ghost() {
         let ghost = first_run(0).as_ghost();
-        let play = |with_ghost: bool| {
+        let play = |map: Option<Arc<GhostMap>>| {
             let mut core = core();
             let mut setup = plain_setup(&core);
-            if with_ghost {
+            if let Some(map) = map {
                 setup = setup.with_ghost(ghost.clone()).expect("same start");
+                setup.map = map;
             }
             start(&mut core, setup).expect("starts");
             let (mut frames, mut shown, mut sound) = (Vec::new(), Vec::new(), Speakers::default());
@@ -1291,15 +1335,18 @@ mod tests {
             let run = core.movie.recording_snapshot().expect("recording");
             (frames, sound.0, state, run, shown)
         };
-        let (fa, sa, ta, ra, pa) = play(false);
-        let (fb, sb, tb, rb, pb) = play(true);
-        assert!(fa == fb, "framebuffers");
-        assert!(!sa.is_empty() && sa == sb, "samples");
-        assert!(ta == tb, "machine state");
-        assert!(ra == rb, "the recording, attestation included");
+        let (fa, sa, ta, ra, pa) = play(None);
         assert!(ra.attestation.is_some());
         assert!(pa == fa, "with no ghost the picture is the console's");
-        assert!(pb != fb, "with one, the ghost is on it");
+        // The second map has the player's console looked at too, at every frame.
+        for map in [demo_map(), found_map()] {
+            let (fb, sb, tb, rb, pb) = play(Some(map));
+            assert!(fa == fb, "framebuffers");
+            assert!(!sa.is_empty() && sa == sb, "samples");
+            assert!(ta == tb, "machine state");
+            assert!(ra == rb, "the recording, attestation included");
+            assert!(pb != fb, "with one, the ghost is on it");
+        }
     }
 
     /// Where the ghost is drawn: the pixels that are not the player's own picture.
@@ -1319,7 +1366,14 @@ mod tests {
     /// them, and nothing else: here both run right, the player at half speed.
     #[test]
     fn only_the_players_sprites_are_drawn_and_they_follow_the_camera() {
-        let setup = mid_room();
+        for map in [demo_map(), found_map()] {
+            the_players_sprites_follow_the_camera(map);
+        }
+    }
+
+    fn the_players_sprites_follow_the_camera(map: Arc<GhostMap>) {
+        let mut setup = mid_room();
+        setup.map = map;
         let ghost = setup.ghost.as_ref().expect("one").movie.clone();
         let mut core = core();
         start(&mut core, setup).expect("starts");
@@ -1352,14 +1406,18 @@ mod tests {
     /// in the lockstep each break this.
     #[test]
     fn a_ghost_of_the_same_run_sits_exactly_on_the_player() {
-        let mut core = core();
-        start(&mut core, mid_room()).expect("starts");
-        for i in 0..8 {
-            frame(&mut core, Buttons::RIGHT | Buttons::A);
-            assert!(
-                core.present_fb == core.nes.as_ref().expect("loaded").framebuffer(),
-                "frame {i}"
-            );
+        for map in [demo_map(), found_map()] {
+            let mut core = core();
+            let mut setup = mid_room();
+            setup.map = map;
+            start(&mut core, setup).expect("starts");
+            for i in 0..8 {
+                frame(&mut core, Buttons::RIGHT | Buttons::A);
+                assert!(
+                    core.present_fb == core.nes.as_ref().expect("loaded").framebuffer(),
+                    "frame {i}"
+                );
+            }
         }
     }
 
@@ -1368,7 +1426,16 @@ mod tests {
     /// marching off the right-hand edge.
     #[test]
     fn the_camera_correction_is_exact() {
-        let setup = mid_room();
+        for map in [demo_map(), found_map()] {
+            the_correction_is_exact(map);
+        }
+    }
+
+    /// The map that names no camera has to come to the very same place, from the
+    /// scroll of two consoles one of which has just been moved by hand.
+    fn the_correction_is_exact(map: Arc<GhostMap>) {
+        let mut setup = mid_room();
+        setup.map = map;
         let ghost = setup.ghost.as_ref().expect("one").movie.clone();
         let mut core = core();
         start(&mut core, setup).expect("starts");
@@ -1427,6 +1494,32 @@ mod tests {
         assert!(seen(&mut core, 0));
         assert!(!seen(&mut core, 1));
         assert!(seen(&mut core, 0));
+    }
+
+    /// The player's console is watched only while a race needs it, whatever ends it.
+    #[test]
+    fn the_players_console_is_not_watched_after_the_race() {
+        let watched = |core: &EmuCore| {
+            let nes = core.nes.as_ref().expect("loaded");
+            nes.sprite_owner_frame().is_some()
+        };
+        let race = |map| {
+            let mut core = core();
+            let mut setup = RaceSetup::against(rom(), first_run(0).as_ghost(), demo_map());
+            setup.map = map;
+            start(&mut core, setup).expect("starts");
+            frame(&mut core, Buttons::empty());
+            core
+        };
+        assert!(!watched(&race(demo_map())), "a map that names the camera");
+        let mut core = race(found_map());
+        assert!(watched(&core));
+        core.race.ghost_off();
+        frame(&mut core, Buttons::empty());
+        assert!(!watched(&core), "no ghost");
+        let mut core = race(found_map());
+        stop(&mut core);
+        assert!(!watched(&core), "ended");
     }
 
     #[test]

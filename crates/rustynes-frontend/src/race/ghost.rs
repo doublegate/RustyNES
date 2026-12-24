@@ -53,9 +53,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvErr
 use std::sync::mpsc::{channel, sync_channel};
 use std::time::Duration;
 
+use rustynes_core::rustynes_ppu::SpriteOwnerFrame;
 use rustynes_core::{Movie, Nes};
 
+use super::camera::{self, Eye, View, camera_of};
 use super::map::{GhostMap, RamSample, RamSampler};
+use super::player::{Follower, Sprite};
 use super::record::{RunRecord, interval, state_hash};
 
 const WIDTH: i32 = 256;
@@ -107,8 +110,14 @@ impl Overlay {
     }
 }
 
-/// A frame of the ghost, with the RAM that goes with it.
-type Frame = (Overlay, RamSample);
+/// A frame of the ghost, with what says where it goes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Frame {
+    overlay: Overlay,
+    ram: RamSample,
+    /// What it showed of the world, for a map whose camera is found by looking.
+    view: Option<View>,
+}
 
 /// Confirmed blocks that may wait in the queue. With a record a block is one
 /// checkpoint's worth, so the worker is at most four of them, two seconds, ahead
@@ -184,6 +193,10 @@ struct Console {
     /// Frames the console has run.
     cursor: usize,
     ram: RamSampler,
+    /// Follows the player, for a map that says what it looks like.
+    follower: Follower,
+    /// Follows the camera, for a map that does not say where it is.
+    eye: Eye,
     audio: Vec<f32>,
     /// The race has let go ([`Ghost`]'s drop): make nothing more.
     gone: Arc<AtomicBool>,
@@ -210,6 +223,8 @@ impl Console {
             map,
             cursor: 0,
             ram: RamSampler::default(),
+            follower: Follower::default(),
+            eye: Eye::default(),
             audio: Vec::new(),
             gone: Arc::default(),
         })
@@ -225,6 +240,7 @@ impl Console {
             return Err(End::Over);
         };
         self.ram.sample(&self.map, &mut self.nes);
+        let oam = self.nes.oam();
         input.apply_to(&mut self.nes);
         self.nes.run_frame();
         if self.nes.is_jammed() {
@@ -235,10 +251,32 @@ impl Console {
         super::discard_audio(&mut self.nes, &mut self.audio);
         // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
         let ram = self.ram.shown(&self.map).copied();
-        let slots = ram.map_or(0, |ram| self.map.slots(&ram));
+        let slots = ram.map_or(0, |ram| self.slots(&ram, &oam));
         overlay.cut(&self.nes, slots);
+        let view = if self.map.has_seen_camera() {
+            self.eye.look(&mut self.nes)
+        } else {
+            None
+        };
         self.cursor += 1;
-        Ok((overlay, ram.unwrap_or_default()))
+        Ok(Frame {
+            overlay,
+            ram: ram.unwrap_or_default(),
+            view,
+        })
+    }
+
+    /// The player's OAM slots in the frame that just ran, which began with `oam`.
+    fn slots(&mut self, ram: &RamSample, oam: &[u8; 256]) -> u64 {
+        let parts = self.map.parts();
+        if parts.is_empty() {
+            return self.map.slots(ram);
+        }
+        let lines = self.nes.sprite_owner_frame();
+        let camera = lines.map(SpriteOwnerFrame::lines).and_then(camera_of);
+        let sprites = Sprite::table(oam);
+        self.follower
+            .step(parts, self.cursor, &ram.player, camera, &sprites)
     }
 
     /// Whether the frames run so far may be shown: `None` while the next
@@ -464,17 +502,17 @@ impl Ghost {
     pub(super) fn step(&mut self) -> Step {
         let want = self.due;
         self.due += 1;
-        if let Some((overlay, _)) = self.now.take() {
+        if let Some(frame) = self.now.take() {
             // The worker may have finished, and then nobody wants it.
-            let _ = self.spares.send(overlay);
+            let _ = self.spares.send(frame.overlay);
         }
         loop {
             // Frames the race went on without.
             while self.front < want && !self.queue.is_empty() {
                 let late = self.queue.pop_front();
                 self.front += 1;
-                if let Some((overlay, _)) = late {
-                    let _ = self.spares.send(overlay);
+                if let Some(frame) = late {
+                    let _ = self.spares.send(frame.overlay);
                 }
             }
             if self.front == want
@@ -504,13 +542,27 @@ impl Ghost {
         move || gone.strong_count() == 0
     }
 
-    /// Draw the ghost into the player's picture, where the player's camera
-    /// would see it. Nothing is drawn while the two are in different scenes.
-    pub(super) fn draw(&self, player: &RamSample, frame: &mut [u8]) {
-        if let Some((overlay, ram)) = &self.now
-            && let Some(shift) = ram.shift_to(player)
-        {
-            overlay.blend(frame, shift);
+    /// Draw the ghost into the player's picture, where the player's camera would see
+    /// it. Nothing is drawn while the two are in different scenes, nor, for a map
+    /// whose camera is found by looking (`view` is what the player's console
+    /// showed), when nothing says that they are in one place.
+    pub(super) fn draw(
+        &self,
+        map: &GhostMap,
+        player: &RamSample,
+        view: Option<&View>,
+        frame: &mut [u8],
+    ) {
+        let Some(ghost) = &self.now else { return };
+        let shift = ghost.ram.shift_to(player).and_then(|named| {
+            if map.has_seen_camera() {
+                camera::shift(ghost.view.as_ref()?, view?)
+            } else {
+                Some(named)
+            }
+        });
+        if let Some(shift) = shift {
+            ghost.overlay.blend(frame, shift);
         }
     }
 }
@@ -601,11 +653,14 @@ mod tests {
     /// A one-pixel frame that says which it is.
     fn marked(n: u8) -> Frame {
         let pixels = vec![(n, 0, [n; 3])];
-        (Overlay { pixels }, RamSample::default())
+        Frame {
+            overlay: Overlay { pixels },
+            ..Frame::default()
+        }
     }
 
     fn mark(ghost: &Ghost) -> Option<u8> {
-        ghost.now.as_ref().map(|(o, _)| o.pixels[0].0)
+        ghost.now.as_ref().map(|f| f.overlay.pixels[0].0)
     }
 
     fn by_hand() -> (SyncSender<Block>, Receiver<Overlay>, Ghost) {
@@ -768,7 +823,7 @@ mod tests {
                 }
             };
             assert_eq!((want.len(), end), (movie.len(), End::Over));
-            assert!(want.iter().filter(|(o, _)| !o.pixels.is_empty()).count() > 100);
+            assert!(want.iter().filter(|f| !f.overlay.pixels.is_empty()).count() > 100);
             let mut ghost =
                 Ghost::new(&rom, movie.clone(), record, map.clone(), |_| Ok(())).expect("stands");
             for (n, want) in want.iter().enumerate() {
