@@ -546,16 +546,50 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     write_atomic_with(path, contents, None, scratch_name, sync_parent_dir)
 }
 
-/// Keep the content of a file of the player's that could not be read, as
-/// `<path>.corrupt.bak`, before something else is written in its place.
+/// The names a copy of a damaged file at `path` may have, in order:
+/// `<path>.corrupt.bak`, then `<path>.corrupt.2.bak` to `<path>.corrupt.9.bak`. The
+/// other hosts use the same for an FDS disk save.
+pub fn set_aside_names(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (1..=9).map(move |n| {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".corrupt");
+        if n > 1 {
+            name.push(format!(".{n}"));
+        }
+        name.push(".bak");
+        PathBuf::from(name)
+    })
+}
+
+/// Keep the content of a file of the player's that could not be read, before
+/// something else is written in its place.
+///
+/// The copy takes the first free one of [`set_aside_names`]. No copy is ever
+/// replaced, and content that has one already gets no second. Returns the copy's
+/// path.
 ///
 /// # Errors
 ///
-/// The copy could not be written; the file at `path` should then be left alone.
-pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut aside = path.as_os_str().to_os_string();
-    aside.push(".corrupt.bak");
-    write_atomic(Path::new(&aside), contents)
+/// The copy could not be written, or every name is taken; the file at `path` should
+/// then be left alone.
+pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+    for aside in set_aside_names(path) {
+        match std::fs::symlink_metadata(&aside) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                write_atomic(&aside, contents)?;
+                return Ok(aside);
+            }
+            Err(e) => return Err(e),
+            Ok(_) if std::fs::read(&aside).is_ok_and(|kept| kept == contents) => {
+                return Ok(aside);
+            }
+            Ok(_) => {}
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "every name for a copy is taken",
+    ))
 }
 
 /// `write_atomic`, with the inherited mode capped at owner-only on Unix.

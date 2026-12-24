@@ -812,6 +812,18 @@ impl core::fmt::Display for RestoreStateError {
     }
 }
 
+/// Run `replay` with the breakpoints off, and arm them again after it. They stop the
+/// game; a replay that has to land on a given frame would be cut inside one.
+pub(crate) fn without_breakpoints<R>(nes: &mut Nes, replay: impl FnOnce(&mut Nes) -> R) -> R {
+    let (enabled, events) = (nes.breakpoints_enabled(), nes.event_breakpoints());
+    nes.set_breakpoints_enabled(false);
+    nes.set_event_breakpoints(0);
+    let out = replay(nes);
+    nes.set_breakpoints_enabled(enabled);
+    nes.set_event_breakpoints(events);
+    out
+}
+
 /// The emulation core: the per-frame produce state extracted from `App`.
 // The produce loop's state bag: its flags (HD capture, the write lock, the
 // sprite-limit option, the run-ahead throttle) are unrelated switches read in
@@ -2609,7 +2621,10 @@ impl EmuCore {
                     nes.clear_coin();
                 }
             }
-            if (resumed.is_none() || branched) && !self.movie.before_frame(nes) {
+            if resumed.is_some() && !branched {
+                // Its input is in; the movie's options hold for the rest of it too.
+                self.movie.hold_options(nes);
+            } else if !self.movie.before_frame(nes) {
                 self.movie.stop_playback(Some(nes));
                 eprintln!("rustynes: movie playback finished");
             }
@@ -4674,6 +4689,54 @@ pub(crate) mod tests {
             whole.run_frame();
             due += whole.drain_audio().len() as u64;
             assert_eq!(rec.samples(), due, "{frames} frames");
+        }
+    }
+
+    #[test]
+    fn a_replay_runs_with_every_breakpoint_off() {
+        let mut nes = Nes::from_rom(&battery_rom()).unwrap();
+        nes.set_event_breakpoints(3);
+        let armed = |nes: &Nes| (nes.breakpoints_enabled(), nes.event_breakpoints());
+        assert_eq!(without_breakpoints(&mut nes, |nes| armed(nes)), (false, 0));
+        assert_eq!(armed(&nes), (true, 3));
+    }
+
+    /// A setting changed while the game stands inside a frame of a movie waits, as it
+    /// does between frames: the movie holds its own options for the rest too.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_split_movie_frame_keeps_its_options() {
+        use rustynes_core::ConsoleModel;
+        for play in [false, true] {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&pad_reading_rom()).unwrap());
+            let EmuCore { movie, nes, .. } = &mut core;
+            let nes = nes.as_mut().unwrap();
+            let own = nes.console_model();
+            movie.start_recording_power_on(nes, true);
+            for _ in 0..3 {
+                core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            }
+            if play {
+                let EmuCore { movie, nes, .. } = &mut core;
+                let recorded = movie.finish_recording().expect("recorded");
+                movie
+                    .start_playback(nes.as_mut().unwrap(), recorded)
+                    .unwrap();
+                core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            }
+            core.nes.as_mut().unwrap().add_breakpoint(0xC00A);
+            let fx = core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            assert!(fx.break_stop().is_some());
+            let nes = core.nes.as_mut().unwrap();
+            nes.clear_breakpoints();
+            let other = match own {
+                ConsoleModel::Famicom => ConsoleModel::Nes,
+                ConsoleModel::Nes => ConsoleModel::Famicom,
+            };
+            nes.set_console_model(other);
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            assert!(core.nes.as_ref().unwrap().console_model() == own, "{play}");
         }
     }
 

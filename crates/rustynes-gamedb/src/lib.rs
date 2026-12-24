@@ -398,16 +398,12 @@ fn load_overlay() -> Vec<GameDbEntry> {
 ///
 /// Returns the underlying I/O error if the overlay file can't be written.
 pub fn upsert_user_entry(entry: GameDbEntry) -> std::io::Result<()> {
-    {
-        let mut ov = user_overlay()
-            .write()
-            .expect("game-db overlay lock poisoned");
+    edit_overlay(user_overlay(), overlay_path().as_deref(), |ov| {
         match ov.binary_search_by_key(&entry.crc, |e| e.crc) {
             Ok(i) => ov[i] = entry,
             Err(i) => ov.insert(i, entry),
         }
-    }
-    persist_overlay()
+    })
 }
 
 /// Remove a user-overlay entry (reverting to the vendored base) and persist.
@@ -416,43 +412,51 @@ pub fn upsert_user_entry(entry: GameDbEntry) -> std::io::Result<()> {
 ///
 /// Returns the underlying I/O error if the overlay file can't be written.
 pub fn remove_user_entry(crc: u32) -> std::io::Result<()> {
-    {
-        let mut ov = user_overlay()
-            .write()
-            .expect("game-db overlay lock poisoned");
+    edit_overlay(user_overlay(), overlay_path().as_deref(), |ov| {
         if let Ok(i) = ov.binary_search_by_key(&crc, |e| e.crc) {
             ov.remove(i);
         }
-    }
-    persist_overlay()
+    })
 }
 
-fn persist_overlay() -> std::io::Result<()> {
-    let Some(path) = overlay_path() else {
-        return Ok(());
-    };
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    // Snapshot the rows under a minimal lock, then serialize + write lock-free.
-    let entries: Vec<GameDbEntry> = user_overlay()
+/// Change the overlay in the file, then in memory: an edit that cannot be saved is
+/// refused, and must not apply to the next game either. The lock is not held across
+/// the write; the settings window is the only editor.
+fn edit_overlay(
+    overlay: &std::sync::RwLock<Vec<GameDbEntry>>,
+    path: Option<&std::path::Path>,
+    edit: impl FnOnce(&mut Vec<GameDbEntry>),
+) -> std::io::Result<()> {
+    let mut entries = overlay
         .read()
         .expect("game-db overlay lock poisoned")
         .clone();
+    edit(&mut entries);
+    if let Some(path) = path {
+        persist_overlay(&entries, path)?;
+    }
+    *overlay.write().expect("game-db overlay lock poisoned") = entries;
+    Ok(())
+}
+
+fn persist_overlay(entries: &[GameDbEntry], path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     // What the player wrote and this reader does not understand stays. A file that
     // cannot be read at all is not replaced.
-    let old = match std::fs::read_to_string(&path) {
+    let old = match std::fs::read_to_string(path) {
         Ok(old) => old,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
-    let out = overlay_text(&entries, &old);
+    let out = overlay_text(entries, &old);
     // Atomic write: serialize to a sibling temp file, then rename over the
     // target. A crash/kill mid-write can't truncate or corrupt the user overlay
     // (rename is atomic on the same filesystem) — Gemini review, PR #74.
     let tmp = path.with_extension("txt.tmp");
     std::fs::write(&tmp, out)?;
-    std::fs::rename(&tmp, &path)
+    std::fs::rename(&tmp, path)
 }
 
 /// The head of the overlay file.
@@ -1532,6 +1536,26 @@ mod tests {
         };
         assert!(!apply_header_overrides(&mut rom2, &entry0));
         assert_eq!(rom2[7] & 0x0C, 0, "sub-0 override does not promote");
+    }
+
+    /// v3.8.2 — an edit that cannot be saved is not in force either.
+    #[test]
+    fn a_refused_edit_changes_nothing() {
+        let entry = parse_overlay_row("0000BEEF, PAL, 4, , , , , , , \"One\"").expect("a row");
+        let overlay = std::sync::RwLock::new(Vec::new());
+        // Named by the process: tests of two builds may run at once.
+        let dir = std::env::temp_dir().join(format!("rustynes-gamedb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("overlay.txt");
+        std::fs::write(&path, [0xFF]).unwrap();
+        assert!(edit_overlay(&overlay, Some(&path), |ov| ov.push(entry.clone())).is_err());
+        assert!(overlay.read().unwrap().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), [0xFF]);
+        std::fs::remove_file(&path).unwrap();
+        edit_overlay(&overlay, Some(&path), |ov| ov.push(entry.clone())).unwrap();
+        assert_eq!(overlay.read().unwrap().len(), 1);
+        assert!(path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// v3.8.2 — a row with a mistake in it, and the player's comments, survive an

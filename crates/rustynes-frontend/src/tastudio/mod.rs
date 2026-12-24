@@ -1065,7 +1065,9 @@ impl TasEditor {
             // All four ports, as the exported movie's playback drives them
             // (v2.9.8; it drove players 1 and 2 only).
             input.apply_to(nes);
-            nes.run_frame();
+            crate::emu::without_breakpoints(nes, |nes| {
+                nes.run_frame();
+            });
             self.record_lag(f, nes);
             let next = f + 1;
             // v2.1.10 "Creator Tools" (B8) — capture on the normal keyframe
@@ -1096,7 +1098,9 @@ impl TasEditor {
         // v2.9.9 (NF-14) — recorded frames run under the frame-0 options too.
         self.hold_start_options(nes);
         input.apply_to(nes);
-        nes.run_frame();
+        crate::emu::without_breakpoints(nes, |nes| {
+            nes.run_frame();
+        });
         self.record_lag(frame, nes);
         self.cursor = frame + 1;
         // v2.1.10 "Creator Tools" (B8) — same force-greenzone capture rule as in
@@ -1205,6 +1209,28 @@ mod tests {
             anchor == replay.snapshot(),
             "frame 0 is where the movie starts"
         );
+    }
+
+    /// Breakpoints stop the game, not the editor's replay of it: with one armed, a
+    /// seek or a recorded frame ended in the middle of a frame.
+    #[test]
+    fn breakpoints_do_not_cut_the_editors_frames() {
+        let run = |armed: bool| {
+            let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+            let mut ed = TasEditor::new_from_power_on(&mut nes, 1 << 20, 16);
+            if armed {
+                let pc = nes.cpu().pc;
+                nes.add_breakpoint(pc);
+            }
+            for _ in 0..5 {
+                ed.record_frame(&mut nes, FrameInput::default());
+            }
+            let recorded = nes.cycle();
+            ed.seek(&mut nes, 3);
+            assert!(!nes.is_mid_frame());
+            (recorded, nes.cycle())
+        };
+        assert_eq!(run(true), run(false));
     }
 
     #[test]

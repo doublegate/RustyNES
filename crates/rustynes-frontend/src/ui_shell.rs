@@ -2342,7 +2342,7 @@ impl UiShell {
         // Skip while a pointer button is held so an in-progress slider drag
         // doesn't write the config to disk every frame; the release-edge save
         // (and this backstop on the next idle frame) still persists the change.
-        if *config != config_before && !ctx.input(|i| i.pointer.any_down()) {
+        if config.differs(&config_before) && !ctx.input(|i| i.pointer.any_down()) {
             save_config(config);
         }
         // v1.5.0 accessibility — Esc dismisses the modal for keyboard-only users.

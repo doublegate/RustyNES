@@ -3053,12 +3053,14 @@ profile.
 with the reason, counted once in the status bar, and written back with its
 values unchanged by every save (`Config::unread`); an entry saved under the same
 name since takes its place. A cheat file or an FDS disk save that does not load
-is copied to `<name>.corrupt.bak` before anything replaces it. Where no copy can
-be made, nothing replaces it: the cheats are not saved, and the disk game plays
-on without saving, as it does when its save cannot be read at all; the status
-bar says so. A `config.toml` that does not load is copied the same way, and the
-next save keeps it as `.bak` like any other. Lines of the game-database overlay
-that are no entry stay in it.
+is copied to `<name>.corrupt.bak` before anything replaces it. Where that name
+is taken it is `<name>.corrupt.2.bak`, up to `.corrupt.9.bak`: no copy is
+replaced, and the same content is not copied twice (`atomic_write::set_aside`).
+Where no copy can be made, nothing replaces it: the cheats are not saved, and
+the disk game plays on without saving, as it does when its save cannot be read
+at all; the status bar says so. `config.toml` follows the same rule: with no
+copy of it, no setting is saved over it (`Config::kept_file`). Lines of the
+game-database overlay that are no entry stay in it.
 
 **Previous versions are kept (v3.7.2).** A save that CHANGES the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to

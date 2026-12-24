@@ -270,6 +270,30 @@ fn the_setting_survives_a_power_cycle_and_a_restore() {
     assert!(!nes.hd_tile_telemetry() && nes.hd_tile_source().is_empty());
 }
 
+/// `T-HDPACK-RESTORE-PREFETCH`: no save state holds the tile identities, so the
+/// background tiles fetched ahead of a restore have none: at most the first two of
+/// the top line, in the one picture after it.
+#[test]
+fn a_restored_picture_lacks_only_its_prefetched_tiles() {
+    let mut lacking = 0;
+    for (rom, _, _) in PINNED {
+        let mut nes = load(rom);
+        for _ in 0..FRAMES {
+            nes.run_frame();
+        }
+        let state = nes.snapshot();
+        nes.run_frame();
+        let whole = nes.hd_tile_source().to_vec();
+        nes.restore(&state).expect("its own state");
+        nes.run_frame();
+        let shown = nes.hd_tile_source();
+        let differ: Vec<usize> = (0..whole.len()).filter(|&i| shown[i] != whole[i]).collect();
+        assert!(differ.iter().all(|&i| i < 16), "{rom}: {differ:?}");
+        lacking += differ.len();
+    }
+    assert!(lacking > 0, "the limit is met by one of them");
+}
+
 /// Turned on inside a picture, by a debugger that stepped into it: the next
 /// `run_frame` finishes that picture, so what was drawn before stays "no tile",
 /// and the frame after it is whole.

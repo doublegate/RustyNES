@@ -218,9 +218,23 @@ mod tests {
         let mut aside = path.into_os_string();
         aside.push(".corrupt.bak");
         assert_eq!(fs::read_to_string(&aside).unwrap(), mine);
+        // A second damaged file does not take the first one's copy; the same one
+        // again needs no other.
+        let path = cheat_path(tmp.path(), &h(0x07));
+        for text in ["second = [", "second = ["] {
+            fs::write(&path, text).unwrap();
+            save(tmp.path(), &h(0x07), &[], &[]).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&aside).unwrap(), mine);
+        let mut second = path.into_os_string();
+        second.push(".corrupt.2.bak");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "second = [");
         // A later save of a good file leaves the copy alone.
         save(tmp.path(), &h(0x07), &[], &[]).unwrap();
         assert_eq!(fs::read_to_string(&aside).unwrap(), mine);
+        // The file and the two copies.
+        let there = fs::read_dir(Path::new(&aside).parent().unwrap()).unwrap();
+        assert_eq!(there.count(), 3);
     }
 
     #[test]

@@ -544,7 +544,7 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
                 }
             }
             if ui.button(crate::t!(RebindResetDefaults)).clicked() {
-                *config = Config::default();
+                config.reset();
                 // Auto-save fires on the dirty edge, so this reset persists too.
                 state.status = crate::t!(RebindDefaultsRestored).into();
                 state.bindings_dirty = true;

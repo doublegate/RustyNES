@@ -1647,7 +1647,6 @@ impl App {
         if startup_rom_path.is_none() {
             Self::blank_present_staging(&mut present_staging, &mut present_index_staging, true);
         }
-        let unread = config.unread_entries();
         let mut app = Self {
             rom_bytes,
             startup_rom_path,
@@ -1748,11 +1747,8 @@ impl App {
             #[cfg(feature = "retroachievements")]
             ra: Some(ra),
         };
-        if unread > 0 {
-            // Once a session; which ones, and why, is in the log.
-            app.ui.set_status(StatusMessage::error(format!(
-                "config.toml: entries that could not be read, left as they are: {unread}"
-            )));
+        if let Some(notice) = app.unread_config_notice() {
+            app.ui.set_status(notice);
         }
         app
     }
@@ -2776,6 +2772,23 @@ impl App {
         raw
     }
 
+    /// What to say of a config file, or entries in it, that could not be read, if there
+    /// are any. Which ones, and why, is in the log.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn unread_config_notice(&self) -> Option<StatusMessage> {
+        if self.config.kept_file.is_some() {
+            return Some(StatusMessage::error(
+                "config.toml is damaged and no copy could be made; settings will not be saved",
+            ));
+        }
+        let unread = self.config.unread_entries();
+        (unread > 0).then(|| {
+            StatusMessage::error(format!(
+                "config.toml: entries that could not be read, left as they are: {unread}"
+            ))
+        })
+    }
+
     /// v2.1.9 B6 — per-game shader preset. A named preset in the per-game
     /// overlay is resolved against the user preset bank (then the built-ins)
     /// and applied to the live shader stack, so a game can auto-select a CRT
@@ -3267,7 +3280,7 @@ impl App {
                     // nothing writes it while this game runs.
                     eprintln!("rustynes: FDS save corrupt ({e}); starting from the original disk");
                     notice = Some(match crate::atomic_write::set_aside(&path, &saved) {
-                        Ok(()) => "The disk save is damaged; the game starts from the original disk (a copy is kept beside it)".to_owned(),
+                        Ok(_) => "The disk save is damaged; the game starts from the original disk (a copy is kept beside it)".to_owned(),
                         Err(e) => {
                             eprintln!(
                                 "rustynes: no copy of {} could be made, and it will not be written: {e}",
@@ -5135,6 +5148,7 @@ impl App {
                     None => false,
                 };
                 if seeked {
+                    emu.leave_split_frame();
                     // The seek re-derived emulator state; restart the frame
                     // clock so the next replayed frame is due now.
                     emu.next_frame_time = Some(Instant::now());
@@ -11116,8 +11130,9 @@ impl App {
             } else {
                 // The index half can only be decided now that `Gfx` exists.
                 self.stage_no_rom_present();
+                let hint = StatusMessage::info("No ROM loaded: File > Open or F12");
                 self.ui
-                    .set_status(StatusMessage::info("No ROM loaded: File > Open or F12"));
+                    .set_status(self.unread_config_notice().unwrap_or(hint));
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -14252,13 +14267,19 @@ mod tests {
         // A folder in the copy's place: the save itself could be written.
         let mut aside = save.clone().into_os_string();
         aside.push(".corrupt.bak");
-        std::fs::create_dir_all(std::path::Path::new(&aside).join("x")).unwrap();
+        // (In the place of every copy there may be.)
+        let copies: Vec<_> = crate::atomic_write::set_aside_names(&save).collect();
+        for copy in &copies {
+            std::fs::create_dir_all(copy.join("x")).unwrap();
+        }
         let (_, said) = play(Some(&save));
         assert_eq!(std::fs::read(&save).unwrap(), b"half a disk");
         assert!(said.contains("this session will not save"), "{said}");
 
         // With a copy the game saves again.
-        std::fs::remove_dir_all(&aside).unwrap();
+        for copy in &copies {
+            std::fs::remove_dir_all(copy).unwrap();
+        }
         let (_, said) = play(Some(&save));
         assert!(said.ends_with("(a copy is kept beside it)"), "{said}");
         assert_eq!(std::fs::read(&aside).unwrap(), b"half a disk");
@@ -14273,9 +14294,20 @@ mod tests {
         config
             .unread
             .push((&["input"], "x".into(), toml::Value::Integer(1)));
-        let app = super::App::new_native(None, config, None, None);
+        let mut app = super::App::new_native(None, config, None, None);
         let said = &app.ui.status_message.as_ref().expect("said").text;
         assert!(said.ends_with("left as they are: 1"), "{said}");
+        app.config.kept_file = Some("config.toml".into());
+        let notice = app.unread_config_notice().expect("said");
+        assert!(notice.text.ends_with("settings will not be saved"));
+        // Without a ROM the window's first message must not replace it; that needs a
+        // window, so it is read from the source.
+        let ready = include_str!("app.rs")
+            .split("\n    fn on_gfx_ready(")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("there");
+        assert!(ready.contains(".set_status(self.unread_config_notice().unwrap_or(hint));"));
     }
 
     /// v3.8.2 (S4.1) — the window thread's half of a breakpoint: the emulation

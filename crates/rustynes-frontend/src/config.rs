@@ -2214,6 +2214,10 @@ pub struct Config {
     /// the player's, so every save writes them back as they were.
     #[serde(skip)]
     pub(crate) unread: Vec<(&'static [&'static str], String, toml::Value)>,
+    /// v3.8.2 — a file that could not be used and of which no copy could be made:
+    /// saves leave it alone.
+    #[serde(skip)]
+    pub(crate) kept_file: Option<PathBuf>,
     /// v3.8.2 — while a game's own shader preset is in use: the player's stack, and
     /// the game's ([`Self::set_game_stack`]).
     #[serde(skip)]
@@ -2711,8 +2715,7 @@ impl Config {
             Ok(s) => s,
             Err(e) => {
                 let reason = format!("not valid UTF-8: {}", e.utf8_error());
-                Self::preserve_corrupt(path, e.as_bytes(), &reason);
-                return Self::default();
+                return Self::instead_of(path, e.as_bytes(), &reason);
             }
         };
 
@@ -2744,34 +2747,32 @@ impl Config {
                 }
                 cfg
             }
-            Err(e) => {
-                Self::preserve_corrupt(path, bytes.as_bytes(), &e.to_string());
-                Self::default()
-            }
+            Err(e) => Self::instead_of(path, bytes.as_bytes(), &e.to_string()),
         }
     }
 
-    /// Keep a config that cannot be used as `<path>.corrupt.bak` BEFORE
-    /// defaults replace it (frontend audit CON-04): the next settings save
-    /// overwrites `config.toml`, so without this copy one corrupt byte costs
-    /// the user every setting they had. Written atomically, beside the
-    /// original, and never fatal -- the outcome is logged either way.
-    fn preserve_corrupt(path: &Path, bytes: &[u8], reason: &str) {
-        let mut backup_os = path.as_os_str().to_os_string();
-        backup_os.push(".corrupt.bak");
-        let backup = PathBuf::from(backup_os);
-        match crate::atomic_write::write_atomic(&backup, bytes) {
-            Ok(()) => eprintln!(
+    /// The defaults, for a config that cannot be used. It is copied first
+    /// ([`crate::atomic_write::set_aside`]; frontend audit CON-04): the next settings
+    /// save replaces `config.toml`, so without the copy one corrupt byte costs the
+    /// user every setting they had. Where no copy can be made, no save replaces it
+    /// ([`Self::kept_file`]). Never fatal, and logged either way.
+    fn instead_of(path: &Path, bytes: &[u8], reason: &str) -> Self {
+        let mut defaults = Self::default();
+        match crate::atomic_write::set_aside(path, bytes) {
+            Ok(backup) => eprintln!(
                 "rustynes: config {} unusable, using defaults (original kept as {}): {reason}",
                 path.display(),
                 backup.display()
             ),
-            Err(be) => eprintln!(
-                "rustynes: config {} unusable, using defaults; could NOT keep a copy at {} ({be}): {reason}",
-                path.display(),
-                backup.display()
-            ),
+            Err(be) => {
+                eprintln!(
+                    "rustynes: config {} unusable, using defaults; could NOT keep a copy ({be}), so it will not be written: {reason}",
+                    path.display()
+                );
+                defaults.kept_file = Some(path.to_path_buf());
+            }
         }
+        defaults
     }
 
     /// Best-effort migration of a pre-v1.3.1 config schema.
@@ -2937,12 +2938,53 @@ impl Config {
         }
     }
 
-    /// The player saved an entry of their own under `name` in the list that ends in
-    /// `list`: what could not be read there is replaced, and does not come back
-    /// when the new one is deleted.
-    pub(crate) fn replaced(&mut self, list: &str, name: &str) {
+    /// Save `palette` in the player's bank. What could not be read under that name is
+    /// replaced, and does not come back when the new one is deleted.
+    pub(crate) fn save_palette(&mut self, name: String, palette: CustomPalette) {
+        self.replaced("palettes", &name);
+        self.graphics.palettes.palettes.insert(name, palette);
+    }
+
+    /// Save the shader stack in use as a preset, as [`Self::save_palette`] does.
+    pub(crate) fn save_preset(&mut self, name: String) {
+        self.replaced("presets", &name);
+        let stack = self.graphics.shader_stack.clone();
+        self.graphics.shader_presets.presets.insert(name, stack);
+    }
+
+    /// Add the built-in shader presets whose names are free. One that could not be
+    /// read has its name: nobody asked to replace it.
+    pub(crate) fn add_builtin_presets(&mut self) {
+        for (name, stack) in crate::shader_pass::ShaderPresetBank::builtins() {
+            if !self.is_unread("presets", &name) {
+                let presets = &mut self.graphics.shader_presets.presets;
+                presets.entry(name).or_insert(stack);
+            }
+        }
+    }
+
+    /// Whether the entry `name` of the list that ends in `list` could not be read.
+    fn is_unread(&self, list: &str, name: &str) -> bool {
+        self.unread
+            .iter()
+            .any(|(table, unread, _)| table.last() == Some(&list) && unread == name)
+    }
+
+    /// Give up what could not be read as `name` of the list that ends in `list`.
+    fn replaced(&mut self, list: &str, name: &str) {
         self.unread
             .retain(|(table, unread, _)| table.last() != Some(&list) || unread != name);
+    }
+
+    /// Whether a save would write something else than for `before`. By the text where
+    /// the two are unequal: a NaN in the file (it is a TOML number) is unequal to
+    /// itself, and asked for a save with every redraw.
+    pub(crate) fn differs(&self, before: &Self) -> bool {
+        self != before
+            && match (self.to_text(), before.to_text()) {
+                (Ok(now), Ok(then)) => now != then,
+                _ => true,
+            }
     }
 
     /// Put a game's own shader stack in use, or none. It is not the player's: it
@@ -2965,6 +3007,16 @@ impl Config {
             self.game_stack = Some((own, stack));
         }
         changed
+    }
+
+    /// Every setting back to its default. What could not be read is no setting, and
+    /// stays as it is in the file.
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            unread: std::mem::take(&mut self.unread),
+            kept_file: self.kept_file.take(),
+            ..Self::default()
+        };
     }
 
     /// How many entries of the file could not be read.
@@ -3054,6 +3106,11 @@ impl Config {
     ///
     /// Returns [`ConfigError`] on I/O or serialization failure.
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
+        if self.kept_file.as_deref() == Some(path) {
+            return Err(ConfigError::Io(io::Error::other(
+                "the file is damaged and no copy of it could be made, so it is left as it is",
+            )));
+        }
         // Serialize, then hand the bytes to the shared atomic writer.
         //
         // The seven-property write sequence that used to live inline here moved
@@ -4794,9 +4851,44 @@ sample_rate = 48000
         fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
         let mut cfg = Config::load_from(&path).unwrap();
         assert_eq!(cfg.unread_entries(), 3);
-        cfg.replaced("palettes", "typo");
+        cfg.save_palette("typo".into(), good);
+        cfg.graphics.palettes.palettes.remove("typo");
         assert_eq!(cfg.unread_entries(), 2, "the preset of that name stays");
         assert!(!cfg.to_text().unwrap().contains("colours"));
+    }
+
+    /// "Add CRT presets" does not take the name of a preset that could not be read:
+    /// the next save would have dropped it. Saving one under that name does.
+    #[test]
+    fn builtin_presets_leave_an_unread_name_alone() {
+        let bank = crate::shader_pass::ShaderPresetBank::builtins();
+        let name = &bank[0].0;
+        let text = format!("[graphics.shader_presets.presets.\"{name}\"]\npasses = 7\n");
+        let mut cfg = Config::from_text(&text).unwrap();
+        assert_eq!(cfg.unread_entries(), 1);
+        cfg.input.run_ahead = 3;
+        cfg.reset();
+        assert_eq!(cfg.input.run_ahead, Config::default().input.run_ahead);
+        cfg.add_builtin_presets();
+        assert_eq!(cfg.graphics.shader_presets.presets.len(), bank.len() - 1);
+        let saved: toml::Table = toml::from_str(&cfg.to_text().unwrap()).unwrap();
+        let kept = &saved["graphics"]["shader_presets"]["presets"][name];
+        assert_eq!(kept["passes"].as_integer(), Some(7));
+        cfg.save_preset(name.clone());
+        assert_eq!(cfg.unread_entries(), 0);
+        assert_eq!(cfg.graphics.shader_presets.presets.len(), bank.len());
+    }
+
+    /// A NaN in the file, in an entry that is kept or in a setting, is no change.
+    #[test]
+    fn a_nan_does_not_ask_for_a_save() {
+        let text = "[input]\naxis_deadzone = nan\n\n[input.latency_reports.x]\nframes = nan\n";
+        let mut cfg = Config::from_text(text).unwrap();
+        assert_eq!(cfg.unread_entries(), 1);
+        let before = cfg.clone();
+        assert!(cfg != before && !cfg.differs(&before));
+        cfg.input.run_ahead += 1;
+        assert!(cfg.differs(&before));
     }
 
     /// Any one key of `[rewind]` may stand alone, and its budget is what it says.
@@ -5401,6 +5493,24 @@ start = "Start"
         }
         // `AppTheme::all()` covers every variant exactly once.
         assert_eq!(AppTheme::all().len(), 5);
+    }
+
+    /// With no name free for a copy, the damaged file is the only one there is.
+    #[test]
+    fn a_config_without_a_copy_is_not_replaced() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "mine = [").unwrap();
+        for copy in crate::atomic_write::set_aside_names(&path) {
+            fs::create_dir(copy).unwrap();
+        }
+        let mut cfg = Config::load_or_default_at(&path);
+        for _ in 0..2 {
+            assert!(cfg.save_to(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), "mine = [");
+            cfg.reset();
+        }
+        cfg.save_to(&dir.path().join("exported.toml")).unwrap();
     }
 
     #[test]

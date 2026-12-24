@@ -1027,8 +1027,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                 if ui.button(crate::t!(SetSaveAs)).clicked() {
                     let name = state.palette_editor.name_input.trim().to_string();
                     if !name.is_empty() {
-                        config.replaced("palettes", &name);
-                        config.graphics.palettes.palettes.insert(
+                        config.save_palette(
                             name.clone(),
                             CustomPalette::from_base(state.palette_editor.working),
                         );
@@ -1058,11 +1057,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                     || "imported".to_string(),
                     |s| s.to_string_lossy().into_owned(),
                 );
-                config
-                    .graphics
-                    .palettes
-                    .palettes
-                    .insert(name.clone(), CustomPalette::from_base(base));
+                config.save_palette(name.clone(), CustomPalette::from_base(base));
                 PaletteChoice::Named(name).store(config);
                 state.palette_editor.working = base;
                 state.apply.palette_select = true;
@@ -1307,14 +1302,7 @@ pub fn shader_stack_section(
             if config.graphics.shader_presets.presets.is_empty()
                 && ui.button(crate::t!(SetAddCrtPresets)).clicked()
             {
-                for (name, stack) in crate::shader_pass::ShaderPresetBank::builtins() {
-                    config
-                        .graphics
-                        .shader_presets
-                        .presets
-                        .entry(name)
-                        .or_insert(stack);
-                }
+                config.add_builtin_presets();
                 save_config(config);
             }
             ui.horizontal(|ui| {
@@ -1326,12 +1314,7 @@ pub fn shader_stack_section(
                 if ui.button(crate::t!(SetSavePreset)).clicked() {
                     let name = state.preset_name_input.trim().to_string();
                     if !name.is_empty() {
-                        config.replaced("presets", &name);
-                        config
-                            .graphics
-                            .shader_presets
-                            .presets
-                            .insert(name.clone(), config.graphics.shader_stack.clone());
+                        config.save_preset(name.clone());
                         state.selected_preset = name;
                         save_config(config);
                     }
