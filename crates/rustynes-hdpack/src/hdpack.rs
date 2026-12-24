@@ -409,8 +409,11 @@ pub struct PixelInspection {
     pub palette: u8,
     /// The Mesen CHR hash of the dominant tile (`None` if no tile here).
     pub chr_hash: Option<u32>,
-    /// Whether a replacement rule's conditions all held (a substitution applied).
+    /// Whether a replacement rule's conditions all held.
     pub matched: bool,
+    /// Whether that rule's image changes the pixel: not one the pack crops away, nor one
+    /// where the image is transparent and leaves the original.
+    pub replaced: bool,
     /// The replacement image index of the matched / candidate rule (`None` if no
     /// rule keys this hash).
     pub replacement_image: Option<usize>,
@@ -2372,6 +2375,7 @@ impl HdCompositor {
             palette: rec.palette,
             chr_hash: None,
             matched: false,
+            replaced: false,
             replacement_image: None,
             conditions: Vec::new(),
         };
@@ -2406,10 +2410,26 @@ impl HdCompositor {
             out.replacement_image = Some(rule.image);
             if holds {
                 out.matched = true;
+                out.replaced = shown && self.covers(rule, &rec);
                 break;
             }
         }
         Some(out)
+    }
+
+    /// Whether `rule`'s image has a texel that is not transparent for the pixel `rec`:
+    /// those are what [`Self::composite`] draws of it.
+    fn covers(&self, rule: &TileRule, rec: &HdTileSource) -> bool {
+        let scale = self.pack.scale as usize;
+        let Some(img) = self.pack.images.get(rule.image) else {
+            return false;
+        };
+        let (width, height) = (img.width as usize, img.height as usize);
+        let left = rule.x as usize + usize::from(rec.offset_x) * scale;
+        let top = rule.y as usize + usize::from(rec.offset_y) * scale;
+        (top..(top + scale).min(height)).any(|y| {
+            (left..(left + scale).min(width)).any(|x| img.rgba[(y * width + x) * 4 + 3] != 0)
+        })
     }
 
     /// Alpha-blit the background regions of one priority half (under = priority
@@ -3799,7 +3819,7 @@ mod tests {
         let ask = |x, y| comp.inspect_pixel(x, y, &fb, &ts, &watched, |_| 0).unwrap();
         for (x, image, color) in [(8, 0, RED), (9, 1, GREEN), (10, 1, GREEN)] {
             let seen = ask(x, 8);
-            assert!(seen.matched && seen.drawn, "{x}");
+            assert!(seen.matched && seen.drawn && seen.replaced, "{x}");
             assert_eq!(seen.replacement_image, Some(image), "{x}");
             assert_eq!(seen.final_rgba, color, "{x}");
         }
@@ -3808,6 +3828,16 @@ mod tests {
             let seen = ask(x, y);
             assert_eq!((seen.final_rgba, seen.drawn), ([0; 4], false));
         }
+        // A rule that matches where its image is transparent, and one cropped away.
+        comp.pack.images[0].rgba.fill(0);
+        comp.composite(&fb, &ts, &watched, |_| 0);
+        let ask = |x, y| comp.inspect_pixel(x, y, &fb, &ts, &watched, |_| 0).unwrap();
+        let clear = ask(8, 8);
+        assert!(clear.matched && clear.drawn && !clear.replaced);
+        assert!(ask(9, 8).replaced);
+        let (fb, ts) = rom_tile_scene(&[(0, 0xB)]);
+        let seen = comp.inspect_pixel(0, 0, &fb, &ts, &watched, |_| 0).unwrap();
+        assert!(seen.matched && !seen.drawn && !seen.replaced);
     }
 
     /// The CHR-RAM tile key (palette 0, all-zero CHR) the composite computes for

@@ -180,8 +180,10 @@ fn report(ui: &mut egui::Ui, rep: &PixelInspection) {
         (Some(img), true) => {
             ui.colored_label(
                 Color32::from_rgb(0x60, 0xC0, 0x60),
-                if rep.drawn {
+                if rep.replaced {
                     format!("Replacement APPLIED (image #{img}).")
+                } else if rep.drawn {
+                    format!("The rule for image #{img} matches, but its image is transparent here.")
                 } else {
                     format!("The rule for image #{img} matches, but the pixel is not drawn.")
                 },

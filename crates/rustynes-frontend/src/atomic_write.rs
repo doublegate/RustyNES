@@ -574,11 +574,11 @@ pub fn set_aside_names(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 /// The copy could not be written, or every name is taken; the file at `path` should
 /// then be left alone.
 pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+    let mut free = None;
     for aside in set_aside_names(path) {
         match std::fs::symlink_metadata(&aside) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                write_atomic_owner_only(&aside, contents)?;
-                return Ok(aside);
+                free.get_or_insert(aside);
             }
             Err(e) => return Err(e),
             Ok(meta)
@@ -588,6 +588,10 @@ pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
             }
             Ok(_) => {}
         }
+    }
+    if let Some(aside) = free {
+        write_atomic_owner_only(&aside, contents)?;
+        return Ok(aside);
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
@@ -1657,5 +1661,17 @@ mod tests {
         assert_eq!(set_aside(&file, b"old").unwrap(), names[1]);
         write_atomic(&file, b"new").unwrap();
         assert_eq!(fs::read(&names[1]).unwrap(), b"old");
+    }
+
+    /// Content that has a copy gets no second, wherever among the names it is.
+    #[test]
+    fn a_copy_is_found_behind_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x");
+        let names: Vec<_> = set_aside_names(&file).collect();
+        fs::write(&names[1], b"second").unwrap();
+        assert_eq!(set_aside(&file, b"second").unwrap(), names[1]);
+        assert!(!names[0].exists());
+        assert_eq!(set_aside(&file, b"third").unwrap(), names[0]);
     }
 }

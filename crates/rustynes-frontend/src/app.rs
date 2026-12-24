@@ -2808,7 +2808,7 @@ impl App {
             && let Some(gfx) = self.gfx.as_mut()
         {
             gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
-            gfx.apply_shader_stack(&self.config.graphics.shader_stack);
+            Self::apply_post_process(gfx, &self.config.graphics);
         }
     }
 
@@ -10987,6 +10987,18 @@ impl App {
         }
     }
 
+    /// Put the shader stack in use or, where it is empty, the CRT or NTSC filter of the
+    /// config: a stack turns those off, so without it they have to be set again.
+    fn apply_post_process(gfx: &mut Gfx, graphics: &crate::config::GraphicsConfig) {
+        if !gfx.apply_shader_stack(&graphics.shader_stack) {
+            if graphics.crt_filter {
+                gfx.enable_crt(graphics.crt_scanline);
+            } else {
+                Self::apply_ntsc_mode(gfx, graphics);
+            }
+        }
+    }
+
     /// v1.3.0 Sprint 1.4 — shared post-wgpu-init setup, called by
     /// `resumed` on native and by `user_event(GfxReady)` on wasm32.
     /// Installs the NTSC filter + egui debugger, then starts the
@@ -11002,13 +11014,7 @@ impl App {
         if self.config.graphics.shader_stack.has_enabled_passes() {
             gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
         }
-        if !gfx.apply_shader_stack(&self.config.graphics.shader_stack) {
-            if self.config.graphics.crt_filter {
-                gfx.enable_crt(self.config.graphics.crt_scanline);
-            } else {
-                Self::apply_ntsc_mode(&mut gfx, &self.config.graphics);
-            }
-        }
+        Self::apply_post_process(&mut gfx, &self.config.graphics);
         // Sprint 5-3 — egui debugger overlay.
         let surface_format = gfx.surface_format();
         let mut debugger = DebuggerOverlay::new(&gfx.device, gfx.window.as_ref(), surface_format);
@@ -13671,7 +13677,7 @@ impl ApplicationHandler<AppEvent> for App {
                     && let Some(gfx) = self.gfx.as_mut()
                 {
                     gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
-                    gfx.apply_shader_stack(&self.config.graphics.shader_stack);
+                    Self::apply_post_process(gfx, &self.config.graphics);
                 }
                 // v3.7.2 — with no console loaded nothing else re-stages the
                 // present frame, so switching into an index-reading filter (the
@@ -14014,7 +14020,10 @@ fn drive_native(
     {
         app.event_proxy = Some(event_loop.create_proxy());
     }
-    event_loop.run_app(&mut app)?;
+    let ended = event_loop.run_app(&mut app);
+    // Closed with a setting being dragged.
+    app.ui.save_unsaved_settings(&app.config);
+    ended?;
     Ok(())
 }
 
@@ -14570,6 +14579,16 @@ mod tests {
         assert_eq!(saved.graphics.shader_stack, changed);
         app.apply_per_game_shader(None);
         assert_eq!(app.config.graphics.shader_stack, changed);
+
+        // An empty stack leaves the picture to the player's CRT or NTSC filter, which a
+        // stack turns off. That needs a window, so it is read from the source: every
+        // stack is applied by the one function that puts the filter back.
+        let code = include_str!("app.rs")
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("there");
+        assert_eq!(code.matches(".apply_shader_stack(").count(), 1);
+        assert_eq!(code.matches("Self::apply_post_process(").count(), 3);
 
         let start = include_str!("app.rs")
             .split("\n    fn finish_start_nes(")
