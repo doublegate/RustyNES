@@ -7,10 +7,12 @@
 #
 # HOW. No benchmark runs. The script under test is copied into a scratch git
 # repository with two commits (so `HEAD~1` resolves and its base worktree is
-# real), and `BENCH_STUB_CARGO` points its two `cargo bench` calls at a stub
-# that writes criterion's `estimates.json` for both gated benches. The stub
-# knows which commit it is benching from its working directory (the base runs
-# in the script's throwaway worktree) and which A/B from the baseline name
+# real), and `BENCH_STUB_CARGO` points its two `cargo bench --no-run` builds at
+# a stub. For each it writes a small script into the target directory it was
+# given, as cargo writes the bench binary, and names it on stdout in cargo's
+# JSON. That "binary" carries the path of the checkout it was built from, which
+# is what the script under test looks for, and when run it writes criterion's
+# `estimates.json` for both gated benches. It knows which A/B from the baseline name
 # (`relgate_*_retry` is the rerun), and reads the head's mean for each A/B
 # from the environment. It writes no `sample.json`, so every run takes the
 # script's "no sample data" path (not contended) and the verdict rests on the
@@ -47,14 +49,13 @@ git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m head
 
 stub="${scratch}/cargo-stub"
-cat > "${stub}" <<'STUB'
-#!/usr/bin/env bash
-# Stub for `cargo bench ... --save-baseline NAME`: write each gated bench's
-# mean for this commit and this A/B. Base: 4 ms. Head: STUB_HEAD_FIRST_NS on
-# the first A/B, STUB_HEAD_RETRY_NS on the rerun; the word MISSING writes no
-# estimate at all. STUB_RETRY_NOISY=1 also writes criterion's sample.json and
-# tukey.json for both rerun baselines (the script needs both to judge noise),
-# with a robust CV near 20 %, so it reads the rerun as contended.
+cat > "${scratch}/bench-stub" <<'STUB'
+# Stub for the bench binary, run as `BIN --bench ... --save-baseline NAME`: write
+# each gated bench's mean for this commit and this A/B. Base: 4 ms. Head:
+# STUB_HEAD_FIRST_NS on the first A/B, STUB_HEAD_RETRY_NS on the rerun; the word
+# MISSING writes no estimate at all. STUB_RETRY_NOISY=1 also writes criterion's
+# sample.json and tukey.json for both rerun baselines (the script needs both to
+# judge noise), with a robust CV near 20 %, so it reads the rerun as contended.
 set -euo pipefail
 name=""
 while (( $# )); do
@@ -70,7 +71,7 @@ case "${name}" in
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
 for id in nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast; do
-    d="${CARGO_TARGET_DIR}/criterion/${id}/${name}"
+    d="${CRITERION_HOME}/${id}/${name}"
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
@@ -86,6 +87,29 @@ for id in nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast; do
     fi
 done
 STUB
+cat > "${stub}" <<'STUB'
+#!/usr/bin/env bash
+# Stub for `cargo bench ... --no-run --message-format=json`. Like cargo, it
+# names the binary after the target and not after the checkout. STUB_SAME=same-file
+# hands the second build the first one's binary, which is what cargo did while
+# both commits shared a target directory.
+set -euo pipefail
+[[ " $* " == *" --no-run "* ]] || { echo "stub: only builds" >&2; exit 2; }
+exe="${CARGO_TARGET_DIR}/full_frame-stub"
+mkdir -p "${CARGO_TARGET_DIR}"
+if [[ "${STUB_SAME:-}" == "same-file" && -f "${STUB_SAME_AS}" ]]; then
+    cp "${STUB_SAME_AS}" "${exe}"
+else
+    { echo '#!/usr/bin/env bash'
+      echo "# built from $(pwd -P)/crates/rustynes-core"
+      cat "${STUB_BENCH}"; } > "${exe}"
+    chmod +x "${exe}"
+    [[ "${STUB_SAME:-}" != "same-file" ]] || cp -p "${exe}" "${STUB_SAME_AS}"
+fi
+echo '{"reason":"compiler-artifact","target":{"name":"rustynes_core"},"executable":null}'
+printf '{"reason":"compiler-artifact","target":{"name":"full_frame"},"executable":"%s"}\n' "${exe}"
+STUB
+export STUB_BENCH="${scratch}/bench-stub" STUB_SAME_AS="${scratch}/first-built"
 # A scratch file in /tmp keeps its mode bits, unlike a tracked one here.
 chmod +x "${stub}"
 
@@ -188,6 +212,38 @@ if [[ "${relrc}" == "0" ]] \
 else
     echo "FAIL relative_target_dir_is_taken_from_the_repository_root: exit ${relrc}"
     sed 's/^/     | /' "${scratch}/relative.out"
+    fail=$((fail + 1))
+fi
+
+# The defect of v2.2.3 to v3.8.1: the head's build is the base's binary. The gate
+# must say it is broken, and time nothing.
+set +e
+rm -f "${STUB_SAME_AS}"; : > "${scratch}/same.runs"; rm -rf "${scratch}/target"
+env STUB_SAME=same-file CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+    BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 \
+    STUB_LOG="${scratch}/same.runs" STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+    bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/same.out" 2>&1
+samerc=$?
+set -e
+if [[ "${samerc}" == "1" && ! -s "${scratch}/same.runs" ]] \
+    && grep -qF "the HEAD binary was not built from this checkout" "${scratch}/same.out" \
+    && grep -qF "the BASE and HEAD binaries are the same file contents" "${scratch}/same.out" \
+    && grep -qF "gate BROKEN" "${scratch}/same.out"; then
+    echo "ok   one_binary_for_both_commits_is_refused"
+    pass=$((pass + 1))
+else
+    echo "FAIL one_binary_for_both_commits_is_refused: exit ${samerc}"
+    sed 's/^/     | /' "${scratch}/same.out"
+    fail=$((fail + 1))
+fi
+
+# Each side is built into a target directory of its own.
+if [[ -f "${repo}/tgt-rel/full_frame-stub" ]] \
+    && grep -qF "built from $(cd "${repo}" && pwd -P)/crates/" "${repo}/tgt-rel/full_frame-stub"; then
+    echo "ok   the_heads_target_directory_holds_the_heads_binary"
+    pass=$((pass + 1))
+else
+    echo "FAIL the_heads_target_directory_holds_the_heads_binary"
     fail=$((fail + 1))
 fi
 

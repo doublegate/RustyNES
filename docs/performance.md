@@ -394,9 +394,22 @@ release), not per-PR-push.
    real-time.
 
 2. **Relative same-runner A/B** (`scripts/bench_relative_check.sh`, v2.2.3 P6) —
-   builds and benches the **base commit and HEAD back to back on the same
-   runner**, in one job sharing one target dir, and fails if HEAD is more than
+   builds the **base commit and HEAD**, each into a target directory of its own,
+   benches them back to back on the same runner, and fails if HEAD is more than
    `BENCH_MAX_REGRESSION_PCT` (default 10%) slower.
+
+   **Until v3.8.2 it compared the base with itself.** Both commits were built
+   into one target directory. Cargo names a workspace member's files by its path
+   within the workspace, which is the same in both checkouts, and judges them by
+   their time, and the base's worktree is always the newer: the head's build
+   finished in 0.09 s without compiling, and its "head" was the base's binary
+   (same SHA-256, with the base worktree's path inside). A sleep of 3 ms planted
+   in every frame read +1.25% and passed; a head that did not compile at all
+   passed as well. Read every verdict of this gate from v2.2.3 to v3.8.1 as void,
+   passes and failures alike. With the fix the same planted sleep reads
+   +73% and +111% and fails. Before it times anything the gate now checks that
+   each binary carries the path of its own checkout and that the two differ, and
+   exits 1 if not. (`ab_check.sh` had the same fault and was fixed at v2.9.1.)
 
 <a id="v231--where-a-frame-actually-goes-and-why-the-symbol-profile-lies"></a>
 

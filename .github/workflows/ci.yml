@@ -513,7 +513,8 @@ jobs:
       # benches both commits once more before it fails. The selftest runs the
       # gate in a scratch repository with a stub for `cargo bench`: a planted
       # slowdown fails after one rerun, one slow first run passes and is
-      # reported, a clean run does not rerun, BENCH_RETRY=0 fails on the first.
+      # reported, a clean run does not rerun, BENCH_RETRY=0 fails on the first,
+      # and one binary for both commits is refused (v3.8.2, S3.3).
       # ~2 s; no network, no benchmark.
       - name: relative frame-time gate selftest
         run: bash scripts/bench_relative_check-selftest.sh

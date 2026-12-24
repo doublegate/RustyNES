@@ -243,6 +243,11 @@ after `main` at 854497d3 read +12.10 % on `nestest_fast` and -0.47 % on a
 rerun of the same commit. `docs/performance.md` describes both gates as they
 stood at v3.8.0.
 
+*Since v3.8.2:* the two commits are built into separate target directories, and
+the gate refuses to run if the two binaries are not two. Before that it timed the
+base against itself, so the +12.10 % and the -0.47 % above were both noise by
+construction (`docs/performance.md`, "CI regression gates").
+
 ---
 
 ## 8. Performance-pass Phase 0 baseline (engine line, 2026-06-12)

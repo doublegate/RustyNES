@@ -15,8 +15,8 @@
 # tens of percent.
 #
 # This gate never does that. It builds and benches BOTH commits back to back on
-# the SAME runner, in the same job, sharing one target dir, and compares them to
-# each other. Runner-to-runner variance is common-mode and cancels. That is the
+# the SAME runner, in the same job, and compares them to each other.
+# Runner-to-runner variance is common-mode and cancels. That is the
 # identical technique `pgo.yml` relies on for its >3% promotion bar, and the
 # measured back-to-back noise floor on a quiet host is ±0.7% (see
 # `docs/performance.md` §P2, where an identical configuration benched against
@@ -89,9 +89,27 @@
 #   BENCH_RETRY               1 (default): a bench over the limit on the first
 #                             A/B makes the gate bench BOTH commits once more and
 #                             decide on that second A/B; 0: decide on the first
-#   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base bench runs
+#   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base is built
 #                             in another directory): run this instead of `cargo` for the
-#                             two `cargo bench` calls (bench_relative_check-selftest.sh)
+#                             two `cargo bench --no-run` builds (bench_relative_check-selftest.sh)
+#
+# ## Two builds, and a check that they are two (v3.8.2, S3.3)
+#
+# Until v3.8.2 both commits were built into ONE target directory, and the gate
+# compared the base with itself. Cargo names a workspace member's artifacts by
+# its path relative to the workspace root, so the base worktree and the checkout
+# produce the same file names, and it judges freshness by mtime. The worktree is
+# made after the checkout, so the base always recompiled and the head never did:
+# with rustc 1.100.1 the head's `cargo bench` finished in 0.09 s and ran the
+# binary the base had just written (same SHA-256, and the base worktree's path
+# inside it). `ab_check.sh` had the same fault until v2.9.1.
+#
+# Each side now has a target directory of its own, is built once, and the file
+# that build named is the file that is run, for both A/Bs. Before anything is
+# timed the two files are compared: each must carry the path of the checkout it
+# was built from (`env!("CARGO_MANIFEST_DIR")`, which the bench uses to find its
+# ROMs), and the two must differ. Either failing means the gate would compare a
+# commit with itself, and it exits 1 rather than report a pass.
 #
 # ## Why a failing first run is repeated once (v3.8.1, `T-CI-FRAMETIME-RETRY`)
 #
@@ -196,39 +214,80 @@ trap cleanup EXIT
 
 git worktree add --detach "${work_dir}/base" "${base_sha}" >/dev/null
 
-# Both benches share ONE target dir, which is what makes the comparison
-# same-runner AND lets criterion see the saved baseline from the other
-# checkout (it stores under $CARGO_TARGET_DIR/criterion). It also shares
-# compiled dependencies, so the base build is far cheaper than a cold one.
-# A relative value is taken from the repository root: the base bench runs in
-# the throwaway worktree, where a relative path would name another directory
-# and its baseline would read MISSING (Antigravity on #808).
+# One target directory a side (see the header). The base's is fresh and goes
+# with the worktree; the head's is the caller's, where the absolute gate has
+# just built the same tree. criterion keeps its baselines under
+# $CRITERION_HOME, so that is pinned to one place both sides write to.
+# A relative value is taken from the repository root (Antigravity on #808).
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
 [[ "${CARGO_TARGET_DIR}" == /* ]] || CARGO_TARGET_DIR="${repo_root}/${CARGO_TARGET_DIR}"
+head_target="${CARGO_TARGET_DIR}"
+base_target="${work_dir}/target-base"
 export CARGO_TARGET_DIR
-# The one indirection the selftest needs: `cargo` itself, or its stub.
-cargo_bench() {
-    if [[ -n "${BENCH_STUB_CARGO:-}" ]]; then
-        "${BENCH_STUB_CARGO}" bench "$@"
-    else
-        cargo bench "$@"
-    fi
+export CRITERION_HOME="${CARGO_TARGET_DIR}/criterion"
+
+# Build one side's bench and print the path of the binary cargo named.
+# `cargo` itself, or the selftest's stub.
+build_bench() {
+    local root="$1" target="$2"
+    (
+        cd "${root}"
+        CARGO_TARGET_DIR="${target}" "${BENCH_STUB_CARGO:-cargo}" bench \
+            -p rustynes-core --bench full_frame --no-run --message-format=json
+    ) | python3 -c '
+import json, sys
+exe = None
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable") \
+            and m["target"]["name"] == sys.argv[1]:
+        exe = m["executable"]
+if exe is None:
+    sys.exit(f"bench_relative_check: cargo named no executable for bench {sys.argv[1]}")
+print(exe)
+' full_frame
 }
+
+# The two binaries must be the two commits' own (see the header).
+check_two_builds() {
+    local base_dir head_dir bad=0
+    base_dir="$(cd "${work_dir}/base" && pwd -P)/crates/rustynes-core"
+    head_dir="$(pwd -P)/crates/rustynes-core"
+    grep -aqF -- "${base_dir}" "${base_exe}" || { echo "FAIL: the BASE binary was not built from the base worktree"; bad=1; }
+    grep -aqF -- "${head_dir}" "${head_exe}" || { echo "FAIL: the HEAD binary was not built from this checkout"; bad=1; }
+    cmp -s "${base_exe}" "${head_exe}" && { echo "FAIL: the BASE and HEAD binaries are the same file contents"; bad=1; }
+    if (( bad )); then
+        echo "      base: ${base_exe}"
+        echo "      head: ${head_exe}"
+        echo "      A target directory the gate of v3.8.1 or earlier has used can still hold"
+        echo "      the other commit's binary: remove it, or set CARGO_TARGET_DIR to a new one."
+        echo "==> Relative frame-time gate BROKEN: it would compare a commit with itself."
+        exit 1
+    fi
+    echo "    two builds: base $(cksum < "${base_exe}" | cut -d' ' -f1), head $(cksum < "${head_exe}" | cut -d' ' -f1) (cksum)"
+}
+
+echo "==> Building BASE (${base_sha:0:12})"
+base_exe="$(build_bench "${work_dir}/base" "${base_target}")"
+echo "==> Building HEAD (${head_sha:0:12})"
+head_exe="$(build_bench "${repo_root}" "${head_target}")"
+check_two_builds
 
 # Bench both commits, base first, saving the baselines `relgate_base$1` and
 # `relgate_head$1` (`$1` is empty for the first A/B, `_retry` for the rerun).
+# `--bench` is what `cargo bench` passes to a harness.
 bench_both() {
     local suffix="$1"
     echo "==> Benching BASE (${base_sha:0:12})${suffix:+ again (rerun)}"
-    (
-        cd "${work_dir}/base"
-        cargo_bench -p rustynes-core --bench full_frame -- \
-            --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
-            --save-baseline "relgate_base${suffix}"
-    )
+    "${base_exe}" --bench \
+        --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
+        --save-baseline "relgate_base${suffix}"
 
     echo "==> Benching HEAD (${head_sha:0:12})${suffix:+ again (rerun)}"
-    cargo_bench -p rustynes-core --bench full_frame -- \
+    "${head_exe}" --bench \
         --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
         --save-baseline "relgate_head${suffix}"
 }
@@ -240,7 +299,7 @@ bench_both ""
 # reading the means ourselves keeps the arithmetic visible in the log.
 mean_ns() {
     local id="$1" which="$2"
-    local est="${CARGO_TARGET_DIR}/criterion/${id}/${which}/estimates.json"
+    local est="${CRITERION_HOME}/${id}/${which}/estimates.json"
     [[ -f "${est}" ]] || { echo "MISSING"; return; }
     python3 -c "import json,sys; print(int(json.load(open(sys.argv[1]))['mean']['point_estimate']))" "${est}"
 }
@@ -251,7 +310,7 @@ mean_ns() {
 # "<outlier%> <robust-CV%>", or "MISSING" when either artifact is absent.
 noise_of() {
     local id="$1" which="$2"
-    local dir="${CARGO_TARGET_DIR}/criterion/${id}/${which}"
+    local dir="${CRITERION_HOME}/${id}/${which}"
     [[ -f "${dir}/sample.json" && -f "${dir}/tukey.json" ]] || { echo "MISSING"; return; }
     python3 - "${dir}" <<'PY'
 import json, statistics, sys
@@ -421,9 +480,7 @@ A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
 not runner noise${detail}.
 Reproduce locally:
 
-    cargo bench -p rustynes-core --bench full_frame -- --save-baseline base
-    git checkout <your-branch>
-    cargo bench -p rustynes-core --bench full_frame -- --baseline base
+    scripts/bench_relative_check.sh ${BASE_REF}
 
 If the regression is intentional and justified, record the measurement in
 docs/performance.md (that file documents changes that did NOT clear the bar as
