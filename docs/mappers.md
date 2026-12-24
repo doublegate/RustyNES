@@ -1160,7 +1160,14 @@ every power-off (it was kept only in save states).
   ROM's hash; RetroArch exposes one save buffer per content. One image with a
   fixed layout persists both chips everywhere today, and splitting it later
   is a slice at `$100`. The main unit's EEPROM is therefore still saved per
-  game, not shared between Datach games (`T-DATACH-SHARED-MAIN-UNIT`, open).
+  game, not shared between Datach games (`T-DATACH-SHARED-MAIN-UNIT`, open;
+  moved past v3.8.2 on 2026-12-24).
+  **Known limit, what a player sees:** what one Datach game stored in the add-on
+  is not there when another Datach game is loaded, as it would be on the
+  hardware. Keeping them apart loses nothing: each game's file holds all 256
+  bytes as that game left them, and no game writes another's. A Datach dump
+  whose header has no battery bit is a separate matter: its save is not written
+  to a file at all (`T-EEPROM-NO-BATTERY-BIT`).
 - **Movies and netplay start where they did.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). The 24C02 still clears to
   `$00` (the trait default it always used); the cartridge chip clears to its
