@@ -447,6 +447,13 @@ mod tests {
 
     /// A limit is of use to a run that is ended by hand too.
     #[test]
+    fn both_maps_for_a_game_without_one_say_so_and_only_one_draws() {
+        let (none, whole) = (GhostMap::fallback(), GhostMap::whole_screen());
+        assert!(none.is_fallback() && whole.is_fallback());
+        assert!(!none.draws() && whole.draws());
+    }
+
+    #[test]
     fn a_limit_needs_no_goal() {
         let m = map("[sprites]\nslots = [4]\n[run]\nlimit_frames = 900\n").expect("valid");
         assert_eq!((m.goal.as_deref(), m.limit_frames), (None, Some(900)));

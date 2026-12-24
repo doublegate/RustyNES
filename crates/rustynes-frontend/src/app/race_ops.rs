@@ -642,7 +642,16 @@ impl App {
         match req {
             RaceRequest::WholeScreen(on) => {
                 self.config.race.whole_screen = on;
-                if self.emu.lock().race.is_active() {
+                // Only where a restart changes something: a race with a ghost and no map,
+                // begun under the other setting (`start_race` takes the map anew).
+                let stale = {
+                    let emu = self.emu.lock();
+                    emu.race.is_active()
+                        && emu.race.setup().is_some_and(|s| {
+                            s.ghost.is_some() && s.map.is_fallback() && s.map.draws() != on
+                        })
+                };
+                if stale {
                     self.race_say("Restart the race to see the change");
                 }
                 // Last, so that a refusal to save is what stays on the screen.
