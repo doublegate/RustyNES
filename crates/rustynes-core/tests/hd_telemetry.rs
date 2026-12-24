@@ -69,7 +69,9 @@ const PINNED: &[(&str, bool, u64)] = &[
         0x546e_69e7_e263_82ec,
     ),
     (CROWDED, false, 0x3f34_bc21_5bae_7b9f),
-    (CROWDED, true, 0x97af_c342_5d45_f7c3),
+    // Moved by v3.8.2 S4.5 and nothing else here did: the sprites past the eighth
+    // name their own tiles (it was `0x97af_c342_5d45_f7c3`).
+    (CROWDED, true, 0x5cd0_061b_2b2a_2a66),
 ];
 
 fn load(rom: &str) -> Nes {
@@ -294,4 +296,71 @@ fn arming_inside_a_picture_leaves_its_top_blank() {
     always.run_frame();
     late.run_frame();
     assert_eq!(always.hd_tile_source(), late.hd_tile_source());
+}
+
+/// A sprite past the eighth on its line, shown with the sprite limit off, has the
+/// records it would have as the only sprite: its own tile, flips, texels and entry
+/// in the covering list. Until v3.8.2 they named the first hardware slot's tile.
+#[test]
+fn a_ninth_sprite_reports_its_own_tile() {
+    const X: usize = 200;
+    for (ctrl, tile) in [(0x00, 2), (0x08, 2), (0x20, 2), (0x20, 3)] {
+        for attr in [0x01, 0x42, 0x83, 0xC0, 0x21] {
+            let scene = |at: usize| {
+                let mut scene = Scene {
+                    ctrl,
+                    ..Scene::default()
+                };
+                // Tiles 2 to 5 in both tables, all different in every row.
+                for i in (0x20..0x60).chain(0x1020..0x1060) {
+                    scene.chr[i] = u8::try_from(i * 37 % 251).unwrap() | 0x10;
+                }
+                for n in 0..at {
+                    scene = scene.sprite(n, [100, 0, 0x03, u8::try_from(n * 10).unwrap()]);
+                    // The hardware eight show the solid tile 1 (8x16: 0 and 1).
+                    scene.oam[n * 4 + 1] = u8::from(ctrl & 0x20 == 0);
+                }
+                let mut nes =
+                    Nes::from_rom(&sprite_rom(&scene.sprite(at, [100, tile, attr, 200]))).unwrap();
+                nes.set_sprite_limit_disabled(true);
+                nes.set_hd_tile_telemetry(true);
+                for _ in 0..8 {
+                    nes.run_frame();
+                }
+                nes
+            };
+            let (alone, ninth) = (scene(0), scene(8));
+            let mut shown = 0;
+            for y in 101..117 {
+                for x in X..X + 8 {
+                    let (want, got) = (
+                        &alone.hd_tile_source()[y * 256 + x],
+                        &ninth.hd_tile_source()[y * 256 + x],
+                    );
+                    assert_eq!(got, want, "{ctrl:#x}, {tile}, {attr:#x}: {x},{y}");
+                    shown += u32::from(got.is_sprite);
+                }
+            }
+            assert!(shown >= 8, "{ctrl:#x}, {tile}, {attr:#x}: {shown} pixels");
+        }
+    }
+    // Extra sprites in one place: all of them cover it, in OAM order.
+    let mut scene = Scene::default();
+    for n in 0..8 {
+        scene = scene.sprite(n, [100, 1, 0, u8::try_from(n * 10).unwrap()]);
+    }
+    for (n, palette) in [(8, 1), (9, 2), (10, 3)] {
+        scene = scene.sprite(n, [100, 1, palette, 200]);
+    }
+    let mut nes = Nes::from_rom(&sprite_rom(&scene)).unwrap();
+    nes.set_sprite_limit_disabled(true);
+    nes.set_hd_tile_telemetry(true);
+    for _ in 0..8 {
+        nes.run_frame();
+    }
+    let rec = &nes.hd_tile_source()[104 * 256 + 203];
+    assert_eq!((rec.palette, rec.sprite_count), (1, 3));
+    let palettes = rec.sprites.map(|s| s.palette_colors);
+    assert_eq!(palettes[0], rec.palette_colors);
+    assert!(palettes[0] != palettes[1] && palettes[1] != palettes[2]);
 }

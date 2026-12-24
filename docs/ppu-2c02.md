@@ -187,7 +187,9 @@ blargg's five sprite-overflow ROMs pass.
   sprites is opaque (a higher OAM index is a lower priority), with their own
   palette and priority bit, never as sprite 0.
 - **Telemetry.** The pixel provenance names each extra sprite's own OAM entry and
-  pattern address, in slots 8 and up (v3.8.2; it reported slot 0's before).
+  pattern address, in slots 8 and up (v3.8.2; it reported slot 0's before). The
+  HD-pack records name its own tile, flips and texel, and list it among the sprites
+  covering the pixel (v3.8.2; slot 0's tile and no entry before).
 - **State.** The pending extras for the next line are PPU snapshot v13
   (`spr_extra_*`), because a snapshot can fall between the fetch and the line.
   The switch is configuration: carried across a power cycle, and in movies and

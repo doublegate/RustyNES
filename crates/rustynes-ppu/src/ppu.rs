@@ -159,7 +159,8 @@ struct HdPixel {
     /// Background pattern bits and palette group.
     bg_idx: u8,
     bg_pal: u8,
-    /// The winning sprite's pattern bits, palette group, priority and slot.
+    /// The winning sprite's pattern bits, palette group, priority and slot (from
+    /// 8 on: an extra sprite).
     spr_idx: u8,
     spr_pal: u8,
     spr_priority_front: bool,
@@ -167,6 +168,19 @@ struct HdPixel {
     /// The slots of the opaque sprites covering the pixel, front to back.
     covering: [usize; 4],
     covering_n: usize,
+}
+
+/// One sprite as `Ppu::hd_slot` gives it.
+#[cfg(feature = "hd-pack")]
+struct HdSlot {
+    attr: u8,
+    x: u8,
+    /// Base of the 16-byte tile, or [`HD_TILE_NONE`] if it was fetched before the
+    /// telemetry was armed.
+    chr_addr: u16,
+    /// The tile row, flip-V already applied.
+    offset_y: u8,
+    chr_tile_index: u32,
 }
 
 /// Sentinel `chr_addr` for a transparent / universal-background HD-pack pixel.
@@ -1427,6 +1441,12 @@ pub struct Ppu {
     /// Absolute CHR-ROM tile index per sprite slot (or [`HD_CHR_RAM`]).
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_spr_idx: [u32; 8],
+    /// For the same telemetry, of each extra sprite (`spr_extra_*`) on the line:
+    /// the pattern row address (row kept, flip-V applied) and the absolute
+    /// CHR-ROM tile index (or [`HD_CHR_RAM`]). Filled only while armed. A `Vec`,
+    /// for the size of this struct: consoles are built on the stack.
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_extra: alloc::vec::Vec<(u16, u32)>,
 
     /// v2.3.2 "Lucid" — per-byte write attribution for CIRAM / OAM / palette RAM.
     ///
@@ -1945,6 +1965,8 @@ impl Ppu {
             hd_bg_idx_next: HD_CHR_RAM,
             #[cfg(feature = "hd-pack")]
             hd_spr_idx: [HD_CHR_RAM; 8],
+            #[cfg(feature = "hd-pack")]
+            hd_extra: alloc::vec::Vec::new(),
             #[cfg(feature = "debug-hooks")]
             write_attrib: None,
             #[cfg(feature = "debug-hooks")]
@@ -2870,6 +2892,7 @@ impl Ppu {
         self.hd_bg_idx_next = HD_CHR_RAM;
         self.hd_spr_addr = [HD_TILE_NONE; 8];
         self.hd_spr_idx = [HD_CHR_RAM; 8];
+        self.hd_extra.clear();
         self.hd_spr_x = [0; 8];
         self.hd_spr_off_y = [0; 8];
     }
@@ -6017,8 +6040,13 @@ impl Ppu {
         // v3.1.0 (`T-SPRITE-LIMIT`): the sprites beyond the eighth, only where
         // none of the eight hardware sprites is opaque (they have the higher
         // OAM indexes, so the lower priority). Never sprite 0, so never a hit.
-        // `spr_extra_count` is 0 unless the option is on.
-        if spr_idx == 0 && self.spr_extra_count != 0 && sprites_active {
+        // `spr_extra_count` is 0 unless the option is on. Armed HD telemetry also
+        // scans them under a hardware sprite, for its list of covering sprites.
+        #[cfg(feature = "hd-pack")]
+        let scan_extra = spr_idx == 0 || self.hd_armed;
+        #[cfg(not(feature = "hd-pack"))]
+        let scan_extra = spr_idx == 0;
+        if self.spr_extra_count != 0 && scan_extra && sprites_active {
             for e in 0..usize::from(self.spr_extra_count) {
                 let off = pixel_x.wrapping_sub(u16::from(self.spr_extra_x[e]));
                 if off >= 8 {
@@ -6029,14 +6057,25 @@ impl Ppu {
                 let hi = (self.spr_extra_hi[e] >> bit) & 1;
                 let val = (hi << 1) | lo;
                 if val != 0 {
-                    spr_idx = val;
-                    spr_pal = self.spr_extra_attr[e] & 0x03;
-                    spr_priority_front = (self.spr_extra_attr[e] & 0x20) == 0;
-                    // Past the eight hardware slots, so that no telemetry takes
-                    // it for one of them.
-                    #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
-                    {
-                        spr_slot = 8 + e;
+                    #[cfg(feature = "hd-pack")]
+                    if self.hd_armed && hd_spr_n < 4 {
+                        hd_sprites[hd_spr_n] = 8 + e;
+                        hd_spr_n += 1;
+                    }
+                    if spr_idx == 0 {
+                        spr_idx = val;
+                        spr_pal = self.spr_extra_attr[e] & 0x03;
+                        spr_priority_front = (self.spr_extra_attr[e] & 0x20) == 0;
+                        // Past the eight hardware slots, so that no telemetry
+                        // takes it for one of them.
+                        #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
+                        {
+                            spr_slot = 8 + e;
+                        }
+                    }
+                    #[cfg(feature = "hd-pack")]
+                    if self.hd_armed {
+                        continue;
                     }
                     break;
                 }
@@ -6139,9 +6178,7 @@ impl Ppu {
                 spr_idx,
                 spr_pal,
                 spr_priority_front,
-                // An extra sprite reports slot 0's tile here, as it always has:
-                // its own is not among the HD telemetry's eight.
-                spr_slot: if spr_slot < 8 { spr_slot } else { 0 },
+                spr_slot,
                 covering: hd_sprites,
                 covering_n: hd_spr_n,
             });
@@ -6272,6 +6309,33 @@ impl Ppu {
         }
     }
 
+    /// What the HD telemetry knows about a sprite: one of the eight hardware
+    /// slots, or (from 8 on) an extra sprite past them.
+    #[cfg(feature = "hd-pack")]
+    fn hd_slot(&self, slot: usize) -> HdSlot {
+        slot.checked_sub(8).map_or_else(
+            || HdSlot {
+                attr: self.spr_attr[slot],
+                x: self.hd_spr_x[slot],
+                chr_addr: self.hd_spr_addr[slot],
+                offset_y: self.hd_spr_off_y[slot],
+                chr_tile_index: self.hd_spr_idx[slot],
+            },
+            |extra| {
+                // None if the line was fetched before the telemetry was armed.
+                let known = self.hd_extra.get(extra).copied();
+                let (addr, chr_tile_index) = known.unwrap_or((0, HD_CHR_RAM));
+                HdSlot {
+                    attr: self.spr_extra_attr[extra],
+                    x: self.spr_extra_x[extra],
+                    chr_addr: known.map_or(HD_TILE_NONE, |_| addr & 0x1FF0),
+                    offset_y: (addr & 7) as u8,
+                    chr_tile_index,
+                }
+            },
+        )
+    }
+
     /// v1.2.0 C3 (hd-pack): record the CHR tile that produced one pixel,
     /// mirroring the BG-vs-sprite priority decision of [`Self::emit_pixel`], which
     /// passes what it worked out. Output-only; it reads only already-computed
@@ -6289,17 +6353,18 @@ impl Ppu {
         let hd_sprite_list: [HdSprite; 4] = {
             let mut arr = [HdSprite::default(); 4];
             for (k, slot) in p.covering.iter().take(p.covering_n).enumerate() {
+                let sprite = self.hd_slot(*slot);
                 arr[k] = HdSprite {
-                    chr_tile_index: self.hd_spr_idx[*slot],
-                    palette_colors: self.hd_sprite_palette_colors(self.spr_attr[*slot] & 0x03),
+                    chr_tile_index: sprite.chr_tile_index,
+                    palette_colors: self.hd_sprite_palette_colors(sprite.attr & 0x03),
                 };
             }
             arr
         };
         let hd_sprite_n = u8::try_from(p.covering_n).unwrap_or(4);
         let rec = if shows_sprite {
-            let attr = self.spr_attr[p.spr_slot];
-            let flip_h = (attr & 0x40) != 0;
+            let sprite = self.hd_slot(p.spr_slot);
+            let flip_h = (sprite.attr & 0x40) != 0;
             // Column within the sprite (screen X minus the sprite's origin X),
             // then flip so the captured offset samples the UNFLIPPED
             // replacement directly (composite is flip-free).
@@ -6311,19 +6376,19 @@ impl Ppu {
             let col = if self.spr_rearm_deferred {
                 0
             } else {
-                p.x.wrapping_sub(u16::from(self.hd_spr_x[p.spr_slot])) & 7
+                p.x.wrapping_sub(u16::from(sprite.x)) & 7
             };
             let off_x = if flip_h { 7 - col } else { col };
             HdTileSource {
-                chr_addr: self.hd_spr_addr[p.spr_slot],
+                chr_addr: sprite.chr_addr,
                 palette: p.spr_pal,
                 is_sprite: true,
                 flip_h,
-                flip_v: (attr & 0x80) != 0,
+                flip_v: (sprite.attr & 0x80) != 0,
                 palette_colors: self.hd_sprite_palette_colors(p.spr_pal),
                 offset_x: u8::try_from(off_x).unwrap_or(0),
-                offset_y: self.hd_spr_off_y[p.spr_slot], // already flip-baked at fetch
-                chr_tile_index: self.hd_spr_idx[p.spr_slot],
+                offset_y: sprite.offset_y, // already flip-baked at fetch
+                chr_tile_index: sprite.chr_tile_index,
                 color_mask: self.mask.bits() & 0xE1,
                 sprites: hd_sprite_list,
                 sprite_count: hd_sprite_n,
@@ -7393,6 +7458,8 @@ impl Ppu {
     /// later observe.
     fn fetch_extra_sprites<B: PpuBus>(&mut self, bus: &mut B, next_line: i16, height: i16) {
         self.spr_extra_count = 0;
+        #[cfg(feature = "hd-pack")]
+        self.hd_extra.clear();
         if !self.sprite_limit_disabled
             || self.spr_count < 8
             || !(0..240).contains(&self.scanline)
@@ -7449,6 +7516,11 @@ impl Ppu {
             self.spr_extra_hi[count] = hi;
             self.spr_extra_attr[count] = attr;
             self.spr_extra_x[count] = x;
+            #[cfg(feature = "hd-pack")]
+            if self.hd_armed {
+                let tile = bus.chr_phys(addr).map_or(HD_CHR_RAM, |o| o / 16);
+                self.hd_extra.push((addr, tile));
+            }
             #[cfg(feature = "debug-hooks")]
             {
                 self.owner_extra[count] = n as u8;

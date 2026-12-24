@@ -291,6 +291,7 @@ const CHIPS: &[Chip] = &[
             ("hd_bg_idx_cur", "output-only: `hd-pack` fetch telemetry"),
             ("hd_bg_idx_next", "output-only: `hd-pack` fetch telemetry"),
             ("hd_spr_idx", "output-only: `hd-pack` fetch telemetry"),
+            ("hd_extra", "output-only: `hd-pack` fetch telemetry"),
             (
                 "write_attrib",
                 "output-only: v2.3.2 `debug-hooks` per-byte write attribution, never read by \
