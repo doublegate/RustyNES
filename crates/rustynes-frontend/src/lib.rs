@@ -2,6 +2,11 @@
 //! `[[bin]]` target (`src/main.rs`) and the wasm32 `cdylib` artifact
 //! that `trunk` consumes for the browser build.
 //!
+//! **Not a library for others.** It exists so that those two targets and the tests
+//! share one module tree. It is not published, and what is `pub` here is so for them:
+//! it may change in any release. The public Rust API is `rustynes-core` and the chip
+//! crate types it re-exports (`VERSION-PLAN.md`).
+//!
 //! v1.3.0 Sprint 1.2 — restructured from a binary-only crate so the
 //! same module tree powers both the desktop binary and the web
 //! frontend. All native code paths (`rfd` file dialog, `cpal` audio,

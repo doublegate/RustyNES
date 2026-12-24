@@ -473,6 +473,12 @@ fn status(ui: &mut egui::Ui, view: &RaceView) {
                 ui.colored_label(ui.visuals().warn_fg_color, "The ghost was stopped.");
             }
         }
+        if s.ghost_late {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "The ghost is hidden until this computer catches up. Your run is not affected.",
+            );
+        }
     } else if let Some((end, frames)) = s.last {
         #[allow(clippy::cast_possible_truncation)]
         let time = fmt_time(frames as u32, view.hz);

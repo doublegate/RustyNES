@@ -148,10 +148,11 @@ pub struct KeptRun {
 }
 
 impl KeptRun {
-    /// Whether this is a run of `start` and `goal`.
+    /// Whether it was run from the start and for the goal `group` names
+    /// ([`group_of`], which reads the whole start: work it out once, not per run).
     #[must_use]
-    pub fn is_of(&self, start: &Movie, goal: Option<&str>) -> bool {
-        self.name.group == group_of(start, goal)
+    pub fn is_in(&self, group: &str) -> bool {
+        self.name.group == group
     }
 
     /// Read the recording and its checkpoints.
@@ -174,7 +175,11 @@ fn goal_key(goal: &str) -> String {
     hex::encode(&Sha256::digest(goal.as_bytes())[..4])
 }
 
-fn group_of(start: &Movie, goal: Option<&str>) -> String {
+/// The name of what runs may be compared within: the same start (everything in it,
+/// a save state included) and the same goal. It is the first part of a kept
+/// run's file name.
+#[must_use]
+pub fn group_of(start: &Movie, goal: Option<&str>) -> String {
     let start = start_key(start);
     goal.map_or_else(
         || format!("run-{start}"),

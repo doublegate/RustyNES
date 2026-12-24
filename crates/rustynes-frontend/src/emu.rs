@@ -1854,6 +1854,16 @@ impl EmuCore {
     /// correctly, while a deschedule spike no longer does.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update_runahead_throttle(&mut self, produce_p50_ms: f32, samples: usize, depth: u32) {
+        // v3.8.2 — a movie or a race runs at depth 0 whatever is configured
+        // (`effective_run_ahead`), so what its frames cost says nothing about what
+        // run-ahead would. Counted, a long race could leave the game that follows
+        // it without run-ahead on a machine that can afford it.
+        if self.movie.status().mode != crate::movie_ui::MovieMode::Idle {
+            // Nor do the ones the median still holds when it has ended: a whole
+            // window has to go by first.
+            self.throttle_frames_since_change = 0;
+            return;
+        }
         if samples < THROTTLE_MIN_SAMPLES {
             return;
         }
@@ -2095,7 +2105,7 @@ impl EmuCore {
     )]
     pub fn finish_getting_ready(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        while self.race.get_ready(&mut self.present_fb) {}
+        self.race.finish_getting_ready();
     }
 
     /// v3.8.0 — turn the ghost off; the run goes on.
@@ -2220,8 +2230,8 @@ impl EmuCore {
         if self.web_battery.is_pending() {
             return fx;
         }
-        // T-GHOST-RACE — a ghost with checkpoints runs 30 frames ahead first. The
-        // race waits for it here, a few frames at a time.
+        // T-GHOST-RACE — the race begins when the ghost's thread has made its first
+        // frames. It is asked once a frame and never waited for (v3.8.2).
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.race_held_frame = self.race.get_ready(&mut self.present_fb);
@@ -3539,6 +3549,28 @@ mod tests {
         let mut c = EmuCore::new();
         c.frame_duration = std::time::Duration::from_secs_f32(16.639 / 1000.0);
         c
+    }
+
+    /// A race runs at depth 0 whatever is configured, so frames that cost two
+    /// budgets say nothing about run-ahead, and the game after it keeps its depth.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_race_does_not_train_the_throttle() {
+        let mut core = crate::race::waiting();
+        for _ in 0..3 * crate::perf::WINDOW {
+            core.update_runahead_throttle(33.0, crate::perf::WINDOW, 2);
+        }
+        assert_eq!(core.runahead_throttle_steps, 0);
+        core.race_end();
+        for _ in 1..crate::perf::WINDOW {
+            core.update_runahead_throttle(33.0, crate::perf::WINDOW, 2);
+        }
+        assert_eq!(
+            core.runahead_throttle_steps, 0,
+            "its frames are still counted"
+        );
+        core.update_runahead_throttle(33.0, crate::perf::WINDOW, 2);
+        assert_ne!(core.runahead_throttle_steps, 0, "play still does");
     }
 
     /// v2.3.3 F27 — the regression test for the defect itself, stated in the

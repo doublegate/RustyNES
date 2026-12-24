@@ -71,6 +71,8 @@ than one reasonable answer.
 
 - A ghost costs about a second console's time. A host that only just keeps up
   with one game may not keep up with a race.
+- (Since v3.8.2 the ghost runs on a thread of its own, and how long the race waits for
+  it changed: [ADR 0056](0056-a-ghost-runs-on-its-own-thread.md).)
 - The 30-frame head start adds a quarter of a second before a race starts. It is
   spread over 15 frames, because all at once it froze the picture.
 - The hash is of RAM, so a change that moves work RAM without changing the run
