@@ -114,3 +114,39 @@ under `src/client/`), so expect the paths to change.
   achievement, a leaderboard and a rich presence script are activated: 1,200
   crashes before, 0 after.
 - **Drop it when:** the release contains the commit.
+
+
+### 0004-rcheevos-568-memref-capacity-overflow.patch
+
+- **Upstream:**
+  [#568](https://github.com/RetroAchievements/rcheevos/pull/568), commit
+  `6d897b4`, by Jamiras: "prevent overflow if more than 65000 memrefs are
+  needed".
+- **Files:** `src/rcheevos/alloc.c`
+- **Why:** a list's capacity has 16 bits. For more than 32,768 new addresses
+  it was rounded up to 65,536 and stored as 0, and the records were then
+  written past the end of a heap buffer. Needs 0003, which introduced the
+  error reporting it uses. One difference from upstream: the list header is
+  freed when the size is refused, which upstream leaks. Upstream also raised
+  the smallest size of the second list from 8 to 16; that is not part of the
+  fix and is left out.
+- **Test:** `src/regressions.rs`: `a_definition_with_33000_addresses_loads`.
+- **Drop it when:** the release contains the commit.
+
+
+### 0005-rustynes-null-definition-guard.patch
+
+- **Source:** RustyNES, not upstream. Worth reporting to them: their
+  development branch (`5af87f6`) crashes the same way.
+- **Files:** `src/rc_client.c`
+- **Why:** 0003 and 0004 make `rc_preparse_reserve_memrefs` report a failure
+  through the parse state. `runtime.c` checks for it; the two places in
+  `rc_client.c` that load a game's achievements and leaderboards do not, and
+  parse the definition into a null pointer. So a definition with more than
+  65,535 addresses went from a heap overflow to a crash. The guard skips the
+  parse, and the existing error branch after it marks the item as unsupported.
+  The same guard covers a failed `rc_buffer_reserve` at those places. Offered
+  under the same MIT licence as the file it changes.
+- **Test:** `src/regressions.rs`:
+  `a_definition_with_65600_addresses_is_unsupported_not_a_crash`.
+- **Drop it when:** upstream checks the parse state there itself.

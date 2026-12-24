@@ -402,3 +402,69 @@ fn an_array_of_numbers_is_not_an_array_of_achievements() {
         assert!(outcome.is_err(), "accepted {session}: {outcome:?}");
     }
 }
+
+// ---- 0004, rcheevos #568, and 0005 (ours) ----------------------------------
+
+fn state_of(client: &mut RaClient, id: u32) -> Option<u8> {
+    client
+        .achievement_list()
+        .iter()
+        .find(|a| a.id == id)
+        .map(|a| a.state)
+}
+
+/// `count` conditions on as many different addresses.
+fn wide_definition(count: usize) -> String {
+    let conditions: Vec<String> = (0..count).map(|i| format!("0xH{i:05x}=1")).collect();
+    conditions.join("_")
+}
+
+fn wide_leaderboard(count: usize) -> String {
+    format!(
+        r#"{{"ID":77,"Title":"L","Description":"d","Mem":"STA:{}::CAN:0=1::SUB:0=1::VAL:0xH0000","Format":"VALUE","LowerIsBetter":false,"Hidden":false}}"#,
+        wide_definition(count)
+    )
+}
+
+/// A list's capacity is a 16-bit number. For more than 32,768 new addresses the
+/// next power of two is 65,536, which was stored as 0: the list was allocated
+/// empty and the records were written past the end of the definition's buffer, a
+/// heap overflow of server-chosen length.
+#[test]
+fn a_definition_with_33000_addresses_loads() {
+    let server = server_for(&game(&achievement(&wide_definition(33_000)), "", ""));
+    let mut client = loaded(&server, &[]);
+    assert_eq!(
+        state_of(&mut client, 5501),
+        Some(1),
+        "the achievement is active"
+    );
+}
+
+/// More than 65,535 cannot be represented, so the definition is refused and the
+/// rest of the game still loads. Upstream's change alone reports the error and
+/// then parses into a null pointer at the two places in `rc_client` that load a
+/// game (checked against its development branch); patch 0005 guards them.
+#[test]
+fn a_definition_with_65600_addresses_is_unsupported_not_a_crash() {
+    let server = server_for(&game(&achievement(&wide_definition(65_600)), "", ""));
+    let mut client = loaded(&server, &[]);
+    assert_eq!(
+        state_of(&mut client, 5501),
+        Some(3),
+        "the achievement is disabled"
+    );
+
+    let server = server_for(&game(
+        &achievement("0xH0000=1"),
+        &wide_leaderboard(65_600),
+        "",
+    ));
+    let mut client = loaded(&server, &[]);
+    assert_eq!(state_of(&mut client, 5501), Some(1));
+    let boards = client.leaderboard_list();
+    assert!(
+        matches!(boards.as_slice(), [b] if b.id == 77 && b.state == 3),
+        "the leaderboard is disabled: {boards:?}"
+    );
+}

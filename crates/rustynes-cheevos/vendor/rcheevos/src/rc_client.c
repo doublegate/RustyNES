@@ -2107,7 +2107,9 @@ static void rc_client_copy_achievements(rc_client_load_state_t* load_state,
     rc_init_preparse_state(&preparse);
     preparse.parse.existing_memrefs = load_state->game->runtime.memrefs;
     trigger = RC_ALLOC(rc_trigger_t, &preparse.parse);
-    rc_parse_trigger_internal(trigger, &memaddr, &preparse.parse);
+    /* RustyNES patch 0005: ours, not upstream */
+    if (trigger)
+      rc_parse_trigger_internal(trigger, &memaddr, &preparse.parse);
 
     trigger_size = preparse.parse.offset;
     if (trigger_size < 0) {
@@ -2118,10 +2120,14 @@ static void rc_client_copy_achievements(rc_client_load_state_t* load_state,
     else {
       /* populate the item, using the communal memrefs pool */
       rc_reset_parse_state(&preparse.parse, rc_buffer_reserve(buffer, trigger_size));
+      /* RustyNES patch 0005: ours, not upstream */
+      if (!preparse.parse.buffer)
+        preparse.parse.offset = RC_OUT_OF_MEMORY;
       rc_preparse_reserve_memrefs(&preparse, load_state->game->runtime.memrefs);
       achievement->trigger = RC_ALLOC(rc_trigger_t, &preparse.parse);
       memaddr = read->definition;
-      rc_parse_trigger_internal(achievement->trigger, &memaddr, &preparse.parse);
+      if (achievement->trigger)
+        rc_parse_trigger_internal(achievement->trigger, &memaddr, &preparse.parse);
 
       if (preparse.parse.offset < 0) {
         RC_CLIENT_LOG_WARN_FORMATTED(load_state->client, "Parse error %d processing achievement %u", preparse.parse.offset, read->id);
@@ -2253,7 +2259,9 @@ static void rc_client_copy_leaderboards(rc_client_load_state_t* load_state,
     rc_init_preparse_state(&preparse);
     preparse.parse.existing_memrefs = load_state->game->runtime.memrefs;
     lboard = RC_ALLOC(rc_lboard_t, &preparse.parse);
-    rc_parse_lboard_internal(lboard, memaddr, &preparse.parse);
+    /* RustyNES patch 0005: ours, not upstream */
+    if (lboard)
+      rc_parse_lboard_internal(lboard, memaddr, &preparse.parse);
 
     lboard_size = preparse.parse.offset;
     if (lboard_size < 0) {
@@ -2263,9 +2271,13 @@ static void rc_client_copy_leaderboards(rc_client_load_state_t* load_state,
     else {
       /* populate the item, using the communal memrefs pool */
       rc_reset_parse_state(&preparse.parse, rc_buffer_reserve(buffer, lboard_size));
+      /* RustyNES patch 0005: ours, not upstream */
+      if (!preparse.parse.buffer)
+        preparse.parse.offset = RC_OUT_OF_MEMORY;
       rc_preparse_reserve_memrefs(&preparse, load_state->game->runtime.memrefs);
       leaderboard->lboard = RC_ALLOC(rc_lboard_t, &preparse.parse);
-      rc_parse_lboard_internal(leaderboard->lboard, memaddr, &preparse.parse);
+      if (leaderboard->lboard)
+        rc_parse_lboard_internal(leaderboard->lboard, memaddr, &preparse.parse);
 
       if (preparse.parse.offset < 0) {
         RC_CLIENT_LOG_WARN_FORMATTED(load_state->client, "Parse error %d processing leaderboard %u", preparse.parse.offset, read->id);
