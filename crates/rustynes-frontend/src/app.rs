@@ -2193,11 +2193,11 @@ impl App {
         self.stage_no_rom_present();
         // Drop the sibling presentation buffers too, so a stale frame can't be
         // re-presented after the ROM is closed.
-        #[cfg(feature = "hd-pack")]
-        {
-            self.present_hd_tiles.clear();
-            self.present_chr_snapshot.clear();
-        }
+        // v3.8.2 (S4.3) — and the pack itself: kept, the next redraw composited
+        // the black picture with no tile sources and panicked, and its music went
+        // on into the next game.
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        self.drop_hd_pack();
         // v3.7.2 — and the title says so, as on a bare launch (it kept the
         // closed game's name before).
         if let Some(gfx) = self.gfx.as_ref() {
@@ -2573,6 +2573,10 @@ impl App {
             emu.perf.clear();
             emu.present_fb.clear();
             emu.present_fb_sub.clear();
+            // v3.8.2 (S4.3) — the last game's HD-pack music stops with it, under
+            // the lock the new console goes in with.
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            emu.drop_hd_pack();
             // v1.7.0 "Forge" D1 — a new ROM starts a fresh session timeline.
             emu.history.clear();
             // v1.7.0 "Forge" H4 — a new ROM starts a fresh lag-frame tally.
@@ -2760,13 +2764,50 @@ impl App {
         raw
     }
 
+    /// Run the HD-pack compositor on the captured frame, for both render
+    /// branches; the size of its picture, or `None` for the stock one. Call it
+    /// with the emulator lock released: this is the heavy part.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn composite_hd_frame(
+        comp: Option<&mut crate::hdpack::HdCompositor>,
+        (picture, tiles): (&[u8], &[rustynes_core::rustynes_ppu::HdTileSource]),
+        chr: &[u8],
+        watched: &crate::hdpack::WatchedMemory,
+        scroll: (i32, i32),
+    ) -> Option<(u32, u32)> {
+        // Both buffers whole, or nothing: with no game there is a black picture
+        // and no tile sources, and the compositor indexes one by the other.
+        let pixels = (NES_W * NES_H) as usize;
+        if tiles.len() != pixels || picture.len() != pixels * 4 {
+            return None;
+        }
+        let comp = comp?;
+        comp.set_frame_scroll(scroll.0, scroll.1);
+        comp.composite(picture, tiles, watched, |addr| {
+            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+        });
+        Some(comp.dimensions())
+    }
+
+    /// v3.8.2 (S4.3) — take the HD pack away, picture and music together. The
+    /// saved per-ROM mapping is not touched.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn drop_hd_pack(&mut self) {
+        self.hd_compositor = None;
+        self.present_hd_tiles.clear();
+        self.present_chr_snapshot.clear();
+        self.emu.lock().drop_hd_pack();
+        // On again if the Builder still records.
+        self.sync_hd_capture();
+    }
+
     /// v1.2.0 beta.2 (Workstream C3) — load the HD-pack configured for the
-    /// current ROM (if any) into a compositor. No-op when no entry is configured
-    /// for the loaded ROM's hash — so the default presentation is byte-identical.
+    /// current ROM (if any) into a compositor, after taking the last game's away.
+    /// With no entry for the loaded ROM's hash the default presentation is
+    /// byte-identical.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn maybe_load_hd_pack_for_rom(&mut self) {
-        self.hd_compositor = None;
-        self.sync_hd_capture();
+        self.drop_hd_pack();
         let key = {
             let guard = self.emu.lock();
             let Some(nes) = guard.nes.as_ref() else {
@@ -2872,8 +2913,7 @@ impl App {
                 )));
             true
         } else {
-            self.hd_compositor = None;
-            self.sync_hd_capture();
+            self.drop_hd_pack();
             self.ui.set_status(crate::ui_shell::StatusMessage::new(
                 "No usable hires.txt rules found in HD pack".to_string(),
                 egui::Color32::from_rgb(230, 90, 90),
@@ -2886,13 +2926,11 @@ impl App {
     /// v1.2.0 C3 — unload the active HD-pack and drop the per-ROM mapping.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn unload_hd_pack(&mut self) {
-        self.hd_compositor = None;
-        self.sync_hd_capture();
+        // v1.6.0 H — the HD-audio mixer too, so the audio path returns to
+        // byte-identical stock output.
+        self.drop_hd_pack();
         let key = {
-            let mut guard = self.emu.lock();
-            // v1.6.0 H — drop the HD-audio mixer so the audio path returns to
-            // byte-identical stock output.
-            guard.hd_audio = None;
+            let guard = self.emu.lock();
             guard
                 .nes
                 .as_ref()
@@ -12444,11 +12482,6 @@ impl ApplicationHandler<AppEvent> for App {
                     // No overlay yet (pre-`resumed`): nothing to render.
                     return;
                 } else if needs_nes {
-                    // v1.2.0 C3 — `(width, height)` of a composited HD-pack frame
-                    // when an HD compositor is active; `None` means the stock
-                    // NES-resolution present path (byte-identical).
-                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let mut hd_dims: Option<(u32, u32)> = None;
                     // v1.7.1 (#154 review) — snapshot ALL HD-composite inputs into
                     // owned locals under a BRIEF lock, then DROP the guard before the
                     // CPU-heavy `comp.composite` runs (the frontend discipline: never
@@ -12572,18 +12605,13 @@ impl ApplicationHandler<AppEvent> for App {
                     // so no `Nes` borrow is held; the `&mut self.hd_compositor` +
                     // `&self.present_*` borrows are disjoint from the emu lock.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(comp) = self.hd_compositor.as_mut() {
-                        let (w, h) = comp.dimensions();
-                        comp.set_frame_scroll(self.present_bg_scroll.0, self.present_bg_scroll.1);
-                        let chr = &self.present_chr_snapshot;
-                        comp.composite(
-                            &self.present_staging,
-                            &self.present_hd_tiles,
-                            &self.present_watched_mem,
-                            |addr| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0),
-                        );
-                        hd_dims = Some((w, h));
-                    }
+                    let hd_dims = Self::composite_hd_frame(
+                        self.hd_compositor.as_mut(),
+                        (&self.present_staging, &self.present_hd_tiles),
+                        &self.present_chr_snapshot,
+                        &self.present_watched_mem,
+                        self.present_bg_scroll,
+                    );
                     // v2.3.0 "Datum II" (perf) — the emulator lock is NOT taken here.
                     // It is acquired below, scoped to phase 1 (the egui UI build, the
                     // only part needing `&mut Nes`) and released before phase 2 (the
@@ -12806,11 +12834,6 @@ impl ApplicationHandler<AppEvent> for App {
                 } else {
                     // Common path: copy the presented framebuffer under a brief
                     // lock, DROP the guard, then encode + present from staging.
-                    // v1.2.0 C3 — `(width, height)` of a composited HD-pack frame
-                    // when an HD compositor is active for the loaded ROM; `None`
-                    // means the stock NES-resolution present path (byte-identical).
-                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let mut hd_dims: Option<(u32, u32)> = None;
                     // v1.5.0 H1 — when the dedicated emu thread is producing AND
                     // this present needs nothing from the live `Nes` beyond the
                     // RGBA framebuffer (no NTSC composite-rt index buffer, no live
@@ -12979,18 +13002,13 @@ impl ApplicationHandler<AppEvent> for App {
                     // off the captured snapshots (framebuffer + tile-source + CHR).
                     // `chr_peek` reads the local snapshot, so no `Nes` borrow is held.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    if let Some(comp) = self.hd_compositor.as_mut() {
-                        let (w, h) = comp.dimensions();
-                        comp.set_frame_scroll(self.present_bg_scroll.0, self.present_bg_scroll.1);
-                        let chr = &self.present_chr_snapshot;
-                        comp.composite(
-                            &self.present_staging,
-                            &self.present_hd_tiles,
-                            &self.present_watched_mem,
-                            |addr| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0),
-                        );
-                        hd_dims = Some((w, h));
-                    }
+                    let hd_dims = Self::composite_hd_frame(
+                        self.hd_compositor.as_mut(),
+                        (&self.present_staging, &self.present_hd_tiles),
+                        &self.present_chr_snapshot,
+                        &self.present_watched_mem,
+                        self.present_bg_scroll,
+                    );
                     // v1.7.0 "Forge" G5 — feed the HD-Pack BUILDER the same
                     // already-captured snapshots (the *native* framebuffer, the
                     // per-pixel tile-source, and the CHR snapshot). Output-only:
@@ -14044,6 +14062,94 @@ mod tests {
         let core = app.emu.lock();
         let nes = core.nes.as_ref().expect("loaded");
         assert_eq!((nes.cpu().pc, nes.cycle()), (pc, cycle), "and ends there");
+    }
+
+    /// Write an 8-pixel-wide RGBA image.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn write_sheet(path: &std::path::Path, rgba: &[u8]) {
+        let rows = u32::try_from(rgba.len() / 32).expect("small");
+        let file = std::fs::File::create(path).expect("created");
+        let mut png = png::Encoder::new(file, 8, rows);
+        png.set_color(png::ColorType::Rgba);
+        png.write_header()
+            .and_then(|mut w| w.write_image_data(rgba))
+            .expect("written");
+    }
+
+    /// An app running nestest with an HD pack and its music on.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn app_with_hd_pack(dir: &std::path::Path) -> super::App {
+        use crate::hd_audio::{HdAudioMixer, HdAudioTrack, TrackKind};
+        std::fs::write(
+            dir.join("hires.txt"),
+            "<ver>106\n<scale>1\n<img>tiles.png\n<tile>0,20,00000000,0,0,1,Y\n",
+        )
+        .expect("hires.txt");
+        write_sheet(&dir.join("tiles.png"), &[255; 8 * 8 * 4]);
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        assert!(app.load_hd_pack_from_path(dir), "the pack loads");
+        let track = HdAudioTrack {
+            kind: TrackKind::Bgm,
+            album: 0,
+            track: 0,
+            pcm: vec![0.5; 64].into(),
+        };
+        let mut core = app.emu.lock();
+        core.hd_audio = HdAudioMixer::new(vec![track], 44_100);
+        assert!(core.hd_audio.is_some());
+        assert!(core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry));
+        core.hd_chr_snapshot = vec![1; 0x2000];
+        drop(core);
+        app
+    }
+
+    /// v3.8.2 (S4.3) — an HD pack belongs to its game: closing the game, opening
+    /// another and a pack that fails to load each drop the picture half and the
+    /// music half together, and the redraw after a close composites nothing.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn an_hd_pack_goes_with_its_game() {
+        let gone = |app: &super::App, when: &str| {
+            assert!(app.hd_compositor.is_none(), "{when}: picture");
+            let core = app.emu.lock();
+            assert!(core.hd_audio.is_none(), "{when}: music");
+            let armed = core.nes.as_ref().is_some_and(Nes::hd_tile_telemetry);
+            assert!(!armed, "{when}: the console's telemetry");
+            assert!(core.hd_chr_snapshot.is_empty(), "{when}: tiles");
+        };
+        let composite = |app: &mut super::App| {
+            super::App::composite_hd_frame(
+                app.hd_compositor.as_mut(),
+                (&app.present_staging, &app.present_hd_tiles),
+                &app.present_chr_snapshot,
+                &app.present_watched_mem,
+                app.present_bg_scroll,
+            )
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let mut app = app_with_hd_pack(dir.path());
+        app.close_rom();
+        // What the redraw does next: the picture is there, the tile sources not.
+        assert_eq!(app.present_staging.len(), 256 * 240 * 4);
+        assert!(app.present_hd_tiles.is_empty());
+        assert_eq!(composite(&mut app), None, "nothing to draw over");
+        gone(&app, "closed");
+
+        // Tile sources that are not a whole picture are never composited.
+        let mut app = app_with_hd_pack(dir.path());
+        app.stage_no_rom_present();
+        app.present_hd_tiles.clear();
+        assert_eq!(composite(&mut app), None);
+
+        // The next game has no pack.
+        app.load_rom_at(&nestest_path(), 0);
+        gone(&app, "switched");
+
+        let mut app = app_with_hd_pack(dir.path());
+        assert!(!app.load_hd_pack_from_path(&dir.path().join("absent")));
+        gone(&app, "failed");
     }
 
     /// v3.7.2 — a test-built `App` has no config destination, and the paths

@@ -628,6 +628,12 @@ other audio preferences.
 
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
 
+A pack belongs to its game, picture and music together (v3.8.2,
+`App::drop_hd_pack`): closing the game, opening another, unloading the pack and a
+pack that fails to load each take both away. The saved mapping from ROM to pack is
+only removed by **Unload**. The compositor runs only on a whole frame of tile
+sources (`App::composite_hd_frame`).
+
 An HD-pack can ship external, studio-quality OGG Vorbis tracks that replace /
 layer over the game's audio — the biggest Mesen2 gap vs ADR 0014. The
 `hires.txt` declares them with `<bgm>album,track,filename` (looping background

@@ -2140,6 +2140,14 @@ impl EmuCore {
         }
     }
 
+    /// v3.8.2 (S4.3) — the pack is gone: its music, and the tile capture with
+    /// what it captured.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub fn drop_hd_pack(&mut self) {
+        self.hd_audio = None;
+        self.set_hd_capture(false);
+    }
+
     /// v1.8.9 — peek the HD-pack HD-audio register file `$4100..=$4106`
     /// (side-effect-free) into the array `apply_registers` expects.
     #[cfg(feature = "hd-pack")]
