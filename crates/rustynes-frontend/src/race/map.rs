@@ -35,7 +35,9 @@ pub const MAX_LIMIT_FRAMES: u32 = 216_000;
 /// Which OAM slots hold the player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SpriteRule {
-    /// Every slot (the fallback with no map).
+    /// None: nothing says which they are (the fallback with no map, ADR 0057).
+    Unknown,
+    /// Every slot ([`GhostMap::whole_screen`]).
     All,
     /// A fixed set, as a bit per slot.
     Fixed(u64),
@@ -201,14 +203,24 @@ fn coord(raw: Option<Vec<u16>>, axis: &str) -> Result<Option<Coord>, String> {
 }
 
 impl GhostMap {
-    /// The map used when a game has none: every sprite of the ghost is drawn,
-    /// at its own screen position.
+    /// The map used when a game has none and the player asked for the ghost's
+    /// whole screen: every sprite of it, enemies too, at its own screen position.
+    /// Right only for a game that does not scroll.
+    #[must_use]
+    pub const fn whole_screen() -> Self {
+        let mut map = Self::fallback();
+        map.sprites = SpriteRule::All;
+        map
+    }
+
+    /// The map used when a game has none: the ghost is not drawn, because nothing
+    /// says which of its sprites are the player (ADR 0057).
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
             name: String::new(),
             rom_sha256: None,
-            sprites: SpriteRule::All,
+            sprites: SpriteRule::Unknown,
             camera_x: None,
             camera_y: None,
             scene: Vec::new(),
@@ -330,6 +342,7 @@ impl GhostMap {
     /// The player's OAM slots, as a bit per slot, under `ram`.
     pub(super) fn slots(&self, ram: &RamSample) -> u64 {
         match self.sprites {
+            SpriteRule::Unknown => 0,
             SpriteRule::All => u64::MAX,
             SpriteRule::Fixed(bits) => bits,
             SpriteRule::Moving { offset, count, .. } => {

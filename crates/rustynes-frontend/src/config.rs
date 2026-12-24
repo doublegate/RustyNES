@@ -409,8 +409,8 @@ pub struct FdsConfig {
     pub bios_path: Option<PathBuf>,
 }
 
-/// Ghost racing (v3.8.0, `T-GHOST-RACE`): the online half's two settings.
-/// Local racing needs none.
+/// Ghost racing (v3.8.0, `T-GHOST-RACE`): the online half's two settings, and how
+/// a game with no ghost map is shown.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RaceConfig {
     /// Contact the hosted service for the daily challenge, shared races and
@@ -422,6 +422,10 @@ pub struct RaceConfig {
     /// nothing is filled in from the system.
     #[serde(default)]
     pub display_name: String,
+    /// For a game with no ghost map, draw every sprite of the ghost's screen, enemies
+    /// too, instead of no ghost (v3.8.2, ADR 0057). Off by default.
+    #[serde(default)]
+    pub whole_screen: bool,
 }
 
 /// Netplay (v2.3.0) configuration — only the last-used host port + join

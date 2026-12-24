@@ -132,8 +132,10 @@ are made: about a sixth of a second, up to the first checkpoint, and two seconds
 ## Ghost maps
 
 Nothing in the console says which sprites are the player. A **ghost map** does.
-Without one, every sprite of the ghost is drawn at its own screen position, which
-suits a game that does not scroll.
+Without one the ghost is not drawn ([ADR 0057](adr/0057-an-unknown-player-is-not-drawn.md));
+the race, its clock and its result are the same. **Show its whole screen** draws
+every sprite of it at its own screen position, enemies too, which suits only a game
+that does not scroll. Until v3.8.2 that was what a game without a map showed.
 
 Put a map at `<data directory>/ghost-maps/<ROM hash>.toml` to have it found
 automatically, or load one for the session with **Load map...**. This is the map

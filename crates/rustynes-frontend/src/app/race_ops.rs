@@ -321,10 +321,13 @@ impl App {
     }
 
     fn race_map(&self) -> Arc<GhostMap> {
-        self.race_ui
-            .map
-            .clone()
-            .unwrap_or_else(|| Arc::new(GhostMap::fallback()))
+        self.race_ui.map.clone().unwrap_or_else(|| {
+            Arc::new(if self.config.race.whole_screen {
+                GhostMap::whole_screen()
+            } else {
+                GhostMap::fallback()
+            })
+        })
     }
 
     fn race_say(&mut self, text: impl Into<String>) {
@@ -634,6 +637,13 @@ impl App {
             return;
         }
         match req {
+            RaceRequest::WholeScreen(on) => {
+                self.config.race.whole_screen = on;
+                self.save_config_or_warn();
+                if self.emu.lock().race.is_active() {
+                    self.race_say("Restart the race to see the change");
+                }
+            }
             RaceRequest::Open => {}
             RaceRequest::Record => {
                 if let Some(setup) = self.race_from_power_on() {
@@ -855,6 +865,7 @@ impl App {
             status,
             hz,
             map: u.map.as_ref().map(|m| m.name.clone()),
+            whole_screen: self.config.race.whole_screen,
             goal: goal.unwrap_or_default(),
             kept: u
                 .kept

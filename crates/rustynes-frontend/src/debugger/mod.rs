@@ -581,7 +581,7 @@ pub fn detached_window_meta(id: &'static str) -> (&'static str, (u32, u32)) {
         "audio_mixer" => ("Audio Mixer", (400, 520)),
         "input_display" => ("Input Display", (560, 320)),
         "replay" => ("Replay", (380, 360)),
-        "ghost_race" => ("Ghost Race", (440, 560)),
+        "ghost_race" => ("Ghost Race", (440, 600)),
         "cheat" => ("Cheats", (460, 440)),
         "game_db" => ("Game Database", (560, 480)),
         "rom_info" => ("ROM Info", (520, 520)),
