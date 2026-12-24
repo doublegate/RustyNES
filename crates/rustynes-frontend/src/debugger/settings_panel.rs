@@ -381,6 +381,7 @@ pub fn show(
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(crate::t!(SetSaveToConfig)).clicked() {
+                    // Native-only like this whole `show`; wasm32 has its own.
                     crate::after_ui::save_config_and_tell(&state.replies.save);
                 }
             });

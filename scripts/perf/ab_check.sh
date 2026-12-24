@@ -63,7 +63,8 @@
 # contain it. The frontend set is the slow one: two builds of the whole program
 # with the release profile, a quarter of an hour each or more.
 #
-# `--set` picks one. Any of `--package`, `--target`, `--features` and
+# `--set` picks one. `--bench` alone measures the sets whose bench has such rows:
+# `frontend` for its own, `core` and `shipped` for `full_frame`'s. Any of `--package`, `--target`, `--features` and
 # `--both-features` describes a single measurement of its own, as before.
 #
 # CPU pinning (`taskset`) is applied when available: measured on this project's
@@ -133,7 +134,10 @@ if [[ -n "${SET}" && "${OWN}" == 1 ]]; then
     exit 2
 fi
 case "${SET}" in
-    "") if [[ "${OWN}" == 1 ]]; then SETS=(own); else SETS=(core shipped frontend); fi ;;
+    "") if [[ "${OWN}" == 1 ]]; then SETS=(own); elif [[ -z "${BENCH_FILTER}" ]]; then SETS=(core shipped frontend)
+        # A filter names rows of one bench. Do not spend half an hour building the other.
+        elif [[ "${BENCH_FILTER}" =~ frontend|turn_|race_ ]]; then SETS=(frontend)
+        else SETS=(core shipped); fi ;;
     core|shipped|frontend) SETS=("${SET}") ;;
     *) echo "unknown set: ${SET} (core, shipped or frontend)" >&2; exit 2 ;;
 esac

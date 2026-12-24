@@ -251,6 +251,12 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
+    /// Drop what earlier tests left. With `--test-threads=1` they all run on one
+    /// thread, and the queue is the thread's.
+    fn nothing_queued() {
+        drop(QUEUE.take());
+    }
+
     fn no_save() -> Result<(), String> {
         panic!("nobody asked for a save")
     }
@@ -261,6 +267,7 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "macos", ignore = "the chooser is inline there")]
     fn the_game_runs_while_a_chooser_is_open() {
+        nothing_queued();
         let emu = crate::emu::EmuHandle::new(crate::emu::EmuCore::new());
         let reply = Reply::<u32>::default();
         let (opened, is_open) = channel();
@@ -301,6 +308,7 @@ mod tests {
 
     #[test]
     fn writes_are_done_in_order_and_the_config_once() {
+        nothing_queued();
         let done = Arc::new(Mutex::new(Vec::new()));
         let (a, b) = (Reply::<u32>::default(), Reply::<u32>::default());
         let (first, second) = (Reply::default(), Reply::default());
@@ -342,6 +350,7 @@ mod tests {
     /// Work that never answers leaves a button that can be pressed again.
     #[test]
     fn a_job_that_dies_frees_its_button() {
+        nothing_queued();
         let reply = Reply::<u32>::default();
         reply.ask(|| 1);
         drop(QUEUE.take());
@@ -365,7 +374,10 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src.join("ui_shell.rs"), src.join("save_states_ui.rs")];
         for entry in std::fs::read_dir(src.join("debugger")).expect("there") {
-            files.push(entry.expect("readable").path());
+            let path = entry.expect("readable").path();
+            if path.extension().is_some_and(|x| x == "rs") {
+                files.push(path);
+            }
         }
         assert!(files.len() > 40, "{} files", files.len());
         let mut found = Vec::new();

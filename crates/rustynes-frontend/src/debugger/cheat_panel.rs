@@ -188,7 +188,8 @@ pub fn show(
     // stays byte-identical. Persistence still only fires on an actual change.
     resync_nes(state, nes);
     // v3.8.2: the write itself waits for the pass to end, which can hold the
-    // emulator lock, and its outcome is here on the next one.
+    // emulator lock, and its outcome is here on the next one. No `cfg` is needed:
+    // this whole `show` is native-only, and wasm32 has its own below.
     match state.saved.take() {
         Some(Ok(())) => state.save_error.clear(),
         Some(Err(e)) => state.save_error = crate::tf!(CheatNotSaved, e),

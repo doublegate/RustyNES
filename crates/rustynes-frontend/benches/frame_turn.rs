@@ -296,6 +296,9 @@ fn bench_race(
         },
     );
     group.bench_function("turn_race", |b| b.iter_custom(|n| row.time(n, &race)));
+    // Its core still has a race on, and with it a ghost's thread, which must not
+    // run beside the one the next row times.
+    drop(row);
     println!("reached: {drawn} race turns with the ghost drawn ({late} late, not timed)");
 
     let mut blocks = 0u64;

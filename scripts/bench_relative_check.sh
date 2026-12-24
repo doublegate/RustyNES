@@ -259,7 +259,9 @@ export CARGO_TARGET_DIR
 export CRITERION_HOME="${CARGO_TARGET_DIR}/criterion"
 
 # Build one side's bench of one set and print the path of the binary cargo named.
-# `cargo` itself, or the selftest's stub.
+# `cargo` itself, or the selftest's stub. The compiler's messages go to stderr as
+# usual (`json-render-diagnostics`): with plain `json` they are lines on stdout,
+# which the filter below drops, and a bench that does not build fails in silence.
 #
 # The frontend is built without LTO and debug info. With the release profile its
 # library, its binary (cargo builds a package's binaries for its benches) and the
@@ -279,7 +281,7 @@ build_bench() {
                 CARGO_PROFILE_BENCH_DEBUG=false
         fi
         CARGO_TARGET_DIR="${target}" "${BENCH_STUB_CARGO:-cargo}" bench \
-            -p "${package}" ${args[@]+"${args[@]}"} --bench "${bench}" --no-run --message-format=json
+            -p "${package}" ${args[@]+"${args[@]}"} --bench "${bench}" --no-run --message-format=json-render-diagnostics
     ) | python3 -c '
 import json, sys
 exe = None
@@ -289,7 +291,7 @@ for line in sys.stdin:
     except ValueError:
         continue
     if m.get("reason") == "compiler-artifact" and m.get("executable") \
-            and m["target"]["name"] == sys.argv[1]:
+            and m["target"]["name"] == sys.argv[1] and "bench" in m["target"]["kind"]:
         exe = m["executable"]
 if exe is None:
     sys.exit(f"bench_relative_check: cargo named no executable for bench {sys.argv[1]}")
@@ -301,7 +303,7 @@ print(exe)
 check_two_builds() {
     local name="$1" package="$2" base_exe="$3" head_exe="$4" base_dir head_dir bad=0
     base_dir="$(cd "${work_dir}/base" && pwd -P)/crates/${package}"
-    head_dir="$(pwd -P)/crates/${package}"
+    head_dir="$(cd "${repo_root}" && pwd -P)/crates/${package}"
     grep -aqF -- "${base_dir}" "${base_exe}" || { echo "FAIL: ${name}: the BASE binary was not built from the base worktree"; bad=1; }
     grep -aqF -- "${head_dir}" "${head_exe}" || { echo "FAIL: ${name}: the HEAD binary was not built from this checkout"; bad=1; }
     cmp -s "${base_exe}" "${head_exe}" && { echo "FAIL: ${name}: the BASE and HEAD binaries are the same file contents"; bad=1; }
@@ -522,10 +524,19 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     echo "    Only the second A/B decides: a real regression is slow on both."
     bench_both "_retry"
     compare_ab "_retry"
+    # Only the rows that failed the first A/B are on trial here, so only noise on
+    # one of them counts: a noisy ghost row must not turn a quiet, passing rerun of
+    # another into a failure (v3.8.2; Antigravity on #835).
+    on_trial_noisy=0
+    for id in ${noisy[@]+"${noisy[@]}"}; do
+        for was in ${first_failed[@]+"${first_failed[@]}"}; do
+            [[ "${was}" == "${id} "* ]] && on_trial_noisy=1
+        done
+    done
     # A contended rerun is not a pass, and it does not overturn the first A/B
     # either: only a quiet rerun can clear a failure, so the first verdict
     # stands and the gate fails (Antigravity on #808, rounds 1 and 5).
-    if (( rc == 0 && contended )); then
+    if (( rc == 0 && on_trial_noisy )); then
         note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
         echo "FAIL: ${note}."
         rc=1

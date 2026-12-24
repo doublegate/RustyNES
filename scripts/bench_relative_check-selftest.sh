@@ -88,7 +88,8 @@ for id in ${ids}; do
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
-    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" ]]; then
+    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
+        && "${name}" == *"_${STUB_NOISY_SET:-}"* ]]; then
         # Ten one-iteration samples spread +-30 % around the mean: a robust
         # CV far above the 3.33 % default, and no sample outside fences that
         # wide, so only the CV marks the run contended.
@@ -129,8 +130,8 @@ else
     chmod +x "${exe}"
     [[ "${STUB_SAME:-}" != "same-file" ]] || cp -p "${exe}" "${STUB_SAME_AS}"
 fi
-echo '{"reason":"compiler-artifact","target":{"name":"rustynes_core"},"executable":null}'
-printf '{"reason":"compiler-artifact","target":{"name":"%s"},"executable":"%s"}\n' "${bench}" "${exe}"
+echo '{"reason":"compiler-artifact","target":{"name":"rustynes_core","kind":["lib"]},"executable":null}'
+printf '{"reason":"compiler-artifact","target":{"name":"%s","kind":["bench"]},"executable":"%s"}\n' "${bench}" "${exe}"
 STUB
 export STUB_BENCH="${scratch}/bench-stub" STUB_SAME_AS="${scratch}/first-built"
 # A scratch file in /tmp keeps its mode bits, unlike a tracked one here.
@@ -307,6 +308,30 @@ sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
 sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
     "NOTE: frontend: the base has no bench 'frame_turn'" \
     "rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;"
+# One slow first run of `core`, a quiet rerun of it, and noise on another set: the
+# noise is not on the row on trial, so the rerun clears it. Noise on that row does not.
+noise_case() {
+    local name="$1" noisy_set="$2" want_rc="$3" want_text="$4" rc
+    rm -rf "${scratch}/target"
+    set +e
+    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_RETRY_NOISY=1 STUB_NOISY_SET="${noisy_set}" \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=4500000 STUB_HEAD_RETRY_NS=4000000 \
+        bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out"; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out"
+        fail=$((fail + 1))
+    fi
+}
+noise_case noise_on_another_row_does_not_undo_a_rerun frontend 0 "the rerun of both commits passed"
+noise_case noise_on_the_row_on_trial_does core 1 "the rerun of both commits was too noisy to decide"
 if BENCH_SETS="core nonsense" bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/sets.out" 2>&1; then
     echo "FAIL an_unknown_set_is_refused"; fail=$((fail + 1))
 else

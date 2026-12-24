@@ -2320,6 +2320,10 @@ impl DebuggerOverlay {
         // v3.4.0 — RA hardcore: close every forbidden window before any of
         // them can render (see `close_hardcore_forbidden_panels`).
         self.close_hardcore_forbidden_panels();
+        // v3.8.2 — a window opened since the last pass is settled before it draws,
+        // so that the Memory window never shows access counts from before it was
+        // closed; the ones closed in this pass are settled at its end.
+        self.settle_recordings(nes);
         // v1.7.0 "Forge" beta.5 (#55) — `root_ui` is now read-only here: with the
         // `debugger_top` toolbar panel removed, the chip windows all render via
         // `ctx` (floating windows), so only the context handle is needed.
@@ -3705,7 +3709,7 @@ mod tests {
         ] {
             let body = production_fn_body(name);
             let at = body
-                .find("self.settle_recordings(nes)")
+                .rfind("self.settle_recordings(nes)")
                 .unwrap_or_else(|| panic!("`{name}` does not settle the recordings"));
             // After the last window that owns one, so a click on its close box is
             // settled in the pass that saw it.
@@ -3715,6 +3719,9 @@ mod tests {
             assert!(shown.is_none_or(|s| s < at), "`{name}` settles too early");
         }
         assert!(production_fn_body("wants_emu_pump").contains("self.recordings.owed("));
+        // And before any chip window draws, so a reopened one shows nothing stale.
+        let chips = production_fn_body("chip_panels");
+        assert!(chips.find("self.settle_recordings(nes)") < chips.find("if self.show_"));
     }
 
     /// v3.4.0 (`T-RA-HARDCORE`) — RA hardcore forbids "memory editors,

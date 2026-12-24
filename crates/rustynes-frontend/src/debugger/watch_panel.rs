@@ -332,13 +332,13 @@ impl WatchPanelState {
     /// Purely observational: it only *reads* `nes`, exactly like the Lua
     /// `onExec` / `onRead` / `onWrite` replay (ADR 0010).
     pub fn pump(&mut self, nes: &mut Nes) {
+        if !self.active() {
+            return;
+        }
         // The logs for the NEXT frame are switched by the overlay, for all its
         // readers at once (`DebuggerOverlay::log_needs`, v3.8.2).
         let want_exec = self.needs_exec_log();
         let want_access = self.needs_access_log();
-        if !self.active() {
-            return;
-        }
 
         // Snapshot end-of-frame machine state + the frame's logs once (owned),
         // so the single `ReplayCtx` can hold the `&mut Nes` for the duration.
