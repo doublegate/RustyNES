@@ -218,3 +218,18 @@ under `src/client/`), so expect the paths to change.
 - **Test:** `src/regressions.rs`: `replies_to_unlocks_are_freed` (glibc only;
   the leaderboard half has no test).
 - **Drop it when:** the release contains the commit.
+
+
+### 0010-rcheevos-584-free-ping-and-avatar-requests.patch
+
+- **Upstream:**
+  [#584](https://github.com/RetroAchievements/rcheevos/pull/584), commit
+  `094616b`, by Wonseok Oh: "destroy ping and avatar url requests after use".
+- **Files:** `src/rapi/rc_api_common.c`, `src/rc_client.c`
+- **Why:** the request of the ping, sent every two minutes of play, and the
+  one that builds an avatar address were never freed. As in 0009, only a
+  request longer than the record's own buffer leaked, which a ping with a rich
+  presence text can be.
+- **Test:** none: the ping runs on a two-minute clock. Checked with a leak
+  sanitizer: 20 pings leaked 20 buffers before, and none after.
+- **Drop it when:** the release contains the commit.

@@ -1,0 +1,42 @@
+diff --git a/src/rapi/rc_api_common.c b/src/rapi/rc_api_common.c
+index f425a557c9b0..772c72872f60 100644
+--- a/src/rapi/rc_api_common.c
++++ b/src/rapi/rc_api_common.c
+@@ -1634,6 +1634,8 @@ int rc_api_init_fetch_image_request_hosted(rc_api_request_t* request, const rc_a
+ const char* rc_api_build_avatar_url(rc_buffer_t* buffer, uint32_t image_type, const char* image_name) {
+   rc_api_fetch_image_request_t image_request;
+   rc_api_request_t request;
++  /* RustyNES patch 0010: rcheevos #584 (094616b) */
++  const char* url = NULL;
+   int result;
+ 
+   memset(&image_request, 0, sizeof(image_request));
+@@ -1641,8 +1643,11 @@ const char* rc_api_build_avatar_url(rc_buffer_t* buffer, uint32_t image_type, co
+   image_request.image_name = image_name;
+ 
+   result = rc_api_init_fetch_image_request(&request, &image_request);
+-  if (result == RC_OK)
+-    return rc_buffer_strcpy(buffer, request.url);
++  /* RustyNES patch 0010: rcheevos #584 (094616b) */
++  if (result == RC_OK) {
++    url = rc_buffer_strcpy(buffer, request.url);
++    rc_api_destroy_request(&request);
++  }
+ 
+-  return NULL;
++  return url;
+ }
+diff --git a/src/rc_client.c b/src/rc_client.c
+index 9248417f00e0..19a5d124ae1e 100644
+--- a/src/rc_client.c
++++ b/src/rc_client.c
+@@ -5831,6 +5831,9 @@ static void rc_client_ping(rc_client_scheduled_callback_data_t* callback_data, r
+     else {
+       client->callbacks.server_call(&request, rc_client_ping_callback, client, client);
+     }
++
++    /* RustyNES patch 0010: rcheevos #584 (094616b) */
++    rc_api_destroy_request(&request);
+   }
+ 
+   callback_data->when = now + 120 * 1000;
