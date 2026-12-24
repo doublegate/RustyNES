@@ -58,17 +58,11 @@ fn expected(scene: &Scene, limit: usize) -> Vec<Expected> {
     };
     // Line 0 shows no sprites: nothing is evaluated for it.
     for y in 1..240u16 {
+        // The whole line, its last pixel included: at X = 255 the core lost the
+        // sprites whose unit the next line did not use, until v3.8.2.
         let line: Vec<(usize, &[u8])> = in_range(y).take(limit).collect();
-        // The core commits the next line's sprite count on dot 256, before it
-        // draws that dot's pixel, X = 255: a hardware slot the next line does
-        // not use is gone by then. This is a description of the picture as it
-        // is, not a rule of the hardware; the owners must follow the picture.
-        let next_line = in_range(y + 1).take(8).count();
         for x in 0..=255u8 {
-            let hit = line.iter().enumerate().find_map(|(slot, &(n, s))| {
-                if x == 255 && (next_line..8).contains(&slot) {
-                    return None;
-                }
+            let hit = line.iter().find_map(|&(n, s)| {
                 let col = x.checked_sub(s[3]).filter(|c| *c < 8)?;
                 let row = y - (u16::from(s[0]) + 1);
                 let (bits, addr) = texel(&scene.chr, tall, s[1], s[2], row, col);
