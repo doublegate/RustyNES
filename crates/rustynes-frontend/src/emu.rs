@@ -864,7 +864,7 @@ pub struct EmuCore {
     /// PPU's own HD telemetry (no cost when no pack is active). Written only by
     /// [`Self::set_hd_capture`], which keeps the console's arm flag with it.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    pub hd_capture: bool,
+    hd_capture: bool,
     /// v1.7.0 "Forge" Workstream D1 — the scrubbable-session `HistoryViewer`: a
     /// per-frame input log + periodic start-anchors recorded in lock-step with
     /// the rewind ring, used to scrub the timeline and export the last N seconds

@@ -3166,6 +3166,19 @@ impl Ppu {
         };
     }
 
+    /// The byte of secondary OAM at `sec_idx` was overwritten by something other
+    /// than a copy: its slot is nobody's. If it is one that the copy in progress
+    /// has already written, neither will the slot be when that copy ends.
+    #[cfg(feature = "debug-hooks")]
+    #[inline]
+    const fn note_secondary_overwrite(&mut self, sec_idx: usize) {
+        let copied = self.sprite_eval_sec_idx as usize;
+        if sec_idx < copied && sec_idx >> 2 == copied >> 2 {
+            self.owner_copying = crate::provenance::SPRITE_OWNER_UNKNOWN;
+        }
+        self.owner_secondary[(sec_idx >> 2) & 7] = crate::provenance::SPRITE_OWNER_UNKNOWN;
+    }
+
     /// `slot`'s shifters have just been loaded: they carry the owner of the
     /// secondary-OAM bytes the fetch read. Not called for a slot that loads
     /// nothing, which keeps what its shifters held, and so its owner.
@@ -6740,8 +6753,7 @@ impl Ppu {
                         self.secondary_oam[idx] = 0xFF;
                         #[cfg(feature = "debug-hooks")]
                         {
-                            self.owner_secondary[idx >> 2] =
-                                crate::provenance::SPRITE_OWNER_UNKNOWN;
+                            self.note_secondary_overwrite(idx);
                         }
                     }
                 }
@@ -7154,7 +7166,7 @@ impl Ppu {
             // holds a byte of another sprite.
             #[cfg(feature = "debug-hooks")]
             if index != 0 {
-                self.owner_secondary[index >> 2] = crate::provenance::SPRITE_OWNER_UNKNOWN;
+                self.note_secondary_overwrite(index);
             }
         }
         self.oam_corruption_pending = false;
@@ -9146,6 +9158,27 @@ mod tests {
         assert!(!ppu.owner_cut);
     }
 
+    /// v3.8.2 (S2.1): a reset keeps the evaluation latch and secondary OAM, so it
+    /// keeps what is known of where they came from. A copy it interrupts goes on
+    /// when rendering returns, from the byte due next or from another.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn a_reset_keeps_the_owner_side_band_with_its_bytes() {
+        for (resume, owner) in [(69, 1), (77, crate::provenance::SPRITE_OWNER_UNKNOWN)] {
+            let mut ppu = ppu_after_dot0(0, &[(0, 0xF0), (4, 8), (8, 8)]);
+            run_dots(&mut ppu, 65, 68);
+            let kept = (ppu.sprite_eval_read_latch, ppu.secondary_oam);
+            ppu.reset();
+            assert_eq!(kept, (ppu.sprite_eval_read_latch, ppu.secondary_oam));
+            ppu.scanline = 10;
+            if owner != 1 {
+                ppu.sprite_eval_n = 2; // as if evaluation had moved on
+            }
+            run_dots(&mut ppu, resume, 256);
+            assert_eq!(ppu.owner_secondary[0], owner);
+        }
+    }
+
     /// Both were `const` before v3.8.2, and a caller may rely on it.
     #[test]
     fn reset_and_adopt_settings_stay_const() {
@@ -9280,6 +9313,34 @@ mod tests {
         ppu.oam_corruption_index = 5;
         ppu.process_oam_corruption();
         assert_eq!(ppu.owner_secondary[..3], [0, UNKNOWN, 2]);
+        // The same in the middle of a copy: entry 1's Y and tile are in, and the
+        // rest follow. A byte already copied is lost, so the slot is nobody's; one
+        // still to come is written over the damage, so the slot is entry 1's.
+        let lost = [(1, [UNKNOWN, 1]), (4, [0, UNKNOWN]), (5, [0, UNKNOWN])];
+        let mended = [(6, [0, 1]), (7, [0, 1]), (9, [0, 1])];
+        for (index, owners) in lost.into_iter().chain(mended) {
+            let mut ppu = ppu_after_dot0(0, &[y(0), y(1)]);
+            run_dots(&mut ppu, 65, 76);
+            ppu.oam_corruption_index = index;
+            ppu.process_oam_corruption();
+            run_dots(&mut ppu, 77, 256);
+            assert_eq!(ppu.owner_secondary[..2], owners, "byte {index}");
+        }
+
+        // And by a clear: rendering stops there and starts on the next line after
+        // its dot 0, clears the tile, and OAMADDR points at the byte due next.
+        let mut ppu = ppu_after_dot0(0, &[y(0)]);
+        run_dots(&mut ppu, 65, 68);
+        run_dots(&mut ppu, 3, 64);
+        ppu.oam_addr = 2;
+        run_dots(&mut ppu, 65, 256);
+        assert_eq!(ppu.secondary_oam[..2], [8, 0xFF]);
+        assert_eq!(ppu.owner_secondary[0], UNKNOWN);
+
+        ppu = ppu_after_dot0(0, &[y(0), y(1), y(2)]);
+        run_dots(&mut ppu, 65, 256);
+        ppu.oam_corruption_index = 5;
+        ppu.process_oam_corruption();
         ppu.oam_corruption_index = 0; // byte 0 onto itself
         ppu.process_oam_corruption();
         assert_eq!(ppu.owner_secondary[..3], [0, UNKNOWN, 2]);

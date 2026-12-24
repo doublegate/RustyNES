@@ -338,7 +338,8 @@ const CHIPS: &[Chip] = &[
                 "owner_eval_src",
                 "output-only: v3.8.2 sprite-owner side band (`debug-hooks`): where the \
                  evaluation latch was read from. Never read by emulation; set to unknown on \
-                 power-cycle and both restore paths (`Ppu::clear_sprite_owners`)",
+                 power-cycle and by `Ppu::restore` itself, so by every restore \
+                 (`Ppu::clear_sprite_owners`)",
             ),
             (
                 "owner_secondary",

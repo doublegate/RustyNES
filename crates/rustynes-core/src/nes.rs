@@ -3280,7 +3280,6 @@ impl Nes {
         {
             self.bus.ppu.clear_write_attribution();
             self.bus.ppu.clear_pixel_provenance();
-            self.bus.ppu.clear_sprite_owners();
             // v2.3.7 — the audio register attribution is the same kind of claim
             // about the same replaced timeline: a restored state's APU registers
             // were not written by any instruction this session executed, so

@@ -209,6 +209,14 @@ fn every_sprite_pixel_names_its_oam_entry() {
                 );
             }
 
+            // The capture alone, as a race runs it: one arm flag of the two.
+            let mut alone = console(&scene, no_limit);
+            alone.set_fast_dotloop(fast);
+            alone.set_sprite_owner_capture(true);
+            alone.run_frame();
+            assert!(alone.pixel_provenance().is_none());
+            assert_pixels(owners(&alone), &pixels(&want), &format!("{what}, alone"));
+
             let prov = nes.pixel_provenance().expect("armed");
             let mut drawn = want.iter().peekable();
             // Line 0 already holds pixels of the next frame; it has no sprites.
@@ -372,4 +380,19 @@ fn a_capture_begun_in_mid_picture_says_so() {
     nes.put_provenance(stash);
     nes.run_frame();
     assert_pixels(owners(&nes), &want, "only this picture");
+}
+
+/// `bus_mut().restore` is public too, and does not go through `Nes::restore`.
+#[test]
+fn a_restore_of_the_bus_alone_forgets_too() {
+    let scene = random_scene(10, 0);
+    let mut nes = console(&scene, false);
+    nes.set_sprite_owner_capture(true);
+    let state = nes.bus().snapshot([0; 6]);
+    nes.run_frame();
+    assert!(owners(&nes).len() > 100);
+    nes.bus_mut().restore(&state).expect("its own state");
+    let frame = nes.sprite_owner_frame().expect("still armed");
+    assert!(!frame.is_whole());
+    assert_eq!(frame.pixels(), []);
 }

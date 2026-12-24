@@ -29,20 +29,26 @@ pub fn console<E>(made: Result<Nes, E>) -> Result<Nes, E> {
 mod tests {
     use std::path::Path;
 
-    /// Files whose consoles are installed through `EmuCore::set_nes` or
+    /// Files, by path below `src/`, whose consoles are installed through `EmuCore::set_nes` or
     /// `set_dual`, which switch them, or that build for the browser only, where
     /// there is no HD pack.
     const INSTALLED: [&str; 4] = ["app.rs", "emu.rs", "wasm.rs", "canvas_dual.rs"];
 
-    fn visit(dir: &Path, bare: &mut Vec<String>, wrapped: &mut usize) {
+    /// Every way to make a console, or the two of a cabinet.
+    const CONSTRUCTORS: [&str; 3] = ["Nes::from_", "Emu::from_", "VsDualSystem::from_"];
+
+    fn visit(src: &Path, dir: &Path, bare: &mut Vec<String>, wrapped: &mut usize) {
         for entry in std::fs::read_dir(dir).expect("the source directory") {
             let path = entry.expect("an entry").path();
             if path.is_dir() {
-                visit(&path, bare, wrapped);
+                visit(src, &path, bare, wrapped);
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if !name.ends_with(".rs") || INSTALLED.contains(&&*name) || name == "hdpack_off.rs" {
+            let below = path.strip_prefix(src).expect("a path below `src/`");
+            if below.extension().is_none_or(|e| e != "rs")
+                || INSTALLED.iter().any(|f| below == Path::new(f))
+                || below == Path::new("hdpack_off.rs")
+            {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("a source file");
@@ -52,7 +58,7 @@ mod tests {
                 .filter(|l| !l.trim_start().starts_with("//"))
                 .flat_map(str::split_whitespace)
                 .collect();
-            for (at, _) in code.match_indices("Nes::from_") {
+            for (at, _) in CONSTRUCTORS.iter().flat_map(|c| code.match_indices(c)) {
                 if code[..at].ends_with("hdpack_off::console(") {
                     *wrapped += 1;
                 } else {
@@ -70,7 +76,7 @@ mod tests {
     fn every_tool_console_goes_through_here() {
         let (mut bare, mut wrapped) = (Vec::new(), 0);
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        visit(&src, &mut bare, &mut wrapped);
+        visit(&src, &src, &mut bare, &mut wrapped);
         assert_eq!(bare, [""; 0], "made without `hdpack_off::console`");
         assert!(wrapped >= 15, "the scan sees them: {wrapped}");
     }

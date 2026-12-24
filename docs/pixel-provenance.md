@@ -291,7 +291,7 @@ Everything else is `SPRITE_OWNER_UNKNOWN`, never the nearest entry:
 | OAMADDR a multiple of four, not zero | The entry's own number (the first one is what the PPU treats as sprite 0) |
 | The overflow search's diagonal reads | None: the search sets a flag and copies nothing, so it draws nothing |
 | OAM written, decayed or corrupted after evaluation | The entry evaluated, with the bytes it had then |
-| Secondary OAM overwritten (row corruption, or a clear cut short by a `$2001` write) | Unknown for that slot |
+| Secondary OAM overwritten (row corruption, or a clear cut short by a `$2001` write) | Unknown for that slot, unless a copy in progress has yet to write that byte |
 | Rendering switched off between a read and its write | Unknown, when the byte written is no longer the next one, or when the copy never reaches its fourth byte |
 | Sprite fetch frozen by "OAM2 Overflowed" | Unknown: every byte is secondary OAM's first |
 | A sprite left in the shifters, since rendering was off when the next was due | Keeps its number |
