@@ -241,7 +241,7 @@ pub enum PixelLayer {
 /// [`PixelProvenance::sprite_slot`] when no sprite won the pixel.
 pub const SPRITE_SLOT_NONE: u8 = 0xFF;
 
-/// [`PixelProvenance::sprite_owner`] when no sprite won the pixel.
+/// [`PixelProvenanceFrame::sprite_owner`] when no sprite won the pixel.
 pub const SPRITE_OWNER_NONE: u8 = 0xFF;
 
 /// The owner of a sprite pixel whose primary OAM entry cannot be established.
@@ -316,22 +316,11 @@ pub struct PixelProvenance {
     /// Sprite slot of the winning sprite, or [`SPRITE_SLOT_NONE`].
     ///
     /// `0..=7` is the secondary-OAM slot for the scanline, **not** the primary
-    /// OAM sprite number, which is [`Self::sprite_owner`]. `8..=63` is one of
+    /// OAM sprite number, which is [`PixelProvenanceFrame::sprite_owner`]. `8..=63` is one of
     /// the extra sprites of `Ppu::set_sprite_limit_disabled`, in the order they
     /// were fetched; those have no secondary-OAM slot. Until v3.8.2 an extra
     /// sprite reported slot 0, and slot 0's pattern address with it.
     pub sprite_slot: u8,
-    /// v3.8.2 — which of the 64 primary OAM entries drew the winning sprite
-    /// pixel, [`SPRITE_OWNER_UNKNOWN`] when that cannot be established, or
-    /// [`SPRITE_OWNER_NONE`] when no sprite won.
-    ///
-    /// The hardware keeps no such number: evaluation copies bytes from primary
-    /// to secondary OAM and forgets where they came from. The PPU model carries
-    /// it beside those bytes for telemetry alone. It names the entry as it was
-    /// when it was EVALUATED, on the line before the one it draws; OAM may hold
-    /// something else by the time a caller looks. [`SpriteOwnerPixel::owner`]
-    /// lists the corner cases.
-    pub sprite_owner: u8,
     /// `true` when the winning sprite had front priority over the background.
     pub sprite_front: bool,
     /// `true` when sprite 0 contributed an opaque pixel here — the condition the
@@ -374,17 +363,22 @@ pub const SCREEN_H: usize = crate::SCREEN_HEIGHT;
 #[derive(Clone, Debug)]
 pub struct PixelProvenanceFrame {
     pixels: Box<[PixelProvenance]>,
+    /// See [`Self::sprite_owner`]. Beside the records rather than in them:
+    /// [`PixelProvenance`] is a plain struct a caller may build or take apart
+    /// field by field, so a new field in it would be a breaking change.
+    owners: Box<[u8]>,
 }
 
 impl PixelProvenanceFrame {
     /// Heap cost of one armed frame, in bytes.
-    pub const HEAP_BYTES: usize = SCREEN_W * SCREEN_H * size_of::<PixelProvenance>();
+    pub const HEAP_BYTES: usize = SCREEN_W * SCREEN_H * (size_of::<PixelProvenance>() + 1);
 
     /// Allocate a cleared frame.
     #[must_use]
     pub fn new() -> Self {
         Self {
             pixels: vec![PixelProvenance::default(); SCREEN_W * SCREEN_H].into_boxed_slice(),
+            owners: vec![SPRITE_OWNER_NONE; SCREEN_W * SCREEN_H].into_boxed_slice(),
         }
     }
 
@@ -397,6 +391,32 @@ impl PixelProvenanceFrame {
             return None;
         }
         Some(self.pixels[y * SCREEN_W + x])
+    }
+
+    /// v3.8.2 — which of the 64 primary OAM entries drew the sprite that won
+    /// screen pixel `(x, y)`; [`SPRITE_OWNER_UNKNOWN`] when that cannot be
+    /// established, [`SPRITE_OWNER_NONE`] when no sprite won or nothing is
+    /// recorded there. `None` off-screen, as [`Self::get`].
+    ///
+    /// The hardware keeps no such number: evaluation copies bytes from primary
+    /// to secondary OAM and forgets where they came from. The PPU model carries
+    /// it beside those bytes for telemetry alone. It names the entry as it was
+    /// when it was EVALUATED, on the line before the one it draws; OAM may hold
+    /// something else by the time a caller looks. [`SpriteOwnerPixel::owner`]
+    /// lists the corner cases.
+    #[must_use]
+    pub fn sprite_owner(&self, x: usize, y: usize) -> Option<u8> {
+        if x >= SCREEN_W || y >= SCREEN_H {
+            return None;
+        }
+        Some(self.owners[y * SCREEN_W + x])
+    }
+
+    /// The owner that goes with a record just [`Self::set`].
+    pub(crate) fn set_sprite_owner(&mut self, x: usize, y: usize, owner: u8) {
+        if x < SCREEN_W && y < SCREEN_H {
+            self.owners[y * SCREEN_W + x] = owner;
+        }
     }
 
     /// Record a pixel. Out-of-range coordinates are dropped rather than
@@ -424,6 +444,7 @@ impl PixelProvenanceFrame {
     /// with nothing marking them stale.
     pub fn clear(&mut self) {
         self.pixels.fill(PixelProvenance::default());
+        self.owners.fill(SPRITE_OWNER_NONE);
     }
 }
 

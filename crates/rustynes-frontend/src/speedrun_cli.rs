@@ -61,8 +61,8 @@ pub fn run(args: &SpeedrunArgs) -> u8 {
 fn run_inner(args: &SpeedrunArgs) -> Result<u8, String> {
     let rom = crate::bounded_read::read(&args.rom)
         .map_err(|e| format!("cannot read {}: {e}", args.rom.display()))?;
-    let mut nes =
-        Nes::from_rom(&rom).map_err(|e| format!("cannot load {}: {e}", args.rom.display()))?;
+    let mut nes = crate::hdpack_off::console(Nes::from_rom(&rom))
+        .map_err(|e| format!("cannot load {}: {e}", args.rom.display()))?;
     let mut host = SpeedrunHost::new(&SpeedrunOptions {
         splits: Some(args.splits.clone()),
         splits_json: args.json.clone(),

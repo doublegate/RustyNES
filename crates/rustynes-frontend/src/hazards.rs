@@ -347,7 +347,11 @@ impl Step {
 
 /// A console with its RAM filled as `ram` says.
 fn console(rom: &[u8], ram: PowerOnRam) -> Result<Nes, String> {
-    Nes::from_rom_with_power_on_config(rom, PowerOnConfig { ram }).map_err(|e| e.to_string())
+    crate::hdpack_off::console(Nes::from_rom_with_power_on_config(
+        rom,
+        PowerOnConfig { ram },
+    ))
+    .map_err(|e| e.to_string())
 }
 
 /// A console being run one step at a time.

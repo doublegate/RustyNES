@@ -203,8 +203,8 @@ scanline and dot, the winning layer (`Backdrop` / `Background` / `Sprite`), the
 exact `$3Fxx` palette address and its post-mirroring index, the resulting 6-bit
 color and the `$2001` grayscale/emphasis bits, the displayed tile's nametable /
 attribute / pattern addresses, both layers' pattern and palette indices, the
-winning sprite's slot and primary OAM entry with its priority and sprite-0 flags,
-and fine-X / fine-Y.
+winning sprite's slot with its priority and sprite-0 flags, and fine-X / fine-Y. The
+frame holds the sprite's primary OAM entry beside it.
 
 `palette_index` indexes `WriteAttribution::palette` directly, and `nt_addr`
 resolves through the mapper's mirroring to a CIRAM offset for
@@ -275,8 +275,9 @@ The hardware forgets: evaluation copies four bytes from primary to secondary OAM
 keeps no number. The PPU model now carries the number beside those bytes, as a side
 band that nothing in emulation reads: the address the evaluation latch was read from,
 one tag per secondary-OAM slot, moved to the sprite slot when its pattern is fetched.
-`PixelProvenance::sprite_owner` is that tag for a sprite pixel, `SPRITE_OWNER_NONE` for
-any other.
+`PixelProvenanceFrame::sprite_owner(x, y)` is that tag for a sprite pixel,
+`SPRITE_OWNER_NONE` for any other. It is beside the `PixelProvenance` record rather than
+in it, because that is a plain public struct and a new field would break its callers.
 
 The extra sprites of the sprite-limit option have a number too. Their `sprite_slot` is 8
 or more; until v3.8.2 they reported slot 0, and **slot 0's pattern address** with it.
@@ -286,12 +287,12 @@ Everything else is `SPRITE_OWNER_UNKNOWN`, never the nearest entry:
 
 | Case | Owner |
 |---|---|
-| OAMADDR not a multiple of four at dot 65 | Unknown for the sprite copied across two entries; the walk re-aligns after it |
+| OAMADDR not a multiple of four at dot 65 | Unknown for each sprite copied across two entries. The walk re-aligns when such a sprite's fourth byte, or a later Y, is out of range; until then the next ones are unknown too |
 | OAMADDR a multiple of four, not zero | The entry's own number (the first one is what the PPU treats as sprite 0) |
 | The overflow search's diagonal reads | None: the search sets a flag and copies nothing, so it draws nothing |
 | OAM written, decayed or corrupted after evaluation | The entry evaluated, with the bytes it had then |
 | Secondary OAM overwritten (row corruption, or a clear cut short by a `$2001` write) | Unknown for that slot |
-| Rendering switched off between a read and its write | Unknown, when the byte written is no longer the next one |
+| Rendering switched off between a read and its write | Unknown, when the byte written is no longer the next one, or when the copy never reaches its fourth byte |
 | Sprite fetch frozen by "OAM2 Overflowed" | Unknown: every byte is secondary OAM's first |
 | A sprite left in the shifters, since rendering was off when the next was due | Keeps its number |
 | Sprites already evaluated when a state is restored | Unknown until the next evaluation |

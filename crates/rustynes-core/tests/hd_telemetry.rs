@@ -1,13 +1,13 @@
-//! v3.8.2 S3.1: the HD-pack telemetry runs only while a host arms it.
+//! v3.8.2 S3.1: a host can turn the HD-pack telemetry off.
 //!
 //! Until v3.8.2 every build with the `hd-pack` feature filled
 //! [`Nes::hd_tile_source`] for all 61,440 pixels of every frame, pack or no
 //! pack. These tests pin the two halves of gating it:
 //!
-//! * **armed, nothing changed.** [`PINNED`] holds the hash of the buffer after
+//! * **left alone, nothing changed.** It is on in a new console, and [`PINNED`] holds the hash of the buffer after
 //!   each frame, taken from the code BEFORE the gate existed, so a record the
 //!   gate altered would show;
-//! * **unarmed, nothing else changed.** The picture, the audio, the CPU clock
+//! * **turned off, nothing else changed.** The picture, the audio, the CPU clock
 //!   and the serialized state match an armed run, and there is no buffer at all.
 //!
 //! Plus the arm flag's life cycle: arming in the middle of a game, a power
@@ -123,7 +123,8 @@ fn armed_telemetry_matches_the_ungated_build() {
     for &(rom, no_limit, _) in PINNED {
         let mut nes = load(rom);
         nes.set_sprite_limit_disabled(no_limit);
-        nes.set_hd_tile_telemetry(true);
+        // The switch is not touched: this is the caller that predates it.
+        assert_eq!(nes.hd_tile_source().len(), 256 * 240, "before any frame");
         let mut h = 0xcbf2_9ce4_8422_2325;
         let mut sprites = 0usize;
         // The console starts one dot before a frame ends, so the first frame
@@ -165,7 +166,7 @@ fn observe(nes: &mut Nes, audio: &mut [f32]) -> (u64, u64, Vec<f32>, u64, Vec<u8
     (picture, indices, audio[..n].to_vec(), nes.cycle(), state)
 }
 
-/// Off by default, with no buffer; and every observable of the machine is the
+/// Turned off, there is no buffer; and every observable of the machine is the
 /// same as an armed console's, frame by frame.
 #[test]
 fn unarmed_console_matches_an_armed_one() {
@@ -174,7 +175,7 @@ fn unarmed_console_matches_an_armed_one() {
         for nes in [&mut off, &mut on] {
             nes.set_sprite_limit_disabled(no_limit);
         }
-        on.set_hd_tile_telemetry(true);
+        off.set_hd_tile_telemetry(false);
         assert!(!off.hd_tile_telemetry());
         let mut audio = vec![0.0; 4096];
         for frame in 0..20 {
@@ -194,7 +195,7 @@ fn unarmed_console_matches_an_armed_one() {
 fn arming_mid_game_is_blank_then_whole() {
     for &(rom, no_limit, _) in PINNED {
         let (mut always, mut late) = (load(rom), load(rom));
-        always.set_hd_tile_telemetry(true);
+        late.set_hd_tile_telemetry(false);
         for nes in [&mut always, &mut late] {
             nes.set_sprite_limit_disabled(no_limit);
             for _ in 0..30 {
@@ -221,7 +222,6 @@ fn arming_mid_game_is_blank_then_whole() {
 #[test]
 fn disarming_frees_and_rearming_starts_blank() {
     let mut nes = load(CROWDED);
-    nes.set_hd_tile_telemetry(true);
     for _ in 0..10 {
         nes.run_frame();
     }
@@ -244,7 +244,6 @@ fn disarming_frees_and_rearming_starts_blank() {
 #[test]
 fn the_setting_survives_a_power_cycle_and_a_restore() {
     let mut nes = load(CROWDED);
-    nes.set_hd_tile_telemetry(true);
     for _ in 0..10 {
         nes.run_frame();
     }
@@ -267,4 +266,32 @@ fn the_setting_survives_a_power_cycle_and_a_restore() {
     nes.restore(&state).expect("its own state");
     nes.power_cycle();
     assert!(!nes.hd_tile_telemetry() && nes.hd_tile_source().is_empty());
+}
+
+/// Turned on inside a picture, by a debugger that stepped into it: the next
+/// `run_frame` finishes that picture, so what was drawn before stays "no tile",
+/// and the frame after it is whole.
+#[test]
+fn arming_inside_a_picture_leaves_its_top_blank() {
+    let (mut always, mut late) = (load(CROWDED), load(CROWDED));
+    late.set_hd_tile_telemetry(false);
+    for nes in [&mut always, &mut late] {
+        for _ in 0..10 {
+            nes.run_frame();
+        }
+    }
+    while late.cycle() < always.cycle() + 113 * 104 {
+        late.step_instruction();
+    }
+    late.set_hd_tile_telemetry(true);
+    always.run_frame();
+    late.run_frame();
+    let sprites = |nes: &Nes| nes.hd_tile_source().iter().filter(|t| t.is_sprite).count();
+    assert!(sprites(&late) > 0 && sprites(&late) < sprites(&always));
+    // The first pixels of line 0 are already the next frame's.
+    let top = &late.hd_tile_source()[256..256 * 100];
+    assert!(top.iter().all(|t| t.chr_addr == HD_TILE_NONE));
+    always.run_frame();
+    late.run_frame();
+    assert_eq!(always.hd_tile_source(), late.hd_tile_source());
 }

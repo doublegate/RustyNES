@@ -345,6 +345,10 @@ const CHIPS: &[Chip] = &[
                 "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
             ),
             (
+                "owner_copying",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
                 "owner_slot",
                 "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
             ),
@@ -366,6 +370,11 @@ const CHIPS: &[Chip] = &[
                 "owner_armed",
                 "derived: mirrors `owner_capture.is_some()`, set only by \
                  `Ppu::set_sprite_owner_capture` and the provenance stash; a host-side toggle",
+            ),
+            (
+                "owner_cut",
+                "output-only: v3.8.2, a reset cut the captured picture off; acted on by the \
+                 capture's next frame end, dropped with the capture on a restore",
             ),
             (
                 "prov_nt_pending",

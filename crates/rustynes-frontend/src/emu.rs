@@ -1285,7 +1285,7 @@ impl EmuCore {
         self.game_correction_default = nes.coherent_midline_copy();
         self.dual = None;
         self.nes = Some(nes);
-        // v3.8.2 (S3.1) — a new console starts with the HD telemetry off.
+        // v3.8.2 (S3.1) — a new console starts with the HD telemetry on.
         #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
         self.set_hd_capture(self.hd_capture);
     }
@@ -1382,13 +1382,25 @@ impl EmuCore {
 
     /// Install a Vs. `DualSystem` cabinet, refreshing the cached mapper name from
     /// the MAIN console (the one whose status the shell reports).
-    pub fn set_dual(&mut self, dual: Box<rustynes_core::VsDualSystem>) {
+    pub fn set_dual(
+        &mut self,
+        #[cfg_attr(
+            not(all(feature = "hd-pack", not(target_arch = "wasm32"))),
+            allow(unused_mut)
+        )]
+        mut dual: Box<rustynes_core::VsDualSystem>,
+    ) {
         self.end_movie_session();
         // v3.7.0 — a cabinet's ROM is not edited (two consoles, one image).
         self.rom_patch = None;
         self.rom_write_status = None;
         self.rom_writes = 0;
         self.mapper_name = dual.main().mapper_info().name;
+        // v3.8.2 (S3.1) — no HD pack is ever drawn over a cabinet.
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        for console in <[&mut Nes; 2]>::from(dual.split_mut()) {
+            console.set_hd_tile_telemetry(false);
+        }
         self.nes = None;
         self.dual = Some(dual);
     }
@@ -3790,6 +3802,10 @@ mod tests {
         let rom = synth_nrom();
         let mut core = EmuCore::new();
         let armed = |core: &EmuCore| core.nes.as_ref().unwrap().hd_tile_telemetry();
+        assert!(
+            Nes::from_rom(&rom).unwrap().hd_tile_telemetry(),
+            "the core's own default is on"
+        );
         core.set_nes(Nes::from_rom(&rom).unwrap());
         assert!(!armed(&core), "off with no pack");
         core.set_hd_capture(true);
@@ -3800,6 +3816,15 @@ mod tests {
         core.set_hd_capture(false);
         assert!(!armed(&core), "the pack removed");
         assert_eq!(core.hd_chr_snapshot, [0u8; 0]);
+
+        // A cabinet, whatever the switch says: no pack is drawn over one.
+        core.set_hd_capture(true);
+        core.set_dual(Box::new(
+            rustynes_core::VsDualSystem::from_rom(&rom).unwrap(),
+        ));
+        let cabinet = core.dual.as_ref().unwrap();
+        assert!(!cabinet.main().hd_tile_telemetry());
+        assert!(!cabinet.sub().hd_tile_telemetry());
     }
 
     /// v3.8.2 (S3.1) — run-ahead rolls the console back after the frame it

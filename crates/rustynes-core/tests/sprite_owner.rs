@@ -217,12 +217,12 @@ fn every_sprite_pixel_names_its_oam_entry() {
                 let here = |e: &&Expected| usize::from(e.0.y) * 256 + usize::from(e.0.x) == i;
                 if let Some((p, addr)) = drawn.next_if(here) {
                     assert_eq!(rec.layer, PixelLayer::Sprite);
-                    assert_eq!(rec.sprite_owner, p.owner, "({x}, {y})");
+                    assert_eq!(prov.sprite_owner(x, y), Some(p.owner), "({x}, {y})");
                     assert_eq!(rec.pattern_addr, *addr, "({x}, {y}): its own tile");
                     extra_pixels += usize::from(rec.sprite_slot >= 8);
                 } else {
                     assert_ne!(rec.layer, PixelLayer::Sprite, "({x}, {y})");
-                    assert_eq!(rec.sprite_owner, SPRITE_OWNER_NONE);
+                    assert_eq!(prov.sprite_owner(x, y), Some(SPRITE_OWNER_NONE));
                     assert_eq!(rec.sprite_slot, SPRITE_SLOT_NONE);
                 }
             }

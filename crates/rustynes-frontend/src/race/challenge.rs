@@ -299,7 +299,7 @@ impl Challenge {
     /// The image does not load or is not the challenge's ROM, or the start
     /// cannot be rebuilt on this version, with the reason.
     pub fn start_movie(&self, rom: &[u8]) -> Result<Movie, String> {
-        let mut nes = Nes::from_rom(rom).map_err(|e| e.to_string())?;
+        let mut nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
         if nes.rom_sha256() != &self.rom_sha256 {
             return Err("the challenge is for a different ROM".to_string());
         }
@@ -464,7 +464,7 @@ pub fn verify_run(rom: &[u8], challenge: &Challenge, movie: &Movie) -> Result<u3
         return Err("the run is empty or longer than the limit".to_string());
     }
     super::replayable(movie)?;
-    let mut nes = Nes::from_rom(rom).map_err(|e| e.to_string())?;
+    let mut nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
     movie.seek_to_start(&mut nes).map_err(|e| e.to_string())?;
     let mut clock = GoalClock::new(goal)?;
     let mut sink = Vec::new();

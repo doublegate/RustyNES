@@ -1704,22 +1704,23 @@ impl Nes {
         self.bus.hd_tile_source()
     }
 
-    /// v3.8.2 (S3.1) — arm or disarm the HD-pack telemetry behind
-    /// [`Self::hd_tile_source`], which is EMPTY while this is off, the default.
+    /// v3.8.2 (S3.1) — turn the HD-pack telemetry behind
+    /// [`Self::hd_tile_source`] off, or on again. It is ON in a new console, so
+    /// a host that never calls this has what it always had.
     ///
-    /// Arm it while a pack is loaded or being recorded, and only then: it costs
-    /// about a tenth of the frame time. The records are useful from the next
-    /// frame that runs; until then each names no tile, so a compositor shows the
-    /// console's own picture. Calling it again with the same value does nothing,
-    /// so a host may do so every frame. The setting survives a power cycle and
-    /// every restore; a new console starts without it. See
+    /// Turn it off whenever nothing reads the records: they cost about a tenth
+    /// of the frame time. [`Self::hd_tile_source`] is then empty. After turning
+    /// it on, the records are useful from the next frame that runs; until then
+    /// each names no tile, so a compositor shows the console's own picture.
+    /// Repeating a value does nothing, so a host may do so every frame. The
+    /// setting survives a power cycle and every restore. See
     /// [`rustynes_ppu::Ppu::set_hd_tile_telemetry`].
     #[cfg(feature = "hd-pack")]
     pub fn set_hd_tile_telemetry(&mut self, enabled: bool) {
         self.bus.ppu.set_hd_tile_telemetry(enabled);
     }
 
-    /// v3.8.2 — whether the HD-pack telemetry is armed.
+    /// v3.8.2 — whether the HD-pack telemetry runs.
     #[cfg(feature = "hd-pack")]
     #[must_use]
     pub const fn hd_tile_telemetry(&self) -> bool {

@@ -228,7 +228,8 @@ impl Console {
         record: Option<Arc<RunRecord>>,
         map: Arc<GhostMap>,
     ) -> Result<Self, String> {
-        let mut nes = Box::new(Nes::from_rom(rom).map_err(|e| e.to_string())?);
+        let mut nes =
+            Box::new(crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?);
         movie
             .seek_to_start_any_epoch(&mut nes)
             .map_err(|e| e.to_string())?;

@@ -910,7 +910,7 @@ path; neither changes the default palette or any golden. Method and figures:
 
 ### HD-pack tile-source export (`hd-pack` feature; v1.2.0 C3)
 
-Behind the default-OFF `hd-pack` cargo feature, and while armed, the emit path writes a third parallel
+Behind the default-OFF `hd-pack` cargo feature the emit path writes a third parallel
 buffer — `hd_tile_source()`: one `HdTileSource` per visible pixel, in lockstep with the
 index framebuffer. Each record names the **CHR tile that produced the pixel**: the
 16-byte pattern-table tile base address (`$0000..=$1FF0`, fine-Y / in-tile-row masked
@@ -932,31 +932,38 @@ kevtris green, identically with `hd-pack` on and off). The whole export is
 `#[cfg(feature = "hd-pack")]`-gated, so the default and `no_std` builds carry no memory
 or codegen cost.
 
-**It runs only while a host arms it (v3.8.2, S3.1).** `Nes::set_hd_tile_telemetry(true)`
-starts it; it is off by default, and then `hd_tile_source()` is an EMPTY slice, no `hd_*`
-field is written and the sprite scan stops at the winner. Until v3.8.2 the feature alone
-turned it on, so every desktop release and both mobile apps built 61,440 records a frame
-with no pack loaded, about 11% of the frame time (4.52 to 5.03 ms, two runs, before the
-change).
+**A host can turn it off (v3.8.2, S3.1).** It is on in a new console, as it always
+was, and `hd_tile_source()` is then always 61,440 records long. After
+`Nes::set_hd_tile_telemetry(false)` it is an EMPTY slice, no `hd_*` field is written and
+the sprite scan stops at the winner. Until v3.8.2 there was no switch, so every desktop
+release and both mobile apps built the records every frame with no pack loaded, about
+11% of the frame time (4.52 to 5.03 ms, two runs, before the change).
 
-- **The first frame after arming.** Arming fills the buffer with "no tile" records
-  (`HD_TILE_NONE`) and blanks the fetch-time addresses, so nothing shows a tile from
-  before the call; a compositor draws the console's own pixel there. The next frame is
-  whole, apart from two cases that stay "no tile": the first pixels of line 0, which the
-  CPU instruction that ended the previous frame had already drawn, and a sprite left in
-  the shifters from before the call because rendering is off. The frame after that has
-  no exception for line 0.
+- **Before a pixel is drawn** its record is "no tile" (`HD_TILE_NONE`), in a new console
+  and after turning the telemetry on. Turning it on also blanks the fetch-time addresses,
+  so nothing shows a tile from before the call; a compositor draws the console's own
+  pixel there.
+- **Turned on at a frame boundary** (after `run_frame`), the next frame is whole, apart
+  from the first pixels of line 0, which the CPU instruction that ended the previous
+  frame had already drawn. The frame after that has no such gap.
+- **Turned on inside a picture** (a debugger that stepped into it), the next `run_frame`
+  finishes that same picture: every pixel drawn before the call stays "no tile", and the
+  frame after it is the first whole one.
+- **Either way**, a sprite left in the shifters from before the call, because rendering
+  is off, has no address until it is fetched again.
 - **While paused** no frame runs, so a pack loaded then shows from the next frame on.
 - **Life cycle.** Repeating a value does nothing, so a host may set it every frame. A
   power cycle and a restore keep the setting (it is configuration, never serialized); a
   restore also keeps the records, because run-ahead rolls back after the frame it shows.
-  Disarming frees the buffer.
-- **Who arms it.** The desktop through `EmuCore::set_hd_capture`, while a pack is loaded
-  or the HD-Pack Builder records; the mobile bridge while a pack is loaded.
+  Turning it off frees the buffer.
+- **Who turns it off.** The desktop, unless a pack is loaded or the HD-Pack Builder
+  records: `EmuCore::set_hd_capture` for the console in play, `EmuCore::set_dual` for a
+  cabinet, and `hdpack_off::console` for every other console it makes (a race's ghost,
+  the exports, the checks). The mobile bridge, unless a pack is loaded.
 
-`crates/rustynes-core/tests/hd_telemetry.rs` pins the armed records to hashes measured
-before the change, and compares an unarmed console's picture, audio, clock and
-serialized state with an armed one's.
+`crates/rustynes-core/tests/hd_telemetry.rs` pins the records of an untouched console to
+hashes measured before the change, and compares a console with the telemetry off with
+one that has it on: picture, audio, clock and serialized state.
 
 ### Fetch-address trace (`ppu-fetch-trace`, v2.5.4, default-off)
 

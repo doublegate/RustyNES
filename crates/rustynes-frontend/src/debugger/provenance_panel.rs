@@ -197,7 +197,8 @@ pub fn show(
                 );
                 return;
             }
-            report(ui, &rec, nes, source_map);
+            let owner = frame.sprite_owner(state.px as usize, state.py as usize);
+            report(ui, &rec, owner, nes, source_map);
         },
     );
 
@@ -215,7 +216,7 @@ pub fn show(
 }
 
 /// The per-pixel causal report.
-fn report(ui: &mut egui::Ui, rec: &PixelProvenance, nes: &Nes, map: &SourceMap) {
+fn report(ui: &mut egui::Ui, rec: &PixelProvenance, owner: Option<u8>, nes: &Nes, map: &SourceMap) {
     let attrib = nes.write_attribution();
 
     // --- What was emitted, and when ---
@@ -298,7 +299,7 @@ fn report(ui: &mut egui::Ui, rec: &PixelProvenance, nes: &Nes, map: &SourceMap) 
 
     if rec.layer == PixelLayer::Sprite {
         ui.separator();
-        sprite_section(ui, rec);
+        sprite_section(ui, rec, owner);
     }
 }
 
@@ -381,14 +382,14 @@ fn background_section(ui: &mut egui::Ui, rec: &PixelProvenance, nes: &Nes, map: 
 }
 
 /// The winning sprite's slot, flags, and OAM attribution.
-fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance) {
+fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance, owner: Option<u8>) {
     ui.heading("Sprite (winning layer)");
     egui::Grid::new("prov_sprite")
         .num_columns(2)
         .striped(true)
         .show(ui, |ui| {
             ui.label("OAM entry");
-            ui.monospace(owner_text(rec.sprite_owner));
+            ui.monospace(owner_text(owner.unwrap_or(SPRITE_OWNER_NONE)));
             ui.end_row();
 
             ui.label("Slot");
@@ -424,7 +425,9 @@ fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance) {
     ui.weak(
         "The OAM entry is the one evaluation read on the line before, with the \
          bytes it had then: the OAM viewer may already show the next frame's. The \
-         slot is the place it took among the line's sprites.",
+         slot is the place it took among the line's sprites. The entry is unknown \
+         when the sprite's bytes are not one entry's, or when a state was loaded \
+         after they were read.",
     );
 }
 
@@ -432,7 +435,7 @@ fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance) {
 fn owner_text(owner: u8) -> String {
     match owner {
         SPRITE_OWNER_NONE => "(none)".to_string(),
-        SPRITE_OWNER_UNKNOWN => "(unknown - not one entry's bytes)".to_string(),
+        SPRITE_OWNER_UNKNOWN => "(unknown)".to_string(),
         n => format!("{n}"),
     }
 }

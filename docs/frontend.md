@@ -1204,7 +1204,9 @@ branches in `RedrawRequested`:
   together: on while a pack is loaded or the HD-Pack Builder records, off
   otherwise. `App::sync_hd_capture` calls it at each change, both locked branches
   call it again just before they read, and `EmuCore::set_nes` puts it on a new
-  console. The lock-free branch is skipped while the builder records too: it
+  console, which the core creates with the telemetry on. Consoles that are never
+  shown go through `hdpack_off::console`, and a test scans the sources for one
+  that does not. The lock-free branch is skipped while the builder records too: it
   carries only the framebuffer, so with no pack loaded the builder used to
   observe no tiles at all under the emulation thread.
 

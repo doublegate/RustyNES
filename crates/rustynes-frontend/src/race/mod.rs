@@ -278,7 +278,7 @@ impl RaceSetup {
         // What the recording of this race will say, so that it can be raced too.
         let mut start = start_of(&run.movie);
         if start.board.is_none() {
-            start.board = Nes::from_rom(&rom)
+            start.board = crate::hdpack_off::console(Nes::from_rom(&rom))
                 .ok()
                 .map(|n| BoardDescription::capture(&n));
         }
@@ -572,7 +572,8 @@ impl RaceHost {
         if ghost.is_none() && self.is_active() {
             // With no ghost to have tried the start, a console made for it does,
             // so that a race already running is not ended for nothing.
-            let mut other = Nes::from_rom(&setup.rom).map_err(|e| e.to_string())?;
+            let mut other =
+                crate::hdpack_off::console(Nes::from_rom(&setup.rom)).map_err(|e| e.to_string())?;
             same_board(nes, &other)?;
             setup
                 .start

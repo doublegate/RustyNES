@@ -852,7 +852,7 @@ fn build_console(
     let load_err = |e: rustynes_core::rustynes_mappers::RomError| MobileError::RomLoad {
         reason: e.to_string(),
     };
-    let (nes, dual) = match ImageKind::of(&rom) {
+    let (mut nes, dual) = match ImageKind::of(&rom) {
         ImageKind::Nsf => (
             Nes::from_nsf_with_sample_rate(&rom, sample_rate).map_err(load_err)?,
             None,
@@ -880,6 +880,9 @@ fn build_console(
             }
         }
     };
+    // v3.8.2 (S3.1) — a new console records HD tiles; with no pack loaded, which
+    // is how every load starts, nothing reads them.
+    nes.set_hd_tile_telemetry(false);
     // v3.7.0 — the core switches a listed dump's correction on as it builds the
     // bus, so the freshly built console says whether this image is listed.
     let correction_listed = nes.coherent_midline_copy();
@@ -921,6 +924,11 @@ fn seat_cabinet(
             reason: e.to_string(),
         })?;
     core::mem::swap(&mut nes, system.main_mut());
+    // v3.8.2 (S3.1) — nothing composites an HD pack from the cabinet's slots
+    // (the spare and the sub). The main console follows `sync_hd_telemetry`.
+    for console in <[&mut Nes; 2]>::from(system.split_mut()) {
+        console.set_hd_tile_telemetry(false);
+    }
     Ok((nes, system))
 }
 
@@ -5338,8 +5346,8 @@ mod tests {
     fn hd_telemetry_runs_only_while_a_pack_is_loaded() {
         let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
         let armed = |ctrl: &NesController| ctrl.lock().nes.hd_tile_telemetry();
+        assert!(!armed(&ctrl), "freshly loaded, no pack");
         ctrl.run_frame();
-        assert!(!armed(&ctrl), "no pack");
         ctrl.load_hdpack_from_zip_bytes(audio_only_hdpack_zip())
             .expect("an audio-only pack loads");
         assert!(armed(&ctrl), "a pack loaded in the middle of a game");
@@ -5357,6 +5365,26 @@ mod tests {
         ctrl.load_rom(tiny_nrom(), DEFAULT_SAMPLE_RATE)
             .expect("load");
         assert!(!armed(&ctrl), "a new ROM drops the pack");
+    }
+
+    /// v3.8.2 (S3.1): none of a cabinet's three consoles (the one in play, the
+    /// spare in its slot, the sub) records HD tiles, nor after the power cycle
+    /// that builds them all again.
+    #[test]
+    fn a_cabinet_has_no_hd_telemetry() {
+        let ctrl = NesController::new(synthetic_dual_cabinet(), DEFAULT_SAMPLE_RATE)
+            .expect("the cabinet loads");
+        for pass in ["loaded", "power-cycled"] {
+            let g = ctrl.lock();
+            let cab = g.dual.as_ref().expect("a cabinet");
+            let consoles = [&g.nes, cab.system.main(), cab.system.sub()];
+            assert!(
+                consoles.iter().all(|nes| !nes.hd_tile_telemetry()),
+                "{pass}"
+            );
+            drop(g);
+            ctrl.power_cycle();
+        }
     }
 
     /// AUD-11 (v2.9.2 full audit): `composite_hd_frame` is a per-frame call

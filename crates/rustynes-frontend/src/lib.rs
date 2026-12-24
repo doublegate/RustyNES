@@ -188,6 +188,7 @@ pub mod canvas_dual;
 // v2.8.0 Phase 5 — the emulation core extracted from `App` (per-frame
 // produce state; the boundary the emulation thread spawns onto).
 pub mod emu;
+pub mod hdpack_off;
 // v2.8.0 Phase 5 increment 3 — the dedicated emulation thread (native,
 // behind the default-ON `emu-thread` feature). Single-player frame
 // production runs here, off the winit event-loop thread.

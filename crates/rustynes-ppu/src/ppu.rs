@@ -1371,19 +1371,19 @@ pub struct Ppu {
     /// gated on the `hd-pack` cargo feature so the default build pays no
     /// memory or codegen cost. Not part of the save-state.
     ///
-    /// v3.8.2: empty until [`Self::set_hd_tile_telemetry`] arms it.
+    /// v3.8.2: a whole frame of records while `hd_armed`, empty otherwise.
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_tile_source: Box<[HdTileSource]>,
-    /// v3.8.2 (S3.1): whether the HD-pack telemetry runs, off by default.
+    /// v3.8.2 (S3.1): whether the HD-pack telemetry runs. ON in a new PPU, as it
+    /// always was, so that a host that knows nothing of the switch loses nothing.
     ///
     /// Compiled in is not the same as wanted: until v3.8.2 every build with the
     /// `hd-pack` feature, which is every desktop release and both mobile apps,
     /// filled the 61,440 records of every frame with no pack loaded, for about
-    /// 11% of the frame time. While this is `false` none of the `hd_*` fields
+    /// 11% of the frame time. A host turns it off with
+    /// [`Self::set_hd_tile_telemetry`]. While it is off none of the `hd_*` fields
     /// is written, no record is built, and the sprite scan in
     /// [`Self::emit_pixel`] stops at the winner as the plain build does.
-    ///
-    /// `true` exactly when [`Self::hd_tile_source`] holds a frame of records.
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_armed: bool,
 
@@ -1561,6 +1561,12 @@ pub struct Ppu {
     /// [`Self::emit_pixel`]; see [`Self::prov_armed`] for why it is a `bool`.
     #[cfg(feature = "debug-hooks")]
     pub(crate) owner_armed: bool,
+    /// The picture the capture is following was cut off by a [`Self::reset`],
+    /// which is a `const fn` and cannot empty a list. [`Self::finish_owner_frame`]
+    /// does, and nothing is captured in between: a reset puts the PPU on the last
+    /// dot of the pre-render line, where the next dot ends the frame.
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_cut: bool,
 }
 
 /// [`Ppu::owner_eval_src`] when the latch was not read on this timeline. Its low
@@ -1916,9 +1922,9 @@ impl Ppu {
             #[cfg(feature = "ppu-fetch-trace")]
             fetch_trace: None,
             #[cfg(feature = "hd-pack")]
-            hd_tile_source: Box::default(),
+            hd_tile_source: Self::blank_hd_frame(),
             #[cfg(feature = "hd-pack")]
-            hd_armed: false,
+            hd_armed: true,
             #[cfg(feature = "hd-pack")]
             hd_bg_addr_latch: HD_TILE_NONE,
             #[cfg(feature = "hd-pack")]
@@ -1986,6 +1992,8 @@ impl Ppu {
             owner_capture: None,
             #[cfg(feature = "debug-hooks")]
             owner_armed: false,
+            #[cfg(feature = "debug-hooks")]
+            owner_cut: false,
         };
         // Clear status flags that match power-on per nesdev wiki: VBL is
         // unspecified on power-on. We start clear.
@@ -2195,8 +2203,10 @@ impl Ppu {
     /// honour it), [`Self::extra_scanlines`], [`Self::sprite_limit_disabled`],
     /// [`Self::coherent_midline_copy`], [`Self::fast_dotloop`],
     /// [`Self::oam_decay_enabled`] and, with the `hd-pack` feature, whether the
-    /// HD-pack telemetry is armed (`hd_armed`; its records start blank, as
-    /// arming always leaves them). The decay switch goes through
+    /// HD-pack telemetry runs (`hd_armed`). That last one is only the switch:
+    /// this is a `const fn` and cannot free or make the frame of records, so the
+    /// caller follows it with [`Self::set_hd_tile_telemetry`], as the bus does.
+    /// The decay switch goes through
     /// [`Self::set_oam_decay`], exactly as a host enabling it on a fresh
     /// console would, so the result is what a fresh boot with the setting
     /// applied produces.
@@ -2213,9 +2223,7 @@ impl Ppu {
     /// Every carried value is a selector or an output override, so with
     /// every setting at its default this leaves the PPU byte-identical to
     /// [`Self::new`].
-    // Not `const`: with the `hd-pack` feature it can allocate.
-    #[cfg_attr(not(feature = "hd-pack"), allow(clippy::missing_const_for_fn))]
-    pub fn adopt_settings_from(&mut self, prev: &Self) {
+    pub const fn adopt_settings_from(&mut self, prev: &Self) {
         self.custom_palette = prev.custom_palette;
         self.rebuild_rgba_lut();
         self.set_extra_scanlines(prev.extra_scanlines);
@@ -2225,7 +2233,9 @@ impl Ppu {
         self.set_oam_decay(prev.oam_decay_enabled);
         self.set_open_bus_decay_cycles(prev.open_bus_decay_setting);
         #[cfg(feature = "hd-pack")]
-        self.set_hd_tile_telemetry(prev.hd_armed);
+        {
+            self.hd_armed = prev.hd_armed;
+        }
     }
 
     /// v3.7.4 wave 3D (synthesis AO-4, maintainer decision MD-3) — set how
@@ -2536,9 +2546,7 @@ impl Ppu {
     /// frame in progress to start over under its own number calls
     /// [`Self::drop_frame_end`] after it. The frame number is not touched here,
     /// so calling this twice is calling it once.
-    // Not `const`: with `debug-hooks` it empties a capture list.
-    #[cfg_attr(not(feature = "debug-hooks"), allow(clippy::missing_const_for_fn))]
-    pub fn reset(&mut self) {
+    pub const fn reset(&mut self) {
         self.ctrl = PpuCtrl::empty();
         self.mask = PpuMask::empty();
         self.update_emph_offset();
@@ -2566,8 +2574,8 @@ impl Ppu {
         // The picture in progress will never finish: what was captured of it
         // must not join the one that starts here.
         #[cfg(feature = "debug-hooks")]
-        if let Some(capture) = self.owner_capture.as_mut() {
-            capture.restart(false);
+        {
+            self.owner_cut = true;
         }
         // The colour phase is this count modulo 3. The count itself runs on: the
         // OAM-decay ages are read against it. The decay clock restarts on the
@@ -2812,35 +2820,50 @@ impl Ppu {
     /// `AccuracyCoin` contract is unaffected. See
     /// `docs/ppu-2c02.md` §HD-pack tile-source export.
     ///
-    /// EMPTY while the telemetry is not armed ([`Self::set_hd_tile_telemetry`]),
-    /// so a host that forgot to arm it gets a length it can test, not a picture
-    /// from the last time something did.
+    /// Always the whole frame, unless the host turned the telemetry off with
+    /// [`Self::set_hd_tile_telemetry`]: then it is EMPTY, which that host can
+    /// test for, rather than a picture from the last time it was on.
     #[cfg(feature = "hd-pack")]
     #[must_use]
     pub fn hd_tile_source(&self) -> &[HdTileSource] {
-        &self.hd_tile_source
+        if self.hd_armed {
+            &self.hd_tile_source
+        } else {
+            &[]
+        }
     }
 
-    /// v3.8.2 (S3.1) — arm or disarm the HD-pack telemetry behind
-    /// [`Self::hd_tile_source`]. Off by default.
+    /// A frame of records that name no tile.
+    #[cfg(feature = "hd-pack")]
+    fn blank_hd_frame() -> Box<[HdTileSource]> {
+        let blank = HdTileSource {
+            chr_addr: HD_TILE_NONE,
+            ..HdTileSource::default()
+        };
+        vec![blank; FRAMEBUFFER_PIXELS].into_boxed_slice()
+    }
+
+    /// v3.8.2 (S3.1) — turn the HD-pack telemetry behind
+    /// [`Self::hd_tile_source`] off, or on again. It is on in a new PPU.
     ///
-    /// Arming allocates the buffer with every record naming no tile
+    /// Turning it on makes a frame in which every record names no tile
     /// ([`HD_TILE_NONE`]), and blanks the fetch-time addresses for the same
     /// reason: a tile fetched while the telemetry was off left no address, and
     /// the one still stored belongs to some earlier tile. So until the next
     /// frame has been run, and for any pixel whose tile was fetched before the
     /// call, the answer is "no tile": a compositor shows the console's own
     /// pixel there. From the first whole frame on, the records are those of a
-    /// console armed since power-on, except for a sprite whose pattern stays in
-    /// the shifters from before the call because rendering is off (it has no
+    /// console that never turned it off, except for a sprite whose pattern stays
+    /// in the shifters from before the call because rendering is off (it has no
     /// address until it is fetched again).
     ///
-    /// Arming an armed console changes nothing and keeps the frame, so a host
-    /// may call this once per frame. Disarming frees the buffer. Output-only:
-    /// nothing in emulation reads any of it, and no save-state holds it.
+    /// Repeating a value changes nothing and keeps the frame, so a host may call
+    /// this once per frame. Turning it off frees the frame. Output-only: nothing
+    /// in emulation reads any of it, and no save-state holds it.
     #[cfg(feature = "hd-pack")]
     pub fn set_hd_tile_telemetry(&mut self, enabled: bool) {
-        if enabled == self.hd_armed {
+        // Both halves: `adopt_settings_from` moves the switch alone.
+        if enabled == self.hd_armed && enabled != self.hd_tile_source.is_empty() {
             return;
         }
         self.hd_armed = enabled;
@@ -2848,11 +2871,7 @@ impl Ppu {
             self.hd_tile_source = Box::default();
             return;
         }
-        let blank = HdTileSource {
-            chr_addr: HD_TILE_NONE,
-            ..HdTileSource::default()
-        };
-        self.hd_tile_source = vec![blank; FRAMEBUFFER_PIXELS].into_boxed_slice();
+        self.hd_tile_source = Self::blank_hd_frame();
         self.hd_bg_addr_latch = HD_TILE_NONE;
         self.hd_bg_addr_cur = HD_TILE_NONE;
         self.hd_bg_addr_next = HD_TILE_NONE;
@@ -2865,7 +2884,7 @@ impl Ppu {
         self.hd_spr_off_y = [0; 8];
     }
 
-    /// v3.8.2 — whether the HD-pack telemetry is armed.
+    /// v3.8.2 — whether the HD-pack telemetry runs.
     #[cfg(feature = "hd-pack")]
     #[must_use]
     pub const fn hd_tile_telemetry(&self) -> bool {
@@ -3073,6 +3092,7 @@ impl Ppu {
             return;
         }
         self.owner_armed = enabled;
+        self.owner_cut = false;
         self.owner_capture = enabled.then(|| {
             Box::new(crate::provenance::SpriteOwnerCapture::new(
                 self.no_sprite_pixel_drawn_yet(),
@@ -3108,6 +3128,7 @@ impl Ppu {
         self.owner_slot = [SPRITE_OWNER_UNKNOWN; 8];
         self.owner_extra = [SPRITE_OWNER_UNKNOWN; MAX_EXTRA_SPRITES];
         self.prov_extra_addr = [PATTERN_ADDR_NONE; MAX_EXTRA_SPRITES];
+        self.owner_cut = false;
         let nothing_missed = self.no_sprite_pixel_drawn_yet();
         if let Some(capture) = self.owner_capture.as_mut() {
             capture.clear(nothing_missed);
@@ -3217,6 +3238,7 @@ impl Ppu {
         // the position the console left, so it begins again at this one.
         self.owner_armed = stash.owners.is_some();
         self.owner_capture = stash.owners;
+        self.owner_cut = false;
         let nothing_missed = self.no_sprite_pixel_drawn_yet();
         if let Some(capture) = self.owner_capture.as_mut() {
             capture.restart(nothing_missed);
@@ -6189,18 +6211,19 @@ impl Ppu {
                 } else {
                     crate::provenance::SPRITE_SLOT_NONE
                 },
-                sprite_owner: if shows_sprite {
-                    self.sprite_owner(spr_slot)
-                } else {
-                    crate::provenance::SPRITE_OWNER_NONE
-                },
                 sprite_front: spr_priority_front,
                 sprite_zero: spr_zero_pixel,
                 fine_x: fx,
                 fine_y: u8::try_from((self.v >> 12) & 7).unwrap_or(0),
             };
+            let owner = if shows_sprite {
+                self.sprite_owner(spr_slot)
+            } else {
+                crate::provenance::SPRITE_OWNER_NONE
+            };
             if let Some(frame) = self.prov_frame.as_mut() {
                 frame.set(pixel_x as usize, pixel_y as usize, rec);
+                frame.set_sprite_owner(pixel_x as usize, pixel_y as usize, owner);
             }
         }
 
@@ -7436,7 +7459,11 @@ impl Ppu {
     /// The picture ended: hand the sprite-owner capture's frame over.
     #[cfg(feature = "debug-hooks")]
     fn finish_owner_frame(&mut self) {
+        let cut = core::mem::take(&mut self.owner_cut);
         if let Some(capture) = self.owner_capture.as_mut() {
+            if cut {
+                capture.restart(false);
+            }
             capture.finish_frame();
         }
     }
@@ -9070,7 +9097,6 @@ mod tests {
     #[test]
     fn hd_source_records_column_zero_on_the_deferred_pixel() {
         let (mut p, _b) = fresh_ppu();
-        p.set_hd_tile_telemetry(true);
         p.mask = PpuMask::SHOW_SPRITE | PpuMask::SHOW_SPRITE_LEFT;
         p.scanline = 0;
         p.dot = 1; // pixel 0
@@ -9088,6 +9114,57 @@ mod tests {
         assert!(!p.spr_rearm_deferred, "released after pixel 0");
     }
 
+    /// v3.8.2 (S3.1): `adopt_settings_from` moves the HD switch without its frame
+    /// of records, being `const`. The switch must arrive, the records must read as
+    /// off at once, and the call that follows must free them.
+    #[cfg(feature = "hd-pack")]
+    #[test]
+    fn hd_switch_and_its_frame_stay_together() {
+        let (mut ppu, _) = fresh_ppu();
+        let (mut prev, _) = fresh_ppu();
+        assert_eq!(ppu.hd_tile_source().len(), FRAMEBUFFER_PIXELS);
+        prev.set_hd_tile_telemetry(false);
+        assert!(prev.hd_tile_source.is_empty(), "off frees the frame");
+        ppu.adopt_settings_from(&prev);
+        assert!(!ppu.hd_tile_telemetry());
+        assert!(ppu.hd_tile_source().is_empty(), "off, though not freed yet");
+        ppu.set_hd_tile_telemetry(false);
+        assert!(ppu.hd_tile_source.is_empty(), "and now it is");
+    }
+
+    /// v3.8.2 (S2.1): a reset cuts the captured picture. A capture that is armed,
+    /// cleared or put back after it starts afresh, with no cut of its own.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn a_reset_cut_does_not_outlive_its_capture() {
+        let (mut ppu, _) = fresh_ppu();
+        ppu.set_sprite_owner_capture(true);
+        ppu.reset();
+        assert!(ppu.owner_cut);
+        let stash = ppu.take_provenance();
+        ppu.put_provenance(stash);
+        assert!(!ppu.owner_cut);
+        ppu.reset();
+        ppu.clear_sprite_owners();
+        assert!(!ppu.owner_cut);
+        ppu.reset();
+        ppu.set_sprite_owner_capture(false);
+        ppu.set_sprite_owner_capture(true);
+        assert!(!ppu.owner_cut);
+    }
+
+    /// Both were `const` before v3.8.2, and a caller may rely on it.
+    #[test]
+    fn reset_and_adopt_settings_stay_const() {
+        const fn call(ppu: &mut Ppu, prev: &Ppu) {
+            ppu.adopt_settings_from(prev);
+            ppu.reset();
+        }
+        let (mut ppu, _) = fresh_ppu();
+        let (prev, _) = fresh_ppu();
+        call(&mut ppu, &prev);
+    }
+
     /// v3.8.2 (S3.1): a tile fetched while the HD telemetry was off left no
     /// address, and what the fields still hold belongs to some earlier tile. So
     /// arming again blanks every one of them, and the pixels they would have
@@ -9096,7 +9173,6 @@ mod tests {
     #[test]
     fn arming_hd_telemetry_blanks_the_fetch_addresses() {
         let (mut p, _b) = fresh_ppu();
-        p.set_hd_tile_telemetry(true);
         p.hd_bg_addr_latch = 0x0010;
         p.hd_bg_addr_cur = 0x0020;
         p.hd_bg_addr_next = 0x0030;
