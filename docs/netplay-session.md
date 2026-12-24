@@ -130,6 +130,16 @@ is the host drift between the runs; the digest change is about 15x. The
 session figure is a whole tick, emulation included: most of what remains is
 the two frames the peers actually run.
 
+*A correction (v3.8.2, S3.7).* A replayed frame is one the player has seen and
+heard, so it is run for the machine alone: its rewind capture is suppressed and its
+sound is dropped. Until v3.8.2 it was put into the player's rewind history a second
+time, behind the frames it corrected, and its sound was queued ahead of the new
+frame's (after three corrected frames a tick held five frames' worth). The history
+holds each frame once, as it was first shown. One corrected frame costs one emulated
+frame, its snapshot and its digest: 43.0 million instructions on nestest, of which
+the capture that is gone was 0.04 (0.08%), counted over 1,036 corrected frames of a
+600-tick session. So the gain is the history and the sound, not time.
+
 ### 1.6 Gates
 
 `tests/rollback_window.rs`:
@@ -142,6 +152,11 @@ the two frames the peers actually run.
 - `a_misprediction_forces_a_replay_and_every_frame_matches` checks every
   confirmed frame on both peers against the no-rollback reference over a
   latent, jittery, lossy link.
+- `a_correction_leaves_the_rewind_history_and_the_sound_alone` (v3.8.2) holds,
+  after every tick of a session that keeps mispredicting, one new frame's sound or
+  none, equal to the no-rollback reference's for every frame that was not corrected,
+  and one new entry in the rewind history or none; then walks the history back and
+  finds each frame once.
 - `the_window_stays_bounded_over_a_long_session` samples `retained()` through
   3,000 frames against `RetainedWindow::bound` (v3.3.0: 3,002 history frames,
   3,002 digests, 6,004 checksum slots).
