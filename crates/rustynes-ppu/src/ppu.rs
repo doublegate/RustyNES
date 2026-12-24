@@ -1539,6 +1539,9 @@ pub struct Ppu {
     /// [`SPRITE_OWNER_UNKNOWN`](crate::provenance::SPRITE_OWNER_UNKNOWN).
     #[cfg(feature = "debug-hooks")]
     pub(crate) owner_secondary: [u8; 8],
+    /// The entry the slot being copied may be ([`Self::note_secondary_copy`]).
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) owner_copying: u8,
     /// The entry behind each sprite slot's SHIFTERS: `owner_secondary` as of the
     /// slot's pattern fetch.
     #[cfg(feature = "debug-hooks")]
@@ -1971,6 +1974,8 @@ impl Ppu {
             owner_eval_src: OWNER_SRC_UNKNOWN,
             #[cfg(feature = "debug-hooks")]
             owner_secondary: [crate::provenance::SPRITE_OWNER_UNKNOWN; 8],
+            #[cfg(feature = "debug-hooks")]
+            owner_copying: crate::provenance::SPRITE_OWNER_UNKNOWN,
             #[cfg(feature = "debug-hooks")]
             owner_slot: [crate::provenance::SPRITE_OWNER_UNKNOWN; 8],
             #[cfg(feature = "debug-hooks")]
@@ -3098,6 +3103,7 @@ impl Ppu {
     pub fn clear_sprite_owners(&mut self) {
         use crate::provenance::{PATTERN_ADDR_NONE, SPRITE_OWNER_UNKNOWN};
         self.owner_eval_src = OWNER_SRC_UNKNOWN;
+        self.owner_copying = SPRITE_OWNER_UNKNOWN;
         self.owner_secondary = [SPRITE_OWNER_UNKNOWN; 8];
         self.owner_slot = [SPRITE_OWNER_UNKNOWN; 8];
         self.owner_extra = [SPRITE_OWNER_UNKNOWN; MAX_EXTRA_SPRITES];
@@ -3122,22 +3128,31 @@ impl Ppu {
     /// A byte is about to be copied from the evaluation latch into secondary OAM
     /// at `sec_idx`: keep the slot's owner in step.
     ///
-    /// The first byte of a slot names its entry, if it is the first byte of one;
-    /// each later byte must then be the next one of the same entry, or the slot
-    /// holds a mixture and has no owner. Comparing addresses, rather than
+    /// The first byte of a slot says which entry it may be, if it is the first byte
+    /// of one; each later byte must then be the next one of the same entry, or the
+    /// slot holds a mixture and has no owner. Only the fourth settles it: a copy
+    /// that is cut off leaves a slot that is drawn and is nobody's. Comparing addresses, rather than
     /// trusting the state machine's `(n, m)`, is what keeps this right when
     /// rendering stops between a read and its write and resumes elsewhere.
     #[cfg(feature = "debug-hooks")]
     #[inline]
     const fn note_secondary_copy(&mut self, sec_idx: usize) {
         let src = self.owner_eval_src;
-        let slot = &mut self.owner_secondary[(sec_idx >> 2) & 7];
         let byte = (sec_idx & 3) as u16;
-        if byte == 0 && src.trailing_zeros() >= 2 {
-            *slot = (src >> 2) as u8;
-        } else if byte == 0 || src != ((*slot as u16) << 2 | byte) {
-            *slot = crate::provenance::SPRITE_OWNER_UNKNOWN;
+        if byte == 0 {
+            self.owner_copying = if src.trailing_zeros() >= 2 {
+                (src >> 2) as u8
+            } else {
+                crate::provenance::SPRITE_OWNER_UNKNOWN
+            };
+        } else if src != ((self.owner_copying as u16) << 2 | byte) {
+            self.owner_copying = crate::provenance::SPRITE_OWNER_UNKNOWN;
         }
+        self.owner_secondary[(sec_idx >> 2) & 7] = if byte == 3 {
+            self.owner_copying
+        } else {
+            crate::provenance::SPRITE_OWNER_UNKNOWN
+        };
     }
 
     /// `slot`'s shifters have just been loaded: they carry the owner of the
@@ -9153,6 +9168,15 @@ mod tests {
         run_dots(&mut ppu, 67, 256);
         assert_eq!(ppu.owner_secondary[..2], [UNKNOWN, 2]);
 
+        // Cut off part-way: rendering ends after the entry's Y, tile and attribute
+        // are copied, and the slot's X is what the clear left. It is drawn, at the
+        // wrong place, and is nobody's; whole one dot later, it is entry 0's.
+        for (last, owner) in [(66, UNKNOWN), (68, UNKNOWN), (70, UNKNOWN), (72, 0)] {
+            let mut ppu = ppu_after_dot0(0, &[y(0)]);
+            run_dots(&mut ppu, 65, last);
+            assert_eq!(ppu.owner_secondary[0], owner, "after dot {last}");
+        }
+
         // Eight found, then the diagonal search raises the overflow flag from
         // some byte that is not a Y at all: it copies nothing, so it owns
         // nothing. Entry 8 is out of range; entry 9's TILE is what matches.
@@ -9169,7 +9193,7 @@ mod tests {
         // write dot: the Y is copied a second time, as the tile.
         let mut ppu = ppu_after_dot0(0, &[y(0)]);
         run_dots(&mut ppu, 65, 66);
-        assert_eq!(ppu.owner_secondary[0], 0, "so far it is entry 0");
+        assert_eq!(ppu.owner_copying, 0, "so far it is entry 0");
         run_dots(&mut ppu, 100, 256);
         assert_eq!(ppu.secondary_oam[..2], [8, 8]);
         assert_eq!(ppu.owner_secondary[0], UNKNOWN);
