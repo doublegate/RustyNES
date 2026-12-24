@@ -30,3 +30,8 @@ crates/rustynes-test-harness/golden/irq_trace/*.csv text eol=lf
 # checkout wrote it as CRLF and failed that test on the v3.4.0 release PR (#613)
 # with no protocol change. LF in the index already, so no committed byte moves.
 services/hosted/test/vectors/*.json text eol=lf
+
+# The vendored rcheevos C and its patches are hashed and compared BYTE FOR BYTE
+# with the upstream release (`crates/rustynes-cheevos/tests/vendored_tree.rs`,
+# v3.8.2). No conversion on any platform, whatever the line endings are.
+crates/rustynes-cheevos/vendor/** -text
