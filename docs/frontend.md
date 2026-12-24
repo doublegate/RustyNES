@@ -626,6 +626,13 @@ Edits are applied to the core immediately (after the egui pass, no emu lock held
 inside the closure) and persisted to `config.audio` on change, exactly like the
 other audio preferences.
 
+### HD-pack conditions and the frame shown (v3.8.2)
+
+The memory a pack's `<condition>`s watch is captured when a frame is produced,
+together with its tiles (`EmuCore::capture_hd`), not when it is drawn. With run-ahead
+the console has gone back to an earlier frame by then, and a condition on a flag that
+changes every frame chose the replacement for the wrong one.
+
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
 
 A pack belongs to its game, picture and music together (v3.8.2,
@@ -2281,6 +2288,9 @@ and the feature-off build is byte-identical).
   the per-frame snapshots (`present_hd_tiles` / `present_watched_mem` /
   `present_chr_snapshot`) the app captured under the emu lock for `composite`; the
   inspector only reads those already-deterministic snapshots and mutates nothing.
+  Since v3.8.2 it stays while a tool panel is open, and reports the tile of the
+  pixel itself instead of the one at its 8x8 cell's corner, with `<fallback>` tiles,
+  content conditions and `<overscan>` taken into account.
 
 All panels are floating windows in egui's window system. The tool panels
 (Cheats / Settings / Netplay / Cheevos / Perf / Input / Input Display /

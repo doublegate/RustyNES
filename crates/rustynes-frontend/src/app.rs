@@ -2810,23 +2810,19 @@ impl App {
         // v1.8.9 — the produce-time CHR snapshot (the visible frame, in step with
         // `present_fb` and the tile sources) so run-ahead doesn't flicker animated
         // tiles; a live peek before the first capture lands.
+        let captured = emu.hd_chr_snapshot.len() == 0x2000;
         chr.clear();
-        if emu.hd_chr_snapshot.len() == 0x2000 {
+        if captured {
             chr.extend_from_slice(&emu.hd_chr_snapshot);
         } else {
             chr.extend((0u16..0x2000).map(|addr| nes.peek_ppu(addr)));
         }
-        // v1.3.0 E1 — Mesen's `WatchedAddressValues`. Bit 31
-        // (`PPU_MEMORY_MARKER`) selects PPU- vs CPU-space.
+        // v1.3.0 E1 — and the watched memory, of the same frame.
         if let Some(comp) = comp {
-            for &tagged in comp.watched_addresses() {
-                let lo = (tagged & 0xFFFF) as u16;
-                let val = if tagged & crate::hdpack::PPU_MEMORY_MARKER != 0 {
-                    nes.ppu_bus_peek(lo)
-                } else {
-                    nes.cpu_bus_peek(lo)
-                };
-                watched.set(tagged, val);
+            if captured {
+                watched.clone_from(&emu.hd_watched_mem);
+            } else {
+                crate::emu::EmuCore::peek_watched(comp.watched_addresses(), watched, nes);
             }
         }
     }
@@ -2960,12 +2956,15 @@ impl App {
                 Vec::new()
             };
             let track_count = audio_tracks.len();
+            let comp = crate::hdpack::HdCompositor::new(pack);
             {
                 let rate = self.audio.as_ref().map_or(44_100, |a| a.sample_rate);
-                let mut guard = self.emu.lock();
-                guard.hd_audio = crate::hd_audio::HdAudioMixer::new(audio_tracks, rate);
+                self.emu.lock().set_hd_pack(
+                    crate::hd_audio::HdAudioMixer::new(audio_tracks, rate),
+                    comp.watched_addresses().to_vec(),
+                );
             }
-            self.hd_compositor = Some(crate::hdpack::HdCompositor::new(pack));
+            self.hd_compositor = Some(comp);
             self.sync_hd_capture();
             let audio_note = if track_count > 0 {
                 format!(", {track_count} audio tracks")
@@ -12701,6 +12700,29 @@ impl ApplicationHandler<AppEvent> for App {
                     let hd_frame: Option<&[u8]> = hd_dims
                         .and(self.hd_compositor.as_ref())
                         .map(crate::hdpack::HdCompositor::frame);
+                    // v1.5.0 A4 — the HD pixel inspector, as in the common branch.
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_pixel_open = self
+                        .debugger
+                        .as_ref()
+                        .is_some_and(crate::debugger::DebuggerOverlay::hd_pixel_open);
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let mut hd_pixel_state = self
+                        .debugger
+                        .as_ref()
+                        .map(crate::debugger::DebuggerOverlay::hd_pixel_state);
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_comp_ref = self.hd_compositor.as_ref();
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_fb = &self.present_staging;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_ts = &self.present_hd_tiles;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_watched = &self.present_watched_mem;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_chr = &self.present_chr_snapshot;
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let mut hd_pixel_open_after = hd_pixel_open;
                     let gfx = self.gfx.as_mut().expect("checked above");
                     let debugger = self
                         .debugger
@@ -12768,6 +12790,23 @@ impl ApplicationHandler<AppEvent> for App {
                                 script_par,
                                 script_overscan,
                             );
+                            // v1.5.0 "Lens" Workstream A4 — HD-pack pixel inspector,
+                            // rendered here (not in the debugger pass) so it can
+                            // read the captured compositor + per-frame snapshots.
+                            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                            if hd_pixel_open && let Some(state) = hd_pixel_state.as_mut() {
+                                crate::debugger::hd_pixel_panel::show(
+                                    ctx,
+                                    &mut hd_pixel_open_after,
+                                    state,
+                                    hd_comp_ref.is_some(),
+                                    hd_comp_ref,
+                                    hd_fb,
+                                    hd_ts,
+                                    hd_watched,
+                                    hd_chr,
+                                );
+                            }
                         };
                         // v2.3.3 — the UI-phase clock exists only where
                         // `ui_cost` does. On wasm the render loop is the rAF
@@ -12814,6 +12853,10 @@ impl ApplicationHandler<AppEvent> for App {
                         }
                         prepared
                     };
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    if let Some(state) = hd_pixel_state {
+                        debugger.set_hd_pixel_state(state, hd_pixel_open_after);
+                    }
                     // ---- PHASE 2 — paint it, with the emulator lock RELEASED ----
                     // Runs inside `Gfx`'s render (after the blocking swapchain
                     // acquire), so the emulation thread is free to produce throughout.
@@ -14346,6 +14389,10 @@ mod tests {
             ("let hd_active = self.hd_in_use();", 1),
             ("Self::snapshot_hd_inputs(", 2),
             ("self.hd_pack_builder.as_mut()", 2),
+            // v3.8.2 (S4.5) — and the pixel inspector, which went away while a
+            // tool panel was open.
+            ("hd_pixel_panel::show(", 2),
+            ("debugger.set_hd_pixel_state(", 2),
         ] {
             assert_eq!(src.matches(what).count(), times, "{what}");
         }

@@ -888,6 +888,16 @@ pub struct EmuCore {
     /// [`Self::set_hd_capture`], which keeps the console's arm flag with it.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     hd_capture: bool,
+    /// v3.8.2 (S4.5) — the memory the loaded pack's conditions watch, captured with
+    /// [`Self::hd_chr_snapshot`] and for the same reason: with run-ahead the
+    /// console is back on the persistent frame by the time the picture is drawn,
+    /// and a condition would be decided by an earlier frame than the one it
+    /// changes. Valid while the snapshot is.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub hd_watched_mem: crate::hdpack::WatchedMemory,
+    /// Which addresses those are (`HdCompositor::watched_addresses`).
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    hd_watched: Vec<u32>,
     /// v1.7.0 "Forge" Workstream D1 — the scrubbable-session `HistoryViewer`: a
     /// per-frame input log + periodic start-anchors recorded in lock-step with
     /// the rewind ring, used to scrub the timeline and export the last N seconds
@@ -1643,6 +1653,10 @@ impl EmuCore {
             hd_chr_snapshot: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd_capture: false,
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_watched_mem: crate::hdpack::WatchedMemory::new(),
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_watched: Vec::new(),
             history: crate::history_viewer::HistoryViewer::default(),
             raw_cheats: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2145,6 +2159,7 @@ impl EmuCore {
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     pub fn drop_hd_pack(&mut self) {
         self.hd_audio = None;
+        self.hd_watched.clear();
         self.set_hd_capture(false);
     }
 
@@ -2185,16 +2200,52 @@ impl EmuCore {
     /// the visible frame is harvested and a present-time CHR peek would be stale,
     /// flickering animated HD tiles. No-op unless a pack is loaded (`hd_capture`).
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    fn capture_hd_chr(snapshot: &mut Vec<u8>, capture: bool, nes: &mut Nes) {
+    fn capture_hd(
+        chr: &mut Vec<u8>,
+        watched: &[u32],
+        watched_mem: &mut crate::hdpack::WatchedMemory,
+        capture: bool,
+        nes: &mut Nes,
+    ) {
         if !capture {
             return;
         }
-        if snapshot.len() != 0x2000 {
-            snapshot.resize(0x2000, 0);
+        if chr.len() != 0x2000 {
+            chr.resize(0x2000, 0);
         }
-        for (addr, slot) in (0u16..0x2000).zip(snapshot.iter_mut()) {
+        for (addr, slot) in (0u16..0x2000).zip(chr.iter_mut()) {
             *slot = nes.peek_ppu(addr);
         }
+        Self::peek_watched(watched, watched_mem, nes);
+    }
+
+    /// Read a pack's watched addresses (Mesen's `WatchedAddressValues`). Bit 31
+    /// (`PPU_MEMORY_MARKER`) selects PPU- vs CPU-space; every peek is free of side
+    /// effects.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub(crate) fn peek_watched(
+        addresses: &[u32],
+        mem: &mut crate::hdpack::WatchedMemory,
+        nes: &mut Nes,
+    ) {
+        for &tagged in addresses {
+            let lo = (tagged & 0xFFFF) as u16;
+            let val = if tagged & crate::hdpack::PPU_MEMORY_MARKER != 0 {
+                nes.ppu_bus_peek(lo)
+            } else {
+                nes.cpu_bus_peek(lo)
+            };
+            mem.set(tagged, val);
+        }
+    }
+
+    /// A pack is loaded: its music, and the memory its conditions watch. What was
+    /// captured without them is dropped.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    pub fn set_hd_pack(&mut self, audio: Option<crate::hd_audio::HdAudioMixer>, watched: Vec<u32>) {
+        self.drop_hd_pack();
+        self.hd_audio = audio;
+        self.hd_watched = watched;
     }
 
     /// v3.8.0 — for a frame advance, which is one frame of the game: a ghost's
@@ -2529,7 +2580,13 @@ impl EmuCore {
                 // v1.8.9 — capture CHR from the VISIBLE frame BEFORE `finish()`
                 // rolls back, so animated HD-pack tiles stay in sync (no flicker).
                 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                Self::capture_hd_chr(&mut self.hd_chr_snapshot, self.hd_capture, nes);
+                Self::capture_hd(
+                    &mut self.hd_chr_snapshot,
+                    &self.hd_watched,
+                    &mut self.hd_watched_mem,
+                    self.hd_capture,
+                    nes,
+                );
                 {
                     let n = Self::take_audio(nes, &mut self.audio_buf);
                     if let Some(audio) = sinks.audio.as_mut() {
@@ -2577,7 +2634,13 @@ impl EmuCore {
                 // v1.8.9 — keep the HD-pack CHR snapshot in lock-step with the
                 // presented frame (uniform with the run-ahead path above).
                 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                Self::capture_hd_chr(&mut self.hd_chr_snapshot, self.hd_capture, nes);
+                Self::capture_hd(
+                    &mut self.hd_chr_snapshot,
+                    &self.hd_watched,
+                    &mut self.hd_watched_mem,
+                    self.hd_capture,
+                    nes,
+                );
                 // v2.3.2 "Lucid" — fold this frame's output into the movie
                 // attestation. Deliberately ONLY on this path: the run-ahead
                 // branch above presents the frame N ahead of the persistent
@@ -4075,6 +4138,39 @@ mod tests {
         let dual = core.dual.as_mut().unwrap();
         assert_eq!(dual.main_mut().drain_audio().len(), 0, "the cabinet");
         assert_eq!(dual.sub_mut().drain_audio().len(), 0);
+    }
+
+    /// v3.8.2 (S4.5) — a pack's conditions read the memory of the frame shown.
+    /// With run-ahead that is a frame the console has gone back from.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn hd_conditions_read_the_frame_shown() {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        // C000: BIT $2002 / BPL C000 / INC $10 / JMP C000: one count a frame.
+        prg[..10].copy_from_slice(&[0x2C, 0x02, 0x20, 0x10, 0xFB, 0xE6, 0x10, 0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let shown = |run_ahead: u32, frames: usize| {
+            let mut core = EmuCore::new();
+            core.nes = Some(Nes::from_rom(&rom).unwrap());
+            core.set_hd_pack(None, vec![0x10]);
+            core.set_hd_capture(true);
+            let mut inputs = quiet_inputs();
+            inputs.run_ahead = run_ahead;
+            for _ in 0..frames {
+                core.produce_one_frame(&inputs, &mut no_sinks());
+            }
+            core.hd_watched_mem.get(0x10)
+        };
+        assert_ne!(shown(0, 20), shown(0, 21), "it counts frames");
+        for ahead in 1..=3 {
+            assert_eq!(
+                shown(u32::try_from(ahead).unwrap(), 20),
+                shown(0, 20 + ahead)
+            );
+        }
     }
 
     /// v2.9.7 — the Settings overclock reaches the core, clamped, and a movie
