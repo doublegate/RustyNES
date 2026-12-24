@@ -1859,6 +1859,9 @@ impl EmuCore {
         // run-ahead would. Counted, a long race could leave the game that follows
         // it without run-ahead on a machine that can afford it.
         if self.movie.status().mode != crate::movie_ui::MovieMode::Idle {
+            // Nor do the ones the median still holds when it has ended: a whole
+            // window has to go by first.
+            self.throttle_frames_since_change = 0;
             return;
         }
         if samples < THROTTLE_MIN_SAMPLES {
@@ -3559,10 +3562,14 @@ mod tests {
         }
         assert_eq!(core.runahead_throttle_steps, 0);
         core.race_end();
-        core.update_runahead_throttle(33.0, crate::perf::WINDOW, 2);
-        for _ in 0..crate::perf::WINDOW {
+        for _ in 1..crate::perf::WINDOW {
             core.update_runahead_throttle(33.0, crate::perf::WINDOW, 2);
         }
+        assert_eq!(
+            core.runahead_throttle_steps, 0,
+            "its frames are still counted"
+        );
+        core.update_runahead_throttle(33.0, crate::perf::WINDOW, 2);
         assert_ne!(core.runahead_throttle_steps, 0, "play still does");
     }
 

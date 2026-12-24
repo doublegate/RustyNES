@@ -48,6 +48,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::mpsc::{channel, sync_channel};
 use std::time::Duration;
@@ -209,6 +210,8 @@ struct Console {
     cursor: usize,
     ram: RamSampler,
     audio: Vec<f32>,
+    /// The race has let go ([`Ghost`]'s drop): make nothing more.
+    gone: Arc<AtomicBool>,
 }
 
 impl Console {
@@ -232,6 +235,7 @@ impl Console {
             cursor: 0,
             ram: RamSampler::default(),
             audio: Vec::new(),
+            gone: Arc::default(),
         })
     }
 
@@ -278,6 +282,9 @@ impl Console {
     fn block(&mut self, mut spare: impl FnMut() -> Overlay) -> Block {
         let mut frames = Vec::with_capacity(interval().max(UNCHECKED_BLOCK));
         let end = loop {
+            if self.gone.load(Ordering::Relaxed) {
+                break End::Over;
+            }
             match self.run_one(spare()) {
                 Ok(frame) => frames.push(frame),
                 Err(end) => break end,
@@ -285,6 +292,12 @@ impl Console {
             match self.confirmed(frames.len()) {
                 Some(true) => return Block { frames, end: None },
                 Some(false) => break End::Diverged(self.cursor),
+                // A record that does not cover its run is refused when it is
+                // read. Were there one, the rest of the run would be made into
+                // one block that is then thrown away.
+                None if self.record.is_some() && frames.len() >= interval() => {
+                    break End::Diverged(0);
+                }
                 None => {}
             }
         };
@@ -336,6 +349,8 @@ pub(super) struct Ghost {
     begun: bool,
     /// Frames the race has been held.
     held: u32,
+    /// Tells the worker to stop within a frame, rather than at the end of its block.
+    gone: Arc<AtomicBool>,
     /// Wait for the worker instead of going on without it, so that a test sees
     /// every frame whatever the machine is doing.
     #[cfg(test)]
@@ -364,8 +379,9 @@ impl Ghost {
         let (spares, used) = channel();
         #[cfg(test)]
         let every = interval();
-        // Not joined: dropping `blocks` ends it within a block, and the drop
-        // happens under the emulator lock.
+        let gone = Arc::clone(&console.gone);
+        // Not joined, because the drop happens under the emulator lock. It ends
+        // within a frame (`gone`), so ghosts started one after another do not pile up.
         std::thread::Builder::new()
             .name("rustynes-ghost".into())
             .spawn(move || {
@@ -375,11 +391,11 @@ impl Ghost {
                 console.work(&send, &used);
             })
             .map_err(|e| format!("the ghost could not be started: {e}"))?;
-        Ok(Self::over(blocks, spares))
+        Ok(Self::over(blocks, spares, gone))
     }
 
     /// The race's end of a queue.
-    const fn over(blocks: Receiver<Block>, spares: Sender<Overlay>) -> Self {
+    const fn over(blocks: Receiver<Block>, spares: Sender<Overlay>, gone: Arc<AtomicBool>) -> Self {
         Self {
             blocks,
             spares,
@@ -390,6 +406,7 @@ impl Ghost {
             now: None,
             begun: false,
             held: 0,
+            gone,
             #[cfg(test)]
             patient: true,
         }
@@ -511,6 +528,12 @@ impl Ghost {
     }
 }
 
+impl Drop for Ghost {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 impl Ghost {
     /// The worker has come to nothing and will not be waited for.
@@ -601,7 +624,7 @@ mod tests {
     fn by_hand() -> (SyncSender<Block>, Receiver<Overlay>, Ghost) {
         let (send, blocks) = sync_channel(BLOCKS_AHEAD);
         let (spares, used) = channel();
-        let mut ghost = Ghost::over(blocks, spares);
+        let mut ghost = Ghost::over(blocks, spares, Arc::default());
         ghost.patient = false;
         (send, used, ghost)
     }
@@ -677,6 +700,41 @@ mod tests {
         }
         assert_eq!(held, READY_LIMIT);
         assert_eq!(ghost.step(), Step::Late, "and races without it");
+    }
+
+    /// A race that is given up stops its worker within a frame, in the middle of a
+    /// block, and a record that covers less than its run is not replayed to the end.
+    #[test]
+    fn a_block_ends_when_the_race_lets_go_or_nothing_can_confirm_it() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 4 * interval()];
+        let short = {
+            let mut start = movie.clone();
+            start.frames.truncate(2 * interval());
+            RunRecord::replayed(&rom, &start)
+        };
+        let movie = Arc::new(movie);
+        let map = Arc::new(GhostMap::fallback());
+        let new = |r| Console::new(&rom, movie.clone(), r, map.clone()).expect("stands");
+        let mut console = new(Some(Arc::new(short)));
+        for _ in 0..2 {
+            let block = console.block(Overlay::default);
+            assert_eq!((block.frames.len(), block.end), (interval(), None));
+        }
+        let block = console.block(Overlay::default);
+        assert_eq!((block.frames.len(), block.end), (0, Some(End::Diverged(0))));
+        assert_eq!(console.cursor, 3 * interval(), "not to the end");
+        let mut console = new(None);
+        let gone = Arc::clone(&console.gone);
+        let mut made = 0;
+        console.block(|| {
+            made += 1;
+            gone.store(made == 3, Ordering::Relaxed);
+            Overlay::default()
+        });
+        assert_eq!(console.cursor, 3);
     }
 
     /// Gate: what the thread hands over is what the console makes when it is run

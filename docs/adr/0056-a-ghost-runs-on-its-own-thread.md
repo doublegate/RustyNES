@@ -34,9 +34,13 @@ only thing the race takes from it is the player's sprites of each frame.
    is never drawn on another one.
 4. **Before the race** the game is held, picture dimmed, until the first block is
    there, for two seconds at most.
-5. Where the machine has four or more hardware threads the worker asks for a priority
-   just below the emulation thread's, so that other programs do not starve it and the
-   player's console wins wherever the two must share a core.
+5. **Priority.** Where the machine has eight or more hardware threads the worker asks for
+   a priority just below the emulation thread's (on Linux; elsewhere the normal one is
+   the next below), so that other programs do not starve it and the player's console
+   wins wherever the two must share a core. It works without a pause until its queue is
+   full, about 0.6 s at the start of a race, so a smaller machine is not asked for it.
+6. **A race that ends stops its worker within a frame**, so starting again and again
+   does not pile workers up.
 
 ## Consequences
 

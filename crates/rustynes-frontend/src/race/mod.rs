@@ -113,16 +113,16 @@ use record::{Checkpoints, RunRecord, interval};
 
 /// Throw away the samples `nes` has buffered, reusing `sink`.
 /// (`drain_audio_into` keeps what does not fit, hence the loop.)
-/// Give the calling thread nearly the emulation thread's priority. The ghost has to be
-/// made as reliably as the game it is raced against; without this a busy machine
-/// starves it first. Not on a machine with too few cores to share.
+/// Ask for a priority just below the emulation thread's for the calling thread. The
+/// ghost has to be made as reliably as the game it is raced against; without this a
+/// busy machine starves it first. It works without a pause until its queue is full,
+/// so only where that leaves most of the machine to everything else.
 #[cfg_attr(not(feature = "emu-thread"), allow(clippy::missing_const_for_fn))]
 fn raise_priority() {
     // Not in tests, which run many ghosts at once beside each other.
     #[cfg(feature = "emu-thread")]
-    if !cfg!(test) && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4) {
-        use crate::emu_thread::{GHOST_RT_PRIORITY, elevate_thread_priority};
-        elevate_thread_priority("ghost thread", GHOST_RT_PRIORITY);
+    if !cfg!(test) && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
+        crate::emu_thread::raise_ghost_priority();
     }
 }
 

@@ -254,7 +254,7 @@ impl App {
         if active && request.is_none() && self.race_ui.view_due.is_some_and(|due| now < due) {
             return;
         }
-        self.race_ui.view_due = Some(now + VIEW_EVERY);
+        self.race_ui.view_due = active.then(|| now + VIEW_EVERY);
         if let Some(r) = request {
             self.handle_race_request(r);
         }
