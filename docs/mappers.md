@@ -410,8 +410,14 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     stays, because one cut off at the damage would lose every file after it.
     Leftovers of a longer file under a shorter one are passed over.
     A refusal when the motor stops or the side comes out is recorded once for the
-    host to log (`Nes::take_disk_save_refusal`; the desktop and libretro builds
-    do). After a block it is not: a save passes through states that are not whole.
+    host to log (`Nes::take_disk_save_refusal`; every host does since v3.8.2, the
+    phones through `NesController::disk_save_refusal`). After a block it is not: a
+    save passes through states that are not whole. A game closed with the motor
+    still on never comes to either, so a host asks
+    `Nes::take_last_disk_save_refusal` then (v3.8.2), which counts a write left half
+    done. The report is no part of a save state, so a state that fails to load
+    leaves it, and run-ahead carries it around the frames it takes back
+    (`DiskRefusal`).
     A save file that is there and cannot be read (v3.8.2: no permission, an I/O
     error) is not taken for a missing one: the original disk boots, the host says
     so, and nothing is written over the file for that session, on every host. A

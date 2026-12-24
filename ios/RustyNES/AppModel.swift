@@ -1031,8 +1031,15 @@ final class AppModel: ObservableObject {
     /// clearing after the write discarded a disk write that landed in between
     /// (Cursor on #605, for Android; the same shape here). A write after the
     /// clear sets the flag again; a failed file write is retried (`FdsDiskSaver`).
-    private func flushFdsDiskIfDirty(wait: Bool = true) {
+    ///
+    /// v3.8.2 (`T-FDS-REFUSAL-REPORT`): a write of the game's that is not in the
+    /// image is logged, as the other platforms do; `closing` when the game goes
+    /// with this call, so that one it leaves half done counts as lost too.
+    private func flushFdsDiskIfDirty(wait: Bool = true, closing: Bool = false) {
         guard let core = emulator, let sha = currentEntry?.sha else { return }
+        if let why = core.diskSaveRefusal(closing: closing) {
+            NSLog("RustyNES: the last FDS disk write was not saved: \(why)")
+        }
         fdsSaver.flush(core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait)
     }
 
@@ -1089,7 +1096,7 @@ final class AppModel: ObservableObject {
 
     /// Write the running game's battery save now, and wait for it.
     private func flushBatteryNow() {
-        flushFdsDiskIfDirty()
+        flushFdsDiskIfDirty(closing: true)
         guard let saver = battery, let core = emulator else { return }
         saver.flushNow(core.batteryRam())
     }

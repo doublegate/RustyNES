@@ -509,6 +509,8 @@ final class EmulatorCore {
     var diskIsDirty: Bool { controller.diskIsDirty() }
     func diskImageBytes() -> Data { controller.diskImageBytes() }
     func clearDiskDirty() { controller.clearDiskDirty() }
+    /// v3.8.2 -- why the game's last disk write is not in `diskImageBytes`, once.
+    func diskSaveRefusal(closing: Bool) -> String? { controller.diskSaveRefusal(closing: closing) }
     /// - Throws: `MobileError` if this is not a disk or `saved` does not parse;
     ///   the pristine disk then stays loaded.
     func bootSavedDisk(_ saved: Data) throws { try controller.bootSavedDisk(saved: saved) }

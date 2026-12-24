@@ -2001,6 +2001,24 @@ impl NesController {
         }
     }
 
+    /// v3.8.2 (`T-FDS-REFUSAL-REPORT`) — why the game's last write to the disk is
+    /// not in [`Self::disk_image_bytes`], or `None`. Told once, for the host to
+    /// log: the player lost a save, and the file shows nothing. `closing` when
+    /// the game goes away with this call, so that a write it leaves half done
+    /// counts too; the drive says that by itself only once its motor stops.
+    ///
+    /// While a movie or netplay has the console its writes are not the player's
+    /// (`Inner::disk_held`), and nothing is told.
+    pub fn disk_save_refusal(&self, closing: bool) -> Option<String> {
+        let mut g = self.lock();
+        let why = if closing {
+            g.nes.take_last_disk_save_refusal()
+        } else {
+            g.nes.take_disk_save_refusal()
+        };
+        why.filter(|_| g.disk_held.is_none()).map(str::to_owned)
+    }
+
     /// v3.2.0 — boot the host's SAVED copy of the loaded FDS disk (the
     /// [`Self::disk_image_bytes`] it wrote last session) in place of the
     /// pristine image, KEEPING the pristine image's identity.
@@ -4355,6 +4373,8 @@ mod tests {
         assert!(ctrl.lock().nes.disk_image_bytes() != players, "fixture");
         assert!(!ctrl.disk_is_dirty(), "nothing of the player's to store");
         assert!(ctrl.disk_image_bytes() == players);
+        // v3.8.2 — and its lost write is nobody's loss.
+        assert_eq!(ctrl.disk_save_refusal(true), None);
         ctrl.clear_disk_dirty();
         let _ = ctrl.movie_stop_recording();
         assert!(!ctrl.disk_is_dirty(), "nor after its end");
@@ -4364,6 +4384,11 @@ mod tests {
         assert!(!ctrl.disk_is_dirty());
         write();
         assert!(ctrl.disk_is_dirty(), "and the game saves again");
+
+        // v3.8.2 — the write goes on for ever, so closing here loses it.
+        assert_eq!(ctrl.disk_save_refusal(false), None, "the drive still turns");
+        assert!(ctrl.disk_save_refusal(true).is_some());
+        assert_eq!(ctrl.disk_save_refusal(true), None, "told once");
     }
 
     /// A movie that cannot start leaves the console, and saving, unchanged.

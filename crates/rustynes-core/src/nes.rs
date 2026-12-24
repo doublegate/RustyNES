@@ -2240,6 +2240,26 @@ impl Nes {
         self.bus.take_disk_save_refusal()
     }
 
+    /// v3.8.2 — [`Self::take_disk_save_refusal`] for a game that is about to be
+    /// closed: a write under way will not be finished, and the drive, whose motor
+    /// may still be on, has not said so.
+    pub fn take_last_disk_save_refusal(&mut self) -> Option<&'static str> {
+        self.bus.note_disk_going();
+        self.bus.take_disk_save_refusal()
+    }
+
+    /// v3.8.2 — where the report of [`Self::take_disk_save_refusal`] stands, for a
+    /// host that runs frames it then takes back ([`crate::DiskRefusal`]).
+    #[must_use]
+    pub fn disk_refusal(&self) -> crate::DiskRefusal {
+        self.bus.disk_refusal()
+    }
+
+    /// v3.8.2 — put back what [`Self::disk_refusal`] gave.
+    pub fn set_disk_refusal(&mut self, refusal: crate::DiskRefusal) {
+        self.bus.set_disk_refusal(refusal);
+    }
+
     /// Clear the FDS disk dirty flag after persisting the image.
     pub fn clear_disk_dirty(&mut self) {
         self.bus.clear_disk_dirty();
@@ -3223,6 +3243,9 @@ impl Nes {
         // them back on a refusal; on success the restored resampler's empty
         // queue stands, as before. A move, so no allocation per frame.
         let pending_audio = self.bus.apu.take_pending_audio();
+        // v3.8.2 (`T-FDS-REFUSAL-REPORT`) — nor is what the disk drive has to
+        // tell the host in a snapshot.
+        let disk_refusal = self.bus.disk_refusal();
         let applied = self.apply_snapshot(data);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
@@ -3243,6 +3266,7 @@ impl Nes {
                 "rolling back to this core's own snapshot failed: {rolled_back:?}"
             );
             self.bus.apu.put_pending_audio(pending_audio);
+            self.bus.set_disk_refusal(disk_refusal);
         }
         self.restore_backup = backup;
         applied?;

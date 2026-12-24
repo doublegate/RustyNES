@@ -3329,6 +3329,13 @@ impl EmuCore {
     /// the periodic path avoids is acceptable here, as it is for the battery.
     #[cfg(not(target_arch = "wasm32"))]
     fn flush_fds_now(&mut self) -> bool {
+        // v3.8.2 — this disk ends here, perhaps with a write half done and the
+        // motor on (`T-FDS-REFUSAL-REPORT`).
+        if self.fds_save.is_some()
+            && let Some(why) = self.nes.as_mut().and_then(Nes::take_last_disk_save_refusal)
+        {
+            eprintln!("rustynes: the last FDS disk write was not saved: {why}");
+        }
         let Some(write) = self.fds_due_write(true) else {
             return true;
         };
@@ -6494,6 +6501,24 @@ pub(crate) mod tests {
             "the session's disk reached the player's .fds.sav"
         );
         assert_eq!(players.len(), len);
+    }
+
+    /// v3.8.2 (`T-FDS-REFUSAL-REPORT`): run-ahead steps back once a frame, and the
+    /// host asks once a second, so a reason lost by the step back was never read.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn run_ahead_keeps_the_reason_a_disk_write_was_not_saved() {
+        let mut nes = Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+        run_until_disk_dirty(&mut nes);
+        nes.set_disk_side(None);
+        let mut ahead = crate::runahead::RunAhead::default();
+        ahead.run_frame_ahead(&mut nes, 1);
+        ahead.finish(&mut nes);
+        assert!(nes.take_disk_save_refusal().is_some());
+        // Read once, it is not told again by the next step back.
+        ahead.run_frame_ahead(&mut nes, 1);
+        ahead.finish(&mut nes);
+        assert_eq!(nes.take_disk_save_refusal(), None);
     }
 
     /// v2.9.9 (NF-16) — the periodic `.fds.sav` check runs once per

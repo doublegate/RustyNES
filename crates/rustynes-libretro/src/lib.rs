@@ -1360,7 +1360,7 @@ impl RustyNesLibretro {
         // libretro.h requires `retro_unload_game` between two loads, which
         // already wrote the previous disk; a frontend that skips it still
         // keeps the previous game's disk saves.
-        self.persist_fds_disk();
+        self.persist_last_fds_disk();
         self.fds_save_path = None;
         // We use `GET_GAME_INFO_EXT` directly via the raw environment callback.
         //
@@ -1930,6 +1930,29 @@ impl RustyNesLibretro {
         }
     }
 
+    /// [`Self::persist_fds_disk`] for a game that goes: a write it left half done
+    /// is said to be lost (v3.8.2), which the drive says only when it stops.
+    fn persist_last_fds_disk(&mut self) {
+        if self.fds_save_path.is_some() {
+            // Guarded as the read in `persist_fds_disk` is, for the same callers.
+            let nes = self.nes.as_mut();
+            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                nes.and_then(Nes::take_last_disk_save_refusal)
+            }));
+            self.log_disk_refusal(refusal.ok().flatten());
+        }
+        self.persist_fds_disk();
+    }
+
+    fn log_disk_refusal(&self, refusal: Option<&'static str>) {
+        if let Some(why) = refusal {
+            self.log(
+                retro_log_level::RETRO_LOG_WARN,
+                &format!("the last disk write was not saved: {why}"),
+            );
+        }
+    }
+
     /// Once a frame: write the FDS disk [`FDS_FLUSH_FRAMES`] frames after
     /// the game first dirties it, so a save survives a crash or a frontend
     /// that never unloads, without writing the file on every frame of a
@@ -1939,12 +1962,7 @@ impl RustyNesLibretro {
             return;
         }
         let refusal = self.nes.as_mut().and_then(Nes::take_disk_save_refusal);
-        if let Some(why) = refusal {
-            self.log(
-                retro_log_level::RETRO_LOG_WARN,
-                &format!("the last disk write was not saved: {why}"),
-            );
-        }
+        self.log_disk_refusal(refusal);
         let dirty = self.nes.as_ref().is_some_and(Nes::disk_is_dirty);
         if !dirty {
             self.fds_flush_countdown = 0;
@@ -3119,7 +3137,7 @@ impl Core for RustyNesLibretro {
         self.withdraw_memory_maps(cb);
         // A frontend that skips `retro_unload_game` still keeps the disk's
         // saves.
-        self.persist_fds_disk();
+        self.persist_last_fds_disk();
         self.fds_save_path = None;
         self.nes = None;
         self.dual = None;
@@ -3173,7 +3191,7 @@ impl Core for RustyNesLibretro {
         // Write the FDS disk's in-game saves before the console goes
         // (libretro re-audit NL-03). Before v2.9.0 nothing did, and a disk
         // save was lost when the game closed.
-        self.persist_fds_disk();
+        self.persist_last_fds_disk();
         self.fds_save_path = None;
         self.nes = None;
         self.dual = None;

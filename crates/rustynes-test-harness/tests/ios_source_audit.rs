@@ -225,7 +225,7 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
     // The flush goes through the saver, keyed by the running game.
     let flush = body(
         &app,
-        "private func flushFdsDiskIfDirty(wait: Bool = true) {",
+        "private func flushFdsDiskIfDirty(wait: Bool = true, closing: Bool = false) {",
         "\n    }\n",
     );
     assert!(

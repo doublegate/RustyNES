@@ -859,13 +859,31 @@ internal object FdsSaves {
      * key: the disk on file is then newer than this one.
      */
     fun finalFlush(context: Context, ctrl: NesController, sha: String) {
-        owners.write(sha, ctrl) { writeIfDirty(context, ctrl, sha) }
+        owners.write(sha, ctrl) {
+            logRefusal(ctrl, closing = true)
+            writeIfDirty(context, ctrl, sha)
+        }
         owners.finish(sha, ctrl)
     }
 
     /** Closing a ROM: one last write, then nothing writes [sha] until the next load. */
     fun close(context: Context, ctrl: NesController, sha: String) =
-        owners.close(sha, ctrl) { writeIfDirty(context, ctrl, sha) }
+        owners.close(sha, ctrl) {
+            logRefusal(ctrl, closing = true)
+            writeIfDirty(context, ctrl, sha)
+        }
+
+    /**
+     * v3.8.2 (`T-FDS-REFUSAL-REPORT`): log a disk write of the game's that is
+     * not in the saved image, as the desktop and libretro builds do. The bridge
+     * tells each one once. [closing] when the game goes with this call: a write
+     * it leaves half done is then lost too.
+     */
+    fun logRefusal(ctrl: NesController, closing: Boolean) {
+        ctrl.diskSaveRefusal(closing)?.let {
+            android.util.Log.w("RustyNES", "the last FDS disk write was not saved: $it")
+        }
+    }
 
     /**
      * Write the disk if the game changed it and [ctrl] may write [sha]. A
@@ -3236,6 +3254,7 @@ private fun EmulatorScreen(
                     val fdsSha = emulator.romSha
                     if (fdsSha != null && ++fdsFrame >= 60) {
                         fdsFrame = 0
+                        FdsSaves.logRefusal(ctrl, closing = false)
                         if (FdsSaves.needsFlush(ctrl, fdsSha)) {
                             launch(Dispatchers.IO) { FdsSaves.flushIfDirty(context, ctrl, fdsSha) }
                         }
