@@ -165,7 +165,8 @@ Nothing is drawn or saved before you say yes.
 
 **If the ghost is somebody else**, press **That's not me**, in the window or under
 **Tools, Ghost Race**, during the race or after it. The ghost is gone at once, the saved answer is
-removed, and you can look again; what you took back is not suggested again until the game is
+removed, and you can look again; it is there too when you have loaded a map of your own
+since, and stays there if the answer could not be removed; what you took back is not suggested again until the game is
 closed. Your run, its time and its recording are not affected.
 
 **Look for another character** searches again and adds to the answer: for a second
@@ -268,7 +269,7 @@ one of them sees.
 | --- | --- |
 | `x`, `y` | The two coordinates of the player's place |
 | `ram` | `[address]`, or `[low, high]` with a `shift` for eight bits of a 16-bit position, from bit `shift` (1 to 8) up. Left out for a coordinate that never changes |
-| `world` | `true`: a place in the world, from which the camera is taken off. Otherwise a place on the screen |
+| `world` | `true`: a place in the world, from which the camera is taken off: the one `[camera]` names, or without that the one RustyNES finds. Otherwise a place on the screen |
 | `offset` | 0 to 255, added to get to the player's sprites. They are looked for within 22 pixels across and 34 down of it |
 | `certain` | The player's kinds of sprite, as `[tile, palette]`. At least one. Only these can begin a ghost |
 | `steered` | More of them, which count as the player's but cannot begin one |

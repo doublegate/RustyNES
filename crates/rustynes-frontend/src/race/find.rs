@@ -409,8 +409,9 @@ fn play_through(
         pictures: Vec::new(),
     };
     let mut audio = Vec::new();
-    // Frames known to play back as they were recorded.
-    let mut good = plan.end;
+    // Frames known to play back as they were recorded, and those that a checkpoint has
+    // said so of.
+    let (mut good, mut confirmed) = (plan.end, 0);
     for (f, input) in run.movie.frames[..plan.end].iter().enumerate() {
         job.step()?;
         if plan.is_test(f) {
@@ -436,11 +437,15 @@ fn play_through(
             p.pictures.push((f - from, rgb));
         }
         let kept = run.record.as_ref().and_then(|r| r.at(f + 1));
-        if kept.is_some_and(|kept| kept != state_hash(&nes)) {
+        match kept.map(|kept| kept == state_hash(&nes)) {
+            Some(true) => confirmed = f + 1,
             // The run was made by a version that emulated differently. What came
             // after the last checkpoint that matched is not what the player did.
-            good = (f + 1).saturating_sub(super::record::interval());
-            break;
+            Some(false) => {
+                good = confirmed;
+                break;
+            }
+            None => {}
         }
     }
     if good < plan.first + SHORTEST {
@@ -450,6 +455,7 @@ fn play_through(
     }
     let len = good - from;
     p.play.shots.truncate(len);
+    p.tall.truncate(len);
     p.pictures.retain(|(f, _)| *f < len);
     Ok(p)
 }
@@ -744,8 +750,22 @@ mod tests {
             panic!("300 frames and more are enough")
         };
         assert_eq!(p.play.shots.len(), 305, "up to the checkpoint before");
+        assert_eq!(p.tall.len(), 305, "one for each frame");
         assert_eq!((p.play.first, p.play.tests.len()), (0, 26));
         assert!(p.play.tests.iter().all(|t| t.at < 305));
+        // The last checkpoint is at the end, wherever that is: 303 is 3 after the one
+        // before, which leaves the 300 that are enough.
+        let mut short = (*run.movie).clone();
+        short.frames.truncate(303);
+        let record = RunRecord::replayed(&rom(), &short).spoil(60);
+        let odd = GhostRun {
+            movie: Arc::new(short),
+            record: Some(Arc::new(record)),
+        };
+        let Ok(p) = play(&rom(), &odd, &Job::default(), 2) else {
+            panic!("300 frames are enough")
+        };
+        assert_eq!(p.play.shots.len(), 300);
         let Err(Stop::Why(why)) = looked(good.spoil(39)) else {
             panic!("too little")
         };

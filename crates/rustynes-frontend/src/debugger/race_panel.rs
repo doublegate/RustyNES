@@ -206,8 +206,10 @@ pub struct RaceView {
     pub map: Option<String>,
     /// "Find my character".
     pub find: FindView,
-    /// The ghost on show, or of the next race, is drawn from an answer the player
-    /// gave, which they can take back.
+    /// The map is an answer the player gave.
+    pub confirmed: bool,
+    /// The ghost on show, or of the next race, is drawn from such an answer, or one is
+    /// saved behind the map in use: they can take it back.
     pub not_me: bool,
     /// With no map, the ghost's whole screen is asked for.
     pub whole_screen: bool,
@@ -389,7 +391,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         match &view.map {
-            Some(_) if view.not_me => ui
+            Some(_) if view.confirmed => ui
                 .label("The ghost is the character you confirmed.")
                 .on_hover_text("It is hidden wherever it is not certain to be right."),
             Some(name) if name.is_empty() => ui.label("Ghost map loaded."),
@@ -775,6 +777,11 @@ mod tests {
         v.map = Some("Your character".into());
         assert!(!drawn(v.clone()).contains("That's not me"));
         v.not_me = true;
+        assert!(
+            !drawn(v.clone()).contains("you confirmed"),
+            "behind another map"
+        );
+        v.confirmed = true;
         for active in [false, true] {
             v.status.active = active;
             let t = drawn(v.clone());

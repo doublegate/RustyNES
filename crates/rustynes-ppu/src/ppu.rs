@@ -6214,7 +6214,8 @@ impl Ppu {
                 let line = crate::provenance::LineScroll {
                     nt_addr: self.prov_bg_cur.nt,
                     fine_x: fx,
-                    fine_y: ((self.v >> 12) & 7) as u8,
+                    // The row that was fetched, which in an MMC5 split is not `v`'s.
+                    fine_y: (self.prov_bg_cur.pattern & 7) as u8,
                 };
                 if let Some(capture) = self.owner_capture.as_mut() {
                     capture.set_line(pixel_y as usize, line);
@@ -9496,6 +9497,27 @@ mod tests {
 
         ppu.clear_sprite_owners();
         assert_eq!(ppu.owner_slot, [UNKNOWN; 8], "a restore knows nothing");
+    }
+
+    /// The row of a line's tile is the one its pattern was fetched from. In an MMC5
+    /// vertical split the mapper gives it, and `v` holds the other screen's.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn a_line_scroll_has_the_row_that_was_fetched() {
+        let (mut ppu, _) = fresh_ppu();
+        ppu.set_sprite_owner_capture(true);
+        ppu.scanline = 100;
+        ppu.dot = crate::provenance::LineScroll::X + 1;
+        ppu.v = 4 << 12;
+        ppu.prov_bg_cur = ProvBgAddrs {
+            nt: 0x2184,
+            at: 0x23C0,
+            pattern: 0x1237,
+        };
+        ppu.emit_pixel();
+        ppu.finish_owner_frame();
+        let line = ppu.sprite_owner_frame().expect("armed").lines()[100];
+        assert_eq!((line.nt_addr, line.fine_y), (0x2184, 7));
     }
 
     /// An OAM DMA byte is a `$2004` write, and "writing any value to any PPU

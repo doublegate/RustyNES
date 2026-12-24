@@ -438,25 +438,58 @@ impl RaceStore {
         }))
     }
 
-    /// Keep `map`, made from the player's answer, as the game's ghost map.
+    /// Keep `map`, made from the player's answer, as the game's ghost map, in place of
+    /// `before`, the answer the caller knows to be saved.
+    ///
+    /// The old file is replaced in one step, and only when the new one has been checked, so
+    /// after an error it is there byte for byte. Between looking whose file it is and
+    /// replacing it is a moment in which nothing locks the folder, as everywhere in this
+    /// store.
+    ///
+    /// Returns a warning when the map is saved but the system would not confirm that it
+    /// is on the disk yet.
     ///
     /// # Errors
     ///
     /// The game has a map of the player's own (one they put there, or this one after
-    /// they changed it), which stays as it is; `map` is not one `RustyNES` made; or the
-    /// write failed.
-    pub fn keep_found_map(&self, map: &GhostMap) -> Result<(), String> {
+    /// they changed it), which stays as it is; what is saved is not `before`, because
+    /// another window has answered since; `map` is not one `RustyNES` made, or would not
+    /// load again; or the write failed.
+    pub fn keep_found_map(
+        &self,
+        map: &GhostMap,
+        before: Option<&GhostMap>,
+    ) -> Result<Option<String>, String> {
         let (Some(rom), Some(text)) = (&map.rom_sha256, map.to_toml()) else {
             return Err("only a map RustyNES made is saved".to_string());
         };
         let path = self.map_path(rom);
         clear_way(&path, MAX_MAP_BYTES)?;
-        let text = marked(&path, &text, MAX_MAP_BYTES)?;
+        if self.map(rom)?.as_ref() != before {
+            return Err(
+                "the answer saved for this game has changed since; load the game again".to_string(),
+            );
+        }
+        let marked = marked(&path, &text, MAX_MAP_BYTES)?;
+        // It is asked for once, so what is written has to be read back, whatever limit a
+        // map comes to have.
+        let back = GhostMap::parse_for(&marked, rom)
+            .map_err(|e| format!("the map would not load again: {e}"))?;
+        if back.into_found() != *map {
+            return Err("the map would load as another one".to_string());
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        write_new(&path, &text)
+        match write_new(&path, &marked) {
+            Ok(()) => Ok(None),
+            // The last step of a write, after the file is in its place, can fail alone.
+            Err(e) if self::text(&path, MAX_MAP_BYTES).is_ok_and(|now| now == marked) => {
+                Ok(Some(e))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Remove the ghost map [`Self::keep_found_map`] kept for a game. One of the
@@ -464,13 +497,22 @@ impl RaceStore {
     ///
     /// # Errors
     ///
-    /// It is still there.
+    /// It is still there, or it cannot be read, so that nothing says whose it is.
     pub fn drop_found_map(&self, rom_sha256: &[u8; 32]) -> Result<(), String> {
         let path = self.map_path(rom_sha256);
+        let say = |what, e: std::io::Error| format!("cannot {what} {}: {e}", path.display());
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(say("read", e)),
+            // No link, folder or file of that size is the store's.
+            Ok(m) if !m.is_file() || m.len() > MAX_MAP_BYTES => return Ok(()),
+            Ok(_) => {}
+        }
+        std::fs::File::open(&path).map_err(|e| say("read", e))?;
         if !is_ours(&path, MAX_MAP_BYTES) {
             return Ok(());
         }
-        std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))
+        std::fs::remove_file(&path).map_err(|e| say("remove", e))
     }
 
     fn map_path(&self, rom_sha256: &[u8; 32]) -> PathBuf {
@@ -780,4 +822,202 @@ pub fn load_challenge(path: &Path) -> Result<Challenge, String> {
 /// The reason it cannot be used.
 pub fn load_map(path: &Path, rom_sha256: &[u8; 32]) -> Result<GhostMap, String> {
     GhostMap::parse_for(&text(path, MAX_MAP_BYTES)?, rom_sha256)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The found ghost maps. The runs and challenges are tested with the race itself
+    //! (`super::super::tests`).
+
+    use super::super::player::{Axis, Kind, Mark, Part, Source};
+    use super::*;
+
+    const ROM: [u8; 32] = [7; 32];
+
+    /// A map of `parts` parts with `kinds` kinds each.
+    fn map(parts: usize, kinds: usize) -> GhostMap {
+        let part = |n: usize| {
+            let axis = |at: usize| Axis {
+                source: Source::Word {
+                    lo: at as u16,
+                    hi: 0x7FF,
+                    shift: 4,
+                },
+                world: true,
+                offset: 255,
+            };
+            let kind = |i: usize| Kind {
+                tile: (255 - i % 256) as u8,
+                palette: (i / 256) as u8,
+            };
+            Part {
+                x: axis(n),
+                y: axis(n + 100),
+                kinds: (0..kinds).map(|i| (kind(i), Mark::Certain)).collect(),
+            }
+        };
+        GhostMap::of_player(ROM, (0..parts).map(part).collect())
+    }
+
+    /// Keep `map` in place of whatever answer is there.
+    fn keep(store: &RaceStore, map: &GhostMap) -> Result<Option<String>, String> {
+        let before = store.map(&ROM).expect("readable");
+        store.keep_found_map(map, before.as_ref())
+    }
+
+    fn store() -> (tempfile::TempDir, RaceStore) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        (dir, store)
+    }
+
+    /// Whatever is saved loads again as it was, over every limit there is: the parts, the
+    /// kinds and the size of the file. What would not is refused, and the answer saved
+    /// before is left byte for byte.
+    #[test]
+    fn what_is_saved_loads_again() {
+        let (_dir, store) = store();
+        let before = map(1, 3);
+        keep(&store, &before).expect("small");
+        let path = store.map_path(&ROM);
+        let bytes = std::fs::read(&path).expect("there");
+        let (mut kept, mut refused, mut too_big) = (0, 0, 0);
+        for parts in 0..=9 {
+            for kinds in [0, 1, 2, 100, 200, 255, 256, 257, 1024] {
+                let map = map(parts, kinds);
+                match keep(&store, &map) {
+                    Ok(warning) => {
+                        assert_eq!(warning, None);
+                        let loaded = store.map(&ROM).expect("readable").expect("there");
+                        assert_eq!(loaded, map, "{parts} parts, {kinds} kinds");
+                        keep(&store, &before).expect("small");
+                        kept += 1;
+                    }
+                    Err(why) => {
+                        refused += 1;
+                        too_big += usize::from(why.contains("too large"));
+                    }
+                }
+                let now = std::fs::read(&path).expect("still there");
+                assert_eq!(now, bytes, "{parts} parts, {kinds} kinds");
+            }
+        }
+        assert!(
+            kept > 30 && refused > 30 && too_big > 3,
+            "{kept} {refused} {too_big}"
+        );
+    }
+
+    /// A write that fails leaves the answer saved before, byte for byte.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_leaves_the_answer_saved_before() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_dir, store) = store();
+        keep(&store, &map(1, 3)).expect("small");
+        let path = store.map_path(&ROM);
+        let bytes = std::fs::read(&path).expect("there");
+        let folder = path.parent().expect("a folder");
+        let mode = |m| std::fs::set_permissions(folder, std::fs::Permissions::from_mode(m));
+        mode(0o500).expect("made read-only");
+        let can_write = std::fs::write(folder.join("probe"), b"").is_ok();
+        let said = keep(&store, &map(2, 3));
+        mode(0o700).expect("made writable");
+        if can_write {
+            return; // root: no folder is read-only
+        }
+        assert!(said.expect_err("no room").contains("cannot write"));
+        assert_eq!(std::fs::read(&path).expect("there"), bytes);
+        keep(&store, &map(2, 3)).expect("and then it can");
+        assert_eq!(store.map(&ROM).expect("reads").expect("there"), map(2, 3));
+    }
+
+    #[test]
+    fn only_a_found_map_is_kept_and_none_is_no_error_to_drop() {
+        let (dir, store) = store();
+        for not_ours in [GhostMap::fallback(), GhostMap::whole_screen()] {
+            assert!(keep(&store, &not_ours).is_err());
+        }
+        // One with something in it that is not written would come back without it.
+        let more = map(1, 1).to_toml().expect("ours");
+        let more = more.replace("\nname", "\nscene = [22]\nname");
+        let more = GhostMap::parse(&more).expect("valid").into_found();
+        assert!(
+            keep(&store, &more)
+                .expect_err("less")
+                .contains("another one")
+        );
+        store.drop_found_map(&ROM).expect("nothing to do");
+        assert_eq!(std::fs::read_dir(dir.path()).expect("there").count(), 0);
+        keep(&store, &map(1, 1)).expect("small");
+        store.drop_found_map(&ROM).expect("ours");
+        assert_eq!(store.map(&ROM), Ok(None));
+    }
+
+    /// Two windows on one data folder: an answer taken back in one is not brought back by
+    /// a yes in the other, nor is one given in one lost to the other.
+    #[test]
+    fn an_answer_that_changed_since_is_not_written_over() {
+        let (_dir, store) = store();
+        let (first, second) = (map(1, 3), map(2, 3));
+        store
+            .keep_found_map(&first, None)
+            .expect("the first answer");
+        let said = store
+            .keep_found_map(&second, None)
+            .expect_err("not asked about");
+        assert!(said.contains("changed since"), "{said}");
+        assert_eq!(store.map(&ROM), Ok(Some(first.clone())));
+        store.drop_found_map(&ROM).expect("taken back elsewhere");
+        assert!(store.keep_found_map(&second, Some(&first)).is_err());
+        assert_eq!(store.map(&ROM), Ok(None));
+    }
+
+    /// Runs `with` while `path` has mode `mode`, unless modes mean nothing here (root).
+    #[cfg(unix)]
+    fn under_mode(path: &Path, mode: u32, with: impl FnOnce()) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let old = std::fs::metadata(path).expect("there").permissions();
+        let set = |p| std::fs::set_permissions(path, p).expect("allowed");
+        set(std::fs::Permissions::from_mode(mode));
+        if std::fs::File::open(path).is_err() {
+            with();
+        }
+        set(old);
+    }
+
+    /// A folder that can be written and not read lets the file into its place and then
+    /// fails: the answer is saved, and that is what is said.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_in_its_place_is_saved_whatever_came_after() {
+        let (_dir, store) = store();
+        keep(&store, &map(1, 3)).expect("small");
+        let path = store.map_path(&ROM);
+        under_mode(path.parent().expect("a folder"), 0o300, || {
+            let warning = keep(&store, &map(2, 3)).expect("saved");
+            assert!(warning.is_some());
+            assert_eq!(store.map(&ROM), Ok(Some(map(2, 3))));
+        });
+    }
+
+    /// An answer that cannot be read is not said to be gone.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_cannot_be_read_is_not_called_removed() {
+        let (_dir, store) = store();
+        keep(&store, &map(1, 3)).expect("small");
+        let path = store.map_path(&ROM);
+        under_mode(&path, 0o000, || {
+            assert!(
+                store
+                    .drop_found_map(&ROM)
+                    .expect_err("there")
+                    .contains("cannot read")
+            );
+        });
+        assert!(path.exists());
+        store.drop_found_map(&ROM).expect("and then it can");
+        assert!(!path.exists());
+    }
 }

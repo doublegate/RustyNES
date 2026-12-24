@@ -226,20 +226,22 @@ impl GhostMap {
     /// whole screen: every sprite of it, enemies too, at its own screen position.
     /// Right only for a game that does not scroll.
     #[must_use]
-    pub fn whole_screen() -> Self {
-        let mut map = Self::fallback();
-        map.sprites = SpriteRule::All;
-        map
+    pub const fn whole_screen() -> Self {
+        Self::with(SpriteRule::All)
     }
 
     /// The map used when a game has none: the ghost is not drawn, because nothing
     /// says which of its sprites are the player (ADR 0057).
     #[must_use]
     pub const fn fallback() -> Self {
+        Self::with(SpriteRule::Unknown)
+    }
+
+    const fn with(sprites: SpriteRule) -> Self {
         Self {
             name: String::new(),
             rom_sha256: None,
-            sprites: SpriteRule::Unknown,
+            sprites,
             camera_x: None,
             camera_y: None,
             seen_camera: false,
@@ -358,7 +360,8 @@ impl GhostMap {
         })
     }
 
-    /// The map of a game whose player `RustyNES` found and the player confirmed.
+    /// The map of a game whose player `RustyNES` found and the player confirmed: at
+    /// least one of `parts`, or the store does not keep it.
     #[must_use]
     pub fn of_player(rom_sha256: [u8; 32], parts: Vec<Part>) -> Self {
         let mut map = Self::fallback();
@@ -380,9 +383,9 @@ impl GhostMap {
             return None;
         };
         let mut out = format!(
-            "format = {MAP_FORMAT}\nrom_sha256 = \"{}\"\nname = \"{}\"\n",
+            "format = {MAP_FORMAT}\nrom_sha256 = \"{}\"\nname = {}\n",
             hex::encode(rom),
-            self.name
+            toml::Value::from(self.name.as_str())
         );
         player::write(parts, &mut out);
         Some(out)
@@ -459,7 +462,7 @@ impl GhostMap {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct RamSample {
     first: u8,
-    camera: (i32, i32),
+    pub(super) camera: (i32, i32),
     scene: [u8; MAX_SCENE],
     /// What each part of a player rule reads.
     pub(super) player: [[u8; 2]; MAX_PARTS],
@@ -724,6 +727,10 @@ mod tests {
         assert!(!read.is_found(), "a file does not say whose it is");
         assert_eq!(read.to_toml(), None, "and is nobody else's to write");
         assert_eq!(read.into_found(), made);
+        let mut odd = made;
+        odd.name = "a \"b\" \\ 'c' # d".to_string();
+        let text = odd.to_toml().expect("RustyNES's own");
+        assert_eq!(GhostMap::parse(&text).expect(&text).into_found(), odd);
         let named = map("[sprites]\nslots = [4]\n").expect("valid");
         assert!(
             !named.into_found().is_found(),

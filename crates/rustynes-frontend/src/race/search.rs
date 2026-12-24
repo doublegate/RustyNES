@@ -50,7 +50,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::player::{Axis, Follower, Kind, Mark, Part, Source, Sprite, wrap};
+use super::player::{Axis, Follower, Kind, MAX_KINDS, Mark, Part, Source, Sprite, wrap};
 
 /// Bytes of work RAM.
 pub const RAM: usize = 0x800;
@@ -186,7 +186,12 @@ fn axis(from: Read, offset: i32) -> Axis {
     }
 }
 
-/// The camera on one axis.
+/// The camera on one axis, or 0 with no playfield.
+///
+/// A test one of whose futures has gone dark is thus read as if its camera were at 0.
+/// Leaving such tests out was tried: over 136 recorded games it changed the rule in
+/// three and the marks in one, and was not shown to be better. What was measured
+/// (`docs/ghost-racing.md`) was measured with this.
 fn camera(shot: &Shot, down: bool) -> i32 {
     shot.camera.map_or(0, |c| if down { c.1 } else { c.0 })
 }
@@ -679,7 +684,9 @@ impl<'a> Search<'a> {
     /// The kinds of sprite of a pair: those that answered, and the poses in which the
     /// buttons do nothing (knocked down, hurt, paused). Those are seen at the place
     /// and hardly anywhere else, counted while the place is known.
-    fn all_kinds(&self, pair: &Pair, kinds: &BTreeSet<Kind>) -> BTreeSet<Kind> {
+    ///
+    /// Each with how often it was seen at the place while that was known.
+    fn all_kinds(&self, pair: &Pair, kinds: &BTreeSet<Kind>) -> BTreeMap<Kind, u32> {
         let mut seen: BTreeMap<Kind, (u32, u32)> = BTreeMap::new();
         let mut last = None;
         for (f, shot) in self.play.shots.iter().enumerate().skip(self.play.first) {
@@ -698,25 +705,30 @@ impl<'a> Search<'a> {
                 *near += u32::from(known && q.is_near(place));
             }
         }
-        seen.retain(|_, &mut (near, all)| all >= 3 && near * 10 >= all * 8);
-        kinds.iter().copied().chain(seen.into_keys()).collect()
+        seen.retain(|kind, &mut (near, all)| {
+            kinds.contains(kind) || (all >= 3 && near * 10 >= all * 8)
+        });
+        for &kind in kinds {
+            seen.entry(kind).or_default();
+        }
+        seen.into_iter().map(|(k, (near, _))| (k, near)).collect()
     }
 
     /// The answer a pair comes to.
     fn found(&self, pair: &Pair, witness: &Witness, round: usize) -> Found {
-        let mark = |kind: Kind| {
+        let mark = |(kind, seen): (Kind, u32)| {
             let mark = match (witness.kinds.contains(&kind), self.moved.contains(&kind)) {
                 (true, true) => Mark::Certain,
                 (true, false) => Mark::Steered,
                 (false, _) => Mark::Pose,
             };
-            (kind, mark)
+            (kind, mark, seen)
         };
         let kinds = self.all_kinds(pair, &witness.kinds);
         let part = Part {
             x: axis(pair.x, pair.offset.0),
             y: axis(pair.y, pair.offset.1),
-            kinds: kinds.into_iter().map(mark).collect(),
+            kinds: most_telling(kinds.into_iter().map(mark)),
         };
         let marks = marks(self.play, std::slice::from_ref(&part));
         Found { part, round, marks }
@@ -752,7 +764,7 @@ impl<'a> Search<'a> {
                 continue;
             }
             let place = Self::place(&shots[f], pair);
-            let here = |q: &&Sprite| q.is_near(place) && ours.contains(&q.kind());
+            let here = |q: &&Sprite| q.is_near(place) && ours.contains_key(&q.kind());
             let away = |q: &&Sprite| !q.is_near(place) && witness.kinds.contains(&q.kind());
             let n = shots[f].sprites.iter().filter(here).count();
             certain[f] = shots[f]
@@ -801,6 +813,20 @@ impl<'a> Search<'a> {
             !witness.tests.iter().any(same)
         });
     }
+}
+
+/// As many of `kinds`, each with its mark and how often it was seen at the place, as a
+/// map has room for ([`MAX_KINDS`]). A game that changes its sprite patterns while it runs
+/// can use one tile number for many pictures and come to more.
+///
+/// What goes first is what says least: poses, which only ever follow, then steered
+/// kinds, then certain ones; among equals the ones seen least. The ghost lacks those
+/// sprites, or is not drawn where it has no others.
+fn most_telling(kinds: impl Iterator<Item = (Kind, Mark, u32)>) -> BTreeMap<Kind, Mark> {
+    let mut kinds: Vec<_> = kinds.collect();
+    kinds.sort_by_key(|&(kind, mark, seen)| (Reverse(mark), Reverse(seen), kind));
+    kinds.truncate(MAX_KINDS);
+    kinds.into_iter().map(|(k, m, _)| (k, m)).collect()
 }
 
 /// What `parts` mark in each frame of `play`, looking only back: what a race draws.
@@ -1245,6 +1271,26 @@ mod tests {
         });
         let parts: Vec<_> = found.iter().map(|f| f.part.clone()).collect();
         assert!(marks(&play, &parts).iter().all(|m| *m != 0));
+    }
+
+    /// A map holds 256 kinds in a part. Of more, those that say least go first: poses
+    /// before kinds that were steered, and those before certain ones; among equals the
+    /// ones seen least.
+    #[test]
+    fn more_kinds_than_a_map_holds_are_cut_to_those_that_say_most() {
+        let kind = |i: usize| Kind {
+            tile: (i % 256) as u8,
+            palette: (i / 256) as u8,
+        };
+        let marks = [Mark::Certain, Mark::Steered, Mark::Pose];
+        // 100 of each, one after another, seen 0 to 99 times.
+        let all = (0..300).map(|i| (kind(i), marks[i % 3], (i / 3) as u32));
+        let kept = most_telling(all.clone());
+        assert_eq!(kept.len(), MAX_KINDS);
+        for (kind, mark, seen) in all {
+            let is_kept = mark != Mark::Pose || seen >= 44;
+            assert_eq!(kept.get(&kind), is_kept.then_some(&mark), "{mark:?} {seen}");
+        }
     }
 
     /// Asked to stop, it stops wherever it is.

@@ -73,7 +73,7 @@ pub(super) struct FindPanel {
     /// Whose textures they are. The window popped out is drawn by another egui context,
     /// which does not have those of the first.
     home: Option<Arc<egui::mutex::RwLock<egui::epaint::TextureManager>>>,
-    shown: Vec<(Arc<[u8]>, egui::TextureHandle)>,
+    shown: Vec<(Picture, egui::TextureHandle)>,
 }
 
 impl std::fmt::Debug for FindPanel {
@@ -98,23 +98,20 @@ impl FindPanel {
     /// any more.
     fn follow(&mut self, ctx: &egui::Context, pictures: &[Picture]) {
         let home = ctx.tex_manager();
+        let whole = |p: &&Picture| p.rgb.len() == SIZE[0] * SIZE[1] * 3;
+        let pictures: Vec<&Picture> = pictures.iter().filter(whole).collect();
         let same = self.home.as_ref().is_some_and(|h| Arc::ptr_eq(h, &home))
             && self.shown.len() == pictures.len()
-            && (self.shown.iter().zip(pictures)).all(|(s, p)| Arc::ptr_eq(&s.0, &p.rgb));
+            && (self.shown.iter().zip(&pictures)).all(|(s, p)| Arc::ptr_eq(&s.0.rgb, &p.rgb));
         if same {
             return;
         }
         self.home = Some(home);
-        let whole = |p: &&Picture| p.rgb.len() == SIZE[0] * SIZE[1] * 3;
-        self.shown = pictures
-            .iter()
-            .filter(whole)
-            .map(|p| {
-                let image = egui::ColorImage::from_rgb(SIZE, &p.rgb);
-                let texture = ctx.load_texture("find", image, SHOWN);
-                (Arc::clone(&p.rgb), texture)
-            })
-            .collect();
+        let upload = |p: &Picture| {
+            let image = egui::ColorImage::from_rgb(SIZE, &p.rgb);
+            (p.clone(), ctx.load_texture("find", image, SHOWN))
+        };
+        self.shown = pictures.into_iter().map(upload).collect();
     }
 
     /// Draw the part. `hz` is for the times under the pictures.
@@ -180,7 +177,7 @@ impl FindPanel {
                     if is_narrow {
                         ask = answers(ui, *more, *saved);
                     }
-                    self.pictures(ui, pictures, hz);
+                    self.pictures(ui, hz);
                     if !is_narrow {
                         ask = answers(ui, *more, *saved);
                     }
@@ -194,17 +191,16 @@ impl FindPanel {
     }
 
     /// Two by two, or one under the other where the window is too narrow for that.
-    fn pictures(&self, ui: &mut egui::Ui, pictures: &[Picture], hz: f64) {
+    fn pictures(&self, ui: &mut egui::Ui, hz: f64) {
         let gap = ui.spacing().item_spacing.x;
         let room = ui.available_width();
         let columns = if room < NARROW { 1 } else { 2 };
         #[allow(clippy::cast_precision_loss)] // one or two
         let across = ((room - gap * (columns - 1) as f32) / columns as f32).clamp(64.0, 384.0);
         let size = egui::vec2(across, across * 240.0 / 256.0);
-        let rows = self.shown.chunks(columns).zip(pictures.chunks(columns));
-        for (textures, pictures) in rows {
+        for row in self.shown.chunks(columns) {
             ui.horizontal(|ui| {
-                for ((_, texture), p) in textures.iter().zip(pictures) {
+                for (p, texture) in row {
                     #[allow(clippy::cast_precision_loss)] // under a minute or two
                     let at = p.frame as f64 / hz;
                     let when = format!("{}:{:02}", at as u64 / 60, at as u64 % 60);
@@ -387,6 +383,23 @@ mod tests {
                 assert!(wide <= width, "{wide} in {width}");
             }
         }
+    }
+
+    /// A picture that is not one is left out, with its outline and its time.
+    #[test]
+    fn a_broken_picture_is_left_out_whole() {
+        let mut view = asking(true, false);
+        let FindView::Asking { pictures, .. } = &mut view else {
+            unreachable!()
+        };
+        pictures[1].rgb = vec![0; 5].into();
+        let (ctx, mut panel) = (egui::Context::default(), FindPanel::default());
+        look(&ctx, &mut panel, &view, 420.0, None);
+        let shown = |p: &FindPanel| p.shown.iter().map(|(p, _)| p.frame).collect::<Vec<_>>();
+        assert_eq!(shown(&panel), [60, 1260, 3630]);
+        let first = panel.shown[0].1.id();
+        look(&ctx, &mut panel, &view, 420.0, None);
+        assert_eq!(panel.shown[0].1.id(), first, "and not uploaded again");
     }
 
     /// The pictures of an answer are let go of with the question.

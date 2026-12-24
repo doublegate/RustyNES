@@ -2389,7 +2389,8 @@ answer, `debugger/find_view.rs` draws them inside the Ghost Race window, and
 from the player's files. Native only, as all of `race` is: the browser build has no
 ghost racing and does not offer it.
 
-While a race runs on a map that names no camera, the sprite-owner capture is armed on
+While a race runs on a map of format 2 that names no camera, the sprite-owner capture is
+armed on
 the player's console for the scroll of its lines (`race::camera`), and disarmed when the
 race ends. It is output-only.
 

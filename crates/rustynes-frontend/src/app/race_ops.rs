@@ -310,7 +310,10 @@ impl App {
             return;
         };
         match store.map(&rom) {
-            Ok(map) => self.race_ui.map = map.map(Arc::new),
+            Ok(map) => {
+                self.race_ui.map = map.map(Arc::new);
+                self.race_ui.find.saved = self.race_ui.found_map().cloned();
+            }
             Err(e) => self.race_ui.message = format!("The ghost map was refused: {e}"),
         }
         self.race_reload();
@@ -891,8 +894,8 @@ impl App {
             hz,
             map: u.map.as_ref().map(|m| m.name.clone()),
             find: u.find_view(recorded || !u.kept.is_empty()),
-            not_me: u.map.as_ref().is_some_and(|m| m.is_found())
-                || (has_ghost && running.as_ref().is_some_and(|m| m.is_found())),
+            confirmed: u.found_map().is_some(),
+            not_me: u.has_answer() || (has_ghost && running.as_ref().is_some_and(|m| m.is_found())),
             whole_screen: self.config.race.whole_screen,
             draws: shows_all(running.as_deref(), self.config.race.whole_screen),
             goal: goal.unwrap_or_default(),

@@ -71,6 +71,9 @@ pub(super) struct FindUi {
     /// What the player took back with "That's not me", not to be suggested again
     /// while the game is loaded.
     refused: Vec<Part>,
+    /// The answer that is on the disk, as far as this window knows. It can be there while
+    /// a map the player loaded is the one in use, and after it could not be removed.
+    pub(super) saved: Option<Arc<GhostMap>>,
 }
 
 impl FindUi {
@@ -88,23 +91,26 @@ fn with_part(map: Option<&GhostMap>, rom: [u8; 32], part: &Part) -> Result<Ghost
     Ok(GhostMap::of_player(rom, parts))
 }
 
-/// Keep `map`, and say what became of it. An error is a map that must not be used.
-fn keep(store: Option<&RaceStore>, map: &GhostMap) -> Result<&'static str, String> {
-    let Some(store) = store else {
-        return Ok(
-            "There is no data folder to save this in, so it lasts until the game is closed.",
-        );
-    };
-    store
-        .keep_found_map(map)
-        .map(|()| "Saved for this game.")
-        .map_err(|e| format!("Your answer could not be saved: {e}"))
+/// Keep `map` in place of `before`, and say what became of it. An error is a map that must
+/// not be used.
+fn keep(store: &RaceStore, map: &GhostMap, before: Option<&GhostMap>) -> Result<String, String> {
+    match store.keep_found_map(map, before) {
+        Ok(None) => Ok("Saved for this game.".to_string()),
+        Ok(Some(warning)) => Ok(format!("Saved for this game, with a warning: {warning}.")),
+        Err(e) => Err(format!("Your answer could not be saved: {e}")),
+    }
 }
 
 impl RaceUi {
     /// The map in use, if `RustyNES` made it from an answer.
-    fn found_map(&self) -> Option<&Arc<GhostMap>> {
+    pub(super) fn found_map(&self) -> Option<&Arc<GhostMap>> {
         self.map.as_ref().filter(|m| m.is_found())
+    }
+
+    /// Whether there is an answer to take back: the map in use, or one on the disk behind
+    /// a map the player loaded.
+    pub(super) fn has_answer(&self) -> bool {
+        self.found_map().is_some() || self.find.saved.is_some()
     }
 
     /// What the window shows of the search. `recorded`: there is something to search.
@@ -137,7 +143,18 @@ impl RaceUi {
             rom,
             &asking.candidates[asking.at].part,
         )
-        .and_then(|map| keep(store, &map).map(|said| (map, said)));
+        .and_then(|map| {
+            let map = Arc::new(map);
+            let said = if let Some(store) = store {
+                let said = keep(store, &map, self.find.saved.as_deref())?;
+                self.find.saved = Some(Arc::clone(&map));
+                said
+            } else {
+                "There is no data folder to save this in, so it lasts until the game is closed."
+                    .to_string()
+            };
+            Ok((map, said))
+        });
         let (map, said) = match made {
             Ok(made) => made,
             Err(why) => {
@@ -145,7 +162,7 @@ impl RaceUi {
                 return Some(why);
             }
         };
-        self.map = Some(Arc::new(map));
+        self.map = Some(map);
         if let Some(next) = asking.after_yes() {
             asking.at = next;
             asking.saved = true;
@@ -178,7 +195,9 @@ impl RaceUi {
     fn find_not_me(&mut self, store: Option<&RaceStore>, race: Option<&GhostMap>) -> String {
         self.find.stop();
         let mine = self.found_map().cloned();
-        for map in mine.as_deref().into_iter().chain(race) {
+        let was_saved = self.find.saved.clone();
+        let is_on = mine.is_some() || race.is_some();
+        for map in (mine.as_deref().into_iter().chain(race)).chain(was_saved.as_deref()) {
             for part in map.parts() {
                 if !self.find.refused.iter().any(|r| r.is_at(part)) {
                     self.find.refused.push(part.clone());
@@ -193,13 +212,20 @@ impl RaceUi {
             (Some(store), Some(rom)) => store.drop_found_map(rom),
             _ => Ok(()),
         };
+        // Not known to be gone: the button stays, to try again.
+        if dropped.is_ok() {
+            self.find.saved = None;
+        }
         match dropped {
-            Ok(()) => "The ghost is hidden and your answer is taken back. Your run is not \
-                       affected."
-                .to_string(),
+            Ok(()) if is_on => {
+                "The ghost is hidden and your answer is taken back. Your run is not \
+                                affected."
+                    .to_string()
+            }
+            Ok(()) => "Your answer for this game is taken back.".to_string(),
             Err(e) => format!(
-                "The ghost is hidden, but the saved answer could not be removed, and will be \
-                 back when the game is next loaded: {e}"
+                "The ghost is hidden, but the saved answer could not be removed. Unless you press \
+                 That's not me again and it can, it will be back when the game is next loaded: {e}"
             ),
         }
     }
@@ -234,7 +260,7 @@ impl App {
                     let drawn = emu.race.is_active().then(|| emu.race.setup()).flatten();
                     drawn.map(|s| Arc::clone(&s.map)).filter(|m| m.is_found())
                 };
-                if race.is_none() && self.race_ui.found_map().is_none() {
+                if race.is_none() && !self.race_ui.has_answer() {
                     self.race_say("The ghost is not drawn from an answer of yours");
                     return;
                 }
@@ -502,5 +528,47 @@ mod tests {
         assert!(ui.map.is_some());
         assert!(ui.find_not_me(None, None).contains("taken back"));
         assert!(ui.map.is_none());
+    }
+
+    /// After a race with a found ghost the player loads a map of their own. The answer is
+    /// still on the disk, and can still be taken back; their map stays in use.
+    #[test]
+    fn an_answer_behind_a_loaded_map_can_be_taken_back() {
+        let (_dir, store, mut ui) = asked();
+        ui.find_yes(Some(&store));
+        ui.find.stop();
+        let own = Arc::new(GhostMap::whole_screen());
+        ui.map = Some(Arc::clone(&own));
+        assert!(ui.has_answer() && ui.found_map().is_none());
+        let said = ui.find_not_me(Some(&store), None);
+        assert!(!said.contains("hidden"), "their ghost is on: {said}");
+        assert!(!ui.has_answer() && saved(&store).is_none());
+        assert_eq!(ui.map, Some(own));
+        assert_eq!(ui.find.refused, [part(0x10, 1)]);
+    }
+
+    /// An answer that cannot be removed is out of use, and the button stays until it can.
+    #[cfg(unix)]
+    #[test]
+    fn taking_back_can_be_tried_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, store, mut ui) = asked();
+        ui.find_yes(Some(&store));
+        let folder = dir.path().join("ghost-maps");
+        let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m));
+        mode(0o500).expect("made read-only");
+        let is_root = std::fs::write(folder.join("probe"), b"").is_ok();
+        let said = ui.find_not_me(Some(&store), None);
+        mode(0o700).expect("made writable");
+        if is_root {
+            return;
+        }
+        assert!(said.contains("could not be removed"), "{said}");
+        assert!(ui.map.is_none() && ui.has_answer());
+        ui.find_not_me(Some(&store), None);
+        assert!(!ui.has_answer() && saved(&store).is_none());
+        // And another answer may take its place.
+        ui.find.asking = Asking::new(vec![candidate(0x40, 0)]);
+        assert!(ui.find_yes(Some(&store)).expect("said").contains("Saved"));
     }
 }

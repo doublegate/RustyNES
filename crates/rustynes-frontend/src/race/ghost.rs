@@ -53,7 +53,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvErr
 use std::sync::mpsc::{channel, sync_channel};
 use std::time::Duration;
 
-use rustynes_core::rustynes_ppu::SpriteOwnerFrame;
+use rustynes_core::rustynes_ppu::{SpriteOwnerFrame, SpriteOwnerPixel};
 use rustynes_core::{Movie, Nes};
 
 use super::camera::{self, Eye, View, camera_of};
@@ -74,16 +74,30 @@ impl Overlay {
     /// Collect the visible pixels of OAM `slots` from the frame `nes` just ran,
     /// with its sprite-owner capture armed.
     ///
+    /// `oam` is the sprite table as the frame began and `tall` the sprite height. A slot
+    /// that the game gave to another sprite in the middle of the picture drew that one
+    /// too, under the same number, so a pixel must also be where the slot's sprite was.
+    ///
     /// What the overlay held is replaced, and its memory kept.
-    fn cut(&mut self, nes: &Nes, slots: u64) {
+    fn cut(&mut self, nes: &Nes, oam: &[u8; 256], tall: bool, slots: u64) {
         self.pixels.clear();
+        if slots == 0 {
+            return;
+        }
         let Some(frame) = nes.sprite_owner_frame().filter(|f| f.is_whole()) else {
             return;
         };
         // Each pixel is there once. One whose sprite is not known is nobody's.
-        let mine = |p: &&_| {
-            let rustynes_core::rustynes_ppu::SpriteOwnerPixel { owner, .. } = **p;
-            owner < 64 && slots >> owner & 1 == 1
+        let height = if tall { 16 } else { 8 };
+        let mine = |p: &&SpriteOwnerPixel| {
+            if p.owner > 63 || slots >> p.owner & 1 == 0 {
+                return false;
+            }
+            let at = usize::from(p.owner) * 4;
+            // OAM holds the line above the sprite.
+            let (left, top) = (oam[at + 3], u16::from(oam[at]) + 1);
+            p.x.checked_sub(left).is_some_and(|x| x < 8)
+                && (top..top + height).contains(&u16::from(p.y))
         };
         self.pixels
             .extend(frame.pixels().iter().filter(mine).map(|p| {
@@ -241,6 +255,7 @@ impl Console {
         };
         self.ram.sample(&self.map, &mut self.nes);
         let oam = self.nes.oam();
+        let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
         self.nes.run_frame();
         if self.nes.is_jammed() {
@@ -252,7 +267,7 @@ impl Console {
         // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
         let ram = self.ram.shown(&self.map).copied();
         let slots = ram.map_or(0, |ram| self.slots(&ram, &oam));
-        overlay.cut(&self.nes, slots);
+        overlay.cut(&self.nes, &oam, tall, slots);
         let view = if self.map.has_seen_camera() {
             self.eye.look(&mut self.nes)
         } else {
@@ -272,8 +287,12 @@ impl Console {
         if parts.is_empty() {
             return self.map.slots(ram);
         }
-        let lines = self.nes.sprite_owner_frame();
-        let camera = lines.map(SpriteOwnerFrame::lines).and_then(camera_of);
+        let camera = if self.map.has_seen_camera() {
+            let lines = self.nes.sprite_owner_frame();
+            lines.map(SpriteOwnerFrame::lines).and_then(camera_of)
+        } else {
+            Some(ram.camera)
+        };
         let sprites = Sprite::table(oam);
         self.follower
             .step(parts, self.cursor, &ram.player, camera, &sprites)
@@ -852,6 +871,33 @@ mod tests {
         assert!(below.iter().all(|&b| b == 100));
     }
 
+    /// A map that says where the camera is has its player looked for by that camera, and
+    /// not by the scroll. Here it names a byte that holds 120 and is no camera at all, so
+    /// only the first of the two finds anybody.
+    #[test]
+    fn a_player_is_looked_for_by_the_camera_the_map_names() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 12];
+        let movie = Arc::new(movie);
+        let drawn = |camera: &str| {
+            let text = format!(
+                "format = 2\nrom_sha256 = \"{}\"\n[[player]]\n\
+                 x = {{ ram = [0x10], world = true, offset = 120 }}\n\
+                 y = {{ ram = [0x12] }}\ncertain = [[1, 0]]\n{camera}",
+                hex::encode(nes.rom_sha256())
+            );
+            let map = Arc::new(GhostMap::parse(&text).expect("valid"));
+            let mut console = Console::new(&rom, movie.clone(), None, map).expect("stands");
+            let frames = console.block(Overlay::default).frames;
+            let last = frames.last().expect("ten");
+            last.overlay.pixels.len()
+        };
+        assert_eq!(drawn("[camera]\nx = [0x12]\n"), 256);
+        assert_eq!(drawn(""), 0, "by the scroll, which is 0");
+    }
+
     /// Which sprite drew a pixel is asked of the PPU, not worked out from what the
     /// sprite looks like: one of the same look on the same spot takes nothing.
     #[test]
@@ -871,10 +917,11 @@ mod tests {
         copy(&mut nes, 4, 10, 0);
         copy(&mut nes, 7, 11, 4);
         nes.run_frame();
+        let oam = nes.oam();
         nes.run_frame();
         let cut = |slots: u64| {
             let mut o = Overlay::default();
-            o.cut(&nes, slots);
+            o.cut(&nes, &oam, false, slots);
             o.pixels
         };
         assert_eq!(cut(1 << 4).len(), 64, "one solid 8x8 sprite");
@@ -885,6 +932,21 @@ mod tests {
         assert_eq!(half.len(), 32);
         let edge = nes.oam()[7 * 4 + 3] + 8;
         assert!(half.iter().all(|&(x, _, _)| x >= edge));
+        // Slot 4 as if the game had moved it 3 right and 5 down in mid-picture: only what
+        // is where it was when the picture began is the player's.
+        let mut before = oam;
+        before[4 * 4] += 5;
+        before[4 * 4 + 3] += 3;
+        let mut o = Overlay::default();
+        o.cut(&nes, &before, false, 1 << 4);
+        assert_eq!(o.pixels.len(), 5 * 3);
+        o.cut(&nes, &before, true, 1 << 4);
+        assert_eq!(o.pixels.len(), 5 * 3, "and not above it");
+        // And as if it had been 3 to the left.
+        before = oam;
+        before[4 * 4 + 3] -= 3;
+        o.cut(&nes, &before, false, 1 << 4);
+        assert_eq!(o.pixels.len(), 8 * 5);
         let fb = nes.framebuffer();
         for (x, y, rgb) in cut(u64::MAX) {
             let i = (usize::from(y) * 256 + usize::from(x)) * 4;

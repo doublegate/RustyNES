@@ -39,7 +39,7 @@ use super::map::check_addr;
 /// the same again for a second character.
 pub const MAX_PARTS: usize = 8;
 /// At most this many kinds of sprite in a part.
-const MAX_KINDS: usize = 256;
+pub const MAX_KINDS: usize = 256;
 /// How far from the place a sprite of the player's may be, across and down, from
 /// the middle of a small sprite.
 const REACH: (i32, i32) = (22, 34);
@@ -217,6 +217,9 @@ impl Part {
 /// There is no room for it.
 pub fn add(parts: &mut Vec<Part>, part: &Part) -> Result<(), String> {
     let full = || Err("this game's ghost map is full; remove it and start again".to_string());
+    if part.kinds.len() > MAX_KINDS {
+        return full();
+    }
     if let Some(same) = parts.iter_mut().find(|p| p.is_at(part)) {
         let mut kinds = same.kinds.clone();
         for (&kind, &mark) in &part.kinds {
@@ -248,7 +251,8 @@ impl Follower {
     /// the rule does not hold. Frames are given in order.
     ///
     /// `read` holds `Part::read` for each part, from the RAM that describes the
-    /// frame; `camera` is the scroll it was drawn with, and `sprites` what it showed.
+    /// frame; `camera` is where the camera was, by the map or else by the scroll the
+    /// frame was drawn with; and `sprites` is what it showed.
     pub fn step(
         &mut self,
         parts: &[Part],
@@ -262,6 +266,8 @@ impl Follower {
             self.last = [None; MAX_PARTS];
             return 0;
         };
+        // How long ago a frame was, as far as that is a blink.
+        let ago = |f: usize| frame.checked_sub(f).filter(|frames| *frames <= BLINK);
         let mut hits: Vec<u64> = Vec::new();
         for ((part, last), &[x, y]) in parts.iter().zip(&mut self.last).zip(read) {
             let place = (part.x.place(x, camera.0), part.y.place(y, camera.1));
@@ -279,25 +285,26 @@ impl Follower {
             // As many of the player's sprites elsewhere: the byte is not the place
             // just now, or somebody else has the same look.
             if here == 0 || away >= here {
-                if last.is_some_and(|(f, _)| frame - f > BLINK) {
+                if last.is_some_and(|(f, _)| ago(f).is_none()) {
                     *last = None;
                 }
                 continue;
             }
             let goes_on = last.is_some_and(|(f, p)| {
-                let frames = frame - f;
-                let far = STRIDE * frames as i32;
-                frames <= BLINK
-                    && wrap(place.0 - p.0, 256).abs() <= far
-                    && wrap(place.1 - p.1, 256).abs() <= far
+                ago(f).is_some_and(|frames| {
+                    let far = STRIDE * frames as i32;
+                    wrap(place.0 - p.0, 256).abs() <= far && wrap(place.1 - p.1, 256).abs() <= far
+                })
             });
             *last = (certain || goes_on).then_some((frame, place));
             if last.is_some() {
                 hits.push(mine);
             }
         }
-        // Two parts that see somebody at different places: nobody is sure.
-        if hits.windows(2).all(|w| w[0] & w[1] != 0) {
+        // Two parts that see somebody at different places: nobody is sure. Any two, not
+        // only neighbours: one that sees both would hide it from the others.
+        let agree = |(i, a): (usize, &u64)| hits[i + 1..].iter().all(|b| a & b != 0);
+        if hits.iter().enumerate().all(agree) {
             hits.first().copied().unwrap_or(0)
         } else {
             0
@@ -620,6 +627,33 @@ mod tests {
         assert_eq!(seen, 0, "both are certain, of two sprites");
     }
 
+    /// The answer does not depend on the order of the parts: one that sees both of two
+    /// people does not make them one.
+    #[test]
+    fn a_part_between_two_that_disagree_settles_nothing() {
+        let sees = |at: u16, kinds: &[Kind]| Part {
+            x: byte(at, false, 0),
+            y: byte(0x12, false, 0),
+            kinds: kinds.iter().map(|k| (*k, Mark::Certain)).collect(),
+        };
+        let parts = [
+            sees(0x10, &[BODY]),
+            sees(0x11, &[BODY, ARM]),
+            sees(0x13, &[ARM]),
+        ];
+        let read = [[100, 80], [116, 80], [140, 80]];
+        let two = [sprite(0, 100, 80, BODY), sprite(1, 138, 80, ARM)];
+        for order in [[0, 1, 2], [1, 0, 2], [0, 2, 1]] {
+            let step = |of: &[usize]| {
+                let p: Vec<Part> = of.iter().map(|&i| parts[i].clone()).collect();
+                let r: Vec<_> = of.iter().map(|&i| read[i]).collect();
+                Follower::default().step(&p, 0, &r, Some((0, 0)), &two)
+            };
+            assert_eq!(step(&order), 0, "{order:?}");
+            assert_eq!(step(&[1]), 0b11, "the middle one sees both");
+        }
+    }
+
     #[test]
     fn a_coordinate_is_read_as_the_map_says() {
         let peek = |at: u16| match at {
@@ -661,6 +695,39 @@ mod tests {
             }
         );
         assert_eq!((s[1].y, s[1].slot), (236, 2));
+    }
+
+    /// What cannot be read back is not taken in, whether it joins a part or is a new one.
+    #[test]
+    fn a_part_with_too_many_kinds_is_refused_either_way() {
+        let kinds = |n: usize| {
+            let kind = |i: usize| Kind {
+                tile: (i % 256) as u8,
+                palette: (i / 256) as u8,
+            };
+            (0..n).map(|i| (kind(i), Mark::Certain)).collect()
+        };
+        let of = |n| Part {
+            kinds: kinds(n),
+            ..part()
+        };
+        let mut parts = Vec::new();
+        assert!(add(&mut parts, &of(MAX_KINDS + 1)).is_err());
+        assert_eq!(parts, []);
+        add(&mut parts, &of(MAX_KINDS)).expect("as many as a map may have");
+    }
+
+    /// A frame that is not later than the last one goes on from nothing.
+    #[test]
+    fn frames_out_of_order_and_far_apart_are_no_link() {
+        let hurt = [sprite(3, 100, 80, HURT)];
+        let well = [sprite(3, 100, 80, BODY)];
+        for next in [4, 5, usize::MAX] {
+            let mut f = Follower::default();
+            assert_eq!(one(&mut f, 5, [100, 80], 0, &well), 8);
+            let seen = one(&mut f, next, [100, 80], 0, &hurt);
+            assert_eq!(seen != 0, next == 5, "{next}");
+        }
     }
 
     /// Another character at the same bytes joins the part; one at other bytes is

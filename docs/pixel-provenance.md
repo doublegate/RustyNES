@@ -311,7 +311,8 @@ sprite did not win it. It is armed separately from the per-pixel frame, and
 `SpriteOwnerFrame::lines` has the scroll each of the 240 lines was drawn with
 (`LineScroll`): the nametable address of the background tile on show at X = 128, and the
 column and row of it. It is the displayed tile's, from the same cascade as `nt_addr`
-above, so a scroll written in mid-frame is on the lines after it. A line not drawn on
+above, so a scroll written in mid-frame is on the lines after it, and the row is the one the
+pattern was fetched from, in an MMC5 vertical split too. A line not drawn on
 this side of a restore has address 0. `crates/rustynes-core/tests/line_scroll.rs` checks
 it against a game whose camera is in its RAM. Ghost racing finds the camera of a game
 nobody made a map for from it ([`ghost-racing.md`](ghost-racing.md#the-camera-of-a-map-that-names-none)).
