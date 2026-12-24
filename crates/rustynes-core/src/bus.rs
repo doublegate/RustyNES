@@ -1320,6 +1320,10 @@ impl SystemBus {
         #[cfg_attr(not(feature = "debug-hooks"), allow(unused_mut))]
         let mut prev_ppu = core::mem::replace(&mut self.ppu, fresh_ppu);
         self.ppu.adopt_settings_from(&prev_ppu);
+        // v3.8.2 — the new PPU came with a frame of HD records; drop it if the
+        // host had turned them off (the call above leaves that switch alone).
+        #[cfg(feature = "hd-pack")]
+        self.ppu.set_hd_tile_telemetry(prev_ppu.hd_tile_telemetry());
         // The provenance stores stay ARMED across the cycle (the user asked
         // for them); `Nes::power_cycle` then empties them, since a cold boot
         // ends the history they describe. Until v2.9.8 they were dropped with

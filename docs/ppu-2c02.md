@@ -186,6 +186,8 @@ blargg's five sprite-overflow ROMs pass.
 - **How they draw.** In `emit_pixel`, only where none of the eight hardware
   sprites is opaque (a higher OAM index is a lower priority), with their own
   palette and priority bit, never as sprite 0.
+- **Telemetry.** The pixel provenance names each extra sprite's own OAM entry and
+  pattern address, in slots 8 and up (v3.8.2; it reported slot 0's before).
 - **State.** The pending extras for the next line are PPU snapshot v13
   (`spr_extra_*`), because a snapshot can fall between the fetch and the line.
   The switch is configuration: carried across a power cycle, and in movies and
@@ -421,6 +423,11 @@ behavior across dots 0..=256 of every visible / pre-render scanline:
   remaining 56 entries with the documented buggy `n+m` increment —
   the diagonal-read pattern that `sprite_overflow_tests/4-Obscure` and
   `sprite_overflow_tests/5-Emulator` exercise.
+- **Which entry a sprite came from** is not hardware state, but the model carries it
+  beside the copied bytes for telemetry (v3.8.2, `debug-hooks` only: `owner_eval_src`,
+  `owner_secondary`, `owner_slot`). Nothing in evaluation, fetch or timing reads it and
+  no snapshot holds it. The rules, and what is "unknown", are in
+  [`pixel-provenance.md`](pixel-provenance.md#which-oam-entry-drew-a-sprite-pixel-v382-s21).
 - **Dot 256**: commit `spr_count` and pre-clear unused slot
   rendering-side arrays.
 
@@ -903,7 +910,7 @@ path; neither changes the default palette or any golden. Method and figures:
 
 ### HD-pack tile-source export (`hd-pack` feature; v1.2.0 C3)
 
-Behind the default-OFF `hd-pack` cargo feature, the emit path writes a third parallel
+Behind the default-OFF `hd-pack` cargo feature the emit path writes a third parallel
 buffer — `hd_tile_source()`: one `HdTileSource` per visible pixel, in lockstep with the
 index framebuffer. Each record names the **CHR tile that produced the pixel**: the
 16-byte pattern-table tile base address (`$0000..=$1FF0`, fine-Y / in-tile-row masked
@@ -924,6 +931,39 @@ PPU tests are known gaps — `nestest` 0-diff, blargg /
 kevtris green, identically with `hd-pack` on and off). The whole export is
 `#[cfg(feature = "hd-pack")]`-gated, so the default and `no_std` builds carry no memory
 or codegen cost.
+
+**A host can turn it off (v3.8.2, S3.1).** It is on in a new console, as it always
+was, and `hd_tile_source()` is then always 61,440 records long. After
+`Nes::set_hd_tile_telemetry(false)` it is an EMPTY slice, no `hd_*` field is written and
+the sprite scan stops at the winner. Until v3.8.2 there was no switch, so every desktop
+release and both mobile apps built the records every frame with no pack loaded, about
+11% of the frame time (4.52 to 5.03 ms, two runs, before the change).
+
+- **Before a pixel is drawn** its record is "no tile" (`HD_TILE_NONE`), in a new console
+  and after turning the telemetry on. Turning it on also blanks the fetch-time addresses,
+  so nothing shows a tile from before the call; a compositor draws the console's own
+  pixel there.
+- **Turned on at a frame boundary** (after `run_frame`), the next frame is whole, apart
+  from the first pixels of line 0, which the CPU instruction that ended the previous
+  frame had already drawn. The frame after that has no such gap.
+- **Turned on inside a picture** (a debugger that stepped into it), the next `run_frame`
+  finishes that same picture: every pixel drawn before the call stays "no tile", and the
+  frame after it is the first whole one.
+- **Either way**, a sprite left in the shifters from before the call, because rendering
+  is off, has no address until it is fetched again.
+- **While paused** no frame runs, so a pack loaded then shows from the next frame on.
+- **Life cycle.** Repeating a value does nothing, so a host may set it every frame. A
+  power cycle and a restore keep the setting (it is configuration, never serialized); a
+  restore also keeps the records, because run-ahead rolls back after the frame it shows.
+  Turning it off frees the buffer.
+- **Who turns it off.** The desktop, unless a pack is loaded or the HD-Pack Builder
+  records: `EmuCore::set_hd_capture` for the console in play, `EmuCore::set_dual` for a
+  cabinet, and `hdpack_off::console` for every other console it makes (a race's ghost,
+  the exports, the checks). The mobile bridge, unless a pack is loaded.
+
+`crates/rustynes-core/tests/hd_telemetry.rs` pins the records of an untouched console to
+hashes measured before the change, and compares a console with the telemetry off with
+one that has it on: picture, audio, clock and serialized state.
 
 ### Fetch-address trace (`ppu-fetch-trace`, v2.5.4, default-off)
 

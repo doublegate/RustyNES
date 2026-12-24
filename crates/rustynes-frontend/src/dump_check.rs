@@ -745,8 +745,8 @@ pub fn check(rom: &[u8], opts: &CheckOptions<'_>) -> DumpReport {
                 if let Some(db) = opts.nes20db {
                     // Whether the board switches its own mirroring, from the
                     // core's board model (`false` when the core refuses it).
-                    let switched =
-                        Nes::from_rom(rom).is_ok_and(|n| !n.mapper_has_hardwired_mirroring());
+                    let switched = crate::hdpack_off::console(Nes::from_rom(rom))
+                        .is_ok_and(|n| !n.mapper_has_hardwired_mirroring());
                     nes20db = compare_nes20db(
                         db,
                         &header,
@@ -982,7 +982,7 @@ fn observe_board(
     frames: u32,
     findings: &mut Vec<Finding>,
 ) -> Option<BoardObservation> {
-    let mut nes = match Nes::from_rom(rom) {
+    let mut nes = match crate::hdpack_off::console(Nes::from_rom(rom)) {
         Ok(n) => n,
         Err(e) => {
             findings.push(Finding {

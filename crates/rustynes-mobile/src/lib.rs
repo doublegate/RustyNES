@@ -852,7 +852,7 @@ fn build_console(
     let load_err = |e: rustynes_core::rustynes_mappers::RomError| MobileError::RomLoad {
         reason: e.to_string(),
     };
-    let (nes, dual) = match ImageKind::of(&rom) {
+    let (mut nes, dual) = match ImageKind::of(&rom) {
         ImageKind::Nsf => (
             Nes::from_nsf_with_sample_rate(&rom, sample_rate).map_err(load_err)?,
             None,
@@ -880,6 +880,9 @@ fn build_console(
             }
         }
     };
+    // v3.8.2 (S3.1) — a new console records HD tiles; with no pack loaded, which
+    // is how every load starts, nothing reads them.
+    nes.set_hd_tile_telemetry(false);
     // v3.7.0 — the core switches a listed dump's correction on as it builds the
     // bus, so the freshly built console says whether this image is listed.
     let correction_listed = nes.coherent_midline_copy();
@@ -921,6 +924,11 @@ fn seat_cabinet(
             reason: e.to_string(),
         })?;
     core::mem::swap(&mut nes, system.main_mut());
+    // v3.8.2 (S3.1) — nothing composites an HD pack from the cabinet's slots
+    // (the spare and the sub). The main console follows `sync_hd_telemetry`.
+    for console in <[&mut Nes; 2]>::from(system.split_mut()) {
+        console.set_hd_tile_telemetry(false);
+    }
     Ok((nes, system))
 }
 
@@ -1637,6 +1645,7 @@ impl NesController {
                 let palette = g.nes.custom_palette();
                 let four_score = g.nes.four_score();
                 g.nes = nes;
+                sync_hd_telemetry(&mut g);
                 if let Some(cab) = g.dual.as_mut() {
                     cab.system = system;
                 }
@@ -1962,6 +1971,7 @@ impl NesController {
             });
         }
         g.nes = nes;
+        sync_hd_telemetry(&mut g);
         // A whole new console: nothing a contained panic or a coin pulse left
         // behind applies to it (as after a state load).
         g.frozen = false;
@@ -2278,13 +2288,19 @@ impl NesController {
                     reason: "not a valid HD-pack zip (no usable hires.txt)".into(),
                 }
             })?;
-        self.lock().hd_pack = Some(rustynes_hdpack::hdpack::HdCompositor::new(pack));
+        let mut g = self.lock();
+        g.hd_pack = Some(rustynes_hdpack::hdpack::HdCompositor::new(pack));
+        sync_hd_telemetry(&mut g);
+        drop(g);
         Ok(())
     }
 
     /// Unload the active HD-pack (revert to the stock framebuffer).
     pub fn unload_hdpack(&self) {
-        self.lock().hd_pack = None;
+        let mut g = self.lock();
+        g.hd_pack = None;
+        sync_hd_telemetry(&mut g);
+        drop(g);
     }
 
     /// `[width, height]` of the active HD-pack's upscaled output, or `[0, 0]` if no
@@ -3359,12 +3375,23 @@ fn read_bk2_members(bytes: &[u8]) -> Result<(String, String), MobileError> {
     Ok((header, input_log))
 }
 
+/// v3.8.2 (S3.1) — run the PPU's per-pixel HD telemetry exactly while a pack is
+/// loaded. Called wherever the pack or the console changes. It costs about a
+/// tenth of the frame time, and until v3.8.2 every frame paid it, pack or not.
+fn sync_hd_telemetry(g: &mut Inner) {
+    let wanted = g.hd_pack.is_some();
+    g.nes.set_hd_tile_telemetry(wanted);
+}
+
 /// The body of [`NesController::composite_hd_frame`], under the lock (a free
 /// function because the `#[uniffi::export]` impl admits only methods).
 fn composite_hd_locked(g: &mut Inner) -> Vec<u8> {
     if g.hd_pack.is_none() {
         return Vec::new();
     }
+    // Does nothing when the call sites did their work; it is here because the
+    // compositor indexes the records, and an unarmed console has none.
+    sync_hd_telemetry(g);
     // Snapshot the per-pixel tile source, the CHR (0x0000..0x2000), and the frame.
     let mut chr = [0u8; 0x2000];
     for (addr, slot) in (0u16..0x2000).zip(chr.iter_mut()) {
@@ -5310,6 +5337,54 @@ mod tests {
         zip.write_all(b"<ver>106\n<scale>1\n<bgm>0,1,title.ogg\n")
             .expect("write");
         zip.finish().expect("finish").into_inner()
+    }
+
+    /// v3.8.2 (S3.1): the console's HD telemetry runs exactly while a pack is
+    /// loaded, a pack loaded before any frame composites the console's own
+    /// picture, and a new ROM (which drops the pack) starts without it.
+    #[test]
+    fn hd_telemetry_runs_only_while_a_pack_is_loaded() {
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let armed = |ctrl: &NesController| ctrl.lock().nes.hd_tile_telemetry();
+        assert!(!armed(&ctrl), "freshly loaded, no pack");
+        ctrl.run_frame();
+        ctrl.load_hdpack_from_zip_bytes(audio_only_hdpack_zip())
+            .expect("an audio-only pack loads");
+        assert!(armed(&ctrl), "a pack loaded in the middle of a game");
+        // Before any frame has run with it: the stock picture, no panic.
+        let stock = ctrl.lock().nes.framebuffer().to_vec();
+        assert!(ctrl.composite_hd_frame() == stock, "scale 1, no tile rules");
+        ctrl.power_cycle();
+        assert!(armed(&ctrl), "a power cycle keeps it");
+        ctrl.unload_hdpack();
+        assert!(!armed(&ctrl), "the pack removed");
+        assert_eq!(ctrl.composite_hd_frame(), [] as [u8; 0]);
+
+        ctrl.load_hdpack_from_zip_bytes(audio_only_hdpack_zip())
+            .expect("an audio-only pack loads");
+        ctrl.load_rom(tiny_nrom(), DEFAULT_SAMPLE_RATE)
+            .expect("load");
+        assert!(!armed(&ctrl), "a new ROM drops the pack");
+    }
+
+    /// v3.8.2 (S3.1): none of a cabinet's three consoles (the one in play, the
+    /// spare in its slot, the sub) records HD tiles, nor after the power cycle
+    /// that builds them all again.
+    #[test]
+    fn a_cabinet_has_no_hd_telemetry() {
+        let ctrl = NesController::new(synthetic_dual_cabinet(), DEFAULT_SAMPLE_RATE)
+            .expect("the cabinet loads");
+        for pass in ["loaded", "power-cycled"] {
+            let g = ctrl.lock();
+            let cab = g.dual.as_ref().expect("a cabinet");
+            let consoles = [&g.nes, cab.system.main(), cab.system.sub()];
+            assert!(
+                consoles.iter().all(|nes| !nes.hd_tile_telemetry()),
+                "{pass}"
+            );
+            drop(g);
+            ctrl.power_cycle();
+        }
     }
 
     /// AUD-11 (v2.9.2 full audit): `composite_hd_frame` is a per-frame call

@@ -26,7 +26,8 @@ use egui::{Color32, Sense, Vec2};
 
 use rustynes_core::Nes;
 use rustynes_core::rustynes_ppu::{
-    PATTERN_ADDR_NONE, PixelLayer, PixelProvenance, SPRITE_SLOT_NONE, WriteAttrib,
+    PATTERN_ADDR_NONE, PixelLayer, PixelProvenance, SPRITE_OWNER_NONE, SPRITE_OWNER_UNKNOWN,
+    SPRITE_SLOT_NONE, WriteAttrib,
 };
 
 use crate::debugger::source_map::SourceMap;
@@ -196,7 +197,8 @@ pub fn show(
                 );
                 return;
             }
-            report(ui, &rec, nes, source_map);
+            let owner = frame.sprite_owner(state.px as usize, state.py as usize);
+            report(ui, &rec, owner, nes, source_map);
         },
     );
 
@@ -214,7 +216,7 @@ pub fn show(
 }
 
 /// The per-pixel causal report.
-fn report(ui: &mut egui::Ui, rec: &PixelProvenance, nes: &Nes, map: &SourceMap) {
+fn report(ui: &mut egui::Ui, rec: &PixelProvenance, owner: Option<u8>, nes: &Nes, map: &SourceMap) {
     let attrib = nes.write_attribution();
 
     // --- What was emitted, and when ---
@@ -297,7 +299,7 @@ fn report(ui: &mut egui::Ui, rec: &PixelProvenance, nes: &Nes, map: &SourceMap) 
 
     if rec.layer == PixelLayer::Sprite {
         ui.separator();
-        sprite_section(ui, rec);
+        sprite_section(ui, rec, owner);
     }
 }
 
@@ -380,18 +382,18 @@ fn background_section(ui: &mut egui::Ui, rec: &PixelProvenance, nes: &Nes, map: 
 }
 
 /// The winning sprite's slot, flags, and OAM attribution.
-fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance) {
+fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance, owner: Option<u8>) {
     ui.heading("Sprite (winning layer)");
     egui::Grid::new("prov_sprite")
         .num_columns(2)
         .striped(true)
         .show(ui, |ui| {
+            ui.label("OAM entry");
+            ui.monospace(owner_text(owner.unwrap_or(SPRITE_OWNER_NONE)));
+            ui.end_row();
+
             ui.label("Slot");
-            ui.monospace(if rec.sprite_slot == SPRITE_SLOT_NONE {
-                "(none)".to_string()
-            } else {
-                format!("{}", rec.sprite_slot)
-            });
+            ui.monospace(slot_text(rec.sprite_slot));
             ui.end_row();
 
             ui.label("Priority");
@@ -414,29 +416,37 @@ fn sprite_section(ui: &mut egui::Ui, rec: &PixelProvenance) {
             ui.monospace(format!("{}", rec.sprite_zero));
             ui.end_row();
 
-            // NO OAM attribution row here, deliberately.
-            //
-            // `WriteAttribution::oam` is indexed by PRIMARY OAM byte address,
-            // while `sprite_slot` is the per-scanline SECONDARY-OAM slot. Sprite
-            // evaluation copies only in-range sprites into secondary OAM, so
-            // slot N is not primary sprite N whenever any earlier sprite was
-            // skipped — and `slot * 4` would confidently name the instruction
-            // that wrote a DIFFERENT sprite.
-            //
-            // The record already documents that the primary index does not exist
-            // at emit time. Using the slot as if it did would be exactly the
-            // plausible-but-wrong answer this panel exists to avoid, so the row
-            // is omitted until the primary index is actually carried. Caught in
-            // review after the caveat below was written and then contradicted.
+            // NO "written by" row here, deliberately, though the primary entry
+            // is known since v3.8.2. The attribution store holds the LAST write
+            // to each OAM byte, and a game sends its next sprite table in the
+            // vertical blank that ends the frame on screen: the row would name
+            // the instruction behind the next frame's sprite, not this one's.
         });
     ui.weak(
-        "The slot is the per-scanline secondary-OAM slot, not the primary OAM \
-         sprite number: sprite evaluation does not retain the source index, so the \
-         PPU never knows it. Match the slot's tile / attributes against the OAM \
-         viewer to identify the sprite. For the same reason there is no \
-         \"written by\" row here — the attribution store is keyed on primary OAM, \
-         and indexing it with a secondary slot would name the wrong sprite.",
+        "The OAM entry is the one evaluation read on the line before, with the \
+         bytes it had then: the OAM viewer may already show the next frame's. The \
+         slot is the place it took among the line's sprites. The entry is unknown \
+         when the sprite's bytes are not one entry's, or when a state was loaded \
+         after they were read.",
     );
+}
+
+/// The primary OAM entry, spelling out the two answers that are not one.
+fn owner_text(owner: u8) -> String {
+    match owner {
+        SPRITE_OWNER_NONE => "(none)".to_string(),
+        SPRITE_OWNER_UNKNOWN => "(unknown)".to_string(),
+        n => format!("{n}"),
+    }
+}
+
+/// The sprite slot; from 8 on it is a sprite the hardware would have dropped.
+fn slot_text(slot: u8) -> String {
+    match slot {
+        SPRITE_SLOT_NONE => "(none)".to_string(),
+        0..=7 => format!("{slot}"),
+        _ => format!("{slot} (extra sprite, past the limit of 8)"),
+    }
 }
 
 /// Format a pattern address, spelling out the "no pattern" sentinel rather than

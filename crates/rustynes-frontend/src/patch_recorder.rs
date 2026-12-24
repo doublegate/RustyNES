@@ -675,7 +675,10 @@ pub fn replay_regression(
     movie: &Movie,
     pins: &[RawCheat],
 ) -> Result<RegressionReport, RecorderError> {
-    let load = |rom: &[u8]| Nes::from_rom(rom).map_err(|e| RecorderError::Replay(e.to_string()));
+    let load = |rom: &[u8]| {
+        crate::hdpack_off::console(Nes::from_rom(rom))
+            .map_err(|e| RecorderError::Replay(e.to_string()))
+    };
     let mut a = load(clean)?;
     let mut b = load(patched)?;
     movie

@@ -277,7 +277,7 @@ impl RunRecord {
     /// The record of `movie`, made by replaying it.
     #[cfg(test)]
     pub(super) fn replayed(rom: &[u8], movie: &Movie) -> Self {
-        let mut nes = Nes::from_rom(rom).expect("loads");
+        let mut nes = crate::hdpack_off::console(Nes::from_rom(rom)).expect("loads");
         movie.seek_to_start(&mut nes).expect("seeks");
         let mut checkpoints = Vec::new();
         for (n, input) in (1..).zip(&movie.frames) {

@@ -1029,6 +1029,11 @@ impl Ppu {
                 extra: data.len() - r.pos,
             });
         }
+        // v3.8.2 (S2.1) — the bytes just loaded were not evaluated on this
+        // timeline, so where they came from is unknown. Here rather than in
+        // `Nes`, because the bus's and this `restore` are public as well.
+        #[cfg(feature = "debug-hooks")]
+        self.clear_sprite_owners();
         Ok(())
     }
 }

@@ -276,6 +276,11 @@ const CHIPS: &[Chip] = &[
                 "hd_tile_source",
                 "output-only: `hd-pack` per-pixel telemetry, refilled every frame",
             ),
+            (
+                "hd_armed",
+                "config: v3.8.2, whether a host wants the `hd-pack` telemetry; output-only, \
+                 kept by a restore and carried across a power cycle",
+            ),
             ("hd_bg_addr_latch", "output-only: `hd-pack` fetch telemetry"),
             ("hd_bg_addr_cur", "output-only: `hd-pack` fetch telemetry"),
             ("hd_bg_addr_next", "output-only: `hd-pack` fetch telemetry"),
@@ -328,6 +333,49 @@ const CHIPS: &[Chip] = &[
                 "prov_armed",
                 "derived: mirrors `prov_frame.is_some()`, set only by \
                  `Ppu::set_pixel_provenance`; a host-side toggle, not machine state",
+            ),
+            (
+                "owner_eval_src",
+                "output-only: v3.8.2 sprite-owner side band (`debug-hooks`): where the \
+                 evaluation latch was read from. Never read by emulation; set to unknown on \
+                 power-cycle and by `Ppu::restore` itself, so by every restore \
+                 (`Ppu::clear_sprite_owners`)",
+            ),
+            (
+                "owner_secondary",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "owner_copying",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "owner_slot",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "owner_extra",
+                "output-only: v3.8.2 sprite-owner side band; see `owner_eval_src`",
+            ),
+            (
+                "prov_extra_addr",
+                "output-only: v3.8.2 pattern address of each extra sprite, for the pixel \
+                 provenance; cleared with `owner_eval_src`",
+            ),
+            (
+                "owner_capture",
+                "output-only: v3.8.2 captured sprite pixels of the last frame; cleared with \
+                 `owner_eval_src`, kept armed",
+            ),
+            (
+                "owner_armed",
+                "derived: mirrors `owner_capture.is_some()`, set only by \
+                 `Ppu::set_sprite_owner_capture` and the provenance stash; a host-side toggle",
+            ),
+            (
+                "owner_cut",
+                "output-only: v3.8.2, a reset cut the captured picture off; acted on by the \
+                 capture's next frame end, dropped with the capture on a restore",
             ),
             (
                 "prov_nt_pending",
@@ -1043,12 +1091,17 @@ fn every_chip_field_is_serialized_or_explicitly_excluded() {
 /// carried or listed below with the bus call that re-applies it.
 #[test]
 fn every_config_field_survives_a_power_cycle() {
-    /// Settings the bus re-applies itself after the rebuild (each stored on
-    /// the bus, which is therefore their source of truth), with the call
-    /// that does it.
+    /// Settings the bus re-applies itself after the rebuild, with the call that
+    /// does it. Each is stored on the bus, which is therefore their source of
+    /// truth, but for `hd_armed`: the bus reads that from the old PPU, because
+    /// the switch has a buffer that only its setter can make or free.
     const BUS_REAPPLIED: &[(&str, &str)] = &[
         ("active_palette", "self.reapply_vs_palette()"),
         ("die_revision", "self.ppu.set_revision("),
+        (
+            "hd_armed",
+            "self.ppu.set_hd_tile_telemetry(prev_ppu.hd_tile_telemetry())",
+        ),
         ("power_up_palette", "self.ppu.apply_power_up_palette("),
         (
             "dmc_driven_externally",

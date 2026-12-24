@@ -230,15 +230,21 @@ pub(crate) fn load(rom: &Path, bios: Option<&Path>, rate: u32) -> Result<Nes, St
     let bytes = crate::dump_check::read_capped(rom)?;
     let what = rom.display();
     if bytes.starts_with(b"NESM\x1A") || bytes.starts_with(b"NSFE") {
-        return Nes::from_nsf_with_sample_rate(&bytes, rate).map_err(|e| format!("{what}: {e}"));
+        return crate::hdpack_off::console(Nes::from_nsf_with_sample_rate(&bytes, rate))
+            .map_err(|e| format!("{what}: {e}"));
     }
     if bytes.starts_with(b"FDS\x1A") || bytes.starts_with(b"\x01*NINTENDO-HVC*") {
         let bios = bios.ok_or_else(|| format!("{what} is an FDS disk: pass --bios"))?;
         let bios_bytes = crate::dump_check::read_capped(bios)?;
-        return Nes::from_disk_with_sample_rate(&bytes, &bios_bytes, rate)
-            .map_err(|e| format!("{what}: {e}"));
+        return crate::hdpack_off::console(Nes::from_disk_with_sample_rate(
+            &bytes,
+            &bios_bytes,
+            rate,
+        ))
+        .map_err(|e| format!("{what}: {e}"));
     }
-    Nes::from_rom_with_sample_rate(&bytes, rate).map_err(|e| format!("{what}: {e}"))
+    crate::hdpack_off::console(Nes::from_rom_with_sample_rate(&bytes, rate))
+        .map_err(|e| format!("{what}: {e}"))
 }
 
 /// Build the per-run state with `start` (once the console is at the run's
@@ -457,7 +463,8 @@ pub fn describe(p: &Proposal) -> String {
 
 fn rip_inner(args: &RipArgs) -> Result<u8, String> {
     let bytes = crate::dump_check::read_capped(&args.rom)?;
-    let mut nes = Nes::from_rom(&bytes).map_err(|e| format!("{}: {e}", args.rom.display()))?;
+    let mut nes = crate::hdpack_off::console(Nes::from_rom(&bytes))
+        .map_err(|e| format!("{}: {e}", args.rom.display()))?;
     let (_, game) = drive(
         &mut nes,
         args.movie.as_deref(),
@@ -496,8 +503,8 @@ fn rip_inner(args: &RipArgs) -> Result<u8, String> {
     println!("wrote {} ({} bytes)", out.display(), nsf.len());
 
     // Play the file back and compare its play calls with the game's.
-    let mut player =
-        Nes::from_nsf(&nsf).map_err(|e| format!("the written NSF does not load: {e}"))?;
+    let mut player = crate::hdpack_off::console(Nes::from_nsf(&nsf))
+        .map_err(|e| format!("the written NSF does not load: {e}"))?;
     let mut played = Tracer::new(&mut player);
     for _ in 0..game.frames() {
         if !played.run_frame(&mut player) {

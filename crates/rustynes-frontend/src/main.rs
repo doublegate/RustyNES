@@ -349,7 +349,7 @@ fn run_verify(movie_path: &std::path::Path, rom_path: &std::path::Path) -> ExitC
             return ExitCode::from(1);
         }
     };
-    let mut nes = match Nes::from_rom(&rom_bytes) {
+    let mut nes = match rustynes_frontend::hdpack_off::console(Nes::from_rom(&rom_bytes)) {
         Ok(n) => n,
         Err(e) => {
             eprintln!("rustynes: cannot load {}: {e}", rom_path.display());

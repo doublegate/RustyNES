@@ -58,6 +58,7 @@ extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::vec;
+use alloc::vec::Vec;
 
 /// Number of attributed CIRAM bytes — the 2 KiB of internal nametable RAM.
 ///
@@ -240,6 +241,18 @@ pub enum PixelLayer {
 /// [`PixelProvenance::sprite_slot`] when no sprite won the pixel.
 pub const SPRITE_SLOT_NONE: u8 = 0xFF;
 
+/// [`PixelProvenanceFrame::sprite_owner`] when no sprite won the pixel.
+pub const SPRITE_OWNER_NONE: u8 = 0xFF;
+
+/// The owner of a sprite pixel whose primary OAM entry cannot be established.
+///
+/// The four bytes the PPU drew it from are not one entry's, or were not read on
+/// this timeline. See [`SpriteOwnerPixel::owner`] for the cases.
+///
+/// Never a guess at the entry: a caller looking for one entry's pixels compares
+/// for equality with `0..=63` and leaves these out.
+pub const SPRITE_OWNER_UNKNOWN: u8 = 0xFE;
+
 /// [`PixelProvenance::pattern_addr`] when the pixel has no pattern behind it
 /// (backdrop), so a zero would be indistinguishable from a real `$0000` fetch.
 pub const PATTERN_ADDR_NONE: u16 = 0xFFFF;
@@ -300,13 +313,13 @@ pub struct PixelProvenance {
     pub spr_idx: u8,
     /// Sprite palette group (0..=3).
     pub spr_pal: u8,
-    /// Sprite slot (0..=7) of the winning sprite, or [`SPRITE_SLOT_NONE`].
+    /// Sprite slot of the winning sprite, or [`SPRITE_SLOT_NONE`].
     ///
-    /// This is the secondary-OAM slot for the scanline, **not** the primary OAM
-    /// sprite number: sprite evaluation copies bytes from primary to secondary
-    /// OAM without retaining the source index, so the primary index is not
-    /// available at emit time. The panel matches the slot's Y/tile/attribute
-    /// against OAM rather than being handed an index the PPU never kept.
+    /// `0..=7` is the secondary-OAM slot for the scanline, **not** the primary
+    /// OAM sprite number, which is [`PixelProvenanceFrame::sprite_owner`]. `8..=63` is one of
+    /// the extra sprites of `Ppu::set_sprite_limit_disabled`, in the order they
+    /// were fetched; those have no secondary-OAM slot. Until v3.8.2 an extra
+    /// sprite reported slot 0, and slot 0's pattern address with it.
     pub sprite_slot: u8,
     /// `true` when the winning sprite had front priority over the background.
     pub sprite_front: bool,
@@ -350,17 +363,22 @@ pub const SCREEN_H: usize = crate::SCREEN_HEIGHT;
 #[derive(Clone, Debug)]
 pub struct PixelProvenanceFrame {
     pixels: Box<[PixelProvenance]>,
+    /// See [`Self::sprite_owner`]. Beside the records rather than in them:
+    /// [`PixelProvenance`] is a plain struct a caller may build or take apart
+    /// field by field, so a new field in it would be a breaking change.
+    owners: Box<[u8]>,
 }
 
 impl PixelProvenanceFrame {
     /// Heap cost of one armed frame, in bytes.
-    pub const HEAP_BYTES: usize = SCREEN_W * SCREEN_H * size_of::<PixelProvenance>();
+    pub const HEAP_BYTES: usize = SCREEN_W * SCREEN_H * (size_of::<PixelProvenance>() + 1);
 
     /// Allocate a cleared frame.
     #[must_use]
     pub fn new() -> Self {
         Self {
             pixels: vec![PixelProvenance::default(); SCREEN_W * SCREEN_H].into_boxed_slice(),
+            owners: vec![SPRITE_OWNER_NONE; SCREEN_W * SCREEN_H].into_boxed_slice(),
         }
     }
 
@@ -375,11 +393,39 @@ impl PixelProvenanceFrame {
         Some(self.pixels[y * SCREEN_W + x])
     }
 
+    /// v3.8.2 — which of the 64 primary OAM entries drew the sprite that won
+    /// screen pixel `(x, y)`; [`SPRITE_OWNER_UNKNOWN`] when that cannot be
+    /// established, [`SPRITE_OWNER_NONE`] when no sprite won or nothing is
+    /// recorded there. `None` off-screen, as [`Self::get`].
+    ///
+    /// The hardware keeps no such number: evaluation copies bytes from primary
+    /// to secondary OAM and forgets where they came from. The PPU model carries
+    /// it beside those bytes for telemetry alone. It names the entry as it was
+    /// when it was EVALUATED, on the line before the one it draws; OAM may hold
+    /// something else by the time a caller looks. [`SpriteOwnerPixel::owner`]
+    /// lists the corner cases.
+    #[must_use]
+    pub fn sprite_owner(&self, x: usize, y: usize) -> Option<u8> {
+        if x >= SCREEN_W || y >= SCREEN_H {
+            return None;
+        }
+        Some(self.owners[y * SCREEN_W + x])
+    }
+
+    /// The owner that goes with a record just [`Self::set`].
+    pub(crate) fn set_sprite_owner(&mut self, x: usize, y: usize, owner: u8) {
+        if x < SCREEN_W && y < SCREEN_H {
+            self.owners[y * SCREEN_W + x] = owner;
+        }
+    }
+
     /// Record a pixel. Out-of-range coordinates are dropped rather than
     /// wrapping into an unrelated pixel.
     pub fn set(&mut self, x: usize, y: usize, rec: PixelProvenance) {
         if x < SCREEN_W && y < SCREEN_H {
             self.pixels[y * SCREEN_W + x] = rec;
+            // An owner belongs to the record it was set with.
+            self.owners[y * SCREEN_W + x] = SPRITE_OWNER_NONE;
         }
     }
 
@@ -400,6 +446,7 @@ impl PixelProvenanceFrame {
     /// with nothing marking them stale.
     pub fn clear(&mut self) {
         self.pixels.fill(PixelProvenance::default());
+        self.owners.fill(SPRITE_OWNER_NONE);
     }
 }
 
@@ -410,10 +457,145 @@ impl Default for PixelProvenanceFrame {
 }
 
 // ---------------------------------------------------------------------------
-// Stashing both stores across a same-timeline restore
+// Which OAM entry drew each sprite pixel
 // ---------------------------------------------------------------------------
 
-/// Both provenance stores, moved out of a [`Ppu`] so a caller can put them back.
+/// v3.8.2 — one visible sprite pixel, and the primary OAM entry it came from.
+///
+/// Only pixels a sprite WON are recorded: opaque, and in front of the
+/// background or over a transparent part of it. A sprite's pixels that another
+/// sprite or the background covers are not there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct SpriteOwnerPixel {
+    /// Screen X.
+    pub x: u8,
+    /// Screen Y.
+    pub y: u8,
+    /// The primary OAM entry, `0..=63`, or [`SPRITE_OWNER_UNKNOWN`].
+    ///
+    /// The entry is the one whose four bytes evaluation copied for this sprite,
+    /// on the line before the one it draws. The cases that need a rule:
+    ///
+    /// * **OAMADDR misaligned** (not a multiple of four at dot 65). The copy
+    ///   starts inside an entry, so the four bytes are the end of one and the
+    ///   start of the next. No entry is that sprite: unknown.
+    /// * **OAMADDR aligned but not zero.** Evaluation starts at a later entry,
+    ///   and the sprites keep their own numbers. (The first is what the PPU
+    ///   treats as sprite 0; its owner still says which entry it is.)
+    /// * **The overflow search.** With eight sprites found, the hardware's
+    ///   faulty search reads OAM diagonally, but it copies nothing into
+    ///   secondary OAM: it sets a flag and draws no pixel, so it owns none.
+    /// * **OAM changed in mid-frame**, by a `$2004` write, a second DMA, the
+    ///   optional decay, or the row corruption of switching rendering off. The
+    ///   number is of the entry evaluated, with the bytes it had then. If a byte
+    ///   of secondary OAM is itself overwritten, by the corruption or by a
+    ///   clear that rendering interrupted, that sprite is unknown.
+    /// * **Sprite fetch frozen** ("OAM2 Overflowed"). Every byte read is the
+    ///   first one of secondary OAM: unknown.
+    /// * **A sprite left in the shifters**, because rendering was off when the
+    ///   next line's should have been fetched, keeps its owner.
+    /// * **After a restore**, a sprite already evaluated is unknown until the
+    ///   next evaluation: no save-state holds this side band.
+    pub owner: u8,
+    /// The pixel's colour, exactly as `Ppu::index_framebuffer` holds it:
+    /// `(emphasis << 6) | colour`. `Ppu::index_to_rgba` gives the RGBA a
+    /// console draws it with; use the player's console to honour their palette.
+    pub index: u16,
+}
+
+/// v3.8.2 — the sprite pixels of one finished frame, in raster order (by line,
+/// then by X), each at most once.
+#[derive(Debug, Default)]
+pub struct SpriteOwnerFrame {
+    pixels: Vec<SpriteOwnerPixel>,
+    whole: bool,
+}
+
+impl SpriteOwnerFrame {
+    fn with_room_for_a_frame() -> Self {
+        Self {
+            pixels: Vec::with_capacity(SCREEN_W * SCREEN_H),
+            whole: false,
+        }
+    }
+
+    /// The pixels, in raster order.
+    #[must_use]
+    pub fn pixels(&self) -> &[SpriteOwnerPixel] {
+        &self.pixels
+    }
+
+    /// Whether every sprite pixel of the frame is here. `false` when the capture
+    /// began, or the timeline was cut by a restore, a power cycle or a reset,
+    /// with some of the frame already drawn, and before any frame has finished.
+    #[must_use]
+    pub const fn is_whole(&self) -> bool {
+        self.whole
+    }
+}
+
+/// The two frames of the sprite-owner capture: the last one finished, which is
+/// what a host reads, and the one being drawn.
+///
+/// Two, because `Nes::run_frame` returns after the CPU instruction that ends the
+/// frame, and by then the PPU has drawn the first pixels of the next. One list
+/// restarted at the frame's first pixel would be empty just when it is read.
+/// Both hold a whole picture's worth from the start, so nothing allocates while
+/// the console runs.
+#[derive(Debug)]
+pub(crate) struct SpriteOwnerCapture {
+    pub(crate) shown: SpriteOwnerFrame,
+    drawing: SpriteOwnerFrame,
+}
+
+impl SpriteOwnerCapture {
+    /// An empty capture. `nothing_missed`: no sprite pixel of the frame in
+    /// progress has been drawn yet.
+    pub(crate) fn new(nothing_missed: bool) -> Self {
+        let mut capture = Self {
+            shown: SpriteOwnerFrame::with_room_for_a_frame(),
+            drawing: SpriteOwnerFrame::with_room_for_a_frame(),
+        };
+        capture.drawing.whole = nothing_missed;
+        capture
+    }
+
+    /// Drop the frame in progress and begin again from here.
+    pub(crate) fn restart(&mut self, nothing_missed: bool) {
+        self.drawing.pixels.clear();
+        self.drawing.whole = nothing_missed;
+    }
+
+    /// Forget both frames.
+    pub(crate) fn clear(&mut self, nothing_missed: bool) {
+        self.shown.pixels.clear();
+        self.shown.whole = false;
+        self.restart(nothing_missed);
+    }
+
+    /// The picture ended: show it, and start the next.
+    pub(crate) fn finish_frame(&mut self) {
+        core::mem::swap(&mut self.shown, &mut self.drawing);
+        self.restart(true);
+    }
+
+    /// Add a pixel. A frame has room for each of its pixels once, which is all
+    /// the PPU draws, so the test never fails; it is what makes "no allocation"
+    /// a property of this function rather than of its callers.
+    #[inline]
+    pub(crate) fn push(&mut self, pixel: SpriteOwnerPixel) {
+        if self.drawing.pixels.len() < self.drawing.pixels.capacity() {
+            self.drawing.pixels.push(pixel);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stashing the stores across a same-timeline restore
+// ---------------------------------------------------------------------------
+
+/// The provenance stores, moved out of a [`Ppu`] so a caller can put them back:
+/// write attribution, per-pixel provenance, and (v3.8.2) the sprite owners.
 ///
 /// # Why this exists
 ///
@@ -444,16 +626,17 @@ pub struct ProvenanceStash {
     pub(crate) write_attrib: Option<Box<WriteAttribution>>,
     pub(crate) prov_frame: Option<Box<PixelProvenanceFrame>>,
     pub(crate) prov_armed: bool,
+    pub(crate) owners: Option<Box<SpriteOwnerCapture>>,
 }
 
 impl ProvenanceStash {
-    /// Whether either store was armed when this stash was taken.
+    /// Whether any store was armed when this stash was taken.
     ///
     /// Callers use it to skip the put-back entirely on the overwhelmingly
     /// common path where nothing is armed at all.
     #[must_use]
     pub const fn is_armed(&self) -> bool {
-        self.prov_armed || self.write_attrib.is_some()
+        self.prov_armed || self.write_attrib.is_some() || self.owners.is_some()
     }
 
     /// The stashed per-pixel provenance frame, or `None` when unarmed.
@@ -472,6 +655,16 @@ impl ProvenanceStash {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_record_takes_the_old_owner_away() {
+        let mut frame = PixelProvenanceFrame::default();
+        frame.set(3, 2, PixelProvenance::default());
+        frame.set_sprite_owner(3, 2, 7);
+        assert_eq!(frame.sprite_owner(3, 2), Some(7));
+        frame.set(3, 2, PixelProvenance::default());
+        assert_eq!(frame.sprite_owner(3, 2), Some(SPRITE_OWNER_NONE));
+    }
 
     #[test]
     fn unwritten_slots_report_none() {
