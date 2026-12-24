@@ -79,72 +79,112 @@ fn hex(bytes: &[u8]) -> String {
         })
 }
 
-/// The start line of a hunk's new side: `@@ -a,b +c,d @@` gives `c`.
-fn new_start(header: &str) -> Option<usize> {
-    let new = header.split(' ').nth(2)?.strip_prefix('+')?;
-    new.split(',').next()?.parse().ok()
+/// One hunk of a patch: where it starts on each side, and its lines with their
+/// marks.
+struct Hunk<'a> {
+    old_start: usize,
+    new_start: usize,
+    lines: Vec<&'a str>,
 }
 
-/// Undo one patch (a `git diff` of whole-text changes) on `tree`.
-fn undo(tree: &mut Tree, patch: &str) -> Result<(), String> {
-    /// One hunk: where its new side starts, and its lines with their marks.
-    struct Hunk<'a> {
-        start: usize,
-        lines: Vec<&'a str>,
-    }
+/// One side of a hunk header, `-502,6` or `+502,18`: its start and its length.
+/// Git leaves out a length of 1.
+fn side(text: &str, mark: char) -> Option<(usize, usize)> {
+    let text = text.strip_prefix(mark)?;
+    let (start, length) = text.split_once(',').unwrap_or((text, "1"));
+    Some((start.parse().ok()?, length.parse().ok()?))
+}
+
+/// The hunks of a patch (a `git diff` of whole-text changes), by file. A hunk
+/// whose body does not have the lengths its header declares is an error, as it
+/// is to `git apply`.
+fn parse(patch: &str) -> Result<Vec<(&str, Vec<Hunk<'_>>)>, String> {
     let mut files: Vec<(&str, Vec<Hunk<'_>>)> = Vec::new();
-    for line in patch.strip_suffix('\n').unwrap_or(patch).split('\n') {
-        let in_file = files.last_mut();
+    let mut lines = patch.strip_suffix('\n').unwrap_or(patch).split('\n');
+    while let Some(line) = lines.next() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             let (_, path) = rest.split_once(" b/").ok_or("a diff header")?;
             files.push((path, Vec::new()));
         } else if line.starts_with("@@ ") {
-            let start = new_start(line).ok_or_else(|| format!("bad hunk: {line}"))?;
-            in_file.ok_or("a hunk before any file")?.1.push(Hunk {
-                start,
-                lines: Vec::new(),
-            });
-        } else if let Some(hunk) = in_file.and_then(|(_, hunks)| hunks.last_mut()) {
-            hunk.lines.push(line);
+            let mut fields = line.split(' ').skip(1);
+            let old = fields.next().and_then(|s| side(s, '-'));
+            let new = fields.next().and_then(|s| side(s, '+'));
+            let (Some((old_start, mut old_left)), Some((new_start, mut new_left))) = (old, new)
+            else {
+                return Err(format!("bad hunk: {line}"));
+            };
+            let mut body = Vec::new();
+            while old_left > 0 || new_left > 0 {
+                let text = lines.next().unwrap_or_default();
+                let (in_old, in_new) = match text.as_bytes().first() {
+                    Some(b' ') => (1, 1),
+                    Some(b'-') => (1, 0),
+                    Some(b'+') => (0, 1),
+                    _ => return Err(format!("shorter than its header: {line}")),
+                };
+                let wrong = || format!("not the lengths of its header: {line}");
+                old_left = old_left.checked_sub(in_old).ok_or_else(wrong)?;
+                new_left = new_left.checked_sub(in_new).ok_or_else(wrong)?;
+                body.push(text);
+            }
+            files
+                .last_mut()
+                .ok_or("a hunk before any file")?
+                .1
+                .push(Hunk {
+                    old_start,
+                    new_start,
+                    lines: body,
+                });
         } else if !["index ", "--- a/", "+++ b/"]
             .iter()
             .any(|p| line.starts_with(p))
         {
-            // A rename, a new or a deleted file: none of the patches needs one.
+            // A line more than a hunk's header declares, or a rename, a new or
+            // a deleted file: none of the patches needs one.
             return Err(format!("unsupported patch line: {line}"));
         }
     }
-    if files.is_empty() {
-        return Err("the patch changes nothing".into());
+    if files.is_empty() || files.iter().any(|(_, hunks)| hunks.is_empty()) {
+        return Err("the patch, or a file in it, changes nothing".into());
     }
+    Ok(files)
+}
 
-    for (path, hunks) in files {
+/// Undo one patch on `tree`.
+fn undo(tree: &mut Tree, patch: &str) -> Result<(), String> {
+    for (path, hunks) in parse(patch)? {
         let bytes = tree.get(path).ok_or_else(|| format!("no file {path}"))?;
         let text: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
         let mut old: Vec<&[u8]> = Vec::new();
         let mut at = 0;
         for hunk in &hunks {
-            let from = hunk.start.checked_sub(1).ok_or("a hunk at line 0")?;
+            let from = hunk.new_start.checked_sub(1).ok_or("a hunk at line 0")?;
             if from < at || from > text.len() {
                 return Err(format!(
                     "{path}: a hunk at line {} is misplaced",
-                    hunk.start
+                    hunk.new_start
                 ));
             }
             old.extend_from_slice(&text[at..from]);
             at = from;
+            if old.len() + 1 != hunk.old_start {
+                return Err(format!(
+                    "{path}: a hunk says it was at line {} and it was at {}",
+                    hunk.old_start,
+                    old.len() + 1
+                ));
+            }
             for line in &hunk.lines {
-                let (mark, body) = line.split_at_checked(1).ok_or("an empty patch line")?;
-                if matches!(mark, " " | "+") {
+                let (mark, body) = line.split_at(1);
+                if mark != "-" {
                     if text.get(at) != Some(&body.as_bytes()) {
                         return Err(format!("{path}:{}: expected {body:?}", at + 1));
                     }
                     at += 1;
                 }
-                match mark {
-                    " " | "-" => old.push(body.as_bytes()),
-                    "+" => {}
-                    _ => return Err(format!("{path}: unsupported patch line: {line}")),
+                if mark != "+" {
+                    old.push(body.as_bytes());
                 }
             }
         }
@@ -153,6 +193,21 @@ fn undo(tree: &mut Tree, patch: &str) -> Result<(), String> {
         tree.insert(path.to_owned(), old);
     }
     Ok(())
+}
+
+/// The hunks of patch `number` that do not add its marker comment.
+fn unmarked(number: &str, patch: &str) -> Vec<String> {
+    let marker = format!("/* RustyNES patch {number}: ");
+    let mut out = Vec::new();
+    for (path, hunks) in parse(patch).unwrap() {
+        for hunk in hunks {
+            let marked = |l: &&str| l.starts_with('+') && l.contains(&marker);
+            if !hunk.lines.iter().any(marked) {
+                out.push(format!("{number}: {path}:{} has no marker", hunk.new_start));
+            }
+        }
+    }
+    out
 }
 
 /// Undo `patches` on `tree` and describe every difference from the release.
@@ -225,24 +280,81 @@ fn the_audit_sees_an_unrecorded_change() {
     }
 }
 
-/// Every patch is described in `PATCHES.md`, and every place it changed carries
-/// its marker. The version the library reports is still the release's.
+/// A patch that `git apply` would call corrupt is refused, although undoing it
+/// by its text alone gives the right bytes: a length or a start in a hunk's
+/// header that does not match its body.
+#[test]
+fn the_audit_sees_a_wrong_hunk_header() {
+    let clean = read_tree(&vendor().join("rcheevos"));
+    let patches = patches();
+    let (last, text) = patches.last().expect("a patch");
+    let header = text.lines().find(|l| l.starts_with("@@ ")).unwrap();
+    let mut fields = header.split(' ').skip(1);
+    let (old_start, old_len) = side(fields.next().unwrap(), '-').unwrap();
+    let (new_start, new_len) = side(fields.next().unwrap(), '+').unwrap();
+
+    for (what, forged) in [
+        ("the same", (old_start, old_len, new_start, new_len)),
+        ("new + 1", (old_start, old_len, new_start, new_len + 1)),
+        ("new - 1", (old_start, old_len, new_start, new_len - 1)),
+        ("old + 1", (old_start, old_len + 1, new_start, new_len)),
+        ("old - 1", (old_start, old_len - 1, new_start, new_len)),
+        ("start + 1", (old_start + 1, old_len, new_start, new_len)),
+    ] {
+        let (a, b, c, d) = forged;
+        let (_, context) = header[3..].split_once("@@").unwrap();
+        let line = format!("@@ -{a},{b} +{c},{d} @@{context}");
+        let mut changed = patches.clone();
+        changed.last_mut().unwrap().1 = text.replacen(header, &line, 1);
+        let found = audit(clean.clone(), &changed);
+        assert_eq!(
+            found.is_empty(),
+            what == "the same",
+            "{last}, {what}: {found:?}"
+        );
+    }
+}
+
+/// Every hunk is looked at, not every file: taking the marker out of any one
+/// hunk is reported for that hunk.
+#[test]
+fn a_hunk_without_its_marker_is_seen() {
+    for (name, text) in patches() {
+        let number = &name[..4];
+        let marker = format!("/* RustyNES patch {number}: ");
+        let hunks: usize = parse(&text).unwrap().iter().map(|(_, h)| h.len()).sum();
+        // Blank out all the markers of one hunk at a time. The header lengths
+        // stay right, because no line is added or removed.
+        for left_out in 0..hunks {
+            let mut hunk = None;
+            let forged: Vec<String> = text
+                .lines()
+                .map(|line| {
+                    if line.starts_with("@@ ") {
+                        hunk = Some(hunk.map_or(0, |h| h + 1));
+                    }
+                    if hunk == Some(left_out) {
+                        line.replace(&marker, "/* ")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect();
+            let found = unmarked(number, &forged.join("\n"));
+            assert_eq!(found.len(), 1, "{name}, hunk {left_out}: {found:?}");
+        }
+    }
+}
+
+/// Every patch is described in `PATCHES.md`, and every hunk of it adds its
+/// marker. The version the library reports is still the release's.
 #[test]
 fn every_patch_is_documented_and_marked() {
     let doc = std::fs::read_to_string(vendor().join("PATCHES.md")).unwrap();
     let tree = read_tree(&vendor().join("rcheevos"));
     for (name, text) in patches() {
         assert!(doc.contains(&name), "PATCHES.md does not describe {name}");
-        let marker = format!("/* RustyNES patch {}: ", &name[..4]);
-        let changed = text
-            .lines()
-            .filter_map(|l| l.strip_prefix("diff --git ")?.split_once(" b/"));
-        for (_, path) in changed {
-            assert!(
-                String::from_utf8_lossy(&tree[path]).contains(&marker),
-                "{path} has no {marker:?} comment"
-            );
-        }
+        assert_eq!(unmarked(&name[..4], &text), Vec::<String>::new());
     }
     let version = String::from_utf8_lossy(&tree["src/rc_version.h"]).into_owned();
     let mut parts = RELEASE.split('.');
