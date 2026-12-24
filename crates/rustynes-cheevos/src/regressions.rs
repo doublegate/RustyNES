@@ -365,3 +365,40 @@ fn a_huge_progress_chunk_size_is_refused() {
         );
     }
 }
+
+// ---- 0002, rcheevos #553 --------------------------------------------------
+
+/// An array of numbers where the API sends an array of objects. The parser
+/// stopped at the first element but kept the array's length, so the caller went
+/// on to use records that were never filled in (null titles, null definitions).
+#[test]
+fn an_array_of_numbers_is_not_an_array_of_achievements() {
+    let bad_games = [
+        game("1,2,3", "", ""),
+        game(&achievement("0xH0000=1"), "7,8", ""),
+        r#"{"Success":true,"GameId":1234,"Title":"T","ConsoleId":7,"ImageIconUrl":"","RichPresenceGameId":1234,"RichPresencePatch":"","Sets":[4,5]}"#.to_owned(),
+    ];
+    for bad in &bad_games {
+        let server = server_for(bad);
+        let mut client = client_with(&server);
+        login(&mut client).unwrap();
+        let outcome = load(&mut client, &[]);
+        assert!(outcome.is_err(), "loaded {bad}: {outcome:?}");
+    }
+
+    for session in [
+        r#"{"Success":true,"Unlocks":[1],"HardcoreUnlocks":[]}"#,
+        r#"{"Success":true,"Unlocks":[],"HardcoreUnlocks":[2,3]}"#,
+    ] {
+        let server = server_for(&game(&achievement("0xH0000=1"), "", ""));
+        server
+            .lock()
+            .unwrap()
+            .replies
+            .insert("startsession", (session.as_bytes().to_vec(), 200));
+        let mut client = client_with(&server);
+        login(&mut client).unwrap();
+        let outcome = load(&mut client, &[]);
+        assert!(outcome.is_err(), "accepted {session}: {outcome:?}");
+    }
+}

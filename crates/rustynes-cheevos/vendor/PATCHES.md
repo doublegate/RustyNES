@@ -72,3 +72,21 @@ under `src/client/`), so expect the paths to change.
   `a_progress_chunk_cannot_read_beyond_itself`,
   `a_huge_progress_chunk_size_is_refused`.
 - **Drop it when:** the release contains the commit.
+
+
+### 0002-rcheevos-553-reject-arrays-of-primitives.patch
+
+- **Upstream:**
+  [#553](https://github.com/RetroAchievements/rcheevos/pull/553), commit
+  `c0a3ebd`, by Jamiras: "return RC_INVALID_VALUE if expecting array of
+  objects and got array of primitives".
+- **Files:** `src/rapi/rc_api_common.c`, `rc_api_editor.c`, `rc_api_info.c`,
+  `rc_api_runtime.c`, `rc_api_user.c`
+- **Why:** `"Achievements":[1,2]` in a reply left two records that were never
+  filled in, and the caller used their null strings. Also: an empty body is
+  recognised by its length instead of by reading its first byte. Our wrapper
+  no longer passes an unreadable pointer for one either, so that half is a
+  second guard here.
+- **Test:** `src/regressions.rs`:
+  `an_array_of_numbers_is_not_an_array_of_achievements`.
+- **Drop it when:** the release contains the commit.
