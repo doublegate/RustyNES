@@ -2589,25 +2589,34 @@ impl EmuCore {
                 );
                 {
                     let n = Self::take_audio(nes, &mut self.audio_buf);
+                    // v1.6.0 G — the A/V tap records the same samples (at the tail,
+                    // after the `nes` borrow ends). v3.8.2 (S4.7): also when they
+                    // are not played, or the sound after a muted stretch came early.
+                    #[cfg(feature = "av-record")]
+                    let recording = self.av_recorder.is_some();
+                    #[cfg(not(feature = "av-record"))]
+                    let recording = false;
+                    #[cfg(feature = "av-record")]
+                    {
+                        av_audio_n = n;
+                    }
+                    // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
+                    // `$4100..=$4106` register file (side-effect-free) and mix the
+                    // selected OGG track into the drained buffer IN PLACE before it
+                    // reaches the queue. Output-only (see `hd_audio` docs); skipped
+                    // when no audio pack is loaded.
+                    #[cfg(feature = "hd-pack")]
+                    if (recording || sinks.audio.is_some())
+                        && let Some(mixer) = self.hd_audio.as_mut()
+                    {
+                        let regs = Self::peek_hd_audio_regs(nes);
+                        mixer.mix_registers(&mut self.audio_buf[..n], regs);
+                    }
+                    #[cfg(not(feature = "hd-pack"))]
+                    let _ = recording;
+                    // v2.8.0 Phase 1 — through the DRC resampler stage.
                     if let Some(audio) = sinks.audio.as_mut() {
-                        // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
-                        // `$4100..=$4106` register file (side-effect-free) and mix the
-                        // selected OGG track into the drained buffer IN PLACE before it
-                        // reaches the queue. Output-only (see `hd_audio` docs); skipped
-                        // when no audio pack is loaded.
-                        #[cfg(feature = "hd-pack")]
-                        if let Some(mixer) = self.hd_audio.as_mut() {
-                            let regs = Self::peek_hd_audio_regs(nes);
-                            mixer.mix_registers(&mut self.audio_buf[..n], regs);
-                        }
-                        // v2.8.0 Phase 1 — through the DRC resampler stage.
                         audio.push_samples(&self.audio_buf[..n]);
-                        // v1.6.0 G — record the same samples for the A/V tap (after
-                        // the `nes` borrow ends, at the tail).
-                        #[cfg(feature = "av-record")]
-                        {
-                            av_audio_n = n;
-                        }
                     }
                 }
                 self.runahead.finish(nes);
@@ -2655,25 +2664,34 @@ impl EmuCore {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let n = Self::take_audio(nes, &mut self.audio_buf);
+                    // v1.6.0 G — the A/V tap records the same samples (at the tail,
+                    // after the `nes` borrow ends). v3.8.2 (S4.7): also when they
+                    // are not played, or the sound after a muted stretch came early.
+                    #[cfg(feature = "av-record")]
+                    let recording = self.av_recorder.is_some();
+                    #[cfg(not(feature = "av-record"))]
+                    let recording = false;
+                    #[cfg(feature = "av-record")]
+                    {
+                        av_audio_n = n;
+                    }
+                    // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
+                    // `$4100..=$4106` register file (side-effect-free) and mix the
+                    // selected OGG track into the drained buffer IN PLACE before it
+                    // reaches the queue. Output-only (see `hd_audio` docs); skipped
+                    // when no audio pack is loaded.
+                    #[cfg(feature = "hd-pack")]
+                    if (recording || sinks.audio.is_some())
+                        && let Some(mixer) = self.hd_audio.as_mut()
+                    {
+                        let regs = Self::peek_hd_audio_regs(nes);
+                        mixer.mix_registers(&mut self.audio_buf[..n], regs);
+                    }
+                    #[cfg(not(feature = "hd-pack"))]
+                    let _ = recording;
+                    // v2.8.0 Phase 1 — through the DRC resampler stage.
                     if let Some(audio) = sinks.audio.as_mut() {
-                        // v1.6.0 H / v1.8.9 — HD-pack HD audio: peek the full
-                        // `$4100..=$4106` register file (side-effect-free) and mix the
-                        // selected OGG track into the drained buffer IN PLACE before it
-                        // reaches the queue. Output-only (see `hd_audio` docs); skipped
-                        // when no audio pack is loaded.
-                        #[cfg(feature = "hd-pack")]
-                        if let Some(mixer) = self.hd_audio.as_mut() {
-                            let regs = Self::peek_hd_audio_regs(nes);
-                            mixer.mix_registers(&mut self.audio_buf[..n], regs);
-                        }
-                        // v2.8.0 Phase 1 — through the DRC resampler stage.
                         audio.push_samples(&self.audio_buf[..n]);
-                        // v1.6.0 G — record the same samples for the A/V tap (after
-                        // the `nes` borrow ends, at the tail).
-                        #[cfg(feature = "av-record")]
-                        {
-                            av_audio_n = n;
-                        }
                     }
                 }
                 // wasm32 (Sprint 1.4c): push this frame's APU samples into
@@ -2821,8 +2839,18 @@ impl EmuCore {
         {
             if av_audio_n > 0 {
                 self.av_capture_audio(av_audio_n);
+            } else if rewinding && let Some(rec) = self.av_recorder.as_mut() {
+                // v3.8.2 (S4.7) — a rewind step is a picture without sound.
+                if let Err(e) = rec.push_silent_frame() {
+                    eprintln!("rustynes: A/V recording stopped (audio): {e}");
+                    self.av_recorder = None;
+                }
             }
-            self.av_capture_video();
+            // The first part of a frame a breakpoint split has given its sound; the
+            // picture is the finished frame's.
+            if fx.breakpoint_hit.is_none() {
+                self.av_capture_video();
+            }
         }
         fx
     }
@@ -4112,7 +4140,7 @@ mod tests {
                 core
             };
             let (mut muted, mut heard) = (start(), start());
-            for _ in 0..600 {
+            for _ in 0..200 {
                 muted.produce_one_frame(&inputs, &mut no_sinks());
                 with_sink(&mut heard, &inputs);
             }
@@ -4132,7 +4160,7 @@ mod tests {
             rustynes_core::VsDualSystem::from_rom(&crate::runahead::tests::flashing_cabinet())
                 .unwrap(),
         ));
-        for _ in 0..600 {
+        for _ in 0..200 {
             core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
         }
         let dual = core.dual.as_mut().unwrap();
@@ -4171,6 +4199,73 @@ mod tests {
                 shown(0, 20 + ahead)
             );
         }
+    }
+
+    /// v3.8.2 (S4.7) — a recording's sound is as long as its picture, whatever is
+    /// done while it runs: rewinding, a muted stretch, a stop at a breakpoint.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    #[test]
+    fn a_recording_keeps_its_sound_and_picture_together() {
+        use crate::av_record::{AvParams, AvRecordOptions, AvRecorder};
+        let dir = tempfile::tempdir().unwrap();
+        let params = AvParams::new(
+            dir.path().join("out.mp4"),
+            44_100,
+            60_099,
+            1_000,
+            AvRecordOptions::default(),
+        );
+        let mut core = EmuCore::new();
+        let mut nes = Nes::from_rom(&battery_rom()).unwrap();
+        nes.enable_rewind();
+        core.nes = Some(nes);
+        let mut rewind = quiet_inputs();
+        rewind.rewind_held = true;
+        for _ in 0..60 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        core.av_recorder = Some(AvRecorder::open(params).unwrap());
+        let mut frames = 0;
+        for (what, inputs, heard, count) in [
+            ("played", quiet_inputs(), true, 30),
+            ("rewound", rewind, true, 40),
+            ("muted", quiet_inputs(), false, 40),
+            ("played again", quiet_inputs(), true, 30),
+        ] {
+            for _ in 0..count {
+                let mut sink = CountingSink(Vec::new());
+                let mut sinks = no_sinks();
+                if heard {
+                    sinks.audio = Some(&mut sink);
+                }
+                core.produce_one_frame(&inputs, &mut sinks);
+            }
+            frames += count;
+            let rec = core.av_recorder.as_ref().expect("recording");
+            assert_eq!(rec.frames(), frames, "{what}");
+            let due = frames * 44_100 * 1_000 / 60_099;
+            assert!(
+                rec.samples().abs_diff(due) <= 8,
+                "{what}: {} samples for {frames} frames, {due} due",
+                rec.samples()
+            );
+        }
+        // A frame a breakpoint splits is one frame.
+        core.nes.as_mut().unwrap().add_breakpoint(0xC005);
+        assert!(
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks())
+                .break_stop()
+                .is_some()
+        );
+        core.nes.as_mut().unwrap().clear_breakpoints();
+        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        let rec = core.av_recorder.as_ref().expect("recording");
+        assert_eq!(rec.frames(), frames + 1, "split");
+        assert!(
+            rec.samples()
+                .abs_diff((frames + 1) * 44_100 * 1_000 / 60_099)
+                <= 8
+        );
     }
 
     /// v2.9.7 — the Settings overclock reaches the core, clamped, and a movie

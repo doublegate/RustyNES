@@ -2696,6 +2696,12 @@ pattern or a hard movement puzzle frame-by-frame.
 
 ### v1.6.0 "Studio" Workstream G — A/V recording (`av_record`, native + `av-record` feature)
 
+A recording's sound is always as long as its picture (v3.8.2). Fast-forward and a
+machine without an audio device record the sound they do not play, a rewind step
+records its picture with one frame of silence, and a frame that a breakpoint splits
+is recorded once. Before, those pictures went in without sound, and everything after
+them was heard that much too early.
+
 Records the running game to a `.mp4` / `.mkv` (video + synchronized audio), and
 since v2.1.9 to an animated `.gif` (video-only) or a `.wav` (audio-only).
 **Native-only + behind the default-OFF `av-record` feature**, so the shipped /
