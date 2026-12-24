@@ -48,6 +48,9 @@ pub use events::{RaEvent, RaScoreboardEntry};
 pub use memory::ra_addr_to_nes;
 
 #[cfg(test)]
+mod regressions;
+
+#[cfg(test)]
 mod smoke {
     use super::*;
 
@@ -122,51 +125,40 @@ mod smoke {
         let _ = count;
     }
 
-    /// The async login completion bridge: begin a token login pointed at an
-    /// unreachable host so the worker reports a transport error (status -1),
-    /// then verify the boxed `FnOnce` completion fires (with an `Err`) during
-    /// `poll_http_completions` — proving the userdata round-trip and that the
-    /// completion is freed exactly once.
+    /// The async login completion bridge: begin a token login whose exchange
+    /// fails without an HTTP response (a dead network), then verify the boxed
+    /// `FnOnce` completion fires with an `Err` during `poll_http_completions`,
+    /// exactly once — proving the userdata round-trip and that the completion is
+    /// freed once.
+    ///
+    /// The failure is scripted over the HTTP seam. Until v3.8.2 this test used
+    /// the real transport, so every `cargo test` with a network sent a login for
+    /// a made-up user to the `RetroAchievements` server, and it could not insist
+    /// on the completion because a slow network was no failure.
     #[test]
     fn login_completion_fires_on_transport_error() {
         use std::cell::RefCell;
         use std::rc::Rc;
 
-        let mut client = RaClient::new();
-        // Point at an unroutable host so the HTTP worker fails fast.
-        // rc_client's default host is retroachievements.org; we can't override
-        // the host through the public API here, so this test tolerates either a
-        // real network error or (in a sandbox) a DNS/connection failure — both
-        // surface as Err. The point is that the completion fires exactly once.
-        let outcome: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
-        let sink = outcome.clone();
+        let mut client = RaClient::with_fetch(Box::new(|_| Err("connection refused".into())));
+        let outcomes: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
+        let sink = outcomes.clone();
         client.begin_login_token("nobody", "deadbeeftoken", move |res| {
-            *sink.borrow_mut() = Some(res);
+            sink.borrow_mut().push(res);
         });
 
-        // Pump completions until the callback fires or we give up. The worker
-        // does real network I/O; in offline CI it errors quickly.
-        let mut fired = false;
-        for _ in 0..200 {
-            client.poll_http_completions();
-            if outcome.borrow().is_some() {
-                fired = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-
-        // If the network is entirely unavailable the completion still fires with
-        // Err. If for some reason the request is still in flight after the
-        // budget, we don't fail the build (network timing is environmental) —
-        // but in the common offline case it must have fired.
-        if fired {
-            let res = outcome.borrow().clone().unwrap();
+        let start = std::time::Instant::now();
+        while outcomes.borrow().is_empty() {
             assert!(
-                res.is_err(),
-                "expected login to fail without valid credentials/network"
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "the completion never fired"
             );
+            client.poll_http_completions();
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        drop(client);
+        client.poll_http_completions();
+        let outcomes = outcomes.borrow();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].is_err(), "{outcomes:?}");
     }
 }

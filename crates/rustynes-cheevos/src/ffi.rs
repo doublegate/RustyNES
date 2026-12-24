@@ -355,8 +355,13 @@ unsafe extern "C" {
         buffer_size: usize,
     ) -> c_int;
     pub fn rc_client_progress_size(client: *mut rc_client_t) -> usize;
-    pub fn rc_client_deserialize_progress(client: *mut rc_client_t, serialized: *const u8)
-    -> c_int;
+    /// The sized form only: `rc_client_deserialize_progress` takes no length and
+    /// tells the library that 4 GiB are readable behind the pointer.
+    pub fn rc_client_deserialize_progress_sized(
+        client: *mut rc_client_t,
+        serialized: *const u8,
+        serialized_size: usize,
+    ) -> c_int;
 
     pub fn rc_client_get_rich_presence_message(
         client: *mut rc_client_t,

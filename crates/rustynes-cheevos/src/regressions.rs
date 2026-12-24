@@ -1,0 +1,241 @@
+//! Regression tests for the C side of the crate: the vendored rcheevos patches
+//! (`vendor/PATCHES.md`) and the two places where our wrapper handed rcheevos
+//! something it could not read safely.
+//!
+//! Each test drives the library the way the application does wherever that is
+//! possible: a [`RaClient`] whose server is a scripted fake over the HTTP seam
+//! ([`crate::http::Fetch`]), so the bytes that reach the C code are the ones a
+//! server, or a progress file on disk, could really contain. The rest call the
+//! C API directly and say why.
+//!
+//! **What a failure looks like.** Several of these defects were memory errors,
+//! so on an unpatched library the test process dies (a segmentation fault)
+//! instead of reporting an assertion. A few cannot be seen at all without a
+//! sanitizer; those tests say so, and `vendor/PATCHES.md` gives the command.
+
+use crate::client::RaClient;
+use crate::events::RaEvent;
+use crate::http::{Fetch, Request};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long a scripted exchange may take before the test gives up. Generous:
+/// nothing here waits on a network, only on the worker thread.
+const LIMIT: Duration = Duration::from_secs(60);
+
+const LOGIN: &str = r#"{"Success":true,"User":"User","AvatarUrl":"","Token":"ApiToken","Score":0,"SoftcoreScore":0,"Messages":0}"#;
+const SESSION: &str = r#"{"Success":true,"Unlocks":[],"HardcoreUnlocks":[]}"#;
+const AWARD: &str = r#"{"Success":true,"Score":15,"SoftcoreScore":0,"AchievementID":5501,"AchievementsRemaining":0}"#;
+
+/// The scripted server: a reply per API method, and optionally a gate the
+/// worker thread waits at before it answers that method, so a test can act
+/// while the request is in flight.
+#[derive(Default)]
+struct Server {
+    replies: HashMap<&'static str, (Vec<u8>, i32)>,
+    gates: HashMap<&'static str, Receiver<()>>,
+    /// Every method asked for, in order.
+    seen: Vec<String>,
+}
+
+type Shared = Arc<Mutex<Server>>;
+
+/// The `r=` method of a request (in the POST body, or the URL for a GET).
+fn method(url: &str, post: &str) -> String {
+    url.split(['?', '&'])
+        .chain(post.split('&'))
+        .find_map(|kv| kv.strip_prefix("r="))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A client in casual mode whose server calls are answered by `server`.
+fn client_with(server: &Shared) -> RaClient {
+    let state = Arc::clone(server);
+    let fetch: Fetch = Box::new(move |req: &Request<'_>| {
+        let post = req
+            .post
+            .map_or_default(|p| String::from_utf8_lossy(p).into_owned());
+        let name = method(req.url, &post);
+        let (reply, gate) = {
+            let mut st = state.lock().unwrap();
+            st.seen.push(name.clone());
+            let reply = st
+                .replies
+                .get(name.as_str())
+                .cloned()
+                .unwrap_or_else(|| (br#"{"Success":true}"#.to_vec(), 200));
+            (reply, st.gates.remove(name.as_str()))
+        };
+        if let Some(gate) = gate {
+            // An error means the test dropped its end: answer anyway.
+            let _ = gate.recv_timeout(LIMIT);
+        }
+        Ok(reply)
+    });
+    let mut client = RaClient::with_fetch(fetch);
+    client.set_hardcore_enabled(false);
+    client
+}
+
+/// A server that knows the four calls of a normal session, serving `game`.
+fn server_for(game: &str) -> Shared {
+    let mut st = Server::default();
+    for (name, body) in [
+        ("login2", LOGIN),
+        ("achievementsets", game),
+        ("startsession", SESSION),
+        ("awardachievement", AWARD),
+    ] {
+        st.replies.insert(name, (body.as_bytes().to_vec(), 200));
+    }
+    Arc::new(Mutex::new(st))
+}
+
+/// The `achievementsets` reply for one game with the given JSON arrays and
+/// rich presence script (already JSON-escaped).
+fn game(achievements: &str, leaderboards: &str, script: &str) -> String {
+    format!(
+        r#"{{"Success":true,"GameId":1234,"Title":"Test","ConsoleId":7,"ImageIconUrl":"","RichPresenceGameId":1234,"RichPresencePatch":"{script}","Sets":[{{"AchievementSetId":1111,"GameId":1234,"Title":null,"Type":"core","ImageIconUrl":"","Achievements":[{achievements}],"Leaderboards":[{leaderboards}]}}]}}"#
+    )
+}
+
+/// One achievement (id 5501) with the given trigger definition.
+fn achievement(definition: &str) -> String {
+    format!(
+        r#"{{"ID":5501,"Title":"One","Description":"d","Flags":3,"Points":5,"MemAddr":"{definition}","Author":"a","BadgeName":"00001","Created":1,"Modified":1}}"#
+    )
+}
+
+/// The outcomes a completion callback reported, in order.
+type Outcomes = Rc<RefCell<Vec<Result<(), String>>>>;
+
+fn recorder() -> (Outcomes, impl FnOnce(Result<(), String>) + 'static) {
+    let log: Outcomes = Rc::default();
+    let sink = Rc::clone(&log);
+    (log, move |r| sink.borrow_mut().push(r))
+}
+
+/// Run frames, with `ram` as the console's memory, until `done` holds.
+/// Returns the events raised; panics with `what` after [`LIMIT`].
+fn run_until(
+    client: &mut RaClient,
+    ram: &[u8],
+    what: &str,
+    mut done: impl FnMut(&mut RaClient) -> bool,
+) -> Vec<RaEvent> {
+    let start = Instant::now();
+    let mut events = Vec::new();
+    loop {
+        client.poll_http_completions();
+        client.do_frame(&mut |a| ram.get(usize::from(a)).copied().unwrap_or(0));
+        events.extend(client.take_events());
+        if done(client) {
+            return events;
+        }
+        assert!(start.elapsed() < LIMIT, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Run exactly `n` frames; returns the events raised.
+fn frames(client: &mut RaClient, ram: &[u8], n: usize) -> Vec<RaEvent> {
+    let mut events = Vec::new();
+    for _ in 0..n {
+        client.do_frame(&mut |a| ram.get(usize::from(a)).copied().unwrap_or(0));
+        events.extend(client.take_events());
+    }
+    events
+}
+
+fn login(client: &mut RaClient) -> Result<(), String> {
+    let (log, done) = recorder();
+    client.begin_login_token("User", "ApiToken", done);
+    run_until(client, &[], "login", |_| !log.borrow().is_empty());
+    assert_eq!(log.borrow().len(), 1, "one completion per request");
+    log.borrow_mut().remove(0)
+}
+
+/// Any 16-byte header + PRG image identifies; the fake ignores the hash.
+fn rom() -> Vec<u8> {
+    let mut rom = vec![0u8; 16 + 0x4000];
+    rom[..5].copy_from_slice(b"NES\x1a\x01");
+    rom
+}
+
+/// Load the scripted game and wait for the load to finish either way.
+fn load(client: &mut RaClient, ram: &[u8]) -> Result<(), String> {
+    let (log, done) = recorder();
+    client.begin_load_game(&rom(), done);
+    run_until(client, ram, "game load", |_| !log.borrow().is_empty());
+    assert_eq!(log.borrow().len(), 1, "one completion per request");
+    log.borrow_mut().remove(0)
+}
+
+/// A logged-in client with the scripted game loaded.
+fn loaded(server: &Shared, ram: &[u8]) -> RaClient {
+    let mut client = client_with(server);
+    login(&mut client).expect("the scripted login succeeds");
+    load(&mut client, ram).expect("the scripted game loads");
+    client
+}
+
+// ---- Our wrapper (no patch involved) --------------------------------------
+
+/// A progress blob is a file on disk, so it can be cut short. The wrapper used
+/// to call `rc_client_deserialize_progress`, which takes no length and tells
+/// the library that 4 GiB are readable: a truncated blob was read past its end.
+///
+/// The slice here ends inside the blob, so the bytes behind it are valid memory
+/// and the old call succeeds by reading them: a deterministic failure, where a
+/// real file would have run into whatever follows the allocation.
+#[test]
+fn a_progress_blob_is_never_read_past_its_length() {
+    let ram = [0u8; 8];
+    let server = server_for(&game(&achievement("0xH0000=1"), "", ""));
+    let mut client = loaded(&server, &ram);
+    frames(&mut client, &ram, 4);
+
+    let blob = client.serialize_progress();
+    let mut read = |_: u16| 0u8;
+    assert_eq!(client.deserialize_progress(&blob, &mut read), Ok(()));
+    for cut in 1..blob.len() {
+        assert!(
+            client
+                .deserialize_progress(&blob[..blob.len() - cut], &mut read)
+                .is_err(),
+            "a blob {cut} byte(s) short was accepted: the missing bytes were read"
+        );
+    }
+    assert!(
+        client.deserialize_progress(&[], &mut read).is_err(),
+        "an empty blob is refused"
+    );
+}
+
+/// A server, a proxy or a dropped connection can answer with no body at all.
+/// rcheevos v12.5.0 looks at the body's first byte without checking its length,
+/// and the pointer of an empty `Vec` is dangling (address 1), so the process
+/// died with a segmentation fault. The wrapper now always passes a pointer to at
+/// least one readable byte.
+#[test]
+fn an_empty_http_body_is_an_error_not_a_crash() {
+    for status in [200, 204, 502, 504] {
+        let server = server_for("");
+        server
+            .lock()
+            .unwrap()
+            .replies
+            .insert("login2", (Vec::new(), status));
+        let mut client = client_with(&server);
+        let outcome = login(&mut client);
+        assert!(
+            outcome.is_err(),
+            "HTTP {status} without a body: {outcome:?}"
+        );
+    }
+}

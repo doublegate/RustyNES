@@ -500,8 +500,13 @@ impl RaClient {
     ) -> Result<(), String> {
         let _r = ReadGuard::new(read);
         let _t = TransportGuard::new(&self.transport);
-        // SAFETY: valid client; `data` is read-only for the call.
-        let rc = unsafe { ffi::rc_client_deserialize_progress(self.raw, data.as_ptr()) };
+        // SAFETY: valid client; `data` is read-only for the call and valid for
+        // the length passed. The length matters: the blob comes from a file, and
+        // until v3.8.2 this called the form without one, which let a truncated
+        // file be read past its end.
+        let rc = unsafe {
+            ffi::rc_client_deserialize_progress_sized(self.raw, data.as_ptr(), data.len())
+        };
         if rc == ffi::RC_OK {
             Ok(())
         } else {

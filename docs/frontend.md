@@ -3796,6 +3796,10 @@ whose server call fails RETRYABLY is rescheduled and re-sent from
   DISABLED) at load and nothing could ever unlock natively. The validation now
   runs in the next `idle` / `do_frame`, against the live emulator. The same
   end-to-end test caught it (its achievement loaded DISABLED).
+- v3.8.2: what comes back from the server, and the progress sidecar file, are
+  handed to rcheevos with their true lengths. A reply with no body (a proxy's
+  502, a dropped connection) crashed the process, and a truncated sidecar was
+  read past its end. `crates/rustynes-cheevos/src/regressions.rs` pins both.
 
 ### Hardcore mode (v3.4.0 audit, `T-RA-HARDCORE`)
 

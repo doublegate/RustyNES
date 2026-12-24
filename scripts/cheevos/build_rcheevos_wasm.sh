@@ -108,7 +108,7 @@ EXPORTS='[
   "_rc_client_create_achievement_list","_rc_client_destroy_achievement_list",
   "_rc_client_get_user_game_summary",
   "_rc_client_progress_size","_rc_client_serialize_progress_sized",
-  "_rc_client_deserialize_progress",
+  "_rc_client_deserialize_progress_sized",
   "_rc_version_string",
   "_malloc","_free"
 ]'
