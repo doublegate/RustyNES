@@ -239,3 +239,129 @@ fn an_empty_http_body_is_an_error_not_a_crash() {
         );
     }
 }
+
+// ---- 0001, rcheevos #554 --------------------------------------------------
+
+/// The MD5 routines rcheevos links, to sign a hand-made progress blob the way
+/// the library signs its own.
+fn md5(data: &[u8]) -> [u8; 16] {
+    // `md5_state_t`: count[2], abcd[4] (32-bit words), buf[64].
+    #[repr(C)]
+    struct State {
+        count: [u32; 2],
+        abcd: [u32; 4],
+        buf: [u8; 64],
+    }
+    unsafe extern "C" {
+        fn md5_init(state: *mut State);
+        fn md5_append(state: *mut State, data: *const u8, len: std::os::raw::c_int);
+        fn md5_finish(state: *mut State, digest: *mut u8);
+    }
+    let mut state = State {
+        count: [0; 2],
+        abcd: [0; 4],
+        buf: [0; 64],
+    };
+    let mut digest = [0u8; 16];
+    let len = i32::try_from(data.len()).expect("a small blob");
+    // SAFETY: `State` mirrors the C struct, `data` is valid for `len` bytes and
+    // `digest` for the 16 the routine writes.
+    unsafe {
+        md5_init(&raw mut state);
+        md5_append(&raw mut state, data.as_ptr(), len);
+        md5_finish(&raw mut state, digest.as_mut_ptr());
+    }
+    digest
+}
+
+/// The chunks of a progress blob, `(id, payload)`, after its 4-byte marker.
+fn chunks(blob: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut at = 4;
+    while at < blob.len() {
+        let id = blob[at..at + 4].try_into().unwrap();
+        let size = u32::from_le_bytes(blob[at + 4..at + 8].try_into().unwrap()) as usize;
+        out.push((id, blob[at + 8..at + 8 + size].to_vec()));
+        at += 8 + size;
+    }
+    out
+}
+
+/// Put a blob back together, with a correct checksum.
+fn assemble(marker: &[u8], parts: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut blob = marker.to_vec();
+    for (id, payload) in parts {
+        blob.extend_from_slice(id);
+        if id == b"DONE" {
+            blob.extend_from_slice(&16u32.to_le_bytes());
+            let digest = md5(&blob);
+            blob.extend_from_slice(&digest);
+        } else {
+            blob.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+            blob.extend_from_slice(payload);
+        }
+    }
+    blob
+}
+
+/// A chunk that is shorter than what it must hold used to be completed from the
+/// bytes of the next chunk, or from beyond the blob, because only the chunk's
+/// own size was checked and never the reads inside it. The checksum does not
+/// help: it is an MD5 of the same editable file.
+#[test]
+fn a_progress_chunk_cannot_read_beyond_itself() {
+    let ram = [0u8; 8];
+    let server = server_for(&game(&achievement("0xH0000=1.5._0xH0001=2"), "", ""));
+    let mut client = loaded(&server, &ram);
+    frames(&mut client, &ram, 4);
+    let blob = client.serialize_progress();
+    let parts = chunks(&blob);
+    assert_eq!(
+        assemble(&blob[..4], &parts),
+        blob,
+        "taking a blob apart and putting it together is the identity"
+    );
+    let mut read = |_: u16| 0u8;
+    assert_eq!(client.deserialize_progress(&blob, &mut read), Ok(()));
+
+    let mut tried = 0;
+    for (i, (id, payload)) in parts.iter().enumerate() {
+        // MREF holds whole records, so a shorter one is a valid shorter list.
+        if id == b"DONE" || id == b"MREF" {
+            continue;
+        }
+        for keep in (0..payload.len()).step_by(4) {
+            let mut cut = parts.clone();
+            cut[i].1.truncate(keep);
+            let forged = assemble(&blob[..4], &cut);
+            tried += 1;
+            assert!(
+                client.deserialize_progress(&forged, &mut read).is_err(),
+                "chunk {} cut to {keep} of {} bytes was accepted",
+                String::from_utf8_lossy(id),
+                payload.len()
+            );
+        }
+    }
+    assert!(tried > 0, "the blob held no chunk to cut: {parts:?}");
+}
+
+/// A chunk size near 4 GiB wrapped the 32-bit offset of the next chunk around
+/// to a small number, which then passed the check against the blob's length.
+#[test]
+fn a_huge_progress_chunk_size_is_refused() {
+    let ram = [0u8; 8];
+    let server = server_for(&game(&achievement("0xH0000=1"), "", ""));
+    let mut client = loaded(&server, &ram);
+    frames(&mut client, &ram, 4);
+    let blob = client.serialize_progress();
+    let mut read = |_: u16| 0u8;
+    for size in [u32::MAX, u32::MAX - 7, u32::MAX - 11, 0x8000_0000] {
+        let mut forged = blob.clone();
+        forged[8..12].copy_from_slice(&size.to_le_bytes());
+        assert!(
+            client.deserialize_progress(&forged, &mut read).is_err(),
+            "a first chunk of {size} bytes was accepted"
+        );
+    }
+}

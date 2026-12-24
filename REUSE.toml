@@ -627,7 +627,13 @@ SPDX-FileComment = "Khronos Vulkan-Headers (https://github.com/KhronosGroup/Vulk
 path = "crates/rustynes-cheevos/vendor/rcheevos/**"
 SPDX-FileCopyrightText = "2018 RetroAchievements.org"
 SPDX-License-Identifier = "MIT"
-SPDX-FileComment = "rcheevos v12.5.0 (https://github.com/RetroAchievements/rcheevos), MIT; upstream LICENSE vendored alongside."
+SPDX-FileComment = "rcheevos v12.5.0 (https://github.com/RetroAchievements/rcheevos), MIT; upstream LICENSE vendored alongside. Modified: the changes are listed in vendor/PATCHES.md."
+
+[[annotations]]
+path = "crates/rustynes-cheevos/vendor/patches/**"
+SPDX-FileCopyrightText = "2018 RetroAchievements.org"
+SPDX-License-Identifier = "MIT"
+SPDX-FileComment = "The changes applied to the vendored rcheevos v12.5.0, backported from upstream commits under upstream's licence, except 0005, which is RustyNES's own and offered under the same licence. Authors and commits: vendor/PATCHES.md."
 
 [[annotations]]
 path = ["crates/rustynes-cheevos/vendor/rcheevos/src/rhash/md5.c", "crates/rustynes-cheevos/vendor/rcheevos/src/rhash/md5.h"]

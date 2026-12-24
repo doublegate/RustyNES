@@ -55,3 +55,20 @@ Upstream moved its source folders after v12.5.0 (`src/rcheevos/x.c` became
 under `src/client/`), so expect the paths to change.
 
 ## The patches
+
+
+### 0001-rcheevos-554-bound-progress-chunks.patch
+
+- **Upstream:**
+  [#554](https://github.com/RetroAchievements/rcheevos/pull/554), commit
+  `e9a6d58`, by Acts1631: "runtime: bound progress deserialization to each
+  chunk".
+- **Files:** `src/rcheevos/runtime_progress.c`
+- **Why:** reads inside a chunk of a progress blob were not checked against
+  the chunk or the blob, and a chunk size near 4 GiB wrapped the offset of the
+  next one. The blob is a file on disk, so it can be damaged or edited; its
+  checksum is an MD5 of itself and proves nothing.
+- **Test:** `src/regressions.rs`:
+  `a_progress_chunk_cannot_read_beyond_itself`,
+  `a_huge_progress_chunk_size_is_refused`.
+- **Drop it when:** the release contains the commit.
