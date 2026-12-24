@@ -1869,14 +1869,16 @@ impl RustyNesLibretro {
     /// The saved image is the whole writable disk as the game last left it
     /// (`Nes::disk_image_bytes`), so booting from it carries every in-game
     /// save forward. A file that no longer parses is reported and ignored:
-    /// the pristine disk boots, and the next flush replaces the bad file.
+    /// the pristine disk boots, and the next flush replaces the bad file, which
+    /// is copied beside it first ([`set_aside`], v3.8.2).
     /// Building from it before the first `retro_run` means nothing has
     /// pointed into the console yet, unlike a `SAVE_RAM` buffer the
     /// frontend would fill after `retro_load_game`.
     ///
     /// The flag says whether the file may be written. Not one that is there and
     /// could not be read (v3.8.2): no save and a save out of reach are different
-    /// things, and the first flush would have replaced the player's.
+    /// things, and the first flush would have replaced the player's. Nor a
+    /// damaged one of which no copy could be made.
     fn restore_fds_disk(
         &self,
         pristine: Nes,
@@ -1891,7 +1893,7 @@ impl RustyNesLibretro {
             );
             return (pristine, false);
         };
-        let saved = match std::fs::read(path) {
+        let saved = match read_disk_save(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (pristine, true),
             Err(e) => {
@@ -1915,14 +1917,22 @@ impl RustyNesLibretro {
                 (nes, true)
             }
             Err(e) => {
+                let copy = set_aside(path, &saved);
+                let then = match &copy {
+                    Ok(copy) => format!("A copy is kept as {}", copy.display()),
+                    Err(e) => format!(
+                        "No copy could be kept ({e}), so it is left as it is, and this \
+                         session's disk saves will not be kept"
+                    ),
+                };
                 self.log(
                     retro_log_level::RETRO_LOG_ERROR,
                     &format!(
-                        "the disk save {} is unreadable ({e:?}); booting the original disk",
+                        "the disk save {} is damaged ({e:?}); booting the original disk. {then}",
                         path.display()
                     ),
                 );
-                (pristine, true)
+                (pristine, copy.is_ok())
             }
         }
     }
@@ -2401,6 +2411,77 @@ fn write_file_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
         }
     }
     Ok(())
+}
+
+/// The largest disk save read: the phones' bound, and far above any disk
+/// (a side is 65,500 bytes).
+const MAX_DISK_SAVE: u64 = 16 * 1024 * 1024;
+
+/// Read a disk save, refusing what is no regular file (opening a FIFO waits for
+/// a writer, for ever) and more than [`MAX_DISK_SAVE`] bytes, whatever the
+/// metadata said (v3.8.2). Either is an error like any other here: the save is
+/// left alone.
+fn read_disk_save(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_DISK_SAVE + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_DISK_SAVE {
+        return Err(std::io::Error::other("too large for a disk"));
+    }
+    Ok(bytes)
+}
+
+/// The copies [`set_aside`] keeps of one save.
+const SET_ASIDE_COPIES: u32 = 9;
+
+/// Keep `bytes`, the content of a save that did not parse, beside `path`
+/// before the save is written over (v3.8.2). Returns the copy.
+///
+/// `<path>.corrupt.bak`, the desktop's name for it, then `.corrupt.2.bak` and
+/// on: a later damaged save must not cost an earlier copy, which may be the one
+/// worth repairing. The same bytes are kept once, so opening the game again
+/// adds nothing. In the directory of the save itself, the only one the core
+/// writes in.
+///
+/// # Errors
+///
+/// The copy could not be written, or every name is taken; the file at `path`
+/// must then not be written.
+fn set_aside(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    let mut free = None;
+    for n in 1..=SET_ASIDE_COPIES {
+        let mut copy = path.as_os_str().to_owned();
+        copy.push(match n {
+            1 => ".corrupt.bak".to_owned(),
+            n => format!(".corrupt.{n}.bak"),
+        });
+        let copy = std::path::PathBuf::from(copy);
+        match std::fs::symlink_metadata(&copy) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                free.get_or_insert(copy);
+            }
+            Err(e) => return Err(e),
+            // A link to the save itself would go with it: not a copy.
+            Ok(meta)
+                if meta.is_file()
+                    && meta.len() == bytes.len() as u64
+                    && std::fs::read(&copy).is_ok_and(|kept| kept == bytes) =>
+            {
+                return Ok(copy);
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Some(copy) = free {
+        write_file_atomically(&copy, bytes)?;
+        return Ok(copy);
+    }
+    Err(std::io::Error::other("every name for a copy is taken"))
 }
 
 /// Hand the frontend the disk-control interface: the extended one (with

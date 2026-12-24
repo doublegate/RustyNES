@@ -802,28 +802,19 @@ internal object FdsSaves {
     private fun file(context: Context, sha: String) =
         java.io.File(java.io.File(context.filesDir, "fds-saves"), "$sha.fds.sav")
 
-    /** Boot the saved copy if there is one; on any failure keep the pristine disk. */
+    /** Boot the saved copy if there is one; on any failure keep the pristine disk and say so. */
     fun bootIfSaved(context: Context, ctrl: NesController, sha: String): String? {
-        val saved = readSavedDisk(file(context, sha), MAX_BYTES)
-        if (saved is SavedBattery.Unusable) unread.add(sha) else unread.remove(sha)
-        when (saved) {
-            SavedBattery.None -> Unit
-            is SavedBattery.Found ->
-                runCatching { ctrl.bootSavedDisk(saved.bytes) }
-                    .onFailure { android.util.Log.w("RustyNES", "saved FDS disk not used", it) }
-            is SavedBattery.Unusable -> {
-                android.util.Log.w("RustyNES", saved.reason)
-                return saved.reason
-            }
-        }
-        return null
+        val restored = restoreSavedDisk(file(context, sha), MAX_BYTES) { ctrl.bootSavedDisk(it) }
+        if (restored.mayWrite) keepOut.remove(sha) else keepOut.add(sha)
+        restored.notice?.let { android.util.Log.w("RustyNES", it) }
+        return restored.notice
     }
 
     /**
-     * v3.8.2: disks whose save is there and could not be read. Nothing writes those
-     * files until a load reads them, or finds them gone.
+     * v3.8.2: disks whose save is there and could not be read, or is damaged and could
+     * not be copied. Nothing writes those files until a load says otherwise.
      */
-    private val unread: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val keepOut: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * Disks whose last write failed: flushed again even though now clean. A
@@ -906,7 +897,7 @@ internal object FdsSaves {
      * failed file write is remembered in [retry] and flushed again.
      */
     private fun writeIfDirty(context: Context, ctrl: NesController, sha: String) {
-        if (sha in unread || (!ctrl.diskIsDirty() && sha !in retry)) return
+        if (sha in keepOut || (!ctrl.diskIsDirty() && sha !in retry)) return
         ctrl.clearDiskDirty()
         val bytes = ctrl.diskImageBytes()
         runCatching {

@@ -492,7 +492,11 @@ when the same disk is reopened (`SaveOwnersTest`). The next load builds from the
 calls `bootSavedDisk`, which boots the saved copy under the PRISTINE disk's
 identity, so the save, the states, RA progress and overrides keep one key (loading
 the saved file as the ROM would change it at the first disk write). A bad or
-foreign file is logged and the pristine disk plays. Before v3.2.0 the disk image
+foreign file leaves the pristine disk in the drive and says so; from v3.8.2 it is
+copied beside itself first (`<identity>.fds.sav.corrupt.bak`, then
+`.corrupt.2.bak` and on), because the game's next disk write replaces it, and
+when no copy can be made nothing is written for that session
+(`restoreSavedDisk`). Before v3.2.0 the disk image
 was not written back and a disk game's save was lost on close. Settings
 gains **Cancel opposite directions** (neutral SOCD), default on, the desktop's
 `[input] allow_opposing_directions = false`; off, `socdNeutral(mask, enabled =

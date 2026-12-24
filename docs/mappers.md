@@ -421,8 +421,11 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     A save file that is there and cannot be read (v3.8.2: no permission, an I/O
     error) is not taken for a missing one: the original disk boots, the host says
     so, and nothing is written over the file for that session, on every host. A
-    damaged file, which was read, is replaced by the game's next write; the desktop
-    first copies it (`docs/frontend.md`), and never writes it where that fails.
+    damaged file was read, so the game's next write replaces it; every host copies
+    it first, beside it, as `<file>.corrupt.bak` (then `.corrupt.2.bak`, up to nine,
+    so that no copy is written over; the same bytes are kept once), and with no copy
+    possible treats it as one that cannot be read (v3.8.2). So is a file far too large
+    for a disk (over 16 MiB; 64 MiB on the desktop).
     A finished write marks the disk dirty again: a host that saved and cleared
     the mark halfway through has the image from before it.
   - **A side written with short gaps fits again.** The wire built from an image

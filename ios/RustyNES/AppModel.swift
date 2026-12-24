@@ -991,14 +991,15 @@ final class AppModel: ObservableObject {
     }
 
     /// Boot the saved disk copy for `sha`, if there is one; keep the pristine
-    /// disk on any failure (logged).
+    /// disk on any failure, and return words for the player.
     ///
     /// v3.8.2: a save that is there and cannot be read is not the same as none.
     /// The game's first disk write would replace it, so it is never written, and
-    /// the returned text says so.
+    /// the returned text says so. A damaged one is copied first, since the game's
+    /// next write replaces it; when no copy can be made it is not written either.
     private func bootSavedDiskIfAny(_ core: EmulatorCore, sha: String) -> String? {
         let url = AppModel.fdsSaveUrl(forSha: sha)
-        fdsSaver.setUnread(sha, false)
+        fdsSaver.setKeepOut(sha, false)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let saved: Data
         do {
@@ -1008,13 +1009,22 @@ final class AppModel: ObservableObject {
             saved = try Data(contentsOf: url)
         } catch {
             NSLog("RustyNES: the disk save cannot be read, and will not be written: \(error)")
-            fdsSaver.setUnread(sha, true)
+            fdsSaver.setKeepOut(sha, true)
             return "The disk save could not be read. It was left untouched and this session will not be saved."
         }
         do {
             try core.bootSavedDisk(saved)
         } catch {
             NSLog("RustyNES: saved FDS disk not used: \(error)")
+            let start = "The disk save is damaged; the game starts from the original disk"
+            do {
+                try FdsDiskSaver.setAside(saved, of: url)
+                return "\(start) (a copy is kept beside it)."
+            } catch {
+                NSLog("RustyNES: no copy of the damaged disk save: \(error)")
+                fdsSaver.setKeepOut(sha, true)
+                return "\(start). No copy could be kept, so it was left untouched and this session will not be saved."
+            }
         }
         return nil
     }

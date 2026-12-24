@@ -506,7 +506,10 @@ movies and Lua are refused on a cabinet. **From v3.2.0 FDS disk writes persist**
 (as on Android): a dirty disk is written atomically to
 `Application Support/RustyNES/fds-saves/<identity>.fds.sav` on the battery-flush
 paths, and the next load boots it through `bootSavedDisk`, which keeps the
-pristine disk's identity. Settings > Controls also gains **Cancel opposite
+pristine disk's identity. A saved file that does not load is copied beside itself
+before the game may write over it, as on Android, and with no copy it is not
+written (v3.8.2, `FdsDiskSaver.setAside`; this Swift is checked by a source audit
+and has not been compiled here). Settings > Controls also gains **Cancel opposite
 directions** (default on). **The v3.2.0 Swift compiles** (the iOS workflow's
 Simulator build, run 38644695741 on `d53644fd`, which includes the FDS
 persistence; no iOS or bridge source changed after it; the v2.9.7 Swift's

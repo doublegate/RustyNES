@@ -1942,19 +1942,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 fn fds_disk_writes_survive_closing_the_game() {
     let _frontend = frontend();
     let disk = synthetic_disk(1);
-    let sha = Nes::from_disk(disk, &synthetic_bios())
-        .expect("synthetic disk")
-        .rom_sha256()
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            use std::fmt::Write as _;
-            let _ = write!(s, "{b:02x}");
-            s
-        });
-    let file = dirs()
-        .save_path
-        .join("RustyNES")
-        .join(format!("{sha}.fds.sav"));
+    let file = synthetic_disk_save(disk);
     let _ = std::fs::remove_file(&file);
     let written = |file: &std::path::Path| {
         std::fs::read(file).is_ok_and(|b| b.get(15..15 + DISK_MARKER.len()) == Some(DISK_MARKER))
@@ -2023,6 +2011,163 @@ fn fds_disk_writes_survive_closing_the_game() {
         mode(0o600);
     }
     let _ = std::fs::remove_file(&file);
+}
+
+/// Where the core keeps the synthetic disk's saves.
+fn synthetic_disk_save(disk: &[u8]) -> std::path::PathBuf {
+    let sha = Nes::from_disk(disk, &synthetic_bios())
+        .expect("synthetic disk")
+        .rom_sha256()
+        .iter()
+        .fold(String::new(), |mut s, b| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+    dirs()
+        .save_path
+        .join("RustyNES")
+        .join(format!("{sha}.fds.sav"))
+}
+
+/// v3.8.2: a disk save that no longer parses is the player's only save, and
+/// the game's next write goes to the same file. So it is copied first, an
+/// earlier copy is not written over, and with nowhere to put a copy the file
+/// itself is left alone.
+#[test]
+fn a_damaged_disk_save_is_copied_before_it_is_replaced() {
+    let _frontend = frontend();
+    let disk = synthetic_disk(1);
+    let file = synthetic_disk_save(disk);
+    let copies: Vec<_> = (1..=9)
+        .map(|n| {
+            let mut name = file.clone().into_os_string();
+            name.push(match n {
+                1 => ".corrupt.bak".to_owned(),
+                n => format!(".corrupt.{n}.bak"),
+            });
+            std::path::PathBuf::from(name)
+        })
+        .collect();
+    let clean = || {
+        let _ = std::fs::remove_file(&file);
+        for copy in &copies {
+            let _ = std::fs::remove_file(copy);
+            let _ = std::fs::remove_dir(copy);
+        }
+    };
+    let play = |frames| {
+        assert!(load(disk, true));
+        for _ in 0..frames {
+            run_frame();
+        }
+        unload();
+    };
+    let holds = |path: &std::path::Path, want: &[u8]| std::fs::read(path).is_ok_and(|b| b == want);
+    clean();
+    std::fs::create_dir_all(file.parent().expect("a directory")).expect("create");
+
+    // Loaded, and nothing written: one copy, however often it is loaded.
+    std::fs::write(&file, b"damaged").expect("write");
+    play(0);
+    play(0);
+    assert!(holds(&file, b"damaged"), "nothing to write, nothing lost");
+    assert!(holds(&copies[0], b"damaged"), "the copy");
+    assert!(!copies[1].exists(), "the same bytes are kept once");
+
+    // The game writes: the save is replaced, and the copy stays.
+    play(70);
+    assert!(
+        std::fs::read(&file).is_ok_and(|b| b.len() > 65_000),
+        "the game's own save"
+    );
+    assert!(holds(&copies[0], b"damaged"));
+
+    // Another damaged save does not cost the first copy.
+    std::fs::write(&file, b"damaged again").expect("write");
+    play(70);
+    assert!(holds(&copies[0], b"damaged"));
+    assert!(holds(&copies[1], b"damaged again"));
+
+    // Kept under a later name already: the first being free makes no second copy.
+    std::fs::remove_file(&copies[0]).expect("remove");
+    std::fs::write(&file, b"damaged again").expect("write");
+    play(0);
+    assert!(!copies[0].exists(), "one copy is enough");
+
+    // A link to the save under a copy's name is no copy: it would go with it.
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&copies[1]).expect("remove");
+        std::os::unix::fs::symlink(&file, &copies[0]).expect("link");
+        play(70);
+        assert!(holds(&copies[1], b"damaged again"));
+    }
+
+    // Nowhere to put a copy: the file is not written, in play or at the end.
+    clean();
+    for copy in &copies {
+        std::fs::create_dir(copy).expect("occupy the name");
+    }
+    std::fs::write(&file, b"the only one").expect("write");
+    play(70);
+    let left = holds(&file, b"the only one");
+    clean();
+    assert!(left, "no copy, so no write");
+}
+
+/// v3.8.2: a file too large for a disk is not read whole, and is a save that
+/// cannot be read: neither copied nor written over.
+#[test]
+fn an_oversized_disk_save_is_left_alone() {
+    let _frontend = frontend();
+    let disk = synthetic_disk(1);
+    let file = synthetic_disk_save(disk);
+    std::fs::create_dir_all(file.parent().expect("a directory")).expect("create");
+    let size = crate::MAX_DISK_SAVE + 1;
+    std::fs::File::create(&file)
+        .and_then(|f| f.set_len(size))
+        .expect("a sparse file");
+    assert!(load(disk, true));
+    for _ in 0..70 {
+        run_frame();
+    }
+    assert!(contains(&state(), DISK_MARKER), "fixture: it wrote");
+    unload();
+    let len = std::fs::metadata(&file).map(|m| m.len()).ok();
+    let mut copy = file.clone().into_os_string();
+    copy.push(".corrupt.bak");
+    let copied = std::path::Path::new(&copy).exists();
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&copy);
+    assert_eq!(len, Some(size), "left as it was");
+    assert!(!copied, "too large to copy, and nothing threatens it");
+}
+
+/// v3.8.2: opening a FIFO waits for a writer, for ever. One where a disk save
+/// should be is refused before it is opened, so the game still loads.
+#[cfg(unix)]
+#[test]
+fn a_disk_save_that_is_no_regular_file_is_refused_unopened() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let fifo = std::env::temp_dir().join(format!("rustynes-{}.fds.sav", std::process::id()));
+    let _ = std::fs::remove_file(&fifo);
+    let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).expect("no NUL");
+    // SAFETY: `name` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    let reader = std::thread::spawn(move || {
+        let _ = tx.send(crate::read_disk_save(&path).is_err());
+    });
+    let refused = rx.recv_timeout(std::time::Duration::from_secs(10));
+    if refused.is_err() {
+        // It is stuck in `open`: a writer lets it go.
+        drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+    }
+    let _ = reader.join();
+    let _ = std::fs::remove_file(&fifo);
+    assert_eq!(refused, Ok(true), "refused, and at once");
 }
 
 /// A 16 KiB NROM Vs. System cartridge (NES 2.0, console type 1) whose

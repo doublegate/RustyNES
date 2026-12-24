@@ -259,6 +259,40 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
     );
 }
 
+/// v3.8.2: a damaged disk save is copied before the game may write over it, and
+/// kept from every write when it cannot be copied (or read).
+#[test]
+fn a_damaged_fds_save_is_copied_or_left_alone() {
+    let app = swift("AppModel.swift");
+    let boot = body(
+        &app,
+        "private func bootSavedDiskIfAny(_ core: EmulatorCore, sha: String) -> String? {",
+        "\n    }\n",
+    );
+    let clear = at(boot, "fdsSaver.setKeepOut(sha, false)", "boot");
+    let read = at(boot, "saved = try Data(contentsOf: url)", "boot");
+    let try_it = at(boot, "try core.bootSavedDisk(saved)", "boot");
+    let copy = at(boot, "try FdsDiskSaver.setAside(saved, of: url)", "boot");
+    assert!(clear < read && read < try_it && try_it < copy, "{boot}");
+    let keep_out = "fdsSaver.setKeepOut(sha, true)";
+    assert!(boot[read..try_it].contains(keep_out), "unreadable: {boot}");
+    assert!(boot[copy..].contains(keep_out), "no copy: {boot}");
+
+    let saver = swift("FdsDiskSaver.swift");
+    let flush = body(&saver, "func flush(_ core: EmulatorCore", "\n    }\n");
+    let guard = at(flush, "guard !isKeptOut(sha)", "FdsDiskSaver.flush");
+    assert!(
+        guard < at(flush, "core.clearDiskDirty()", "flush"),
+        "{flush}"
+    );
+    let aside = body(&saver, "static func setAside(", "\n    }\n");
+    let kept = at(aside, "names.contains(where:", "setAside");
+    let free = at(aside, "!FileManager.default.fileExists", "setAside");
+    let give_up = at(aside, "throw NoNameLeft()", "setAside");
+    let write = at(aside, "try DurableWrite.write(data, to: free)", "setAside");
+    assert!(kept < free && free < give_up && give_up < write, "{aside}");
+}
+
 // --- v3.7.0 (D24, `T-MOBILE-EXTRAS` rows 1-3, `T-MOBILE-GAME-CORRECTIONS`) ------
 //
 // The same kind of check for the mobile extras' Swift: it pins that each piece is

@@ -172,4 +172,48 @@ class PersistenceTest {
         assertTrue(f.delete() && f.mkdirs())
         assertTrue(readSavedDisk(f, 1L shl 24) is SavedBattery.Unusable)
     }
+
+    @Test
+    fun a_damaged_disk_save_is_copied_before_it_may_be_replaced() {
+        val f = tmp.root.resolve("fds-saves/abc.fds.sav")
+        fun restore() = restoreSavedDisk(f, 1L shl 24) { require(it.size > 7) { "not a disk" } }
+        assertEquals(RestoredDisk(null, mayWrite = true), restore())
+
+        // The same bytes are kept once, however often the game is opened.
+        writeAtomic(f, byteArrayOf(1))
+        repeat(2) {
+            val r = restore()
+            assertTrue(r.mayWrite)
+            assertTrue(r.notice!!.contains("a copy is kept"))
+        }
+        val first = f.resolveSibling("abc.fds.sav.corrupt.bak")
+        val second = f.resolveSibling("abc.fds.sav.corrupt.2.bak")
+        assertArrayEquals(byteArrayOf(1), first.readBytes())
+        assertArrayEquals(byteArrayOf(1), f.readBytes())
+        assertFalse(second.exists())
+
+        // Another damaged save does not cost the first copy.
+        writeAtomic(f, byteArrayOf(2))
+        assertTrue(restore().mayWrite)
+        assertArrayEquals(byteArrayOf(1), first.readBytes())
+        assertArrayEquals(byteArrayOf(2), second.readBytes())
+
+        // Kept under a later name already: the first being free makes no second copy.
+        assertTrue(first.delete())
+        assertTrue(restore().mayWrite)
+        assertFalse(first.exists())
+        assertTrue(first.mkdirs())
+
+        // Nowhere to put a copy: the file must not be written.
+        (3..9).forEach { assertTrue(f.resolveSibling("abc.fds.sav.corrupt.$it.bak").mkdirs()) }
+        writeAtomic(f, byteArrayOf(3))
+        val refused = restore()
+        assertFalse(refused.mayWrite)
+        assertTrue(refused.notice!!.contains("will not be saved"))
+        assertArrayEquals(byteArrayOf(3), f.readBytes())
+
+        // A good save boots and says nothing.
+        writeAtomic(f, ByteArray(8))
+        assertEquals(RestoredDisk(null, mayWrite = true), restore())
+    }
 }
