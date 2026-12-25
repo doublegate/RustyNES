@@ -42,7 +42,7 @@ The verdict (exit status)
     2  nothing was run: another RustyNES is open, a build or an argument is wrong
     3  no verdict, and why: the machine was busy, a run went wrong, there was one run of
        a build or two disagree, or v3.8.1 was not slowed by the load either, so that it
-       proves nothing
+       proves nothing. The whole rule is above ``verdict``.
     1  never by this script: Python ends so when it cannot even start one
 
     ``--build-only`` ends with 0 too when both builds are there.
@@ -122,8 +122,16 @@ class Busy(Refused):
     """The machine is not quiet: come back later (exit 3)."""
 
 
+# What git sets for a hook, and what would lead it away from the folder it is run in.
+ELSEWHERE = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+)  # fmt: skip
+
+
 def git(*args: str, cwd: Path | None = None) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True)
+    env = {k: v for k, v in os.environ.items() if k not in ELSEWHERE}
+    done = subprocess.run(["git", *args], cwd=cwd or ROOT, env=env, capture_output=True, text=True)
     if done.returncode:
         raise Refused(f"git {' '.join(args)}: {done.stderr.strip()}")
     return done.stdout
@@ -132,7 +140,10 @@ def git(*args: str, cwd: Path | None = None) -> str:
 def resolve(commit: str) -> str:
     """The full hash of a commit, whatever it is called."""
     name = f"{commit}^{{commit}}"
-    return git("rev-parse", "--verify", name).strip()
+    sha = git("rev-parse", "--verify", name).strip()
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise Refused(f"git does not say which commit {commit} is")
+    return sha
 
 
 # ---- The two builds ---------------------------------------------------------
@@ -203,10 +214,10 @@ def build_env(user: Mapping[str, str], work: Path, sha: str, flags: str, jobs: i
 
 def toolchain_of(sha: str) -> tuple[str, str]:
     """The name of the compiler this commit is built with, and how it describes itself."""
-    pin = re.search(r'^channel = "([^"]+)"', git("show", f"{sha}:rust-toolchain.toml"), re.M)
-    if pin is None:
+    pin = tomllib.loads(git("show", f"{sha}:rust-toolchain.toml")).get("toolchain", {})
+    if not pin.get("channel"):
         raise Refused(f"{sha[:12]} does not say which compiler it needs")
-    name = f"+{pin.group(1)}"
+    name = f"+{pin['channel']}"
     return name, run_text("rustc", name, "-vV") + run_text("cargo", name, "-V")
 
 
@@ -278,7 +289,7 @@ def build(name: str, sha: str, store: Path, jobs: int) -> Path:
     print(f"{name}: {sha[:12]}, building in {work}; this takes a while")
     home.mkdir(parents=True, exist_ok=True)
     tree = work / "tree"
-    remove(tree)
+    remove(work)
     # Forced: git may still have it on its list, of a build that was killed.
     git("worktree", "add", "--force", "--detach", str(tree), sha)
     try:
@@ -299,18 +310,16 @@ def build(name: str, sha: str, store: Path, jobs: int) -> Path:
         record = {"recipe": recipe, "sha256": digest(program)}
         (home / "built.json").write_text(json.dumps(record, indent=1))
     finally:
-        remove(tree)
-        shutil.rmtree(work, ignore_errors=True)
+        remove(work)
     return program
 
 
-def remove(tree: Path) -> None:
-    """A build's checkout, whether git knows it or not."""
-    if tree.exists():
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, capture_output=True
-        )
-        shutil.rmtree(tree, ignore_errors=True)
+def remove(work: Path) -> None:
+    """All of a build but its program, whether git knows its checkout or not."""
+    if (work / "tree").exists():
+        with contextlib.suppress(Refused):
+            git("worktree", "remove", "--force", str(work / "tree"))
+    shutil.rmtree(work, ignore_errors=True)
 
 
 def run_text(*command: str) -> str:
@@ -476,24 +485,37 @@ def shader_stack(value: object) -> dict:
     return {"passes": passes}
 
 
-def settings_from(text: str) -> dict:
-    """What a run takes from a user's `config.toml`: see `KEPT`. It is silent, also if the
-    file is empty, which is a run without one."""
+def read_settings(text: str) -> dict:
+    """A user's `config.toml`. An error says where it is and not what is there: the parser
+    names keys, and a file with an error can have anything for one."""
     try:
-        theirs = tomllib.loads(text)
+        return tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        raise Refused(f"--config is not a settings file: {e}") from None
-    ours = dict(FRESH)
+        where = re.search(r"\(at [a-z0-9, ]+\)$", str(e))
+        raise Refused(f"--config is not a settings file {where.group() if where else ''}") from None
+
+
+def taken_from(theirs: dict) -> dict[str, dict]:
+    """What a run takes from a user's settings: see `KEPT`."""
+    ours = {}
     for section, keys in KEPT.items():
         table = theirs.get(section)
-        if not isinstance(table, dict):
-            continue
-        kept = {k: table[k] for k, fits in keys.items() if k in table and fits(table[k])}
-        if section == "graphics":
-            kept["shader_stack"] = shader_stack(table.get("shader_stack"))
+        if isinstance(table, dict):
+            ours[section] = {k: table[k] for k, fits in keys.items() if fits(table.get(k))}
+            if (
+                section == "graphics"
+                and (stack := shader_stack(table.get("shader_stack")))["passes"]
+            ):
+                ours[section]["shader_stack"] = stack
+    return ours
+
+
+def settings_from(text: str) -> dict:
+    """The settings of a run, with what it takes from a user's `config.toml`. It is silent,
+    also if the file is empty, which is a run without one."""
+    ours = dict(FRESH)
+    for section, kept in ({"audio": {}} | taken_from(read_settings(text))).items():
         ours[section] = NEEDED.get(section, {}) | kept
-    if "audio" not in ours:
-        ours["audio"] = NEEDED["audio"]
     return ours
 
 
@@ -769,6 +791,9 @@ def not_a_race(run: dict, name: str) -> list[str]:
         if got is None:
             wrong.append(f"{name}: '{phase}' is missing")
             continue
+        if got["seconds"] <= 0:
+            wrong.append(f"{name}: no time went by in '{phase}'")
+            continue
         where = phase.removesuffix("+load")
         race = got["race"] or (where == "plain" and got["racing"] > 0)
         if race != (where != "plain"):
@@ -786,41 +811,49 @@ def not_a_race(run: dict, name: str) -> list[str]:
         ):
             wrong.append(f"{name}: the window was not as '{phase}' says")
         # The driver looks five times a second, at a redraw. Too seldom, and the window
-        # was covered or on another desktop, where nothing is drawn. A slow build looks
-        # less often too; one whose game keeps its speed has no such excuse.
-        seldom = got["looks"] < 3 * got["seconds"] and fps(got) > CONSOLE_FPS * 0.99
+        # was covered or on another desktop, where nothing is drawn. Only a race that was
+        # slower than its plain game has an excuse: then that is what is wrong with it.
+        seldom = got["looks"] < 3 * got["seconds"]
+        if seldom and where != "plain" and (plain := run["phases"].get(plain_of(phase))):
+            seldom = plain["seconds"] <= 0 or "fps" not in loss(got, plain)
         if got["looks"] < 8 or got["seconds"] > 15 or seldom:
             wrong.append(f"{name}: the window was hardly drawn in '{phase}'; keep it in sight")
+        if where == "plain" and fps(got) > CONSOLE_FPS * 1.05:
+            wrong.append(
+                f"{name}: the game ran too fast in '{phase}', {fps(got):.1f} frames a second"
+            )
         if not got["audio"]:
             wrong.append(f"{name}: there was no sound output in '{phase}'")
     return wrong
 
 
-def behind(race: dict, plain: dict) -> list[str]:
-    """What a race lost, of the figures of one phase in all runs. The game without a race
-    under the same load is the measure: the race may cost nothing the player notices."""
-    lost = []
-    if race["fps"] < CONSOLE_FPS * 0.99 and race["fps"] < plain["fps"] - 0.5:
-        lost.append(f"{race['fps']:.1f} frames a second")
+def plain_of(phase: str) -> str:
+    """The phase that measures this one: the plain game, with load or without."""
+    return "plain+load" if phase.endswith("+load") else "plain"
+
+
+def loss(got: dict, against: dict) -> dict[str, str]:
+    """The figures in which one phase was worse than another, in words. Half a frame a
+    second, one time drop and one gap in the sound are no difference, and neither is any
+    speed at which the console itself runs."""
+    lost = {}
+    if fps(got) < CONSOLE_FPS * 0.99 and fps(got) < fps(against) - 0.5:
+        lost["fps"] = f"{fps(got):.1f} frames a second, not {fps(against):.1f}"
     for what, words in (("drops", "time drops"), ("underruns", "gaps in the sound")):
-        if race[what] > plain[what] + 1:
-            lost.append(f"{race[what]:g} {words}")
-    # A late ghost is not drawn, which is how the game keeps its speed. A race in which
-    # it hardly ever is has been given up, not run.
-    if (race["late"] or 0) > 50:
-        lost.append(f"the ghost was hidden {race['late']:.0f} % of the time")
+        if got[what] > against[what] + 1:
+            lost[what] = f"{got[what]} {words}, not {against[what]}"
     return lost
 
 
 def together(runs: list[dict]) -> dict[str, dict]:
-    """Per phase: the mean of the runs' speeds and percentiles, the worst of the rest."""
+    """Per phase: the mean of the runs' speeds and percentiles, the worst of the rest. For
+    the table, which is there to be read: the verdict looks at each run by itself."""
     out = {}
     for phase in PLAN[1:]:
         got = [r["phases"][phase] for r in runs]
         late = [100 * g["late"] / max(g["looks"], 1) for g in got if g["late"] is not None]
         out[phase] = {
             "fps": mean([fps(g) for g in got]),
-            "spread": max(fps(g) for g in got) - min(fps(g) for g in got),
             **{k: mean([g[k] for g in got]) for k in ("p50", "p95", "p99", "cost_p50")},
             **{k: max(g[k] for g in got) for k in ("max", "drops", "underruns")},
             "late": max(late) if late else None,
@@ -828,62 +861,110 @@ def together(runs: list[dict]) -> dict[str, dict]:
     return out
 
 
-def verdict(base: list[dict], head: list[dict], needs_slow_base: bool) -> tuple[int, list[str]]:
-    """(exit status, why)."""
-    wrong = []
+# THE RULE (also in docs/performance.md; change both).
+#
+# 1. A run is void if a phase was not what it is called, or the machine was not idle where
+#    it should have been. One void run voids the comparison.
+# 2. A race is only ever compared with the plain game of the same run and the same load. It
+#    lost there if it was worse in speed, time drops or gaps (`loss`), or if its ghost was
+#    hidden for more than half the time.
+# 3. The plain game, by which the races are measured, is compared with the base's: it lost
+#    if in one of those figures it was worse than in every run of the base.
+# 4. Only then are the runs of a build put together, phase by phase: lost in all of them is
+#    lost, in none is kept, anything else is unclear.
+# 5. The first of these that holds is the verdict:
+#      void        a run is void
+#      unclear     a build has one run; the plain game was not the same in two runs of a
+#                  build, or not sound without load; v3.8.1, as the base, lost no race
+#                  under load; a phase of the newer build is unclear
+#      slower      a phase of the newer build is lost that the base did not lose
+#      still slow  a race is lost, and the base lost it too
+#      pass        nothing was lost
+VOID, UNCLEAR, SLOWER, STILL_SLOW, PASS = "void", "unclear", "slower", "still slow", "pass"
+STATUS = {VOID: 3, UNCLEAR: 3, SLOWER: BEHIND, STILL_SLOW: BEHIND, PASS: 0}
+LOST, KEPT_UP = "lost", "kept"
+
+
+def race_loss(run: dict, phase: str) -> dict[str, str]:
+    """What a race lost against the plain game of its own run."""
+    race = run["phases"][phase]
+    lost = loss(race, run["phases"][plain_of(phase)])
+    # A late ghost is not drawn, which is how the game keeps its speed. A race in which it
+    # hardly ever is has been given up, not run.
+    if race["late"] and race["late"] > 0.5 * race["looks"]:
+        lost["late"] = (
+            f"the ghost was hidden {100 * race['late'] / race['looks']:.0f} % of the time"
+        )
+    return lost
+
+
+def plain_loss(run: dict, phase: str, base: list[dict]) -> dict[str, str]:
+    """The figures in which the plain game was worse than in every run of the base."""
+    each = [loss(run["phases"][phase], other["phases"][phase]) for other in base]
+    return {what: words for what, words in each[0].items() if all(what in one for one in each)}
+
+
+def combined(phase: str, losses: list[dict[str, str]]) -> tuple[str, str]:
+    """One phase of a build in all its runs: lost, kept or unclear, and in words."""
+    those = [lost for lost in losses if lost]
+    if not those:
+        return KEPT_UP, ""
+    words = "; ".join(", ".join(lost.values()) for lost in those)
+    said = f"'{phase}' lost in {len(those)} of {len(losses)} runs: {words}"
+    return (LOST if len(those) == len(losses) else UNCLEAR), said
+
+
+def verdict(base: list[dict], head: list[dict], known_slow: bool) -> tuple[str, list[str]]:
+    """What the runs say, by the rule above, and why. `known_slow`: the base is v3.8.1."""
+    void, unclear = [], []
     for name, runs in (("base", base), ("head", head)):
         if len(runs) < 2:
-            wrong.append(f"{name}: one run cannot show that another would say the same")
+            unclear.append(f"{name}: one run cannot show that another would say the same")
         for run in runs:
-            wrong += not_a_race(run, name) + [f"{name}: {p}" for p in run["problems"]]
-    if wrong:
-        return 3, wrong
-    was, now = together(base), together(head)
-    for name, both in (("base", was), ("head", now)):
-        for phase, got in both.items():
+            void += not_a_race(run, name) + [f"{name}: {p}" for p in run["problems"]]
+    if void:
+        return VOID, void
+    if unclear:
+        return UNCLEAR, unclear
+    for name, runs in (("base", base), ("head", head)):
+        for phase in PLAN[1:3]:
+            speeds = [fps(run["phases"][phase]) for run in runs]
             # A build that cannot keep up does not fail to by the same amount each time.
-            allowed = max(1.0, 0.1 * (CONSOLE_FPS - got["fps"]))
-            if got["spread"] > allowed:
-                wrong.append(
-                    f"{name}: the runs differ by {got['spread']:.1f} frames a second in '{phase}'"
+            if max(speeds) - min(speeds) > max(1.0, 0.1 * (CONSOLE_FPS - mean(speeds))):
+                unclear.append(
+                    f"{name}: the plain game was not the same in each run, '{phase}':"
+                    f" {min(speeds):.1f} to {max(speeds):.1f} frames a second"
                 )
-    if wrong:
-        return 3, wrong
-    # The plain game is the measure of the races, so it has to be sound itself.
-    for name, both in (("base", was), ("head", now)):
-        if both["plain"]["fps"] < CONSOLE_FPS * 0.99:
-            fell = f"{both['plain']['fps']:.1f} frames a second"
-            wrong.append(f"{name}: the plain game did not keep its speed, idle machine: {fell}")
-    then, since = was["plain+load"]["fps"], now["plain+load"]["fps"]
-    if since < then - max(1.0, 0.1 * (CONSOLE_FPS - then)):
-        wrong.append(
-            f"the plain game under load was slower in head ({since:.1f} frames a second) than in"
-            f" base ({then:.1f}); a race measured by it would hide that"
-        )
-    if wrong:
-        return 3, wrong
-    slow = [p for p in PLAN if p.endswith("+load") and p[:5] != "plain"]
-    slowed = any(behind(was[p], was["plain+load"]) for p in slow)
-    if needs_slow_base and not slowed:
-        return 3, ["the load did not slow the base's races either, so it shows nothing"]
-    lost, odd = [], []
-    for phase in PLAN[3:]:
-        plain = now["plain+load" if phase.endswith("+load") else "plain"]
-        if why := behind(now[phase], plain):
-            every = all(behind(together([run])[phase], plain) for run in head)
-            where = lost if every else odd
-            where.append(
-                f"'{phase}' lost against the plain game{'' if every else ' in one run only'}:"
-                f" {', '.join(why)}"
-            )
+    # Of the newer build, the comparison with the base says it.
+    console = {"frames": CONSOLE_FPS, "seconds": 1, "drops": 0, "underruns": 0}
+    if bad := [lost for run in base if (lost := loss(run["phases"]["plain"], console))]:
+        words = ", ".join(bad[0].values())
+        unclear.append(f"base: even without load the plain game was not sound: {words}")
+    races = {
+        name: {p: combined(p, [race_loss(run, p) for run in runs]) for p in PLAN[3:]}
+        for name, runs in (("base", base), ("head", head))
+    }
+    slowed = any(got == LOST for p, (got, _) in races["base"].items() if p.endswith("+load"))
+    if known_slow and not slowed:
+        unclear.append("the load did not slow the races of v3.8.1 either, so it shows nothing")
+    plain = {p: combined(p, [plain_loss(run, p, base) for run in head]) for p in PLAN[1:3]}
+    lost, new = [], False
+    for phase, (got, words) in (plain | races["head"]).items():
+        before = phase in races["base"] and races["base"][phase][0] == LOST
+        words += " (compared with the base)" * (phase in plain) + " (in the base too)" * before
+        if got == LOST:
+            lost.append(words)
+            new = new or not before
+        elif got == UNCLEAR:
+            unclear.append(words)
+    if unclear:
+        return UNCLEAR, unclear + lost
     if lost:
-        return BEHIND, lost
-    if odd:
-        return 3, odd
-    good = ["every race ran as fast as the plain game under the same load"]
+        return (SLOWER if new else STILL_SLOW), lost
+    good = ["every race ran as fast as the plain game of the same run and load"]
     if not slowed:
         good.append("the load is not known to slow any race: the base's kept up as well")
-    return 0, good
+    return PASS, good
 
 
 def table(base: dict[str, dict], head: dict[str, dict]) -> str:
@@ -966,11 +1047,9 @@ def prepare(args: argparse.Namespace) -> None:
         text = args.config.read_text(encoding="utf-8") if args.config else ""
     except (OSError, UnicodeDecodeError) as e:
         raise Refused(f"cannot read --config: {e}") from None
-    settings = settings_from(text)
-    args.settings = to_toml(settings)
+    args.settings = to_toml(settings_from(text))
     if args.config:
-        given = {t: v for t, v in tomllib.loads(text).items() if isinstance(v, dict)}
-        taken = [f"{t}.{k}" for t in KEPT for k in settings.get(t, {}) if k in given.get(t, {})]
+        taken = [f"{t}.{k}" for t, kept in taken_from(read_settings(text)).items() for k in kept]
         print(f"Settings taken from {args.config}: {', '.join(sorted(taken)) or 'none'}")
     args.commits = {"base": resolve(args.base), "head": resolve(args.head)}
     if args.commits["base"] == args.commits["head"]:
@@ -1021,16 +1100,15 @@ def measure(args: argparse.Namespace) -> int:
     print(f"{minutes:.1f} minutes; logs: {logs}\n")
     if not any(not_a_race(r, "") for both in runs.values() for r in both):
         print(table(together(runs["base"]), together(runs["head"])) + "\n")
-    status, why = verdict(runs["base"], runs["head"], commits["base"] == KNOWN_SLOW)
+    word, why = verdict(runs["base"], runs["head"], commits["base"] == KNOWN_SLOW)
     if args.busy or args.hidden:
         because = args.busy + ["this was a hidden display"] * args.hidden
-        found = {0: "keeps up", BEHIND: "falls behind", 3: "no verdict"}[status]
         print("NOT A MEASUREMENT: " + "; ".join(because))
-        print(f"(the rules said: {found}: {'; '.join(why)})")
+        print(f"(the rule said: {word}: {'; '.join(why)})")
         return 3
-    print({0: "PASS", BEHIND: "FAIL", 3: "NO VERDICT"}[status])
+    print({0: "PASS", BEHIND: "FAIL", 3: "NO VERDICT"}[STATUS[word]] + f" ({word})")
     print("\n".join(f"  - {reason}" for reason in why))
-    return status
+    return STATUS[word]
 
 
 def command() -> int:

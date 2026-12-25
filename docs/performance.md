@@ -2571,14 +2571,33 @@ python3 scripts/perf/race_bench.py                # about nine minutes; leave th
 - **What it prints.** Emulated frames a second, time drops (the game skipped time because
   it was too far behind), gaps in the sound, percentiles of the time between frames, what
   a frame cost to make, and how much of the time a late ghost was hidden.
-- **The verdict.** A race passes if it loses nothing against the same build's plain game
-  under the same load. There is none, with the reason, on a busy machine, with one run of
-  a build (`--repeat 1`) or two that disagree, if a phase was not the race it should have
-  been or its window not as the phase says at every look, if the window was hardly drawn
-  although the game ran at speed, if the load had ended early, if the plain game itself was
-  slow (on an idle machine, or under load where the base's was not), if a race lost in one
-  run only, or if the load did not slow v3.8.1 either, by whatever name that commit was
-  given. A race whose ghost was hidden for more than half the time counts as lost.
+- **The verdict**, by this rule (the script has it above `verdict`; change both):
+  1. A run is void if a phase was not what it is called (no race in it, another window, no
+     sound, a window hardly drawn although the race was not slow), or the machine was not
+     idle where it should have been. One void run voids the comparison.
+  2. A race is only ever compared with the plain game of the *same run* and the same load.
+     It lost there if it was worse in speed, time drops or gaps in the sound, or if its
+     ghost was hidden for more than half the time. Half a frame a second, one drop and one
+     gap are no difference, and neither is any speed of 99 % of the console's or more.
+  3. The plain game, by which the races are measured, is compared with the base's. It lost
+     if in one of those figures it was worse than in *every* run of the base. So a loss
+     that all phases share is seen.
+  4. Only then are the runs of a build put together, phase by phase: lost in all of them
+     is lost, in none is kept, anything else is unclear.
+  5. The first of these that holds is the verdict:
+
+     | Verdict | When | Exit |
+     | --- | --- | ---: |
+     | void | a run is void | 3 |
+     | unclear | a build has one run; its plain game was not the same in two runs, or the base's not sound without load; v3.8.1, as the base, lost no race under load; a phase of the newer build is unclear | 3 |
+     | slower | a phase of the newer build is lost that the base did not lose | 4 |
+     | still slow | a race is lost, and the base lost it too | 4 |
+     | pass | nothing was lost | 0 |
+
+  The tests hold three properties over generated runs: the order of the runs never matters,
+  a worse race never makes a pass of something that was none, and a build is never slower
+  than itself. The means and maxima in the table are there to be read; the verdict does
+  not use them.
 - **The exit status** is 0 for a pass and 4 for a race that lost. It is 2 when nothing was
   run and 3 for no verdict, whatever the reason, a crash of the script included. It is
   never 1, because that is what Python ends with when it fails by itself.

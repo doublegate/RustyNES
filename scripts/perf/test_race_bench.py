@@ -7,10 +7,13 @@ verdict and which. No build, no window: run ``python3 -B scripts/perf/test_race_
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
+import copy
 import io
 import json
 import os
+import random
 import signal
 import subprocess
 import sys
@@ -18,6 +21,7 @@ import tempfile
 import time
 import tomllib
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -51,70 +55,139 @@ def run(**changes: dict) -> dict:
 SLOW = {"frames": 470, "drops": 40, "underruns": 19, "late": None}
 
 
+def made(*phases: dict) -> list[dict]:
+    """Runs from a few figures each: `{"plain_load": (fps, drops, gaps)}`."""
+    runs = []
+    for figures in phases:
+        changes = {}
+        for name, (speed, drops, gaps) in figures.items():
+            changes[name] = {"frames": speed * 10, "drops": drops, "underruns": gaps}
+        runs.append(run(**changes))
+    return runs
+
+
+OLD = [run(popped_load=SLOW)] * 2
+
+
 class Verdict(unittest.TestCase):
-    def check(self, status: int, says: str, base: list, head: list, needs: bool = True) -> None:
-        got, why = rb.verdict(base, head, needs)
-        self.assertEqual(got, status, why)
+    """The rule is above `verdict` and in docs/performance.md."""
+
+    def check(self, word: str, says: str, base: list, head: list, known: bool = True) -> None:
+        got, why = rb.verdict(base, head, known)
+        self.assertEqual(got, word, why)
         self.assertIn(says, " ".join(why))
 
-    def test_a_repaired_race_passes(self) -> None:
-        self.check(0, "as fast", [run(popped_load=SLOW)] * 2, [run()] * 2)
+    def test_a_race_is_measured_by_the_plain_game_of_its_own_run(self) -> None:
+        for says, word, runs in (
+            # The three of the review of #837. A loss in the second run, that the first
+            # run's plain game hid; a run that lost nothing, against the mean of two; and
+            # a loss in both, that the mean hid in one.
+            ("in 1 of 2 runs", rb.UNCLEAR, made(
+                {"plain_load": (60, 10, 0), "popped_load": (60, 0, 0)},
+                {"plain_load": (60, 0, 0), "popped_load": (60, 10, 0)},
+            )),
+            ("in 1 of 2 runs", rb.UNCLEAR, made(
+                {"plain_load": (48.0, 0, 0), "popped_load": (48.0, 0, 0)},
+                {"plain_load": (49.1, 0, 0), "popped_load": (47.0, 0, 0)},
+            )),
+            ("'popped+load'", rb.SLOWER, made(
+                {"plain_load": (55.0, 0, 0), "popped_load": (54.0, 0, 0)},
+                {"plain_load": (54.0, 0, 0), "popped_load": (53.0, 0, 0)},
+            )),
+            # The same with the sound, and on the idle machine.
+            ("in 1 of 2 runs", rb.UNCLEAR, made(
+                {"plain": (60, 0, 1), "closed": (60, 0, 0)}, {"closed": (60, 0, 2)},
+            )),
+            ("gaps in the sound", rb.SLOWER, made(
+                {"plain": (60, 0, 1), "closed": (60, 0, 3)}, {"closed": (60, 0, 2)},
+            )),
+            # One more than the plain game is no loss; nor is a race that is even better.
+            ("as fast", rb.PASS, made({"closed": (60, 1, 1)}, {"closed_load": (60, 1, 0)})),
+        ):  # fmt: skip
+            # The plain game of the base is like the head's, so that only the races count.
+            plain = [{k: v for k, v in r["phases"].items() if k[:5] == "plain"} for r in runs]
+            base = [{**r, "phases": r["phases"] | p} for r, p in zip(OLD, plain, strict=True)]
+            for r in base:
+                r["phases"]["popped+load"] = phase("popped+load")
+                r["phases"]["docked+load"] = phase("docked+load", **SLOW | {"frames": 400})
+            with self.subTest(runs=runs):
+                self.check(word, says, base, runs)
 
-    def test_a_slow_race_fails_and_says_which(self) -> None:
-        base = [run(popped_load=SLOW)] * 2
-        self.check(rb.BEHIND, "'popped+load' lost", base, base)
-        self.check(rb.BEHIND, "gaps in the sound", base, [run(docked={"underruns": 3})] * 2)
-        self.check(rb.BEHIND, "time drops", base, [run(closed={"drops": 2})] * 2)
+    def test_what_is_no_difference(self) -> None:
+        def lost(got: tuple, against: tuple) -> set:
+            keys = ("frames", "drops", "underruns")
+            a, b = (dict(zip(keys, one, strict=True), seconds=10.0) for one in (got, against))
+            return set(rb.loss(a, b))
 
-    def test_a_game_that_is_slow_without_a_race_is_the_measure(self) -> None:
-        slow = {"frames": 500, "drops": 30, "underruns": 5}
-        every = {f"{p}_load": slow for p in ("plain", "closed", "docked", "popped")}
-        base = [run(**(every | {"popped_load": SLOW | {"frames": 440}}))] * 2
-        self.check(0, "", base, [run(**every)] * 2)
-        # But not one that only the newer build has: its races would hide behind it.
-        self.check(3, "slower in head", [run(popped_load=SLOW)] * 2, [run(**every)] * 2)
+        self.assertEqual(lost((590, 1, 1), (595, 0, 0)), set())
+        self.assertEqual(lost((589, 2, 2), (595, 0, 0)), {"fps", "drops", "underruns"})
+        # The console runs at 60.1; 59.5 is as good, whatever the other did.
+        self.assertEqual(lost((595, 0, 0), (610, 0, 0)), set())
+        self.assertEqual(lost((594, 0, 0), (610, 0, 0)), {"fps"})
+        self.assertEqual(lost((610, 0, 0), (500, 9, 9)), set())
 
-    def test_a_game_that_is_slow_on_an_idle_machine_measures_nothing(self) -> None:
-        slow = {p: {"frames": 300} for p in ("plain", "closed", "docked", "popped")}
-        for base, head in (({}, slow), (slow, {})):
-            runs = [run(popped_load=SLOW, **base)] * 2, [run(**head)] * 2
-            self.check(3, "did not keep its speed", *runs)
-
-    def test_a_loss_in_one_run_only_is_no_result(self) -> None:
-        base = [run(popped_load=SLOW)] * 2
-        odd = {"drops": 9, "underruns": 9}
-        self.check(3, "in one run only", base, [run(), run(docked=odd)])
-        # One that is there in both stays a loss, whatever else is odd.
-        both = [run(closed_load=odd), run(closed_load=odd, docked=odd)]
-        self.check(rb.BEHIND, "'closed+load' lost", base, both)
+    def test_a_loss_of_the_plain_game_is_seen_too(self) -> None:
+        # All phases alike, so that no race loses against its own plain game.
+        for figure in ({"frames": 500}, {"drops": 9}, {"underruns": 9}):
+            for load in ("", "_load"):
+                every = {f"{p}{load}": figure for p in ("plain", "closed", "docked", "popped")}
+                self.check(rb.SLOWER, "compared with the base", OLD, [run(**every)] * 2)
+                self.check(rb.UNCLEAR, "in 1 of 2 runs", OLD, [run(), run(**every)])
+        # Slow in both builds: that is the load, and the measure of the races.
+        slow = {f"{p}_load": {"frames": 500, "drops": 30, "underruns": 5}
+                for p in ("plain", "closed", "docked", "popped")}  # fmt: skip
+        base = [run(**(slow | {"popped_load": SLOW | {"frames": 440, "drops": 60}}))] * 2
+        self.check(rb.PASS, "", base, [run(**slow)] * 2)
+        # What one run of the base had too is not worse than the base.
+        uneven = [run(popped_load=SLOW), run(plain_load={"drops": 5}, popped_load=SLOW)]
+        self.check(rb.PASS, "", uneven, [run(), run(plain_load={"drops": 5})])
 
     def test_a_ghost_that_is_hardly_ever_shown_is_a_loss(self) -> None:
-        base = [run(popped_load=SLOW)] * 2
-        self.check(0, "", base, [run(popped_load={"late": 20})] * 2)
-        self.check(rb.BEHIND, "ghost was hidden", base, [run(popped_load={"late": 40})] * 2)
+        self.check(rb.PASS, "", OLD, [run(popped_load={"late": 25})] * 2)
+        self.check(rb.SLOWER, "ghost was hidden", OLD, [run(closed_load={"late": 26})] * 2)
 
-    def test_a_pass_against_another_release_says_what_the_load_showed(self) -> None:
-        self.check(0, "not known to slow", [run()] * 2, [run()] * 2, needs=False)
-        slow = [run(popped_load=SLOW)] * 2
-        self.assertNotIn("not known", " ".join(rb.verdict(slow, [run()] * 2, False)[1]))
+    def test_a_race_that_was_slow_before_is_not_called_slower(self) -> None:
+        self.check(rb.STILL_SLOW, "in the base too", OLD, OLD)
+        self.check(rb.SLOWER, "", OLD, [run(popped_load=SLOW, closed_load=SLOW)] * 2)
+        self.assertEqual(rb.STATUS[rb.STILL_SLOW], rb.BEHIND, "it does not keep up")
+
+    def test_the_order_of_precedence(self) -> None:
+        odd = {"drops": 9}
+        void, slow = {"audio": False}, SLOW
+        unclear = [run(docked=odd), run()]
+        lost = [run(closed_load=slow)] * 2
+        both = [run(closed_load=slow, docked=odd), run(closed_load=slow)]
+        self.check(rb.PASS, "", OLD, [run()] * 2)
+        self.check(rb.SLOWER, "", OLD, lost)
+        self.check(rb.UNCLEAR, "", OLD, unclear)
+        self.check(rb.UNCLEAR, "'closed+load'", OLD, both)
+        self.check(rb.VOID, "no sound output", OLD, [both[0], run(closed_load=slow, plain=void)])
+        self.assertEqual(
+            [rb.STATUS[w] for w in (rb.VOID, rb.UNCLEAR, rb.SLOWER, rb.PASS)], [3, 3, rb.BEHIND, 0]
+        )
 
     def test_load_that_does_not_slow_the_old_build_shows_nothing(self) -> None:
-        self.check(3, "shows nothing", [run()] * 2, [run()] * 2)
-        self.check(0, "", [run()] * 2, [run()] * 2, needs=False)
+        self.check(rb.UNCLEAR, "shows nothing", [run()] * 2, [run()] * 2)
+        self.check(rb.UNCLEAR, "shows nothing", [run(), run(popped_load=SLOW)], [run()] * 2)
+        # On the idle machine it says nothing about the load.
+        self.check(rb.UNCLEAR, "shows nothing", [run(closed=SLOW)] * 2, [run()] * 2)
+        self.check(rb.PASS, "not known to slow", [run()] * 2, [run()] * 2, known=False)
+        self.assertNotIn("not known", " ".join(rb.verdict(OLD, [run()] * 2, False)[1]))
 
-    def test_runs_that_disagree_give_no_verdict(self) -> None:
-        base = [run(popped_load=SLOW)] * 2
-        head = [run(), run(closed={"frames": 560})]
-        self.check(3, "head: the runs differ by 4.1", base, head)
-        # A build that cannot keep up draws its window less often too: that is the finding.
-        seldom = SLOW | {"looks": 22, "racing": 22, "window": 22}
-        self.check(0, "", [run(popped_load=seldom)] * 2, [run()] * 2)
-        # One that cannot keep up varies more, and that is allowed for.
-        uneven = [run(popped_load=SLOW), run(popped_load=SLOW | {"frames": 480})]
-        self.check(0, "", uneven, [run()] * 2)
+    def test_a_machine_that_was_not_the_same_gives_no_verdict(self) -> None:
+        # The plain game of one build, twice. A build that cannot keep up varies more.
+        uneven = [run(), run(plain_load={"frames": 580})]
+        self.check(rb.UNCLEAR, "head: the plain game", OLD, uneven)
+        base = [run(popped_load=SLOW, plain_load={"frames": n}) for n in (400, 415)]
+        self.check(rb.PASS, "", base, [run()] * 2)
+
+    def test_a_game_that_is_not_sound_on_an_idle_machine_measures_nothing(self) -> None:
+        for figure in ({"frames": 300}, {"drops": 5}, {"underruns": 5}):
+            idle = {p: figure for p in ("plain", "closed", "docked", "popped")}
+            base = [run(popped_load=SLOW, **idle)] * 2
+            self.check(rb.UNCLEAR, "without load", base, [run(**idle)] * 2)
 
     def test_what_was_not_a_race_is_not_judged(self) -> None:
-        base = [run(popped_load=SLOW)] * 2
         for name, change, says in (
             ("closed", {"racing": 40}, "ghost was gone"),
             ("closed", {"race": False}, "no race running"),
@@ -125,19 +198,26 @@ class Verdict(unittest.TestCase):
             ("docked", {"audio": False}, "no sound output"),
             # As it should be at the end, and closed for a while before.
             ("docked", {"window": 49}, "window was not"),
-            ("closed", {"looks": 3, "racing": 3}, "hardly drawn"),
+            ("closed", {"looks": 3, "racing": 3, "window": 3}, "hardly drawn"),
             ("plain", {"seconds": 31.0, "frames": 1800}, "hardly drawn"),
+            ("plain", {"seconds": 0.0}, "no time"),
+            ("plain", {"frames": 1200}, "too fast"),
             # The game at speed and its window not: covered, or slow to draw.
             ("popped", {"looks": 25, "racing": 25, "window": 25}, "hardly drawn"),
+            # A little slower is no excuse for it.
+            ("popped", {"looks": 25, "racing": 25, "window": 25, "frames": 597}, "hardly drawn"),
         ):
-            self.check(3, says, base, [run(), run(**{name: change})])
+            self.check(rb.VOID, says, OLD, [run(), run(**{name: change})])
         short = run()
         del short["phases"]["popped"]
-        self.check(3, "'popped' is missing", base, [run(), short])
+        self.check(rb.VOID, "'popped' is missing", OLD, [run(), short])
+        # A race that lost draws its window less often too: that is the finding.
+        seldom = SLOW | {"looks": 22, "racing": 22, "window": 22}
+        self.check(rb.PASS, "", [run(popped_load=seldom)] * 2, [run()] * 2)
 
     def test_one_run_of_a_build_gives_no_verdict(self) -> None:
-        self.check(3, "base: one run", [run(popped_load=SLOW)], [run()] * 2)
-        self.check(3, "head: one run", [run(popped_load=SLOW)] * 2, [run()])
+        self.check(rb.UNCLEAR, "base: one run", OLD[:1], [run()] * 2)
+        self.check(rb.UNCLEAR, "head: one run", OLD, [run()])
 
     def test_the_slow_release_is_known_without_its_tag(self) -> None:
         self.assertRegex(rb.KNOWN_SLOW, "^[0-9a-f]{40}$")
@@ -157,7 +237,94 @@ class Verdict(unittest.TestCase):
         self.assertEqual(rb.not_idle(quiet["phases"]), [])
         busy = run(closed={"others": 5.0}, docked={"others": 3.0})
         busy["problems"] = rb.not_idle(busy["phases"])
-        self.check(3, "5.0 processors", [run(popped_load=SLOW)] * 2, [run(), busy])
+        self.check(rb.VOID, "5.0 processors", OLD, [run(), busy])
+
+
+class Properties(unittest.TestCase):
+    """What holds of the verdict whatever the runs are."""
+
+    def setUp(self) -> None:
+        self.random = random.Random(837)
+
+    def some_run(self, trouble: float) -> dict:
+        """Figures near the limits of the rule, so that every outcome comes up."""
+        pick, changes = self.random, {}
+        for name in rb.PLAN[1:]:
+            changes[name.replace("+", "_")] = one = {}
+            if pick.random() < trouble:
+                one["frames"] = pick.choice((601, 600, 595, 594, 590, 580, 480))
+            if pick.random() < trouble:
+                one["drops"] = pick.choice((0, 1, 2, 3, 10))
+            if pick.random() < trouble:
+                one["underruns"] = pick.choice((0, 1, 2, 3, 10))
+            if pick.random() < trouble / 2:
+                one["looks"] = one["window"] = looks = pick.choice((22, 29, 30, 50))
+                one["racing"] = 0 if name.startswith("plain") else looks
+                one["late"] = pick.choice((0, looks // 2, looks // 2 + 1, looks))
+        return run(**changes)
+
+    def cases(self, count: int = 2500) -> Iterator[tuple[list, list, bool]]:
+        for _ in range(count):
+            trouble = self.random.choice((0.02, 0.1, 0.4))
+            runs = self.random.choice((2, 2, 3))
+            base = [self.some_run(trouble) for _ in range(runs)]
+            if self.random.random() < 0.5:
+                for one in base:
+                    one["phases"]["popped+load"] = phase("popped+load", **SLOW)
+            head = [self.some_run(trouble) for _ in range(runs)]
+            if self.random.random() < 0.1:
+                for one in head:
+                    one["phases"]["popped+load"] = phase("popped+load", **SLOW)
+            if self.random.random() < 0.3:
+                head = [copy.deepcopy(head[0]) for _ in range(runs)]
+            yield base, head, self.random.random() < 0.5
+
+    def test_every_outcome_comes_up(self) -> None:
+        seen = collections.Counter(rb.verdict(*case)[0] for case in self.cases())
+        for word in rb.STATUS:
+            self.assertGreater(seen[word], 5, seen)
+
+    def test_the_order_of_the_runs_does_not_matter(self) -> None:
+        for base, head, known in self.cases():
+            was = rb.verdict(base, head, known)[0]
+            for _ in range(3):
+                self.random.shuffle(base)
+                self.random.shuffle(head)
+                self.assertEqual(rb.verdict(base, head, known)[0], was)
+
+    def test_a_worse_race_never_makes_a_pass(self) -> None:
+        for base, head, known in self.cases():
+            was = rb.verdict(base, head, known)[0]
+            for _ in range(4):
+                worse = copy.deepcopy(head)
+                got = self.random.choice(worse)["phases"][self.random.choice(rb.PLAN[3:])]
+                figure = self.random.choice(("frames", "drops", "underruns", "late"))
+                by = self.random.choice((1, 2, 6, 15, 100))
+                got[figure] = (
+                    max(0, got[figure] - by) if figure == "frames" else (got[figure] or 0) + by
+                )
+                got["late"] = min(got["late"] or 0, got["looks"])
+                now = rb.verdict(base, worse, known)[0]
+                if was != rb.PASS:
+                    self.assertNotEqual(now, rb.PASS, (figure, by, was))
+                head, was = worse, now
+
+    def test_a_worse_plain_game_never_makes_a_pass_of_a_loss(self) -> None:
+        for base, head, known in self.cases():
+            if rb.verdict(base, head, known)[0] != rb.SLOWER:
+                continue
+            # Everything under load is slower by the same amount, in all runs.
+            for one in head:
+                for name, got in one["phases"].items():
+                    if name.endswith("+load"):
+                        got["drops"] += 20
+            self.assertNotEqual(rb.verdict(base, head, known)[0], rb.PASS)
+
+    def test_a_build_is_never_slower_than_itself(self) -> None:
+        for base, _, known in self.cases():
+            same = copy.deepcopy(base)
+            self.random.shuffle(same)
+            self.assertNotEqual(rb.verdict(base, same, known)[0], rb.SLOWER)
 
 
 class Table(unittest.TestCase):
@@ -189,6 +356,11 @@ class Build(unittest.TestCase):
         for option in ("--all", "--since=yesterday", "--git-dir"):
             with self.assertRaises(rb.Refused):
                 rb.resolve(option)
+
+    def test_only_a_hash_is_a_commit(self) -> None:
+        for said in ("", "v3.8.1\n", "a" * 39, "a" * 40 + "\n" + "b" * 40):
+            with mock.patch.object(rb, "git", return_value=said), self.assertRaises(rb.Refused):
+                rb.resolve("x")
 
     def test_what_a_users_shell_says_about_builds_is_left_out(self) -> None:
         user = {
@@ -390,11 +562,20 @@ class Building(unittest.TestCase):
         # A folder git does not know, and one that it knows and that is gone.
         tree.mkdir(parents=True)
         (tree / "rest").touch()
+        (tree.parent / "target").mkdir()
+        (tree.parent / "target/old").touch()
+        self.stand_in("sys.exit(out.parents[1].joinpath('old').exists())")
         self.build()
         next(self.root.glob("target/race-bench/*/built.json")).unlink()
         rb.git("worktree", "add", "--detach", str(tree), self.sha)
         rb.shutil.rmtree(tree)
         self.build()
+
+    def test_a_git_hooks_variables_lead_nowhere_else(self) -> None:
+        other = {n: str(self.top / "other") for n in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+        with mock.patch.dict(os.environ, other):
+            self.assertEqual(rb.resolve("HEAD"), self.sha)
+            self.build()
 
     def test_a_missing_compiler_is_a_refusal(self) -> None:
         (self.top / "bin/rustc").write_text("#!/bin/sh\necho no such toolchain >&2\nexit 1\n")
@@ -450,9 +631,10 @@ class Settings(unittest.TestCase):
         self.assertEqual(rb.settings_from("")["audio"]["volume"], 0.0)
 
     def test_a_file_that_cannot_be_read_is_refused_without_its_content(self) -> None:
-        with self.assertRaises(rb.Refused) as refused:
-            rb.settings_from('[retroachievements]\ntoken = "hunter2\n')
-        self.assertNotIn("hunter2", str(refused.exception))
+        for text in ('[a]\ntoken = "hunter2\n', "[hunter2]\n[hunter2]\n", "a = 1\nhunter2 = [\n"):
+            with self.assertRaisesRegex(rb.Refused, "not a settings file") as refused:
+                rb.settings_from(text)
+            self.assertNotIn("hunter2", str(refused.exception))
 
     def test_the_program_still_says_that_it_refuses_a_file(self) -> None:
         config = rb.ROOT / "crates/rustynes-frontend/src/config.rs"
@@ -742,6 +924,12 @@ class Status(unittest.TestCase):
         bad.write_text('[audio]\nlatency_ms = "x"\ndrc = true\n')
         self.command("--config", str(bad), "--build-only")
         self.assertRegex(self.said.getvalue(), r"Settings taken.*: audio\.drc\n")
+        # Nor is what every run gets anyway said to be the file's.
+        bad.write_text(
+            '[audio]\nvolume = 0.8\nsample_rate = "bad"\n[graphics]\nx = 1\n[input.player1]\n'
+        )
+        self.command("--config", str(bad), "--build-only")
+        self.assertRegex(self.said.getvalue(), r"Settings taken.*: none\n")
         for limit in ("nan", "inf", "-1", "much"):
             with mock.patch.dict(os.environ, {"QUIET_LOAD": limit}):
                 self.assertEqual(self.command(), 2, limit)
@@ -759,7 +947,7 @@ class Status(unittest.TestCase):
             self.assertEqual(self.command(runs=ends), 3, error)
             self.assertIn("NO VERDICT", self.said.getvalue())
         # A figure that is missing, found only when it is judged.
-        broken = run(docked={"seconds": 0})
+        broken = run(docked={"drops": None})
         self.assertEqual(self.command(runs=lambda *_: broken), 3)
         # Another one opened while the last run was going on, of runs that would pass.
         good = self.of(run(popped_load=SLOW), run())
