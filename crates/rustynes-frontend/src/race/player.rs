@@ -53,6 +53,62 @@ pub(super) const fn wrap(d: i32, m: i32) -> i32 {
     (d + m / 2).rem_euclid(m) - m / 2
 }
 
+/// The PPU's scroll starts again after this many pixels, across and down.
+pub(super) const TURN: (i32, i32) = (512, 480);
+/// The most a camera moves in one frame without being a cut to another place.
+const FASTEST: i32 = 32;
+/// Frames with no camera that are a flicker and not a change of scene.
+const FLICKER: u32 = 8;
+
+/// The way of one console's camera, frame by frame.
+///
+/// The PPU's scroll starts again after two screens ([`TURN`]). Across that is 512
+/// pixels, twice what a byte counts, so a byte of the game's memory starts again with
+/// it. Down it is 480, and a byte that counts pixels has 224 then, not 0. The camera is
+/// therefore followed over that seam: going down past 479 it is at 480, going up past 0
+/// at -1. A cut to another place starts from the scroll as it is there.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Way {
+    /// The scroll it last had, and where that was on the way.
+    last: Option<((i32, i32), (i32, i32))>,
+    /// Frames since.
+    blind: u32,
+    cuts: u32,
+}
+
+impl Way {
+    /// Take note of the scroll of the next frame. Returns where that is on the way.
+    pub(super) const fn follow(&mut self, camera: Option<(i32, i32)>) -> Option<(i32, i32)> {
+        let Some(camera) = camera else {
+            self.blind += 1;
+            return None;
+        };
+        let gone = match self.last {
+            None => camera,
+            Some((last, gone)) => {
+                let by = (
+                    wrap(camera.0 - last.0, TURN.0),
+                    wrap(camera.1 - last.1, TURN.1),
+                );
+                if self.blind > FLICKER || by.0.abs() > FASTEST || by.1.abs() > FASTEST {
+                    self.cuts += 1;
+                    camera
+                } else {
+                    (gone.0 + by.0, gone.1 + by.1)
+                }
+            }
+        };
+        self.blind = 0;
+        self.last = Some((camera, gone));
+        Some(gone)
+    }
+
+    /// How many cuts there were.
+    pub(super) const fn cuts(&self) -> u32 {
+        self.cuts
+    }
+}
+
 /// One sprite of the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Sprite {
@@ -167,13 +223,17 @@ impl Axis {
             Source::Byte(at) => peek(at),
             Source::Word { lo, hi, shift } => {
                 let word = u16::from_le_bytes([peek(lo), peek(hi)]);
-                (word >> shift) as u8
+                (word >> u32::from(shift).min(15)) as u8
             }
         }
     }
 
     /// The place on the screen (0 to 255) that `value` means with the camera at
-    /// `camera`.
+    /// `camera`, which was followed over the seams of the scroll ([`Way`]).
+    ///
+    /// A place in the world is the low byte of a count of pixels that starts again at
+    /// 256 and nowhere else. A game that counts its world by screens of 240 lines goes
+    /// from 239 to 0, and is 16 pixels out after each screen the camera has gone.
     pub(super) fn place(self, value: u8, camera: i32) -> i32 {
         let camera = if self.world { camera } else { 0 };
         (i32::from(value) - camera + i32::from(self.offset)) & 255

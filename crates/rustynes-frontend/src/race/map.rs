@@ -382,6 +382,10 @@ impl GhostMap {
         else {
             return None;
         };
+        if parts.is_empty() {
+            // It would not load again.
+            return None;
+        }
         let mut out = format!(
             "format = {MAP_FORMAT}\nrom_sha256 = \"{}\"\nname = {}\n",
             hex::encode(rom),
@@ -722,6 +726,7 @@ mod tests {
         let sha = parse_sha256(HASH).expect("hex");
         let made = GhostMap::of_player(sha, parts);
         assert!(made.draws() && !made.is_fallback() && made.is_found());
+        assert_eq!(GhostMap::of_player(sha, vec![]).to_toml(), None, "nobody");
         let text = made.to_toml().expect("RustyNES's own");
         let read = GhostMap::parse_for(&text, &sha).expect(&text);
         assert!(!read.is_found(), "a file does not say whose it is");

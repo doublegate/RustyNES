@@ -295,7 +295,17 @@ is drawn only when both hold:
   added up, so a ghost two screens ahead is not mistaken for one that is here. After a
   cut to another scene that only one run has made, the next point decides alone.
 - **The two backgrounds agree** where they overlap: nine in ten of the tiles that say
-  anything. Two rooms do not.
+  anything. Two rooms do not. Where they have nothing to compare, such as an empty sky,
+  the ghost is drawn only while neither run has cut to another scene since the start.
+
+The scroll starts again after two screens, 512 pixels across and 480 down. RustyNES
+follows it over that point, so a place in the world (`world = true`) may be the low byte
+of any count of pixels that itself starts again only at 256. That is what the map
+promises down as well as across. Two kinds of game do not keep to it: one that counts its world by
+screens of 240 lines (its byte goes from 239 to 0) is 16 pixels out after each screen the
+camera has gone, and one whose own count goes on over a cut to another scene, where the
+scroll is taken as it is found, may be out by a multiple of 32 after it. Either can cost the
+ghost its place, and then the ghost is hidden or incomplete.
 
 So the ghost is hidden rather than put in the wrong place. The price: in a game that
 draws its enemies as background, or after one run has changed much of the scene, a ghost that is

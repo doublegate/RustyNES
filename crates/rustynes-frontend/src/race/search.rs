@@ -50,7 +50,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::player::{Axis, Follower, Kind, MAX_KINDS, Mark, Part, Source, Sprite, wrap};
+use super::player::{Axis, Follower, Kind, MAX_KINDS, Mark, Part, Source, Sprite, TURN, wrap};
 
 /// Bytes of work RAM.
 pub const RAM: usize = 0x800;
@@ -82,7 +82,8 @@ pub const MIN_TESTS: usize = 8;
 /// What is known of one frame.
 #[derive(Clone, Debug)]
 pub struct Shot {
-    /// The scroll its playfield was drawn with, if it had one.
+    /// Where its camera was, if it had a playfield: the scroll, followed from frame to
+    /// frame over the seams it has (`player::Way`).
     pub camera: Option<(i32, i32)>,
     /// The sprites on the screen.
     pub sprites: Vec<Sprite>,
@@ -126,6 +127,24 @@ pub struct Found {
 }
 
 impl Play {
+    /// Take the cameras of the tests' ends, which are as [`super::camera`] sees them, to
+    /// where the followed camera of the frame they begin at makes them.
+    pub(super) fn follow_ends(&mut self) {
+        for test in &mut self.tests {
+            let Some(from) = self.shots.get(test.at).and_then(|s| s.camera) else {
+                continue;
+            };
+            for end in &mut test.ends {
+                end.camera = end.camera.map(|c| {
+                    (
+                        from.0 + wrap(c.0 - from.0, TURN.0),
+                        from.1 + wrap(c.1 - from.1, TURN.1),
+                    )
+                });
+            }
+        }
+    }
+
     /// Whether it is what the search reads: whole RAM in every shot, sprites of the 64
     /// slots, and tests at frames that are there. [`super::find`] makes no other;
     /// a [`Play`] from anywhere else is asked first.
@@ -211,6 +230,14 @@ fn axis(from: Read, offset: i32) -> Axis {
 /// (`docs/ghost-racing.md`) was measured with this.
 fn camera(shot: &Shot, down: bool) -> i32 {
     shot.camera.map_or(0, |c| if down { c.1 } else { c.0 })
+}
+
+/// How far the camera of `a` is from that of `b` on one axis. The difference is taken
+/// round the scroll's own turn, which is 480 pixels down, before anybody compares it
+/// with a byte.
+fn camera_apart(a: &Shot, b: &Shot, down: bool) -> i32 {
+    let turn = if down { TURN.1 } else { TURN.0 };
+    wrap(camera(a, down) - camera(b, down), turn)
 }
 
 /// The camera as far as `from` needs it.
@@ -348,8 +375,7 @@ impl<'a> Search<'a> {
         if from.2 {
             return i32::from(d);
         }
-        let camera = wrap(camera(ends.0, down) - camera(ends.1, down), 256);
-        wrap(i32::from(d) + camera, 256)
+        wrap(i32::from(d) + camera_apart(ends.0, ends.1, down), 256)
     }
 
     /// The bytes that go the way they are steered, on one axis, best first, with the
@@ -630,8 +656,8 @@ impl<'a> Search<'a> {
             let apart = |(a, b): (usize, usize)| {
                 let (p, q) = (flat[a]?, flat[b]?);
                 let (dx, dy) = (p.0 - q.0, p.1 - q.1);
-                let cx = camera(&ends[a], false) - camera(&ends[b], false);
-                let cy = camera(&ends[a], true) - camera(&ends[b], true);
+                let cx = camera_apart(&ends[a], &ends[b], false);
+                let cy = camera_apart(&ends[a], &ends[b], true);
                 let world = (wrap(dx + cx, 256), wrap(dy + cy, 256));
                 Some((world, (wrap(dx, 256), wrap(dy, 256))))
             };
@@ -923,7 +949,7 @@ fn kinds_by_test(tests: &[Test]) -> (BTreeSet<Kind>, BTreeSet<Kind>) {
             let (Some(ca), Some(cb)) = (a.camera, b.camera) else {
                 continue;
             };
-            let d = (wrap(ca.0 - cb.0, 512), wrap(ca.1 - cb.1, 480));
+            let d = (wrap(ca.0 - cb.0, TURN.0), wrap(ca.1 - cb.1, TURN.1));
             let mut moved: BTreeMap<Kind, bool> = BTreeMap::new();
             for (p, q, d) in [(a, b, d), (b, a, (-d.0, -d.1))] {
                 for s in &p.sprites {
@@ -1414,6 +1440,15 @@ mod tests {
         }
     }
 
+    /// The cameras of `play` as the finder would have followed them.
+    fn follow(play: &mut Play) {
+        let mut way = super::super::player::Way::default();
+        for s in &mut play.shots {
+            s.camera = way.follow(s.camera);
+        }
+        play.follow_ends();
+    }
+
     /// There and back, 0 to `top`.
     fn sway(f: i32, top: i32) -> i32 {
         top - (f % (2 * top) - top).abs()
@@ -1460,6 +1495,86 @@ mod tests {
             )
         };
         assert!(stands(runner, true), "and somebody in that world does");
+    }
+
+    /// The PPU's scroll starts again after 512 pixels across and 480 down, and 480 is
+    /// not a round number of bytes: a step over either seam is as long as any other.
+    #[test]
+    fn a_step_over_the_seam_of_the_scroll_is_a_step() {
+        let went = |down: bool, from: i32, to: i32| {
+            let mut play = on_stage(|_, _| (100, 100, 0));
+            let at = |c: i32| Some(if down { (0, c) } else { (c, 0) });
+            play.tests[0].ends[0].camera = at(to);
+            play.tests[0].ends[1].camera = at(from);
+            Search::new(&play, &|| false).went(0, (0x10, 0, false), down, (0, 1))
+        };
+        for (down, turn) in [(false, 512), (true, 480)] {
+            for (from, to, by) in [
+                (turn - 1, 0, 1),
+                (0, turn - 1, -1),
+                (turn - 20, 10, 30),
+                (10, turn - 20, -30),
+                // The middle is no seam, though it is one of the byte's or the screen's.
+                (239, 240, 1),
+                (240, 239, -1),
+                (256, 255, -1),
+                (200, 230, 30),
+            ] {
+                assert_eq!(went(down, from, to), by, "down {down}: {from} to {to}");
+            }
+        }
+    }
+
+    /// The same for the sprites' own way: somebody who climbs where the scroll starts
+    /// again is borne out by them like anybody else.
+    #[test]
+    fn a_climber_at_the_seam_is_borne_out() {
+        for (down, turn) in [(false, 512), (true, 480)] {
+            for near in [-5, 5, 200] {
+                let mut play = on_stage(|f, by| {
+                    let camera = sway(f, 10) + by * 2 / 3;
+                    (
+                        40 + sway(f, 150) + by / 3,
+                        40 + sway(f, 150) + by + sway(f, 10),
+                        camera,
+                    )
+                });
+                let turned = |s: &mut Shot| {
+                    let q = &mut s.sprites[0];
+                    let (x, _) = s.camera.unwrap();
+                    let c = (wrap(x, 512) + near).rem_euclid(turn);
+                    s.ram[0x10] = s.ram[0x10].wrapping_add(near as u8);
+                    if down {
+                        (q.x, q.y) = (q.y, q.x);
+                    }
+                    s.camera = Some(if down { (0, c) } else { (c, 0) });
+                };
+                play.shots.iter_mut().for_each(turned);
+                for t in &mut play.tests {
+                    if down {
+                        // Up, down and the jump instead of right and left.
+                        let [right, left, none, ..] = t.ends.clone();
+                        t.ends = [none.clone(), none.clone(), left.clone(), right, left, none];
+                    }
+                    t.ends.iter_mut().for_each(turned);
+                }
+                follow(&mut play);
+                let search = Search::new(&play, &|| false);
+                let frames: Vec<usize> = (0..600).collect();
+                let sample: Vec<usize> = frames.iter().copied().step_by(3).collect();
+                let (moves, still) = ((0x10, 0, true), (0, FIXED, false));
+                // Where the scroll was when it was first seen is a part of the offset.
+                let begins = if near < 0 { turn & 255 } else { 0 };
+                let pair = Pair {
+                    x: if down { still } else { moves },
+                    y: if down { moves } else { still },
+                    offset: if down { (96, begins) } else { (begins, 96) },
+                    score: 1.0,
+                };
+                let stands = search.witness(&pair, &frames, &sample).is_some();
+                assert!(stands, "down {down}, {near} from the seam");
+            }
+        }
     }
 
     /// A sprite that is always there is near any byte that hardly moves. The same byte

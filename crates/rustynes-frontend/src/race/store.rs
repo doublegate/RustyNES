@@ -424,10 +424,11 @@ impl RaceStore {
     ///
     /// # Errors
     ///
-    /// The file exists but was refused.
+    /// The file exists but was refused, or the system would not say whether it does.
     pub fn map(&self, rom_sha256: &[u8; 32]) -> Result<Option<GhostMap>, String> {
         let path = self.map_path(rom_sha256);
-        if !path.exists() {
+        // A folder that may not be looked into is not a game without a map.
+        if !path.try_exists().map_err(|e| e.to_string())? {
             return Ok(None);
         }
         let map = load_map(&path, rom_sha256)?;
@@ -952,6 +953,20 @@ mod tests {
         keep(&store, &map(1, 1)).expect("small");
         store.drop_found_map(&ROM).expect("ours");
         assert_eq!(store.map(&ROM), Ok(None));
+    }
+
+    /// Not being able to look is not the same as there being nothing.
+    #[test]
+    fn a_map_that_cannot_be_looked_for_is_not_a_missing_one() {
+        let (_dir, store) = store();
+        assert_eq!(store.map(&ROM), Ok(None), "no folder yet");
+        let maps = store.map_path(&ROM);
+        let maps = maps.parent().expect("in a folder");
+        std::fs::create_dir_all(maps.parent().expect("in the store")).expect("made");
+        std::fs::write(maps, "a file where the folder goes").expect("written");
+        // Windows says that as "not found".
+        #[cfg(unix)]
+        assert!(store.map(&ROM).is_err());
     }
 
     /// Two windows on one data folder: an answer taken back in one is not brought back by

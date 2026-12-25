@@ -20,7 +20,7 @@
 //! a place only up to a multiple of 512 pixels across and 480 down, and says nothing
 //! about which room it is in. Two things settle that (`shift`):
 //!
-//! - **The way there.** `Eye` adds up how far the camera has gone since the race
+//! - **The way there.** `Way` adds up how far the camera has gone since the race
 //!   began. Both runs begin at one point, so while neither has cut to somewhere else
 //!   more often than the other, 512 apart is told from 0 apart.
 //! - **The background.** Where the two pictures overlap they must show the same
@@ -36,14 +36,8 @@ use std::collections::BTreeMap;
 use rustynes_core::Nes;
 use rustynes_core::rustynes_ppu::{LineScroll, SpriteOwnerFrame};
 
-use super::player::wrap;
+use super::player::{TURN, Way, wrap};
 
-/// The PPU's scroll starts again after this many pixels, across and down.
-const TURN: (i32, i32) = (512, 480);
-/// The most a camera moves in one frame without being a cut to another place.
-const FASTEST: i32 = 32;
-/// Frames with no camera that are a flicker and not a change of scene.
-const FLICKER: u32 = 8;
 /// Of the 116 lines asked, how many must agree on a scroll.
 const ENOUGH_LINES: usize = 40;
 /// Tiles a screen can show part of, across and down.
@@ -101,40 +95,10 @@ pub(super) struct View {
 /// Follows one console's camera.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Eye {
-    /// The camera it last had, and how far it had gone.
-    last: Option<((i32, i32), (i32, i32))>,
-    /// Frames since.
-    blind: u32,
-    cuts: u32,
+    way: Way,
 }
 
 impl Eye {
-    /// Take note of the camera of the next frame. Returns how far it has gone.
-    const fn follow(&mut self, camera: Option<(i32, i32)>) -> Option<(i32, i32)> {
-        let Some(camera) = camera else {
-            self.blind += 1;
-            return None;
-        };
-        let gone = match self.last {
-            None => camera,
-            Some((last, gone)) => {
-                let by = (
-                    wrap(camera.0 - last.0, TURN.0),
-                    wrap(camera.1 - last.1, TURN.1),
-                );
-                if self.blind > FLICKER || by.0.abs() > FASTEST || by.1.abs() > FASTEST {
-                    self.cuts += 1;
-                    camera
-                } else {
-                    (gone.0 + by.0, gone.1 + by.1)
-                }
-            }
-        };
-        self.blind = 0;
-        self.last = Some((camera, gone));
-        Some(gone)
-    }
-
     /// Look at the frame `nes` just ran, with its sprite-owner capture armed. `None`
     /// when it had no playfield.
     pub(super) fn look(&mut self, nes: &mut Nes) -> Option<View> {
@@ -153,7 +117,7 @@ impl Eye {
                 rows |= u32::from(own == Some(camera)) << r;
             }
         }
-        let gone = self.follow(camera)?;
+        let gone = self.way.follow(camera)?;
         let camera = camera?;
         let mut tiles = Vec::with_capacity(ROWS * COLS);
         for r in 0..ROWS as i32 {
@@ -167,7 +131,7 @@ impl Eye {
         Some(View {
             camera,
             gone,
-            cuts: self.cuts,
+            cuts: self.way.cuts(),
             tiles: tiles.into(),
             rows,
         })
@@ -184,9 +148,9 @@ enum Backgrounds {
 }
 
 impl View {
-    /// The place of the picture's top left ([`camera_of`]).
-    pub(super) const fn camera(&self) -> (i32, i32) {
-        self.camera
+    /// The place of the picture's top left as it was followed ([`Way`]).
+    pub(super) const fn gone(&self) -> (i32, i32) {
+        self.gone
     }
 
     /// The tile that fills its playfield, which says nothing about where it is.
@@ -261,7 +225,9 @@ pub(super) fn shift(ghost: &View, player: &View) -> Option<(i32, i32)> {
     }
     match ghost.compare(player, by) {
         Backgrounds::Same => Some(by),
-        Backgrounds::Silent if together => Some(by),
+        // Nothing to compare. Two runs that never cut are still in the one place they
+        // began in; as many cuts in both may be two doors to two rooms.
+        Backgrounds::Silent if ghost.cuts == 0 && player.cuts == 0 => Some(by),
         _ => None,
     }
 }
@@ -321,23 +287,28 @@ mod tests {
     /// How far the camera has gone does not start again with the scroll.
     #[test]
     fn a_walk_across_many_screens_adds_up() {
-        let mut eye = Eye::default();
+        let mut eye = Way::default();
         for x in (0..2000).step_by(8) {
             assert_eq!(eye.follow(Some((x % 512, x % 480))), Some((x, x)));
         }
-        assert_eq!(eye.cuts, 0);
+        // And back up past where it began.
+        for y in (-600..1992).rev().step_by(8) {
+            let scroll = Some((1992 % 512, i32::rem_euclid(y, 480)));
+            assert_eq!(eye.follow(scroll), Some((1992, y)));
+        }
+        assert_eq!(eye.cuts(), 0);
     }
 
     #[test]
     fn a_leap_and_a_long_dark_are_cuts() {
         let after = |by: (i32, i32), dark: u32| {
-            let mut eye = Eye::default();
+            let mut eye = Way::default();
             eye.follow(Some((100, 100)));
             eye.follow(Some((110, 100)));
             for _ in 0..dark {
                 assert_eq!(eye.follow(None), None);
             }
-            (eye.follow(Some((110 + by.0, 100 + by.1))), eye.cuts)
+            (eye.follow(Some((110 + by.0, 100 + by.1))), eye.cuts())
         };
         assert_eq!(after((32, -32), 0), (Some((142, 68)), 0));
         assert_eq!(after((33, 0), 0), (Some((143, 100)), 1));
@@ -442,21 +413,23 @@ mod tests {
         assert_eq!(changed(110), None);
     }
 
-    /// An empty sky says nothing. It is believed only of two that have been the same
-    /// way.
+    /// An empty sky says nothing. It is believed only of two that never left where the
+    /// race began: after as many cuts each they may have gone through different doors.
     #[test]
     fn an_empty_background_leaves_it_to_the_way_there() {
         let sky = |stars: i32| move |x: i32, y: i32| u8::from(y == 5 && (0..stars).contains(&x));
         let see = |stars, x, cuts| view(sky(stars), (x, 0), cuts, 0..30);
-        assert_eq!(shift(&see(23, 0, 1), &see(23, 0, 1)), Some((0, 0)));
-        assert_eq!(shift(&see(23, 0, 1), &see(23, 0, 2)), None);
+        assert_eq!(shift(&see(23, 0, 0), &see(23, 0, 0)), Some((0, 0)));
+        for (ghost, player) in [(1, 1), (0, 1), (1, 0), (1, 2)] {
+            assert_eq!(shift(&see(23, 0, ghost), &see(23, 0, player)), None);
+        }
         assert_eq!(
             shift(&see(24, 0, 1), &see(24, 0, 2)),
             Some((0, 0)),
             "enough"
         );
-        assert_eq!(shift(&see(24, 0, 1), &see(0, 0, 1)), None, "and it differs");
-        let plain = |tile: u8| view(move |_, _| tile, (0, 0), 1, 0..30);
+        assert_eq!(shift(&see(24, 0, 0), &see(0, 0, 0)), None, "and it differs");
+        let plain = |tile: u8| view(move |_, _| tile, (0, 0), 0, 0..30);
         assert_eq!(shift(&plain(1), &plain(1)), Some((0, 0)));
         assert_eq!(shift(&plain(1), &plain(2)), None, "sky and rock");
         // The end of the sky, seen from both sides of it: the player sees mostly rock,

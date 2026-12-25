@@ -293,6 +293,10 @@ impl App {
                 self.race_ui.worker.forget();
                 self.race_ui.waiting = None;
                 self.race_ui.message.clear();
+                // And another window may have answered for this game meanwhile.
+                if let (Some(rom), Some(store)) = (rom, self.race_store()) {
+                    self.race_ui.read_map(&store, &rom);
+                }
             }
             return;
         }
@@ -309,13 +313,7 @@ impl App {
         let (Some(rom), Some(store)) = (rom, self.race_store()) else {
             return;
         };
-        match store.map(&rom) {
-            Ok(map) => {
-                self.race_ui.map = map.map(Arc::new);
-                self.race_ui.find.saved = self.race_ui.found_map().cloned();
-            }
-            Err(e) => self.race_ui.message = format!("The ghost map was refused: {e}"),
-        }
+        self.race_ui.read_map(&store, &rom);
         self.race_reload();
     }
 

@@ -74,7 +74,8 @@ leave_out() {
 results() {
   local out=$1 n failed=0
   wait
-  for n in "${ran[@]}"; do
+  # An empty array is an unset one to Bash before 4.4.
+  for n in ${ran[@]+"${ran[@]}"}; do
     cat "$out/$n.txt"
     if [ -e "$out/$n.failed" ]; then
       failed=$((failed + 1))

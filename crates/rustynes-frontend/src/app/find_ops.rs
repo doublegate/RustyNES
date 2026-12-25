@@ -22,7 +22,7 @@ use crate::race::GhostRun;
 use crate::race::find::{Candidate, Finder};
 use crate::race::map::GhostMap;
 use crate::race::player::{self, Part};
-use crate::race::store::RaceStore;
+use crate::race::store::{KeptRun, RaceStore};
 
 /// Why a search cannot start: there is nothing to search.
 const NO_RECORDING: &str = "Record a run of this game first, and end it.";
@@ -105,6 +105,21 @@ impl RaceUi {
     /// The map in use, if `RustyNES` made it from an answer.
     pub(super) fn found_map(&self) -> Option<&Arc<GhostMap>> {
         self.map.as_ref().filter(|m| m.is_found())
+    }
+
+    /// Read the game's map from the disk. It is used unless the player loaded one of
+    /// their own; the saved answer is known either way.
+    pub(super) fn read_map(&mut self, store: &RaceStore, rom: &[u8; 32]) {
+        match store.map(rom) {
+            Ok(map) => {
+                let map = map.map(Arc::new);
+                self.find.saved = map.as_ref().filter(|m| m.is_found()).cloned();
+                if self.map.as_ref().is_none_or(|m| m.is_found()) {
+                    self.map = map;
+                }
+            }
+            Err(e) => self.message = format!("The ghost map was refused: {e}"),
+        }
     }
 
     /// Whether there is an answer to take back: the map in use, or one on the disk behind
@@ -233,16 +248,34 @@ impl RaceUi {
     }
 }
 
+/// The first of the runs on the disk that could be read, or why the first could not.
+fn first_that_loads<T>(kept: impl Iterator<Item = Result<T, String>>) -> Result<T, String> {
+    let mut why = None;
+    for run in kept {
+        match run {
+            Ok(run) => return Ok(run),
+            Err(e) => _ = why.get_or_insert(e),
+        }
+    }
+    Err(why.map_or_else(
+        || NO_RECORDING.to_string(),
+        |e| format!("No saved run of this game can be read: {e}"),
+    ))
+}
+
 impl App {
     /// The recording to search: of the ghost that was not drawn, else of the last run.
-    fn find_recording(&self) -> Option<GhostRun> {
+    fn find_recording(&self) -> Result<GhostRun, String> {
         let recent = {
             let emu = self.emu.lock();
             let ghost = emu.race.setup().and_then(|s| s.ghost.clone());
             ghost.or_else(|| emu.race.last().map(crate::race::RaceResult::as_ghost))
         };
         // From the disk, without the lock.
-        recent.or_else(|| self.race_ui.kept.iter().find_map(|k| k.load().ok()))
+        recent.map_or_else(
+            || first_that_loads(self.race_ui.kept.iter().map(KeptRun::load)),
+            Ok,
+        )
     }
 
     /// Act on one request.
@@ -289,7 +322,7 @@ impl App {
             Some(map) if map.is_found() => map.parts().to_vec(),
             Some(_) => return Err("This game has a ghost map of your own already".to_string()),
         };
-        let run = self.find_recording().ok_or(NO_RECORDING)?;
+        let run = self.find_recording()?;
         let proxy = self.event_proxy.clone();
         let wake = move || {
             if let Some(p) = proxy {
@@ -507,6 +540,51 @@ mod tests {
         ui.map = Some(Arc::new(own.clone()));
         ui.find_not_me(Some(&store), Some(&race));
         assert_eq!(ui.map.as_deref(), Some(&own));
+    }
+
+    /// Two windows on one data folder: loading the game again brings in what the other
+    /// saved, as the message about it says, and leaves a map the player loaded alone.
+    #[test]
+    fn loading_the_game_again_reads_the_answer_again() {
+        let (_dir, store, mut ui) = asked();
+        let (_, _, mut other) = asked();
+        ui.find_yes(Some(&store)).expect("said");
+        let refused = other.find_yes(Some(&store)).expect("said");
+        assert!(refused.contains("load the game again"), "{refused}");
+        other.read_map(&store, &ROM);
+        assert_eq!(other.map.as_deref(), saved(&store).as_ref());
+        assert_eq!(other.find.saved, other.map);
+        let found = vec![candidate(0x40, 0)];
+        other.find.asking = Asking::new(found);
+        other.find_yes(Some(&store)).expect("said");
+        assert_eq!(
+            other.map.as_deref(),
+            saved(&store).as_ref(),
+            "and it is kept"
+        );
+
+        let own = Arc::new(GhostMap::whole_screen());
+        ui.map = Some(Arc::clone(&own));
+        ui.read_map(&store, &ROM);
+        assert_eq!(ui.map, Some(own));
+        assert_eq!(ui.find.saved, other.find.saved);
+        store.drop_found_map(&ROM).expect("ours");
+        other.read_map(&store, &ROM);
+        assert_eq!((other.map, other.find.saved), (None, None));
+    }
+
+    /// Runs that are there and cannot be read are not runs still to be recorded.
+    #[test]
+    fn a_run_that_cannot_be_read_says_so() {
+        let read = |kept: &[Result<u8, &str>]| {
+            first_that_loads(kept.iter().map(|k| k.map_err(String::from)))
+        };
+        assert_eq!(read(&[]), Err(NO_RECORDING.to_string()));
+        assert_eq!(read(&[Err("damaged"), Ok(7), Ok(8)]), Ok(7));
+        assert_eq!(
+            read(&[Err("damaged"), Err("too new")]),
+            Err("No saved run of this game can be read: damaged".to_string())
+        );
     }
 
     #[test]

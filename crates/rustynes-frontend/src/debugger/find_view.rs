@@ -190,7 +190,9 @@ impl FindPanel {
             }
         }
         if !matches!(view, FindView::Asking { .. }) {
+            // With them goes the window's hold on the context they were made in.
             self.shown.clear();
+            self.home = None;
         }
         ask
     }
@@ -535,6 +537,7 @@ mod tests {
         );
         look(&other, &mut panel, &FindView::Hidden, 420.0, None);
         assert_eq!(panel.shown.len(), 0);
+        assert!(panel.home.is_none(), "nor is the window kept");
     }
 
     /// The last button is at the same place in the first question and the last.

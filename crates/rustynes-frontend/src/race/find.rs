@@ -42,7 +42,7 @@ use rustynes_core::{Buttons, FrameInput, Movie, Nes, StartPoint};
 
 use super::GhostRun;
 use super::camera::camera_of;
-use super::player::{Part, Sprite};
+use super::player::{Part, Sprite, Way};
 use super::record::state_hash;
 use super::search::{self, Play, Shot, Test};
 
@@ -261,12 +261,13 @@ impl Played {
     }
 
     /// Up to [`PICTURES`] frames in which `marks` shows somebody, spread over all there
-    /// are.
+    /// are. A frame that `marks` does not reach shows nobody.
     #[must_use]
     pub fn pictures_of(&self, marks: &[u64]) -> Vec<Picture> {
         let outlined = |(n, rgb): &(usize, Arc<[u8]>)| {
-            let tall = if self.tall[*n] { 16 } else { 8 };
-            let outline = search::outline(&self.play.shots[*n].sprites, marks[*n], tall)?;
+            let tall = if *self.tall.get(*n)? { 16 } else { 8 };
+            let sprites = &self.play.shots.get(*n)?.sprites;
+            let outline = search::outline(sprites, *marks.get(*n)?, tall)?;
             Some(Picture {
                 frame: self.from + n,
                 rgb: Arc::clone(rgb),
@@ -353,11 +354,22 @@ fn try_buttons(
 
 /// Play `run` and try the buttons on the way, with `helpers` helpers.
 fn play(rom: &[u8], run: &GhostRun, job: &Job, helpers: usize) -> Result<Played, Stop> {
-    let movie = &run.movie;
-    super::replayable(movie)?;
-    let plan = Plan::new(movie).ok_or(
+    super::replayable(&run.movie)?;
+    let plan = Plan::new(&run.movie).ok_or(
         "The recording is too short to search: play for at least five seconds, better a minute",
     )?;
+    play_by(plan, rom, run, job, helpers)
+}
+
+/// [`play`] the part of `run` that `plan` says.
+fn play_by(
+    plan: Plan,
+    rom: &[u8],
+    run: &GhostRun,
+    job: &Job,
+    helpers: usize,
+) -> Result<Played, Stop> {
+    let movie = &run.movie;
     job.work.store(plan.work() as u32, Ordering::Relaxed);
     let nes = console(rom, movie)?;
     let others = (0..helpers).map(|_| console(rom, movie));
@@ -385,6 +397,7 @@ fn play(rom: &[u8], run: &GhostRun, job: &Job, helpers: usize) -> Result<Played,
         tests.retain(|t| t.at < played.play.shots.len());
         tests.sort_by_key(|t| t.at);
         played.play.tests = tests;
+        played.play.follow_ends();
         Ok(played)
     })
 }
@@ -409,6 +422,8 @@ fn play_through(
         pictures: Vec::new(),
     };
     let mut audio = Vec::new();
+    // Followed from the first frame, as the ghost of a race follows it.
+    let mut way = Way::default();
     // Frames known to play back as they were recorded, and those that a checkpoint has
     // said so of.
     let (mut good, mut confirmed) = (plan.end, 0);
@@ -423,10 +438,11 @@ fn play_through(
             moments.send(moment).map_err(|_| "The search failed")?;
         }
         let tall = nes.ppu_snapshot().sprite_size_16;
-        let Some(shot) = run_one(&mut nes, input, &mut audio) else {
+        let Some(mut shot) = run_one(&mut nes, input, &mut audio) else {
             good = f;
             break;
         };
+        shot.camera = way.follow(shot.camera);
         if f >= from {
             p.play.shots.push(shot);
             p.tall.push(tall);
@@ -514,8 +530,10 @@ impl Finder {
                     Err(Stop::Why(why)) => Err(why),
                     Err(Stop::Cancelled) => return,
                 };
-                let _ = send.send(answer);
-                wake();
+                // Nobody to wake when the search was dropped meanwhile.
+                if send.send(answer).is_ok() {
+                    wake();
+                }
             })
             .map_err(|e| format!("The search could not be started: {e}"))?;
         Ok(Self { job, answer })
@@ -583,6 +601,43 @@ mod tests {
         GhostRun {
             movie: Arc::new(movie),
             record: None,
+        }
+    }
+
+    /// The camera is followed from the first frame of the recording, as a ghost's is, and
+    /// not from the first that is searched; and the futures belong to that same camera.
+    #[test]
+    fn the_camera_is_followed_from_the_start() {
+        let rom = super::super::tests::climbing_rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![FrameInput::default(); 500];
+        let run = GhostRun {
+            movie: Arc::new(movie),
+            record: None,
+        };
+        let plan = Plan {
+            first: 200,
+            end: 500,
+            every: 100,
+        };
+        let Ok(played) = play_by(plan, &rom, &run, &Job::default(), 2) else {
+            panic!("it plays");
+        };
+        let y = |s: &Shot| s.camera.expect("a playfield").1;
+        // Up to frame 180 it has been over the seam and past the top once more.
+        assert!((-300..-100).contains(&y(&played.play.shots[0])));
+        for (i, s) in played.play.shots.windows(2).enumerate() {
+            // Now and then the game misses a vertical blank.
+            assert!([0, -4].contains(&(y(&s[1]) - y(&s[0]))), "after {i}");
+        }
+        assert!(y(played.play.shots.last().expect("many")) < -1000);
+        assert_eq!(played.play.tests.len(), 3);
+        for t in &played.play.tests {
+            let from = y(&played.play.shots[t.at]);
+            for end in &t.ends {
+                assert!((from - 64..from - 48).contains(&y(end)), "at {}", t.at);
+            }
         }
     }
 

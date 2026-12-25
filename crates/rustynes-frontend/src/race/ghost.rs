@@ -274,7 +274,7 @@ impl Console {
         let slots = ram.map_or(0, |ram| {
             // Where the camera was: by the map, or else as it was just seen.
             let camera = if self.map.has_seen_camera() {
-                view.as_ref().map(View::camera)
+                view.as_ref().map(View::gone)
             } else {
                 Some(ram.camera)
             };
@@ -898,6 +898,31 @@ mod tests {
         };
         assert_eq!(drawn("[camera]\nx = [0x12]\n"), 256);
         assert_eq!(drawn(""), 0, "by the scroll, which is 0");
+    }
+
+    /// The scroll starts again every 480 pixels and a byte every 256. The player is not
+    /// lost there, nor does the place it is looked for in jump.
+    #[test]
+    fn a_climber_is_not_lost_where_the_scroll_starts_again() {
+        let rom = super::super::tests::climbing_rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 500];
+        let text = format!(
+            "format = 2\nrom_sha256 = \"{}\"\n[[player]]\nx = {{ offset = 100 }}\n\
+             y = {{ ram = [0x10], world = true, offset = 68 }}\ncertain = [[1, 0]]\n",
+            hex::encode(nes.rom_sha256())
+        );
+        let map = Arc::new(GhostMap::parse(&text).expect("valid"));
+        let mut console = Console::new(&rom, Arc::new(movie), None, map).expect("stands");
+        let mut drawn = Vec::new();
+        while drawn.len() < 500 {
+            let frames = console.block(Overlay::default).frames;
+            drawn.extend(frames.iter().map(|f| f.overlay.pixels.len()));
+        }
+        // From the frame there is a picture: four turns of the scroll. It is first seen
+        // at 476, with 252 in the byte and the sprite on line 100.
+        assert_eq!(drawn[10..500], [64; 490]);
     }
 
     /// Which sprite drew a pixel is asked of the PPU, not worked out from what the
