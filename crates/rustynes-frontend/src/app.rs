@@ -11706,6 +11706,9 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn run_after_ui(&mut self) {
         use crate::after_ui::{Choosers, forget_outcomes, is_queued, is_unsettled, run, settle};
+        // An answer in the Ghost Race window saves or removes a file as well. It needs
+        // more than the panels, so it is not in the queue, but its time is the same.
+        self.race_settle_answer();
         // Nobody would be there to answer one.
         let choosers = if self.should_exit {
             Choosers::Drop
@@ -14168,6 +14171,8 @@ fn refuse_movie_in_netplay() {
 }
 
 // v3.8.0 (`T-GHOST-RACE`) — the ghost-race handlers, kept out of this file.
+#[cfg(not(target_arch = "wasm32"))]
+mod find_ops;
 #[cfg(not(target_arch = "wasm32"))]
 mod race_ops;
 
