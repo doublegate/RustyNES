@@ -182,10 +182,6 @@ impl Mapper for Inl31 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -370,10 +366,6 @@ impl Mapper for MagicFloor218 {
 
     fn cpu_write(&mut self, _addr: u16, _value: u8) {}
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -528,10 +520,6 @@ impl Mapper for Cufrom29 {
             self.chr_bank = value & 0x03;
             self.prg_bank = (value >> 2) & 0x07;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -761,10 +749,6 @@ impl Mapper for Gtrom111 {
                 self.dirty = true;
             }
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1082,10 +1066,6 @@ impl Mapper for Action53M28 {
             },
             _ => {}
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1526,10 +1506,6 @@ impl Mapper for Unrom512M30 {
             // whole $8000-$FFFF range, with bus conflicts.
             self.write_latch(addr, value);
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

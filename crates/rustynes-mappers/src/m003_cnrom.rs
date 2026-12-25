@@ -130,10 +130,6 @@ impl Mapper for CnRom {
         u32::try_from(self.chr_bank_offset + usize::from(addr & 0x1FFF)).ok()
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {

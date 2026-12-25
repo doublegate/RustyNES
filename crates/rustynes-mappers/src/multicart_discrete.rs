@@ -259,10 +259,6 @@ impl Mapper for Multicart15 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -446,10 +442,6 @@ impl Mapper for Multicart61 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -618,10 +610,6 @@ impl Mapper for Multicart62 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -762,10 +750,6 @@ impl Mapper for Multicart200 {
             self.bank = (addr & 0x07) as u8;
             self.horizontal_mirroring = (addr & 0x08) != 0;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -942,10 +926,6 @@ impl Mapper for Multicart201 {
             self.prg_bank = (addr & 0x03) as u8;
             self.chr_bank = (addr & 0x07) as u8;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1147,10 +1127,6 @@ impl Mapper for Multicart202 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -1332,10 +1308,6 @@ impl Mapper for Multicart203 {
             self.prg_bank = (value >> 2) & 0x3F;
             self.chr_bank = value & 0x03;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1539,10 +1511,6 @@ impl Mapper for Multicart212 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -1723,10 +1691,6 @@ impl Mapper for Multicart213 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -1903,10 +1867,6 @@ impl Mapper for Multicart214 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -2071,10 +2031,6 @@ impl Mapper for Multicart58 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -2216,10 +2172,6 @@ impl Mapper for Multicart60 {
 
     fn cpu_write(&mut self, _addr: u16, _value: u8) {}
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -2352,10 +2304,6 @@ impl Mapper for Multicart231 {
             self.prg_bank1 = prg_bank;
             self.horizontal_mirroring = (addr & 0x80) != 0;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -2537,10 +2485,6 @@ impl Mapper for Maxi15M234 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -2719,10 +2663,6 @@ impl Mapper for Multicart225 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -2893,10 +2833,6 @@ impl Mapper for Multicart226 {
             0x8000..=0xFFFF => self.reg1 = value,
             _ => {}
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -3112,10 +3048,6 @@ impl Mapper for Multicart227 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -3295,10 +3227,6 @@ impl Mapper for Multicart229 {
             self.chr_bank = (addr & 0x0F) as u8;
             self.horizontal_mirroring = (addr & 0x20) != 0;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -3495,10 +3423,6 @@ impl Mapper for Multicart233 {
         self.prg_bank = value & 0x1F;
         self.mode_16k = (value & 0x20) != 0;
         self.mirror_mode = (value >> 6) & 0x03;
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -3871,10 +3795,6 @@ impl Mapper for DiscreteMapper {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -4121,10 +4041,6 @@ impl Mapper for Bmc204 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -4317,10 +4233,6 @@ impl Mapper for Bmc11160 {
         if addr >= 0x8000 {
             self.write_reg(value);
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

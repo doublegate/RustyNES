@@ -134,10 +134,6 @@ impl Mapper for Un1rom94 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {

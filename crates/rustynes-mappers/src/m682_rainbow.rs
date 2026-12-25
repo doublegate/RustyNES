@@ -1540,10 +1540,6 @@ impl Mapper for Rainbow {
         (addr == 0x4011 && self.audio_out & 0x04 != 0).then(|| self.audio_sum() << 1)
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         match addr & 0x3FFF {
             0x0000..=0x1FFF => self.bg_pattern(addr),

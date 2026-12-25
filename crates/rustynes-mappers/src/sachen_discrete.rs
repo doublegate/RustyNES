@@ -143,10 +143,6 @@ impl Mapper for Sachen133 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -283,10 +279,6 @@ impl Mapper for Sachen145 {
         if (0x4100..=0x7FFF).contains(&addr) && (addr & 0x4100) == 0x4100 {
             self.chr_bank = (value >> 7) & 0x01;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -430,10 +422,6 @@ impl Mapper for Sachen146 {
         {
             self.apply(value);
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -681,10 +669,6 @@ impl Mapper for Sachen3018M147 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -875,10 +859,6 @@ impl Mapper for Sachen148 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -1040,10 +1020,6 @@ impl Mapper for Sachen149 {
             let effective = value & self.read_prg(addr);
             self.chr_bank = (effective >> 7) & 0x01;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1330,10 +1306,6 @@ impl Mapper for Sachen150 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -1548,10 +1520,6 @@ impl Mapper for SachenTca01M143 {
     }
 
     fn cpu_write(&mut self, _addr: u16, _value: u8) {}
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;

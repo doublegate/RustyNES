@@ -442,7 +442,13 @@ pub trait Mapper: Send {
 
     /// Read a byte from the PPU address space `$0000-$3FFF` (pattern table
     /// + nametable mirror window). Used as the BG-side / generic fetch path.
-    fn ppu_read(&mut self, addr: u16) -> u8;
+    ///
+    /// Default (v3.8.2): [`Mapper::ppu_peek`], for a board on which a read does
+    /// nothing but answer. One with a latch the read flips or a counter it clocks
+    /// writes its own.
+    fn ppu_read(&mut self, addr: u16) -> u8 {
+        self.ppu_peek(addr)
+    }
 
     /// Read a PPU byte (`$0000-$3FFF`) without side effects, for the
     /// debugger and other inspection.

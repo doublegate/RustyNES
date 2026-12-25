@@ -189,10 +189,6 @@ impl Mapper for Waixing242 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -368,10 +364,6 @@ impl Mapper for WaixingFs304M162 {
             let idx = ((addr >> 8) & 0x03) as usize;
             self.regs[idx] = value;
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -573,10 +565,6 @@ impl Mapper for Waixing178 {
             0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize] = value,
             _ => {}
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -797,10 +785,6 @@ impl Mapper for Waixing253 {
                 _ => {}
             }
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

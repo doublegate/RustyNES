@@ -172,10 +172,6 @@ impl Mapper for Ntdec63 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -337,10 +333,6 @@ impl Mapper for Ntdec174 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -487,10 +479,6 @@ impl Mapper for Ntdec2722M40 {
             0xE000..=0xFFFF => self.switch_bank = value & 0x07,
             _ => {}
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -668,10 +656,6 @@ impl Mapper for Ntdec81 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -832,10 +816,6 @@ impl Mapper for NtdecAsder112 {
             0xE000 => self.horizontal_mirroring = (value & 0x01) != 0,
             _ => {}
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1013,10 +993,6 @@ impl Mapper for NtdecTc112 {
                 _ => self.prg0 = value as usize,
             }
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -1241,10 +1217,6 @@ impl Mapper for NtdecN625092 {
             }
             _ => {}
         }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
