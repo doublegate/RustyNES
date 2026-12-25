@@ -36,7 +36,8 @@
 #
 # ## Usage
 #
-#   scripts/perf/ab_check.sh                        # working tree vs HEAD
+#   scripts/perf/ab_check.sh                        # working tree vs HEAD, all three sets
+#   scripts/perf/ab_check.sh --set shipped           # one set (core, shipped, frontend)
 #   scripts/perf/ab_check.sh --base HEAD~1
 #   scripts/perf/ab_check.sh --features ppu-idle-line-fast   # flag A/B, same tree
 #   scripts/perf/ab_check.sh --both-features debug-hooks     # both sides as the frontend builds the core (v3.8.1)
@@ -44,6 +45,29 @@
 #   scripts/perf/ab_check.sh --target snapshot_restore --bench vs_dual   # another bench target
 #   scripts/perf/ab_check.sh --package rustynes-apu --target apu_throughput  # another crate (v3.2.0)
 #   AB_MEASUREMENT_TIME=20 scripts/perf/ab_check.sh          # tighter intervals
+#
+# ## What it measures (v3.8.2, S3.2)
+#
+# Three builds are shipped, and without an option this measures all of them:
+#
+#   core      `rustynes-core/full_frame` with the default features: the libretro
+#             core and every headless tool.
+#   shipped   the same benches with `hd-pack` and `debug-hooks`: how the desktop
+#             and mobile apps build the core.
+#   frontend  `rustynes-frontend/frame_turn` with `full`: a turn of the desktop's
+#             emulation thread plain, with run-ahead and in a race, and the
+#             ghost's own thread (ADR 0056).
+#
+# Until v3.8.2 only `core` was, so work behind a feature the apps switch on, or
+# anywhere in the frontend, could be adopted or rejected on a number that did not
+# contain it. The frontend set is the slow one: two builds of the whole program
+# with the release profile, a quarter of an hour each or more.
+#
+# `--set` picks one. `--bench FILTER` alone measures the sets that have a row the
+# filter (criterion's: a regular expression, anywhere in the name) matches; one
+# that matches no row anywhere is refused, and a set that ran none is an error, not
+# a silent success. Any of `--package`, `--target`, `--features` and
+# `--both-features` describes a single measurement of its own, as before.
 #
 # CPU pinning (`taskset`) is applied when available: measured on this project's
 # host it took robust CV from 2.73% to 1.95%, which narrows every confidence
@@ -78,6 +102,9 @@ FEATURES=""
 # core section).
 BOTH_FEATURES=""
 BENCH_FILTER=""
+SET=""
+# Set by an option that describes a measurement of its own (see "What it measures").
+OWN=0
 # The criterion bench TARGET (a `[[bench]]` in rustynes-core). `full_frame` is
 # the frame-cost workloads the adoption rule was written for. Until v2.9.1 it
 # was the only target this script could run, which is why v2.9.0 could record
@@ -93,18 +120,48 @@ WARMUP="${AB_WARMUP_TIME:-2}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --base) BASE_REF="$2"; shift 2 ;;
-        --features) FEATURES="$2"; shift 2 ;;
-        --both-features) BOTH_FEATURES="$2"; shift 2 ;;
+        --set) SET="$2"; shift 2 ;;
+        --features) FEATURES="$2"; OWN=1; shift 2 ;;
+        --both-features) BOTH_FEATURES="$2"; OWN=1; shift 2 ;;
         --bench) BENCH_FILTER="$2"; shift 2 ;;
-        --target) BENCH_TARGET="$2"; shift 2 ;;
-        --package) BENCH_PACKAGE="$2"; shift 2 ;;
-        -h|--help) sed -n '2,60p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --target) BENCH_TARGET="$2"; OWN=1; shift 2 ;;
+        --package) BENCH_PACKAGE="$2"; OWN=1; shift 2 ;;
+        -h|--help) sed -n '2,/^set -euo/{/^#/p;}' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
-both_args=()
-[[ -n "${BOTH_FEATURES}" ]] && both_args+=(--features "${BOTH_FEATURES}")
+if [[ -n "${SET}" && "${OWN}" == 1 ]]; then
+    echo "--set names a whole measurement; it does not go with --package, --target, --features or --both-features" >&2
+    exit 2
+fi
+# The rows of a set, as criterion names them, read from the bench that has them.
+set_rows() {
+    local prefix="" bench=crates/rustynes-core/benches/full_frame.rs
+    if [[ "$1" == frontend ]]; then
+        prefix="frontend/"
+        bench=crates/rustynes-frontend/benches/frame_turn.rs
+    fi
+    sed -nE "s|.*bench_function\\(\"([^\"]+)\".*|${prefix}\\1|p" "${bench}"
+}
+SETS=()
+case "${SET}" in
+    "") if [[ "${OWN}" == 1 ]]; then SETS=(own); elif [[ -z "${BENCH_FILTER}" ]]; then SETS=(core shipped frontend)
+        else
+            # Do not spend half an hour building a bench without such a row.
+            for name in core shipped frontend; do
+                if grep -qE -- "${BENCH_FILTER}" <<<"$(set_rows "${name}")"; then SETS+=("${name}"); fi
+            done
+            if [[ ${#SETS[@]} == 0 ]]; then
+                echo "FAIL: --bench '${BENCH_FILTER}' matches no row of any set; nothing was measured. The rows:" >&2
+                { set_rows core; set_rows frontend; } | sed 's/^/    /' >&2
+                exit 2
+            fi
+        fi ;;
+    core|shipped|frontend) SETS=("${SET}") ;;
+    *) echo "unknown set: ${SET} (core, shipped or frontend)" >&2; exit 2 ;;
+esac
+
 if ! base_sha="$(git rev-parse --verify --quiet "${BASE_REF}^{commit}")"; then
     # A failure, not a skip. Exit 0 here let a caller record a benchmark that
     # never ran as a success: quiet_ab.sh's queue wrote `rc=0` to FILE.done
@@ -162,16 +219,38 @@ bench_args=()
 bench_args+=(--warm-up-time "${WARMUP}" --measurement-time "${MEASUREMENT_TIME}")
 
 echo "==> Adoption A/B  (the evidence rule is printed at the end)"
-echo "    target    : ${BENCH_PACKAGE} / ${BENCH_TARGET}"
 echo "    reference : ${base_sha:0:12} (${BASE_REF})"
+[[ ${#PIN[@]} -gt 0 ]] && echo "    pinned    : ${PIN[*]}"
+echo "    timing    : ${WARMUP}s warm-up, ${MEASUREMENT_TIME}s measurement"
+[[ -n "${FEATURES}" ]] || git worktree add --detach "${work}/base" "${base_sha}" >/dev/null
+
+# One set: the reference, the candidate, and the reference again.
+measured=0
+measure() {
+local set_name="$1"
+case "${set_name}" in
+    core) BENCH_PACKAGE=rustynes-core BENCH_TARGET=full_frame BOTH_FEATURES="" ;;
+    shipped) BENCH_PACKAGE=rustynes-core BENCH_TARGET=full_frame BOTH_FEATURES="hd-pack,debug-hooks" ;;
+    frontend) BENCH_PACKAGE=rustynes-frontend BENCH_TARGET=frame_turn BOTH_FEATURES="full" ;;
+esac
+local both_args=() feat_args=()
+[[ -n "${BOTH_FEATURES}" ]] && both_args+=(--features "${BOTH_FEATURES}")
+# The sets share bench names, so each has a baseline of its own.
+local baseline="ab_ref_${set_name}"
+echo
+echo "==> SET ${set_name}"
+if [[ -z "${FEATURES}" ]] && ! grep -qxF "name = \"${BENCH_TARGET}\"" "${work}/base/crates/${BENCH_PACKAGE}/Cargo.toml"; then
+    echo "    NOT MEASURED: ${base_sha:0:12} has no bench '${BENCH_TARGET}' in ${BENCH_PACKAGE}."
+    return 0
+fi
+measured=1
+echo "    target    : ${BENCH_PACKAGE} / ${BENCH_TARGET}"
 if [[ -n "${FEATURES}" ]]; then
     echo "    candidate : same tree + features '${FEATURES}'"
 else
     echo "    candidate : working tree"
 fi
-[[ ${#PIN[@]} -gt 0 ]] && echo "    pinned    : ${PIN[*]}"
 [[ -n "${BOTH_FEATURES}" ]] && echo "    both sides: features '${BOTH_FEATURES}'"
-echo "    timing    : ${WARMUP}s warm-up, ${MEASUREMENT_TIME}s measurement"
 echo
 
 # ---- Reference side -------------------------------------------------------
@@ -180,26 +259,29 @@ echo
 if [[ -n "${FEATURES}" ]]; then
     echo "==> Benching reference (flag off)"
     "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
-        "${bench_args[@]}" --save-baseline ab_ref >/dev/null
+        "${bench_args[@]}" --save-baseline "${baseline}" > "${work}/reference.out"
 else
     echo "==> Benching reference (${base_sha:0:12}) in a throwaway worktree"
-    git worktree add --detach "${work}/base" "${base_sha}" >/dev/null
     (
         cd "${work}/base"
         CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
             "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
-            "${bench_args[@]}" --save-baseline ab_ref
-    ) >/dev/null
+            "${bench_args[@]}" --save-baseline "${baseline}"
+    ) > "${work}/reference.out"
+fi
+# Criterion is content with a filter that matches nothing.
+if ! grep -q "time:" "${work}/reference.out"; then
+    echo "FAIL: ${set_name}: no row matches '${BENCH_FILTER}'; nothing was measured." >&2
+    exit 2
 fi
 
 # ---- Candidate side, compared against it ----------------------------------
 echo "==> Benching candidate, compared against the reference"
 echo
-feat_args=()
 [[ -n "${FEATURES}" ]] && feat_args+=(--features "${FEATURES}")
 "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" "${feat_args[@]}" --bench "${BENCH_TARGET}" -- \
-    "${bench_args[@]}" --baseline ab_ref 2>&1 \
-    | grep -E "^[a-z][a-z0-9_]*|time:|change:|Performance has|No change" \
+    "${bench_args[@]}" --baseline "${baseline}" 2>&1 \
+    | grep -E "^[a-z][a-z0-9_/]*|time:|change:|Performance has|No change" \
     | sed 's/^/  /'
 
 # ---- ORDER-BIAS CONTROL (A/B/A) -------------------------------------------
@@ -221,18 +303,28 @@ echo "==> Order-bias control: re-benching the REFERENCE against itself, last"
 echo
 if [[ -n "${FEATURES}" ]]; then
     "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
-        "${bench_args[@]}" --baseline ab_ref 2>&1 \
-        | grep -E "^[a-z][a-z0-9_]*|change:|Performance has|No change" \
+        "${bench_args[@]}" --baseline "${baseline}" 2>&1 \
+        | grep -E "^[a-z][a-z0-9_/]*|change:|Performance has|No change" \
         | sed 's/^/  /'
 else
     (
         cd "${work}/base"
         CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
             "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
-            "${bench_args[@]}" --baseline ab_ref
+            "${bench_args[@]}" --baseline "${baseline}"
     ) 2>&1 \
-        | grep -E "^[a-z][a-z0-9_]*|change:|Performance has|No change" \
+        | grep -E "^[a-z][a-z0-9_/]*|change:|Performance has|No change" \
         | sed 's/^/  /'
+fi
+}
+
+for set_name in "${SETS[@]}"; do
+    measure "${set_name}"
+done
+if [[ "${measured}" == 0 ]]; then
+    # As for a base that does not resolve: nothing measured is not a success.
+    echo "FAIL: the reference has none of the benches asked for; nothing was measured." >&2
+    exit 2
 fi
 
 cat <<'EOF'

@@ -152,6 +152,16 @@ for the full flow.
 
 ## Notes on panel behavior
 
+- **Closing a window stops its recording.** The Trace Logger, the Event Viewer,
+  Pixel and Audio Provenance, the profiler, the Memory heatmap and access counters
+  and the Watch lists record only while their window is open, because each of them
+  costs time on every frame. Move or detach the window if you want it out of the
+  way. What it has recorded is still there when you open it again, with three
+  exceptions: Pixel and Audio Provenance forget theirs and need arming again, a
+  profile ends, and the access counts start afresh. A recording that two windows use
+  goes on until the second is closed: the Event Viewer's while the PPU window is open,
+  the Trace Logger's while a profile runs. CPU breakpoints stop the game
+  whether or not a window is open.
 - The inspection panels are **read-only**: opening, closing, or
   interacting with them never advances emulator-visible state. Snapshot
   APIs are designed so the inspection methods only peek; the determinism
@@ -182,7 +192,8 @@ set of debugging and authoring tools, reachable from the **Tools** and
   the ROM has unsaved edits. See
   [`docs/live-patch-recorder.md`](../live-patch-recorder.md).
 - **RAM search** — Cheat-Engine-style value search to find variables.
-- **Trace logger** — log executed instructions to a file.
+- **Trace logger** — log executed instructions; **Export…** asks where to save
+  them as text.
 - **Event viewer** — a per-dot PPU event heatmap and per-scanline trace.
 - **Callstack and step modes** — a reconstructed call stack with
   step-into / over / out, plus a memory-access counter and uninit-read

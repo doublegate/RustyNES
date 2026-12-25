@@ -53,9 +53,12 @@ fn main() {
         .get(2)
         .map_or("tests/roms/external/fds", |s| s.as_str());
     let frames: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(900);
-    let out_dir = args.get(4).map_or("/tmp/rustynes-fds", |s| s.as_str());
+    let out_dir = args.get(4).map_or_else(
+        || rustynes_test_harness::default_out_dir("rustynes-fds"),
+        PathBuf::from,
+    );
     let filter = args.get(5).cloned().unwrap_or_default();
-    std::fs::create_dir_all(out_dir).expect("mkdir out");
+    std::fs::create_dir_all(&out_dir).expect("mkdir out");
 
     let bios = match std::fs::read(bios_path) {
         Ok(b) if b.len() == 8192 => b,
@@ -108,7 +111,7 @@ fn main() {
                     .map(|c| [c[0], c[1], c[2], c[3]])
                     .collect();
                 let n = colours.len();
-                write_png(&Path::new(out_dir).join(format!("{label}.png")), &fb);
+                write_png(&out_dir.join(format!("{label}.png")), &fb);
                 if n <= 4 {
                     sus += 1;
                     println!("SUSPICIOUS  {n:3} colours  {label}");
@@ -128,7 +131,8 @@ fn main() {
         }
     }
     println!(
-        "\n{} disks: ok={ok} suspicious={sus} panic/err={panicked} -> {out_dir}",
-        disks.len()
+        "\n{} disks: ok={ok} suspicious={sus} panic/err={panicked} -> {}",
+        disks.len(),
+        out_dir.display()
     );
 }

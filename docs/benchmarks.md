@@ -186,6 +186,10 @@ is itself a result — it confirms the R1 change is localized to the scheduler.
 
 ### `mapper_dispatch` — `Box<dyn Mapper>::cpu_read`, per 1024 reads
 
+*Correction (v3.8.2):* these reads go to the register space and PRG-RAM only
+(`$4020-$6C15`). The ROM window has a group of its own since
+(`docs/performance.md`, "What two of these rows did not measure").
+
 | Mapper | Time / 1024 reads | Notes |
 |---|---|---|
 | NROM (0) | 1.67 µs | baseline; no banking logic |
@@ -242,6 +246,11 @@ decides; a pass on the rerun is reported as a warning and in the step summary
 after `main` at 854497d3 read +12.10 % on `nestest_fast` and -0.47 % on a
 rerun of the same commit. `docs/performance.md` describes both gates as they
 stood at v3.8.0.
+
+*Since v3.8.2:* the two commits are built into separate target directories, and
+the gate refuses to run if the two binaries are not two. Before that it timed the
+base against itself, so the +12.10 % and the -0.47 % above were both noise by
+construction (`docs/performance.md`, "CI regression gates").
 
 ---
 

@@ -17,8 +17,11 @@ const TAIL_ROWS: usize = 128;
 /// Trace panel state.
 #[derive(Debug, Default)]
 pub struct TracePanelState {
-    /// Last export result (path written, or an error), shown under the toolbar.
+    /// Last export result (path written, cancelled, or an error), shown under the toolbar.
     pub export_status: Option<String>,
+    /// The chooser for an export, and the write that follows it (v3.8.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::after_ui::Chooser,
 }
 
 /// Disassemble the single instruction at `rec.pc` into `"MNE operand"` (peeking
@@ -89,8 +92,24 @@ pub fn show(
                 // Export the full ring to a text file (native only — no
                 // filesystem on wasm). A one-shot debug dump.
                 #[cfg(not(target_arch = "wasm32"))]
-                if ui.button("Export…").clicked() {
-                    state.export_status = Some(export_trace(nes, symbols));
+                if ui
+                    .add_enabled(!state.export.is_open(), egui::Button::new("Export…"))
+                    .clicked()
+                {
+                    let (records, text) = trace_text(nes, symbols);
+                    let choose = || {
+                        crate::after_ui::choose_where_to_save(
+                            None,
+                            "Trace",
+                            &["log", "txt"],
+                            "rustynes-trace.log",
+                        )
+                    };
+                    state.export.ask(
+                        crate::after_ui::For::Program,
+                        move || export_trace(records, &text, choose),
+                        |said, panels| panels.trace.export_status = Some(said),
+                    );
                 }
             });
             if let Some(s) = &state.export_status {
@@ -122,10 +141,9 @@ pub fn show(
     );
 }
 
-/// Write the entire trace ring to `<temp>/rustynes-trace.log`. Returns a status
-/// string (the path on success, or the error).
+/// The entire trace ring, a line a record, and how many there are.
 #[cfg(not(target_arch = "wasm32"))]
-fn export_trace(nes: &mut Nes, symbols: &SymbolMap) -> String {
+fn trace_text(nes: &mut Nes, symbols: &SymbolMap) -> (usize, String) {
     let recs = nes.trace_records();
     let mut out = String::with_capacity(recs.len() * 64);
     for r in &recs {
@@ -133,9 +151,60 @@ fn export_trace(nes: &mut Nes, symbols: &SymbolMap) -> String {
         out.push_str(&fmt_rec(&d, r, symbols.label(r.pc)));
         out.push('\n');
     }
-    let path = std::env::temp_dir().join("rustynes-trace.log");
-    match std::fs::write(&path, out) {
-        Ok(()) => format!("wrote {} records to {}", recs.len(), path.display()),
+    (recs.len(), out)
+}
+
+/// Ask `choose` where the text goes and write it there. Returns a status string.
+/// Runs after the interface pass, with the console let go.
+///
+/// Until v3.8.2 it went to `rustynes-trace.log` in the system's temporary
+/// directory without asking. Other users can write there, so one of them could
+/// have put a symbolic link of that name in the way and had the export overwrite a
+/// file of the player's.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_trace(
+    records: usize,
+    text: &str,
+    choose: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> String {
+    let Some(path) = choose() else {
+        return "export cancelled".to_string();
+    };
+    match crate::atomic_write::write_atomic(&path, text.as_bytes()) {
+        Ok(()) => format!("wrote {records} records to {}", path.display()),
         Err(e) => format!("export failed: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v3.8.2 — the export goes where the player said, and nowhere else: not to the
+    /// fixed name in the shared temporary directory it had before.
+    #[test]
+    fn an_export_goes_to_the_chosen_file_and_nowhere_else() {
+        let old = std::env::temp_dir().join("rustynes-trace.log");
+        let was = std::fs::symlink_metadata(&old)
+            .and_then(|m| m.modified())
+            .ok();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mine = dir.path().join("mine.log");
+        let said = export_trace(2, "one\ntwo\n", || Some(mine.clone()));
+        assert_eq!(said, format!("wrote 2 records to {}", mine.display()));
+        assert_eq!(std::fs::read(&mine).expect("written"), b"one\ntwo\n");
+        assert_eq!(export_trace(2, "no", || None), "export cancelled");
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("there")
+            .map(|e| e.expect("readable").path())
+            .collect();
+        assert_eq!(files, [mine], "one export, one file, no scratch left");
+        let is = std::fs::symlink_metadata(&old)
+            .and_then(|m| m.modified())
+            .ok();
+        assert_eq!(is, was, "the old place is not touched");
+        let source = include_str!("trace_panel.rs");
+        let production = source.split("\n#[cfg(test)]").next().expect("one");
+        assert!(!production.contains("temp_dir"), "no fixed place at all");
     }
 }

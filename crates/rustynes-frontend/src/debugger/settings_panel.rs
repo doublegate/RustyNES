@@ -43,14 +43,32 @@
 //! The on-disk schema and defaults are unchanged (the fields already
 //! exist in [`Config`]); this panel only reads / edits / saves them.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::after_ui::{Chooser, For};
 use crate::config::Config;
 
-/// Persist `config` to disk (native) or no-op (wasm: no filesystem).
+/// Persist the config to disk (native) or no-op (wasm: no filesystem). Written
+/// when the interface pass is over, because the pass can hold the emulator lock
+/// (v3.8.2); `config` is the one `App` then writes.
 #[cfg(not(target_arch = "wasm32"))]
-fn save_config(config: &Config) {
-    if let Err(e) = config.save() {
-        eprintln!("rustynes: failed to save config: {e}");
-    }
+fn save_config(_config: &Config) {
+    crate::after_ui::save_config();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type RhythmRead = Result<Vec<u8>, crate::rhythm_firmware::ReadError>;
+
+/// The buttons here that open a chooser (v3.8.2, `crate::after_ui`).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+struct Choosers {
+    fds_bios: Chooser,
+    pal: Chooser,
+    preset: Chooser,
+    rhythm: Chooser,
 }
 
 /// wasm: config lives in memory only (no filesystem on the web).
@@ -210,6 +228,8 @@ pub struct SettingsPanelState {
     /// v3.7.5 — what the last rhythm-ROM pick found.
     #[cfg(not(target_arch = "wasm32"))]
     rhythm_rom_status: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    choosers: Choosers,
     /// Warning pushed by the app when the configured present mode was not
     /// supported by the surface and the swapchain fell back to `Fifo`
     /// (v2.8.0 Phase 0 — the fallback used to be silent, leaving the
@@ -358,10 +378,13 @@ pub fn show(
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(crate::t!(SetSaveToConfig)).clicked() {
-                    match config.save() {
-                        Ok(()) => state.status = crate::t!(SetSaved).into(),
-                        Err(e) => state.status = crate::tf!(SetSaveError, e),
-                    }
+                    // Native-only like this whole `show`; wasm32 has its own.
+                    crate::after_ui::save_config_and_tell(For::Program, |saved, panels| {
+                        panels.settings.status = match saved {
+                            Ok(()) => crate::t!(SetSaved).into(),
+                            Err(e) => crate::tf!(SetSaveError, e),
+                        };
+                    });
                 }
             });
             if !state.status.is_empty() {
@@ -433,8 +456,7 @@ pub fn body(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Conf
 /// `.fds` images can boot. Native-only (rfd file picker; wasm uploads the BIOS via
 /// a file input).
 #[cfg(not(target_arch = "wasm32"))]
-fn fds_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    use crate::fds_firmware::{BiosStatus, classify};
+fn fds_section(ui: &mut egui::Ui, state: &SettingsPanelState, config: &Config) {
     egui::CollapsingHeader::new("Famicom Disk System (FDS BIOS)").show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("disksys.rom:");
@@ -444,46 +466,60 @@ fn fds_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut C
             );
             ui.monospace(cur);
         });
-        if ui.button(crate::t!(SetBrowseBios)).clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("FDS BIOS", &["rom", "bin"])
-                .pick_file()
-        {
-            // Read at most one byte past the 8 KiB BIOS size: an accidentally-huge
-            // file then can't OOM / freeze the UI thread, and `classify` rejects any
-            // length != 8192 (an oversize file yields 8193 bytes here -> WrongSize).
-            // A FIFO would block `open` on the window thread, so the path is
-            // refused unless it is a regular file (Antigravity on #630).
-            use std::io::Read as _;
-            let read = crate::bounded_read::regular_file_metadata(&path)
-                .and_then(|_| std::fs::File::open(&path))
-                .and_then(|f| {
-                    let mut buf = Vec::new();
-                    f.take(crate::fds_firmware::BIOS_SIZE as u64 + 1)
-                        .read_to_end(&mut buf)?;
-                    Ok(buf)
-                });
-            state.fds_bios_status = Some(match read {
-                Ok(bytes) => match classify(&bytes) {
-                    BiosStatus::WrongSize(n) => {
-                        crate::tf!(SetFdsWrongSize, n)
-                    }
-                    BiosStatus::Recognized(label) => {
-                        config.fds.bios_path = Some(path);
-                        crate::tf!(SetFdsRecognized, label)
-                    }
-                    BiosStatus::Unverified(hex) => {
-                        config.fds.bios_path = Some(path);
-                        crate::tf!(SetFdsUnverified, &hex[..16])
-                    }
-                },
-                Err(e) => crate::tf!(SetReadError, e),
+        if ui.button(crate::t!(SetBrowseBios)).clicked() {
+            let read = || {
+                let path = crate::after_ui::choose_file("FDS BIOS", &["rom", "bin"])?;
+                // Read at most one byte past the 8 KiB BIOS size: an accidentally-huge
+                // file then can't OOM / freeze the UI thread, and `classify` rejects any
+                // length != 8192 (an oversize file yields 8193 bytes here -> WrongSize).
+                // A FIFO would block `open` on the window thread, so the path is
+                // refused unless it is a regular file (Antigravity on #630).
+                use std::io::Read as _;
+                let read = crate::bounded_read::regular_file_metadata(&path)
+                    .and_then(|_| std::fs::File::open(&path))
+                    .and_then(|f| {
+                        let mut buf = Vec::new();
+                        f.take(crate::fds_firmware::BIOS_SIZE as u64 + 1)
+                            .read_to_end(&mut buf)?;
+                        Ok(buf)
+                    });
+                Some((path, read))
+            };
+            let asked = &state.choosers.fds_bios;
+            asked.ask(For::Program, read, |chosen, panels| {
+                if let Some((path, read)) = chosen {
+                    bios_chosen(panels.settings, panels.config, path, read);
+                }
             });
         }
         if let Some(s) = &state.fds_bios_status {
             ui.label(s);
         }
         ui.weak(crate::t!(SetFdsNote));
+    });
+}
+
+/// Take a file for the FDS BIOS if it can be one, and say what it is. Like the other
+/// three `*_chosen` it runs whichever section is open by then, so it saves the settings
+/// itself.
+#[cfg(not(target_arch = "wasm32"))]
+fn bios_chosen(
+    state: &mut SettingsPanelState,
+    config: &mut Config,
+    path: PathBuf,
+    read: std::io::Result<Vec<u8>>,
+) {
+    use crate::fds_firmware::{BiosStatus, classify};
+    let found = read.map(|bytes| classify(&bytes));
+    if let Ok(BiosStatus::Recognized(_) | BiosStatus::Unverified(_)) = &found {
+        config.fds.bios_path = Some(path);
+        save_config(config);
+    }
+    state.fds_bios_status = Some(match found {
+        Ok(BiosStatus::WrongSize(n)) => crate::tf!(SetFdsWrongSize, n),
+        Ok(BiosStatus::Recognized(label)) => crate::tf!(SetFdsRecognized, label),
+        Ok(BiosStatus::Unverified(hex)) => crate::tf!(SetFdsUnverified, &hex[..16]),
+        Err(e) => crate::tf!(SetReadError, e),
     });
 }
 
@@ -961,6 +997,12 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
         .id_salt("palette-editor")
         .default_open(false)
         .show(ui, |ui| {
+            // An import replaces the working copy: no change to it until the file is
+            // chosen.
+            #[cfg(not(target_arch = "wasm32"))]
+            if state.choosers.pal.is_open() {
+                ui.disable();
+            }
             // Seed the working copy once from the active palette (or built-in).
             if !state.palette_editor.seeded {
                 state.palette_editor.working = resolve_active_base_palette(config);
@@ -1045,23 +1087,25 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
 
             // Import a `.pal` straight into a named bank entry (native only).
             #[cfg(not(target_arch = "wasm32"))]
-            if ui.button(crate::t!(SetImportPal)).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter(crate::t!(SetNesPaletteFilter), &["pal"])
-                    .pick_file()
-                && let Some(base) = crate::bounded_read::read(&path)
-                    .ok()
-                    .and_then(|b| crate::config::parse_pal(&b))
-            {
-                let name = path.file_stem().map_or_else(
-                    || "imported".to_string(),
-                    |s| s.to_string_lossy().into_owned(),
-                );
-                config.save_palette(name.clone(), CustomPalette::from_base(base));
-                PaletteChoice::Named(name).store(config);
-                state.palette_editor.working = base;
-                state.apply.palette_select = true;
-                save_config(config);
+            if ui.button(crate::t!(SetImportPal)).clicked() {
+                let read = || {
+                    let path =
+                        crate::after_ui::choose_file(crate::t!(SetNesPaletteFilter), &["pal"])?;
+                    let base = crate::bounded_read::read(&path)
+                        .ok()
+                        .and_then(|b| crate::config::parse_pal(&b))?;
+                    let name = path.file_stem().map_or_else(
+                        || "imported".to_string(),
+                        |s| s.to_string_lossy().into_owned(),
+                    );
+                    Some((name, base))
+                };
+                let asked = &state.choosers.pal;
+                asked.ask(For::Program, read, |chosen, panels| {
+                    if let Some((name, base)) = chosen {
+                        palette_chosen(panels.settings, panels.config, name, base);
+                    }
+                });
             }
 
             // Delete the active named palette.
@@ -1075,6 +1119,21 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                 save_config(config);
             }
         });
+}
+
+/// Put an imported palette in the player's bank and in use.
+#[cfg(not(target_arch = "wasm32"))]
+fn palette_chosen(
+    state: &mut SettingsPanelState,
+    config: &mut Config,
+    name: String,
+    base: [[u8; 3]; 64],
+) {
+    config.save_palette(name.clone(), crate::config::CustomPalette::from_base(base));
+    PaletteChoice::Named(name).store(config);
+    state.palette_editor.working = base;
+    state.apply.palette_select = true;
+    save_config(config);
 }
 
 /// v3.7.4 VC-2 — the palette selector's three kinds of entry.
@@ -1193,6 +1252,11 @@ pub fn shader_stack_section(
         // click to reveal.
         .default_open(true)
         .show(ui, |ui| {
+            // An import replaces the stack: no change to it until the file is chosen.
+            #[cfg(not(target_arch = "wasm32"))]
+            if state.choosers.preset.is_open() {
+                ui.disable();
+            }
             ui.weak(crate::t!(SetShaderStackNote));
 
             let all = BuiltinPass::all();
@@ -1386,32 +1450,20 @@ pub fn shader_stack_section(
                 ui.separator();
                 ui.label(crate::t!(SetImportRaPreset));
                 ui.weak(crate::t!(SetRaImportNote));
-                if ui.button(crate::t!(SetImportSlangp)).clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter(crate::t!(SetRaPresetFilter), &["slangp", "cgp"])
-                        .pick_file()
-                {
-                    match crate::bounded_read::read_to_string(&path) {
-                        Ok(text) => match crate::slang_preset::import_preset(&text) {
-                            Ok(result) => {
-                                let mapped = result.stack.passes.len();
-                                let unsupported = result.unsupported_count();
-                                if result.any_mapped() {
-                                    config.graphics.shader_stack = result.stack;
-                                    state.apply.shader_stack = true;
-                                    save_config(config);
-                                }
-                                state.preset_import_status =
-                                    crate::tf!(SetImportedPasses, mapped, unsupported);
-                            }
-                            Err(e) => {
-                                state.preset_import_status = crate::tf!(SetImportFailed, e);
-                            }
-                        },
-                        Err(e) => {
-                            state.preset_import_status = crate::tf!(SetCouldNotRead, e);
+                if ui.button(crate::t!(SetImportSlangp)).clicked() {
+                    let read = || {
+                        crate::after_ui::choose_file(
+                            crate::t!(SetRaPresetFilter),
+                            &["slangp", "cgp"],
+                        )
+                        .map(|path| crate::bounded_read::read_to_string(&path))
+                    };
+                    let asked = &state.choosers.preset;
+                    asked.ask(For::Program, read, |chosen, panels| {
+                        if let Some(read) = chosen {
+                            preset_chosen(panels.settings, panels.config, read);
                         }
-                    }
+                    });
                 }
                 if !state.preset_import_status.is_empty() {
                     ui.weak(state.preset_import_status.clone());
@@ -1420,12 +1472,61 @@ pub fn shader_stack_section(
         });
 }
 
+/// Put the passes of a `RetroArch` preset we have in use, and say how many there are.
+#[cfg(not(target_arch = "wasm32"))]
+fn preset_chosen(
+    state: &mut SettingsPanelState,
+    config: &mut Config,
+    read: std::io::Result<String>,
+) {
+    state.preset_import_status = match read.map(|text| crate::slang_preset::import_preset(&text)) {
+        Ok(Ok(result)) => {
+            let mapped = result.stack.passes.len();
+            let unsupported = result.unsupported_count();
+            if result.any_mapped() {
+                config.graphics.shader_stack = result.stack;
+                state.apply.shader_stack = true;
+                save_config(config);
+            }
+            crate::tf!(SetImportedPasses, mapped, unsupported)
+        }
+        Ok(Err(e)) => crate::tf!(SetImportFailed, e),
+        Err(e) => crate::tf!(SetCouldNotRead, e),
+    };
+}
+
+/// Take a file for the EPSM's rhythm ROM if it can be one, and say what it is.
+#[cfg(not(target_arch = "wasm32"))]
+fn rhythm_chosen(
+    state: &mut SettingsPanelState,
+    config: &mut Config,
+    path: PathBuf,
+    read: RhythmRead,
+) {
+    use crate::rhythm_firmware::{ReadError, RhythmStatus, classify};
+    state.rhythm_rom_status = Some(match read {
+        Err(ReadError::Size(n)) => crate::tf!(SetRhythmWrongSize, n),
+        Err(ReadError::Io(e)) => crate::tf!(SetReadError, e),
+        Ok(bytes) => match classify(&bytes) {
+            RhythmStatus::WrongSize(n) => crate::tf!(SetRhythmWrongSize, n),
+            found => {
+                config.audio.epsm_rhythm_rom = Some(path);
+                state.apply.epsm_rhythm_rom = true;
+                save_config(config);
+                match found {
+                    RhythmStatus::Unverified(hex) => crate::tf!(SetRhythmUnverified, &hex[..16]),
+                    _ => crate::t!(SetRhythmRecognized).to_owned(),
+                }
+            }
+        },
+    });
+}
+
 /// v3.7.5 — where the user's EPSM rhythm ROM is. Read at most one byte past
 /// its size, and only from a regular file, as the FDS BIOS picker does, so a
 /// huge file or a FIFO cannot stall the window thread.
 #[cfg(not(target_arch = "wasm32"))]
 fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    use crate::rhythm_firmware::{RhythmStatus, classify};
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetRhythmRom));
         let current = config.audio.epsm_rhythm_rom.as_ref().map_or_else(
@@ -1435,29 +1536,17 @@ fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
         ui.monospace(current);
     });
     ui.horizontal(|ui| {
-        if ui.button(crate::t!(SetBrowseRhythmRom)).clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Rhythm ROM", &["bin", "rom"])
-                .pick_file()
-        {
-            use crate::rhythm_firmware::{ReadError, read};
-            state.rhythm_rom_status = Some(match read(&path) {
-                Err(ReadError::Size(n)) => crate::tf!(SetRhythmWrongSize, n),
-                Err(ReadError::Io(e)) => crate::tf!(SetReadError, e),
-                Ok(bytes) => match classify(&bytes) {
-                    RhythmStatus::WrongSize(n) => crate::tf!(SetRhythmWrongSize, n),
-                    found => {
-                        config.audio.epsm_rhythm_rom = Some(path);
-                        state.apply.epsm_rhythm_rom = true;
-                        save_config(config);
-                        match found {
-                            RhythmStatus::Unverified(hex) => {
-                                crate::tf!(SetRhythmUnverified, &hex[..16])
-                            }
-                            _ => crate::t!(SetRhythmRecognized).to_owned(),
-                        }
-                    }
-                },
+        if ui.button(crate::t!(SetBrowseRhythmRom)).clicked() {
+            let read = || {
+                let path = crate::after_ui::choose_file("Rhythm ROM", &["bin", "rom"])?;
+                let read = crate::rhythm_firmware::read(&path);
+                Some((path, read))
+            };
+            let asked = &state.choosers.rhythm;
+            asked.ask(For::Program, read, |chosen, panels| {
+                if let Some((path, read)) = chosen {
+                    rhythm_chosen(panels.settings, panels.config, path, read);
+                }
             });
         }
         if config.audio.epsm_rhythm_rom.is_some()
@@ -2535,5 +2624,41 @@ mod tests {
     #[test]
     fn default_apply_is_inert() {
         assert!(!SettingsApply::default().any());
+    }
+
+    /// v3.8.2 — a file chosen in a section that is closed by the time it is read is used
+    /// all the same, and the settings are saved: no window is there to notice.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_chosen_file_is_used_with_its_section_closed() {
+        use crate::after_ui::is_queued;
+        let (mut state, mut config) = (SettingsPanelState::default(), Config::default());
+        let saved = |ok: bool, what: &str| {
+            assert_eq!(is_queued(), ok, "{what}");
+            crate::debugger::PanelStates::default().after_the_pass(None);
+        };
+        saved(is_queued(), "what another test left");
+        let path = PathBuf::from("bios");
+        let size = crate::fds_firmware::BIOS_SIZE;
+        bios_chosen(&mut state, &mut config, path.clone(), Ok(vec![0; size + 1]));
+        assert_eq!(config.fds.bios_path, None);
+        saved(false, "too long for a BIOS");
+        bios_chosen(&mut state, &mut config, path.clone(), Ok(vec![0; size]));
+        assert_eq!(config.fds.bios_path.as_ref(), Some(&path));
+        saved(true, "a BIOS");
+        palette_chosen(&mut state, &mut config, "mine".into(), [[7; 3]; 64]);
+        assert_eq!(
+            PaletteChoice::of(&config),
+            PaletteChoice::Named("mine".into())
+        );
+        assert!(state.take_apply().palette_select);
+        saved(true, "a palette");
+        let read = Err(crate::rhythm_firmware::ReadError::Size(3));
+        rhythm_chosen(&mut state, &mut config, path, read);
+        assert!(config.audio.epsm_rhythm_rom.is_none() && state.rhythm_rom_status.is_some());
+        saved(false, "no rhythm ROM");
+        preset_chosen(&mut state, &mut config, Err(std::io::Error::other("gone")));
+        assert!(state.preset_import_status.contains("gone"));
+        saved(false, "no preset");
     }
 }

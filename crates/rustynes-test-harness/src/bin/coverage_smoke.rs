@@ -40,10 +40,13 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let ext_dir = args.get(1).map_or("tests/roms/external", |s| s.as_str());
     let frames: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(280);
-    let out_dir = args.get(3).map_or("/tmp/rustynes-coverage", |s| s.as_str());
+    let out_dir = args.get(3).map_or_else(
+        || rustynes_test_harness::default_out_dir("rustynes-coverage"),
+        std::path::PathBuf::from,
+    );
     let filter = args.get(4).cloned().unwrap_or_default();
     let start_at: u64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(90);
-    std::fs::create_dir_all(out_dir).expect("mkdir out");
+    std::fs::create_dir_all(&out_dir).expect("mkdir out");
 
     let mut roms = Vec::new();
     walk_nes(Path::new(ext_dir), &mut roms);
@@ -104,7 +107,7 @@ fn main() {
                     distinct_colors: n,
                     dominant_fraction,
                 } = health;
-                write_png(&Path::new(out_dir).join(format!("{label}.png")), &fb);
+                write_png(&out_dir.join(format!("{label}.png")), &fb);
                 if health.looks_blank() {
                     sus += 1;
                     println!(
@@ -130,7 +133,8 @@ fn main() {
         }
     }
     println!(
-        "\n{} ROMs: ok={ok} suspicious={sus} panic/err={panicked} -> {out_dir}",
-        roms.len()
+        "\n{} ROMs: ok={ok} suspicious={sus} panic/err={panicked} -> {}",
+        roms.len(),
+        out_dir.display()
     );
 }

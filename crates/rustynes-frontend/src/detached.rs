@@ -269,6 +269,13 @@ impl DetachedManager {
         }
     }
 
+    /// Redraw every detached window once: something they show has arrived.
+    pub fn request_redraw_all(&self) {
+        for w in self.windows.values() {
+            w.window.request_redraw();
+        }
+    }
+
     /// Request a repaint of one detached window (used after an interaction the egui
     /// integration flagged as repaint-worthy).
     pub fn request_redraw(&self, id: WindowId) {

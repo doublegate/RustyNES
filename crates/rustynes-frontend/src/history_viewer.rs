@@ -127,6 +127,8 @@ pub struct HistoryViewer {
     since_anchor: u32,
     /// Next monotonic record index handed out by [`Self::record_frame`].
     next_seq: u64,
+    /// The state of the last anchor evicted, whose memory the next one uses.
+    spare: Vec<u8>,
     /// The emulator region + ROM hash, captured on the first record so an
     /// exported movie carries the correct header. `None` until armed.
     region: Option<Region>,
@@ -163,6 +165,7 @@ impl HistoryViewer {
             anchor_period: anchor_period.max(1),
             since_anchor: 0,
             next_seq: 0,
+            spare: Vec::new(),
             region: None,
             rom_sha256: None,
         }
@@ -199,9 +202,14 @@ impl HistoryViewer {
         let options_changed = self.anchors.back().is_some_and(|a| a.options != options);
         if self.anchors.is_empty() || options_changed || self.since_anchor + 1 >= self.anchor_period
         {
+            // v3.8.2: taken on every session, because an export asks for time that
+            // has passed; so without the thumbnail (nobody sees an anchor) and into
+            // the memory of the one evicted last.
+            let mut blob = core::mem::take(&mut self.spare);
+            nes.snapshot_core_into(&mut blob);
             self.anchors.push_back(Anchor {
                 seq,
-                blob: nes.snapshot(),
+                blob,
                 options,
                 board: BoardDescription::capture(nes),
             });
@@ -386,7 +394,9 @@ impl HistoryViewer {
                     .get(1)
                     .is_some_and(|second| second.seq <= oldest);
                 if drop {
-                    self.anchors.pop_front();
+                    if let Some(old) = self.anchors.pop_front() {
+                        self.spare = old.blob;
+                    }
                 } else {
                     break;
                 }
@@ -456,6 +466,34 @@ mod tests {
     /// THE D1 EXPORT CONTRACT: an exported clip replays bit-identically. We
     /// record a session, export the last ~0.5 s, then replay the movie on a
     /// fresh emulator and confirm the final framebuffer equals the live one.
+    /// v3.8.2 (S3.8) — an anchor is taken every second whether or not anyone ever
+    /// exports, so it carries no thumbnail and takes over the memory of the anchor
+    /// evicted last.
+    #[test]
+    fn an_anchor_has_no_thumbnail_and_reuses_an_evicted_ones_memory() {
+        let bytes = rom("assorted/flowing_palette.nes");
+        let mut nes = Nes::from_rom(&bytes).expect("rom parses");
+        let mut h = HistoryViewer::new(10, 5);
+        let mut last = core::ptr::null();
+        let mut reused = 0;
+        for _ in 0..60 {
+            let (anchors, spare) = (h.next_seq.div_ceil(5), h.spare.as_ptr());
+            let had_spare = !h.spare.is_empty();
+            h.record_frame(&nes);
+            if h.next_seq.div_ceil(5) > anchors {
+                last = h.anchors.back().expect("just taken").blob.as_ptr();
+                reused += u32::from(had_spare && last == spare);
+            }
+            nes.run_frame();
+        }
+        assert!(!last.is_null());
+        assert!(reused >= 8, "{reused} of 12 anchors allocated nothing");
+        let blob = &h.anchors.back().expect("there").blob;
+        assert!(blob.len() + 60_000 < nes.snapshot().len());
+        nes.restore(blob)
+            .expect("an anchor is a state to start from");
+    }
+
     #[test]
     fn exported_clip_replays_bit_identically() {
         let bytes = rom("assorted/flowing_palette.nes");

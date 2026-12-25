@@ -234,6 +234,70 @@ impl CallstackTracker {
         }
     }
 
+    /// Stop the profile, as its Stop button does, and forget a pressed Start: the
+    /// CPU window has been closed (v3.8.2). Without the profiler there is none.
+    #[cfg_attr(
+        not(feature = "guest-profiler"),
+        allow(
+            clippy::unused_self,
+            clippy::missing_const_for_fn,
+            clippy::needless_pass_by_ref_mut
+        )
+    )]
+    pub fn stop_profile(&mut self, nes: &mut Nes) {
+        #[cfg(feature = "guest-profiler")]
+        {
+            self.profiler_request.set(Some(ProfilerAction::Stop));
+            self.apply_profiler_request(nes);
+        }
+        #[cfg(not(feature = "guest-profiler"))]
+        let _ = nes;
+    }
+
+    /// Start a profile, as its button does.
+    #[cfg(all(test, feature = "guest-profiler"))]
+    pub(super) fn start_profile(&mut self, nes: &mut Nes) {
+        self.profiler_request.set(Some(ProfilerAction::Start));
+        self.apply_profiler_request(nes);
+    }
+
+    /// The Trace Logger's window has been closed (v3.8.2): switch the ring off,
+    /// now, or when the profile that is reading it stops.
+    #[cfg_attr(
+        not(feature = "guest-profiler"),
+        allow(
+            clippy::unused_self,
+            clippy::missing_const_for_fn,
+            clippy::needless_pass_by_ref_mut
+        )
+    )]
+    pub fn trace_window_closed(&mut self, nes: &mut Nes) {
+        #[cfg(feature = "guest-profiler")]
+        if self.profiler.is_some() {
+            self.trace_was_on = false;
+            return;
+        }
+        nes.set_trace_enabled(false);
+    }
+
+    /// The Trace Logger's window has been opened (v3.8.2). While a profile runs the ring
+    /// is on and the window says so ("Record" is ticked); it stays on when the profile
+    /// stops.
+    #[cfg_attr(
+        not(feature = "guest-profiler"),
+        allow(
+            clippy::unused_self,
+            clippy::missing_const_for_fn,
+            clippy::needless_pass_by_ref_mut
+        )
+    )]
+    pub fn trace_window_opened(&mut self) {
+        #[cfg(feature = "guest-profiler")]
+        if self.profiler.is_some() {
+            self.trace_was_on = true;
+        }
+    }
+
     /// v3.7.4 DB-3: the running profile, if any.
     #[cfg(feature = "guest-profiler")]
     #[must_use]

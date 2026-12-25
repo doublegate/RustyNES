@@ -168,6 +168,10 @@ pub enum AppEvent {
     /// v3.8.0 (`T-GHOST-RACE`) — a racing worker thread has finished. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
     RaceJobDone,
+    /// v3.8.2 — file work a panel asked for has an outcome to show
+    /// (`crate::after_ui`). Native-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    FileWorkDone,
 }
 
 /// Default window scale (each NES pixel becomes Nx host pixels at startup).
@@ -1346,8 +1350,8 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     race_ui: race_ops::RaceUi,
     /// v2.8.0 Phase 5 increment 3 — the `EventLoopProxy` the emu thread uses
-    /// to deliver [`AppEvent::EmuFrame`], and a racing worker
-    /// [`AppEvent::RaceJobDone`]. Captured by `run` before `run_app`.
+    /// to deliver [`AppEvent::EmuFrame`], a racing worker
+    /// [`AppEvent::RaceJobDone`], and a file chooser [`AppEvent::FileWorkDone`]. Captured by `run` before `run_app`.
     /// Native-only (wasm uses its own `proxy`).
     #[cfg(not(target_arch = "wasm32"))]
     event_proxy: Option<winit::event_loop::EventLoopProxy<AppEvent>>,
@@ -2138,6 +2142,9 @@ impl App {
     /// no-ROM state (the inverse of the install in [`Self::load_rom_from_path`]).
     /// The menu gates this behind a loaded ROM + no active netplay session.
     fn close_rom(&mut self) {
+        // v3.8.2 — a write queued for the game is still that game's.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.run_after_ui();
         #[cfg(target_arch = "wasm32")]
         {
             self.leave_browser_netplay();
@@ -2334,6 +2341,10 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_lines)] // sequential per-format load + device/cheat/DB setup
     fn load_rom_at(&mut self, path: &Path, slot: usize) {
+        // v3.8.2 — a write queued for the game that runs is that game's, and the file
+        // may be one this load reads (the same game again, with its cheats).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.run_after_ui();
         let (mut bytes, loaded_bundle) = match crate::bundle::read_rom_or_bundle(path, slot) {
             Ok(b) => b,
             Err(e) => {
@@ -7084,6 +7095,16 @@ impl App {
         }
     }
 
+    /// The per-frame logs `engine`'s registered callbacks need of the core.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    fn script_log_needs(engine: &rustynes_script::ScriptEngine) -> crate::debugger::LogNeeds {
+        crate::debugger::LogNeeds {
+            exec: engine.needs_exec_log(),
+            access: engine.needs_access_log(),
+            interrupt: engine.needs_interrupt_log(),
+        }
+    }
+
     /// v1.1.0 beta.3 (Workstream E, T-110-E5) — pump the Lua engine once this
     /// redraw: handle a console action, then (if a script is loaded) run its
     /// callbacks against the live `Nes` under the emu lock and apply the
@@ -7170,6 +7191,10 @@ impl App {
         // path does NOT clear the latch), so the check never perturbs the
         // deterministic run.
         let mut sprite0_hit_frame: Option<usize> = None;
+        let debugger_logs = self
+            .debugger
+            .as_ref()
+            .map_or_default(DebuggerOverlay::log_needs);
         {
             let mut guard = self.emu.lock_timed(lock_wait);
             // Read the movie flags before the `nes` borrow — a `MutexGuard`
@@ -7186,11 +7211,11 @@ impl App {
             // need. The exec log is independent of the Trace Logger panel's
             // `set_trace_enabled`, so scripting never fights the user's trace
             // setting (Copilot #48).
-            nes.set_exec_logging(engine.needs_exec_log());
-            nes.set_access_logging(engine.needs_access_log());
-            // T-110-E1 — the interrupt-service log for the Lua onNmi/onIrq
-            // callbacks (independent of the access / exec logs).
-            nes.set_interrupt_logging(engine.needs_interrupt_log());
+            // T-110-E1 — and the interrupt-service log for onNmi/onIrq.
+            //
+            // v3.8.2 — with what the debugger's windows need of the same logs: a
+            // script without an onExec used to switch the Watch window's off.
+            Self::script_log_needs(engine).or(debugger_logs).apply(nes);
             if let Err(e) = engine.on_frame(nes) {
                 err = Some(e.to_string());
             }
@@ -7334,17 +7359,18 @@ impl App {
     fn pump_watchpoints_locked(
         debugger: Option<&mut DebuggerOverlay>,
         emu: &mut crate::emu::EmuCore,
+        script: crate::debugger::LogNeeds,
     ) -> (bool, bool) {
         let Some(dbg) = debugger else {
             return (false, false);
         };
-        if !dbg.wants_emu_pump() {
+        if !dbg.wants_emu_pump(script) {
             return (false, false);
         }
         let Some(nes) = emu.nes.as_mut() else {
             return (false, false);
         };
-        dbg.pump_watchpoints(nes);
+        dbg.pump_watchpoints(nes, script);
         (dbg.take_step_satisfied(), dbg.step_pending())
     }
 
@@ -9910,8 +9936,12 @@ impl App {
             // redraw. Once per produced frame is also the correct cadence: at
             // divisor 2 the old redraw-path call replayed each frame's logs
             // twice.
+            #[cfg(feature = "scripting")]
+            let script_logs = self.script.as_ref().map_or_default(Self::script_log_needs);
+            #[cfg(not(feature = "scripting"))]
+            let script_logs = crate::debugger::LogNeeds::default();
             let (step_satisfied, step_still_pending) =
-                Self::pump_watchpoints_locked(self.debugger.as_mut(), emu);
+                Self::pump_watchpoints_locked(self.debugger.as_mut(), emu, script_logs);
             // v2.8.0 Phase 3 — feed the run-ahead budget throttle. Keyed off
             // the median (steady-state) produce cost, not the p95 tail (which
             // on the emu thread is OS-deschedule noise, not run-ahead cost).
@@ -11669,6 +11699,73 @@ impl App {
         }
     }
 
+    /// v3.8.2 (S3.6) — do the file work the panels asked for since the last call, and
+    /// what follows from it. From `about_to_wait`, before the game changes, and when
+    /// the loop has ended: no pass is running there and nothing holds the emulator
+    /// lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_after_ui(&mut self) {
+        use crate::after_ui::{Choosers, forget_outcomes, is_queued, is_unsettled, run, settle};
+        // Nobody would be there to answer one.
+        let choosers = if self.should_exit {
+            Choosers::Drop
+        } else {
+            Choosers::Open
+        };
+        let mut settled = false;
+        // What follows can be a save of the settings, and is done here too.
+        while is_unsettled() || is_queued() {
+            if is_queued() {
+                let proxy = self.event_proxy.clone();
+                let wake = move || {
+                    if let Some(proxy) = &proxy {
+                        // An error means the loop has ended, and with it the window.
+                        let _ = proxy.send_event(AppEvent::FileWorkDone);
+                    }
+                };
+                run(
+                    choosers,
+                    || self.save_config().map_err(|e| e.to_string()),
+                    wake,
+                );
+            }
+            if let Some(debugger) = self.debugger.as_mut() {
+                settled |= is_unsettled();
+                let mut emu = self.emu.lock();
+                settle(&mut debugger.panels(&mut self.config, emu.nes.as_mut()));
+            } else {
+                forget_outcomes();
+            }
+        }
+        if settled {
+            if let Some(gfx) = self.gfx.as_ref() {
+                gfx.window.request_redraw();
+            }
+            self.detached.request_redraw_all();
+        }
+    }
+
+    /// The loop has ended, and with it `about_to_wait`: write what is still queued, a
+    /// setting that was being dragged when the program was closed, and what the player
+    /// has chosen a file for. That last is waited for, though not for ever.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_what_is_left(&mut self) {
+        const LIMIT: Duration = Duration::from_secs(20);
+        self.should_exit = true;
+        self.ui.save_unsaved_settings(&self.config);
+        self.run_after_ui();
+        let left = crate::after_ui::wait_for_accepted(LIMIT);
+        if left > 0 {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "rustynes: {left} file(s) were still being written after {} s; check them",
+                LIMIT.as_secs()
+            );
+        }
+        self.run_after_ui();
+    }
+
     /// Render one detached tool window: lock the emulator, then re-run the single
     /// target panel into that window's own egui context/surface.
     fn render_detached_window(&mut self, window_id: WindowId) {
@@ -11970,6 +12067,9 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::EmuFrame(drove) => self.on_emu_frame(drove),
             #[cfg(not(target_arch = "wasm32"))]
             AppEvent::RaceJobDone => self.race_tick(),
+            #[cfg(not(target_arch = "wasm32"))]
+            // `about_to_wait` follows, and settles it.
+            AppEvent::FileWorkDone => {}
         }
     }
 
@@ -13897,6 +13997,10 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // v3.8.2 — before anything else, quitting included: a setting changed in
+        // the last pass is still to be written.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.run_after_ui();
         if self.should_exit {
             // v2.8.0 Phase 5 increment 3 — stop + join the emulation thread
             // BEFORE the final flushes so it can't produce mid-teardown.
@@ -14021,8 +14125,7 @@ fn drive_native(
         app.event_proxy = Some(event_loop.create_proxy());
     }
     let ended = event_loop.run_app(&mut app);
-    // Closed with a setting being dragged.
-    app.ui.save_unsaved_settings(&app.config);
+    app.write_what_is_left();
     ended?;
     Ok(())
 }
@@ -14859,6 +14962,87 @@ mod tests {
         app.config_path = Some(dir.path().join("config.toml"));
         assert!(app.save_config_or_warn(), "a writable destination saves");
         assert!(dir.path().join("config.toml").exists());
+    }
+
+    /// v3.8.2 — while a panel's write runs, the emulator lock is free: the game does not
+    /// wait for the disk, nor for another edit of the same file.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_game_can_run_while_a_panels_write_does() {
+        use crate::after_ui::{For, UiPass, write};
+        let mut app = test_app(None);
+        app.run_after_ui();
+        let (say, was_free) = std::sync::mpsc::channel();
+        {
+            let _lock = app.emu.lock();
+            let _pass = UiPass::enter();
+            let emu = app.emu.clone();
+            let look = move || say.send(emu.try_lock().is_some()).unwrap();
+            write(For::Program, look, |(), _| {});
+        }
+        assert!(was_free.try_recv().is_err(), "not in the pass");
+        app.run_after_ui();
+        assert_eq!(was_free.try_recv(), Ok(true), "the lock was free");
+    }
+
+    /// v3.8.2 — what a panel queued is written before the game changes: it is that
+    /// game's, and a load reads some of the same files.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_queued_write_is_done_before_the_game_changes() {
+        use crate::after_ui::{For, write};
+        let mut app = test_app(None);
+        app.run_after_ui();
+        for load in [true, false, true] {
+            let before = app.emu.lock().installs();
+            let (say, seen) = std::sync::mpsc::channel();
+            let emu = app.emu.clone();
+            let look = move || say.send(emu.lock().installs()).unwrap();
+            write(For::Program, look, |(), _| {});
+            if load {
+                app.load_rom_at(&nestest_path(), 0);
+            } else {
+                app.close_rom();
+            }
+            assert_eq!(seen.try_recv(), Ok(before), "load: {load}");
+            assert_ne!(app.emu.lock().installs(), before);
+        }
+    }
+
+    /// v3.8.2 — a chooser asked for in the turn that ends the program is not opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn no_chooser_opens_when_the_program_ends() {
+        use crate::after_ui::{Chooser, For};
+        let mut app = test_app(None);
+        app.run_after_ui();
+        let button = Chooser::default();
+        let (say, opened) = std::sync::mpsc::channel();
+        button.ask(For::Program, move || say.send(()).unwrap(), |(), _| {});
+        app.should_exit = true;
+        app.run_after_ui();
+        assert!(!button.is_open());
+        // Its thread would have said so, or never been: the sender is gone.
+        assert!(opened.recv().is_err());
+    }
+
+    /// v3.8.2 — a setting that was being dragged when the program was closed is written.
+    /// The save is queued like every other, and no pass comes to run the queue.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn what_is_unsaved_when_the_loop_ends_is_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut app = test_app(None);
+        app.run_after_ui();
+        app.config_path = Some(path.clone());
+        app.write_what_is_left();
+        assert!(!path.exists(), "nothing was changed");
+        app.config.audio.sample_rate = 48_003;
+        app.ui.settings_unsaved = true;
+        app.write_what_is_left();
+        let saved = crate::config::Config::load_from(&path).expect("written");
+        assert_eq!(saved.audio.sample_rate, 48_003);
     }
 
     /// v3.7.2 — a bare launch starts in exactly the state File > Close ROM

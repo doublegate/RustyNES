@@ -300,6 +300,32 @@ releases it; the closure works on the copy. A guard held across the egui pass
 would block the emulation thread for the whole UI build and, because the mutex is
 not reentrant, deadlock as soon as a panel called a helper that locks.
 
+**The one exception, and its rule (v3.8.2, S3.6, `after_ui.rs`).** While a panel is
+open that reads or edits the live console (the debugger's chip panels, Cheats, the
+ROM Database, the analysis tools), the pass does hold the lock: that is the
+`needs_nes` branch below. So a pass never opens a file chooser and never writes a
+file. A panel queues the work with whatever it needs copied out of the console, and
+`App::run_after_ui` does it from `about_to_wait`, and once more when the event loop
+has ended, when no pass runs and nothing holds the lock: a chooser and what follows
+it on a thread of its own, so that the window goes on too (on macOS, which allows a
+chooser on the main thread only, inline); short writes on the window's thread, in the
+order asked for; `config.toml` once however many controls asked. A setting still being
+dragged, and a file the player has already chosen, are finished before the program
+ends (at most 20 seconds, then a message); a chooser still open then is dropped.
+
+What follows from the work is asked for together with it and runs in one place,
+`App::run_after_ui` again, whichever windows are open by then: `Panels` hands it the
+panels' state, the settings and the console. Each outcome says whose it is (`For`).
+One that belongs to a game reaches that game only, and what is queued is done before
+the game changes. What the write decides waits for it: an edit in the ROM Database
+reaches the running game when it is in the file, and one the file refused does not.
+While a chooser is open whose file will replace what a section shows (a header, a
+palette, a shader stack), that section takes no edits; the watch list does, and keeps
+them. Until v3.8.2 nine choosers and every settings, cheat, per-game and
+trace write in those panels ran inside the pass, and the game stood still for as
+long as the player browsed. Debug builds refuse the old way: the pass is marked, and
+a chooser or an atomic write inside it is a failed assertion.
+
 <!-- Diagram source: images/frontend/threading.mmd (both versions: python3 docs/images/render_mermaid.py) -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/threading-dark.svg"><img src="images/frontend/threading-light.svg" alt="The native threading model. Input: the window thread&#x27;s input events and gamepad pump write SharedInput (lock-free), which the emulation thread latches late, paced by its pacer. Nes::run_frame (plus run-ahead) runs under the EmuHandle lock; an EmuFrame event starts the video path (the window thread takes a short lock and copies the framebuffer, shader passes and the egui shell draw on the copy, then present) and the audio path is the SPSC sample ring read by the cpal callback"></picture>
 
@@ -1195,8 +1221,9 @@ is applied uniformly across the direct blit and the CRT / NTSC / Bisqwit /
 shader-stack final passes. All-zero + toggle off is byte-identical.
 
 **Lock discipline at present (`emu-thread`).** The egui shell runs every
-frame but **never holds the emu lock inside the egui closure**. Two render
-branches in `RedrawRequested`:
+frame and holds the emu lock inside the egui closure only while a panel that needs
+the live `Nes` is open ("The one exception" above). Two render branches in
+`RedrawRequested`:
 
 - The common **hidden** branch (debugger off, no `nes`-reading tool panel
   open) refreshes `App.present_staging`, **drops the lock**, then renders the
@@ -2201,7 +2228,8 @@ AccuracyCoin are unaffected):
 
 - **Trace** (Debug → Trace Logger): a bounded ring (50k) of each executed
   instruction's CPU register file + cycle, with a live disassembled tail and
-  an **export** of the full trace to a text file.
+  an **export** of the full trace to a text file, which you choose (until v3.8.2 it
+  was a fixed name in the system's temporary directory).
 - **Events** (Debug → Event Viewer): the frame's CPU register accesses plotted
   on a scanline×dot grid, so you can see *when* in the frame a game touches scroll
   / mapper / APU registers. **v1.5.0 "Lens" Workstream A2** turned this into the
@@ -2212,6 +2240,29 @@ AccuracyCoin are unaffected):
   PPU/APU/mapper writes (`$2000-$3FFF` / `$4000-$4017` / `$4020-$FFFF`) **and** PPU
   register reads (`$2000-$3FFF`); each record now carries the accessed byte. Backed
   by the same `debug-hooks` event log (output-only, per-frame reset).
+
+**A recording stops when its window is closed (v3.8.2, S3.5,
+`debugger/recordings.rs`).** Until then a window opened once could go on costing
+every frame for the rest of the session: Pixel Provenance, Audio Provenance, the
+Event Viewer (and the PPU window's Scanline tab, which shares its log), the Trace
+Logger, the profiler, the Memory window's heatmap and access counters and the Watch
+window's lists all kept their core recording on, and the execution and interrupt
+logs the CPU window's call stack uses could not be switched off at all, because the
+pump only ever added to them. Now the overlay compares the windows that are open
+with what it settled last and switches off what belongs to the ones that closed: at
+the end of the egui pass that closed them, or in the pump after the next frame. A
+recording two windows share stops with the second. What was gathered stays, and so
+do the settings, with two exceptions. The access counters start afresh, because a
+byte written while nobody counted would read as uninitialised. Pixel and Audio
+Provenance forget what they had: their stores live only while they are armed, and a
+write attribution with a gap in it would name the wrong instruction. Two things go on with their window
+closed, on purpose: a CPU breakpoint, which stops the game, and the performance log,
+which is a file.
+
+The per-frame execution, access and interrupt logs have two owners, the debugger's
+windows and a running Lua script. Each used to write the switches for itself, so a
+script with no `onExec` switched off the log a Watch breakpoint needed. Each now
+writes both needs (`LogNeeds`).
 
 ### v1.4.0 Workstream D — symbol loading + event breakpoints
 
@@ -2608,7 +2659,9 @@ byte-identical (the HistoryViewer only *observes*; compression is lossless).
 - **HistoryViewer (D1)** — `src/history_viewer.rs`. A bookkeeping layer over the
   per-frame rewind ring that records the live session's **input stream**
   (`FrameInput` per port) in lock-step with the emulator + periodically stashes
-  a lightweight **start-anchor** save-state. It is driven from
+  a **start-anchor** save-state, on every session and not only once a window asks:
+  the export is for time that has passed. Since v3.8.2 an anchor leaves out the
+  thumbnail and reuses an evicted anchor's memory. It is driven from
   `EmuCore::produce_one_frame` on persistent forward frames only (never on a
   rewind step), *after* the `nes` borrow is released — it reads the
   already-latched inputs + copies an already-produced save-state, so it cannot

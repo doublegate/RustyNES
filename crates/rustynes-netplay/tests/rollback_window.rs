@@ -300,3 +300,123 @@ fn the_window_stays_bounded_over_a_long_session() {
         "a window entry must be one core snapshot: {per_entry} bytes per entry"
     );
 }
+
+/// Everything `nes` has queued for the speakers.
+fn all_sound(nes: &mut Nes) -> Vec<f32> {
+    let mut out = Vec::new();
+    loop {
+        let more = nes.drain_audio();
+        if more.is_empty() {
+            return out;
+        }
+        out.extend(more);
+    }
+}
+
+/// v3.8.2 (S3.7). A correction runs frames the player has already seen and heard.
+/// Until v3.8.2 it ran them like new ones: each was put into the player's rewind
+/// history a second time, behind the frames it corrected, and its sound was queued
+/// a second time, ahead of the new frame's.
+///
+/// After every tick there is one new frame's sound, or none; it is the sound of
+/// that frame in a session nobody had to correct; and the rewind history holds each
+/// frame once.
+#[test]
+fn a_correction_leaves_the_rewind_history_and_the_sound_alone() {
+    let rom = nestest_rom();
+    let cfg = SessionConfig::default();
+    let frames = 250u32;
+    let mut rng = [SplitMix64::new(0xC3), SplitMix64::new(0xD4)];
+    // Held for a few frames each, as a player holds them, so that the menu moves
+    // and beeps.
+    let streams: [Vec<Buttons>; 2] = [0, 1].map(|p| {
+        (0..frames)
+            .map(|_| Buttons::from_bits_truncate(rng[p].next_u8()))
+            .flat_map(|b| [b; 5])
+            .take(frames as usize)
+            .collect()
+    });
+    let mut peers = pair(&rom, LinkConditions::fixed_latency(5), 0x50FD, cfg);
+    let mut reference = Nes::from_rom(&rom).expect("rom parses");
+    let expected: Vec<Vec<f32>> = (0..frames)
+        .map(|f| {
+            for (port, s) in streams.iter().enumerate() {
+                let at = f.checked_sub(cfg.input_delay).map(|i| i as usize);
+                reference.set_buttons(port, at.map_or(Buttons::empty(), |i| s[i]));
+            }
+            reference.run_frame();
+            all_sound(&mut reference)
+        })
+        .collect();
+    assert!(
+        expected.iter().flatten().any(|s| s.abs() > 0.01),
+        "the reference makes a sound"
+    );
+
+    let mut heard = [0, 1].map(|_| vec![None; frames as usize]);
+    let mut corrected = [0, 1].map(|_| vec![false; frames as usize]);
+    let mut resimulated = 0;
+    for (_, nes) in &mut peers {
+        nes.enable_rewind();
+        assert_eq!(all_sound(nes), [0.0; 0], "nothing is queued yet");
+    }
+    for tick in 0..frames as usize * 2 {
+        for (p, (s, nes)) in peers.iter_mut().enumerate() {
+            if s.current_frame() >= frames {
+                continue;
+            }
+            if let Some(&b) = streams[p].get(s.current_frame() as usize) {
+                s.add_local_input(b);
+            }
+            let (now, kept) = (s.current_frame(), nes.rewind_len());
+            let out = s.advance(nes).expect("no desync");
+            for f in now - out.resimulated_frames..now {
+                corrected[p][f as usize] = true;
+            }
+            resimulated += out.resimulated_frames;
+            let sound = all_sound(nes);
+            assert_eq!(
+                nes.rewind_len() - kept,
+                usize::from(out.produced_frame),
+                "tick {tick}, peer {p}: the rewind history, {} corrected",
+                out.resimulated_frames
+            );
+            if out.produced_frame {
+                heard[p][out.frame as usize] = Some(sound);
+            } else {
+                assert!(sound.is_empty(), "tick {tick}, peer {p}: a stalled tick");
+            }
+        }
+    }
+    assert!(resimulated > 100, "{resimulated} frames were corrected");
+    let mut compared = 0;
+    for p in 0..2 {
+        for f in 0..frames as usize {
+            let heard = heard[p][f].as_ref().expect("every frame was run");
+            assert!(
+                heard.len().abs_diff(expected[f].len()) <= 1,
+                "peer {p}, frame {f}: {} samples, one frame has {}",
+                heard.len(),
+                expected[f].len()
+            );
+            // The last few are still waiting for the other player's input, and for the
+            // correction it may bring.
+            if !corrected[p][f] && f + 20 < frames as usize {
+                compared += 1;
+                assert!(heard == &expected[f], "peer {p}, frame {f}: another sound");
+            }
+        }
+    }
+    assert!(compared > 100, "{compared} frames never needed correcting");
+
+    // Walk back through it: each frame once, in order.
+    for (_, nes) in &mut peers {
+        assert!(nes.rewind_capture_enabled(), "the capture is on again");
+        nes.rewind_step_back();
+        for _ in 0..60 {
+            let at = nes.frame();
+            assert!(nes.rewind_step_back(), "history reaches back");
+            assert_eq!(nes.frame() + 1, at);
+        }
+    }
+}

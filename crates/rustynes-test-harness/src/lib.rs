@@ -62,3 +62,30 @@ mod tests {
         assert_ne!(version(), "");
     }
 }
+
+/// Where a probe of this crate writes when it is not told: `target/NAME` of the
+/// checkout it was built from.
+///
+/// Not a fixed name in the shared temporary directory, which another user can take
+/// first (v3.8.2), and not under the working directory, which may be one the user
+/// cannot write to.
+#[must_use]
+pub fn default_out_dir(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(name)
+}
+
+#[cfg(test)]
+mod out_dir_tests {
+    #[test]
+    fn a_probe_writes_into_the_checkout_from_anywhere() {
+        let dir = super::default_out_dir("probe");
+        assert!(
+            dir.is_absolute() && dir.ends_with("target/probe"),
+            "{dir:?}"
+        );
+        let root = dir.parent().and_then(std::path::Path::parent).unwrap();
+        assert!(root.join("Cargo.lock").exists(), "{root:?}");
+    }
+}

@@ -40,6 +40,68 @@ pub struct GameDbPanelState {
     per_game_status: Option<String>,
 }
 
+/// An edit of the user table.
+#[derive(Clone, Debug)]
+enum TableEdit {
+    /// Save this row.
+    Save(GameDbEntry),
+    /// Remove the row of the game with this CRC.
+    Reset(u32),
+}
+
+impl TableEdit {
+    /// Change the file, then the table in memory ([`game_db::upsert_user_entry`]).
+    fn write(&self) -> std::io::Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::after_ui::not_in_a_pass("the ROM database was written");
+        match self {
+            Self::Save(entry) => game_db::upsert_user_entry(entry.clone()),
+            Self::Reset(crc) => game_db::remove_user_entry(*crc),
+        }
+    }
+}
+
+/// Have `edit` written by `write` once the interface pass is over (v3.8.2: the pass
+/// holds the emulator lock while this panel is open), and the running game follow it
+/// then, whether or not this window is still open.
+#[cfg(not(target_arch = "wasm32"))]
+fn edit_table(nes: &Nes, edit: TableEdit, write: fn(&TableEdit) -> std::io::Result<()>) {
+    crate::after_ui::write(
+        crate::after_ui::For::game(nes),
+        move || {
+            let outcome = write(&edit);
+            (edit, outcome)
+        },
+        |(edit, outcome), panels| {
+            if let Some(nes) = panels.nes.as_deref_mut() {
+                follow_table_edit(panels.game_db, nes, edit, outcome);
+            }
+        },
+    );
+}
+
+/// Bring the running game in line with an edit of the table that has been written,
+/// and say how it went. An edit that was refused changes nothing in the game.
+fn follow_table_edit(
+    state: &mut GameDbPanelState,
+    nes: &mut Nes,
+    edit: TableEdit,
+    outcome: std::io::Result<()>,
+) {
+    state.status = Some(match (edit, outcome) {
+        (TableEdit::Save(entry), Ok(())) => apply_saved_mirroring(nes, entry.mirroring),
+        (TableEdit::Save(_), Err(e)) => format!("Save failed: {e}"),
+        (TableEdit::Reset(crc), Ok(())) => {
+            state.load_from_db(nes, crc);
+            // What loading the game without the entry would do.
+            nes.set_mirroring_override(None);
+            game_db::correct_console(nes, crc);
+            "Reverted to the vendored default.".to_string()
+        }
+        (TableEdit::Reset(_), Err(e)) => format!("Reset failed: {e}"),
+    });
+}
+
 /// Pack the 8 edited DIP bits (switch 1 = index 0 = bit 0) into a byte.
 fn dip_byte(bits: [bool; 8]) -> u8 {
     let mut v = 0u8;
@@ -244,29 +306,25 @@ pub fn show(
                 .weak(),
             );
 
+            let mut edit = None;
             ui.horizontal(|ui| {
                 if ui.button("Save & Apply").clicked() {
-                    let entry = state.to_entry(crc);
-                    match game_db::upsert_user_entry(entry.clone()) {
-                        Ok(()) => {
-                            state.status = Some(apply_saved_mirroring(nes, entry.mirroring));
-                        }
-                        Err(e) => state.status = Some(format!("Save failed: {e}")),
-                    }
+                    edit = Some(TableEdit::Save(state.to_entry(crc)));
                 }
                 if ui.button("Reset to Default").clicked() {
-                    match game_db::remove_user_entry(crc) {
-                        Ok(()) => {
-                            state.load_from_db(nes, crc);
-                            // What loading the game without the entry would do.
-                            nes.set_mirroring_override(None);
-                            game_db::correct_console(nes, crc);
-                            state.status = Some("Reverted to the vendored default.".to_string());
-                        }
-                        Err(e) => state.status = Some(format!("Reset failed: {e}")),
-                    }
+                    edit = Some(TableEdit::Reset(crc));
                 }
             });
+            if let Some(edit) = edit {
+                #[cfg(not(target_arch = "wasm32"))]
+                edit_table(nes, edit, TableEdit::write);
+                // The browser build has no file to wait for.
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let outcome = edit.write();
+                    follow_table_edit(state, nes, edit, outcome);
+                }
+            }
 
             if let Some(msg) = &state.status {
                 ui.label(egui::RichText::new(msg).small());
@@ -349,11 +407,11 @@ fn dip_switch_section(ui: &mut egui::Ui, state: &mut GameDbPanelState, nes: &mut
 
     ui.horizontal(|ui| {
         if ui.button("Save DIP to Per-Game File").clicked() {
-            state.per_game_status = Some(persist_dip(crc, state));
+            persist_dip(nes, crc, state);
         }
         if ui.button("Clear Per-Game DIP").clicked() {
             state.dip_override = false;
-            state.per_game_status = Some(persist_dip(crc, state));
+            persist_dip(nes, crc, state);
         }
     });
     if let Some(msg) = &state.per_game_status {
@@ -362,28 +420,73 @@ fn dip_switch_section(ui: &mut egui::Ui, state: &mut GameDbPanelState, nes: &mut
 }
 
 /// Persist the edited DIP into this ROM's per-game `<rom>.json` overlay (merging
-/// with any existing overrides so saving the DIP never drops them). Returns a
-/// short user-facing status string. v1.7.0 "Forge" Workstream H4.
+/// with any existing overrides so saving the DIP never drops them), once the
+/// interface pass is over (v3.8.2). The outcome is a short user-facing line.
+/// v1.7.0 "Forge" Workstream H4.
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_dip(crc: u32, state: &GameDbPanelState) -> String {
-    // An edit of what the file holds, so nothing else in it is lost.
+fn persist_dip(nes: &Nes, crc: u32, state: &GameDbPanelState) {
     let dip = state.dip_override.then(|| dip_byte(state.dip_bits));
-    match crate::per_game::edit_overlay(crc, |cfg| cfg.dip_switches = dip) {
-        Ok(()) if state.dip_override => "Saved DIP to the per-game overlay.".to_string(),
+    // An edit of what the file holds then, so nothing else in it is lost.
+    let write = move || match crate::per_game::edit_overlay(crc, |cfg| cfg.dip_switches = dip) {
+        Ok(()) if dip.is_some() => "Saved DIP to the per-game overlay.".to_string(),
         Ok(()) => "Cleared the per-game DIP override.".to_string(),
         Err(e) => format!("Save failed: {e}"),
-    }
+    };
+    crate::after_ui::write(crate::after_ui::For::game(nes), write, |said, panels| {
+        panels.game_db.per_game_status = Some(said);
+    });
 }
 
 /// On wasm there is no filesystem overlay; the edit applies live only.
 #[cfg(target_arch = "wasm32")]
-fn persist_dip(_crc: u32, _state: &GameDbPanelState) -> String {
-    "Per-game files are unavailable in the browser build (applied live only).".to_string()
+fn persist_dip(_nes: &Nes, _crc: u32, state: &mut GameDbPanelState) {
+    state.per_game_status = Some(
+        "Per-game files are unavailable in the browser build (applied live only).".to_string(),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.2 — an edit is written after the pass, and the game follows it then, with
+    /// its window closed: not before, not where it was refused, and not where the game
+    /// is another by now.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn the_game_follows_an_edit_once_it_is_written() {
+        use crate::debugger::PanelStates;
+        let run = |write: fn(&TableEdit) -> std::io::Result<()>, same: bool| {
+            // The queue is the thread's: nothing of another test's may be in it.
+            let mut panels = PanelStates::default();
+            panels.after_the_pass(None);
+            let mut nes = PanelStates::game(0xEA);
+            panels.game_db.mirroring = Some(Mirroring::Vertical);
+            let row = panels.game_db.to_entry(7);
+            {
+                let _pass = crate::after_ui::UiPass::enter();
+                edit_table(&nes, TableEdit::Save(row), write);
+            }
+            assert_eq!(nes.mirroring_override(), None);
+            assert_eq!(panels.game_db.status, None);
+            if !same {
+                nes = PanelStates::game(0x4C);
+            }
+            panels.after_the_pass(Some(&mut nes));
+            (nes.mirroring_override(), panels.game_db.status)
+        };
+        let written = |_: &TableEdit| {
+            crate::after_ui::not_in_a_pass("the ROM database was written");
+            Ok(())
+        };
+        let (now, said) = run(written, true);
+        assert_eq!(now, Some(Mirroring::Vertical));
+        assert_eq!(said.as_deref(), Some("Saved to user overrides."));
+        assert_eq!(run(written, false), (None, None), "another game");
+        let (now, said) = run(|_| Err(std::io::Error::other("disk full")), true);
+        assert_eq!(now, None);
+        assert_eq!(said.as_deref(), Some("Save failed: disk full"));
+    }
 
     /// Saving another field keeps what the game drew on the other two screens; a
     /// value the board refuses ends the old one.

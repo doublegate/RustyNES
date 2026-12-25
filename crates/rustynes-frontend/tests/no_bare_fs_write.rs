@@ -42,13 +42,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
          the rename that publishes it",
     ),
     (
-        "debugger/trace_panel.rs",
-        "fs::write(",
-        1,
-        "the CPU trace dump goes to the OS temp dir under a fixed name; it is \
-         regenerated on demand and holds nothing the user authored",
-    ),
-    (
         "av_record.rs",
         "File::create(",
         2,

@@ -557,6 +557,12 @@ name = "gfx_blit"
 path = "benches/gfx_blit.rs"
 harness = false
 
+# v3.8.2 (S3.2): one turn of the emulation thread, with run-ahead and in a race.
+[[bench]]
+name = "frame_turn"
+path = "benches/frame_turn.rs"
+harness = false
+
 # === v2.3.3 — Wayland presentation-time refresh sourcing ===
 # `src/wayland_presentation.rs`: reads the display refresh period straight off
 # the compositor's `wp_presentation` `presented` event, for the (common) case

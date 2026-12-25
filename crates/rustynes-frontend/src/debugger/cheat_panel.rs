@@ -45,6 +45,7 @@ use crate::cheats::{CheatEntry, RawCheat};
 /// cheat file lives. Built by the app when a ROM is loaded; `None` on wasm32
 /// (no filesystem) or before a ROM is loaded.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
 pub struct CheatPersist {
     /// Data directory root (`<data_dir>/cheats/<sha>.toml`).
     pub data_dir: std::path::PathBuf,
@@ -183,6 +184,8 @@ pub fn show(
     // `clear_genie_codes` on an already-empty map, so the no-cheat PRG-read path
     // stays byte-identical. Persistence still only fires on an actual change.
     resync_nes(state, nes);
+    // v3.8.2: the write itself waits for the pass to end, which can hold the
+    // emulator lock.
     if changed {
         persist_cheats(state, persist);
     }
@@ -691,10 +694,46 @@ fn resync_nes(state: &mut CheatPanelState, nes: &mut Nes) {
 /// Persist the in-memory cheat lists (Game Genie + raw RAM) to the per-ROM
 /// file (native only).
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_cheats(state: &mut CheatPanelState, persist: Option<&CheatPersist>) {
+fn persist_cheats(state: &CheatPanelState, persist: Option<&CheatPersist>) {
     let Some(p) = persist else { return };
-    match crate::cheats::save(&p.data_dir, &p.rom_sha256, &state.cheats, &state.raw) {
-        Ok(()) => state.save_error.clear(),
-        Err(e) => state.save_error = crate::tf!(CheatNotSaved, e),
+    let (p, cheats, raw) = (p.clone(), state.cheats.clone(), state.raw.clone());
+    crate::after_ui::write(
+        crate::after_ui::For::Game(p.rom_sha256),
+        move || crate::cheats::save(&p.data_dir, &p.rom_sha256, &cheats, &raw),
+        |saved, panels| match saved {
+            Ok(()) => panels.cheats.save_error.clear(),
+            Err(e) => panels.cheats.save_error = crate::tf!(CheatNotSaved, e),
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v3.8.2 — a cheat list that could not be saved is said in the panel of its game,
+    /// with the window closed too, and not in that of the game loaded since.
+    #[test]
+    fn a_failed_save_is_told_to_its_own_game() {
+        use crate::debugger::PanelStates;
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("no-folder");
+        std::fs::write(&blocker, b"").unwrap();
+        for same in [true, false] {
+            let mut panels = PanelStates::default();
+            panels.after_the_pass(None);
+            let mut nes = PanelStates::game(0xEA);
+            let persist = CheatPersist {
+                data_dir: blocker.clone(),
+                rom_sha256: *nes.rom_sha256(),
+            };
+            persist_cheats(&panels.cheats, Some(&persist));
+            if !same {
+                nes = PanelStates::game(0x4C);
+                panels.cheats.set_cheats(Vec::new(), Vec::new());
+            }
+            panels.after_the_pass(Some(&mut nes));
+            assert_eq!(!panels.cheats.save_error.is_empty(), same);
+        }
     }
 }

@@ -7,10 +7,12 @@
 #
 # HOW. No benchmark runs. The script under test is copied into a scratch git
 # repository with two commits (so `HEAD~1` resolves and its base worktree is
-# real), and `BENCH_STUB_CARGO` points its two `cargo bench` calls at a stub
-# that writes criterion's `estimates.json` for both gated benches. The stub
-# knows which commit it is benching from its working directory (the base runs
-# in the script's throwaway worktree) and which A/B from the baseline name
+# real), and `BENCH_STUB_CARGO` points its two `cargo bench --no-run` builds at
+# a stub. For each it writes a small script into the target directory it was
+# given, as cargo writes the bench binary, and names it on stdout in cargo's
+# JSON. That "binary" carries the path of the checkout it was built from, which
+# is what the script under test looks for, and when run it writes criterion's
+# `estimates.json` for both gated benches. It knows which A/B from the baseline name
 # (`relgate_*_retry` is the rerun), and reads the head's mean for each A/B
 # from the environment. It writes no `sample.json`, so every run takes the
 # script's "no sample data" path (not contended) and the verdict rests on the
@@ -29,11 +31,15 @@ trap 'rm -rf "${scratch}"' EXIT
 # and the script under test, at the calling repository (Antigravity on #808).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES
-# And no caller's own gate settings: every run below sets what it needs.
+# And no caller's own gate settings: every run below sets what it needs. Most
+# cases are about the verdict, which is the same for every build: they run one.
+export BENCH_SETS=core
 unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
     BENCH_MEASUREMENT_TIME GITHUB_STEP_SUMMARY
 repo="${scratch}/repo"
-mkdir -p "${repo}/scripts"
+mkdir -p "${repo}/scripts" "${repo}/crates/rustynes-core" "${repo}/crates/rustynes-frontend"
+printf '[[bench]]\nname = "full_frame"\n' > "${repo}/crates/rustynes-core/Cargo.toml"
+printf '[[bench]]\nname = "gfx_blit"\n' > "${repo}/crates/rustynes-frontend/Cargo.toml"
 cp "${script}" "${repo}/scripts/bench_relative_check.sh"
 git -C "${repo}" init -q
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
@@ -47,14 +53,13 @@ git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m head
 
 stub="${scratch}/cargo-stub"
-cat > "${stub}" <<'STUB'
-#!/usr/bin/env bash
-# Stub for `cargo bench ... --save-baseline NAME`: write each gated bench's
-# mean for this commit and this A/B. Base: 4 ms. Head: STUB_HEAD_FIRST_NS on
-# the first A/B, STUB_HEAD_RETRY_NS on the rerun; the word MISSING writes no
-# estimate at all. STUB_RETRY_NOISY=1 also writes criterion's sample.json and
-# tukey.json for both rerun baselines (the script needs both to judge noise),
-# with a robust CV near 20 %, so it reads the rerun as contended.
+cat > "${scratch}/bench-stub" <<'STUB'
+# Stub for the bench binary, run as `BIN --bench ... --save-baseline NAME`: write
+# each gated bench's mean for this commit and this A/B. Base: 4 ms. Head:
+# STUB_HEAD_FIRST_NS on the first A/B, STUB_HEAD_RETRY_NS on the rerun; the word
+# MISSING writes no estimate at all. STUB_RETRY_NOISY=1 also writes criterion's
+# sample.json and tukey.json for both rerun baselines (the script needs both to
+# judge noise), with a robust CV near 20 %, so it reads the rerun as contended.
 set -euo pipefail
 name=""
 while (( $# )); do
@@ -64,17 +69,30 @@ done
 [[ -n "${name}" ]] || { echo "stub: no --save-baseline" >&2; exit 2; }
 echo "${name}" >> "${STUB_LOG}"
 case "${name}" in
-    relgate_base*) ns=4000000 ;;
-    relgate_head_retry) ns="${STUB_HEAD_RETRY_NS}" ;;
-    relgate_head) ns="${STUB_HEAD_FIRST_NS}" ;;
+    relgate_base_*) ns=4000000 ;;
+    relgate_head_*_retry) ns="${STUB_HEAD_RETRY_NS}" ;;
+    relgate_head_*) ns="${STUB_HEAD_FIRST_NS}" ;;
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
-for id in nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast; do
-    d="${CARGO_TARGET_DIR}/criterion/${id}/${name}"
+# STUB_ONLY=SET: only that build of the head is the slow one; STUB_ONLY_RETRY=SET:
+# another one on the rerun.
+only="${STUB_ONLY:-}"
+[[ "${name}" != *_retry ]] || only="${STUB_ONLY_RETRY:-${only}}"
+case "${name}" in
+    relgate_head_"${only}"*) ;;
+    *) ns=4000000 ;;
+esac
+case "${name}" in
+    *_frontend*) ids="frontend/turn_plain frontend/turn_run_ahead_1 frontend/turn_race frontend/race_ghost_block" ;;
+    *) ids="nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast" ;;
+esac
+for id in ${ids}; do
+    d="${CRITERION_HOME}/${id}/${name}"
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
-    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" ]]; then
+    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
+        && "${name}" == *"_${STUB_NOISY_SET:-}"* ]]; then
         # Ten one-iteration samples spread +-30 % around the mean: a robust
         # CV far above the 3.33 % default, and no sample outside fences that
         # wide, so only the CV marks the run contended.
@@ -86,6 +104,39 @@ for id in nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast; do
     fi
 done
 STUB
+cat > "${stub}" <<'STUB'
+#!/usr/bin/env bash
+# Stub for `cargo bench ... --no-run --message-format=json`. Like cargo, it
+# names the binary after the target and not after the checkout. STUB_SAME=same-file
+# hands the second build the first one's binary, which is what cargo did while
+# both commits shared a target directory.
+set -euo pipefail
+[[ " $* " == *" --no-run "* ]] || { echo "stub: only builds" >&2; exit 2; }
+package=""; bench=""; features="-"
+for (( i = 1; i <= $#; i++ )); do
+    next=$(( i + 1 ))
+    case "${!i}" in
+        -p) package="${!next}" ;;
+        --bench) bench="${!next}" ;;
+        --features) features="${!next}" ;;
+    esac
+done
+[[ -z "${STUB_BUILDS:-}" ]] || echo "${package} ${bench} ${features}" >> "${STUB_BUILDS}"
+exe="${CARGO_TARGET_DIR}/${bench}-stub-${features//,/_}"
+mkdir -p "${CARGO_TARGET_DIR}"
+if [[ "${STUB_SAME:-}" == "same-file" && -f "${STUB_SAME_AS}" ]]; then
+    cp "${STUB_SAME_AS}" "${exe}"
+else
+    { echo '#!/usr/bin/env bash'
+      echo "# built from $(pwd -P)/crates/${package}"
+      cat "${STUB_BENCH}"; } > "${exe}"
+    chmod +x "${exe}"
+    [[ "${STUB_SAME:-}" != "same-file" ]] || cp -p "${exe}" "${STUB_SAME_AS}"
+fi
+echo '{"reason":"compiler-artifact","target":{"name":"rustynes_core","kind":["lib"]},"executable":null}'
+printf '{"reason":"compiler-artifact","target":{"name":"%s","kind":["bench"]},"executable":"%s"}\n' "${bench}" "${exe}"
+STUB
+export STUB_BENCH="${scratch}/bench-stub" STUB_SAME_AS="${scratch}/first-built"
 # A scratch file in /tmp keeps its mode bits, unlike a tracked one here.
 chmod +x "${stub}"
 
@@ -152,7 +203,7 @@ check missing_on_the_rerun_fails 1 4500000 MISSING 4 \
     "on the rerun, criterion estimates were missing"
 # Two benches over the limit are listed with a comma between them.
 check failing_benches_are_comma_separated 0 4500000 4000000 4 \
-    "nes_run_frame_nestest_fast +12.50%, nes_run_frame_flowing_palette_fast +12.50%"
+    "core:nes_run_frame_nestest_fast +12.50%, core:nes_run_frame_flowing_palette_fast +12.50%"
 
 # A BENCH_RETRY that is neither 0 nor 1 is refused before anything runs.
 : > "${scratch}/badretry.runs"
@@ -182,13 +233,138 @@ set +e
 relrc=$?
 set -e
 if [[ "${relrc}" == "0" ]] \
-    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base/estimates.json" ]]; then
+    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base_core/estimates.json" ]]; then
     echo "ok   relative_target_dir_is_taken_from_the_repository_root"
     pass=$((pass + 1))
 else
     echo "FAIL relative_target_dir_is_taken_from_the_repository_root: exit ${relrc}"
     sed 's/^/     | /' "${scratch}/relative.out"
     fail=$((fail + 1))
+fi
+
+# The defect of v2.2.3 to v3.8.1: the head's build is the base's binary. The gate
+# must say it is broken, and time nothing.
+set +e
+rm -f "${STUB_SAME_AS}"; : > "${scratch}/same.runs"; rm -rf "${scratch}/target"
+env STUB_SAME=same-file CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+    BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 \
+    STUB_LOG="${scratch}/same.runs" STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+    bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/same.out" 2>&1
+samerc=$?
+set -e
+if [[ "${samerc}" == "1" && ! -s "${scratch}/same.runs" ]] \
+    && grep -qF "the HEAD binary was not built from this checkout" "${scratch}/same.out" \
+    && grep -qF "the BASE and HEAD binaries are the same file contents" "${scratch}/same.out" \
+    && grep -qF "gate BROKEN" "${scratch}/same.out"; then
+    echo "ok   one_binary_for_both_commits_is_refused"
+    pass=$((pass + 1))
+else
+    echo "FAIL one_binary_for_both_commits_is_refused: exit ${samerc}"
+    sed 's/^/     | /' "${scratch}/same.out"
+    fail=$((fail + 1))
+fi
+
+# Each side is built into a target directory of its own.
+if [[ -f "${repo}/tgt-rel/full_frame-stub--" ]] \
+    && grep -qF "built from $(cd "${repo}" && pwd -P)/crates/" "${repo}/tgt-rel/full_frame-stub--"; then
+    echo "ok   the_heads_target_directory_holds_the_heads_binary"
+    pass=$((pass + 1))
+else
+    echo "FAIL the_heads_target_directory_holds_the_heads_binary"
+    fail=$((fail + 1))
+fi
+
+# v3.8.2 (S3.2): the builds that are shipped. sets_case NAME ONLY WANT_RC WANT_TEXT
+# runs all three with only the build ONLY of the head slow (25 %).
+echo 'name = "frame_turn"' >> "${repo}/crates/rustynes-frontend/Cargo.toml"
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -qam "the frontend gets its bench"
+echo more >> "${repo}/file.txt"
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -qam "a change on top"
+sets_case() {
+    local name="$1" base="$2" only="$3" want_rc="$4" want_text="$5" want_builds="$6" rc
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.builds"
+    set +e
+    env -u BENCH_SETS STUB_ONLY="${only}" STUB_BUILDS="${scratch}/${name}.builds" \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=5000000 STUB_HEAD_RETRY_NS=5000000 \
+        bash "${repo}/scripts/bench_relative_check.sh" "${base}" > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out" \
+        && [[ "$(sort -u "${scratch}/${name}.builds" | tr '\n' ';')" == "${want_builds}" ]]; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out" "${scratch}/${name}.builds"
+        fail=$((fail + 1))
+    fi
+}
+all="rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;rustynes-frontend frame_turn full;"
+sets_case only_the_shipped_build_is_slow HEAD~1 shipped 1 "FAIL: shipped:nes_run_frame_nestest_fast regressed +25.00%" "${all}"
+sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "FAIL: frontend:frontend/turn_race regressed +25.00%" "${all}"
+sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
+# A base from before the frontend had the bench: said, and the rest compared.
+sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
+    "::warning title=Relative frame-time gate::PARTIAL: frontend: the base has no bench 'frame_turn'" \
+    "rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;"
+# One slow first run of `core`, a quiet rerun of it, and noise on another set: the
+# noise is not on the row on trial, so the rerun clears it. Noise on that row does not.
+noise_case() {
+    local name="$1" noisy_set="$2" want_rc="$3" want_text="$4" rc
+    rm -rf "${scratch}/target"
+    set +e
+    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_RETRY_NOISY=1 STUB_NOISY_SET="${noisy_set}" \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=4500000 STUB_HEAD_RETRY_NS=4000000 \
+        bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out"; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out"
+        fail=$((fail + 1))
+    fi
+}
+noise_case noise_on_another_row_does_not_undo_a_rerun frontend 0 "the rerun of both commits passed"
+noise_case noise_on_the_row_on_trial_does core 1 "the rerun of both commits was too noisy to decide"
+# A row that is slow on the rerun alone was not slow on both: reported, and no
+# failure. One that is slow on both fails whatever else the rerun finds.
+other_row_case() {
+    local name="$1" retry_only="$2" want_rc="$3" want_text="$4" rc
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.summary"
+    set +e
+    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_ONLY_RETRY="${retry_only}" \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=5000000 STUB_HEAD_RETRY_NS=5000000 \
+        GITHUB_STEP_SUMMARY="${scratch}/${name}.summary" \
+        bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out"; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out"
+        fail=$((fail + 1))
+    fi
+}
+other_row_case slow_on_the_rerun_alone_is_no_failure frontend 0 \
+    "::warning title=Relative frame-time gate::only the rerun read frontend:frontend/turn_plain +25.00%, frontend:"
+other_row_case slow_on_both_fails core 1 "and the rerun of both commits failed too"
+if BENCH_SETS="core nonsense" bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/sets.out" 2>&1; then
+    echo "FAIL an_unknown_set_is_refused"; fail=$((fail + 1))
+else
+    echo "ok   an_unknown_set_is_refused"; pass=$((pass + 1))
 fi
 
 # The step summary carries the report of a passing rerun.

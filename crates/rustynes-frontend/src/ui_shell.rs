@@ -294,7 +294,7 @@ pub struct UiShell {
     /// Whether the tabbed settings window is open.
     pub show_settings_window: bool,
     /// v3.8.2 — a change made in it is not in the file yet.
-    settings_unsaved: bool,
+    pub(crate) settings_unsaved: bool,
     /// Whether the About window is open.
     pub show_about: bool,
     /// Whether the keyboard-shortcuts window is open.
@@ -2570,24 +2570,11 @@ fn colorblind_visuals() -> egui::Visuals {
     v
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-thread_local! {
-    /// Where [`save_config`] writes in a test, which has no config path of its own.
-    static SAVED_TO: std::cell::RefCell<Option<std::path::PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Persist `config` to disk (native) or no-op (wasm: no filesystem).
+/// Persist the config to disk (native) or no-op (wasm: no filesystem), once the
+/// interface pass is over (v3.8.2, `crate::after_ui`).
 #[cfg(not(target_arch = "wasm32"))]
-fn save_config(config: &Config) {
-    #[cfg(test)]
-    if let Some(path) = SAVED_TO.with_borrow(Clone::clone) {
-        config.save_to(&path).expect("a test's own folder");
-        return;
-    }
-    if let Err(e) = config.save() {
-        eprintln!("rustynes: failed to save config: {e}");
-    }
+fn save_config(_config: &Config) {
+    crate::after_ui::save_config();
 }
 
 /// wasm: config lives in memory only (no filesystem on the web).
@@ -3042,7 +3029,15 @@ mod tests {
         for end in [End::Released, End::WindowClosed, End::ProgramClosed] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("config.toml");
-            SAVED_TO.set(Some(path.clone()));
+            // What `App` does between two passes, and once more when the loop has ended.
+            let after_pass = |config: &Config| {
+                crate::after_ui::run(
+                    crate::after_ui::Choosers::Drop,
+                    || config.save_to(&path).map_err(|e| e.to_string()),
+                    || {},
+                );
+            };
+            crate::after_ui::run(crate::after_ui::Choosers::Drop, || Ok(()), || {});
             let ctx = egui::Context::default();
             let mut config = Config::default();
             let mut shell = UiShell::new(&config);
@@ -3073,10 +3068,11 @@ mod tests {
                     shell.settings_window(&ctx, &mut config, &mut body, &mut |_, _| {});
                 });
                 out.textures_delta.clear();
+                after_pass(&config);
                 assert!(frame >= 4 || !path.exists(), "written in the drag: {frame}");
             }
             shell.save_unsaved_settings(&config);
-            SAVED_TO.set(None);
+            after_pass(&config);
             let saved = Config::load_from(&path).expect("saved");
             assert_eq!(saved.audio.sample_rate, 48_003, "{end:?}");
         }

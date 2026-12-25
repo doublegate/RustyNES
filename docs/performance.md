@@ -177,6 +177,7 @@ noted; its text is left as recorded.
 | v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.6-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
 | v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | finding (default stays 1) | 60 Hz emulated, 119 Hz presented, same CPU both ways; the throttle keeps the effective depth at 0 | load 1.4-3.0 |
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
+| v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -326,6 +327,23 @@ accuracy machinery, doing its job.
 | `spectral::blip_square_wave_0_1s_ntsc` | `rustynes-apu`   | ~611 µs per 0.1 s NTSC audio (~179k samples) | BLEP synthesis ≈ 164× realtime; ~3.4 ns/sample. |
 | `spectral::blip_silence_0_1s_ntsc`     | `rustynes-apu`   | ~593 µs | Drain-path baseline. |
 
+> **What two of these rows did not measure (v3.8.2, S3.4).** `mapper_dispatch`
+> was described as reading `$4020-$FFFF`. Its 1,024 reads, eleven bytes apart from
+> `$4020`, end at `$6C15`: 742 of them hit the register space and 282 PRG-RAM,
+> and none ROM, which is what a game reads most. `ppu_tick_one_frame` never turned
+> rendering on, so no background or sprite was ever fetched, shifted or drawn.
+> Both keep their names and their numbers, here and in every later table. New
+> beside them: `mapper_dispatch_prg_rom_read` (about 256 reads in each 8 KiB
+> window from `$8000`), and `ppu_tick_one_frame_rendering` and
+> `ppu_tick_one_frame_rendering_fast` (background and 64 sprites, through the
+> general and the fast dot path). Each prints what it reached (reads per window,
+> each of which must return more than one value; background and sprite pixels
+> drawn, 30,720 and 2,048) and panics at zero. That check paid for itself while it
+> was written: an MMC5 powers on with PRG-RAM at `$8000-$DFFF`, so the obvious
+> version of its row read no ROM either, and a PPU without a CPU never leaves the
+> span in which it ignores `$2001`, so the obvious rendering row drew nothing.
+> No times for the new rows yet: they want a quiet host.
+
 The mapper-dispatch spread (~1.5 µs NROM → ~2.78 µs FME-7) is the evidence for
 the D1 ADR on `Box<dyn Mapper>` vs. monomorphized `MapperEnum`: even the dearest
 mapper is well under 1% of frame cost, so dynamic dispatch is not the
@@ -376,8 +394,8 @@ Top 5 hot functions get a focused optimization pass. Specifically watch:
 ### Benchmarks (criterion) — landed in v0.9.0
 
 - `crates/rustynes-cpu/benches/cpu_throughput.rs` — NOP `Cpu::step` x1000 latency.
-- `crates/rustynes-ppu/benches/ppu_throughput.rs` — `Ppu::tick` x 89,342 dots (one NTSC frame).
-- `crates/rustynes-mappers/benches/mapper_dispatch.rs` — `Box<dyn Mapper>::cpu_read` x1024 across NROM / MMC1 / MMC3 / MMC5 / M34 / FME-7.
+- `crates/rustynes-ppu/benches/ppu_throughput.rs` — `Ppu::tick` x 89,342 dots (one NTSC frame), with rendering off and, since v3.8.2, on.
+- `crates/rustynes-mappers/benches/mapper_dispatch.rs` — `Box<dyn Mapper>::cpu_read` x1024 across NROM / MMC1 / MMC3 / MMC5 / M34 / FME-7, over the registers and PRG-RAM and, since v3.8.2, over PRG-ROM.
 - `crates/rustynes-core/benches/full_frame.rs` — end-to-end `Nes::run_frame` on `nestest.nes` (`nes_run_frame_nestest`) and the CC0 `flowing_palette.nes` (`nes_run_frame_flowing_palette`, added v1.6.0), a rendering-disabled control; since 2026-09-23 each also has a `*_fast` twin that selects the shipped fast dot path explicitly ("Current figures" above).
 
 See **"Measured baselines"** and **"Current figures"** above for the values, or
@@ -394,9 +412,43 @@ release), not per-PR-push.
    real-time.
 
 2. **Relative same-runner A/B** (`scripts/bench_relative_check.sh`, v2.2.3 P6) —
-   builds and benches the **base commit and HEAD back to back on the same
-   runner**, in one job sharing one target dir, and fails if HEAD is more than
+   builds the **base commit and HEAD**, each into a target directory of its own,
+   benches them back to back on the same runner, and fails if HEAD is more than
    `BENCH_MAX_REGRESSION_PCT` (default 10%) slower.
+
+   **What both gates build (v3.8.2, S3.2).** Until then they built the core with
+   its default features, which only the libretro core and the headless tools run.
+   The absolute gate now builds it twice, the second time with `hd-pack` and
+   `debug-hooks`, as the desktop and mobile apps do. The relative gate, and
+   `scripts/perf/ab_check.sh` without an option, compare three sets:
+
+   | Set | Bench | Features | Rows |
+   | --- | --- | --- | --- |
+   | `core` | `rustynes-core/full_frame` | default | `nestest`, `flowing_palette` |
+   | `shipped` | the same | `hd-pack,debug-hooks` | the same |
+   | `frontend` | `rustynes-frontend/frame_turn` | `full` | a turn of the emulation thread plain, with run-ahead 1, in a race with a ghost; the ghost's own thread |
+
+   A race row by itself would miss the ghost: since
+   [ADR 0056](adr/0056-a-ghost-runs-on-its-own-thread.md) its console is not on the
+   thread the row times, and a worker that slows down costs a turn nothing until
+   it can no longer keep up. So `race_ghost_block` times the worker, from the start
+   of a race to its first confirmed block. The frontend rows print how many turns
+   were what their name says and panic at none. The CI gate builds that set
+   without LTO, to stay within an hour; `ab_check.sh` uses the release profile.
+   `BENCH_SETS` and `--set` pick sets.
+
+   **Until v3.8.2 it compared the base with itself.** Both commits were built
+   into one target directory. Cargo names a workspace member's files by its path
+   within the workspace, which is the same in both checkouts, and judges them by
+   their time, and the base's worktree is always the newer: the head's build
+   finished in 0.09 s without compiling, and its "head" was the base's binary
+   (same SHA-256, with the base worktree's path inside). A sleep of 3 ms planted
+   in every frame read +1.25% and passed; a head that did not compile at all
+   passed as well. Read every verdict of this gate from v2.2.3 to v3.8.1 as void,
+   passes and failures alike. With the fix the same planted sleep reads
+   +73% and +111% and fails. Before it times anything the gate now checks that
+   each binary carries the path of its own checkout and that the two differ, and
+   exits 1 if not. (`ab_check.sh` had the same fault and was fixed at v2.9.1.)
 
 <a id="v231--where-a-frame-actually-goes-and-why-the-symbol-profile-lies"></a>
 
@@ -2488,6 +2540,36 @@ holds the effective depth at 0. **So on this host, Run-Ahead 1 in the
 browser gives no latency benefit: the page runs at depth 0 either way.** By
 the maintainer's rule the default stays 1, because the throttle is what
 keeps it safe.
+
+<a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
+
+### v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)
+
+Both audits named two repeated costs. Counted with `perf stat -e instructions:u` over
+300 frames or steps, the same program with neither subtracted; `nestest` (a state of
+15,897 bytes without its picture) and `mapper_mmc5test_v2` (74,369):
+
+| What | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| one ring entry popped, `nestest` | 304 k | 157 k | -48% |
+| one ring entry popped, MMC5 | 1,432 k | 738 k | -48% |
+| one whole rewind step, `nestest` | 42.43 M | 42.29 M | -0.35% |
+| one whole rewind step, MMC5 | 51.37 M | 50.67 M | -1.35% |
+| one history anchor (once a second), `nestest` | 240 k | 7 k | -97% |
+| one history anchor, MMC5 | 243 k | 9 k | -96% |
+
+- **The keyframe was unpacked again for each step.** True, for 59 of 60. It is
+  unpacked when the walk crosses it now, and a delta is applied in place. But a step
+  runs a whole frame to draw its picture and restores the state twice, so the step
+  gains 0.3 to 1.4%: correct and simple, and nothing a player will notice.
+- **A full snapshot every 60 frames for a viewer nobody opened.** True as far as it
+  goes, and it cannot wait for the window: **Export Last 30s** asks for time that has
+  already passed. What nobody uses is the thumbnail, and a fresh allocation each time.
+  Without them an anchor is a copy of the state into memory it already has, 61 KB
+  smaller, so 60 of them hold about 3.7 MB less. The picture stays in: the first
+  pixels of a frame are painted by the call before it, so a state without it is not
+  exact (`netplay-session.md` §1.3). Instructions undercount copies, so the last two
+  rows overstate the gain in time; at one a second neither figure matters to a frame.
 
 <a id="v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown"></a>
 

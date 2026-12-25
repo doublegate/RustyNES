@@ -190,13 +190,13 @@ fn main() {
     }
     let rom_path = &args[1];
     let movie_path = &args[2];
-    // `temp_dir()` rather than a literal `/tmp`, so the default works on
-    // Windows too (review nitpick, and free to honour).
-    let mut out_dir = std::env::temp_dir().join("rad_racer_probe");
+    let mut out_dir = rustynes_test_harness::default_out_dir("rad_racer_probe");
     let mut dump_from = u64::MAX;
     let mut dump_count = 0u64;
     parse_options(&args[3..], &mut out_dir, &mut dump_from, &mut dump_count);
-    std::fs::create_dir_all(&out_dir).expect("create out dir");
+    if dump_count > 0 {
+        std::fs::create_dir_all(&out_dir).expect("create out dir");
+    }
 
     let rom = std::fs::read(rom_path).unwrap_or_else(|e| panic!("read rom: {e}"));
     let mut nes = Nes::from_rom(&rom).unwrap_or_else(|e| panic!("load rom: {e}"));

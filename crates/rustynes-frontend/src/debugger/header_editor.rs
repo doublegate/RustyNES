@@ -50,7 +50,12 @@ pub struct HeaderEditorState {
     editing: bool,
     /// Last status / error line.
     status: String,
+    /// The chooser for the file to open (v3.8.2).
+    open: crate::after_ui::Chooser,
 }
+
+/// The file chosen, and its header bytes or why they could not be read.
+type Opened = (std::path::PathBuf, std::io::Result<[u8; HEADER_LEN]>);
 
 struct Loaded {
     path: std::path::PathBuf,
@@ -88,7 +93,24 @@ pub fn show(
         open,
         |ui| {
             if ui.button(crate::t!(HdrOpenRomFile)).clicked() {
-                open_file(state);
+                let open = || {
+                    let path = crate::after_ui::choose_file("NES ROM", &["nes", "unf", "unif"])?;
+                    // Read only the 16-byte header rather than the whole ROM file.
+                    let read = read_header_bytes(&path);
+                    Some((path, read))
+                };
+                state
+                    .open
+                    .ask(crate::after_ui::For::Program, open, |opened, panels| {
+                        if let Some(opened) = opened {
+                            show_opened(panels.header, opened);
+                        }
+                    });
+            }
+            // What is chosen replaces what is here, edits and all: none can be made
+            // until it is.
+            if state.open.is_open() {
+                ui.disable();
             }
             let Some(loaded) = state.loaded.as_mut() else {
                 ui.separator();
@@ -103,7 +125,16 @@ pub fn show(
                 editor(ui, loaded);
                 ui.separator();
                 if ui.button(crate::t!(HdrWriteToFile)).clicked() {
-                    state.status = write_header_to_file(loaded);
+                    let path = loaded.path.clone();
+                    let header = serialize_header_preserving(&loaded.header, &loaded.original);
+                    crate::after_ui::write(
+                        crate::after_ui::For::Program,
+                        move || match overwrite_header(&path, &header) {
+                            Ok(()) => Ok((path, header)),
+                            Err(e) => Err(e.to_string()),
+                        },
+                        |written, panels| show_written(panels.header, written),
+                    );
                 }
             } else {
                 info_pane(ui, &loaded.header);
@@ -338,16 +369,9 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     ui.weak(crate::t!(HdrEditNote));
 }
 
-/// Open a ROM file, parse its header, and seed the editor state.
-fn open_file(state: &mut HeaderEditorState) {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("NES ROM", &["nes", "unf", "unif"])
-        .pick_file()
-    else {
-        return;
-    };
-    // Read only the 16-byte header rather than the whole ROM file.
-    match read_header_bytes(&path) {
+/// Parse the header of the file that was opened, and seed the editor state.
+fn show_opened(state: &mut HeaderEditorState, (path, read): Opened) {
+    match read {
         Ok(bytes) => match parse_header(&bytes) {
             Ok(header) => {
                 state.loaded = Some(Loaded {
@@ -375,24 +399,27 @@ fn read_header_bytes(path: &std::path::Path) -> std::io::Result<[u8; HEADER_LEN]
     Ok(buf)
 }
 
-/// Re-serialize the edited header and overwrite the first 16 bytes of the file
-/// in place (the ROM body is untouched). Seeks + writes only the header — the
-/// rest of the file is never read or rewritten. Returns a status string.
-fn write_header_to_file(loaded: &mut Loaded) -> String {
-    let new_header = serialize_header_preserving(&loaded.header, &loaded.original);
-    match overwrite_header(&loaded.path, &new_header) {
-        Ok(()) => {
+/// Say how a write went.
+fn show_written(
+    state: &mut HeaderEditorState,
+    written: Result<(std::path::PathBuf, [u8; HEADER_LEN]), String>,
+) {
+    state.status = match written {
+        Ok((path, header)) => {
             // The file now holds these bytes; the next write diffs against them.
-            loaded.original = new_header;
+            if let Some(loaded) = state.loaded.as_mut().filter(|l| l.path == path) {
+                loaded.original = header;
+            }
             crate::t!(HdrStatusWritten).into()
         }
         Err(e) => crate::tf!(HdrStatusWriteFailed, e),
-    }
+    };
 }
 
 /// Overwrite the first [`HEADER_LEN`] bytes of the file in place via a seek +
 /// partial write, leaving the ROM body untouched.
 fn overwrite_header(path: &std::path::Path, header: &[u8; HEADER_LEN]) -> std::io::Result<()> {
+    crate::after_ui::not_in_a_pass("a ROM's header was written");
     // Opening a FIFO for writing blocks until a reader appears, on the window
     // thread; the read half checks this, and the path may have been swapped
     // since (Antigravity on #630; the closed-PR review sweep).

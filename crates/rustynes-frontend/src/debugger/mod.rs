@@ -47,6 +47,7 @@
 //! - `expr` / `watch_panel` — expression evaluator + conditional
 //!   breakpoints / watchpoints / watch window / conditional trace.
 //! - `callstack` — live 6502 call stack + step verbs.
+//! - `recordings` — stops a window's recording in the core when it closes (v3.8.2).
 //! - `access_counter` — per-address read/write/exec counts + uninit-read.
 //! - `source_map` — ca65/cc65 `.dbg` source-line annotations.
 //! - `trace_panel` — cycle trace logger ring.
@@ -88,6 +89,7 @@ pub use tastudio_panel::TasRequest;
 
 mod access_counter;
 mod apu_panel;
+mod recordings;
 // v2.1.6 "Expansion Audio" B7 — shared oscilloscope/VU primitives + the Audio
 // Mixer tool panel (per-source mix-balance sliders + per-channel scopes).
 mod audio_mixer;
@@ -146,6 +148,7 @@ mod memory_compare_panel;
 mod memory_panel;
 // v3.7.0 — the live-patch recorder state the app pushes to the ROM views.
 pub use memory_panel::RomPatchInfo;
+pub use recordings::LogNeeds;
 mod netplay_panel;
 mod nsf_panel;
 mod oam_panel;
@@ -742,16 +745,17 @@ pub struct DebuggerOverlay {
     visible: bool,
     /// Per-panel "open" flags.
     show_cpu: bool,
-    /// v2.3.3 — latch: did the last [`Self::pump_watchpoints`] leave any of the
-    /// core's per-frame logs ARMED?
+    /// The core's per-frame logs as the last [`Self::pump_watchpoints`] set them
+    /// (v3.8.2; before, only whether any was on).
     ///
     /// Load-bearing for [`Self::wants_emu_pump`]. The pump does not only read
     /// the emulator, it also *disarms* logs nothing wants any more — so "no
     /// consumer wants anything" is not by itself sufficient to skip it: the
-    /// core could be left logging forever. This records whether a disarming
-    /// pass is still owed, so the skip is taken only once the core is known to
-    /// be quiet.
-    logs_armed: bool,
+    /// core could be left logging forever. While this differs from what is
+    /// wanted, a pass is owed.
+    logs: LogNeeds,
+    /// v3.8.2 — which windows with a recording were open when it was last settled.
+    recordings: recordings::Recordings,
     show_ppu: bool,
     show_oam: bool,
     show_apu: bool,
@@ -1006,6 +1010,89 @@ const fn chip_panels_open(
         || header_editor
 }
 
+/// What the outcome of file work may change (v3.8.2, `crate::after_ui`).
+///
+/// The panels that ask for some, the settings, and the console if a game runs. Built
+/// where the outcomes are settled, whichever windows are open.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Panels<'a> {
+    /// Cheats.
+    cheats: &'a mut cheat_panel::CheatPanelState,
+    /// The ROM Database, DIP switches included.
+    game_db: &'a mut game_db_panel::GameDbPanelState,
+    /// The Latency Oracle.
+    latency: &'a mut latency_panel::LatencyPanel,
+    /// The Settings window and the old panel, which share it.
+    settings: &'a mut settings_panel::SettingsPanelState,
+    /// The Input tab.
+    input: &'a mut input_rebind_panel::InputPanelState,
+    /// Cartridge Info.
+    header: &'a mut header_editor::HeaderEditorState,
+    /// RAM Search and Watch.
+    memory_compare: &'a mut memory_compare_panel::MemoryComparePanelState,
+    /// The Trace Logger.
+    trace: &'a mut trace_panel::TracePanelState,
+    config: &'a mut Config,
+    nes: Option<&'a mut Nes>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Panels<'_> {
+    /// The game that runs.
+    #[must_use]
+    pub fn game(&self) -> Option<crate::after_ui::For> {
+        self.nes.as_deref().map(crate::after_ui::For::game)
+    }
+}
+
+/// The state behind [`Panels`], for tests: a [`DebuggerOverlay`] needs a window.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[derive(Default)]
+pub struct PanelStates {
+    cheats: cheat_panel::CheatPanelState,
+    game_db: game_db_panel::GameDbPanelState,
+    latency: latency_panel::LatencyPanel,
+    settings: settings_panel::SettingsPanelState,
+    input: input_rebind_panel::InputPanelState,
+    header: header_editor::HeaderEditorState,
+    memory_compare: memory_compare_panel::MemoryComparePanelState,
+    trace: trace_panel::TracePanelState,
+    config: Config,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl PanelStates {
+    /// As [`DebuggerOverlay::panels`].
+    pub fn panels<'a>(&'a mut self, nes: Option<&'a mut Nes>) -> Panels<'a> {
+        Panels {
+            cheats: &mut self.cheats,
+            game_db: &mut self.game_db,
+            latency: &mut self.latency,
+            settings: &mut self.settings,
+            input: &mut self.input,
+            header: &mut self.header,
+            memory_compare: &mut self.memory_compare,
+            trace: &mut self.trace,
+            config: &mut self.config,
+            nes,
+        }
+    }
+
+    /// A game to go with it, another for each `byte`.
+    fn game(byte: u8) -> Nes {
+        let mut rom = vec![byte; 16 + 0x4000 + 0x2000];
+        rom[..16].copy_from_slice(b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0");
+        crate::hdpack_off::console(Nes::from_rom(&rom)).expect("loads")
+    }
+
+    /// What `App` does with what was asked for: the work, then what follows from it.
+    fn after_the_pass(&mut self, nes: Option<&mut Nes>) {
+        use crate::after_ui::{Choosers, run, settle};
+        run(Choosers::Drop, || Ok(()), || {});
+        settle(&mut self.panels(nes));
+    }
+}
+
 impl DebuggerOverlay {
     /// Construct the overlay, allocating egui-wgpu textures + binding the
     /// winit integration.
@@ -1043,7 +1130,8 @@ impl DebuggerOverlay {
             // (`~`) just shows the toolbar; the user opens the panels they want
             // via the CPU/PPU/OAM/APU/Memory checkboxes.
             show_cpu: false,
-            logs_armed: false,
+            logs: LogNeeds::default(),
+            recordings: recordings::Recordings::default(),
             show_ppu: false,
             show_oam: false,
             show_apu: false,
@@ -1261,6 +1349,27 @@ impl DebuggerOverlay {
     /// source of truth for the condition.
     pub const fn set_writes_locked(&mut self, locked: bool) {
         self.writes_locked = locked;
+    }
+
+    /// What [`crate::after_ui::settle`] needs, windows open or not.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const fn panels<'a>(
+        &'a mut self,
+        config: &'a mut Config,
+        nes: Option<&'a mut Nes>,
+    ) -> Panels<'a> {
+        Panels {
+            cheats: &mut self.cheat_ui,
+            game_db: &mut self.game_db_ui,
+            latency: &mut self.latency_ui,
+            settings: &mut self.settings_ui,
+            input: &mut self.input_ui,
+            header: &mut self.header_editor_ui,
+            memory_compare: &mut self.memory_compare_ui,
+            trace: &mut self.trace_ui,
+            config,
+            nes,
+        }
     }
 
     /// v2.3.6 — discard a Latency Oracle measurement bound to the previous ROM.
@@ -1925,20 +2034,59 @@ impl DebuggerOverlay {
     /// Every term below is a debugger-side flag; none touches the emulator.
     /// Deliberately CONSERVATIVE: it answers "possibly needs the emulator", so
     /// a false positive costs one lock and a false negative is what must not
-    /// happen. `logs_armed` is what makes the disarming pass safe to skip.
+    /// happen. `logs` and `recordings` are what make the disarming pass safe to
+    /// skip. `script` is what a running Lua script needs of the same logs.
     #[must_use]
-    pub fn wants_emu_pump(&self) -> bool {
-        let panel_open = self.show_cpu;
-        self.logs_armed
-            || self.watch_ui.needs_exec_log()
-            || self.watch_ui.needs_access_log()
-            || self.memory_ui.wants_access_log()
-            || self.access_counter.wants_access_log()
-            || self.access_counter.wants_exec_log()
-            || self.callstack.wants_exec_log(panel_open)
-            || self.callstack.wants_interrupt_log(panel_open)
+    pub fn wants_emu_pump(&self, script: LogNeeds) -> bool {
+        let own = self.log_needs();
+        self.recordings.owed(self.open_recordings())
+            || own != LogNeeds::default()
+            || own.or(script) != self.logs
             || self.callstack.step_pending()
             || self.profiling()
+    }
+
+    /// v3.8.2 — the per-frame logs the debugger's open windows and a pending step
+    /// need. Whoever else switches the logs (`App::pump_scripts`) adds these.
+    #[must_use]
+    pub fn log_needs(&self) -> LogNeeds {
+        LogNeeds {
+            exec: self.watch_ui.needs_exec_log()
+                || self.callstack.wants_exec_log(self.show_cpu)
+                || self.access_counter.wants_exec_log(),
+            access: self.watch_ui.needs_access_log()
+                || self.memory_ui.wants_access_log()
+                || self.access_counter.wants_access_log(),
+            interrupt: self.callstack.wants_interrupt_log(self.show_cpu),
+        }
+    }
+
+    /// v3.8.2 (S3.5) — the windows that own a recording, open or not.
+    ///
+    /// EVERY window whose `show` switches something on in the core that goes on
+    /// after the window is closed must be here, and `Recordings::settle` must
+    /// switch it off.
+    const fn open_recordings(&self) -> recordings::Open {
+        recordings::Open {
+            cpu: self.show_cpu,
+            events: self.show_events || self.show_ppu,
+            trace: self.show_trace,
+            memory: self.show_memory,
+            watch: self.show_watch,
+            provenance: self.show_provenance,
+            audio_provenance: self.show_audio_provenance,
+        }
+    }
+
+    /// v3.8.2 (S3.5) — stop the recordings of windows closed since the last call.
+    /// Called wherever the core is at hand and a window may just have closed: at
+    /// the end of both panel passes, and by the pump after the next frame.
+    fn settle_recordings(&mut self, nes: &mut Nes) {
+        let open = self.open_recordings();
+        self.memory_ui.set_window_open(open.memory);
+        self.access_counter.set_window_open(open.memory);
+        self.watch_ui.set_window_open(open.watch);
+        self.recordings.settle(open, nes, &mut self.callstack);
     }
 
     /// v3.7.4 DB-3: a running profile (or a pressed profiler button) keeps
@@ -1960,7 +2108,11 @@ impl DebuggerOverlay {
     /// after a frame is produced, under the emu lock, exactly like the Lua
     /// engine's `on_frame`. Purely observational (it only reads `nes`), so
     /// determinism is unaffected.
-    pub fn pump_watchpoints(&mut self, nes: &mut Nes) {
+    ///
+    /// `script` is what a running Lua script needs of the per-frame logs, which
+    /// this switches for both (v3.8.2).
+    pub fn pump_watchpoints(&mut self, nes: &mut Nes, script: LogNeeds) {
+        self.settle_recordings(nes);
         // v2.4.0 item B — did the emulator jump somewhere else on its timeline
         // since the last frame? Checked here rather than at each call site that
         // could cause one, because two of the four cannot be reached from a call
@@ -1984,23 +2136,13 @@ impl DebuggerOverlay {
         // A satisfied step request pauses emulation (handled by `App`); the
         // pause edge is taken there via `take_step_satisfied`.
         self.watch_ui.pump(nes);
-        // `watch_ui.pump` arms only what the watch tools need; OR back in the
-        // logs the other observational consumers want so none disarms another.
-        // (Each `set_*_logging(true)` is idempotent; only an unconditional
-        // `set_*_logging(false)` would clobber a peer, and we never call that.)
-        if self.memory_ui.wants_access_log() || self.access_counter.wants_access_log() {
-            nes.set_access_logging(true);
-        }
-        let panel_open = self.show_cpu;
-        if self.callstack.wants_exec_log(panel_open) || self.access_counter.wants_exec_log() {
-            nes.set_exec_logging(true);
-        }
-        if self.callstack.wants_interrupt_log(panel_open) {
-            nes.set_interrupt_logging(true);
-        }
-        // Record whether the core is still logging, so `wants_emu_pump` knows
-        // whether a disarming pass is owed before it may start skipping.
-        self.logs_armed = nes.exec_logging() || nes.access_logging() || nes.interrupt_logging();
+        // Switch the logs for the NEXT frame, once, to what their readers need and
+        // no more. Each consumer used to switch on its own, and none could switch
+        // the execution or interrupt log off, because another might want it: a CPU
+        // window opened once left both on, and with them this pump, for the rest
+        // of the session (v3.8.2).
+        self.logs = self.log_needs().or(script);
+        self.logs.apply(nes);
     }
 
     /// v1.7.0 "Forge" Workstream C (C1) — whether a debugger step request
@@ -2213,6 +2355,9 @@ impl DebuggerOverlay {
         mut nes: Option<&mut Nes>,
         config: &mut Config,
     ) {
+        // v3.8.2 — file work is queued, not done, from here on (`after_ui`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let _pass = crate::after_ui::UiPass::enter();
         let _guard = DetachTargetGuard::new(target);
         // v2.3.0 — this window has its OWN egui context, created bare. Apply the
         // same theme, UI zoom, and locale the main window applies each frame (see
@@ -2274,6 +2419,10 @@ impl DebuggerOverlay {
         // v3.4.0 — RA hardcore: close every forbidden window before any of
         // them can render (see `close_hardcore_forbidden_panels`).
         self.close_hardcore_forbidden_panels();
+        // v3.8.2 — a window opened since the last pass is settled before it draws,
+        // so that the Memory window never shows access counts from before it was
+        // closed; the ones closed in this pass are settled at its end.
+        self.settle_recordings(nes);
         // v1.7.0 "Forge" beta.5 (#55) — `root_ui` is now read-only here: with the
         // `debugger_top` toolbar panel removed, the chip windows all render via
         // `ctx` (floating windows), so only the context handle is needed.
@@ -2484,6 +2633,7 @@ impl DebuggerOverlay {
                 nes,
             );
         }
+        self.settle_recordings(nes);
     }
 
     /// v1.0.0 — the tool panels (Cheats / Settings / Netplay / Cheevos / Perf /
@@ -2602,8 +2752,9 @@ impl DebuggerOverlay {
             //
             // Remembering is NOT applying — nothing here touches `run_ahead`.
             if let Some(remembered) = self.latency_ui.take_unpersisted()
-                && let Some(key) = nes.as_deref().map(Self::rom_key_of)
+                && let Some(nes) = nes.as_deref()
             {
+                let key = Self::rom_key_of(nes);
                 config.input.latency_reports.insert(key, remembered);
                 // Reported, not swallowed. An ignored `save()` result was the
                 // first form here and review flagged it: the style guide names
@@ -2616,10 +2767,9 @@ impl DebuggerOverlay {
                 // terminal launch, matching the FDS BIOS path's convention, and
                 // the panel's own status line for the user who is looking at the
                 // panel and nowhere else.
-                if let Err(e) = config.save() {
-                    eprintln!("rustynes: could not persist the latency measurement: {e}");
-                    self.latency_ui.note_persist_failure(&e);
-                }
+                // v3.8.2: written when the pass is over.
+                #[cfg(not(target_arch = "wasm32"))]
+                latency_panel::save_measurement(crate::after_ui::For::game(nes));
             }
         }
         // v2.3.6 workstream C — the RAM Atlas. Needs `&mut Nes`: it observes a
@@ -3013,6 +3163,9 @@ impl DebuggerOverlay {
                 &self.source_map,
             );
         }
+        if let Some(nes) = nes.as_deref_mut() {
+            self.settle_recordings(nes);
+        }
         if self.show_rom_info
             && let Some(nes) = nes.as_deref()
         {
@@ -3115,6 +3268,9 @@ impl DebuggerOverlay {
         config: &mut Config,
         extra_ui: F,
     ) {
+        // v3.8.2 — file work is queued, not done, from here on (`after_ui`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let _pass = crate::after_ui::UiPass::enter();
         // v1.7.1 — re-derive visibility from the live chip-panel state so a
         // closed-last-panel drops the overlay (see `recompute_visible`).
         self.recompute_visible();
@@ -3212,6 +3368,9 @@ impl DebuggerOverlay {
         shell_frame: &ShellFrame<'_>,
         extra_ui: F,
     ) -> (ShellOutput, PreparedShell) {
+        // v3.8.2 — file work is queued, not done, from here on (`after_ui`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let _pass = crate::after_ui::UiPass::enter();
         // v1.7.1 — re-derive visibility from the live chip-panel state BEFORE
         // the egui pass so closing the last chip panel hides the overlay again
         // (see `recompute_visible`); otherwise `visible` would latch on forever
@@ -3620,10 +3779,44 @@ mod tests {
             .map_or(SRC, |(before, _)| before);
         let start = production
             .find(&format!("    fn {name}("))
+            .or_else(|| production.find(&format!("    pub fn {name}(")))
             .unwrap_or_else(|| panic!("`fn {name}` not found"));
         let rest = &production[start + 4..];
-        let end = rest.find("\n    fn ").map_or(rest.len(), |i| i + 1);
+        let end = ["\n    fn ", "\n    pub fn "]
+            .iter()
+            .filter_map(|next| rest.find(next))
+            .min()
+            .map_or(rest.len(), |i| i + 1);
         rest[..end].split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// v3.8.2 (S3.5) — a window closed in either panel pass, or anywhere else, is
+    /// settled: at the end of each pass, and first thing in the pump, which is
+    /// owed while a window's state differs from the settled one. The overlay
+    /// cannot be built here (it needs a window and a GPU), so this reads the
+    /// source; `recordings::tests` runs the settling itself.
+    #[test]
+    fn every_place_a_window_can_close_settles_its_recording() {
+        for (name, last) in [
+            ("chip_panels", true),
+            ("tool_panels", false),
+            ("pump_watchpoints", false),
+        ] {
+            let body = production_fn_body(name);
+            let at = body
+                .rfind("self.settle_recordings(nes)")
+                .unwrap_or_else(|| panic!("`{name}` does not settle the recordings"));
+            // After the last window that owns one, so a click on its close box is
+            // settled in the pass that saw it.
+            let shown = body
+                .rfind("&mut self.show_audio_provenance")
+                .max(last.then(|| body.rfind("&mut self.show_").expect("it shows panels")));
+            assert!(shown.is_none_or(|s| s < at), "`{name}` settles too early");
+        }
+        assert!(production_fn_body("wants_emu_pump").contains("self.recordings.owed("));
+        // And before any chip window draws, so a reopened one shows nothing stale.
+        let chips = production_fn_body("chip_panels");
+        assert!(chips.find("self.settle_recordings(nes)") < chips.find("if self.show_"));
     }
 
     /// v3.4.0 (`T-RA-HARDCORE`) — RA hardcore forbids "memory editors,

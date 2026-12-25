@@ -15,8 +15,8 @@
 # tens of percent.
 #
 # This gate never does that. It builds and benches BOTH commits back to back on
-# the SAME runner, in the same job, sharing one target dir, and compares them to
-# each other. Runner-to-runner variance is common-mode and cancels. That is the
+# the SAME runner, in the same job, and compares them to each other.
+# Runner-to-runner variance is common-mode and cancels. That is the
 # identical technique `pgo.yml` relies on for its >3% promotion bar, and the
 # measured back-to-back noise floor on a quiet host is ±0.7% (see
 # `docs/performance.md` §P2, where an identical configuration benched against
@@ -89,9 +89,29 @@
 #   BENCH_RETRY               1 (default): a bench over the limit on the first
 #                             A/B makes the gate bench BOTH commits once more and
 #                             decide on that second A/B; 0: decide on the first
-#   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base bench runs
+#   BENCH_SETS                which builds to compare (default "core shipped
+#                             frontend", see SETS below)
+#   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base is built
 #                             in another directory): run this instead of `cargo` for the
-#                             two `cargo bench` calls (bench_relative_check-selftest.sh)
+#                             two `cargo bench --no-run` builds (bench_relative_check-selftest.sh)
+#
+# ## Two builds, and a check that they are two (v3.8.2, S3.3)
+#
+# Until v3.8.2 both commits were built into ONE target directory, and the gate
+# compared the base with itself. Cargo names a workspace member's artifacts by
+# its path relative to the workspace root, so the base worktree and the checkout
+# produce the same file names, and it judges freshness by mtime. The worktree is
+# made after the checkout, so the base always recompiled and the head never did:
+# with rustc 1.100.1 the head's `cargo bench` finished in 0.09 s and ran the
+# binary the base had just written (same SHA-256, and the base worktree's path
+# inside it). `ab_check.sh` had the same fault until v2.9.1.
+#
+# Each side now has a target directory of its own, is built once, and the file
+# that build named is the file that is run, for both A/Bs. Before anything is
+# timed the two files are compared: each must carry the path of the checkout it
+# was built from (`env!("CARGO_MANIFEST_DIR")`, which the bench uses to find its
+# ROMs), and the two must differ. Either failing means the gate would compare a
+# commit with itself, and it exits 1 rather than report a pass.
 #
 # ## Why a failing first run is repeated once (v3.8.1, `T-CI-FRAMETIME-RETRY`)
 #
@@ -100,7 +120,12 @@
 # the same commit read -0.47 %: one slow first A/B on a quiet-looking runner,
 # not a regression. A real regression is slow on every A/B, so a bench over
 # the limit now triggers exactly ONE more A/B of both commits (base first,
-# then head, as before), and only that second A/B decides. A pass on the
+# then head, as before), and a row fails the gate only when it is over the limit
+# on BOTH (v3.8.2; the header said so before, but a row that had passed the first
+# A/B and was slow on the rerun alone failed it too: with six more rows the same
+# single slow run the rerun exists for). Such a row is reported as a warning. The
+# price: a regression that one A/B misses, being near the limit, can pass, as it
+# could without the rerun. A pass on the
 # rerun is reported, never silent: a NOTE in the log, a `::warning::`
 # annotation and a line in the step summary, naming the bench and its first
 # delta. The rerun is not a second chance for a noisy host either: only a
@@ -155,7 +180,37 @@ esac
 # the fast path against a head that measures the exact one -- a +12.7% "regression"
 # on nestest that is a change of subject, not of code. The `*_fast` benches
 # measure the same routine on both sides of that change.
-BENCH_IDS=(nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast)
+#
+# Three builds, because three are shipped (v3.8.2, S3.2):
+#
+#   core      the core with its default features: what the libretro core and
+#             every headless tool run. The only one this gate knew before.
+#   shipped   the same benches with `hd-pack` and `debug-hooks`: how the desktop
+#             and mobile apps build the core. Code behind either feature could
+#             get slower without a row here moving.
+#   frontend  a turn of the desktop's emulation thread with every feature
+#             (`full`): plain, with run-ahead, in a race, and the ghost's own
+#             thread (`rustynes-frontend/benches/frame_turn.rs`).
+#
+# One line each: name, package, bench target, features, filter for the bench's
+# own command line. The rows are "SET:criterion id".
+set_line() {
+    case "$1" in
+        core)     echo "rustynes-core full_frame - _fast$" ;;
+        shipped)  echo "rustynes-core full_frame hd-pack,debug-hooks _fast$" ;;
+        frontend) echo "rustynes-frontend frame_turn full ." ;;
+        *) echo "bench_relative_check: BENCH_SETS names '$1', which is none of core, shipped, frontend" >&2; return 2 ;;
+    esac
+}
+set_ids() {
+    case "$1" in
+        core|shipped) echo "$1:nes_run_frame_nestest_fast $1:nes_run_frame_flowing_palette_fast" ;;
+        frontend) echo "$1:frontend/turn_plain $1:frontend/turn_run_ahead_1 $1:frontend/turn_race $1:frontend/race_ghost_block" ;;
+    esac
+}
+read -r -a SETS <<<"${BENCH_SETS:-core shipped frontend}"
+(( ${#SETS[@]} )) || { echo "bench_relative_check: BENCH_SETS is empty" >&2; exit 2; }
+for bench_set in "${SETS[@]}"; do set_line "${bench_set}" >/dev/null || exit 2; done
 
 # ---- Resolve the base commit, or skip -------------------------------------
 if ! base_sha="$(git rev-parse --verify --quiet "${BASE_REF}^{commit}")"; then
@@ -196,41 +251,126 @@ trap cleanup EXIT
 
 git worktree add --detach "${work_dir}/base" "${base_sha}" >/dev/null
 
-# Both benches share ONE target dir, which is what makes the comparison
-# same-runner AND lets criterion see the saved baseline from the other
-# checkout (it stores under $CARGO_TARGET_DIR/criterion). It also shares
-# compiled dependencies, so the base build is far cheaper than a cold one.
-# A relative value is taken from the repository root: the base bench runs in
-# the throwaway worktree, where a relative path would name another directory
-# and its baseline would read MISSING (Antigravity on #808).
+# One target directory a side (see the header). The base's is fresh and goes
+# with the worktree; the head's is the caller's, where the absolute gate has
+# just built the same tree. criterion keeps its baselines under
+# $CRITERION_HOME, so that is pinned to one place both sides write to.
+# A relative value is taken from the repository root (Antigravity on #808).
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
 [[ "${CARGO_TARGET_DIR}" == /* ]] || CARGO_TARGET_DIR="${repo_root}/${CARGO_TARGET_DIR}"
+head_target="${CARGO_TARGET_DIR}"
+base_target="${work_dir}/target-base"
 export CARGO_TARGET_DIR
-# The one indirection the selftest needs: `cargo` itself, or its stub.
-cargo_bench() {
-    if [[ -n "${BENCH_STUB_CARGO:-}" ]]; then
-        "${BENCH_STUB_CARGO}" bench "$@"
-    else
-        cargo bench "$@"
-    fi
+export CRITERION_HOME="${CARGO_TARGET_DIR}/criterion"
+
+# Build one side's bench of one set and print the path of the binary cargo named.
+# `cargo` itself, or the selftest's stub. The compiler's messages go to stderr as
+# usual (`json-render-diagnostics`): with plain `json` they are lines on stdout,
+# which the filter below drops, and a bench that does not build fails in silence.
+#
+# The frontend is built without LTO and debug info. With the release profile its
+# library, its binary (cargo builds a package's binaries for its benches) and the
+# bench are each a fat-LTO link of the whole program, twice over for two commits:
+# most of an hour on a hosted runner. Both sides are built alike, and what the
+# frontend rows are there to catch, work added to a turn, is not something LTO
+# removes. `ab_check.sh`, where an adoption is decided, uses the full profile.
+build_bench() {
+    local root="$1" target="$2" package bench features _
+    local args=()
+    read -r package bench features _ <<<"$(set_line "$3")"
+    [[ "${features}" == "-" ]] || args=(--features "${features}")
+    (
+        cd "${root}"
+        if [[ "$3" == "frontend" ]]; then
+            export CARGO_PROFILE_BENCH_LTO=off CARGO_PROFILE_BENCH_CODEGEN_UNITS=16 \
+                CARGO_PROFILE_BENCH_DEBUG=false
+        fi
+        CARGO_TARGET_DIR="${target}" "${BENCH_STUB_CARGO:-cargo}" bench \
+            -p "${package}" ${args[@]+"${args[@]}"} --bench "${bench}" --no-run --message-format=json-render-diagnostics
+    ) | python3 -c '
+import json, sys
+exe = None
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable") \
+            and m["target"]["name"] == sys.argv[1] and "bench" in m["target"]["kind"]:
+        exe = m["executable"]
+if exe is None:
+    sys.exit(f"bench_relative_check: cargo named no executable for bench {sys.argv[1]}")
+print(exe)
+' "${bench}"
 }
 
-# Bench both commits, base first, saving the baselines `relgate_base$1` and
-# `relgate_head$1` (`$1` is empty for the first A/B, `_retry` for the rerun).
-bench_both() {
-    local suffix="$1"
-    echo "==> Benching BASE (${base_sha:0:12})${suffix:+ again (rerun)}"
-    (
-        cd "${work_dir}/base"
-        cargo_bench -p rustynes-core --bench full_frame -- \
-            --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
-            --save-baseline "relgate_base${suffix}"
-    )
+# The two binaries must be the two commits' own (see the header).
+check_two_builds() {
+    local name="$1" package="$2" base_exe="$3" head_exe="$4" base_dir head_dir bad=0
+    base_dir="$(cd "${work_dir}/base" && pwd -P)/crates/${package}"
+    head_dir="$(cd "${repo_root}" && pwd -P)/crates/${package}"
+    grep -aqF -- "${base_dir}" "${base_exe}" || { echo "FAIL: ${name}: the BASE binary was not built from the base worktree"; bad=1; }
+    grep -aqF -- "${head_dir}" "${head_exe}" || { echo "FAIL: ${name}: the HEAD binary was not built from this checkout"; bad=1; }
+    cmp -s "${base_exe}" "${head_exe}" && { echo "FAIL: ${name}: the BASE and HEAD binaries are the same file contents"; bad=1; }
+    if (( bad )); then
+        echo "      base: ${base_exe}"
+        echo "      head: ${head_exe}"
+        echo "      A target directory the gate of v3.8.1 or earlier has used can still hold"
+        echo "      the other commit's binary: remove it, or set CARGO_TARGET_DIR to a new one."
+        echo "==> Relative frame-time gate BROKEN: it would compare a commit with itself."
+        exit 1
+    fi
+    echo "    ${name}: two builds: base $(cksum < "${base_exe}" | cut -d' ' -f1), head $(cksum < "${head_exe}" | cut -d' ' -f1) (cksum)"
+}
 
-    echo "==> Benching HEAD (${head_sha:0:12})${suffix:+ again (rerun)}"
-    cargo_bench -p rustynes-core --bench full_frame -- \
-        --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
-        --save-baseline "relgate_head${suffix}"
+# The sets both commits have, in order, with their binaries. A base from before a
+# bench existed has nothing to compare: that set is left out, and the log says so.
+RUN_SETS=()
+NOT_COMPARED=()
+BASE_EXES=()
+HEAD_EXES=()
+BENCH_IDS=()
+for bench_set in "${SETS[@]}"; do
+    read -r package bench _ _ <<<"$(set_line "${bench_set}")"
+    if ! grep -qxF "name = \"${bench}\"" "${work_dir}/base/crates/${package}/Cargo.toml"; then
+        note="${bench_set}: the base has no bench '${bench}' in ${package}, so nothing compares it"
+        echo "NOTE: ${note}."
+        echo "::warning title=Relative frame-time gate::PARTIAL: ${note}"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate, PARTIAL: ${note}." >> "${GITHUB_STEP_SUMMARY}"
+        NOT_COMPARED+=("${bench_set}")
+        continue
+    fi
+    echo "==> Building ${bench_set}: BASE (${base_sha:0:12})"
+    base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"
+    echo "==> Building ${bench_set}: HEAD (${head_sha:0:12})"
+    head_exe="$(build_bench "${repo_root}" "${head_target}" "${bench_set}")"
+    check_two_builds "${bench_set}" "${package}" "${base_exe}" "${head_exe}"
+    RUN_SETS+=("${bench_set}")
+    BASE_EXES+=("${base_exe}")
+    HEAD_EXES+=("${head_exe}")
+    read -r -a ids <<<"$(set_ids "${bench_set}")"
+    BENCH_IDS+=("${ids[@]}")
+done
+(( ${#RUN_SETS[@]} )) || { echo "SKIP: the base has none of the benches asked for."; exit 0; }
+
+# Bench both commits, set by set, base first, saving the baselines
+# `relgate_base_SET$1` and `relgate_head_SET$1` (`$1` is empty for the first A/B,
+# `_retry` for the rerun). `--bench` is what `cargo bench` passes to a harness.
+bench_both() {
+    local suffix="$1" i name filter
+    for (( i = 0; i < ${#RUN_SETS[@]}; i++ )); do
+        name="${RUN_SETS[i]}"
+        read -r _ _ _ filter <<<"$(set_line "${name}")"
+        echo "==> Benching ${name}: BASE (${base_sha:0:12})${suffix:+ again (rerun)}"
+        "${BASE_EXES[i]}" --bench "${filter}" \
+            --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
+            --save-baseline "relgate_base_${name}${suffix}"
+
+        echo "==> Benching ${name}: HEAD (${head_sha:0:12})${suffix:+ again (rerun)}"
+        "${HEAD_EXES[i]}" --bench "${filter}" \
+            --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
+            --save-baseline "relgate_head_${name}${suffix}"
+    done
 }
 bench_both ""
 
@@ -238,9 +378,15 @@ bench_both ""
 # Read the two saved baselines directly rather than criterion's `change/`
 # estimates: `change/` is only written when a `--baseline` comparison ran, and
 # reading the means ourselves keeps the arithmetic visible in the log.
+#
+# Where one side's result of a row ("SET:criterion id") is. `$2` is `base` or
+# `head`, `$3` the suffix of the A/B.
+result_dir() {
+    echo "${CRITERION_HOME}/${1#*:}/relgate_$2_${1%%:*}$3"
+}
 mean_ns() {
-    local id="$1" which="$2"
-    local est="${CARGO_TARGET_DIR}/criterion/${id}/${which}/estimates.json"
+    local est
+    est="$(result_dir "$@")/estimates.json"
     [[ -f "${est}" ]] || { echo "MISSING"; return; }
     python3 -c "import json,sys; print(int(json.load(open(sys.argv[1]))['mean']['point_estimate']))" "${est}"
 }
@@ -250,8 +396,8 @@ mean_ns() {
 # `tukey.json` (the four Tukey fences criterion already computed). Emits
 # "<outlier%> <robust-CV%>", or "MISSING" when either artifact is absent.
 noise_of() {
-    local id="$1" which="$2"
-    local dir="${CARGO_TARGET_DIR}/criterion/${id}/${which}"
+    local dir
+    dir="$(result_dir "$@")"
     [[ -f "${dir}/sample.json" && -f "${dir}/tukey.json" ]] || { echo "MISSING"; return; }
     python3 - "${dir}" <<'PY'
 import json, statistics, sys
@@ -284,22 +430,24 @@ PY
 failed=()
 missing=0
 # Compare one A/B (two saved baselines). Sets `rc` (1 = a bench failed),
-# `contended` (1 = either run was too noisy to resolve the effect), `missing`
+# `contended` (1 = a row was too noisy to resolve the effect; `noisy` names
+# them), `missing`
 # (1 = criterion wrote no estimate for a bench) and `failed` (each bench over
 # the limit with its delta).
 compare_ab() {
-    local base_bl="$1" head_bl="$2"
+    local suffix="$1"
     rc=0
     contended=0
+    noisy=()
     missing=0
     failed=()
-    printf '\n%-32s %11s %11s %9s %9s %8s\n' \
+    printf '\n%-46s %11s %11s %9s %9s %8s\n' \
         "bench" "base (ms)" "head (ms)" "delta" "outliers" "noise"
-    printf '%-32s %11s %11s %9s %9s %8s\n' \
+    printf '%-46s %11s %11s %9s %9s %8s\n' \
         "-----" "---------" "---------" "-----" "--------" "-----"
     for id in "${BENCH_IDS[@]}"; do
-        base_ns="$(mean_ns "${id}" "${base_bl}")"
-        head_ns="$(mean_ns "${id}" "${head_bl}")"
+        base_ns="$(mean_ns "${id}" base "${suffix}")"
+        head_ns="$(mean_ns "${id}" head "${suffix}")"
         if [[ "${base_ns}" == "MISSING" || "${head_ns}" == "MISSING" ]]; then
             echo "FAIL: ${id}: criterion estimates missing (base=${base_ns} head=${head_ns})"
             rc=1
@@ -307,8 +455,8 @@ compare_ab() {
             continue
         fi
 
-        base_noise="$(noise_of "${id}" "${base_bl}")"
-        head_noise="$(noise_of "${id}" "${head_bl}")"
+        base_noise="$(noise_of "${id}" base "${suffix}")"
+        head_noise="$(noise_of "${id}" head "${suffix}")"
         if [[ "${base_noise}" == "MISSING" || "${head_noise}" == "MISSING" ]]; then
             # Fall back to the pre-v2.3.1 behaviour rather than skipping: without
             # sample data we cannot show the host was quiet, but we also cannot show
@@ -329,7 +477,7 @@ out, cv = max(bo, ho), max(bc, hc)
 print(f"{out:.1f} {cv:.2f} {1 if cv > limit else 0}")
 PY
     )"
-            (( bench_contended )) && contended=1
+            if (( bench_contended )); then contended=1; noisy+=("${id}"); fi
         fi
 
         read -r base_ms head_ms delta_pct <<<"$(python3 - "$base_ns" "$head_ns" <<'PY'
@@ -338,7 +486,7 @@ b, h = int(sys.argv[1]), int(sys.argv[2])
 print(f"{b/1e6:.3f} {h/1e6:.3f} {(h - b) / b * 100:+.2f}")
 PY
     )"
-        printf '%-32s %11s %11s %8s%% %8s%% %7s%%\n' \
+        printf '%-46s %11s %11s %8s%% %8s%% %7s%%\n' \
             "${id}" "${base_ms}" "${head_ms}" "${delta_pct}" "${out_pct}" "${noise_pct}"
 
         over="$(python3 -c "print('1' if ${delta_pct} > ${MAX_REGRESSION_PCT} else '0')")"
@@ -369,7 +517,7 @@ PY
     echo
 }
 
-compare_ab relgate_base relgate_head
+compare_ab ""
 
 # One rerun of both commits when the first A/B failed (see the header). Only a
 # bench over the limit earns it: a missing estimate is a broken harness, not a
@@ -383,19 +531,46 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     first_list="$(IFS=,; echo "${first_failed[*]+"${first_failed[*]}"}")"
     first_list="${first_list//,/, }"
     echo "==> First A/B over the limit (${first_list}); benching both commits once more."
-    echo "    Only the second A/B decides: a real regression is slow on both."
+    echo "    A row fails only if it is over the limit on both: a real regression is."
     bench_both "_retry"
-    compare_ab relgate_base_retry relgate_head_retry
+    compare_ab "_retry"
+    # Of what the rerun found too slow, only what the first A/B did too counts. A
+    # missing estimate fails whatever the rows say.
+    again=()
+    only_now=()
+    for now in ${failed[@]+"${failed[@]}"}; do
+        known=0
+        for was in ${first_failed[@]+"${first_failed[@]}"}; do
+            [[ "${was%% *}" == "${now%% *}" ]] && known=1
+        done
+        if (( known )); then again+=("${now}"); else only_now+=("${now}"); fi
+    done
+    (( ${#again[@]} || missing )) || rc=0
+    if (( ${#only_now[@]} )); then
+        note="only the rerun read $(IFS=,; echo "${only_now[*]}") over the ${MAX_REGRESSION_PCT}% limit, not the first A/B"
+        echo "NOTE: ${note//,/, }: not a failure."
+        echo "::warning title=Relative frame-time gate::${note//,/, }"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note//,/, }." >> "${GITHUB_STEP_SUMMARY}"
+    fi
+    # Only the rows that failed the first A/B are on trial here, so only noise on
+    # one of them counts: a noisy ghost row must not turn a quiet, passing rerun of
+    # another into a failure (v3.8.2; Antigravity on #835).
+    on_trial_noisy=0
+    for id in ${noisy[@]+"${noisy[@]}"}; do
+        for was in ${first_failed[@]+"${first_failed[@]}"}; do
+            [[ "${was}" == "${id} "* ]] && on_trial_noisy=1
+        done
+    done
     # A contended rerun is not a pass, and it does not overturn the first A/B
     # either: only a quiet rerun can clear a failure, so the first verdict
     # stands and the gate fails (Antigravity on #808, rounds 1 and 5).
-    if (( rc == 0 && contended )); then
+    if (( rc == 0 && on_trial_noisy )); then
         note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
         echo "FAIL: ${note}."
         rc=1
         rerun_noisy=1
     elif (( rc == 0 )); then
-        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed"
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed there"
         echo "NOTE: ${note}."
         echo "::warning title=Relative frame-time gate::${note} (one slow run, not a regression)"
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -421,9 +596,7 @@ A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
 not runner noise${detail}.
 Reproduce locally:
 
-    cargo bench -p rustynes-core --bench full_frame -- --save-baseline base
-    git checkout <your-branch>
-    cargo bench -p rustynes-core --bench full_frame -- --baseline base
+    scripts/bench_relative_check.sh ${BASE_REF}
 
 If the regression is intentional and justified, record the measurement in
 docs/performance.md (that file documents changes that did NOT clear the bar as
@@ -434,7 +607,9 @@ fi
 
 if (( contended )); then
     cat <<EOF
-==> Relative frame-time gate: NO VERDICT (host too noisy to resolve the effect).
+==> Relative frame-time gate: NO VERDICT (host too noisy to resolve the effect)
+    on ${noisy[*]}.
+    No row regressed; the rows not named here are a pass.
 
 Measured sample spread exceeded ${MAX_NOISE_CV_PCT}% robust CV, so the noise band
 (3x CV) is wide enough to swallow the ${MAX_REGRESSION_PCT}% regression this gate
@@ -452,6 +627,9 @@ To get a real verdict, re-run on a quiet machine — or locally:
     scripts/bench_relative_check.sh ${BASE_REF}
 EOF
     exit 0
+fi
+if (( ${#NOT_COMPARED[@]} )); then
+    echo "==> PARTIAL: ${NOT_COMPARED[*]} not compared, the base has no such bench. The rest:"
 fi
 echo "==> Relative frame-time gate passed (no bench regressed beyond ${MAX_REGRESSION_PCT}%,"
 echo "    on a host quiet enough for the comparison to mean something)."

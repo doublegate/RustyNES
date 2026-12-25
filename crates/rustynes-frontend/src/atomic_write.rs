@@ -689,6 +689,8 @@ where
     N: FnMut(&Path) -> PathBuf,
     S: Fn(&Path) -> io::Result<()>,
 {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::after_ui::not_in_a_pass("a file was written");
     let target = resolve_write_target(path);
     if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()

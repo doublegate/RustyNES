@@ -542,6 +542,9 @@ pub struct RollbackSession<T: Transport> {
     /// the window entries the session already records; never writes the
     /// emulator or the inputs.
     forensics: Option<Box<Forensics>>,
+    /// Where the sound of a re-simulated frame goes: it was heard when the frame
+    /// was first run (v3.8.2).
+    unheard: Box<[f32; 1024]>,
 }
 
 impl<T: Transport> RollbackSession<T> {
@@ -582,6 +585,7 @@ impl<T: Transport> RollbackSession<T> {
             window: VecDeque::new(),
             window_base: 0,
             spare_snapshots: Vec::new(),
+            unheard: Box::new([0.0; 1024]),
             confirmed_entering: VecDeque::new(),
             entering_base: 0,
             confirmed_hashes: BTreeMap::new(),
@@ -1163,16 +1167,23 @@ impl<T: Transport> RollbackSession<T> {
         // `restore_quiet` keeps the user's rewind ring intact: this is a
         // machine-driven rollback on the same timeline, not a user load.
         nes.restore_quiet(&self.window[idx].snapshot)?;
+        // The player has seen and heard these frames, so they are run for the machine
+        // alone (v3.8.2, S3.7). Neither the rewind capture nor the queued sound is
+        // part of the state being corrected.
+        let capture = nes.rewind_capture_enabled();
+        nes.set_rewind_capture(false);
         let mut count = 0;
         for f in from..self.current_frame {
             self.predict_remotes(f);
             self.apply_and_run(nes, f);
+            while nes.drain_audio_into(&mut self.unheard[..]) == self.unheard.len() {}
             if let Some(slot) = self.slot_mut(f) {
                 slot.simulated = true;
             }
             self.record_entry(nes, f + 1);
             count += 1;
         }
+        nes.set_rewind_capture(capture);
         Ok(count)
     }
 
