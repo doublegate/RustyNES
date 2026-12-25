@@ -21,8 +21,10 @@ What is compared
     (``race_bench/race_driver.rs``) and the two lines that call it. The script proves
     that nothing else differs from the commit and refuses the build otherwise. They
     are built as a release is (``--release``, ``--features full``, the baseline CPU),
-    without the profile-guided step some release archives add. A commit's build is
-    kept under ``target/race-bench/`` and used again while the driver is the same.
+    without the profile-guided step some release archives add, in a folder under
+    ``~/.cache`` (``XDG_CACHE_HOME``): cargo reads the settings of every folder above a
+    build, and this checkout has some. The programs are kept under
+    ``target/race-bench/`` and used again while nothing that made them has changed.
 
 What is run
     The game is ``tests/roms/ghost/ghost_demo.nes`` with its ghost map, the same for
@@ -36,11 +38,14 @@ What is run
 
 The verdict (exit status)
     0  the newer build keeps up in every race
-    1  it does not
+    4  it does not
     2  nothing was run: another RustyNES is open, a build or an argument is wrong
-    3  no verdict, and why: the machine was busy, there was one run of a build or two
-       disagree, or v3.8.1 was not slowed by the load either, so that it proves nothing
+    3  no verdict, and why: the machine was busy, a run went wrong, there was one run of
+       a build or two disagree, or v3.8.1 was not slowed by the load either, so that it
+       proves nothing
+    1  never by this script: Python ends so when it cannot even start one
 
+    ``--build-only`` ends with 0 too when both builds are there.
     ``--hidden`` runs on a display of its own that nobody sees. It is for testing this
     script and never gives a verdict.
 
@@ -55,6 +60,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -65,6 +71,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import traceback
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -90,21 +97,33 @@ PLAN = ("record", "plain", "plain+load") + tuple(
 RUN_SECONDS = 3 + 16 + 13 * (len(PLAN) - 1) + 6
 
 CONSOLE_FPS = 60.0988
-QUIET_LOAD = float(os.environ.get("QUIET_LOAD", "1.5"))
+# The load average up to which a machine is quiet; the variable of that name changes it.
+QUIET_LOAD = 1.5
 # Of the processors, while an idle phase is measured, by anything but the program.
 QUIET_CORES = 2.0
-# The release whose races are known to be slow under load, which the load has to show.
-KNOWN_SLOW = "v3.8.1"
+# v3.8.1, whose races are known to be slow under load, which the load has to show. By its
+# hash, because a clone may lack the tag.
+KNOWN_SLOW = "b88c195839d6f239885f410eadde5641ea14f643"
+# The exit status of a slower build. Not 1, which is what a crash of Python looks like.
+BEHIND = 4
 # What the driver's lines begin with. The program and its libraries print others.
 MARK = "RACE_BENCH "
+# What the program prints, with a reason, when it does not take its settings file.
+NOT_TAKEN = "unusable, using defaults"
+# One busy process.
+HOG = ["sha256sum", "/dev/zero"]
 
 
 class Refused(Exception):
-    """Nothing was measured (exit 2)."""
+    """There is nothing to judge, and why."""
 
 
-def git(*args: str, cwd: Path = ROOT) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+class Busy(Refused):
+    """The machine is not quiet: come back later (exit 3)."""
+
+
+def git(*args: str, cwd: Path | None = None) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True)
     if done.returncode:
         raise Refused(f"git {' '.join(args)}: {done.stderr.strip()}")
     return done.stdout
@@ -148,7 +167,7 @@ def prove(tree: Path, driver: str) -> str:
     ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", cwd=tree).split()
     if ignored:
         raise Refused(f"the build tree holds ignored files: {ignored[:5]}")
-    diff = git("diff", "--no-ext-diff", "--no-textconv", "--unified=0", cwd=tree)
+    diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0", cwd=tree)
     changed = [
         line
         for line in diff.splitlines()
@@ -159,18 +178,20 @@ def prove(tree: Path, driver: str) -> str:
     return diff
 
 
-# Settings of a user's shell that would change what is built. `RUSTFLAGS` is set anew.
-BUILD_SETTINGS = ("CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_UNSTABLE_")
-BUILD_SETTING = ("CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_BOOTSTRAP", "RUSTUP_TOOLCHAIN")
+# Settings of a user's shell that would change what is built, by how they begin: cargo's,
+# rustc's and the C compiler's. `RUSTFLAGS` is set anew. `GIT_` would lead git elsewhere.
+BUILD_SETTINGS = (
+    "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_UNSTABLE_", "CARGO_INCREMENTAL",
+    "CARGO_ENCODED_", "RUSTC", "RUSTUP_TOOLCHAIN", "CC", "CXX", "AR", "CFLAGS", "CXXFLAGS",
+    "CPPFLAGS", "LDFLAGS", "HOST_C", "TARGET_C", "GIT_",
+)  # fmt: skip
 
 
-def build_env(user: Mapping[str, str], home: Path, sha: str, flags: str, jobs: int) -> dict:
-    """The environment of a build: the user's, but for what would change it."""
-    env = {
-        k: v for k, v in user.items() if k not in BUILD_SETTING and not k.startswith(BUILD_SETTINGS)
-    }
+def build_env(user: Mapping[str, str], work: Path, sha: str, flags: str, jobs: int) -> dict:
+    """The environment of a build in `work`: the user's, but for what would change it."""
+    env = {k: v for k, v in user.items() if not k.startswith(BUILD_SETTINGS)}
     env.update(
-        CARGO_TARGET_DIR=str(home / "target"),
+        CARGO_TARGET_DIR=str(work / "target"),
         CARGO_BUILD_JOBS=str(jobs),
         RACE_BENCH_COMMIT=sha,
         # A release is built for the baseline; the variable goes before what a user's
@@ -180,14 +201,47 @@ def build_env(user: Mapping[str, str], home: Path, sha: str, flags: str, jobs: i
     return env
 
 
-def toolchain_of(sha: str) -> str:
-    """The compiler this commit is built with, as it describes itself."""
+def toolchain_of(sha: str) -> tuple[str, str]:
+    """The name of the compiler this commit is built with, and how it describes itself."""
     pin = re.search(r'^channel = "([^"]+)"', git("show", f"{sha}:rust-toolchain.toml"), re.M)
     if pin is None:
         raise Refused(f"{sha[:12]} does not say which compiler it needs")
-    return run_text("rustc", f"+{pin.group(1)}", "-vV") + run_text(
-        "cargo", f"+{pin.group(1)}", "-V"
-    )
+    name = f"+{pin.group(1)}"
+    return name, run_text("rustc", name, "-vV") + run_text("cargo", name, "-V")
+
+
+def workshop() -> Path:
+    """Where builds are made: on the disk, and not in this checkout (see `settings_for`)."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    # Another checkout may build the same commit at the same time.
+    ours = hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
+    return cache.resolve() / "rustynes-race-bench" / ours
+
+
+def settings_for(tree: Path) -> str:
+    """The cargo settings a build in `tree` gets from outside its commit: a user's own.
+
+    Cargo merges the `.cargo/config` and `.cargo/config.toml` of every folder from the
+    build up to the root, and those of its home. The ones in between belong to no release
+    and to no commit, and are refused."""
+    home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    names = ("config", "config.toml")
+    for folder in tree.parents:
+        if (folder / ".cargo").resolve() == home:
+            continue
+        for name in names:
+            if os.path.lexists(folder / ".cargo" / name):
+                raise Refused(
+                    f"cargo would add {folder / '.cargo' / name} to both builds; move it, or"
+                    " set XDG_CACHE_HOME to a folder with none above it"
+                )
+    found = []
+    for name in names:
+        text = (home / name).read_text() if os.path.lexists(home / name) else None
+        if text is not None and "include" in tomllib.loads(text):
+            raise Refused(f"{home / name} includes other files, which this script does not follow")
+        found.append(text and hashlib.sha256(text.encode()).hexdigest())
+    return f"cargo settings {found}"
 
 
 def kept_build(home: Path, recipe: str) -> bool:
@@ -201,18 +255,18 @@ def kept_build(home: Path, recipe: str) -> bool:
 def build(name: str, sha: str, store: Path, jobs: int) -> Path:
     """The program at commit `sha` with the driver. Built once, then kept."""
     driver = driver_for(git("show", f"{sha}:crates/rustynes-frontend/src/race/mod.rs"))
-    compiler = toolchain_of(sha)
+    toolchain, compiler = toolchain_of(sha)
     host = re.search(r"^host: (\S+)$", compiler, re.M)
     if host is None:
         raise Refused("rustc does not say what it builds for")
     triple = host.group(1)
     flags = "-C target-cpu=x86-64" if triple.startswith("x86_64") else "-C target-cpu=generic"
-    command = ["cargo", "build", "--locked", "--release", "-p", "rustynes-frontend"]
+    # The compiler by name: a `rustup override` goes before the commit's own choice.
+    command = ["cargo", toolchain, "build", "--locked", "--release", "-p", "rustynes-frontend"]
     command += ["--features", "full", "--target", triple]
     # Everything that decides what comes out, a user's own cargo settings (a linker, a
     # profile) included. It is part of the folder's name: another recipe, another build.
-    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
-    settings = str(digest(cargo_home / "config.toml"))
+    settings = settings_for(workshop() / "any" / "tree")
     recipe = "\n".join([sha, driver, HOOK, MODULE, compiler, settings, flags, *command])
     key = f"{sha[:12]}-{hashlib.sha256(recipe.encode()).hexdigest()[:8]}"
     home = store / key
@@ -220,35 +274,53 @@ def build(name: str, sha: str, store: Path, jobs: int) -> Path:
     if kept_build(home, recipe):
         print(f"{name}: {sha[:12]}, built before ({key})")
         return program
-    print(f"{name}: {sha[:12]}, building; this takes a while")
+    work = workshop() / key
+    print(f"{name}: {sha[:12]}, building in {work}; this takes a while")
     home.mkdir(parents=True, exist_ok=True)
-    tree = home / "tree"
-    if tree.exists():
-        subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT)
-    git("worktree", "add", "--detach", str(tree), sha)
+    tree = work / "tree"
+    remove(tree)
+    # Forced: git may still have it on its list, of a build that was killed.
+    git("worktree", "add", "--force", "--detach", str(tree), sha)
     try:
         (tree / HOST).write_text(with_hook((tree / HOST).read_text()))
         (tree / GUEST).parent.mkdir(exist_ok=True)
         (tree / GUEST).write_text(driver)
         diff = prove(tree, driver)
-        env = build_env(os.environ, home, sha, flags, jobs)
+        env = build_env(os.environ, work, sha, flags, jobs)
         with (home / "build.log").open("w") as log:
             built = subprocess.run(command, cwd=tree, env=env, stdout=log, stderr=log)
         if built.returncode:
             raise Refused(f"{name}: the build failed, see {home / 'build.log'}")
         prove(tree, driver)
-        shutil.copy2(home / "target" / triple / "release" / "rustynes", program)
+        if settings_for(tree) != settings:
+            raise Refused(f"{name}: the cargo settings changed during the build")
+        shutil.copy2(work / "target" / triple / "release" / "rustynes", program)
         (home / "proof.diff").write_text(f"commit {sha}\n{command}\nRUSTFLAGS={flags}\n\n{diff}")
         record = {"recipe": recipe, "sha256": digest(program)}
         (home / "built.json").write_text(json.dumps(record, indent=1))
     finally:
-        subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT)
-        shutil.rmtree(home / "target", ignore_errors=True)
+        remove(tree)
+        shutil.rmtree(work, ignore_errors=True)
     return program
 
 
+def remove(tree: Path) -> None:
+    """A build's checkout, whether git knows it or not."""
+    if tree.exists():
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, capture_output=True
+        )
+        shutil.rmtree(tree, ignore_errors=True)
+
+
 def run_text(*command: str) -> str:
-    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    try:
+        done = subprocess.run(command, capture_output=True, text=True)
+    except OSError as e:
+        raise Refused(f"cannot run {command[0]}: {e}") from None
+    if done.returncode:
+        raise Refused(f"{' '.join(command)}: {done.stderr.strip()}")
+    return done.stdout
 
 
 # ---- The machine ------------------------------------------------------------
@@ -294,12 +366,22 @@ def process_seconds(pids: list[int]) -> float:
     return total / os.sysconf("SC_CLK_TCK")
 
 
-def busy_reasons(seconds: float = 3.0) -> list[str]:
+def quiet_load() -> float:
+    """The limit in use."""
+    given = os.environ.get("QUIET_LOAD", str(QUIET_LOAD))
+    with contextlib.suppress(ValueError):
+        limit = float(given)
+        if math.isfinite(limit) and limit >= 0:
+            return limit
+    raise Refused(f"QUIET_LOAD={given} is not a load average")
+
+
+def busy_reasons(limit: float, seconds: float = 3.0) -> list[str]:
     """Why this machine is not quiet enough to start."""
     reasons = []
     load = os.getloadavg()[0]
-    if load > QUIET_LOAD:
-        reasons.append(f"the load average is {load:.2f} (limit {QUIET_LOAD}, QUIET_LOAD)")
+    if load > limit:
+        reasons.append(f"the load average is {load:.2f} (limit {limit}, QUIET_LOAD)")
     before = cpu_seconds()[0]
     time.sleep(seconds)
     cores = (cpu_seconds()[0] - before) / seconds
@@ -310,12 +392,14 @@ def busy_reasons(seconds: float = 3.0) -> list[str]:
 
 # ---- One run ----------------------------------------------------------------
 
-# Hardcore mode allows no races, and is on until the player turns it off, account or not.
+# What every run needs: hardcore mode allows no races, and is on until the player turns it
+# off, account or not.
 FRESH = {"welcome_shown": True, "retroachievements": {"hardcore": False}}
 
 
 def number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    plain = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return plain and math.isfinite(value)
 
 
 def numbers(value: object) -> bool:
@@ -393,7 +477,8 @@ def shader_stack(value: object) -> dict:
 
 
 def settings_from(text: str) -> dict:
-    """What a run takes from a user's `config.toml`: see `KEPT`. It is silent."""
+    """What a run takes from a user's `config.toml`: see `KEPT`. It is silent, also if the
+    file is empty, which is a run without one."""
     try:
         theirs = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -451,8 +536,7 @@ class Load:
     def set(self, on: bool) -> None:
         if on and not self.running:
             for _ in range(self.hogs):
-                hog = ["sha256sum", "/dev/zero"]
-                self.running.append(subprocess.Popen(tied(hog), stdout=subprocess.DEVNULL))
+                self.running.append(subprocess.Popen(tied(HOG), stdout=subprocess.DEVNULL))
         if not on:
             for hog in self.running:
                 hog.kill()
@@ -460,12 +544,19 @@ class Load:
                 hog.wait()
             self.running = []
 
+    def check(self) -> None:
+        """Refuse a phase under load that had less of it."""
+        busy = sum(hog.poll() is None for hog in self.running)
+        if busy < self.hogs:
+            raise Refused(f"only {busy} of the {self.hogs} processes of the load were running")
+
 
 @contextlib.contextmanager
 def hidden_display(home: Path) -> Iterator[str]:
     """A compositor nobody sees. Gives the name of its socket."""
-    name = f"race-bench-{os.getpid()}"
-    socket = Path(os.environ.get("XDG_RUNTIME_DIR", "/nowhere")) / name
+    # A name of this run's own: a compositor that was killed leaves its socket.
+    name = f"race-bench-{os.getpid()}-{home.name}"
+    socket = Path(os.environ["XDG_RUNTIME_DIR"]) / name
     command = ["kwin_wayland", "--virtual", "--no-lockscreen", "--no-global-shortcuts"]
     command += ["--width", "1920", "--height", "1200", "--socket", name]
     # kwin may have a file capability, and the kernel then forgets what `tied` asked for.
@@ -482,6 +573,8 @@ def hidden_display(home: Path) -> Iterator[str]:
             yield name
         finally:
             stop(display, wait=0)
+            socket.unlink(missing_ok=True)
+            socket.with_name(f"{name}.lock").unlink(missing_ok=True)
 
 
 def run_once(program: Path, sha: str, home: Path, args: argparse.Namespace) -> dict:
@@ -490,12 +583,11 @@ def run_once(program: Path, sha: str, home: Path, args: argparse.Namespace) -> d
     for name in ("config", "data", "state", "cache", "cwd"):
         (home / name).mkdir(parents=True, mode=0o700)
     try:
-        settings = settings_from(args.config.read_text(encoding="utf-8")) if args.config else FRESH
         config = os.open(
             home / "config" / "config.toml", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
         )
         with os.fdopen(config, "w", encoding="utf-8") as file:
-            file.write(to_toml(settings))
+            file.write(args.settings)
         if not args.hidden:
             return follow(program, sha, home, args.hogs, dict(os.environ))
         with hidden_display(home) as display:
@@ -552,8 +644,10 @@ def follow(program: Path, sha: str, home: Path, hogs: int, user: dict) -> dict:
                 if "commit" in event:
                     if event["commit"] != sha:
                         raise Refused(f"the program is {event['commit']}, not {sha}")
-                    if "unusable, using defaults" in (home / "err").read_text(errors="replace"):
+                    if NOT_TAKEN in (home / "err").read_text(errors="replace"):
                         raise Refused(f"the program did not take the settings, see {home}/err")
+                elif event and "commit" not in said:
+                    raise Refused(f"the program does not say which commit it is, see {home}/out")
                 if "begin" in event:
                     load.set(event["begin"].endswith("+load"))
                     # The warm-up is not looked at: the load of the phase before ends in it.
@@ -565,6 +659,8 @@ def follow(program: Path, sha: str, home: Path, hogs: int, user: dict) -> dict:
                 if "phase" in event:
                     if watch is not None:
                         event["others"] = watch.cores()
+                    if event["phase"].endswith("+load"):
+                        load.check()
                     phases[event["phase"]] = event | {"said": said.get("said", "")}
                 said.update(event)
     finally:
@@ -592,7 +688,10 @@ def event_of(line: str, home: Path) -> dict:
 
 def not_idle(phases: dict[str, dict]) -> list[str]:
     """What else ran in the phases that are measured on an idle machine."""
-    most = max(((p.get("others", 0.0), name) for name, p in phases.items()), default=(0.0, ""))
+    others = {name: p.get("others") for name, p in phases.items() if not name.endswith("+load")}
+    if unseen := [name for name, cores in others.items() if cores is None]:
+        return [f"nothing says whether the machine was idle in '{unseen[0]}'"]
+    most = max(((cores, name) for name, cores in others.items()), default=(0.0, ""))
     if most[0] <= QUIET_CORES:
         return []
     return [f"other programs used up to {most[0]:.1f} processors in an idle phase ('{most[1]}')"]
@@ -621,9 +720,10 @@ class IdleWatch:
     def end(self) -> None:
         self.timer.cancel()
 
-    def cores(self) -> float:
+    def cores(self) -> float | None:
+        """Processors in use, or None if it was not watched."""
         if self.start is None:
-            return 0.0
+            return None
         now = self.now()
         seconds = max(now[0] - self.start[0], 0.1)
         return max(0.0, (now[1] - self.start[1]) - (now[2] - self.start[2])) / seconds
@@ -632,7 +732,7 @@ class IdleWatch:
 def session_pids(session: int) -> list[int]:
     pids = []
     for proc in Path("/proc").glob("[0-9]*"):
-        with contextlib.suppress(OSError, IndexError):
+        with contextlib.suppress(OSError, IndexError, ValueError):
             if int((proc / "stat").read_text().rpartition(")")[2].split()[3]) == session:
                 pids.append(int(proc.name))
     return pids
@@ -640,7 +740,8 @@ def session_pids(session: int) -> list[int]:
 
 def stop(child: subprocess.Popen, wait: float = 10) -> None:
     """Let it end by itself, then make it: this child and what it started."""
-    for sign in (None, signal.SIGINT, signal.SIGKILL):
+    # Not SIGINT: what a shell starts in the background is deaf to it, children too.
+    for sign in (None, signal.SIGTERM, signal.SIGKILL):
         if sign is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, sign)
@@ -669,9 +770,10 @@ def not_a_race(run: dict, name: str) -> list[str]:
             wrong.append(f"{name}: '{phase}' is missing")
             continue
         where = phase.removesuffix("+load")
-        if got["race"] != (where != "plain"):
+        race = got["race"] or (where == "plain" and got["racing"] > 0)
+        if race != (where != "plain"):
             wrong.append(
-                f"{name}: '{phase}' had {'a' if got['race'] else 'no'} race running"
+                f"{name}: '{phase}' had {'a' if race else 'no'} race running"
                 f" (the window says: {got.get('said') or 'nothing'})"
             )
         if where != "plain" and got["racing"] < got["looks"]:
@@ -684,8 +786,10 @@ def not_a_race(run: dict, name: str) -> list[str]:
         ):
             wrong.append(f"{name}: the window was not as '{phase}' says")
         # The driver looks five times a second, at a redraw. Too seldom, and the window
-        # was covered or on another desktop, where nothing is drawn.
-        if got["looks"] < 8 or got["seconds"] > 15:
+        # was covered or on another desktop, where nothing is drawn. A slow build looks
+        # less often too; one whose game keeps its speed has no such excuse.
+        seldom = got["looks"] < 3 * got["seconds"] and fps(got) > CONSOLE_FPS * 0.99
+        if got["looks"] < 8 or got["seconds"] > 15 or seldom:
             wrong.append(f"{name}: the window was hardly drawn in '{phase}'; keep it in sight")
         if not got["audio"]:
             wrong.append(f"{name}: there was no sound output in '{phase}'")
@@ -701,6 +805,10 @@ def behind(race: dict, plain: dict) -> list[str]:
     for what, words in (("drops", "time drops"), ("underruns", "gaps in the sound")):
         if race[what] > plain[what] + 1:
             lost.append(f"{race[what]:g} {words}")
+    # A late ghost is not drawn, which is how the game keeps its speed. A race in which
+    # it hardly ever is has been given up, not run.
+    if (race["late"] or 0) > 50:
+        lost.append(f"the ghost was hidden {race['late']:.0f} % of the time")
     return lost
 
 
@@ -741,17 +849,41 @@ def verdict(base: list[dict], head: list[dict], needs_slow_base: bool) -> tuple[
                 )
     if wrong:
         return 3, wrong
+    # The plain game is the measure of the races, so it has to be sound itself.
+    for name, both in (("base", was), ("head", now)):
+        if both["plain"]["fps"] < CONSOLE_FPS * 0.99:
+            fell = f"{both['plain']['fps']:.1f} frames a second"
+            wrong.append(f"{name}: the plain game did not keep its speed, idle machine: {fell}")
+    then, since = was["plain+load"]["fps"], now["plain+load"]["fps"]
+    if since < then - max(1.0, 0.1 * (CONSOLE_FPS - then)):
+        wrong.append(
+            f"the plain game under load was slower in head ({since:.1f} frames a second) than in"
+            f" base ({then:.1f}); a race measured by it would hide that"
+        )
+    if wrong:
+        return 3, wrong
     slow = [p for p in PLAN if p.endswith("+load") and p[:5] != "plain"]
-    if needs_slow_base and not any(behind(was[p], was["plain+load"]) for p in slow):
+    slowed = any(behind(was[p], was["plain+load"]) for p in slow)
+    if needs_slow_base and not slowed:
         return 3, ["the load did not slow the base's races either, so it shows nothing"]
-    lost = []
+    lost, odd = [], []
     for phase in PLAN[3:]:
         plain = now["plain+load" if phase.endswith("+load") else "plain"]
         if why := behind(now[phase], plain):
-            lost.append(f"'{phase}' lost against the plain game: {', '.join(why)}")
+            every = all(behind(together([run])[phase], plain) for run in head)
+            where = lost if every else odd
+            where.append(
+                f"'{phase}' lost against the plain game{'' if every else ' in one run only'}:"
+                f" {', '.join(why)}"
+            )
     if lost:
-        return 1, lost
-    return 0, ["every race ran as fast as the plain game under the same load"]
+        return BEHIND, lost
+    if odd:
+        return 3, odd
+    good = ["every race ran as fast as the plain game under the same load"]
+    if not slowed:
+        good.append("the load is not known to slow any race: the base's kept up as well")
+    return 0, good
 
 
 def table(base: dict[str, dict], head: dict[str, dict]) -> str:
@@ -783,13 +915,6 @@ def table(base: dict[str, dict], head: dict[str, dict]) -> str:
 # ---- The command ------------------------------------------------------------
 
 
-def is_known_slow(sha: str) -> bool:
-    """Whether this commit is the release `KNOWN_SLOW`, by whatever name it was given."""
-    with contextlib.suppress(Refused):
-        return sha == resolve(KNOWN_SLOW)
-    return False
-
-
 def user_config() -> Path:
     home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(home) / "rustynes" / "config.toml"
@@ -801,12 +926,16 @@ def digest(path: Path) -> str | None:
     return None
 
 
-def main() -> int:
+def uncommitted() -> bool:
+    return bool(git("status", "--porcelain", "--untracked-files=no").strip())
+
+
+def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(__doc__ or "").split("\n\n", 1)[0],
         epilog="See the head of this file for what it does and what it cannot show.",
     )
-    parser.add_argument("--base", default="v3.8.1", help="the older commit (default: %(default)s)")
+    parser.add_argument("--base", default=KNOWN_SLOW, help="the older commit (default: v3.8.1)")
     parser.add_argument("--head", default="HEAD", help="the newer commit (default: %(default)s)")
     parser.add_argument("--build-only", action="store_true", help="build both and stop")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="build jobs")
@@ -815,30 +944,57 @@ def main() -> int:
     parser.add_argument("--config", type=Path, help="a config.toml to take the settings from")
     parser.add_argument("--hidden", action="store_true", help="on a hidden display; no verdict")
     parser.add_argument("--allow-busy", action="store_true", help="run anyway; no verdict")
-    args = parser.parse_args()
-    # A log that is read while this runs.
-    sys.stdout.reconfigure(line_buffering=True)
-    if not sys.platform.startswith("linux") or shutil.which("setpriv") is None:
-        raise Refused("this script needs Linux (/proc) and setpriv (util-linux)")
+    return parser.parse_args()
+
+
+def prepare(args: argparse.Namespace) -> None:
+    """All that can be found wrong before a race is run, the quick things first. Adds to
+    `args`: the settings, the commits, the programs and why the machine is busy."""
+    needed = ["setpriv", "tail", HOG[0]] + ["kwin_wayland"] * args.hidden
+    if missing := [name for name in needed if shutil.which(name) is None]:
+        raise Refused(f"this script needs {', '.join(missing)}")
+    if not sys.platform.startswith("linux"):
+        raise Refused("this script reads /proc, so it needs Linux")
+    if args.hidden and not os.environ.get("XDG_RUNTIME_DIR"):
+        raise Refused("--hidden needs XDG_RUNTIME_DIR, where the display's socket goes")
     if args.repeat < 1 or args.hogs < 1 or args.jobs < 1:
         raise Refused("--repeat, --hogs and --jobs are at least 1")
-    if args.config and not args.config.is_file():
-        raise Refused(f"there is no {args.config}")
-    store = ROOT / "target" / "race-bench"
-    commits = {"base": resolve(args.base), "head": resolve(args.head)}
-    if commits["base"] == commits["head"]:
+    limit = quiet_load()
+    if limit != QUIET_LOAD:
+        print(f"QUIET_LOAD: a load average up to {limit} counts as quiet, not {QUIET_LOAD}")
+    try:
+        text = args.config.read_text(encoding="utf-8") if args.config else ""
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused(f"cannot read --config: {e}") from None
+    settings = settings_from(text)
+    args.settings = to_toml(settings)
+    if args.config:
+        given = {t: v for t, v in tomllib.loads(text).items() if isinstance(v, dict)}
+        taken = [f"{t}.{k}" for t in KEPT for k in settings.get(t, {}) if k in given.get(t, {})]
+        print(f"Settings taken from {args.config}: {', '.join(sorted(taken)) or 'none'}")
+    args.commits = {"base": resolve(args.base), "head": resolve(args.head)}
+    if args.commits["base"] == args.commits["head"]:
         raise Refused("base and head are the same commit")
-    programs = {name: build(name, sha, store, args.jobs) for name, sha in commits.items()}
+    if uncommitted():
+        print("Note: this checkout has changes that are in no commit, and so in no build")
+    args.store = ROOT / "target" / "race-bench"
+    args.programs = {n: build(n, sha, args.store, args.jobs) for n, sha in args.commits.items()}
     if args.build_only:
-        print(f"Built. What differs from each commit: {store}/*/proof.diff")
-        return 0
+        return
+    alone()
+    args.busy = busy_reasons(limit)
+    if args.busy and not args.allow_busy:
+        raise Busy("the machine is busy:\n  - " + "\n  - ".join(args.busy))
+
+
+def alone() -> None:
     if running := others_running():
         raise Refused(f"another RustyNES is open: {', '.join(running)}. Close it first")
-    busy = busy_reasons()
-    if busy and not args.allow_busy:
-        print("NO VERDICT, nothing was run: the machine is busy.")
-        print("\n".join(f"  - {reason}" for reason in busy))
-        return 3
+
+
+def measure(args: argparse.Namespace) -> int:
+    """All runs, the table and the verdict. Returns the exit status."""
+    commits = args.commits
     order = (["base", "head", "head", "base"] * args.repeat)[: 2 * args.repeat]
     print(
         f"{len(order)} runs, about {RUN_SECONDS * len(order) / 60:.0f} minutes, half of it with"
@@ -847,12 +1003,12 @@ def main() -> int:
     before = digest(user_config())
     started = time.monotonic()
     runs: dict[str, list[dict]] = {"base": [], "head": []}
-    logs = Path(tempfile.mkdtemp(prefix="run-", dir=store))
+    logs = Path(tempfile.mkdtemp(prefix="run-", dir=args.store))
     for n, name in enumerate(order, 1):
         print(f"  run {n} of {len(order)}: {name}", flush=True)
-        if running := others_running():
-            raise Refused(f"another RustyNES was opened: {', '.join(running)}")
-        run = run_once(programs[name], commits[name], logs / f"{n}-{name}", args)
+        run = run_once(args.programs[name], commits[name], logs / f"{n}-{name}", args)
+        # Opened in the meantime, it had its share of the machine.
+        alone()
         runs[name].append(run)
     minutes = (time.monotonic() - started) / 60
     if digest(user_config()) != before:
@@ -865,15 +1021,46 @@ def main() -> int:
     print(f"{minutes:.1f} minutes; logs: {logs}\n")
     if not any(not_a_race(r, "") for both in runs.values() for r in both):
         print(table(together(runs["base"]), together(runs["head"])) + "\n")
-    status, why = verdict(runs["base"], runs["head"], is_known_slow(commits["base"]))
-    if busy or args.hidden:
-        because = busy + ["this was a hidden display"] * args.hidden
-        found = {0: "keeps up", 1: "falls behind", 3: "no verdict"}[status]
+    status, why = verdict(runs["base"], runs["head"], commits["base"] == KNOWN_SLOW)
+    if args.busy or args.hidden:
+        because = args.busy + ["this was a hidden display"] * args.hidden
+        found = {0: "keeps up", BEHIND: "falls behind", 3: "no verdict"}[status]
         print("NOT A MEASUREMENT: " + "; ".join(because))
         print(f"(the rules said: {found}: {'; '.join(why)})")
         return 3
-    print({0: "PASS", 1: "FAIL", 3: "NO VERDICT"}[status])
+    print({0: "PASS", BEHIND: "FAIL", 3: "NO VERDICT"}[status])
     print("\n".join(f"  - {reason}" for reason in why))
+    return status
+
+
+def command() -> int:
+    """The whole of it. Whatever goes wrong, foreseen or not, is never a result: until the
+    first run it is a refusal, and from then on it is no verdict."""
+    status = 2
+    try:
+        args = arguments()
+        # A log that is read while this runs.
+        sys.stdout.reconfigure(line_buffering=True)
+        prepare(args)
+        if args.build_only:
+            print(f"Built, see {args.store}/*/proof.diff for what differs. No race was run.")
+            return 0
+        status = 3
+        return measure(args)
+    except KeyboardInterrupt:
+        return 130
+    except Busy as busy:
+        print(f"NO VERDICT, nothing was run: {busy}")
+        return 3
+    except Refused as refused:
+        why = str(refused)
+    except Exception as unforeseen:
+        traceback.print_exc()
+        why = f"unforeseen, see above: {type(unforeseen).__name__}"
+    begins = (
+        "race_bench: nothing was run" if status == 2 else "race_bench: NO VERDICT, a run failed"
+    )
+    print(f"{begins}: {why}", file=sys.stderr)
     return status
 
 
@@ -885,10 +1072,4 @@ def ended(signum: int, _frame: object) -> None:
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, ended)
     signal.signal(signal.SIGHUP, ended)
-    try:
-        sys.exit(main())
-    except Refused as refused:
-        print(f"race_bench: {refused}", file=sys.stderr)
-        sys.exit(2)
-    except KeyboardInterrupt:
-        sys.exit(130)
+    sys.exit(command())

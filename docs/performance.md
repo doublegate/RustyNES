@@ -2564,15 +2564,24 @@ python3 scripts/perf/race_bench.py                # about nine minutes; leave th
   the two lines that call it go into a throwaway checkout, and the script refuses a build
   in which anything else differs (`proof.diff` beside each build shows it). A kept build
   is used again only for the same commit, driver, compiler, flags and own cargo settings,
-  and only if the program is still the one that was built (`built.json`).
+  and only if the program is still the one that was built (`built.json`). It is built in a
+  folder under `~/.cache` (or `XDG_CACHE_HOME`): cargo merges the settings of every folder
+  above a build, so inside this checkout both builds would have had this checkout's. Any
+  other settings above the build are refused.
 - **What it prints.** Emulated frames a second, time drops (the game skipped time because
   it was too far behind), gaps in the sound, percentiles of the time between frames, what
   a frame cost to make, and how much of the time a late ghost was hidden.
 - **The verdict.** A race passes if it loses nothing against the same build's plain game
   under the same load. There is none, with the reason, on a busy machine, with one run of
   a build (`--repeat 1`) or two that disagree, if a phase was not the race it should have
-  been or its window not as the phase says at every look, or if the load did not slow
-  v3.8.1 either, by whatever name that commit was given.
+  been or its window not as the phase says at every look, if the window was hardly drawn
+  although the game ran at speed, if the load had ended early, if the plain game itself was
+  slow (on an idle machine, or under load where the base's was not), if a race lost in one
+  run only, or if the load did not slow v3.8.1 either, by whatever name that commit was
+  given. A race whose ghost was hidden for more than half the time counts as lost.
+- **The exit status** is 0 for a pass and 4 for a race that lost. It is 2 when nothing was
+  run and 3 for no verdict, whatever the reason, a crash of the script included. It is
+  never 1, because that is what Python ends with when it fails by itself.
 - **Your settings.** `--config FILE` takes the picture, sound, run-ahead, rewind and race
   settings that bear on speed, by a list of what is taken (`KEPT` in the script). A
   login, a path or a player's name is not on it, so none is copied, however the file is
