@@ -128,7 +128,7 @@
 # could without the rerun. A pass on the
 # rerun is reported, never silent: a NOTE in the log, a `::warning::`
 # annotation and a line in the step summary, naming the bench and its first
-# delta. The rerun is not a second chance for a noisy host either: only a
+# delta. Only the sets with such a row are benched again. The rerun is not a second chance for a noisy host either: only a
 # QUIET rerun can clear a failure. A contended rerun cannot overturn the first
 # A/B, so its verdict stands and the gate fails; a missing estimate fails at
 # once, with no rerun.
@@ -332,7 +332,7 @@ HEAD_EXES=()
 BENCH_IDS=()
 for bench_set in "${SETS[@]}"; do
     read -r package bench _ _ <<<"$(set_line "${bench_set}")"
-    if ! grep -qxF "name = \"${bench}\"" "${work_dir}/base/crates/${package}/Cargo.toml"; then
+    if ! grep -sqxF "name = \"${bench}\"" "${work_dir}/base/crates/${package}/Cargo.toml"; then
         note="${bench_set}: the base has no bench '${bench}' in ${package}, so nothing compares it"
         echo "NOTE: ${note}."
         echo "::warning title=Relative frame-time gate::PARTIAL: ${note}"
@@ -355,11 +355,14 @@ done
 
 # Bench both commits, set by set, base first, saving the baselines
 # `relgate_base_SET$1` and `relgate_head_SET$1` (`$1` is empty for the first A/B,
-# `_retry` for the rerun). `--bench` is what `cargo bench` passes to a harness.
+# `_retry` for the rerun). Only the sets named after it, if any are. `--bench` is what
+# `cargo bench` passes to a harness.
 bench_both() {
     local suffix="$1" i name filter
+    shift
     for (( i = 0; i < ${#RUN_SETS[@]}; i++ )); do
         name="${RUN_SETS[i]}"
+        [[ $# == 0 || " $* " == *" ${name} "* ]] || continue
         read -r _ _ _ filter <<<"$(set_line "${name}")"
         echo "==> Benching ${name}: BASE (${base_sha:0:12})${suffix:+ again (rerun)}"
         "${BASE_EXES[i]}" --bench "${filter}" \
@@ -525,6 +528,7 @@ compare_ab ""
 # forms keep `set -u` quiet on an empty array under bash 3.2 (macOS).
 retried=0
 rerun_noisy=0
+only_now=()
 if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     retried=1
     first_failed=(${failed[@]+"${failed[@]}"})
@@ -532,7 +536,18 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     first_list="${first_list//,/, }"
     echo "==> First A/B over the limit (${first_list}); benching both commits once more."
     echo "    A row fails only if it is over the limit on both: a real regression is."
-    bench_both "_retry"
+    # Only the sets with a row that failed: the others are judged already, and another
+    # look at them could only bring their noise in.
+    retry_sets=()
+    for bench_set in "${RUN_SETS[@]}"; do
+        [[ " ${first_failed[*]}" != *" ${bench_set}:"* ]] || retry_sets+=("${bench_set}")
+    done
+    retry_ids=()
+    for id in "${BENCH_IDS[@]}"; do
+        [[ " ${retry_sets[*]} " != *" ${id%%:*} "* ]] || retry_ids+=("${id}")
+    done
+    BENCH_IDS=("${retry_ids[@]}")
+    bench_both "_retry" "${retry_sets[@]}"
     compare_ab "_retry"
     # Of what the rerun found too slow, only what the first A/B did too counts. A
     # missing estimate fails whatever the rows say.
@@ -606,10 +621,14 @@ EOF
 fi
 
 if (( contended )); then
+    others="No row regressed; the rows not named here are a pass."
+    if (( ${#only_now[@]} )); then
+        others="The rows not named here are a pass, but for ${only_now[*]} on the rerun alone (above)."
+    fi
     cat <<EOF
 ==> Relative frame-time gate: NO VERDICT (host too noisy to resolve the effect)
     on ${noisy[*]}.
-    No row regressed; the rows not named here are a pass.
+    ${others}
 
 Measured sample spread exceeded ${MAX_NOISE_CV_PCT}% robust CV, so the noise band
 (3x CV) is wide enough to swallow the ${MAX_REGRESSION_PCT}% regression this gate

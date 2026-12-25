@@ -26,8 +26,8 @@
 //!
 //! A bench that measures something else than its name says is worse than none
 //! (`docs/agents/perf-and-panels.md`). Every row counts the turns in which the
-//! thing it is named for happened, prints the count, and panics at zero: the
-//! picture shown was the next frame's (run-ahead), or the ghost's frame was
+//! thing it is named for happened and prints the count, and a whole segment of turns
+//! without it is a panic (a row that a filter leaves out prints zero): the picture shown was the next frame's (run-ahead), or the ghost's frame was
 //! there in time and changed the picture (race). A race turn whose ghost was
 //! late is not timed as one: at full tilt the player's console can overtake the
 //! worker, which a race at 60 frames a second does not.
@@ -154,8 +154,10 @@ impl<P: FnMut() -> EmuCore, R: FnMut(&EmuCore, usize) -> bool> Segment<P, R> {
         let mut spent = Duration::ZERO;
         let (mut left, mut missed) = (iters, 0);
         while left > 0 {
-            if self.taken == SEGMENT {
-                self.core = None;
+            if self.taken == SEGMENT
+                && let Some(old) = self.core.take()
+            {
+                end_race(old);
             }
             let core = self.core.get_or_insert_with(|| {
                 self.taken = 0;
@@ -203,22 +205,26 @@ fn bench_turns(c: &mut Criterion) {
 
     // What run-ahead shows is the picture the plain core shows one turn later.
     let ahead = inputs(Buttons::RIGHT, 1);
-    let next_pictures: Vec<Vec<u8>> = {
+    let (first, next_pictures): (Vec<u8>, Vec<Vec<u8>>) = {
         let mut core = warmed(&rom, &plain);
         turn(&mut core, &plain);
-        (0..SEGMENT)
+        let first = core.present_fb.clone();
+        let next = (0..SEGMENT)
             .map(|_| {
                 turn(&mut core, &plain);
                 core.present_fb.clone()
             })
-            .collect()
+            .collect();
+        (first, next)
     };
     let mut speculated = 0u64;
     let mut row = Segment::new(
         || warmed(&rom, &ahead),
         |core, i| {
             let next = core.present_fb == next_pictures[i];
-            let moved = i == 0 || next_pictures[i] != next_pictures[i - 1];
+            // The picture a turn without run-ahead would have shown is another one.
+            let without = i.checked_sub(1).map_or(&first, |i| &next_pictures[i]);
+            let moved = next_pictures[i] != *without;
             speculated += u64::from(next && moved);
             next && moved
         },
@@ -246,7 +252,8 @@ fn ghost_run(setup: &RaceSetup, rom: &[u8]) -> GhostRun {
     panic!("the demo's post was not reached");
 }
 
-/// End the race in `core`, and wait until its ghost's thread has ended too: it stops
+/// End the race in `core`, if one is on, and wait until its ghost's thread has ended
+/// too: it stops
 /// within a frame, which is long enough to run beside what is timed next.
 fn end_race(core: EmuCore) {
     let ended = core.race.ghost_has_ended();

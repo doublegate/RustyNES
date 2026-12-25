@@ -74,25 +74,28 @@ case "${name}" in
     relgate_head_*) ns="${STUB_HEAD_FIRST_NS}" ;;
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
-# STUB_ONLY=SET: only that build of the head is the slow one; STUB_ONLY_RETRY=SET:
-# another one on the rerun.
-only="${STUB_ONLY:-}"
-[[ "${name}" != *_retry ]] || only="${STUB_ONLY_RETRY:-${only}}"
+# STUB_ONLY=SET: only that build of the head is the slow one.
 case "${name}" in
-    relgate_head_"${only}"*) ;;
+    relgate_head_"${STUB_ONLY:-}"*) ;;
     *) ns=4000000 ;;
 esac
 case "${name}" in
     *_frontend*) ids="frontend/turn_plain frontend/turn_run_ahead_1 frontend/turn_race frontend/race_ghost_block" ;;
     *) ids="nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast" ;;
 esac
+slow="${ns}"
 for id in ${ids}; do
+    # STUB_ROW=REGEX: only those rows are slow; STUB_ROW_RETRY: others on the rerun.
+    row="${STUB_ROW:-.}"
+    [[ "${name}" != *_retry ]] || row="${STUB_ROW_RETRY:-${row}}"
+    ns="${slow}"
+    [[ "${id}" =~ ${row} ]] || ns=4000000
     d="${CRITERION_HOME}/${id}/${name}"
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
     if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
-        && "${name}" == *"_${STUB_NOISY_SET:-}"* ]]; then
+        && "${id}" =~ ${STUB_NOISY_ROW:-.} ]]; then
         # Ten one-iteration samples spread +-30 % around the mean: a robust
         # CV far above the 3.33 % default, and no sample outside fences that
         # wide, so only the CV marks the run contended.
@@ -311,13 +314,13 @@ sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
 sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
     "::warning title=Relative frame-time gate::PARTIAL: frontend: the base has no bench 'frame_turn'" \
     "rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;"
-# One slow first run of `core`, a quiet rerun of it, and noise on another set: the
+# One slow first run of one row, a quiet rerun of it, and noise on another row: the
 # noise is not on the row on trial, so the rerun clears it. Noise on that row does not.
 noise_case() {
-    local name="$1" noisy_set="$2" want_rc="$3" want_text="$4" rc
+    local name="$1" noisy_row="$2" want_rc="$3" want_text="$4" rc
     rm -rf "${scratch}/target"
     set +e
-    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_RETRY_NOISY=1 STUB_NOISY_SET="${noisy_set}" \
+    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_ROW=nestest STUB_RETRY_NOISY=1 STUB_NOISY_ROW="${noisy_row}" \
         CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
         BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
         STUB_HEAD_FIRST_NS=4500000 STUB_HEAD_RETRY_NS=4000000 \
@@ -333,17 +336,19 @@ noise_case() {
         fail=$((fail + 1))
     fi
 }
-noise_case noise_on_another_row_does_not_undo_a_rerun frontend 0 "the rerun of both commits passed"
-noise_case noise_on_the_row_on_trial_does core 1 "the rerun of both commits was too noisy to decide"
+noise_case noise_on_another_row_does_not_undo_a_rerun flowing 0 "the rerun of both commits passed"
+noise_case noise_on_the_row_on_trial_does nestest 1 "the rerun of both commits was too noisy to decide"
 # A row that is slow on the rerun alone was not slow on both: reported, and no
 # failure. One that is slow on both fails whatever else the rerun finds.
 other_row_case() {
-    local name="$1" retry_only="$2" want_rc="$3" want_text="$4" rc
-    rm -rf "${scratch}/target"; : > "${scratch}/${name}.summary"
+    local name="$1" retry_row="$2" want_rc="$3" want_text="$4" only="${5:-core}" row="${6:-nestest}"
+    local noisy_row="${7:-}" rc
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.summary"; : > "${scratch}/${name}.runs"
     set +e
-    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_ONLY_RETRY="${retry_only}" \
+    env BENCH_SETS="core frontend" STUB_ONLY="${only}" STUB_ROW="${row}" STUB_ROW_RETRY="${retry_row}" \
+        STUB_RETRY_NOISY="${noisy_row:+1}" STUB_NOISY_ROW="${noisy_row:-none}" \
         CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
-        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG="${scratch}/${name}.runs" \
         STUB_HEAD_FIRST_NS=5000000 STUB_HEAD_RETRY_NS=5000000 \
         GITHUB_STEP_SUMMARY="${scratch}/${name}.summary" \
         bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
@@ -358,9 +363,24 @@ other_row_case() {
         fail=$((fail + 1))
     fi
 }
-other_row_case slow_on_the_rerun_alone_is_no_failure frontend 0 \
-    "::warning title=Relative frame-time gate::only the rerun read frontend:frontend/turn_plain +25.00%, frontend:"
-other_row_case slow_on_both_fails core 1 "and the rerun of both commits failed too"
+other_row_case slow_on_the_rerun_alone_is_no_failure flowing 0 \
+    "::warning title=Relative frame-time gate::only the rerun read core:nes_run_frame_flowing_palette_fast +25.00% over"
+other_row_case slow_on_both_fails nestest 1 "and the rerun of both commits failed too"
+# With a third row too noisy there is no verdict, and it does not call the row that was
+# slow on the rerun a pass.
+other_row_case no_verdict_names_what_was_slow_once turn_race 0 \
+    "are a pass, but for frontend:frontend/turn_race +25.00% on the rerun alone" \
+    frontend turn_plain ghost_block
+# The rerun benches `core` only: four runs of it, two of the frontend.
+if [[ "$(grep -c _core "${scratch}/slow_on_both_fails.runs")" == 4 \
+    && "$(grep -c _frontend "${scratch}/slow_on_both_fails.runs")" == 2 ]]; then
+    echo "ok   only_the_failing_set_is_benched_again"
+    pass=$((pass + 1))
+else
+    echo "FAIL only_the_failing_set_is_benched_again"
+    sed 's/^/     | /' "${scratch}/slow_on_both_fails.runs"
+    fail=$((fail + 1))
+fi
 if BENCH_SETS="core nonsense" bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/sets.out" 2>&1; then
     echo "FAIL an_unknown_set_is_refused"; fail=$((fail + 1))
 else
