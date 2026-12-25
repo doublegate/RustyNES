@@ -546,6 +546,11 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     for id in "${BENCH_IDS[@]}"; do
         [[ " ${retry_sets[*]} " != *" ${id%%:*} "* ]] || retry_ids+=("${id}")
     done
+    # What was too noisy to judge in a set that is not benched again still is.
+    unjudged=()
+    for id in ${noisy[@]+"${noisy[@]}"}; do
+        [[ " ${retry_sets[*]} " == *" ${id%%:*} "* ]] || unjudged+=("${id}")
+    done
     BENCH_IDS=("${retry_ids[@]}")
     bench_both "_retry" "${retry_sets[@]}"
     compare_ab "_retry"
@@ -576,6 +581,10 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
             [[ "${was}" == "${id} "* ]] && on_trial_noisy=1
         done
     done
+    if (( ${#unjudged[@]} )); then
+        contended=1
+        noisy+=("${unjudged[@]}")
+    fi
     # A contended rerun is not a pass, and it does not overturn the first A/B
     # either: only a quiet rerun can clear a failure, so the first verdict
     # stands and the gate fails (Antigravity on #808, rounds 1 and 5).

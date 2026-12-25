@@ -94,8 +94,10 @@ for id in ${ids}; do
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
+    # STUB_FIRST_NOISY=REGEX: those rows are noisy on the first A/B.
     if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
-        && "${id}" =~ ${STUB_NOISY_ROW:-.} ]]; then
+            && "${id}" =~ ${STUB_NOISY_ROW:-.} ]] \
+        || [[ "${name}" != *_retry && "${id}" =~ ${STUB_FIRST_NOISY:-^$} ]]; then
         # Ten one-iteration samples spread +-30 % around the mean: a robust
         # CV far above the 3.33 % default, and no sample outside fences that
         # wide, so only the CV marks the run contended.
@@ -371,6 +373,27 @@ other_row_case slow_on_both_fails nestest 1 "and the rerun of both commits faile
 other_row_case no_verdict_names_what_was_slow_once turn_race 0 \
     "are a pass, but for frontend:frontend/turn_race +25.00% on the rerun alone" \
     frontend turn_plain ghost_block
+# A frontend row too noisy on the first A/B, and a core row that the rerun clears: the
+# frontend is not benched again, so there is still no verdict on that row.
+rm -rf "${scratch}/target"
+set +e
+env BENCH_SETS="core frontend" STUB_ONLY=core STUB_ROW=nestest STUB_FIRST_NOISY=turn_race \
+    CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+    BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+    STUB_HEAD_FIRST_NS=4500000 STUB_HEAD_RETRY_NS=4000000 \
+    bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/unjudged.out" 2>&1
+unjudged_rc=$?
+set -e
+if [[ "${unjudged_rc}" == 0 ]] && grep -qF "the rerun of both commits passed there" "${scratch}/unjudged.out" \
+    && grep -qF "on frontend:frontend/turn_race." "${scratch}/unjudged.out" \
+    && ! grep -qF "gate passed" "${scratch}/unjudged.out"; then
+    echo "ok   noise_in_a_set_that_is_not_rerun_is_not_forgotten"
+    pass=$((pass + 1))
+else
+    echo "FAIL noise_in_a_set_that_is_not_rerun_is_not_forgotten: exit ${unjudged_rc}"
+    sed 's/^/     | /' "${scratch}/unjudged.out"
+    fail=$((fail + 1))
+fi
 # The rerun benches `core` only: four runs of it, two of the frontend.
 if [[ "$(grep -c _core "${scratch}/slow_on_both_fails.runs")" == 4 \
     && "$(grep -c _frontend "${scratch}/slow_on_both_fails.runs")" == 2 ]]; then
