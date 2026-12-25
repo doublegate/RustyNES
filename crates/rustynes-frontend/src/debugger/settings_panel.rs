@@ -266,6 +266,7 @@ pub struct SettingsPanelState {
     preset_import_status: String,
     /// Why the last palette import failed (v3.8.2: a file that could not be used
     /// looked like a cancelled dialog).
+    #[cfg(not(target_arch = "wasm32"))]
     palette_import_status: String,
     /// v1.5.0 "Lens" Workstream D1 — the palette editor's working state.
     palette_editor: PaletteEditorState,
@@ -1107,6 +1108,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                     }
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
             if !state.palette_import_status.is_empty() {
                 ui.weak(&state.palette_import_status);
             }

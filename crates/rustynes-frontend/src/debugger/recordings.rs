@@ -137,11 +137,11 @@ impl LogNeeds {
 
 /// The switches as they were last set, by whichever of the two owners.
 #[derive(Debug, Default)]
-pub struct LogSwitches(LogNeeds);
+pub(super) struct LogSwitches(LogNeeds);
 
 impl LogSwitches {
     /// Switch the core's logs to `needs`.
-    pub const fn set(&mut self, needs: LogNeeds, nes: &mut Nes) {
+    pub(super) const fn set(&mut self, needs: LogNeeds, nes: &mut Nes) {
         self.0 = needs;
         needs.apply(nes);
     }

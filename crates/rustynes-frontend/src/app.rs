@@ -7212,9 +7212,11 @@ impl App {
             // v3.8.2 — with what the debugger's windows need of the same logs: a
             // script without an onExec used to switch the Watch window's off.
             let script_logs = Self::script_log_needs(engine);
-            match self.debugger.as_mut() {
-                Some(debugger) => debugger.switch_logs(nes, script_logs),
-                None => crate::debugger::LogSwitches::default().set(script_logs, nes),
+            // The overlay comes with the window, before the first redraw and so before
+            // this, and stays. Without it nobody would switch a log off again, so none
+            // is switched on.
+            if let Some(debugger) = self.debugger.as_mut() {
+                debugger.switch_logs(nes, script_logs);
             }
             if let Err(e) = engine.on_frame(nes) {
                 err = Some(e.to_string());

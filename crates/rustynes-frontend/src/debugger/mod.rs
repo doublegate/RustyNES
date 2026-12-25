@@ -148,7 +148,8 @@ mod memory_compare_panel;
 mod memory_panel;
 // v3.7.0 — the live-patch recorder state the app pushes to the ROM views.
 pub use memory_panel::RomPatchInfo;
-pub use recordings::{LogNeeds, LogSwitches};
+pub use recordings::LogNeeds;
+use recordings::LogSwitches;
 mod netplay_panel;
 mod nsf_panel;
 mod oam_panel;
