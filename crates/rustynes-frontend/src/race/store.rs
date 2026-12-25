@@ -500,6 +500,7 @@ impl RaceStore {
     ///
     /// It is still there, or it cannot be read, so that nothing says whose it is.
     pub fn drop_found_map(&self, rom_sha256: &[u8; 32]) -> Result<(), String> {
+        crate::after_ui::not_in_a_pass("a ghost map was removed");
         let path = self.map_path(rom_sha256);
         let say = |what, e: std::io::Error| format!("cannot {what} {}: {e}", path.display());
         match std::fs::symlink_metadata(&path) {

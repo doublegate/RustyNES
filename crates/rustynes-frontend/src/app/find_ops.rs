@@ -278,8 +278,34 @@ impl App {
         )
     }
 
-    /// Act on one request.
+    /// Take the answer the player gave in the Ghost Race window, if there is one. Called
+    /// where the queue of [`crate::after_ui`] is run, for the same reasons: in the turn it
+    /// was given, before the game changes and before the program ends. A window of its
+    /// own would otherwise have it wait for the main window's next redraw.
+    pub(super) fn race_settle_answer(&mut self) {
+        let answer = (self.debugger.as_mut()).and_then(|d| d.race_ui.take_find_answer());
+        if let Some(answer) = answer {
+            self.race_answer(answer);
+            // What the window shows has changed.
+            self.race_ui.view_due = None;
+            if let Some(gfx) = self.gfx.as_ref() {
+                gfx.window.request_redraw();
+            }
+        }
+    }
+
+    /// Act on `answer`, unless another game runs than the one it is about.
+    fn race_answer(&mut self, answer: FindRequest) {
+        let runs = (self.emu.lock().nes.as_ref()).map(|n| *n.rom_sha256());
+        if runs.is_some() && runs == self.race_ui.rom {
+            self.handle_find_request(answer);
+        }
+    }
+
+    /// Act on one request. It may write a file, and is never called from an interface
+    /// pass or with the emulator lock held.
     pub(super) fn handle_find_request(&mut self, req: FindRequest) {
+        crate::after_ui::not_in_a_pass("an answer about the player was acted on");
         let store = self.race_store();
         let say = match req {
             FindRequest::Start => self.find_start().err(),
@@ -540,6 +566,33 @@ mod tests {
         ui.map = Some(Arc::new(own.clone()));
         ui.find_not_me(Some(&store), Some(&race));
         assert_eq!(ui.map.as_deref(), Some(&own));
+    }
+
+    /// An answer is about the game it was given in: after a change of game it neither
+    /// saves a map nor removes the other game's.
+    #[test]
+    fn an_answer_is_not_for_the_next_game() {
+        let (dir, store, ui) = asked();
+        let mut app = App::new_native(None, crate::config::Config::default(), None, None);
+        app.data_dir = Some(dir.path().to_path_buf());
+        app.race_ui = ui;
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        rom.resize(16 + 0x4000 + 0x2000, 0);
+        let nes = rustynes_core::Nes::from_rom(&rom).expect("loads");
+        let sha = *nes.rom_sha256();
+        app.emu.lock().nes = Some(nes);
+        app.race_answer(FindRequest::Yes);
+        assert_eq!((saved(&store), app.race_ui.map.is_none()), (None, true));
+        assert!(app.race_ui.find.asking.is_some(), "it still is a question");
+        app.race_ui.rom = Some(sha);
+        app.race_answer(FindRequest::Yes);
+        assert!(store.map(&sha).expect("readable").is_some());
+        app.race_ui.rom = Some(ROM);
+        app.race_answer(FindRequest::NotMe);
+        assert!(store.map(&sha).expect("readable").is_some());
+        app.race_ui.rom = Some(sha);
+        app.race_answer(FindRequest::NotMe);
+        assert_eq!(store.map(&sha), Ok(None));
     }
 
     /// Two windows on one data folder: loading the game again brings in what the other

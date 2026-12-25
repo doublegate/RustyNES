@@ -245,6 +245,8 @@ impl App {
             self.race_collect_result();
             self.race_ui.view_due = None;
         }
+        // An answer to a question about the last game is nothing to the next one.
+        self.race_settle_answer();
         self.race_follow_rom(rom, install);
         self.race_collect_job();
         self.find_collect();

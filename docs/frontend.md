@@ -2386,7 +2386,10 @@ frame's work. `race::search` is the reasoning, with no console in it, and one re
 has one answer whatever the threads do. `app/find_ops.rs` owns the question and the
 answer, `debugger/find_view.rs` draws them inside the Ghost Race window, and
 `race::store` keeps the answer as a ghost map under its own mark, by which it tells it
-from the player's files. Native only, as all of `race` is: the browser build has no
+from the player's files. The window writes nothing itself: `App::run_after_ui` takes a
+"Yes", a "No" or a "That's not me" with the file work the other panels ask for, after the
+pass, without the emulator lock and before the game changes, and an answer about a game
+that no longer runs is thrown away. Native only, as all of `race` is: the browser build has no
 ghost racing and does not offer it.
 
 While a race runs on a map of format 2 that names no camera, the sprite-owner capture is

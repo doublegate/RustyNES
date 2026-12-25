@@ -270,6 +270,20 @@ impl RacePanelState {
     pub const fn take_request(&mut self) -> Option<RaceRequest> {
         self.request.take()
     }
+
+    /// The pending request, once, if it answers whose the outlined character or the
+    /// ghost is. Such an answer writes to the disk, and is about the game that runs.
+    pub fn take_find_answer(&mut self) -> Option<FindRequest> {
+        match self.request {
+            Some(RaceRequest::Find(
+                answer @ (FindRequest::Yes | FindRequest::No | FindRequest::NotMe),
+            )) => {
+                self.request = None;
+                Some(answer)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// `frames` as a time: `1:02.35 (3748 frames)`.
@@ -881,6 +895,24 @@ mod tests {
     }
 
     #[cfg(feature = "race-online")]
+    /// An answer is taken as soon as the pass is over; anything else waits for the tick.
+    #[test]
+    fn only_an_answer_is_taken_early() {
+        let mut state = RacePanelState::default();
+        let mut taken = |r| {
+            state.request = Some(r);
+            let early = state.take_find_answer();
+            assert_eq!(early.is_none(), state.take_request().is_some());
+            early
+        };
+        for answer in [FindRequest::Yes, FindRequest::No, FindRequest::NotMe] {
+            assert_eq!(taken(RaceRequest::Find(answer)), Some(answer));
+        }
+        assert_eq!(taken(RaceRequest::Find(FindRequest::Start)), None);
+        assert_eq!(taken(RaceRequest::Find(FindRequest::Cancel)), None);
+        assert_eq!(taken(RaceRequest::Record), None);
+    }
+
     #[test]
     fn a_board_says_its_times_are_not_checked() {
         let mut v = ready();
