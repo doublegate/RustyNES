@@ -1402,7 +1402,8 @@ impl Nes {
 
     /// v3.8.2 (S2.1) — arm or disarm the **sprite-owner capture**: for every
     /// pixel a sprite wins, which of the 64 primary OAM entries drew it, and its
-    /// colour. Off by default.
+    /// colour; and the scroll each line was drawn with
+    /// ([`rustynes_ppu::LineScroll`]). Off by default.
     ///
     /// Arm it once, then read [`Self::sprite_owner_frame`] after each
     /// [`Self::run_frame`]. It is the cheap way to pick one object's pixels out

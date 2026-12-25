@@ -242,6 +242,13 @@ path = "src/main.rs"
 # is a thin shim over the library, which is documented as `rustynes_frontend`.
 doc = false
 
+# v3.8.2 (ADR 0058): the lab of "Find my character" (`scripts/race/README.md`). A
+# developer's tool, in no shipped build.
+[[example]]
+name = "finder_lab"
+test = true
+doc = false
+
 [lints]
 workspace = true
 

@@ -3097,7 +3097,8 @@ impl Ppu {
     }
 
     /// v3.8.2 (S2.1) — arm or disarm the sprite-owner capture: for every pixel a
-    /// sprite wins, which primary OAM entry drew it, and its colour. Off by
+    /// sprite wins, which primary OAM entry drew it, and its colour, and the scroll
+    /// each line was drawn with ([`crate::provenance::LineScroll`]). Off by
     /// default, and separate from [`Self::set_pixel_provenance`], which records
     /// everything about every pixel and costs accordingly; a background pixel
     /// costs this one nothing beyond a test.
@@ -6196,15 +6197,34 @@ impl Ppu {
         // v3.8.2 (S2.1) — which OAM entry drew this pixel, when a sprite won it.
         // The same condition as `final_idx` above, with the arm flag first.
         #[cfg(feature = "debug-hooks")]
-        if self.owner_armed && spr_idx != 0 && (bg_idx == 0 || spr_priority_front) {
-            let pixel = crate::provenance::SpriteOwnerPixel {
-                x: pixel_x as u8,
-                y: pixel_y as u8,
-                owner: self.sprite_owner(spr_slot),
-                index: lut_idx as u16,
-            };
-            if let Some(capture) = self.owner_capture.as_mut() {
-                capture.push(pixel);
+        if self.owner_armed {
+            if spr_idx != 0 && (bg_idx == 0 || spr_priority_front) {
+                let pixel = crate::provenance::SpriteOwnerPixel {
+                    x: pixel_x as u8,
+                    y: pixel_y as u8,
+                    owner: self.sprite_owner(spr_slot),
+                    index: lut_idx as u16,
+                };
+                if let Some(capture) = self.owner_capture.as_mut() {
+                    capture.push(pixel);
+                }
+            }
+            // S2.3: the scroll of this line, once a line. With rendering off nothing is
+            // fetched, and `prov_bg_cur` is some earlier line's.
+            if pixel_x == crate::provenance::LineScroll::X
+                && self
+                    .mask
+                    .intersects(PpuMask::SHOW_BG | PpuMask::SHOW_SPRITE)
+            {
+                let line = crate::provenance::LineScroll {
+                    nt_addr: self.prov_bg_cur.nt,
+                    fine_x: fx,
+                    // The row that was fetched, which in an MMC5 split is not `v`'s.
+                    fine_y: (self.prov_bg_cur.pattern & 7) as u8,
+                };
+                if let Some(capture) = self.owner_capture.as_mut() {
+                    capture.set_line(pixel_y as usize, line);
+                }
             }
         }
 
@@ -9482,6 +9502,35 @@ mod tests {
 
         ppu.clear_sprite_owners();
         assert_eq!(ppu.owner_slot, [UNKNOWN; 8], "a restore knows nothing");
+    }
+
+    /// The row of a line's tile is the one its pattern was fetched from. In an MMC5
+    /// vertical split the mapper gives it, and `v` holds the other screen's.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn a_line_scroll_has_the_row_that_was_fetched() {
+        let (mut ppu, _) = fresh_ppu();
+        ppu.set_sprite_owner_capture(true);
+        ppu.scanline = 100;
+        ppu.dot = crate::provenance::LineScroll::X + 1;
+        ppu.v = 4 << 12;
+        ppu.prov_bg_cur = ProvBgAddrs {
+            nt: 0x2184,
+            at: 0x23C0,
+            pattern: 0x1237,
+        };
+        for (mask, line) in [
+            (PpuMask::SHOW_BG, (0x2184, 7)),
+            // The backgrounds are fetched for a picture of sprites alone too.
+            (PpuMask::SHOW_SPRITE, (0x2184, 7)),
+            (PpuMask::empty(), (0, 0)),
+        ] {
+            ppu.mask = mask;
+            ppu.emit_pixel();
+            ppu.finish_owner_frame();
+            let got = ppu.sprite_owner_frame().expect("armed").lines()[100];
+            assert_eq!((got.nt_addr, got.fine_y), line, "{mask:?}");
+        }
     }
 
     /// An OAM DMA byte is a `$2004` write, and "writing any value to any PPU

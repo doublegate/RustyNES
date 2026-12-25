@@ -33,6 +33,8 @@ them.
 | Race a Movie File... | Races a `.rnm` of this game recorded with v3.7.4 or later: yours, or one someone gave you |
 | Restart Race | Starts the same race again |
 | Turn Ghost Off | Hides the ghost; your run goes on |
+| Find My Character | Looks for the character you play, for a game with no ghost map ([below](#find-my-character)) |
+| That's Not Me | Hides a ghost that is somebody else, and takes back the answer it was drawn from. Your run goes on |
 | End Run | Ends your run and keeps it as the last run |
 | Race last run, Save last run..., Keep last run | In the window |
 
@@ -131,11 +133,82 @@ are made: about a sixth of a second, up to the first checkpoint, and two seconds
 
 ## Ghost maps
 
-Nothing in the console says which sprites are the player. A **ghost map** does.
+Nothing in the console says which sprites are the player. A **ghost map** does: one
+RustyNES makes with you ([Find my character](#find-my-character)), or one written by hand
+([the format](#writing-a-map)).
 Without one the ghost is not drawn ([ADR 0057](adr/0057-an-unknown-player-is-not-drawn.md));
 the race, its clock and its result are the same. **Show its whole screen** draws
 every sprite of it at its own screen position, enemies too, which suits only a game
 that does not scroll. Until v3.8.2 that was what a game without a map showed.
+
+### Find my character
+
+Added in v3.8.2 ([ADR 0058](adr/0058-the-player-says-which-character-is-theirs.md)).
+For a game with no ghost map, press **Find my character** in the Ghost Race window.
+
+1. RustyNES searches a recording of the game: the ghost's, else your last run, else the
+   best kept one. If there is none, record a run first. It takes a minute or two, shows
+   how far it is, and can be cancelled. You can go on playing or racing; the search
+   touches neither your game nor the recording.
+2. It shows four frames of the recording with a character outlined and asks **Is this
+   you?**
+   - **Yes, that's me** saves the answer. Start a race to see your ghost; one under way goes on
+     without. If
+     another part of the game was found too, a map screen or a vehicle, you are asked
+     about that next; **Done** stops there.
+   - **No, show another** goes to the next one found. After the last, the ghost stays
+     hidden.
+   - **Cancel** leaves everything as it was.
+3. The answer is kept for the game, so you are asked once.
+
+Nothing is drawn or saved before you say yes.
+
+**If the ghost is somebody else**, press **That's not me**, in the window or under
+**Tools, Ghost Race**, during the race or after it. The ghost is gone at once, the saved answer is
+removed, and you can look again; it is there too when you have loaded a map of your own
+since, and stays there if the answer could not be removed; what you took back is not suggested again until the game is
+closed. Your run, its time and its recording are not affected.
+
+**Look for another character** searches again and adds to the answer: for a second
+character you play, or a part of the game that was not in the first recording.
+
+The answer is a ghost map at `<data directory>/ghost-maps/<ROM hash>.toml`, whose first
+line says that RustyNES keeps it. A map you put there yourself is never written over or
+removed, and with one, or with one loaded with **Load map...**, nothing is searched. If
+you change RustyNES's file it is yours from then on.
+
+#### What it can and cannot find
+
+**It only suggests, because it is not good enough to decide.** The detector was frozen and
+tried once on 40 games it had not been made with. To be used without asking it had to find the player in
+25 of them and never mark anything else. It found 16 to 18, and in one game it marked a
+word on the screen in one frame. The test failed; that is why you are asked.
+
+So in many games you will see one of these:
+
+- **"Your character was not found in this recording."** It marked somebody in 27 of those 40 games, and
+  nobody in the other 13. The game then has no ghost picture, as before v3.8.2; its races, times and
+  results work all the same. A longer recording, with walking in all directions, can help.
+- **An enemy or an opponent in the pictures.** What follows you goes where you go, and
+  looks the same to the search. Say no.
+- **A ghost that comes and goes.** A frame in which the answer does not hold shows no
+  ghost: while the player blinks or is off the screen, in a scene the recording did not have, and
+  wherever the two runs cannot be seen to be in one place ([the camera](#the-camera-of-a-map-that-names-none)).
+- **A right answer that goes wrong later.** An answer learnt from one recording was tried
+  on another recording of the same game, for 48 games. It agreed with a fresh search in
+  all but 1.2% of the frames, and those were in two games: in one both marked the same
+  character, in the other it was the fresh search that marked an opponent. That is no
+  promise for your game. **That's not me** is there for it.
+
+It looks for a character steered with the directions and A of the first controller, whose
+place is in the console's own 2 KB of RAM. A crosshair, a paddle, player two or a
+place kept in cartridge RAM is not found. It looks at one minute of the recording at
+most (after the first 15 seconds of a long one, which are menus) and needs five
+seconds at least.
+
+To measure it on your own games: [`scripts/race/README.md`](https://github.com/doublegate/RustyNES/blob/main/scripts/race/README.md).
+
+### Writing a map
 
 Put a map at `<data directory>/ghost-maps/<ROM hash>.toml` to have it found
 automatically, or load one for the session with **Load map...**. This is the map
@@ -161,7 +234,7 @@ limit_frames = 3600
 
 | Key | Meaning |
 | --- | --- |
-| `format` | Always 1 |
+| `format` | 1, or 2 for a map with `[[player]]` or with the camera found by RustyNES |
 | `rom_sha256` | The ROM's identity: SHA-256 of the `.nes` file after its 16-byte header |
 | `name` | Optional label, up to 64 characters |
 | `sprites.slots` | The player's OAM slots, 0 to 63 |
@@ -171,6 +244,74 @@ limit_frames = 3600
 | `ram_delay` | 0 (default) or 1. Use 1 if the ghost lags or leads by a frame while scrolling: the game finishes its logic inside vertical blank, so its RAM already describes the next frame |
 | `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists) |
 | `run.limit_frames` | Optional. The longest run, 1 to 216,000 frames |
+
+#### A map that says what the player looks like (format 2)
+
+Many games move their sprites around the table from frame to frame, so no slots can be
+named. A map of format 2 (v3.8.2) can say instead where RAM holds the player's place and
+which sprites are the player's. It is what **Find my character** writes:
+
+```toml
+format = 2
+rom_sha256 = "f235ccf63dc3be5ca1ee45625facee14a7da2f3ff1664b4b57be246f90861b33"
+name = "Your character"
+
+[[player]]
+x = { ram = [0x0010], world = true, offset = 0 }
+y = { ram = [0x0012], offset = 0 }
+certain = [[1, 0]]
+```
+
+There are one to eight `[[player]]` parts, in place of `[sprites]`; the player is whoever
+one of them sees.
+
+| Key | Meaning |
+| --- | --- |
+| `x`, `y` | The two coordinates of the player's place |
+| `ram` | `[address]`, or `[low, high]` with a `shift` for eight bits of a 16-bit position, from bit `shift` (1 to 8) up. Left out for a coordinate that never changes |
+| `world` | `true`: a place in the world, from which the camera is taken off: the one `[camera]` names, or without that the one RustyNES finds. Otherwise a place on the screen |
+| `offset` | 0 to 255, added to get to the player's sprites. They are looked for within 22 pixels across and 34 down of it |
+| `certain` | The player's kinds of sprite, as `[tile, palette]`. At least one. Only these can begin a ghost |
+| `steered` | More of them, which count as the player's but cannot begin one |
+| `poses` | Kinds seen only at the player's place, such as lying down. They follow a ghost that is already there |
+
+A frame shows the ghost only if sprites of these kinds are at the place, and not as many
+of `certain` and `steered` elsewhere. Without a certain one it goes on from the last
+frame it held in: up to six frames back, and no more than eight pixels a frame away. Two
+parts that see somebody at different places show nobody; those that agree show all that
+any of them sees.
+
+Everything in the table above but `sprites` works in both formats. A version before
+v3.8.2 refuses a map of format 2 and says which key it does not know.
+
+#### The camera of a map that names none
+
+In format 1 a map with no `[camera]` draws the ghost at its own place on the screen, as
+it always did. In format 2 the camera is taken from the picture: the scroll most of its
+lines were really drawn with, so a status bar does not count, on both consoles. The ghost
+is drawn only when both hold:
+
+- **The two are near each other.** How far each camera has gone since the race began is
+  added up, so a ghost two screens ahead is not mistaken for one that is here. After a
+  cut to another scene that only one run has made, the next point decides alone.
+- **The two backgrounds agree** where they overlap: nine in ten of the tiles that say
+  anything. Two rooms do not. Where they have nothing to compare, such as an empty sky,
+  the ghost is drawn only while neither run has cut to another scene since the start.
+
+The scroll starts again after two screens, 512 pixels across and 480 down. RustyNES
+follows it over that point, so a place in the world (`world = true`) may be the low byte
+of any count of pixels that itself starts again only at 256. That is what the map
+promises down as well as across. Two kinds of game do not keep to it: one that counts its world by
+screens of 240 lines (its byte goes from 239 to 0) is 16 pixels out after each screen the
+camera has gone, and one whose own count goes on over a cut to another scene, where the
+scroll is taken as it is found, may be out by a multiple of 32 after it. Either can cost the
+ghost its place, and then the ghost is hidden or incomplete.
+
+So the ghost is hidden rather than put in the wrong place. The price: in a game that
+draws its enemies as background, or after one run has changed much of the scene, a ghost that is
+beside you may be hidden too.
+
+#### What is checked
 
 Addresses must be work RAM (`0x0000` to `0x07ff`) or cartridge RAM (`0x6000` to
 `0x7fff`). A map is validated whole before it is used, can only choose what is

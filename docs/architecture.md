@@ -233,6 +233,10 @@ The core is single-threaded and owned by one host thread at a time.
   worker (`app/race_ops.rs`). The desktop app asks the hosted service for no
   TURN credentials (the browser build fetches them with the page's `fetch`,
   the mobile bridge with `rustynes_netplay::hosted::fetch_ice`).
+- **The search for a player's character** (v3.8.2, desktop). "Find my character"
+  replays a recording on a `rustynes-find` thread (`race/find.rs`) with one to three
+  helper threads, each with a console of its own. None of them holds the emulator lock
+  or can reach the running game, and the answer does not depend on which is done first.
 - **Audio.** cpal's callback runs on its own thread and reads a lock-free
   single-producer, single-consumer ring the emulation thread fills; it never
   takes the emulator lock.

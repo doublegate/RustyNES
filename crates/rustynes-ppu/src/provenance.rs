@@ -503,11 +503,37 @@ pub struct SpriteOwnerPixel {
     pub index: u16,
 }
 
+/// v3.8.2 (S2.3) — the scroll one line of the picture was really drawn with.
+///
+/// Read off the background tile on show at screen X = [`LineScroll::X`]: which
+/// nametable byte it came from, and which column and row of the tile. That is what
+/// the PPU used, whatever `$2005` and `$2006` hold by the time a caller looks, so a
+/// status bar cut off by a write in mid-frame has lines of its own scroll here.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct LineScroll {
+    /// The nametable address (`$2000-$2FFF`) of that tile, or 0 when the line was
+    /// not drawn on this side of a restore, a reset or the capture being armed, or was
+    /// drawn with rendering switched off.
+    pub nt_addr: u16,
+    /// Which column of the tile (0..=7).
+    pub fine_x: u8,
+    /// Which row of the tile (0..=7).
+    pub fine_y: u8,
+}
+
+impl LineScroll {
+    /// The screen X the scroll is read at: the middle, clear of the left-edge
+    /// clipping and of the column a game redraws at either side. A multiple of
+    /// eight, so [`Self::fine_x`] is the fine scroll itself.
+    pub const X: u16 = 128;
+}
+
 /// v3.8.2 — the sprite pixels of one finished frame, in raster order (by line,
-/// then by X), each at most once.
+/// then by X), each at most once, and the scroll of its lines.
 #[derive(Debug, Default)]
 pub struct SpriteOwnerFrame {
     pixels: Vec<SpriteOwnerPixel>,
+    lines: Vec<LineScroll>,
     whole: bool,
 }
 
@@ -515,14 +541,28 @@ impl SpriteOwnerFrame {
     fn with_room_for_a_frame() -> Self {
         Self {
             pixels: Vec::with_capacity(SCREEN_W * SCREEN_H),
+            lines: vec![LineScroll::default(); SCREEN_H],
             whole: false,
         }
+    }
+
+    /// Forget what was captured, keeping the memory.
+    fn empty(&mut self, whole: bool) {
+        self.pixels.clear();
+        self.lines.fill(LineScroll::default());
+        self.whole = whole;
     }
 
     /// The pixels, in raster order.
     #[must_use]
     pub fn pixels(&self) -> &[SpriteOwnerPixel] {
         &self.pixels
+    }
+
+    /// The scroll each of the 240 lines was drawn with, from the top.
+    #[must_use]
+    pub fn lines(&self) -> &[LineScroll] {
+        &self.lines
     }
 
     /// Whether every sprite pixel of the frame is here. `false` when the capture
@@ -562,14 +602,12 @@ impl SpriteOwnerCapture {
 
     /// Drop the frame in progress and begin again from here.
     pub(crate) fn restart(&mut self, nothing_missed: bool) {
-        self.drawing.pixels.clear();
-        self.drawing.whole = nothing_missed;
+        self.drawing.empty(nothing_missed);
     }
 
     /// Forget both frames.
     pub(crate) fn clear(&mut self, nothing_missed: bool) {
-        self.shown.pixels.clear();
-        self.shown.whole = false;
+        self.shown.empty(false);
         self.restart(nothing_missed);
     }
 
@@ -589,6 +627,13 @@ impl SpriteOwnerCapture {
             self.drawing.pixels.push(pixel);
         } else {
             self.drawing.whole = false;
+        }
+    }
+
+    /// Set the scroll of line `y`.
+    pub(crate) fn set_line(&mut self, y: usize, line: LineScroll) {
+        if let Some(l) = self.drawing.lines.get_mut(y) {
+            *l = line;
         }
     }
 }

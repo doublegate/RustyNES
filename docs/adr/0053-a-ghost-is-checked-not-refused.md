@@ -4,7 +4,9 @@
 
 Accepted, 2026-12-18. v3.8.0, `T-GHOST-RACE`. Adds one exception to
 [ADR 0045](0045-a-core-timing-epoch-guards-movies-and-netplay.md), which
-otherwise stands unchanged.
+otherwise stands unchanged. Its fallback for a game with no ghost map was replaced by
+[ADR 0057](0057-an-unknown-player-is-not-drawn.md); how a map can be made without
+writing one is [ADR 0058](0058-the-player-says-which-character-is-theirs.md).
 
 ## Context
 

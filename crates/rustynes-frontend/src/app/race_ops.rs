@@ -59,24 +59,26 @@ pub(super) struct RaceUi {
     #[cfg(feature = "race-online")]
     online: Arc<AtomicU64>,
     /// The game the rest describes.
-    rom: Option<[u8; 32]>,
+    pub(super) rom: Option<[u8; 32]>,
     /// The console it was installed on ([`crate::emu::EmuCore::installs`]).
     install: u32,
-    map: Option<Arc<GhostMap>>,
-    kept: Vec<KeptRun>,
+    pub(super) map: Option<Arc<GhostMap>>,
+    pub(super) kept: Vec<KeptRun>,
     challenges: Vec<Arc<Challenge>>,
     /// Kept runs whose ghost diverged on this version, this session.
     retired: HashSet<String>,
     /// A race waiting for the player to accept an uncheckable ghost.
     waiting: Option<RaceSetup>,
     worker: Worker<Done>,
-    message: String,
+    pub(super) message: String,
+    /// "Find my character" (`super::find_ops`).
+    pub(super) find: super::find_ops::FindUi,
     /// The group ([`store::group_of`]) of the last race's start and goal, with the
     /// race it was worked out for. Reading a start can mean hashing a save state.
     group: Option<(Arc<RaceSetup>, String)>,
     /// When the window is next brought up to date while a race runs
     /// ([`VIEW_EVERY`]).
-    view_due: Option<Instant>,
+    pub(super) view_due: Option<Instant>,
     #[cfg(feature = "race-online")]
     board: Option<crate::race::online::Results>,
 }
@@ -243,8 +245,11 @@ impl App {
             self.race_collect_result();
             self.race_ui.view_due = None;
         }
+        // An answer to a question about the last game is nothing to the next one.
+        self.race_settle_answer();
         self.race_follow_rom(rom, install);
         self.race_collect_job();
+        self.find_collect();
         let request = self
             .debugger
             .as_mut()
@@ -275,7 +280,7 @@ impl App {
         }
     }
 
-    fn race_store(&self) -> Option<RaceStore> {
+    pub(super) fn race_store(&self) -> Option<RaceStore> {
         self.data_dir.clone().map(RaceStore::new)
     }
 
@@ -290,6 +295,10 @@ impl App {
                 self.race_ui.worker.forget();
                 self.race_ui.waiting = None;
                 self.race_ui.message.clear();
+                // And another window may have answered for this game meanwhile.
+                if let (Some(rom), Some(store)) = (rom, self.race_store()) {
+                    self.race_ui.read_map(&store, &rom);
+                }
             }
             return;
         }
@@ -306,10 +315,7 @@ impl App {
         let (Some(rom), Some(store)) = (rom, self.race_store()) else {
             return;
         };
-        match store.map(&rom) {
-            Ok(map) => self.race_ui.map = map.map(Arc::new),
-            Err(e) => self.race_ui.message = format!("The ghost map was refused: {e}"),
-        }
+        self.race_ui.read_map(&store, &rom);
         self.race_reload();
     }
 
@@ -331,7 +337,7 @@ impl App {
         })
     }
 
-    fn race_say(&mut self, text: impl Into<String>) {
+    pub(super) fn race_say(&mut self, text: impl Into<String>) {
         let text = text.into();
         self.ui.set_status(StatusMessage::info(text.clone()));
         self.race_ui.message = text;
@@ -658,6 +664,7 @@ impl App {
                 self.save_config_or_warn();
             }
             RaceRequest::Open => {}
+            RaceRequest::Find(req) => self.handle_find_request(req),
             RaceRequest::Record => {
                 if let Some(setup) = self.race_from_power_on() {
                     self.start_race(setup);
@@ -746,6 +753,7 @@ impl App {
                 };
                 match store::load_map(&path, &rom_sha) {
                     Ok(map) => {
+                        self.race_ui.find.stop();
                         self.race_ui.map = Some(Arc::new(map));
                         self.race_say("Ghost map loaded for this session");
                     }
@@ -858,6 +866,9 @@ impl App {
         let emu = self.emu.lock();
         let setup = emu.race.setup();
         let status = emu.race.status();
+        let found_ghost = emu.race.found_ghost().is_some();
+        let recorded =
+            emu.race.last().is_some() || setup.as_ref().is_some_and(|s| s.ghost.is_some());
         let hz = Self::region_hz(
             emu.nes
                 .as_ref()
@@ -882,9 +893,11 @@ impl App {
             status,
             hz,
             map: u.map.as_ref().map(|m| m.name.clone()),
+            find: u.find_view(recorded || !u.kept.is_empty()),
+            confirmed: u.found_map().is_some(),
+            not_me: u.has_answer() || found_ghost,
             whole_screen: self.config.race.whole_screen,
-            // A race under way keeps the map it began with.
-            draws: running.map_or(self.config.race.whole_screen, |m| m.draws()),
+            draws: shows_all(running.as_deref(), self.config.race.whole_screen),
             goal: goal.unwrap_or_default(),
             kept: u
                 .kept
@@ -1065,6 +1078,14 @@ fn until_off<T>(
     if allowed() { done } else { off() }
 }
 
+/// Whether a ghost with no map shows its whole screen: that of the race under way,
+/// which keeps the map it began with (`running`), or else of the next one. A race that
+/// began with a map the player has taken back since says nothing about it.
+fn shows_all(running: Option<&GhostMap>, setting: bool) -> bool {
+    let without = running.filter(|m| m.is_fallback());
+    without.map_or(setting, GhostMap::draws)
+}
+
 fn parse_goal(goal: &str) -> Result<Option<String>, String> {
     if goal.is_empty() {
         return Ok(None);
@@ -1104,6 +1125,19 @@ mod tests {
         assert_eq!(parse_goal(""), Ok(None));
         assert_eq!(parse_goal("0xH0000=1"), Ok(Some("0xH0000=1".into())));
         assert!(parse_goal("junk").is_err());
+    }
+
+    #[test]
+    fn what_a_ghost_without_a_map_shows_is_that_of_the_race_under_way() {
+        let (none, all) = (GhostMap::fallback(), GhostMap::whole_screen());
+        for setting in [false, true] {
+            assert!(!shows_all(Some(&none), setting));
+            assert!(shows_all(Some(&all), setting));
+            assert_eq!(shows_all(None, setting), setting);
+            // Taken back in mid-race: its ghost is off, and drew no whole screen.
+            let found = GhostMap::of_player([1; 32], Vec::new());
+            assert_eq!(shows_all(Some(&found), setting), setting);
+        }
     }
 
     /// The window is brought up to date ten times a second, with one row per kept

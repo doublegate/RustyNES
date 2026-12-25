@@ -237,7 +237,7 @@ not the winit thread:
   `rc_client`'s server calls and the badge downloads run on the
   `netplay-signal`, `netplay-edge`, `ra-http` and `ra-badge` worker threads,
   reached by channel, and the ghost race's challenges on a `rustynes-race`
-  worker ([`architecture.md`](architecture.md#concurrency-model)).
+  worker, with the search for a player's character on `rustynes-find` ([`architecture.md`](architecture.md#concurrency-model)).
 - **A loaded console is configured before it is installed (v2.9.8).** The emu
   thread produces whenever it can take the lock while `has_rom` is set, and on a
   ROM-to-ROM load `has_rom` is still set from the previous game. So every
@@ -2377,6 +2377,26 @@ start, the network, replaying a result) on one worker thread. The online half is
 the `race-online` feature. User documentation, the ghost-map format and the
 platform table: [`ghost-racing.md`](ghost-racing.md).
 
+**Find my character** (v3.8.2, [ADR 0058](adr/0058-the-player-says-which-character-is-theirs.md)).
+`race::find::Finder` replays a recording on a `rustynes-find` thread, with one to three
+helper threads trying the buttons from states it hands them, each on a console of its
+own. It is given the ROM image and an `Arc` of the recording and nothing else, so it
+can touch neither the running game nor the emulator lock; dropping it stops it within a
+frame's work. `race::search` is the reasoning, with no console in it, and one recording
+has one answer whatever the threads do. `app/find_ops.rs` owns the question and the
+answer, `debugger/find_view.rs` draws them inside the Ghost Race window, and
+`race::store` keeps the answer as a ghost map under its own mark, by which it tells it
+from the player's files. The window writes nothing itself: `App::run_after_ui` takes a
+"Yes", a "No" or a "That's not me" with the file work the other panels ask for, after the
+pass, without the emulator lock and before the game changes, and an answer about a game
+that no longer runs is thrown away. Native only, as all of `race` is: the browser build has no
+ghost racing and does not offer it.
+
+While a race runs on a map of format 2 that names no camera, the sprite-owner capture is
+armed on
+the player's console for the scroll of its lines (`race::camera`), and disarmed when the
+race ends. It is output-only.
+
 ### v1.5.0 "Lens" Workstream C — creator / TAS / speedrun tooling
 
 All frontend-only and additive; replay stays bit-identical (no new determinism
@@ -2995,8 +3015,8 @@ Tools, Ghost Race (desktop only). Record a run and race it, race a `.rnm` someon
 sent, start a same-seed challenge from a seed or from where you are, and, once
 online challenges are on, today's challenge, shared races and result boards whose
 times stay unverified until **Check** replays them on your copy. The implementation
-note is under [v3.8.0 ghost racing](#v380-ghost-racing-t-ghost-race); use, the
-ghost-map format and what is checked are in [`ghost-racing.md`](ghost-racing.md).
+note is under [v3.8.0 ghost racing](#v380-ghost-racing-t-ghost-race); use, **Find my
+character** for a game with no ghost map, the ghost-map format and what is checked are in [`ghost-racing.md`](ghost-racing.md).
 
 ### Netplay and watching, from the player's side
 
