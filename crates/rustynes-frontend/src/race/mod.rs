@@ -634,6 +634,14 @@ impl RaceHost {
         Ok(())
     }
 
+    /// The map of the ghost that is racing now, if it is one `RustyNES` found: what "That's
+    /// not me" is about. None for a race without a ghost, or whose ghost was turned off.
+    #[must_use]
+    pub fn found_ghost(&self) -> Option<Arc<GhostMap>> {
+        let race = self.session.as_ref().filter(|s| s.ghost.is_some())?;
+        Some(Arc::clone(&race.setup.map)).filter(|m| m.is_found())
+    }
+
     /// Take the ghost off the screen; the run goes on.
     pub fn ghost_off(&mut self) {
         if let Some(s) = self.session.as_mut() {
@@ -1518,11 +1526,15 @@ mod tests {
         assert!(!watched(&race(demo_map())), "a map that names the camera");
         let mut core = race(found_map());
         assert!(watched(&core));
+        assert_eq!(core.race.found_ghost(), Some(found_map()));
         core.race.ghost_off();
+        assert_eq!(core.race.found_ghost(), None, "it is not on any more");
         frame(&mut core, Buttons::empty());
         assert!(!watched(&core), "no ghost");
+        assert_eq!(race(demo_map()).race.found_ghost(), None, "not RustyNES's");
         let mut core = race(found_map());
         stop(&mut core);
+        assert_eq!(core.race.found_ghost(), None);
         assert!(!watched(&core), "ended");
     }
 

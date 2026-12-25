@@ -430,14 +430,10 @@ mod lab {
         }
         p.play = play;
         let frames = p.play.shots.len();
-        let ends = p.play.tests.iter().flat_map(|t| &t.ends);
-        let mut sprites = p.play.shots.iter().chain(ends).flat_map(|s| &s.sprites);
         if p.pictures.iter().any(|(f, _)| *f >= frames) {
             Err("a picture is of a frame that is not there".to_string())
-        } else if p.play.tests.iter().any(|t| t.at >= frames) {
-            Err("a test is at a frame that is not there".to_string())
-        } else if sprites.any(|q| q.slot > 63) {
-            Err("a sprite is in a slot that is not there".to_string())
+        } else if !p.play.is_sound() {
+            Err("a test or a sprite is somewhere that is not there".to_string())
         } else {
             Ok((p, rom))
         }

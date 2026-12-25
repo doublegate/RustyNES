@@ -184,6 +184,11 @@ enum Backgrounds {
 }
 
 impl View {
+    /// The place of the picture's top left ([`camera_of`]).
+    pub(super) const fn camera(&self) -> (i32, i32) {
+        self.camera
+    }
+
     /// The tile that fills its playfield, which says nothing about where it is.
     fn filler(&self) -> u8 {
         let mut count = [0u32; 256];

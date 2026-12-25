@@ -125,12 +125,29 @@ pub struct Found {
     pub marks: Vec<u64>,
 }
 
-/// Search `play`. `None` when `stop` said so.
+impl Play {
+    /// Whether it is what the search reads: whole RAM in every shot, sprites of the 64
+    /// slots, and tests at frames that are there. [`super::find`] makes no other;
+    /// a [`Play`] from anywhere else is asked first.
+    #[must_use]
+    pub fn is_sound(&self) -> bool {
+        let ends = self.tests.iter().flat_map(|t| &t.ends);
+        self.tests.iter().all(|t| t.at < self.shots.len())
+            && (self.shots.iter().chain(ends))
+                .all(|s| s.ram.len() == RAM && s.sprites.iter().all(|q| q.slot < 64))
+    }
+}
+
+/// Search `play`. `None` when `stop` said so. In one that is not sound
+/// ([`Play::is_sound`]) nobody is found.
 ///
 /// The answers come in the order to offer them: for each part of the game the best
 /// one, then its rivals.
 #[must_use]
 pub fn search(play: &Play, stop: &dyn Fn() -> bool) -> Option<Vec<Found>> {
+    if !play.is_sound() {
+        return Some(Vec::new());
+    }
     Search::new(play, stop).run()
 }
 
@@ -408,7 +425,8 @@ impl<'a> Search<'a> {
         };
         let mut near = vec![false; frames];
         for &t in &self.live {
-            if any(t, xs, false, ACROSS) || (xs.len() < 2 && any(t, ys, true, DOWN)) {
+            let down = || any(t, ys, true, DOWN) || any(t, ys, true, JUMP);
+            if any(t, xs, false, ACROSS) || (xs.len() < 2 && down()) {
                 let at = self.play.tests[t].at;
                 let to = (at + NEAR_TEST).min(frames);
                 near[at.saturating_sub(NEAR_TEST).min(to)..to].fill(true);
@@ -854,13 +872,13 @@ pub fn marks(play: &Play, parts: &[Part]) -> Vec<u64> {
 /// the same.
 #[must_use]
 pub fn agree(play: &Play, a: &[u64], b: &[u64]) -> (usize, usize) {
-    let middle = |f: usize, mask: u64| {
-        let r = outline(&play.shots[f].sprites, mask, 8)?;
+    let middle = |shot: &Shot, mask: u64| {
+        let r = outline(&shot.sprites, mask, 8)?;
         Some((r[0].midpoint(r[2]), r[1].midpoint(r[3])))
     };
     let (mut both, mut same) = (0, 0);
-    for (f, (&a, &b)) in a.iter().zip(b).enumerate() {
-        if let (Some(p), Some(q)) = (middle(f, a), middle(f, b)) {
+    for (shot, (&a, &b)) in play.shots.iter().zip(a.iter().zip(b)) {
+        if let (Some(p), Some(q)) = (middle(shot, a), middle(shot, b)) {
             both += 1;
             same += usize::from((p.0 - q.0).pow(2) + (p.1 - q.1).pow(2) <= 400);
         }
@@ -980,6 +998,8 @@ mod tests {
         chased: bool,
         /// Nobody is on the screen but a word in the middle of it.
         word: bool,
+        /// Nothing but A moves the player, up, and it falls back by itself.
+        only_jumps: bool,
         /// The player is knocked down now and then, and looks another way for it.
         clumsy: bool,
         /// From this frame on it is a map screen.
@@ -1020,6 +1040,11 @@ mod tests {
             self.frame += 1;
             self.drift += 1;
             if game.deaf || (game.clumsy && self.is_down()) {
+                return self;
+            }
+            if game.only_jumps {
+                let dy = if held == A { -3 } else { 2 };
+                self.y = (self.y + dy).clamp(40, 180);
                 return self;
             }
             let (dx, dy) = match held {
@@ -1112,8 +1137,14 @@ mod tests {
             ram[0x61] = low(self.map.1);
             ram[0x70] = low(self.drift);
             ram[0x71] = low(self.frame as i32);
-            // The pad, as games keep it: held, before, pressed.
-            ram[0x80..0x88].fill(1 << held);
+            // The pad, as games keep it. In the game with one button only that is in it, so
+            // that nothing answers to left and right.
+            let pad = if game.only_jumps {
+                u8::from(held == A)
+            } else {
+                1 << held
+            };
+            ram[0x80..0x88].fill(pad);
             Shot {
                 camera: Some((camera % 512, 0)),
                 sprites,
@@ -1291,6 +1322,42 @@ mod tests {
             let is_kept = mark != Mark::Pose || seen >= 44;
             assert_eq!(kept.get(&kind), is_kept.then_some(&mark), "{mark:?} {seen}");
         }
+    }
+
+    /// A player that stays in its column and only A lifts is looked for as well.
+    #[test]
+    fn a_player_that_only_jumps_is_found() {
+        let (_, found) = answers(Game {
+            only_jumps: true,
+            ..Game::default()
+        });
+        let part = &found.first().expect("somebody").part;
+        assert_eq!(
+            (part.x.source, part.y.source),
+            (Source::Fixed, Source::Byte(0x12))
+        );
+        assert_eq!(kinds(part, Mark::Certain), [1, 2, 3, 4]);
+    }
+
+    /// What was not recorded here is looked at before it is relied on.
+    #[test]
+    fn a_play_that_is_not_sound_has_nobody_in_it() {
+        let good = play(Game::default());
+        assert!(good.is_sound() && Play::default().is_sound());
+        let spoil: [fn(&mut Play); 4] = [
+            |p| p.shots[3].ram = vec![0; RAM - 1].into(),
+            |p| p.shots[3].sprites[0].slot = 64,
+            |p| p.tests[2].ends[5].ram = vec![0; 5].into(),
+            |p| p.tests[2].at = p.shots.len(),
+        ];
+        for bad in spoil {
+            let mut p = good.clone();
+            bad(&mut p);
+            assert!(!p.is_sound());
+            assert_eq!(search(&p, &|| false), Some(vec![]));
+        }
+        let more = vec![1; good.shots.len() + 5];
+        assert_eq!(agree(&good, &more, &more).0, good.shots.len());
     }
 
     /// Asked to stop, it stops wherever it is.

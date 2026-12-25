@@ -866,6 +866,7 @@ impl App {
         let emu = self.emu.lock();
         let setup = emu.race.setup();
         let status = emu.race.status();
+        let found_ghost = emu.race.found_ghost().is_some();
         let recorded =
             emu.race.last().is_some() || setup.as_ref().is_some_and(|s| s.ghost.is_some());
         let hz = Self::region_hz(
@@ -884,7 +885,6 @@ impl App {
             .filter(|_| status.active)
             .map(|s| Arc::clone(&s.map));
         let challenge = setup.and_then(|s| s.challenge.clone());
-        let has_ghost = status.ghost_frames.is_some();
         let u = &self.race_ui;
         let goal = u.map.as_ref().and_then(|m| m.goal.clone());
         RaceView {
@@ -895,7 +895,7 @@ impl App {
             map: u.map.as_ref().map(|m| m.name.clone()),
             find: u.find_view(recorded || !u.kept.is_empty()),
             confirmed: u.found_map().is_some(),
-            not_me: u.has_answer() || (has_ghost && running.as_ref().is_some_and(|m| m.is_found())),
+            not_me: u.has_answer() || found_ghost,
             whole_screen: self.config.race.whole_screen,
             draws: shows_all(running.as_deref(), self.config.race.whole_screen),
             goal: goal.unwrap_or_default(),

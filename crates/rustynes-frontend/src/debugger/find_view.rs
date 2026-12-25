@@ -69,11 +69,14 @@ impl FindView {
 
 /// The pictures on show, as textures.
 #[derive(Default)]
-pub(super) struct FindPanel {
+pub(crate) struct FindPanel {
     /// Whose textures they are. The window popped out is drawn by another egui context,
     /// which does not have those of the first.
     home: Option<Arc<egui::mutex::RwLock<egui::epaint::TextureManager>>>,
-    shown: Vec<(Picture, egui::TextureHandle)>,
+    /// Each with the pixels it was made of. Which box belongs on it is not kept here: two
+    /// candidates are mostly seen in the same frames, and only the view knows which of
+    /// them the player is asked about.
+    shown: Vec<(Arc<[u8]>, egui::TextureHandle)>,
 }
 
 impl std::fmt::Debug for FindPanel {
@@ -88,6 +91,8 @@ const SHOWN: egui::TextureOptions = egui::TextureOptions {
     minification: egui::TextureFilter::Linear,
     ..egui::TextureOptions::NEAREST
 };
+/// The light line of the outline.
+const LIGHT: egui::Color32 = egui::Color32::from_rgb(255, 230, 0);
 /// Left free at the right-hand edge, for the frames and the scroll bar.
 const EDGE: f32 = 22.0;
 /// Less room across than this shows one picture in a row and not two.
@@ -96,22 +101,20 @@ const NARROW: f32 = 220.0;
 impl FindPanel {
     /// Upload `pictures` if they are not the ones on show, and drop those that are not
     /// any more.
-    fn follow(&mut self, ctx: &egui::Context, pictures: &[Picture]) {
+    fn follow(&mut self, ctx: &egui::Context, pictures: &[&Picture]) {
         let home = ctx.tex_manager();
-        let whole = |p: &&Picture| p.rgb.len() == SIZE[0] * SIZE[1] * 3;
-        let pictures: Vec<&Picture> = pictures.iter().filter(whole).collect();
         let same = self.home.as_ref().is_some_and(|h| Arc::ptr_eq(h, &home))
             && self.shown.len() == pictures.len()
-            && (self.shown.iter().zip(&pictures)).all(|(s, p)| Arc::ptr_eq(&s.0.rgb, &p.rgb));
+            && (self.shown.iter().zip(pictures)).all(|(s, p)| Arc::ptr_eq(&s.0, &p.rgb));
         if same {
             return;
         }
         self.home = Some(home);
-        let upload = |p: &Picture| {
+        let upload = |p: &&Picture| {
             let image = egui::ColorImage::from_rgb(SIZE, &p.rgb);
-            (p.clone(), ctx.load_texture("find", image, SHOWN))
+            (Arc::clone(&p.rgb), ctx.load_texture("find", image, SHOWN))
         };
-        self.shown = pictures.into_iter().map(upload).collect();
+        self.shown = pictures.iter().map(upload).collect();
     }
 
     /// Draw the part. `hz` is for the times under the pictures.
@@ -158,7 +161,9 @@ impl FindPanel {
                 more,
                 saved,
             } => {
-                self.follow(ui.ctx(), pictures);
+                let whole = |p: &&Picture| p.rgb.len() == SIZE[0] * SIZE[1] * 3;
+                let pictures: Vec<&Picture> = pictures.iter().filter(whole).collect();
+                self.follow(ui.ctx(), &pictures);
                 ui.group(|ui| {
                     // A window popped out scrolls sideways and does not grow narrower by
                     // itself: the question keeps to what is on show.
@@ -177,7 +182,7 @@ impl FindPanel {
                     if is_narrow {
                         ask = answers(ui, *more, *saved);
                     }
-                    self.pictures(ui, hz);
+                    self.pictures(ui, &pictures, hz);
                     if !is_narrow {
                         ask = answers(ui, *more, *saved);
                     }
@@ -191,16 +196,17 @@ impl FindPanel {
     }
 
     /// Two by two, or one under the other where the window is too narrow for that.
-    fn pictures(&self, ui: &mut egui::Ui, hz: f64) {
+    fn pictures(&self, ui: &mut egui::Ui, pictures: &[&Picture], hz: f64) {
         let gap = ui.spacing().item_spacing.x;
         let room = ui.available_width();
         let columns = if room < NARROW { 1 } else { 2 };
         #[allow(clippy::cast_precision_loss)] // one or two
         let across = ((room - gap * (columns - 1) as f32) / columns as f32).clamp(64.0, 384.0);
         let size = egui::vec2(across, across * 240.0 / 256.0);
-        for row in self.shown.chunks(columns) {
+        let shown: Vec<_> = self.shown.iter().zip(pictures).collect();
+        for row in shown.chunks(columns) {
             ui.horizontal(|ui| {
-                for (p, texture) in row {
+                for ((_, texture), p) in row {
                     #[allow(clippy::cast_precision_loss)] // under a minute or two
                     let at = p.frame as f64 / hz;
                     let when = format!("{}:{:02}", at as u64 / 60, at as u64 % 60);
@@ -215,8 +221,19 @@ impl FindPanel {
 }
 
 /// The three things to say to the question.
+///
+/// They stay where they are from one question to the next, whatever they say: "Cancel"
+/// must not come under the pointer of somebody who has just said no.
 fn answers(ui: &mut egui::Ui, more: bool, saved: bool) -> Option<FindRequest> {
-    let no = if more { "No, show another" } else { "No" };
+    const ANOTHER: &str = "No, show another";
+    let no = if more { ANOTHER } else { "No" };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = ui
+        .painter()
+        .layout_no_wrap(ANOTHER.to_string(), font, egui::Color32::WHITE)
+        .size()
+        .x
+        + 2.0 * ui.spacing().button_padding.x;
     let leave = if saved { "Done" } else { "Cancel" };
     let mut ask = None;
     ui.horizontal_wrapped(|ui| {
@@ -225,7 +242,12 @@ fn answers(ui: &mut egui::Ui, more: bool, saved: bool) -> Option<FindRequest> {
             (no, FindRequest::No),
             (leave, FindRequest::Cancel),
         ] {
-            if ui.button(text).clicked() {
+            let button = if request == FindRequest::No {
+                egui::Button::new(text).min_size(egui::vec2(widest, 0.0))
+            } else {
+                egui::Button::new(text)
+            };
+            if ui.add(button).clicked() {
                 ask = Some(request);
             }
         }
@@ -239,14 +261,94 @@ fn outline(painter: &egui::Painter, place: egui::Rect, of: [i32; 4]) {
     #[allow(clippy::cast_precision_loss)] // screen coordinates
     let at = |x: i32, y: i32| place.min + egui::vec2(x as f32, y as f32) * scale;
     let around = egui::Rect::from_min_max(at(of[0], of[1]), at(of[2], of[3]));
-    let light = egui::Color32::from_rgb(255, 230, 0);
-    for (by, width, color) in [(2.0, 5.0, egui::Color32::BLACK), (2.0, 2.0, light)] {
+    for (by, width, color) in [(2.0, 5.0, egui::Color32::BLACK), (2.0, 2.0, LIGHT)] {
         painter.rect_stroke(
             around.expand(by),
             0.0,
             egui::Stroke::new(width, color),
             egui::StrokeKind::Middle,
         );
+    }
+}
+
+/// The part of the window by itself, for tests that ask what is on show.
+#[cfg(test)]
+pub(crate) mod headless {
+    use super::*;
+
+    /// An egui context and the part drawn in it. Popping the window out changes the
+    /// first and not the second.
+    #[derive(Default)]
+    pub struct Window {
+        pub ctx: egui::Context,
+        pub panel: FindPanel,
+    }
+
+    impl Window {
+        /// Draw `view` once, 420 wide, with `key` pressed. Returns what was asked for and
+        /// the boxes outlined on the pictures, in the pictures' own pixels.
+        pub fn draw(
+            &mut self,
+            view: &FindView,
+            key: Option<egui::Key>,
+        ) -> (Option<FindRequest>, Vec<[i32; 4]>) {
+            let press = |key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let size = egui::vec2(420.0, 900.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events: key.map(press).into_iter().collect(),
+                ..Default::default()
+            };
+            let (panel, mut ask) = (&mut self.panel, None);
+            let mut out = self
+                .ctx
+                .run_ui(input, |ui| ask = panel.show(ui, view, 60.0));
+            out.textures_delta.clear();
+            let mut stack: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
+            stack.reverse();
+            let (mut place, mut boxes) = (None, Vec::new());
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::Shape::Vec(v) => stack.extend(v.into_iter().rev()),
+                    egui::Shape::Rect(r) if r.brush.is_some() => place = Some(r.rect),
+                    egui::Shape::Rect(r) if r.stroke.color == LIGHT => {
+                        let on: egui::Rect = place.expect("on a picture");
+                        let scale = 256.0 / on.width();
+                        let around = r.rect.shrink(2.0);
+                        let (a, b) = (around.min - on.min, around.max - on.min);
+                        boxes.push([a.x, a.y, b.x, b.y].map(|v| (v * scale).round() as i32));
+                    }
+                    _ => {}
+                }
+            }
+            (ask, boxes)
+        }
+
+        /// Answer `view` with the `n`th of its buttons, by keyboard alone, and return the
+        /// request with the boxes that were on show when it was given.
+        pub fn answer(
+            &mut self,
+            view: &FindView,
+            n: usize,
+        ) -> (Option<FindRequest>, Vec<[i32; 4]>) {
+            self.ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            self.draw(view, None);
+            for _ in 0..n {
+                self.draw(view, Some(egui::Key::Tab));
+            }
+            let (_, shown) = self.draw(view, None);
+            (self.draw(view, Some(egui::Key::Enter)).0, shown)
+        }
     }
 }
 
@@ -395,8 +497,9 @@ mod tests {
         pictures[1].rgb = vec![0; 5].into();
         let (ctx, mut panel) = (egui::Context::default(), FindPanel::default());
         look(&ctx, &mut panel, &view, 420.0, None);
-        let shown = |p: &FindPanel| p.shown.iter().map(|(p, _)| p.frame).collect::<Vec<_>>();
-        assert_eq!(shown(&panel), [60, 1260, 3630]);
+        assert_eq!(panel.shown.len(), 3);
+        let (_, boxes) = headless::Window::default().draw(&view, None);
+        assert_eq!(boxes.len(), 3);
         let first = panel.shown[0].1.id();
         look(&ctx, &mut panel, &view, 420.0, None);
         assert_eq!(panel.shown[0].1.id(), first, "and not uploaded again");
@@ -432,5 +535,52 @@ mod tests {
         );
         look(&other, &mut panel, &FindView::Hidden, 420.0, None);
         assert_eq!(panel.shown.len(), 0);
+    }
+
+    /// The last button is at the same place in the first question and the last.
+    #[test]
+    fn a_second_click_after_no_does_not_cancel() {
+        let last = |more| {
+            let mut window = headless::Window::default();
+            window.answer(&asking(more, false), 3);
+            let id = window.ctx.memory(egui::Memory::focused).expect("Cancel");
+            window.ctx.read_response(id).expect("drawn").rect.left()
+        };
+        assert!((last(true) - last(false)).abs() < 0.5);
+    }
+
+    /// Two candidates are mostly seen in the same frames, so their pictures are the same
+    /// buffers with another box. What is on show is always the box of the one asked
+    /// about: after a "no", after a "yes" that leads to another, and in a window popped
+    /// out in between.
+    #[test]
+    fn the_outline_is_of_the_one_asked_about() {
+        let frames: Vec<Arc<[u8]>> = (0..4u8).map(|i| vec![i; 256 * 240 * 3].into()).collect();
+        let of = |left: i32, saved| {
+            let picture = |(i, rgb): (usize, &Arc<[u8]>)| Picture {
+                frame: i * 60,
+                rgb: Arc::clone(rgb),
+                outline: [left, 100, left + 16, 116],
+            };
+            FindView::Asking {
+                pictures: frames.iter().enumerate().map(picture).collect(),
+                more: true,
+                saved,
+            }
+        };
+        let mut window = headless::Window::default();
+        let (_, shown) = window.draw(&of(20, false), None);
+        assert_eq!(shown, [[20, 100, 36, 116]; 4]);
+        let first = window.panel.shown[0].1.id();
+        for (left, saved) in [(200, false), (60, true)] {
+            let (_, shown) = window.draw(&of(left, saved), None);
+            assert_eq!(shown, [[left, 100, left + 16, 116]; 4]);
+        }
+        assert_eq!(window.panel.shown[0].1.id(), first, "the pictures are kept");
+        window.ctx = egui::Context::default();
+        for left in [60, 120] {
+            let (_, shown) = window.draw(&of(left, true), None);
+            assert_eq!(shown, [[left, 100, left + 16, 116]; 4], "popped out");
+        }
     }
 }

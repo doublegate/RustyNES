@@ -25,7 +25,15 @@ usage() {
 root=$(cd "$(dirname "$0")/../.." && pwd)
 jobs_at_once=${LAB_JOBS:-2}
 
-[ "$#" -ge 3 ] || usage
+[[ $jobs_at_once =~ ^[1-9][0-9]*$ ]] || {
+  echo "finder-lab: LAB_JOBS is a number from 1" >&2
+  exit 2
+}
+# Before anything is built.
+case ${1:-}:$# in
+  record:3 | record:4 | find:3 | apply:4 | race:4) ;;
+  *) usage ;;
+esac
 command=$1
 shift
 
@@ -113,7 +121,6 @@ case $command in
     results "$out"
     ;;
   apply)
-    [ "$#" -eq 3 ] || usage
     out=$3
     mkdir -p "$out"
     for map in "$1"/*.toml; do
@@ -127,7 +134,6 @@ case $command in
     results "$out"
     ;;
   race)
-    [ "$#" -eq 3 ] || usage
     out=$3 i=0
     mkdir -p "$out"
     while IFS= read -r rom || [ -n "$rom" ]; do

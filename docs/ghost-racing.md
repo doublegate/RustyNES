@@ -278,7 +278,8 @@ one of them sees.
 A frame shows the ghost only if sprites of these kinds are at the place, and not as many
 of `certain` and `steered` elsewhere. Without a certain one it goes on from the last
 frame it held in: up to six frames back, and no more than eight pixels a frame away. Two
-parts that see somebody at different places show nobody.
+parts that see somebody at different places show nobody; those that agree show all that
+any of them sees.
 
 Everything in the table above but `sprites` works in both formats. A version before
 v3.8.2 refuses a map of format 2 and says which key it does not know.

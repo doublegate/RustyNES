@@ -53,10 +53,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvErr
 use std::sync::mpsc::{channel, sync_channel};
 use std::time::Duration;
 
-use rustynes_core::rustynes_ppu::{SpriteOwnerFrame, SpriteOwnerPixel};
+use rustynes_core::rustynes_ppu::SpriteOwnerPixel;
 use rustynes_core::{Movie, Nes};
 
-use super::camera::{self, Eye, View, camera_of};
+use super::camera::{self, Eye, View};
 use super::map::{GhostMap, RamSample, RamSampler};
 use super::player::{Follower, Sprite};
 use super::record::{RunRecord, interval, state_hash};
@@ -265,14 +265,22 @@ impl Console {
         // Never played; drained so the buffer does not grow.
         super::discard_audio(&mut self.nes, &mut self.audio);
         // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
-        let ram = self.ram.shown(&self.map).copied();
-        let slots = ram.map_or(0, |ram| self.slots(&ram, &oam));
-        overlay.cut(&self.nes, &oam, tall, slots);
         let view = if self.map.has_seen_camera() {
             self.eye.look(&mut self.nes)
         } else {
             None
         };
+        let ram = self.ram.shown(&self.map).copied();
+        let slots = ram.map_or(0, |ram| {
+            // Where the camera was: by the map, or else as it was just seen.
+            let camera = if self.map.has_seen_camera() {
+                view.as_ref().map(View::camera)
+            } else {
+                Some(ram.camera)
+            };
+            self.slots(&ram, camera, &oam)
+        });
+        overlay.cut(&self.nes, &oam, tall, slots);
         self.cursor += 1;
         Ok(Frame {
             overlay,
@@ -282,17 +290,11 @@ impl Console {
     }
 
     /// The player's OAM slots in the frame that just ran, which began with `oam`.
-    fn slots(&mut self, ram: &RamSample, oam: &[u8; 256]) -> u64 {
+    fn slots(&mut self, ram: &RamSample, camera: Option<(i32, i32)>, oam: &[u8; 256]) -> u64 {
         let parts = self.map.parts();
         if parts.is_empty() {
             return self.map.slots(ram);
         }
-        let camera = if self.map.has_seen_camera() {
-            let lines = self.nes.sprite_owner_frame();
-            lines.map(SpriteOwnerFrame::lines).and_then(camera_of)
-        } else {
-            Some(ram.camera)
-        };
         let sprites = Sprite::table(oam);
         self.follower
             .step(parts, self.cursor, &ram.player, camera, &sprites)

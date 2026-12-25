@@ -512,7 +512,8 @@ pub struct SpriteOwnerPixel {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct LineScroll {
     /// The nametable address (`$2000-$2FFF`) of that tile, or 0 when the line was
-    /// not drawn on this side of a restore, a reset or the capture being armed.
+    /// not drawn on this side of a restore, a reset or the capture being armed, or was
+    /// drawn with rendering switched off.
     pub nt_addr: u16,
     /// Which column of the tile (0..=7).
     pub fine_x: u8,

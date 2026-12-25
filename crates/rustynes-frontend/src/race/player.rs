@@ -305,7 +305,8 @@ impl Follower {
         // only neighbours: one that sees both would hide it from the others.
         let agree = |(i, a): (usize, &u64)| hits[i + 1..].iter().all(|b| a & b != 0);
         if hits.iter().enumerate().all(agree) {
-            hits.first().copied().unwrap_or(0)
+            // All that any of them sees, whatever order they are in.
+            hits.iter().fold(0, |all, mine| all | mine)
         } else {
             0
         }
@@ -482,6 +483,15 @@ mod tests {
         }
     }
 
+    /// A part on the screen that knows `kinds`, all certain.
+    fn sees(at: u16, kinds: &[Kind]) -> Part {
+        Part {
+            x: byte(at, false, 0),
+            y: byte(0x12, false, 0),
+            kinds: kinds.iter().map(|k| (*k, Mark::Certain)).collect(),
+        }
+    }
+
     fn sprite(slot: u8, x: u8, y: u8, kind: Kind) -> Sprite {
         Sprite {
             x,
@@ -610,6 +620,19 @@ mod tests {
         assert_eq!(step(0, [100, 80], &sprites), 0b11);
         // The second sees nothing: the first is enough.
         assert_eq!(step(1, [30, 200], &sprites), 0b11);
+        // Two that each see some of the player, and one sprite in common, see all of it.
+        let parts = [sees(0x10, &[BODY, ARM]), sees(0x11, &[ARM, HURT])];
+        let three = [
+            sprite(0, 100, 80, BODY),
+            sprite(1, 108, 80, ARM),
+            sprite(2, 100, 88, HURT),
+        ];
+        for order in [[0, 1], [1, 0]] {
+            let p = order.map(|i: usize| parts[i].clone());
+            let read = [[100, 80]; 2];
+            let seen = Follower::default().step(&p, 0, &read, Some((0, 0)), &three);
+            assert_eq!(seen, 0b111, "{order:?}");
+        }
         let two = [
             sprite(0, 100, 80, BODY),
             sprite(1, 100, 88, BODY),
@@ -631,11 +654,6 @@ mod tests {
     /// people does not make them one.
     #[test]
     fn a_part_between_two_that_disagree_settles_nothing() {
-        let sees = |at: u16, kinds: &[Kind]| Part {
-            x: byte(at, false, 0),
-            y: byte(0x12, false, 0),
-            kinds: kinds.iter().map(|k| (*k, Mark::Certain)).collect(),
-        };
         let parts = [
             sees(0x10, &[BODY]),
             sees(0x11, &[BODY, ARM]),

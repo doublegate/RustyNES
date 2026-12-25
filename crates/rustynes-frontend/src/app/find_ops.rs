@@ -196,7 +196,6 @@ impl RaceUi {
         self.find.stop();
         let mine = self.found_map().cloned();
         let was_saved = self.find.saved.clone();
-        let is_on = mine.is_some() || race.is_some();
         for map in (mine.as_deref().into_iter().chain(race)).chain(was_saved.as_deref()) {
             for part in map.parts() {
                 if !self.find.refused.iter().any(|r| r.is_at(part)) {
@@ -217,16 +216,19 @@ impl RaceUi {
             self.find.saved = None;
         }
         match dropped {
-            Ok(()) if is_on => {
+            Ok(()) if race.is_some() => {
                 "The ghost is hidden and your answer is taken back. Your run is not \
                                 affected."
                     .to_string()
             }
             Ok(()) => "Your answer for this game is taken back.".to_string(),
-            Err(e) => format!(
-                "The ghost is hidden, but the saved answer could not be removed. Unless you press \
-                 That's not me again and it can, it will be back when the game is next loaded: {e}"
-            ),
+            Err(e) => {
+                let hidden = race.map_or("Your", |_| "The ghost is hidden, but your");
+                format!(
+                    "{hidden} saved answer could not be removed. Unless you press That's not me \
+                     again and it can, it will be back when the game is next loaded: {e}"
+                )
+            }
         }
     }
 }
@@ -255,11 +257,7 @@ impl App {
             FindRequest::Yes => self.race_ui.find_yes(store.as_ref()),
             FindRequest::No => self.race_ui.find_no(),
             FindRequest::NotMe => {
-                let race = {
-                    let emu = self.emu.lock();
-                    let drawn = emu.race.is_active().then(|| emu.race.setup()).flatten();
-                    drawn.map(|s| Arc::clone(&s.map)).filter(|m| m.is_found())
-                };
+                let race = self.emu.lock().race.found_ghost();
                 if race.is_none() && !self.race_ui.has_answer() {
                     self.race_say("The ghost is not drawn from an answer of yours");
                     return;
@@ -279,6 +277,10 @@ impl App {
     }
 
     fn find_start(&mut self) -> Result<(), String> {
+        // The menu starts it too, and this is where it goes on, or is going on already.
+        if let Some(d) = self.debugger.as_mut() {
+            d.open_panel(crate::debugger::ToolPanel::GhostRace);
+        }
         if self.race_ui.find.search.is_some() {
             return Ok(());
         }
@@ -299,10 +301,6 @@ impl App {
         self.race_ui.find.asking = None;
         self.race_ui.find.search = Some(Finder::start(rom, run, known, refused, wake)?);
         self.race_ui.message.clear();
-        // The menu starts it too, and this is where it goes on.
-        if let Some(d) = self.debugger.as_mut() {
-            d.open_panel(crate::debugger::ToolPanel::GhostRace);
-        }
         Ok(())
     }
 
@@ -558,17 +556,85 @@ mod tests {
         let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m));
         mode(0o500).expect("made read-only");
         let is_root = std::fs::write(folder.join("probe"), b"").is_ok();
-        let said = ui.find_not_me(Some(&store), None);
+        let race = ui.map.clone().expect("found");
+        let said = ui.find_not_me(Some(&store), Some(&race));
+        let again = ui.find_not_me(Some(&store), None);
         mode(0o700).expect("made writable");
         if is_root {
             return;
         }
-        assert!(said.contains("could not be removed"), "{said}");
+        assert!(said.contains("ghost is hidden, but your saved"), "{said}");
+        assert!(again.starts_with("Your saved answer could not"), "{again}");
         assert!(ui.map.is_none() && ui.has_answer());
         ui.find_not_me(Some(&store), None);
         assert!(!ui.has_answer() && saved(&store).is_none());
         // And another answer may take its place.
         ui.find.asking = Asking::new(vec![candidate(0x40, 0)]);
         assert!(ui.find_yes(Some(&store)).expect("said").contains("Saved"));
+    }
+
+    /// From the window to the disk: whoever is outlined when the player says yes is the
+    /// one that is saved, whatever they said before, in the first question, after a
+    /// "no", after a "yes", in a later search, and in a window popped out.
+    #[test]
+    fn a_yes_saves_the_one_outlined() {
+        use crate::debugger::find_view::headless::Window;
+        use crate::race::find::Picture;
+        const YES: usize = 1;
+        const NO: usize = 2;
+        let frames: Vec<Arc<[u8]>> = (0..4u8).map(|i| vec![i; 256 * 240 * 3].into()).collect();
+        // Each is outlined at the X its RAM address says, in the same four frames.
+        let candidate = |at: u16, round| {
+            let left = i32::from(at);
+            let picture = |(i, rgb): (usize, &Arc<[u8]>)| Picture {
+                frame: i * 60,
+                rgb: Arc::clone(rgb),
+                outline: [left, 100, left + 16, 116],
+            };
+            Candidate {
+                pictures: frames.iter().enumerate().map(picture).collect(),
+                ..candidate(at, round)
+            }
+        };
+        let at = |p: &Part| match p.x.source {
+            Source::Byte(at) => i32::from(at),
+            _ => panic!("a byte"),
+        };
+        for popped_out in [false, true] {
+            let (_dir, store, mut ui) = asked();
+            let mut window = Window::default();
+            let mut confirmed = Vec::new();
+            for (found, answers) in [
+                (
+                    vec![(20, 0), (50, 0), (90, 1), (130, 1)],
+                    &[NO, YES, NO, YES][..],
+                ),
+                (vec![(160, 0), (200, 0)], &[NO, YES]),
+            ] {
+                let found = found.into_iter().map(|(at, round)| candidate(at, round));
+                ui.find.asking = Asking::new(found.collect());
+                for &answer in answers {
+                    if popped_out {
+                        window.ctx = egui::Context::default();
+                    }
+                    let (asked, shown) = window.answer(&ui.find_view(true), answer);
+                    assert_eq!(shown.len(), 4);
+                    match (answer, asked) {
+                        (YES, Some(FindRequest::Yes)) => {
+                            confirmed.push(shown[0][0]);
+                            ui.find_yes(Some(&store)).expect("said");
+                        }
+                        (NO, Some(FindRequest::No)) => {
+                            ui.find_no().expect("said");
+                        }
+                        other => panic!("{other:?}"),
+                    }
+                }
+            }
+            let map = saved(&store).expect("kept");
+            let kept: Vec<i32> = map.parts().iter().map(at).collect();
+            assert_eq!(kept, confirmed, "popped out: {popped_out}");
+            assert_eq!(kept, [50, 130, 200]);
+        }
     }
 }

@@ -6209,8 +6209,13 @@ impl Ppu {
                     capture.push(pixel);
                 }
             }
-            // S2.3: the scroll of this line, once a line.
-            if pixel_x == crate::provenance::LineScroll::X {
+            // S2.3: the scroll of this line, once a line. With rendering off nothing is
+            // fetched, and `prov_bg_cur` is some earlier line's.
+            if pixel_x == crate::provenance::LineScroll::X
+                && self
+                    .mask
+                    .intersects(PpuMask::SHOW_BG | PpuMask::SHOW_SPRITE)
+            {
                 let line = crate::provenance::LineScroll {
                     nt_addr: self.prov_bg_cur.nt,
                     fine_x: fx,
@@ -9514,10 +9519,18 @@ mod tests {
             at: 0x23C0,
             pattern: 0x1237,
         };
-        ppu.emit_pixel();
-        ppu.finish_owner_frame();
-        let line = ppu.sprite_owner_frame().expect("armed").lines()[100];
-        assert_eq!((line.nt_addr, line.fine_y), (0x2184, 7));
+        for (mask, line) in [
+            (PpuMask::SHOW_BG, (0x2184, 7)),
+            // The backgrounds are fetched for a picture of sprites alone too.
+            (PpuMask::SHOW_SPRITE, (0x2184, 7)),
+            (PpuMask::empty(), (0, 0)),
+        ] {
+            ppu.mask = mask;
+            ppu.emit_pixel();
+            ppu.finish_owner_frame();
+            let got = ppu.sprite_owner_frame().expect("armed").lines()[100];
+            assert_eq!((got.nt_addr, got.fine_y), line, "{mask:?}");
+        }
     }
 
     /// An OAM DMA byte is a `$2004` write, and "writing any value to any PPU
