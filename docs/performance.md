@@ -2543,6 +2543,46 @@ keeps it safe.
 
 <a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
 
+### v3.8.2 S1.2 — what a race costs: `race_bench.py`
+
+Benchmarks compare what two commits both have. No commit before v3.8.2 has one of a
+ghost race, so CI's speed check says nothing about races against v3.8.1, and the slow
+race the repair is for was only ever seen in the program itself: its window, its sound
+and its threads under a busy desktop. `scripts/perf/race_bench.py` therefore runs the
+program.
+
+```bash
+python3 scripts/perf/race_bench.py --build-only   # both builds; ten minutes each or more
+python3 scripts/perf/race_bench.py                # about nine minutes; leave the computer alone
+```
+
+- **What runs.** Each build records a run of the demo game in `tests/roms/ghost/`, then
+  plays without a race, and races that run with the Ghost Race window closed, docked and
+  popped out: each once on an idle machine and once with a busy process for every
+  processor. Two runs of each build, in the order base, head, head, base.
+- **What is compared** is each commit's own code, built as a release is. A driver file and
+  the two lines that call it go into a throwaway checkout, and the script refuses a build
+  in which anything else differs (`proof.diff` beside each build shows it).
+- **What it prints.** Emulated frames a second, time drops (the game skipped time because
+  it was too far behind), gaps in the sound, percentiles of the time between frames, what
+  a frame cost to make, and how much of the time a late ghost was hidden.
+- **The verdict.** A race passes if it loses nothing against the same build's plain game
+  under the same load. There is none, with the reason, on a busy machine, if two runs of a
+  build disagree, if a phase was not the race it should have been, or if the load did not
+  slow v3.8.1 either.
+
+It is a release gate from v3.8.2 on: run it for the release commit on a quiet machine, on
+a real display.
+
+**What it cannot show.** One small game, whose picture and sound are simpler than most;
+one machine, one display and its refresh rate; the default settings, or a copy of one
+player's (`--config`). The load is processor time only: no disk, memory or graphics load,
+which a video player or another game would bring. The player walks to and fro, so no race
+ends in it. It says that the game keeps its speed, not that the ghost is right (the race
+tests do) or that input feels immediate. The Linux archive's extra profile-guided step is
+left out. A driver that looks at the race five times a second takes the emulator lock that
+often, in both builds alike.
+
 ### v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)
 
 Both audits named two repeated costs. Counted with `perf stat -e instructions:u` over

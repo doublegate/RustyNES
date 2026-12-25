@@ -522,6 +522,11 @@ jobs:
       # filter no row matches is an error. ~1 s; no network, no benchmark.
       - name: ab_check selftest
         run: bash scripts/perf/ab_check-selftest.sh
+      # v3.8.2 (S1.2): the rules of the race benchmark, which needs a desktop and two
+      # builds to run for real: what it accepts as a build, and which verdict it
+      # gives when. ~1 s; no build, no window.
+      - name: race_bench rules
+        run: python3 -B scripts/perf/test_race_bench.py
       # v3.8.0 (`T-HOMEBREW-HAZARDS`): the homebrew CI action's script, against
       # a stand-in for the emulator: which inputs it refuses, that a value
       # reaches the program as one argument and is never run, and what it
