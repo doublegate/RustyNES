@@ -94,6 +94,8 @@ class Verdict(unittest.TestCase):
                 {"plain_load": (55.0, 0, 0), "popped_load": (54.0, 0, 0)},
                 {"plain_load": (54.0, 0, 0), "popped_load": (53.0, 0, 0)},
             )),
+            # A loss that is none of the mean.
+            ("in 1 of 2 runs", rb.UNCLEAR, made({"closed": (59.4, 0, 0)}, {})),
             # The same with the sound, and on the idle machine.
             ("in 1 of 2 runs", rb.UNCLEAR, made(
                 {"plain": (60, 0, 1), "closed": (60, 0, 0)}, {"closed": (60, 0, 2)},
@@ -373,7 +375,8 @@ class Build(unittest.TestCase):
             "RUSTFLAGS": "-Copt-level=0",
         }
         user |= {"CFLAGS": "-O0", "CC_x86_64_unknown_linux_gnu": "tcc", "CARGO_INCREMENTAL": "1"}
-        user |= {"RUSTC_WRAPPER": "/x", "GIT_DIR": "/elsewhere"}
+        user |= {"RUSTC_WRAPPER": "/x", "GIT_DIR": "/elsewhere", "PKG_CONFIG_PATH": "/x"}
+        user |= {"LIBRARY_PATH": "/x", "C_INCLUDE_PATH": "/x", "CPATH": "/x"}
         env = rb.build_env(user, Path("/h"), "abc", "-C target-cpu=x86-64", 2)
         self.assertEqual(
             env,
@@ -914,6 +917,10 @@ class Status(unittest.TestCase):
             for name in ("resolve", "build", "others_running", "busy_reasons"):
                 with self.subTest(name, error=error):
                     self.assertEqual(self.command(**{name: fails(error)}), 2)
+        for name in ("user_config", "tempfile"):
+            broken = mock.Mock(side_effect=PermissionError)
+            broken.mkdtemp = broken
+            self.assertEqual(self.command(**{name: broken}), 2, name)
         bad = self.top / "bad.toml"
         for text in (b"\xff\xfe", b"[audio"):
             bad.write_bytes(text)

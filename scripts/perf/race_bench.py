@@ -190,11 +190,13 @@ def prove(tree: Path, driver: str) -> str:
 
 
 # Settings of a user's shell that would change what is built, by how they begin: cargo's,
-# rustc's and the C compiler's. `RUSTFLAGS` is set anew. `GIT_` would lead git elsewhere.
+# rustc's, the C compiler's, and where libraries are looked for. `RUSTFLAGS` is set anew.
+# `GIT_` would lead git elsewhere.
 BUILD_SETTINGS = (
     "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_UNSTABLE_", "CARGO_INCREMENTAL",
     "CARGO_ENCODED_", "RUSTC", "RUSTUP_TOOLCHAIN", "CC", "CXX", "AR", "CFLAGS", "CXXFLAGS",
     "CPPFLAGS", "LDFLAGS", "HOST_C", "TARGET_C", "GIT_",
+    "PKG_CONFIG", "LIBRARY_PATH", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "BINDGEN_",
 )  # fmt: skip
 
 
@@ -1030,7 +1032,8 @@ def arguments() -> argparse.Namespace:
 
 def prepare(args: argparse.Namespace) -> None:
     """All that can be found wrong before a race is run, the quick things first. Adds to
-    `args`: the settings, the commits, the programs and why the machine is busy."""
+    `args`: the settings, the commits, the programs, why the machine is busy, a folder for
+    the logs and the hash of the user's own settings."""
     needed = ["setpriv", "tail", HOG[0]] + ["kwin_wayland"] * args.hidden
     if missing := [name for name in needed if shutil.which(name) is None]:
         raise Refused(f"this script needs {', '.join(missing)}")
@@ -1064,6 +1067,8 @@ def prepare(args: argparse.Namespace) -> None:
     args.busy = busy_reasons(limit)
     if args.busy and not args.allow_busy:
         raise Busy("the machine is busy:\n  - " + "\n  - ".join(args.busy))
+    args.user_config = digest(user_config())
+    args.logs = Path(tempfile.mkdtemp(prefix="run-", dir=args.store))
 
 
 def alone() -> None:
@@ -1079,10 +1084,9 @@ def measure(args: argparse.Namespace) -> int:
         f"{len(order)} runs, about {RUN_SECONDS * len(order) / 60:.0f} minutes, half of it with"
         f" {args.hogs} busy processes.\nLeave the computer alone and the window in sight."
     )
-    before = digest(user_config())
     started = time.monotonic()
     runs: dict[str, list[dict]] = {"base": [], "head": []}
-    logs = Path(tempfile.mkdtemp(prefix="run-", dir=args.store))
+    logs = args.logs
     for n, name in enumerate(order, 1):
         print(f"  run {n} of {len(order)}: {name}", flush=True)
         run = run_once(args.programs[name], commits[name], logs / f"{n}-{name}", args)
@@ -1090,7 +1094,7 @@ def measure(args: argparse.Namespace) -> int:
         alone()
         runs[name].append(run)
     minutes = (time.monotonic() - started) / 60
-    if digest(user_config()) != before:
+    if digest(user_config()) != args.user_config:
         print(f"WARNING: {user_config()} changed during the runs")
     (logs / "result.json").write_text(json.dumps({"commits": commits, "runs": runs}, indent=1))
     print(f"\nbase {commits['base'][:12]} ({args.base}), head {commits['head'][:12]} ({args.head})")
