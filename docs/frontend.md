@@ -306,13 +306,22 @@ ROM Database, the analysis tools), the pass does hold the lock: that is the
 `needs_nes` branch below. So a pass never opens a file chooser and never writes a
 file. A panel queues the work with whatever it needs copied out of the console, and
 `App::run_after_ui` does it from `about_to_wait`, and once more when the event loop
-has ended, when no pass runs and nothing holds the lock: a chooser and what follows it on a thread of its own, so that the
-window goes on too (on macOS, which allows a chooser on the main thread only, inline);
-short writes on the window's thread, in the order asked for; `config.toml` once
-however many controls asked. The answer comes back through the panel's `Reply` on
-the next pass. What the write decides waits for it: an edit in the ROM Database
+has ended, when no pass runs and nothing holds the lock: a chooser and what follows
+it on a thread of its own, so that the window goes on too (on macOS, which allows a
+chooser on the main thread only, inline); short writes on the window's thread, in the
+order asked for; `config.toml` once however many controls asked. A setting still being
+dragged, and a file the player has already chosen, are finished before the program
+ends (at most 20 seconds, then a message); a chooser still open then is dropped.
+
+What follows from the work is asked for together with it and runs in one place,
+`App::run_after_ui` again, whichever windows are open by then: `Panels` hands it the
+panels' state, the settings and the console. Each outcome says whose it is (`For`).
+One that belongs to a game reaches that game only, and what is queued is done before
+the game changes. What the write decides waits for it: an edit in the ROM Database
 reaches the running game when it is in the file, and one the file refused does not.
-Until v3.8.2 nine choosers and every settings, cheat, per-game and
+While a chooser is open whose file will replace what a section shows (a header, a
+palette, a shader stack), that section takes no edits; the watch list does, and keeps
+them. Until v3.8.2 nine choosers and every settings, cheat, per-game and
 trace write in those panels ran inside the pass, and the game stood still for as
 long as the player browsed. Debug builds refuse the old way: the pass is marked, and
 a chooser or an atomic write inside it is a failed assertion.

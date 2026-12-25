@@ -890,9 +890,6 @@ pub struct DebuggerOverlay {
     /// Read-only ROM Info panel state (v2.2.0 "Capstone").
     rom_info_ui: rom_info_panel::RomInfoPanelState,
     latency_ui: latency_panel::LatencyPanel,
-    /// How the last save of a measurement went (v3.8.2).
-    #[cfg(not(target_arch = "wasm32"))]
-    latency_saved: crate::after_ui::Reply<Result<(), String>>,
     /// v2.3.6 — RAM Atlas panel state.
     atlas_ui: atlas_panel::AtlasPanel,
     #[cfg(feature = "debug-hooks")]
@@ -1013,6 +1010,89 @@ const fn chip_panels_open(
         || header_editor
 }
 
+/// What the outcome of file work may change (v3.8.2, `crate::after_ui`).
+///
+/// The panels that ask for some, the settings, and the console if a game runs. Built
+/// where the outcomes are settled, whichever windows are open.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Panels<'a> {
+    /// Cheats.
+    cheats: &'a mut cheat_panel::CheatPanelState,
+    /// The ROM Database, DIP switches included.
+    game_db: &'a mut game_db_panel::GameDbPanelState,
+    /// The Latency Oracle.
+    latency: &'a mut latency_panel::LatencyPanel,
+    /// The Settings window and the old panel, which share it.
+    settings: &'a mut settings_panel::SettingsPanelState,
+    /// The Input tab.
+    input: &'a mut input_rebind_panel::InputPanelState,
+    /// Cartridge Info.
+    header: &'a mut header_editor::HeaderEditorState,
+    /// RAM Search and Watch.
+    memory_compare: &'a mut memory_compare_panel::MemoryComparePanelState,
+    /// The Trace Logger.
+    trace: &'a mut trace_panel::TracePanelState,
+    config: &'a mut Config,
+    nes: Option<&'a mut Nes>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Panels<'_> {
+    /// The game that runs.
+    #[must_use]
+    pub fn game(&self) -> Option<crate::after_ui::For> {
+        self.nes.as_deref().map(crate::after_ui::For::game)
+    }
+}
+
+/// The state behind [`Panels`], for tests: a [`DebuggerOverlay`] needs a window.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[derive(Default)]
+pub struct PanelStates {
+    cheats: cheat_panel::CheatPanelState,
+    game_db: game_db_panel::GameDbPanelState,
+    latency: latency_panel::LatencyPanel,
+    settings: settings_panel::SettingsPanelState,
+    input: input_rebind_panel::InputPanelState,
+    header: header_editor::HeaderEditorState,
+    memory_compare: memory_compare_panel::MemoryComparePanelState,
+    trace: trace_panel::TracePanelState,
+    config: Config,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl PanelStates {
+    /// As [`DebuggerOverlay::panels`].
+    pub fn panels<'a>(&'a mut self, nes: Option<&'a mut Nes>) -> Panels<'a> {
+        Panels {
+            cheats: &mut self.cheats,
+            game_db: &mut self.game_db,
+            latency: &mut self.latency,
+            settings: &mut self.settings,
+            input: &mut self.input,
+            header: &mut self.header,
+            memory_compare: &mut self.memory_compare,
+            trace: &mut self.trace,
+            config: &mut self.config,
+            nes,
+        }
+    }
+
+    /// A game to go with it, another for each `byte`.
+    fn game(byte: u8) -> Nes {
+        let mut rom = vec![byte; 16 + 0x4000 + 0x2000];
+        rom[..16].copy_from_slice(b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0");
+        crate::hdpack_off::console(Nes::from_rom(&rom)).expect("loads")
+    }
+
+    /// What `App` does with what was asked for: the work, then what follows from it.
+    fn after_the_pass(&mut self, nes: Option<&mut Nes>) {
+        use crate::after_ui::{Choosers, run, settle};
+        run(Choosers::Drop, || Ok(()), || {});
+        settle(&mut self.panels(nes));
+    }
+}
+
 impl DebuggerOverlay {
     /// Construct the overlay, allocating egui-wgpu textures + binding the
     /// winit integration.
@@ -1125,8 +1205,6 @@ impl DebuggerOverlay {
             game_db_ui: game_db_panel::GameDbPanelState::default(),
             rom_info_ui: rom_info_panel::RomInfoPanelState,
             latency_ui: latency_panel::LatencyPanel::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            latency_saved: crate::after_ui::Reply::default(),
             atlas_ui: atlas_panel::AtlasPanel::default(),
             #[cfg(feature = "debug-hooks")]
             divergence_ui: divergence_panel::DivergencePanel::default(),
@@ -1271,6 +1349,27 @@ impl DebuggerOverlay {
     /// source of truth for the condition.
     pub const fn set_writes_locked(&mut self, locked: bool) {
         self.writes_locked = locked;
+    }
+
+    /// What [`crate::after_ui::settle`] needs, windows open or not.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const fn panels<'a>(
+        &'a mut self,
+        config: &'a mut Config,
+        nes: Option<&'a mut Nes>,
+    ) -> Panels<'a> {
+        Panels {
+            cheats: &mut self.cheat_ui,
+            game_db: &mut self.game_db_ui,
+            latency: &mut self.latency_ui,
+            settings: &mut self.settings_ui,
+            input: &mut self.input_ui,
+            header: &mut self.header_editor_ui,
+            memory_compare: &mut self.memory_compare_ui,
+            trace: &mut self.trace_ui,
+            config,
+            nes,
+        }
     }
 
     /// v2.3.6 — discard a Latency Oracle measurement bound to the previous ROM.
@@ -2653,8 +2752,9 @@ impl DebuggerOverlay {
             //
             // Remembering is NOT applying — nothing here touches `run_ahead`.
             if let Some(remembered) = self.latency_ui.take_unpersisted()
-                && let Some(key) = nes.as_deref().map(Self::rom_key_of)
+                && let Some(nes) = nes.as_deref()
             {
+                let key = Self::rom_key_of(nes);
                 config.input.latency_reports.insert(key, remembered);
                 // Reported, not swallowed. An ignored `save()` result was the
                 // first form here and review flagged it: the style guide names
@@ -2667,14 +2767,9 @@ impl DebuggerOverlay {
                 // terminal launch, matching the FDS BIOS path's convention, and
                 // the panel's own status line for the user who is looking at the
                 // panel and nowhere else.
-                // v3.8.2: written when the pass is over, so the answer comes back
-                // on the next one.
+                // v3.8.2: written when the pass is over.
                 #[cfg(not(target_arch = "wasm32"))]
-                crate::after_ui::save_config_and_tell(&self.latency_saved);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(Err(e)) = self.latency_saved.take() {
-                self.latency_ui.note_persist_failure(&e);
+                latency_panel::save_measurement(crate::after_ui::For::game(nes));
             }
         }
         // v2.3.6 workstream C — the RAM Atlas. Needs `&mut Nes`: it observes a

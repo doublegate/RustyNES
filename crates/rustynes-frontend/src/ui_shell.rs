@@ -3031,9 +3031,13 @@ mod tests {
             let path = dir.path().join("config.toml");
             // What `App` does between two passes, and once more when the loop has ended.
             let after_pass = |config: &Config| {
-                crate::after_ui::run(|| config.save_to(&path).map_err(|e| e.to_string()), || {});
+                crate::after_ui::run(
+                    crate::after_ui::Choosers::Drop,
+                    || config.save_to(&path).map_err(|e| e.to_string()),
+                    || {},
+                );
             };
-            crate::after_ui::run(|| Ok(()), || {});
+            crate::after_ui::run(crate::after_ui::Choosers::Drop, || Ok(()), || {});
             let ctx = egui::Context::default();
             let mut config = Config::default();
             let mut shell = UiShell::new(&config);

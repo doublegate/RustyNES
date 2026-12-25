@@ -125,7 +125,7 @@ pub enum SeedOutcome {
 }
 
 /// One RAM Watch entry.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct WatchEntry {
     addr: u16,
     size: Size,
@@ -160,9 +160,9 @@ pub struct MemoryComparePanelState {
     wch_status: Option<String>,
     /// Choosers for the two (v3.8.2).
     #[cfg(not(target_arch = "wasm32"))]
-    wch_save: crate::after_ui::Reply<String>,
+    wch_save: crate::after_ui::Chooser,
     #[cfg(not(target_arch = "wasm32"))]
-    wch_load: crate::after_ui::Reply<Option<Result<Vec<WatchEntry>, String>>>,
+    wch_load: crate::after_ui::Chooser,
 }
 
 impl Default for MemoryComparePanelState {
@@ -182,9 +182,9 @@ impl Default for MemoryComparePanelState {
             #[cfg(not(target_arch = "wasm32"))]
             wch_status: None,
             #[cfg(not(target_arch = "wasm32"))]
-            wch_save: crate::after_ui::Reply::default(),
+            wch_save: crate::after_ui::Chooser::default(),
             #[cfg(not(target_arch = "wasm32"))]
-            wch_load: crate::after_ui::Reply::default(),
+            wch_load: crate::after_ui::Chooser::default(),
         }
     }
 }
@@ -297,6 +297,31 @@ impl MemoryComparePanelState {
         for w in &mut self.watches {
             w.frozen = None;
         }
+    }
+
+    /// Replace the watch list by a loaded one. The list stays usable while the player
+    /// looks for the file (v3.8.2), and the RAM Atlas adds to it: what is in it now and
+    /// was not `before` is kept, in place of a loaded entry for the same bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn watches_loaded(&mut self, before: &[WatchEntry], loaded: Result<Vec<WatchEntry>, String>) {
+        let mut list = match loaded {
+            Ok(list) => list,
+            Err(e) => {
+                self.wch_status = Some(e);
+                return;
+            }
+        };
+        let mut said = format!("loaded {} watches", list.len());
+        let mut newer = core::mem::take(&mut self.watches);
+        newer.retain(|w| !before.contains(w));
+        if !newer.is_empty() {
+            use std::fmt::Write as _;
+            let _ = write!(said, ", kept {} changed meanwhile", newer.len());
+            list.retain(|w| !newer.iter().any(|n| (n.addr, n.size) == (w.addr, w.size)));
+            list.extend(newer);
+        }
+        self.watches = list;
+        self.wch_status = Some(said);
     }
 
     /// Add a watch entry on behalf of another panel.
@@ -521,23 +546,23 @@ pub fn show(
             ui.horizontal(|ui| {
                 if ui.button("Save .wch…").clicked() {
                     let watches = state.watches.clone();
-                    state.wch_save.ask(move || save_wch(&watches));
-                }
-                if let Some(said) = state.wch_save.take() {
-                    state.wch_status = Some(said);
+                    state.wch_save.ask(
+                        crate::after_ui::For::Program,
+                        move || save_wch(&watches),
+                        |said, panels| panels.memory_compare.wch_status = Some(said),
+                    );
                 }
                 if ui.button("Load .wch…").clicked() {
-                    state.wch_load.ask(load_wch);
-                }
-                if let Some(Some(loaded)) = state.wch_load.take() {
-                    match loaded {
-                        Ok(list) => {
-                            let n = list.len();
-                            state.watches = list;
-                            state.wch_status = Some(format!("loaded {n} watches"));
-                        }
-                        Err(e) => state.wch_status = Some(e),
-                    }
+                    let before = state.watches.clone();
+                    state.wch_load.ask(
+                        crate::after_ui::For::Program,
+                        load_wch,
+                        move |loaded, panels| {
+                            if let Some(loaded) = loaded {
+                                panels.memory_compare.watches_loaded(&before, loaded);
+                            }
+                        },
+                    );
                 }
                 if let Some(s) = &state.wch_status {
                     ui.weak(s);
@@ -834,5 +859,37 @@ mod tests {
         assert_eq!(parsed[1].addr, 0x0301);
         assert_eq!(parsed[1].size, Size::U16);
         assert_eq!(parsed[2].size, Size::U32);
+    }
+
+    /// v3.8.2 — the list can change while the player looks for the file to load. What
+    /// changed is kept; the rest is replaced, as the button says.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_loaded_list_keeps_what_changed_meanwhile() {
+        let entry = |addr, label: &str| WatchEntry {
+            addr,
+            size: Size::U8,
+            label: label.to_owned(),
+            frozen: None,
+        };
+        let mut s = MemoryComparePanelState {
+            watches: vec![entry(1, "old"), entry(2, "lives")],
+            ..Default::default()
+        };
+        let before = s.watches.clone();
+        s.watches_loaded(&before, Err("read failed".into()));
+        assert_eq!(s.watches, before);
+        s.watches[1].frozen = Some(9);
+        assert_eq!(s.seed_watch(3, "new".into()), SeedOutcome::Added);
+        s.watches_loaded(&before, Ok(vec![entry(2, "file"), entry(4, "file")]));
+        let mut lives = entry(2, "lives");
+        lives.frozen = Some(9);
+        assert_eq!(s.watches, [entry(4, "file"), lives, entry(3, "new")]);
+        let said = s.wch_status.as_deref();
+        assert_eq!(said, Some("loaded 2 watches, kept 2 changed meanwhile"));
+        // Nothing changed: the file's list, and nothing else.
+        let before = s.watches.clone();
+        s.watches_loaded(&before, Ok(vec![entry(5, "file")]));
+        assert_eq!(s.watches, [entry(5, "file")]);
     }
 }

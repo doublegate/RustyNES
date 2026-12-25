@@ -297,9 +297,9 @@ pub struct InputPanelState {
     /// Set when a rebind (or reset) changed the config; the app polls
     /// [`Self::take_bindings_dirty`] to rebuild the live input maps.
     bindings_dirty: bool,
-    /// An export of the config (v3.8.2): where it went, or why it did not.
+    /// The chooser for an export of the config (v3.8.2).
     #[cfg(not(target_arch = "wasm32"))]
-    export: crate::after_ui::Reply<Option<Result<std::path::PathBuf, String>>>,
+    export: crate::after_ui::Chooser,
 }
 
 impl InputPanelState {
@@ -537,7 +537,7 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
                 .clicked()
             {
                 let config = config.clone();
-                state.export.ask(move || {
+                let export = move || {
                     let path = crate::after_ui::choose_where_to_save(
                         Some(crate::t!(RebindExportDialogTitle)),
                         "TOML",
@@ -545,18 +545,17 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
                         "rustynes-config.toml",
                     )?;
                     Some(match config.save_to(&path) {
-                        Ok(()) => Ok(path),
-                        Err(e) => Err(e.to_string()),
+                        Ok(()) => crate::tf!(RebindExportedTo, path.display()),
+                        Err(e) => crate::tf!(RebindExportError, e),
                     })
-                });
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            match state.export.take() {
-                Some(Some(Ok(path))) => {
-                    state.status = crate::tf!(RebindExportedTo, path.display());
-                }
-                Some(Some(Err(e))) => state.status = crate::tf!(RebindExportError, e),
-                Some(None) | None => {}
+                };
+                state
+                    .export
+                    .ask(crate::after_ui::For::Program, export, |said, panels| {
+                        if let Some(said) = said {
+                            panels.input.status = said;
+                        }
+                    });
             }
             if ui.button(crate::t!(RebindResetDefaults)).clicked() {
                 config.reset();

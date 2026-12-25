@@ -21,7 +21,7 @@ pub struct TracePanelState {
     pub export_status: Option<String>,
     /// The chooser for an export, and the write that follows it (v3.8.2).
     #[cfg(not(target_arch = "wasm32"))]
-    export: crate::after_ui::Reply<String>,
+    export: crate::after_ui::Chooser,
 }
 
 /// Disassemble the single instruction at `rec.pc` into `"MNE operand"` (peeking
@@ -94,20 +94,19 @@ pub fn show(
                 #[cfg(not(target_arch = "wasm32"))]
                 if ui.button("Export…").clicked() {
                     let (records, text) = trace_text(nes, symbols);
-                    state.export.ask(move || {
-                        export_trace(records, &text, || {
-                            crate::after_ui::choose_where_to_save(
-                                None,
-                                "Trace",
-                                &["log", "txt"],
-                                "rustynes-trace.log",
-                            )
-                        })
-                    });
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(said) = state.export.take() {
-                    state.export_status = Some(said);
+                    let choose = || {
+                        crate::after_ui::choose_where_to_save(
+                            None,
+                            "Trace",
+                            &["log", "txt"],
+                            "rustynes-trace.log",
+                        )
+                    };
+                    state.export.ask(
+                        crate::after_ui::For::Program,
+                        move || export_trace(records, &text, choose),
+                        |said, panels| panels.trace.export_status = Some(said),
+                    );
                 }
             });
             if let Some(s) = &state.export_status {

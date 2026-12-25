@@ -2142,6 +2142,9 @@ impl App {
     /// no-ROM state (the inverse of the install in [`Self::load_rom_from_path`]).
     /// The menu gates this behind a loaded ROM + no active netplay session.
     fn close_rom(&mut self) {
+        // v3.8.2 — a write queued for the game is still that game's.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.run_after_ui();
         #[cfg(target_arch = "wasm32")]
         {
             self.leave_browser_netplay();
@@ -2338,6 +2341,10 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_lines)] // sequential per-format load + device/cheat/DB setup
     fn load_rom_at(&mut self, path: &Path, slot: usize) {
+        // v3.8.2 — a write queued for the game that runs is that game's, and the file
+        // may be one this load reads (the same game again, with its cheats).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.run_after_ui();
         let (mut bytes, loaded_bundle) = match crate::bundle::read_rom_or_bundle(path, slot) {
             Ok(b) => b,
             Err(e) => {
@@ -11692,28 +11699,70 @@ impl App {
         }
     }
 
-    /// v3.8.2 (S3.6) — do the file work the panels asked for since the last call.
-    /// From `about_to_wait`, and once when the loop has ended: no pass is running
-    /// there and nothing holds the emulator lock.
+    /// v3.8.2 (S3.6) — do the file work the panels asked for since the last call, and
+    /// what follows from it. From `about_to_wait`, before the game changes, and when
+    /// the loop has ended: no pass is running there and nothing holds the emulator
+    /// lock.
     #[cfg(not(target_arch = "wasm32"))]
-    fn run_after_ui(&self) {
-        let proxy = self.event_proxy.clone();
-        crate::after_ui::run(
-            || self.save_config().map_err(|e| e.to_string()),
-            move || {
-                if let Some(proxy) = &proxy {
-                    // An error means the loop has ended, and with it the window.
-                    let _ = proxy.send_event(AppEvent::FileWorkDone);
-                }
-            },
-        );
+    fn run_after_ui(&mut self) {
+        use crate::after_ui::{Choosers, forget_outcomes, is_queued, is_unsettled, run, settle};
+        // Nobody would be there to answer one.
+        let choosers = if self.should_exit {
+            Choosers::Drop
+        } else {
+            Choosers::Open
+        };
+        let mut settled = false;
+        // What follows can be a save of the settings, and is done here too.
+        while is_unsettled() || is_queued() {
+            if is_queued() {
+                let proxy = self.event_proxy.clone();
+                let wake = move || {
+                    if let Some(proxy) = &proxy {
+                        // An error means the loop has ended, and with it the window.
+                        let _ = proxy.send_event(AppEvent::FileWorkDone);
+                    }
+                };
+                run(
+                    choosers,
+                    || self.save_config().map_err(|e| e.to_string()),
+                    wake,
+                );
+            }
+            if let Some(debugger) = self.debugger.as_mut() {
+                settled |= is_unsettled();
+                let mut emu = self.emu.lock();
+                settle(&mut debugger.panels(&mut self.config, emu.nes.as_mut()));
+            } else {
+                forget_outcomes();
+            }
+        }
+        if settled {
+            if let Some(gfx) = self.gfx.as_ref() {
+                gfx.window.request_redraw();
+            }
+            self.detached.request_redraw_all();
+        }
     }
 
-    /// The loop has ended, and with it `about_to_wait`: write what is still queued, and
-    /// a setting that was being dragged when the program was closed.
+    /// The loop has ended, and with it `about_to_wait`: write what is still queued, a
+    /// setting that was being dragged when the program was closed, and what the player
+    /// has chosen a file for. That last is waited for, though not for ever.
     #[cfg(not(target_arch = "wasm32"))]
     fn write_what_is_left(&mut self) {
+        const LIMIT: Duration = Duration::from_secs(20);
+        self.should_exit = true;
         self.ui.save_unsaved_settings(&self.config);
+        self.run_after_ui();
+        let left = crate::after_ui::wait_for_accepted(LIMIT);
+        if left > 0 {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "rustynes: {left} file(s) were still being written after {} s; check them",
+                LIMIT.as_secs()
+            );
+        }
         self.run_after_ui();
     }
 
@@ -12019,12 +12068,8 @@ impl ApplicationHandler<AppEvent> for App {
             #[cfg(not(target_arch = "wasm32"))]
             AppEvent::RaceJobDone => self.race_tick(),
             #[cfg(not(target_arch = "wasm32"))]
-            AppEvent::FileWorkDone => {
-                if let Some(gfx) = self.gfx.as_ref() {
-                    gfx.window.request_redraw();
-                }
-                self.detached.request_redraw_all();
-            }
+            // `about_to_wait` follows, and settles it.
+            AppEvent::FileWorkDone => {}
         }
     }
 
@@ -14924,18 +14969,61 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn the_game_can_run_while_a_panels_write_does() {
-        crate::after_ui::run(|| Ok(()), || {});
-        let app = test_app(None);
-        let written = crate::after_ui::Reply::<bool>::default();
+        use crate::after_ui::{For, UiPass, write};
+        let mut app = test_app(None);
+        app.run_after_ui();
+        let (say, was_free) = std::sync::mpsc::channel();
         {
             let _lock = app.emu.lock();
-            let _pass = crate::after_ui::UiPass::enter();
+            let _pass = UiPass::enter();
             let emu = app.emu.clone();
-            written.write(move || emu.try_lock().is_some());
+            let look = move || say.send(emu.try_lock().is_some()).unwrap();
+            write(For::Program, look, |(), _| {});
         }
-        assert_eq!(written.take(), None, "not in the pass");
+        assert!(was_free.try_recv().is_err(), "not in the pass");
         app.run_after_ui();
-        assert_eq!(written.take(), Some(true), "the lock was free");
+        assert_eq!(was_free.try_recv(), Ok(true), "the lock was free");
+    }
+
+    /// v3.8.2 — what a panel queued is written before the game changes: it is that
+    /// game's, and a load reads some of the same files.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_queued_write_is_done_before_the_game_changes() {
+        use crate::after_ui::{For, write};
+        let mut app = test_app(None);
+        app.run_after_ui();
+        for load in [true, false, true] {
+            let before = app.emu.lock().installs();
+            let (say, seen) = std::sync::mpsc::channel();
+            let emu = app.emu.clone();
+            let look = move || say.send(emu.lock().installs()).unwrap();
+            write(For::Program, look, |(), _| {});
+            if load {
+                app.load_rom_at(&nestest_path(), 0);
+            } else {
+                app.close_rom();
+            }
+            assert_eq!(seen.try_recv(), Ok(before), "load: {load}");
+            assert_ne!(app.emu.lock().installs(), before);
+        }
+    }
+
+    /// v3.8.2 — a chooser asked for in the turn that ends the program is not opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn no_chooser_opens_when_the_program_ends() {
+        use crate::after_ui::{Chooser, For};
+        let mut app = test_app(None);
+        app.run_after_ui();
+        let button = Chooser::default();
+        let (say, opened) = std::sync::mpsc::channel();
+        button.ask(For::Program, move || say.send(()).unwrap(), |(), _| {});
+        app.should_exit = true;
+        app.run_after_ui();
+        assert!(!button.is_open());
+        // Its thread would have said so, or never been: the sender is gone.
+        assert!(opened.recv().is_err());
     }
 
     /// v3.8.2 — a setting that was being dragged when the program was closed is written.
@@ -14943,10 +15031,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn what_is_unsaved_when_the_loop_ends_is_written() {
-        crate::after_ui::run(|| Ok(()), || {});
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
         let mut app = test_app(None);
+        app.run_after_ui();
         app.config_path = Some(path.clone());
         app.write_what_is_left();
         assert!(!path.exists(), "nothing was changed");

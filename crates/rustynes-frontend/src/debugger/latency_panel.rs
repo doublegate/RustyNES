@@ -548,6 +548,17 @@ fn end_to_end_figure(
     }
 }
 
+/// Have `config.toml` written with a measurement of the game `whose`, and say so in the
+/// panel if it could not be.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn save_measurement(whose: crate::after_ui::For) {
+    crate::after_ui::save_config_and_tell(whose, |saved, panels| {
+        if let Err(e) = saved {
+            panels.latency.note_persist_failure(e);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -983,5 +994,26 @@ mod tests {
         };
         assert_eq!(panel.take_pending_apply(), Some(2));
         assert_eq!(panel.take_pending_apply(), None);
+    }
+
+    /// v3.8.2 — a measurement that could not be saved is said beside it, and not beside
+    /// that of the game loaded since.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_failed_save_is_told_to_its_own_game() {
+        use crate::after_ui::{Choosers, For, run, settle};
+        use crate::debugger::PanelStates;
+        for same in [true, false] {
+            let mut panels = PanelStates::default();
+            panels.after_the_pass(None);
+            let mut nes = PanelStates::game(0xEA);
+            save_measurement(For::game(&nes));
+            if !same {
+                nes = PanelStates::game(0x4C);
+            }
+            run(Choosers::Drop, || Err("disk full".into()), || {});
+            settle(&mut panels.panels(Some(&mut nes)));
+            assert_eq!(panels.latency.status.contains("disk full"), same);
+        }
     }
 }

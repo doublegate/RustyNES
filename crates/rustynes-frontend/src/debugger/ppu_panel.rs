@@ -49,7 +49,7 @@ pub struct PpuPanelState {
     a1: A1Edit,
     /// A running CHR export (v3.8.2).
     #[cfg(not(target_arch = "wasm32"))]
-    export: crate::after_ui::Reply<()>,
+    export: crate::after_ui::Chooser,
 }
 
 /// v1.7.0 "Forge" Workstream A1 — the PPU panel's editing state. Holds the
@@ -110,7 +110,7 @@ impl Default for PpuPanelState {
             nametable_tex: None,
             a1: A1Edit::default(),
             #[cfg(not(target_arch = "wasm32"))]
-            export: crate::after_ui::Reply::default(),
+            export: crate::after_ui::Chooser::default(),
         }
     }
 }
@@ -222,7 +222,12 @@ fn patterns_tab(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PpuPanelStat
     #[cfg(not(target_arch = "wasm32"))]
     if ui.button("Export CHR to PNG...").clicked() {
         let image = chr_image(nes);
-        state.export.ask(move || export_chr_png(&image));
+        // Nothing in a panel follows from it: a failure is printed.
+        state.export.ask(
+            crate::after_ui::For::Program,
+            move || export_chr_png(&image),
+            |(), _| {},
+        );
     }
     // v1.7.0 "Forge" Workstream A1 — CHR byte editor. Writes one CHR-RAM byte
     // at $0000-$1FFF through the gated poke (a no-op on CHR-ROM carts, where

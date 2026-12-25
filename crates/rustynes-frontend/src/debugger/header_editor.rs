@@ -51,9 +51,7 @@ pub struct HeaderEditorState {
     /// Last status / error line.
     status: String,
     /// The chooser for the file to open (v3.8.2).
-    open: crate::after_ui::Reply<Option<Opened>>,
-    /// The file and the header written to it, or why it was not (v3.8.2).
-    written: crate::after_ui::Reply<Result<(std::path::PathBuf, [u8; HEADER_LEN]), String>>,
+    open: crate::after_ui::Chooser,
 }
 
 /// The file chosen, and its header bytes or why they could not be read.
@@ -95,18 +93,24 @@ pub fn show(
         open,
         |ui| {
             if ui.button(crate::t!(HdrOpenRomFile)).clicked() {
-                state.open.ask(|| {
+                let open = || {
                     let path = crate::after_ui::choose_file("NES ROM", &["nes", "unf", "unif"])?;
                     // Read only the 16-byte header rather than the whole ROM file.
                     let read = read_header_bytes(&path);
                     Some((path, read))
-                });
+                };
+                state
+                    .open
+                    .ask(crate::after_ui::For::Program, open, |opened, panels| {
+                        if let Some(opened) = opened {
+                            show_opened(panels.header, opened);
+                        }
+                    });
             }
-            if let Some(Some(opened)) = state.open.take() {
-                show_opened(state, opened);
-            }
-            if let Some(written) = state.written.take() {
-                show_written(state, written);
+            // What is chosen replaces what is here, edits and all: none can be made
+            // until it is.
+            if state.open.is_open() {
+                ui.disable();
             }
             let Some(loaded) = state.loaded.as_mut() else {
                 ui.separator();
@@ -123,12 +127,14 @@ pub fn show(
                 if ui.button(crate::t!(HdrWriteToFile)).clicked() {
                     let path = loaded.path.clone();
                     let header = serialize_header_preserving(&loaded.header, &loaded.original);
-                    state
-                        .written
-                        .write(move || match overwrite_header(&path, &header) {
+                    crate::after_ui::write(
+                        crate::after_ui::For::Program,
+                        move || match overwrite_header(&path, &header) {
                             Ok(()) => Ok((path, header)),
                             Err(e) => Err(e.to_string()),
-                        });
+                        },
+                        |written, panels| show_written(panels.header, written),
+                    );
                 }
             } else {
                 info_pane(ui, &loaded.header);
