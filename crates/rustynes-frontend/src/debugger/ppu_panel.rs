@@ -220,7 +220,13 @@ fn patterns_tab(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PpuPanelStat
     // `png` encoder + the `rfd` save dialog, both native-only deps). Exports the
     // 256x128 combined pattern dump (left $0000 + right $1000 side by side).
     #[cfg(not(target_arch = "wasm32"))]
-    if ui.button("Export CHR to PNG...").clicked() {
+    if ui
+        .add_enabled(
+            !state.export.is_open(),
+            egui::Button::new("Export CHR to PNG..."),
+        )
+        .clicked()
+    {
         let image = chr_image(nes);
         // Nothing in a panel follows from it: a failure is printed.
         state.export.ask(

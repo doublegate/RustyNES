@@ -92,7 +92,10 @@ pub fn show(
                 // Export the full ring to a text file (native only — no
                 // filesystem on wasm). A one-shot debug dump.
                 #[cfg(not(target_arch = "wasm32"))]
-                if ui.button("Export…").clicked() {
+                if ui
+                    .add_enabled(!state.export.is_open(), egui::Button::new("Export…"))
+                    .clicked()
+                {
                     let (records, text) = trace_text(nes, symbols);
                     let choose = || {
                         crate::after_ui::choose_where_to_save(
