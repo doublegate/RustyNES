@@ -3029,7 +3029,9 @@ game runs on in the movie's progress, which is in its work RAM as well as in its
 save RAM; with the player's file bound again, the game's next save would write that
 progress over the player's own. A Reset leaves work RAM alone, so it is no way back
 either. The power cycle puts back the save RAM, or the FDS disk, from before the
-session, and empties the rewind buffer, since a step back would lead into the
+session (`EmuCore::before_session`, taken as each session begins and handed to
+`release_battery_for_session`, so an attempt that was refused leaves nothing behind),
+and empties the rewind buffer, since a step back would lead into the
 session. What it does not guard against, and a load never did either, is a save state
 made during the session and loaded afterwards: it carries the session's save RAM.
 

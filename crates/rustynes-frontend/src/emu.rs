@@ -1179,11 +1179,6 @@ pub struct EmuCore {
     /// ([`Self::power_cycle_console`]).
     #[cfg(not(target_arch = "wasm32"))]
     save_let_go: Option<SaveLetGo>,
-    /// v3.8.2 — the console as it was when the FDS disk was last written for a
-    /// session about to start ([`Self::flush_battery_now`]): the player's own
-    /// disk, which the session's writes then replace.
-    #[cfg(not(target_arch = "wasm32"))]
-    fds_before: Option<Vec<u8>>,
     /// v1.2.0 (T-110-E2) — Lua `emu.setInput` per-port button override, applied
     /// at the next [`Self::latch`] (the deterministic late-latch point, the same
     /// place a real keypress enters) then consumed (one-shot per command).
@@ -1235,6 +1230,20 @@ struct FdsSave {
     /// The last write failed: write at the next check even if the disk is
     /// clean (its dirty latch was cleared when that write's copy was taken).
     retry: bool,
+}
+
+/// v3.8.2 — a game as a session finds it, from [`EmuCore::before_session`] to
+/// [`EmuCore::release_battery_for_session`]. Empty for a game that saves on no disk,
+/// and in the browser, which keeps no FDS disk.
+#[derive(Default)]
+pub struct BeforeSession {
+    /// The console, which carries the player's own disk. The session's writes
+    /// replace it, and [`EmuCore::power_cycle_console`] puts it back.
+    #[cfg(not(target_arch = "wasm32"))]
+    disk: Option<Vec<u8>>,
+    /// A write of the game's that the session cuts off, for the log.
+    #[cfg(not(target_arch = "wasm32"))]
+    lost: Option<&'static str>,
 }
 
 /// v3.8.2 — the player's save while a session has the console: the bindings
@@ -1628,7 +1637,6 @@ impl EmuCore {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.save_let_go = None;
-            self.fds_before = None;
         }
         self.nes = None;
         self.dual = None;
@@ -1764,7 +1772,6 @@ impl EmuCore {
             #[cfg(not(target_arch = "wasm32"))]
             save_let_go: None,
             #[cfg(not(target_arch = "wasm32"))]
-            fds_before: None,
             #[cfg(feature = "scripting")]
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
@@ -3327,11 +3334,14 @@ impl EmuCore {
     /// the game's own progress before a session takes the console over
     /// ([`Self::flush_battery_now`]). One-off sites, so the lock-held `fsync`
     /// the periodic path avoids is acceptable here, as it is for the battery.
+    ///
+    /// `closing` when the game goes with this call. v3.8.2: its disk then ends here,
+    /// perhaps with a write half done and the motor on (`T-FDS-REFUSAL-REPORT`), and
+    /// that is told. A flush the game outlives says nothing: it may finish the write.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_fds_now(&mut self) -> bool {
-        // v3.8.2 — this disk ends here, perhaps with a write half done and the
-        // motor on (`T-FDS-REFUSAL-REPORT`).
-        if self.fds_save.is_some()
+    fn flush_fds_now(&mut self, closing: bool) -> bool {
+        if closing
+            && self.fds_save.is_some()
             && let Some(why) = self.nes.as_mut().and_then(Nes::take_last_disk_save_refusal)
         {
             eprintln!("rustynes: the last FDS disk write was not saved: {why}");
@@ -3359,7 +3369,6 @@ impl EmuCore {
     pub fn attach_battery(&mut self, data_dir: Option<&std::path::Path>) -> Option<String> {
         self.battery = None;
         self.save_let_go = None;
-        self.fds_before = None;
         let (Some(dir), Some(nes)) = (data_dir, self.nes.as_mut()) else {
             return None;
         };
@@ -3446,11 +3455,44 @@ impl EmuCore {
         if !self.flush_battery_now() {
             return false;
         }
+        let before = self.before_session();
         let began = start(self);
         if began {
-            self.release_battery_for_session();
+            self.release_battery_for_session(before);
         }
         began
+    }
+
+    /// v3.8.2 — what a session that is about to start will take from the game: see
+    /// [`BeforeSession`]. Changes nothing, for the session may yet be refused.
+    /// Taken after the save was written ([`Self::flush_battery_now`]) and before the
+    /// console becomes the session's.
+    // `const` and without `&mut` only in the browser, which has no disk to keep.
+    #[allow(
+        clippy::missing_const_for_fn,
+        clippy::needless_pass_by_ref_mut,
+        clippy::unused_self
+    )]
+    #[must_use = "to be handed to `release_battery_for_session`"]
+    pub fn before_session(&mut self) -> BeforeSession {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.fds_save.is_some()
+            && let Some(nes) = self.nes.as_mut()
+        {
+            // There is no way to put another disk image into a running console,
+            // but a snapshot carries it.
+            let mut disk = Vec::new();
+            nes.snapshot_core_into_slim(&mut disk);
+            // Asked, and put back as if it had not been.
+            let told = nes.disk_refusal();
+            let lost = nes.take_last_disk_save_refusal();
+            nes.set_disk_refusal(told);
+            return BeforeSession {
+                disk: Some(disk),
+                lost,
+            };
+        }
+        BeforeSession::default()
     }
 
     /// v2.9.0 — write the battery RAM now if it changed. The first half of
@@ -3469,15 +3511,7 @@ impl EmuCore {
         // v2.9.9 (NF-16) — the FDS disk is the game's save too.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.save_unwritten = !(self.flush_battery(true) & self.flush_fds_now());
-            // v3.8.2 — the disk is about to be the session's. There is no way
-            // to put another disk image into a running console, but a snapshot
-            // carries it.
-            self.fds_before = self.fds_save.as_ref().and(self.nes.as_ref()).map(|nes| {
-                let mut out = Vec::new();
-                nes.snapshot_core_into_slim(&mut out);
-                out
-            });
+            self.save_unwritten = !(self.flush_battery(true) & self.flush_fds_now(false));
         }
         #[cfg(target_arch = "wasm32")]
         if let Some(write) = self.web_battery_due(true) {
@@ -3580,20 +3614,32 @@ impl EmuCore {
 
     /// v2.9.0 — stop persisting the cartridge's battery RAM for the rest of
     /// this ROM session, WITHOUT writing it: the live RAM now belongs to a
-    /// session. The second half of [`Self::start_sandboxed_session`].
-    pub fn release_battery_for_session(&mut self) {
+    /// session. The second half of [`Self::start_sandboxed_session`]. `before` is
+    /// from [`Self::before_session`], as this session began: handed over and not
+    /// kept, so that nothing of an attempt that was refused can be put back later.
+    // In the browser there is nothing in it.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(unused_variables, clippy::needless_pass_by_value)
+    )]
+    pub fn release_battery_for_session(&mut self, before: BeforeSession) {
         // v2.9.9 (NF-16) — and the FDS disk's `.fds.sav`, which v2.9.0 missed:
         // a movie replayed on a disk game wrote the movie's saves over the
         // player's file. `fds_disk_sha256` stays: it is the save identity.
         #[cfg(not(target_arch = "wasm32"))]
         let released = {
             let battery = self.battery.take();
-            // Without the snapshot (no session start took one) the disk cannot
-            // be given back, and only a load does it.
+            // Without the snapshot the disk cannot be given back, and only a load
+            // does it.
             let bound = self.fds_save.take();
             let released = battery.is_some() || bound.is_some();
             if released {
-                let disk = bound.zip(self.fds_before.take());
+                if bound.is_some()
+                    && let Some(why) = before.lost
+                {
+                    eprintln!("rustynes: the last FDS disk write was not saved: {why}");
+                }
+                let disk = bound.zip(before.disk);
                 self.save_let_go = Some(SaveLetGo { battery, disk });
             }
             released
@@ -3761,7 +3807,7 @@ impl EmuCore {
         self.battery = None;
         // v2.9.9 (NF-16) — the outgoing FDS disk's final write. The periodic
         // check is throttled, so up to a second of writes can be pending.
-        self.flush_fds_now();
+        self.flush_fds_now(true);
         self.fds_save = None;
     }
 
@@ -6200,10 +6246,118 @@ pub(crate) mod tests {
         assert!(live(&core) == players, "the player's disk");
         // Work the panels queued for this game (`after_ui::For::Game`) is still its own.
         assert_eq!(*core.nes.as_ref().unwrap().rom_sha256(), pristine);
+        assert!(
+            core.fds_due_write(true).is_none(),
+            "the file has it already"
+        );
         assert!(core.flush_battery_now());
         assert!(std::fs::read(&path).unwrap() == players);
         run_until_disk_dirty(core.nes.as_mut().unwrap());
         assert!(core.fds_due_write(true).is_some(), "saving goes on");
+    }
+
+    /// v3.8.2 (review on #838): what is put back after a session is the disk as it
+    /// was when THAT session began. A start that was refused, a flush with no session
+    /// after it and one that failed each came before newer progress, and must not
+    /// bring theirs back.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_session_gives_back_the_disk_it_found() {
+        // The game's progress `n`: a disk that differs, and a write of the game's.
+        let progress = |core: &mut EmuCore, n: u8| {
+            let mut disk = synthetic_fds_disk();
+            *disk.last_mut().unwrap() = n;
+            let mut nes = Nes::from_disk(&disk, &disk_writing_fds_bios()).unwrap();
+            let live = core.nes.as_mut().unwrap();
+            nes.set_rom_identity(*live.rom_sha256());
+            live.restore(&nes.snapshot()).unwrap();
+            run_until_disk_dirty(live);
+        };
+        let last = |disk: &[u8]| *disk.last().unwrap();
+        let connect = |core: &mut EmuCore, session: bool| {
+            if core.flush_battery_now() {
+                let before = core.before_session();
+                if session {
+                    progress(core, 9); // the session's
+                    core.release_battery_for_session(before);
+                }
+            }
+        };
+        for attempt in [
+            "a refused movie",
+            "a refused netplay",
+            "a flush",
+            "a failed flush",
+        ] {
+            for netplay in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let nes = Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+                let pristine = *nes.rom_sha256();
+                let mut core = EmuCore::new();
+                core.set_nes(nes);
+                core.bind_fds_save(Some(pristine), Some(dir.path()));
+                let path = core.fds_save.as_ref().unwrap().path.clone();
+                progress(&mut core, 1);
+                match attempt {
+                    "a refused movie" => assert!(!core.start_sandboxed_session(|_| false)),
+                    "a refused netplay" => connect(&mut core, false),
+                    "a flush" => assert!(core.flush_battery_now()),
+                    _ => {
+                        // A directory where the file goes: the write fails.
+                        std::fs::create_dir_all(path.join("in the way")).unwrap();
+                        assert!(!core.start_sandboxed_session(|_| true));
+                        std::fs::remove_dir_all(&path).unwrap();
+                    }
+                }
+                assert!(!core.saving_is_off(), "{attempt}: no session");
+
+                progress(&mut core, 2);
+                assert!(core.flush_battery_now());
+                assert_eq!(last(&std::fs::read(&path).unwrap()), 2, "fixture");
+                progress(&mut core, 3);
+                if netplay {
+                    connect(&mut core, true);
+                } else {
+                    assert!(core.start_sandboxed_session(|core| {
+                        progress(core, 9); // the session's
+                        true
+                    }));
+                }
+                assert!(core.power_cycle_console(false), "{attempt}");
+                let live = core.nes.as_ref().unwrap().disk_image_bytes();
+                assert_eq!(last(&live), 3, "{attempt}: the newest progress");
+                assert!(core.flush_battery_now());
+                assert_eq!(last(&std::fs::read(&path).unwrap()), 3, "{attempt}");
+            }
+        }
+    }
+
+    /// v3.8.2 (review on #838): a write under way when a session is refused is not
+    /// lost. Nothing is reported, and the game may finish it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_refused_session_reports_no_lost_disk_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut nes = Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+        // Stop inside a write: the wire is not a whole disk, and the drive turns.
+        let half = |nes: &mut Nes| {
+            let at = nes.disk_refusal();
+            let why = nes.take_last_disk_save_refusal();
+            nes.set_disk_refusal(at);
+            why.is_some()
+        };
+        assert!((0..4_000_000).any(|_| {
+            nes.step_instruction();
+            half(&mut nes)
+        }));
+        let pristine = *nes.rom_sha256();
+        let mut core = EmuCore::new();
+        core.set_nes(nes);
+        core.bind_fds_save(Some(pristine), Some(dir.path()));
+        let before = core.nes.as_ref().unwrap().disk_refusal();
+        assert!(!core.start_sandboxed_session(|_| false));
+        assert_eq!(core.nes.as_ref().unwrap().disk_refusal(), before);
+        assert!(half(core.nes.as_mut().unwrap()), "still to be told");
     }
 
     /// v3.8.2: a disk save that must be left as it is (`FdsBoot::keep_save`) is not

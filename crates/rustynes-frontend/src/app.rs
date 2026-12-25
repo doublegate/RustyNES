@@ -8950,6 +8950,8 @@ impl App {
                 return;
             }
         }
+        // v3.8.2: the session may begin inside this tick.
+        let before = connecting.then(|| emu.before_session());
         let Some(nes) = emu.nes.as_mut() else {
             return;
         };
@@ -8957,8 +8959,10 @@ impl App {
         // never applies under netplay.
         crate::emu::force_stock_timing(nes);
         let tick = self.netplay.tick(nes, local);
-        if connecting && self.netplay.phase() == crate::netplay_ui::NetplayPhase::InGame {
-            emu.release_battery_for_session();
+        if let Some(before) = before
+            && self.netplay.phase() == crate::netplay_ui::NetplayPhase::InGame
+        {
+            emu.release_battery_for_session(before);
         }
         let Some(nes) = emu.nes.as_mut() else {
             return;
@@ -9074,7 +9078,7 @@ impl App {
         // before the RAM was cleared leaves the player's save alone, and saving
         // has to go on.
         if driver.has_cleared_ram() && !had_cleared_ram {
-            emu.release_battery_for_session();
+            emu.release_battery_for_session(crate::emu::BeforeSession::default());
             // Not "was a save bound": after a movie, or a session before this one
             // on the same console, none is, and the player's is as far away.
             self.netplay_holds_save |= emu
@@ -15504,12 +15508,12 @@ mod tests {
             (
                 "produce_one_frame_netplay",
                 "if !emu.flush_battery_now() {",
-                "emu.release_battery_for_session()",
+                "emu.release_battery_for_session(",
             ),
             (
                 "produce_one_frame_browser_netplay",
                 "SaveGate::GiveUp => {",
-                "emu.release_battery_for_session()",
+                "emu.release_battery_for_session(",
             ),
         ] {
             let body = production.split(&format!("fn {tick}(")).nth(1).expect(tick);
@@ -16029,7 +16033,7 @@ mod tests {
                 "netplay_save_wait.tick(stored, ",
                 "driver.tick(nes, local)",
                 "if driver.has_cleared_ram() && !had_cleared_ram {",
-                "emu.release_battery_for_session()",
+                "emu.release_battery_for_session(",
                 "self.netplay_holds_save |= ",
             ],
         );
