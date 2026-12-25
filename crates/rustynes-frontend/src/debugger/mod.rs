@@ -149,6 +149,7 @@ mod memory_panel;
 // v3.7.0 — the live-patch recorder state the app pushes to the ROM views.
 pub use memory_panel::RomPatchInfo;
 pub use recordings::LogNeeds;
+use recordings::LogSwitches;
 mod netplay_panel;
 mod nsf_panel;
 mod oam_panel;
@@ -748,15 +749,15 @@ pub struct DebuggerOverlay {
     visible: bool,
     /// Per-panel "open" flags.
     show_cpu: bool,
-    /// The core's per-frame logs as the last [`Self::pump_watchpoints`] set them
-    /// (v3.8.2; before, only whether any was on).
+    /// The core's per-frame logs as [`Self::switch_logs`] last set them (v3.8.2;
+    /// before, only whether any was on).
     ///
     /// Load-bearing for [`Self::wants_emu_pump`]. The pump does not only read
     /// the emulator, it also *disarms* logs nothing wants any more — so "no
     /// consumer wants anything" is not by itself sufficient to skip it: the
     /// core could be left logging forever. While this differs from what is
     /// wanted, a pass is owed.
-    logs: LogNeeds,
+    logs: LogSwitches,
     /// v3.8.2 — which windows with a recording were open when it was last settled.
     recordings: recordings::Recordings,
     show_ppu: bool,
@@ -1133,7 +1134,7 @@ impl DebuggerOverlay {
             // (`~`) just shows the toolbar; the user opens the panels they want
             // via the CPU/PPU/OAM/APU/Memory checkboxes.
             show_cpu: false,
-            logs: LogNeeds::default(),
+            logs: LogSwitches::default(),
             recordings: recordings::Recordings::default(),
             show_ppu: false,
             show_oam: false,
@@ -2044,13 +2045,13 @@ impl DebuggerOverlay {
         let own = self.log_needs();
         self.recordings.owed(self.open_recordings())
             || own != LogNeeds::default()
-            || own.or(script) != self.logs
+            || self.logs.owed(own.or(script))
             || self.callstack.step_pending()
             || self.profiling()
     }
 
     /// v3.8.2 — the per-frame logs the debugger's open windows and a pending step
-    /// need. Whoever else switches the logs (`App::pump_scripts`) adds these.
+    /// need.
     #[must_use]
     pub fn log_needs(&self) -> LogNeeds {
         LogNeeds {
@@ -2144,8 +2145,15 @@ impl DebuggerOverlay {
         // the execution or interrupt log off, because another might want it: a CPU
         // window opened once left both on, and with them this pump, for the rest
         // of the session (v3.8.2).
-        self.logs = self.log_needs().or(script);
-        self.logs.apply(nes);
+        self.switch_logs(nes, script);
+    }
+
+    /// Switch the core's per-frame logs to what the debugger's windows and a running
+    /// script need, and remember it: a later [`Self::wants_emu_pump`] compares. For
+    /// this overlay's pump and for `App::pump_scripts`, which used to switch them
+    /// past it; a script that was then unloaded could leave a log on for good.
+    pub fn switch_logs(&mut self, nes: &mut Nes, script: LogNeeds) {
+        self.logs.set(self.log_needs().or(script), nes);
     }
 
     /// v1.7.0 "Forge" Workstream C (C1) — whether a debugger step request

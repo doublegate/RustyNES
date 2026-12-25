@@ -239,7 +239,7 @@ local both_args=() feat_args=()
 local baseline="ab_ref_${set_name}"
 echo
 echo "==> SET ${set_name}"
-if [[ -z "${FEATURES}" ]] && ! grep -qxF "name = \"${BENCH_TARGET}\"" "${work}/base/crates/${BENCH_PACKAGE}/Cargo.toml"; then
+if [[ -z "${FEATURES}" ]] && ! grep -sqxF "name = \"${BENCH_TARGET}\"" "${work}/base/crates/${BENCH_PACKAGE}/Cargo.toml"; then
     echo "    NOT MEASURED: ${base_sha:0:12} has no bench '${BENCH_TARGET}' in ${BENCH_PACKAGE}."
     return 0
 fi

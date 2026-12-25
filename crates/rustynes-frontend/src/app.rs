@@ -7191,10 +7191,6 @@ impl App {
         // path does NOT clear the latch), so the check never perturbs the
         // deterministic run.
         let mut sprite0_hit_frame: Option<usize> = None;
-        let debugger_logs = self
-            .debugger
-            .as_ref()
-            .map_or_default(DebuggerOverlay::log_needs);
         {
             let mut guard = self.emu.lock_timed(lock_wait);
             // Read the movie flags before the `nes` borrow — a `MutexGuard`
@@ -7215,7 +7211,13 @@ impl App {
             //
             // v3.8.2 — with what the debugger's windows need of the same logs: a
             // script without an onExec used to switch the Watch window's off.
-            Self::script_log_needs(engine).or(debugger_logs).apply(nes);
+            let script_logs = Self::script_log_needs(engine);
+            // The overlay comes with the window, before the first redraw and so before
+            // this, and stays. Without it nobody would switch a log off again, so none
+            // is switched on.
+            if let Some(debugger) = self.debugger.as_mut() {
+                debugger.switch_logs(nes, script_logs);
+            }
             if let Err(e) = engine.on_frame(nes) {
                 err = Some(e.to_string());
             }
@@ -11732,8 +11734,11 @@ impl App {
                     wake,
                 );
             }
+            if !is_unsettled() {
+                continue;
+            }
             if let Some(debugger) = self.debugger.as_mut() {
-                settled |= is_unsettled();
+                settled = true;
                 let mut emu = self.emu.lock();
                 settle(&mut debugger.panels(&mut self.config, emu.nes.as_mut()));
             } else {
