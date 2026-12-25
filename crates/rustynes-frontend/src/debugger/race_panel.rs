@@ -894,7 +894,6 @@ mod tests {
         assert!(drawn(v).contains("Kept runs"));
     }
 
-    #[cfg(feature = "race-online")]
     /// An answer is taken as soon as the pass is over; anything else waits for the tick.
     #[test]
     fn only_an_answer_is_taken_early() {
@@ -913,6 +912,7 @@ mod tests {
         assert_eq!(taken(RaceRequest::Record), None);
     }
 
+    #[cfg(feature = "race-online")]
     #[test]
     fn a_board_says_its_times_are_not_checked() {
         let mut v = ready();

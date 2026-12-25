@@ -117,6 +117,11 @@ impl RaceUi {
                 if self.map.as_ref().is_none_or(|m| m.is_found()) {
                     self.map = map;
                 }
+                if self.map.as_ref().is_some_and(|m| !m.is_found()) {
+                    // The player has a map of their own, put there meanwhile: there is
+                    // nothing left to look for or to ask.
+                    self.find.stop();
+                }
             }
             Err(e) => self.message = format!("The ghost map was refused: {e}"),
         }
@@ -357,8 +362,9 @@ impl App {
         };
         let rom = self.rom_bytes.as_slice().into();
         let refused = self.race_ui.find.refused.clone();
+        let search = Finder::start(rom, run, known, refused, wake)?;
         self.race_ui.find.asking = None;
-        self.race_ui.find.search = Some(Finder::start(rom, run, known, refused, wake)?);
+        self.race_ui.find.search = Some(search);
         self.race_ui.message.clear();
         Ok(())
     }
@@ -624,6 +630,25 @@ mod tests {
         store.drop_found_map(&ROM).expect("ours");
         other.read_map(&store, &ROM);
         assert_eq!((other.map, other.find.saved), (None, None));
+    }
+
+    /// The player put a map of their own in the folder while a question was open, and
+    /// loaded the game again: the question is over, as when they load one by hand.
+    #[test]
+    fn a_map_of_the_players_own_ends_the_question() {
+        let (dir, store, mut ui) = asked();
+        ui.read_map(&store, &ROM);
+        assert!(ui.find.asking.is_some(), "nothing new");
+        let text = GhostMap::of_player(ROM, vec![part(0x50, 1)])
+            .to_toml()
+            .expect("ours");
+        let maps = dir.path().join("ghost-maps");
+        std::fs::create_dir_all(&maps).expect("made");
+        std::fs::write(maps.join(format!("{}.toml", hex::encode(ROM))), text).expect("written");
+        ui.read_map(&store, &ROM);
+        assert!(ui.map.as_ref().is_some_and(|m| !m.is_found()));
+        assert!(ui.find.asking.is_none() && ui.find.search.is_none());
+        assert!(!matches!(ui.find_view(true), FindView::Asking { .. }));
     }
 
     /// Runs that are there and cannot be read are not runs still to be recorded.

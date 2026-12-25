@@ -427,6 +427,7 @@ fn play_through(
     // Frames known to play back as they were recorded, and those that a checkpoint has
     // said so of.
     let (mut good, mut confirmed) = (plan.end, 0);
+    let mut crashed = false;
     for (f, input) in run.movie.frames[..plan.end].iter().enumerate() {
         job.step()?;
         if plan.is_test(f) {
@@ -440,6 +441,7 @@ fn play_through(
         let tall = nes.ppu_snapshot().sprite_size_16;
         let Some(mut shot) = run_one(&mut nes, input, &mut audio) else {
             good = f;
+            crashed = true;
             break;
         };
         shot.camera = way.follow(shot.camera);
@@ -465,9 +467,11 @@ fn play_through(
         }
     }
     if good < plan.first + SHORTEST {
-        return Err(
-            "The recording does not play back on this version, so it cannot be searched".into(),
-        );
+        return Err(if crashed {
+            "The game crashes in this recording before there is enough of it to search".into()
+        } else {
+            "The recording does not play back on this version, so it cannot be searched".into()
+        });
     }
     let len = good - from;
     p.play.shots.truncate(len);
@@ -825,6 +829,23 @@ mod tests {
             panic!("too little")
         };
         assert!(why.contains("does not play back"), "{why}");
+    }
+
+    /// A game that crashes is no fault of the version.
+    #[test]
+    fn a_crash_is_not_said_to_be_another_version() {
+        let rom = super::super::tests::crashing_rom(200);
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![FrameInput::default(); 400];
+        let run = GhostRun {
+            movie: Arc::new(movie),
+            record: None,
+        };
+        let Err(Stop::Why(why)) = play(&rom, &run, &Job::default(), 1) else {
+            panic!("there is nothing to search")
+        };
+        assert!(why.contains("crashes"), "{why}");
     }
 
     #[test]

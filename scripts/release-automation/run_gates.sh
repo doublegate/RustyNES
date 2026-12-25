@@ -94,6 +94,7 @@ gate clippy-ppu-phi2-pst cargo clippy -p rustynes-ppu --all-targets --features p
 gate clippy-frontend-scripting cargo clippy -p rustynes-frontend --all-targets --features scripting -- -D warnings
 gate clippy-frontend-scripting-hdpack cargo clippy -p rustynes-frontend --all-targets --features scripting,hd-pack -- -D warnings
 gate clippy-frontend-ra cargo clippy -p rustynes-frontend --all-targets --features retroachievements -- -D warnings
+gate clippy-frontend-no-race-online cargo clippy -p rustynes-frontend --all-targets --no-default-features --features wasm-winit,emu-thread,help-tui,gpu-timing -- -D warnings
 gate clippy-frontend-full cargo clippy -p rustynes-frontend --all-targets --features full -- -D warnings
 gate clippy-mappers-noaudio cargo clippy -p rustynes-mappers --no-default-features --all-targets -- -D warnings
 gate clippy-harness-commercial cargo clippy -p rustynes-test-harness --all-targets --features commercial-roms,debug-hooks -- -D warnings

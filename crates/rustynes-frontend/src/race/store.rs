@@ -392,7 +392,7 @@ impl RaceStore {
         }
         let mut kept: Vec<(std::time::SystemTime, PathBuf)> = before
             .into_iter()
-            .filter(|p| *p != path && is_ours(p, MAX_CHALLENGE_BYTES))
+            .filter(|p| *p != path && is_ours(p, MAX_CHALLENGE_BYTES).unwrap_or(false))
             .map(|p| {
                 let at = std::fs::metadata(&p).and_then(|m| m.modified());
                 (at.unwrap_or(std::time::UNIX_EPOCH), p)
@@ -432,11 +432,13 @@ impl RaceStore {
             return Ok(None);
         }
         let map = load_map(&path, rom_sha256)?;
-        Ok(Some(if is_ours(&path, MAX_MAP_BYTES) {
-            map.into_found()
-        } else {
-            map
-        }))
+        Ok(Some(
+            if is_ours(&path, MAX_MAP_BYTES).map_err(|e| e.to_string())? {
+                map.into_found()
+            } else {
+                map
+            },
+        ))
     }
 
     /// Keep `map`, made from the player's answer, as the game's ghost map, in place of
@@ -503,18 +505,12 @@ impl RaceStore {
         crate::after_ui::not_in_a_pass("a ghost map was removed");
         let path = self.map_path(rom_sha256);
         let say = |what, e: std::io::Error| format!("cannot {what} {}: {e}", path.display());
-        match std::fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(say("read", e)),
-            // No link, folder or file of that size is the store's.
-            Ok(m) if !m.is_file() || m.len() > MAX_MAP_BYTES => return Ok(()),
-            Ok(_) => {}
+        match is_ours(&path, MAX_MAP_BYTES) {
+            Ok(true) => std::fs::remove_file(&path).map_err(|e| say("remove", e)),
+            Ok(false) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(say("read", e)),
         }
-        std::fs::File::open(&path).map_err(|e| say("read", e))?;
-        if !is_ours(&path, MAX_MAP_BYTES) {
-            return Ok(());
-        }
-        std::fs::remove_file(&path).map_err(|e| say("remove", e))
     }
 
     fn map_path(&self, rom_sha256: &[u8; 32]) -> PathBuf {
@@ -613,13 +609,22 @@ fn is_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
-/// Whether the file at `path` is as this store wrote it.
-fn is_ours(path: &Path, limit: u64) -> bool {
-    is_file(path)
-        && text(path, limit).is_ok_and(|t| {
-            t.split_once('\n')
-                .is_some_and(|(first, body)| first == mark(path, body))
-        })
+/// Whether the file at `path` is as this store wrote it. No link, folder, file over
+/// `limit` or file that is not text is.
+///
+/// # Errors
+///
+/// It is not there, or cannot be read, so that nothing says whose it is.
+fn is_ours(path: &Path, limit: u64) -> std::io::Result<bool> {
+    let m = std::fs::symlink_metadata(path)?;
+    if !m.is_file() || m.len() > limit {
+        return Ok(false);
+    }
+    let bytes = crate::bounded_read::read_limited(path, limit)?;
+    Ok(std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|t| t.split_once('\n'))
+        .is_some_and(|(first, body)| first == mark(path, body)))
 }
 
 /// Whether `path` may be written: nothing is there, or the store's own.
@@ -628,9 +633,9 @@ fn is_ours(path: &Path, limit: u64) -> bool {
 ///
 /// Anything else is there, which may be the player's.
 fn clear_way(path: &Path, limit: u64) -> Result<(), String> {
-    match std::fs::symlink_metadata(path) {
+    match is_ours(path, limit) {
+        Ok(true) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Ok(_) if is_ours(path, limit) => Ok(()),
         _ => Err(format!("{} is in the way", path.display())),
     }
 }
@@ -675,7 +680,10 @@ fn drop_lone_records(dir: &Path) {
         let gone = std::fs::symlink_metadata(dir.join(&run))
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         let record = dir.join(name);
-        if gone && RunName::parse(&run).is_some() && is_ours(&record, MAX_RECORD_BYTES) {
+        if gone
+            && RunName::parse(&run).is_some()
+            && is_ours(&record, MAX_RECORD_BYTES).unwrap_or(false)
+        {
             let _ = std::fs::remove_file(record);
         }
     }
@@ -687,7 +695,7 @@ fn drop_lone_records(dir: &Path) {
 pub(super) fn drop_run(path: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) {
     let beside = record_path(path);
     let ours = is_file(path)
-        && is_ours(&beside, MAX_RECORD_BYTES)
+        && is_ours(&beside, MAX_RECORD_BYTES).unwrap_or(false)
         && load_run(path).is_ok_and(|run| run.record.is_some());
     if ours && remove(path).is_ok() {
         let _ = remove(&beside);
@@ -954,6 +962,33 @@ mod tests {
         keep(&store, &map(1, 1)).expect("small");
         store.drop_found_map(&ROM).expect("ours");
         assert_eq!(store.map(&ROM), Ok(None));
+    }
+
+    /// Only a file as this store wrote it is its own: not one that is no text, nor a link
+    /// to one that is. Neither is an error, and both stay.
+    #[test]
+    fn what_is_no_text_or_a_link_is_the_players() {
+        let (dir, store) = store();
+        keep(&store, &map(1, 1)).expect("saved");
+        let path = store.map_path(&ROM);
+        let ours = std::fs::read(&path).expect("there");
+        let mut bytes = ours.clone();
+        bytes.push(0xFF);
+        std::fs::write(&path, &bytes).expect("written");
+        store.drop_found_map(&ROM).expect("not an error");
+        assert_eq!(std::fs::read(&path).expect("it stays"), bytes);
+        assert!(clear_way(&path, MAX_MAP_BYTES).is_err());
+        #[cfg(unix)]
+        {
+            let real = dir.path().join("real");
+            std::fs::write(&real, &ours).expect("written");
+            std::fs::remove_file(&path).expect("removed");
+            std::os::unix::fs::symlink(&real, &path).expect("linked");
+            store.drop_found_map(&ROM).expect("not an error");
+            assert_eq!(std::fs::read(&path).expect("it stays"), ours);
+            assert!(clear_way(&path, MAX_MAP_BYTES).is_err());
+        }
+        drop(dir);
     }
 
     /// Not being able to look is not the same as there being nothing.

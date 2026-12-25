@@ -146,12 +146,13 @@ impl Play {
     }
 
     /// Whether it is what the search reads: whole RAM in every shot, sprites of the 64
-    /// slots, and tests at frames that are there. [`super::find`] makes no other;
+    /// slots, and tests and a first frame that are there. [`super::find`] makes no other;
     /// a [`Play`] from anywhere else is asked first.
     #[must_use]
     pub fn is_sound(&self) -> bool {
         let ends = self.tests.iter().flat_map(|t| &t.ends);
-        self.tests.iter().all(|t| t.at < self.shots.len())
+        self.first <= self.shots.len()
+            && self.tests.iter().all(|t| t.at < self.shots.len())
             && (self.shots.iter().chain(ends))
                 .all(|s| s.ram.len() == RAM && s.sprites.iter().all(|q| q.slot < 64))
     }
@@ -186,6 +187,7 @@ fn read(ram: &[u8], (at, form, _): Read) -> u8 {
 }
 
 /// The addresses of the low and the high byte: odd forms have the low one first.
+/// After $07FF comes $0000, as on the console: work RAM is there again from $0800.
 const fn word_at(at: usize, form: u8) -> (usize, usize) {
     let next = (at + 1) % RAM;
     if form % 2 == 1 {
@@ -873,7 +875,8 @@ fn most_telling(kinds: impl Iterator<Item = (Kind, Mark, u32)>) -> BTreeMap<Kind
     kinds.into_iter().map(|(k, m, _)| (k, m)).collect()
 }
 
-/// What `parts` mark in each frame of `play`, looking only back: what a race draws.
+/// What `parts` mark in each frame of `play`, looking only back: what a race draws. Of
+/// more than [`super::player::MAX_PARTS`] the first ones count, as in a race.
 #[must_use]
 pub fn marks(play: &Play, parts: &[Part]) -> Vec<u64> {
     let mut follower = Follower::default();
@@ -1370,7 +1373,8 @@ mod tests {
     fn a_play_that_is_not_sound_has_nobody_in_it() {
         let good = play(Game::default());
         assert!(good.is_sound() && Play::default().is_sound());
-        let spoil: [fn(&mut Play); 4] = [
+        let spoil: [fn(&mut Play); 5] = [
+            |p| p.first = p.shots.len() + 1,
             |p| p.shots[3].ram = vec![0; RAM - 1].into(),
             |p| p.shots[3].sprites[0].slot = 64,
             |p| p.tests[2].ends[5].ram = vec![0; 5].into(),

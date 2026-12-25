@@ -360,8 +360,9 @@ impl GhostMap {
         })
     }
 
-    /// The map of a game whose player `RustyNES` found and the player confirmed: at
-    /// least one of `parts`, or the store does not keep it.
+    /// The map of a game whose player `RustyNES` found and the player confirmed: 1 to
+    /// [`MAX_PARTS`] `parts`, as [`player::add`] keeps them. The store keeps no other,
+    /// and of more than that a race would look at the first ones only.
     #[must_use]
     pub fn of_player(rom_sha256: [u8; 32], parts: Vec<Part>) -> Self {
         let mut map = Self::fallback();
@@ -382,7 +383,7 @@ impl GhostMap {
         else {
             return None;
         };
-        if parts.is_empty() {
+        if !(1..=MAX_PARTS).contains(&parts.len()) {
             // It would not load again.
             return None;
         }
@@ -727,6 +728,10 @@ mod tests {
         let made = GhostMap::of_player(sha, parts);
         assert!(made.draws() && !made.is_fallback() && made.is_found());
         assert_eq!(GhostMap::of_player(sha, vec![]).to_toml(), None, "nobody");
+        for (n, is_kept) in [(MAX_PARTS, true), (MAX_PARTS + 1, false)] {
+            let many = GhostMap::of_player(sha, vec![made.parts()[0].clone(); n]);
+            assert_eq!(many.to_toml().is_some(), is_kept, "{n} parts");
+        }
         let text = made.to_toml().expect("RustyNES's own");
         let read = GhostMap::parse_for(&text, &sha).expect(&text);
         assert!(!read.is_found(), "a file does not say whose it is");

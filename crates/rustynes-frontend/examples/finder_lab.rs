@@ -323,13 +323,15 @@ mod lab {
 
     /// The first bytes of a recording file. It is read only by the version of this tool
     /// that wrote it: record again after a change to what is recorded.
-    const MAGIC: &[u8; 8] = b"RNFIND01";
+    const MAGIC: &[u8; 8] = b"RNFIND02";
 
     fn pack(p: &Played, rom: &[u8; 32]) -> Vec<u8> {
         fn shot(out: &mut Vec<u8>, s: &Shot) {
-            let (x, y) = s.camera.unwrap_or((-1, -1));
-            out.extend((x as i16).to_le_bytes());
-            out.extend((y as i16).to_le_bytes());
+            // Followed over the seams of the scroll, so it may be negative or large.
+            let (x, y) = s.camera.unwrap_or_default();
+            out.push(u8::from(s.camera.is_some()));
+            out.extend(x.to_le_bytes());
+            out.extend(y.to_le_bytes());
             out.push(s.sprites.len() as u8);
             for q in &s.sprites {
                 out.extend([q.x, q.y, q.tile, q.attr, q.slot]);
@@ -379,12 +381,13 @@ mod lab {
         }
 
         fn shot(&mut self) -> Done<Shot> {
-            let x = i32::from(i16::from_le_bytes(self.array()?));
-            let y = i32::from(i16::from_le_bytes(self.array()?));
+            let [has_camera] = self.array()?;
+            let x = i32::from_le_bytes(self.array()?);
+            let y = i32::from_le_bytes(self.array()?);
             let [n] = self.array()?;
             let sprites = self.take(usize::from(n) * 5)?.chunks(5);
             Ok(Shot {
-                camera: (x >= 0).then_some((x, y)),
+                camera: (has_camera != 0).then_some((x, y)),
                 sprites: sprites
                     .map(|q| Sprite {
                         x: q[0],
@@ -461,8 +464,12 @@ mod lab {
                 shot(None, 0),
                 shot(Some((511, 479)), 64),
                 shot(Some((0, 0)), 5),
+                // Left of and above where it began, and further than 16 bits.
+                shot(Some((-1, -1)), 1),
+                shot(Some((-70_000, 3)), 1),
+                shot(Some((3, 70_000)), 1),
             ];
-            let ends = std::array::from_fn(|i| shot(Some((i as i32, 9)), i as u8));
+            let ends = std::array::from_fn(|i| shot(Some((i as i32 - 3, -9)), i as u8));
             Played {
                 play: Play {
                     shots,
@@ -470,7 +477,7 @@ mod lab {
                     tests: vec![Test { at: 2, ends }],
                 },
                 from: 880,
-                tall: vec![true, false, true],
+                tall: vec![true, false, true, false, false, true],
                 pictures: vec![(1, vec![5; PICTURE.0 * PICTURE.1 * 3].into())],
             }
         }
@@ -486,7 +493,7 @@ mod lab {
                 assert!(unpack(&bytes[..n]).is_err(), "{n} bytes");
             }
             let mut p = played();
-            p.play.tests[0].at = 3;
+            p.play.tests[0].at = 6;
             assert!(unpack(&pack(&p, &[9; 32])).is_err(), "a test past the end");
         }
 

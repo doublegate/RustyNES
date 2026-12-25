@@ -2440,7 +2440,7 @@ mod tests {
 
     /// A game that sets RAM $10 to 1 and runs into a JAM at once, part-way through
     /// a frame some `spin` times 256 loops after power-on.
-    fn crashing_rom(spin: u8) -> Arc<[u8]> {
+    pub(super) fn crashing_rom(spin: u8) -> Arc<[u8]> {
         let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
         let mut prg = vec![0xEAu8; 0x4000];
         prg[..12].copy_from_slice(&[

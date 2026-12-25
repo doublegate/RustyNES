@@ -17,6 +17,11 @@ set -euo pipefail
 # An empty folder is no recordings, and not one called '*.rec'.
 shopt -s nullglob
 
+if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 403)); then
+  echo "finder-lab: needs Bash 4.3 or later, this is $BASH_VERSION" >&2
+  exit 2
+fi
+
 usage() {
   sed -n '3,17p' "$0" | cut -c3-
   exit 2
@@ -74,7 +79,7 @@ leave_out() {
 results() {
   local out=$1 n failed=0
   wait
-  # An empty array is an unset one to Bash before 4.4.
+  # An empty array is an unset one to Bash 4.3.
   for n in ${ran[@]+"${ran[@]}"}; do
     cat "$out/$n.txt"
     if [ -e "$out/$n.failed" ]; then
