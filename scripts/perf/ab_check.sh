@@ -63,8 +63,10 @@
 # contain it. The frontend set is the slow one: two builds of the whole program
 # with the release profile, a quarter of an hour each or more.
 #
-# `--set` picks one. `--bench` alone measures the sets whose bench has such rows:
-# `frontend` for its own, `core` and `shipped` for `full_frame`'s. Any of `--package`, `--target`, `--features` and
+# `--set` picks one. `--bench FILTER` alone measures the sets that have a row the
+# filter (criterion's: a regular expression, anywhere in the name) matches; one
+# that matches no row anywhere is refused, and a set that ran none is an error, not
+# a silent success. Any of `--package`, `--target`, `--features` and
 # `--both-features` describes a single measurement of its own, as before.
 #
 # CPU pinning (`taskset`) is applied when available: measured on this project's
@@ -133,11 +135,29 @@ if [[ -n "${SET}" && "${OWN}" == 1 ]]; then
     echo "--set names a whole measurement; it does not go with --package, --target, --features or --both-features" >&2
     exit 2
 fi
+# The rows of a set, as criterion names them, read from the bench that has them.
+set_rows() {
+    local prefix="" bench=crates/rustynes-core/benches/full_frame.rs
+    if [[ "$1" == frontend ]]; then
+        prefix="frontend/"
+        bench=crates/rustynes-frontend/benches/frame_turn.rs
+    fi
+    sed -nE "s|.*bench_function\\(\"([^\"]+)\".*|${prefix}\\1|p" "${bench}"
+}
+SETS=()
 case "${SET}" in
     "") if [[ "${OWN}" == 1 ]]; then SETS=(own); elif [[ -z "${BENCH_FILTER}" ]]; then SETS=(core shipped frontend)
-        # A filter names rows of one bench. Do not spend half an hour building the other.
-        elif [[ "${BENCH_FILTER}" =~ frontend|turn_|race_ ]]; then SETS=(frontend)
-        else SETS=(core shipped); fi ;;
+        else
+            # Do not spend half an hour building a bench without such a row.
+            for name in core shipped frontend; do
+                if grep -qE -- "${BENCH_FILTER}" <<<"$(set_rows "${name}")"; then SETS+=("${name}"); fi
+            done
+            if [[ ${#SETS[@]} == 0 ]]; then
+                echo "FAIL: --bench '${BENCH_FILTER}' matches no row of any set; nothing was measured. The rows:" >&2
+                { set_rows core; set_rows frontend; } | sed 's/^/    /' >&2
+                exit 2
+            fi
+        fi ;;
     core|shipped|frontend) SETS=("${SET}") ;;
     *) echo "unknown set: ${SET} (core, shipped or frontend)" >&2; exit 2 ;;
 esac
@@ -239,7 +259,7 @@ echo
 if [[ -n "${FEATURES}" ]]; then
     echo "==> Benching reference (flag off)"
     "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
-        "${bench_args[@]}" --save-baseline "${baseline}" >/dev/null
+        "${bench_args[@]}" --save-baseline "${baseline}" > "${work}/reference.out"
 else
     echo "==> Benching reference (${base_sha:0:12}) in a throwaway worktree"
     (
@@ -247,7 +267,12 @@ else
         CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
             "${PIN[@]}" cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" -- \
             "${bench_args[@]}" --save-baseline "${baseline}"
-    ) >/dev/null
+    ) > "${work}/reference.out"
+fi
+# Criterion is content with a filter that matches nothing.
+if ! grep -q "time:" "${work}/reference.out"; then
+    echo "FAIL: ${set_name}: no row matches '${BENCH_FILTER}'; nothing was measured." >&2
+    exit 2
 fi
 
 # ---- Candidate side, compared against it ----------------------------------

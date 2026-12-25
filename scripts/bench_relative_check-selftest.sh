@@ -74,9 +74,12 @@ case "${name}" in
     relgate_head_*) ns="${STUB_HEAD_FIRST_NS}" ;;
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
-# STUB_ONLY=SET: only that build of the head is the slow one.
+# STUB_ONLY=SET: only that build of the head is the slow one; STUB_ONLY_RETRY=SET:
+# another one on the rerun.
+only="${STUB_ONLY:-}"
+[[ "${name}" != *_retry ]] || only="${STUB_ONLY_RETRY:-${only}}"
 case "${name}" in
-    relgate_head_"${STUB_ONLY:-}"*) ;;
+    relgate_head_"${only}"*) ;;
     *) ns=4000000 ;;
 esac
 case "${name}" in
@@ -306,7 +309,7 @@ sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "FAIL: frontend:frontend/t
 sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
 # A base from before the frontend had the bench: said, and the rest compared.
 sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
-    "NOTE: frontend: the base has no bench 'frame_turn'" \
+    "::warning title=Relative frame-time gate::PARTIAL: frontend: the base has no bench 'frame_turn'" \
     "rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;"
 # One slow first run of `core`, a quiet rerun of it, and noise on another set: the
 # noise is not on the row on trial, so the rerun clears it. Noise on that row does not.
@@ -332,6 +335,32 @@ noise_case() {
 }
 noise_case noise_on_another_row_does_not_undo_a_rerun frontend 0 "the rerun of both commits passed"
 noise_case noise_on_the_row_on_trial_does core 1 "the rerun of both commits was too noisy to decide"
+# A row that is slow on the rerun alone was not slow on both: reported, and no
+# failure. One that is slow on both fails whatever else the rerun finds.
+other_row_case() {
+    local name="$1" retry_only="$2" want_rc="$3" want_text="$4" rc
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.summary"
+    set +e
+    env BENCH_SETS="core frontend" STUB_ONLY=core STUB_ONLY_RETRY="${retry_only}" \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=5000000 STUB_HEAD_RETRY_NS=5000000 \
+        GITHUB_STEP_SUMMARY="${scratch}/${name}.summary" \
+        bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out"; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out"
+        fail=$((fail + 1))
+    fi
+}
+other_row_case slow_on_the_rerun_alone_is_no_failure frontend 0 \
+    "::warning title=Relative frame-time gate::only the rerun read frontend:frontend/turn_plain +25.00%, frontend:"
+other_row_case slow_on_both_fails core 1 "and the rerun of both commits failed too"
 if BENCH_SETS="core nonsense" bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/sets.out" 2>&1; then
     echo "FAIL an_unknown_set_is_refused"; fail=$((fail + 1))
 else

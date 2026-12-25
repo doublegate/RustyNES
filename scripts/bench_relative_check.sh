@@ -120,7 +120,12 @@
 # the same commit read -0.47 %: one slow first A/B on a quiet-looking runner,
 # not a regression. A real regression is slow on every A/B, so a bench over
 # the limit now triggers exactly ONE more A/B of both commits (base first,
-# then head, as before), and only that second A/B decides. A pass on the
+# then head, as before), and a row fails the gate only when it is over the limit
+# on BOTH (v3.8.2; the header said so before, but a row that had passed the first
+# A/B and was slow on the rerun alone failed it too: with six more rows the same
+# single slow run the rerun exists for). Such a row is reported as a warning. The
+# price: a regression that one A/B misses, being near the limit, can pass, as it
+# could without the rerun. A pass on the
 # rerun is reported, never silent: a NOTE in the log, a `::warning::`
 # annotation and a line in the step summary, naming the bench and its first
 # delta. The rerun is not a second chance for a noisy host either: only a
@@ -321,13 +326,18 @@ check_two_builds() {
 # The sets both commits have, in order, with their binaries. A base from before a
 # bench existed has nothing to compare: that set is left out, and the log says so.
 RUN_SETS=()
+NOT_COMPARED=()
 BASE_EXES=()
 HEAD_EXES=()
 BENCH_IDS=()
 for bench_set in "${SETS[@]}"; do
     read -r package bench _ _ <<<"$(set_line "${bench_set}")"
     if ! grep -qxF "name = \"${bench}\"" "${work_dir}/base/crates/${package}/Cargo.toml"; then
-        echo "NOTE: ${bench_set}: the base has no bench '${bench}' in ${package}, so nothing compares it."
+        note="${bench_set}: the base has no bench '${bench}' in ${package}, so nothing compares it"
+        echo "NOTE: ${note}."
+        echo "::warning title=Relative frame-time gate::PARTIAL: ${note}"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate, PARTIAL: ${note}." >> "${GITHUB_STEP_SUMMARY}"
+        NOT_COMPARED+=("${bench_set}")
         continue
     fi
     echo "==> Building ${bench_set}: BASE (${base_sha:0:12})"
@@ -521,9 +531,27 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     first_list="$(IFS=,; echo "${first_failed[*]+"${first_failed[*]}"}")"
     first_list="${first_list//,/, }"
     echo "==> First A/B over the limit (${first_list}); benching both commits once more."
-    echo "    Only the second A/B decides: a real regression is slow on both."
+    echo "    A row fails only if it is over the limit on both: a real regression is."
     bench_both "_retry"
     compare_ab "_retry"
+    # Of what the rerun found too slow, only what the first A/B did too counts. A
+    # missing estimate fails whatever the rows say.
+    again=()
+    only_now=()
+    for now in ${failed[@]+"${failed[@]}"}; do
+        known=0
+        for was in ${first_failed[@]+"${first_failed[@]}"}; do
+            [[ "${was%% *}" == "${now%% *}" ]] && known=1
+        done
+        if (( known )); then again+=("${now}"); else only_now+=("${now}"); fi
+    done
+    (( ${#again[@]} || missing )) || rc=0
+    if (( ${#only_now[@]} )); then
+        note="only the rerun read $(IFS=,; echo "${only_now[*]}") over the ${MAX_REGRESSION_PCT}% limit, not the first A/B"
+        echo "NOTE: ${note//,/, }: not a failure."
+        echo "::warning title=Relative frame-time gate::${note//,/, }"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note//,/, }." >> "${GITHUB_STEP_SUMMARY}"
+    fi
     # Only the rows that failed the first A/B are on trial here, so only noise on
     # one of them counts: a noisy ghost row must not turn a quiet, passing rerun of
     # another into a failure (v3.8.2; Antigravity on #835).
@@ -542,7 +570,7 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
         rc=1
         rerun_noisy=1
     elif (( rc == 0 )); then
-        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed"
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed there"
         echo "NOTE: ${note}."
         echo "::warning title=Relative frame-time gate::${note} (one slow run, not a regression)"
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -599,6 +627,9 @@ To get a real verdict, re-run on a quiet machine — or locally:
     scripts/bench_relative_check.sh ${BASE_REF}
 EOF
     exit 0
+fi
+if (( ${#NOT_COMPARED[@]} )); then
+    echo "==> PARTIAL: ${NOT_COMPARED[*]} not compared, the base has no such bench. The rest:"
 fi
 echo "==> Relative frame-time gate passed (no bench regressed beyond ${MAX_REGRESSION_PCT}%,"
 echo "    on a host quiet enough for the comparison to mean something)."

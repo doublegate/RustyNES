@@ -518,6 +518,10 @@ jobs:
       # ~2 s; no network, no benchmark.
       - name: relative frame-time gate selftest
         run: bash scripts/bench_relative_check-selftest.sh
+      # v3.8.2 (S3.2): which sets `ab_check.sh --bench FILTER` measures, and that a
+      # filter no row matches is an error. ~1 s; no network, no benchmark.
+      - name: ab_check selftest
+        run: bash scripts/perf/ab_check-selftest.sh
       # v3.8.0 (`T-HOMEBREW-HAZARDS`): the homebrew CI action's script, against
       # a stand-in for the emulator: which inputs it refuses, that a value
       # reaches the program as one argument and is never run, and what it
