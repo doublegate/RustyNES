@@ -40,7 +40,8 @@ them.
 
 A race is an ordinary recording, so it refuses what a recording refuses: loading
 a state, Reset, RAM cheats and debugger writes. It also turns off run-ahead and
-rewind until it ends. RetroAchievements hardcore does not allow ghosts.
+rewind until it ends. RetroAchievements hardcore, which is on only for a player who
+is logged in, does not allow ghosts, nor looking for your character for one.
 
 With a goal (from a ghost map or a challenge) a run ends on the frame the goal is
 reached and its time is its length. Without one, you end it yourself. A kept run

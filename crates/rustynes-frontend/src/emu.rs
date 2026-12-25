@@ -728,10 +728,6 @@ pub struct ProduceFx {
     /// Latest RA status snapshot for the debugger (refreshed per frame).
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     pub ra_status: Option<crate::debugger::CheevosStatusView>,
-    /// The RA login completed this frame — `App` persists the token and
-    /// (re-)identifies the loaded ROM.
-    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    pub ra_just_logged_in: bool,
     /// v1.1.0 beta.2 (Workstream C) — a breakpoint fired this frame at this PC.
     /// `App` pauses emulation + opens the debugger so the user can inspect.
     pub breakpoint_hit: Option<u16>,
@@ -782,7 +778,6 @@ impl ProduceFx {
             if later.ra_status.is_some() {
                 self.ra_status = later.ra_status;
             }
-            self.ra_just_logged_in |= later.ra_just_logged_in;
         }
         if later.breakpoint_hit.is_some() {
             self.breakpoint_hit = later.breakpoint_hit;
@@ -2925,7 +2920,6 @@ impl EmuCore {
                 // Not a frame of the game yet when a breakpoint stopped inside it.
                 let ran = !rewinding && fx.breakpoint_hit.is_none();
                 fx.ra_status = Some(drive_ra(self.nes.as_mut(), ra, ran));
-                fx.ra_just_logged_in = rustynes_ra::RaSession::take_just_logged_in(ra);
             }
         }
         // v1.6.0 "Studio" Workstream G — A/V recording tap. A read-only copy of

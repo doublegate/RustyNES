@@ -3968,6 +3968,46 @@ whose server call fails RETRYABLY is rescheduled and re-sent from
 
 ### Hardcore mode (v3.4.0 audit, `T-RA-HARDCORE`)
 
+**When it is in force (v3.8.2).** Hardcore protects unlocks, so it needs a login.
+The setting (`[retroachievements] hardcore`, on by default) says that the player
+wants it; the gates below ask `RaSession::hardcore_blocks`:
+
+| login | hardcore, if wanted |
+| --- | --- |
+| none | off: save states, rewind, cheats and ghost races work |
+| under way with the saved token | on, from before the first frame, so success restarts nothing |
+| under way with a typed password | off |
+| done | on, after a restart of the running game |
+| done, but the game cannot be restarted now | off until the next power-on (below) |
+| done, the server out of reach | on: the login stands and unlocks are queued |
+| refused, expired, or unanswered for 30 seconds (the request's timeout) | off, and the player is told |
+| ended with "Log out" | off |
+
+`hardcore_blocks` is rcheevos' own flag, which it reads for every unlock it
+reports. While the gates are open an unlock is therefore a casual one. Only
+`RaSession::start_hardcore` sets it, and only `App::start_ra_hardcore_if_due` calls
+that with a game running: it stops a script, lifts slowdown, hands the new inputs
+to the emulation thread, power-cycles the game (battery and disk saves are kept)
+and says so on the status line and among the unlock notices. It is asked at a login,
+at the panel's switch, at a Power Cycle and when a game is loaded.
+
+The restart would destroy a movie being recorded or played, a ghost race, a netplay
+session, a `TAStudio` project or unsaved ROM edits. Then it is not done: the game goes on as a
+casual one, the player is told, and hardcore starts at the next Power Cycle or
+game. The console's Reset does not start it, since it keeps RAM. The achievements
+window says under the tick box why hardcore is not on.
+
+A login is polled between frames, and since v3.8.2 also while the game is paused or
+there is none. A login that fails now ends: until v3.8.2 the window went on
+showing "Logging in..." for good, because the error was expected as an event that
+rcheevos does not raise for a login.
+
+Until v3.8.2 the setting alone was the rule, so a player who had never logged in
+could not load a state. Tests: `rustynes_ra::tests` (the session against a scripted
+server, `fake_server.rs`) and `app::hardcore_tests` (what is refused, what restarts
+the game, and that no unlock of a game that was casual since its last reset is sent
+as a hardcore one).
+
 The rule is one table, `crates/rustynes-ra/src/hardcore.rs`
 (`rustynes_ra::hardcore`; the frontend includes the same file by path as
 `session_policy::hardcore`, so a build without the `retroachievements` feature
@@ -3990,8 +4030,8 @@ table row by row. Desktop enforcement:
 | memory viewer / Memory Compare, the debugger inspectors, provenance / HD-pixel inspectors, Cheats, `TAStudio`, `BasicBot`, latency oracle, atlas, divergence | `DebuggerOverlay::close_hardcore_forbidden_panels`, the first statement of both panel dispatches | `debugger::tests::hardcore_closes_the_debugger_memory_cheat_and_tas_windows_first` |
 | Lua scripting | `App::load_script_from_path` refuses; `App::stop_script_for_hardcore` stops a running script at the top of `pump_scripts` | `app::tests::every_hardcore_start_site_asks_the_one_rule` |
 | movie playback / import | `App::handle_movie_play_toggle` and `handle_movie_import` refuse; `EmuCore::produce_one_frame` stops a playing movie | `emu::tests::hardcore_stops_movie_playback_and_keeps_a_recording`; the start-site shape test |
-| saved achievement progress (`ra-progress/*.rap`) | `RaSession::begin_load_game` / `set_hardcore` drop it | `rustynes_ra::tests::hardcore_never_restores_saved_progress` |
-| switching hardcore ON mid-session | `App::set_ra_hardcore`: refused while a movie or netplay owns the timeline; then stops a script, lifts slowdown, and power-cycles a running game (`do_power_cycle` ends in `rc_client_reset`, which re-enables processing) | `app::tests::switching_hardcore_on_power_cycles_a_running_game`; `rustynes_ra::tests::set_hardcore_reports_only_the_switch_on` |
+| saved achievement progress (`ra-progress/*.rap`) | `RaSession::begin_load_game` / `start_hardcore` drop it | `rustynes_ra::tests::hardcore_never_restores_saved_progress` |
+| switching hardcore ON mid-session | `App::set_ra_hardcore`: refused while the reset would destroy something (above); then `start_ra_hardcore_if_due` power-cycles a running game (`do_power_cycle` ends in `rc_client_reset`, which re-enables processing) | `app::hardcore_tests`; `app::tests::switching_hardcore_on_power_cycles_a_running_game`; `rustynes_ra::tests::start_hardcore_reports_only_the_switch_on` |
 
 The mobile bridge (`rustynes-mobile`) enforces the same table:
 `load_state`, `cheat_add_genie`, `load_script` and `movie_play` return
@@ -4001,14 +4041,17 @@ Kotlin / Swift signatures); every tick first stops playback, removes Game Genie
 codes and unloads a script (`enforce_hardcore`), and removes the codes again
 after the movie hook, which re-applies a recording's captured options
 (`drop_hardcore_codes`; a recording started in hardcore captures none).
-`ra_set_hardcore(true)` / `ra_init(true)` power-cycles the console and calls
-`rc_client_reset`, and is refused while a movie or netplay owns the timeline,
-whether or not a session exists yet: a missing session is created casual and
-then switched (until the v3.4.0 review a missing session was created directly
-in hardcore, with no check and no reset, so a casual recording ran on into
-hardcore). Both return whether hardcore is on afterwards, and both apps
+When hardcore is in force follows the table above, through the bridge's own
+`start_ra_hardcore_if_due`: `ra_init(true)` and `ra_set_hardcore(true)` say that it
+is wanted, and `ra_login_token` (a saved login), a login's success, `power_cycle` and
+`load_rom` start it, power-cycling the console. For a player who is logged in the
+switch is refused while a movie or netplay owns the timeline. Both calls return
+whether hardcore is wanted afterwards, and both apps
 reconcile their stored toggle with that value (Android's `MainActivity`, iOS's
-`RetroAchievementsModel`), so a refused switch shows casual. rcheevos' `Reset` request,
+`RetroAchievementsModel`), so a refused switch shows casual; `ra_hardcore` says
+whether it is in force. When it ends, the Game Genie codes it removed come back.
+The bridge polls RA in its frames only, so on a phone a login under way waits while
+the game is paused. rcheevos' `Reset` request,
 which the bridge answered with a soft reset and no `rc_client_reset` (so
 achievement processing stayed suspended after the player switched hardcore
 on), now does the same power cycle. Tests:
@@ -4017,7 +4060,9 @@ on), now does the same power cycle. Tests:
 `switching_hardcore_on_power_cycles_and_waits_for_a_recording`,
 `creating_a_hardcore_session_obeys_the_switch_rule`,
 `hardcore_runs_a_recording_frame_without_its_captured_codes` (and the
-v1.8.6 `hardcore_blocks_load_state_only`). Outside Rust's reach, the host apps
+v1.8.6 `hardcore_blocks_load_state_only`), and since v3.8.2
+`a_saved_login_is_hardcore_until_it_fails` and
+`a_typed_login_starts_hardcore_with_a_restart`. Outside Rust's reach, the host apps
 were searched for the rest (2026-10-16): neither app has a slowdown or a
 frame-advance control, except the iOS debugger's "Step", which advances one
 frame through the bridge's `step_frame` (the ordinary per-frame tick, which
@@ -4033,7 +4078,8 @@ hardcore honest but differs from the letter, which was left to the maintainer as
 that the refusal was not where this paragraph put it: the RA session is created
 after the controller is prepared, so `load_state` succeeded and the hardcore
 switch then power-cycled the console. The app now refuses the auto-resume itself
-when RA and hardcore are both on (`AutoResume.decide`, under JVM test) and says
+when hardcore is on and there is a saved login (`AutoResume.decide`, under JVM test;
+until v3.8.2 RA being on was enough) and says
 in one line why the game started from power-on (`docs/android.md`, "The mobile
 extras").
 

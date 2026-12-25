@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use super::{App, AppEvent, HardcoreFeature, is_fds_image, is_nsf_image};
+use crate::debugger::find_view::FindRequest;
 #[cfg(feature = "race-online")]
 use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
 use crate::debugger::race_panel::{KeptRow, RaceRequest, RaceView, fmt_time};
@@ -174,6 +175,7 @@ impl<T: Send + 'static> Worker<T> {
 }
 
 const STILL_WORKING: &str = "Still working; try again in a moment";
+const NO_HARDCORE: &str = "RetroAchievements hardcore mode allows no ghosts or challenges";
 
 /// What the program is at that a race would have to wait for.
 #[derive(Clone, Copy, Debug, Default)]
@@ -196,6 +198,11 @@ impl Busy {
     /// Why `req` is refused now, or `None`. Asked before anything is done about
     /// it: a file dialog, a replay, a request to the service.
     const fn refuses(self, req: &RaceRequest) -> Option<&'static str> {
+        // It plays a recording and reads the game's memory, for a ghost that hardcore
+        // does not allow. The answers only keep or drop a file.
+        if self.hardcore && matches!(req, RaceRequest::Find(FindRequest::Start)) {
+            return Some(NO_HARDCORE);
+        }
         if !req.leads_to_a_race() {
             return None;
         }
@@ -213,7 +220,7 @@ impl Busy {
         if self.netplay {
             Some("Leave netplay before racing")
         } else if self.hardcore {
-            Some("RetroAchievements hardcore mode allows no ghosts or challenges")
+            Some(NO_HARDCORE)
         } else if self.tastudio {
             Some("Close TAStudio before racing")
         } else if self.recording && over_recording {

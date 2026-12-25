@@ -150,6 +150,26 @@ See [Save states and rewind](./save-states-and-rewind.md) for the file
 layout and [File locations](./file-locations.md) for `<data_dir>` per
 OS.
 
+## "Load state disabled (hardcore)"
+
+You are logged in to RetroAchievements, or being logged in with the login saved
+here, and hardcore mode is on. RetroAchievements forbids loading states, rewind,
+cheats, slow motion, frame advance, the debugger, scripts and ghost races in that
+mode. To use them, open **Tools → RetroAchievements…** and untick **Hardcore
+mode**, or log out. The game goes on.
+
+- **Hardcore needs a login** (v3.8.2). Without one the ticked box changes nothing.
+  Up to v3.8.1 it blocked all of the above even for a player with no account;
+  unticking it was the way round.
+- **Hardcore restarts the game** when it starts over a running one: when you log
+  in or tick the box. Battery and disk saves are kept. If you are recording or
+  playing a movie, in a race or a netplay session, in TAStudio, or have unsaved ROM edits,
+  logging in restarts nothing, and hardcore starts at the next **Power Cycle** or
+  game. Until then your unlocks are casual ones.
+- **If the saved login fails**, or the server does not answer for about 30 seconds,
+  hardcore goes off and a notice says so. Losing the connection later does not log
+  you out: hardcore stays on and unlocks are sent when the server is back.
+
 ## "Rewind doesn't go back"
 
 Symptom: hold `F5`, nothing happens.

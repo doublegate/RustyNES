@@ -1111,6 +1111,9 @@ struct Inner {
     /// ROM re-identifies via `ra_load_game`). Native-only; the bridge is never a
     /// wasm target so it is always compiled.
     ra: Option<rustynes_ra::RaSession>,
+    /// v3.8.2 — the Game Genie codes hardcore took out of this game's console,
+    /// for when it ends.
+    hardcore_codes: Vec<String>,
     /// Active direct-IP / LAN netplay session (v1.8.6), if any. **Cleared by
     /// `load_rom`** (like `script`/`hd_pack`/movie state — a ROM swap ends any
     /// session, the same way the desktop tears down on ROM change). `None` means
@@ -1411,6 +1414,7 @@ impl NesController {
                 hd_pack: None,
                 script: None,
                 ra: None,
+                hardcore_codes: Vec::new(),
                 netplay: None,
                 netplay_error: None,
                 netplay_desync: false,
@@ -1485,6 +1489,8 @@ impl NesController {
         // cleared), and the player's correction setting on the new console.
         g.eq.revoice(sample_rate);
         extras::sync_idle_corrections(&mut g);
+        g.hardcore_codes.clear();
+        start_ra_hardcore_if_due(&mut g);
         drop(g);
         Ok(())
     }
@@ -1667,6 +1673,8 @@ impl NesController {
         }
         g.coin_frames = 0;
         g.frozen = false;
+        start_ra_hardcore_if_due(&mut g);
+        drop(g);
     }
 
     /// Encode the entire emulator state into a `.rns` save-state blob. The blob
@@ -2384,11 +2392,11 @@ impl NesController {
     /// Create (or seed) the `RetroAchievements` session with the given hardcore
     /// flag. Idempotent: if a session already exists this just sets hardcore.
     ///
-    /// v3.4.0 — creating the session in hardcore is a switch from casual
-    /// (`set_ra_hardcore`): it power-cycles the game, and is refused while a
-    /// movie or netplay owns the timeline (the session is then created
-    /// casual). Returns whether hardcore is on afterwards; the host shows
-    /// that, not the value it passed.
+    /// v3.8.2 — hardcore is only wanted until somebody logs in: call this first,
+    /// then [`Self::ra_login_token`] or [`Self::ra_login_password`], and the
+    /// login starts it (power-cycling the game). Returns whether hardcore is
+    /// wanted afterwards; the host shows that, not the value it passed, as a
+    /// switch that would have reset a movie or netplay is refused.
     pub fn ra_init(&self, hardcore: bool) -> bool {
         let mut g = self.lock();
         let on = set_ra_hardcore(&mut g, hardcore);
@@ -2420,6 +2428,8 @@ impl NesController {
         // Seed `false` (softcore default); see `ra_login_password` for the
         // rationale. An existing session keeps its hardcore flag.
         ensure_ra(&mut g, false).begin_login_token(&user, &token);
+        // v3.8.2 — the token is a saved one, so hardcore, if wanted, counts now.
+        start_ra_hardcore_if_due(&mut g);
         drop(g);
     }
 
@@ -2429,6 +2439,7 @@ impl NesController {
         if let Some(ra) = g.ra.as_mut() {
             ra.logout();
         }
+        settle_ra(&mut g);
         drop(g);
     }
 
@@ -2472,11 +2483,12 @@ impl NesController {
 
     /// Toggle hardcore mode (creating the session if needed).
     ///
-    /// v3.4.0 — switching hardcore ON resets the game (a power cycle) and is
-    /// refused while a movie or netplay owns the timeline; see
-    /// `set_ra_hardcore`. Returns whether hardcore is on afterwards (the same
-    /// value [`Self::ra_hardcore`] reads), so a refused switch reports casual
-    /// and the host reconciles its toggle with it.
+    /// v3.4.0 — for a player who is logged in, switching hardcore ON resets the
+    /// game (a power cycle) and is refused while a movie or netplay owns the
+    /// timeline; see `set_ra_hardcore`. Returns whether hardcore is wanted
+    /// afterwards, so a refused switch reports casual and the host reconciles
+    /// its toggle with it. Without a login the switch is only remembered
+    /// (v3.8.2).
     pub fn ra_set_hardcore(&self, hardcore: bool) -> bool {
         let mut g = self.lock();
         let on = set_ra_hardcore(&mut g, hardcore);
@@ -2484,12 +2496,10 @@ impl NesController {
         on
     }
 
-    /// Whether hardcore mode is enabled (false if no session exists).
+    /// Whether hardcore is in force, so that what it forbids is refused. Never
+    /// without a login (v3.8.2), whatever the host's switch says.
     pub fn ra_hardcore(&self) -> bool {
-        self.lock()
-            .ra
-            .as_ref()
-            .is_some_and(rustynes_ra::RaSession::hardcore)
+        hardcore_active(&self.lock())
     }
 
     /// Begin identifying + loading the achievement set for the loaded ROM.
@@ -3014,6 +3024,7 @@ impl NesController {
     pub fn cheat_remove_genie(&self, code: String) {
         let mut g = self.lock();
         g.nes.remove_genie_code(&code);
+        g.hardcore_codes.retain(|c| !c.eq_ignore_ascii_case(&code));
         drop(g);
     }
 
@@ -3021,6 +3032,7 @@ impl NesController {
     pub fn cheat_clear_genie(&self) {
         let mut g = self.lock();
         g.nes.clear_genie_codes();
+        g.hardcore_codes.clear();
         drop(g);
     }
 
@@ -3504,6 +3516,7 @@ fn post_frame_ra(g: &mut Inner) {
     if reset {
         power_cycle_for_ra(g);
     }
+    settle_ra(g);
 }
 
 /// A short human-readable label for a [`NatPhase`], for [`NpStatus::detail`].
@@ -3758,6 +3771,13 @@ fn drop_hardcore_codes(g: &mut Inner) {
     if rustynes_ra::hardcore::refuses(rustynes_ra::hardcore::Feature::Cheats, hardcore_active(g))
         && g.nes.genie_codes().next().is_some()
     {
+        // Kept for when hardcore ends (`settle_ra`). A recording puts the same
+        // ones back every frame.
+        for code in g.nes.genie_codes() {
+            if !g.hardcore_codes.iter().any(|c| c == code.code()) {
+                g.hardcore_codes.push(code.code().to_owned());
+            }
+        }
         g.nes.clear_genie_codes();
     }
 }
@@ -3775,28 +3795,78 @@ fn drop_hardcore_codes(g: &mut Inner) {
 /// reset, so a casual recording, and the Game Genie codes it holds, ran on into
 /// a hardcore session.
 ///
-/// Switching ON while a movie or a netplay session owns the timeline is
+/// v3.8.2 — the switch is what the player wants; it takes a login to be in force
+/// (`rustynes_ra`'s crate docs have the table). Without one, ON is remembered and
+/// resets nothing.
+///
+/// With one, switching ON while a movie or a netplay session owns the timeline is
 /// refused (the reset would break the recording or desync the peer); the
 /// session is still created, casual. Otherwise the forbidden features are torn
 /// down and a single console is power-cycled, then `rc_client_reset` runs,
 /// which also re-enables the processing rcheevos suspends at the switch. A Vs.
-/// cabinet is outside RA's scope and is left running. Switching OFF needs
-/// nothing.
+/// cabinet is outside RA's scope and is left running.
 ///
-/// Returns whether hardcore is on after the call, so the host can show the
-/// mode the session actually runs in rather than the one it asked for.
+/// Returns whether hardcore is wanted after the call, which is what the host's
+/// switch shows: `false` after a refused ON.
 fn set_ra_hardcore(g: &mut Inner, hardcore: bool) -> bool {
-    let currently = g.ra.as_ref().is_some_and(rustynes_ra::RaSession::hardcore);
-    if hardcore && !currently && timeline_refusal(g).is_some() {
-        return ensure_ra(g, false).hardcore();
+    let blocked = timeline_refusal(g).is_some();
+    let ra = ensure_ra(g, false);
+    ra.set_hardcore_wanted(hardcore);
+    if ra.hardcore_due() && blocked {
+        ra.set_hardcore_wanted(false);
     }
-    if ensure_ra(g, false).set_hardcore(hardcore) {
-        enforce_hardcore(g);
-        if g.dual.is_none() {
-            power_cycle_for_ra(g);
+    start_ra_hardcore_if_due(g);
+    settle_ra(g);
+    g.ra.as_ref()
+        .is_some_and(rustynes_ra::RaSession::hardcore_wanted)
+}
+
+/// v3.8.2 — put hardcore in force if it is due (`RaSession::hardcore_due`:
+/// wanted, and logged in or logging in with a saved token). The only way in, and
+/// it always resets a running console, so nothing done before it counts.
+///
+/// Asked when that may have changed (a login, the host's switch) and whenever the
+/// console is powered on. While a movie or a netplay session owns the timeline
+/// the game stays a casual one, until the next power-on. The desktop's
+/// `App::start_ra_hardcore_if_due` is the same rule.
+fn start_ra_hardcore_if_due(g: &mut Inner) {
+    let blocked = timeline_refusal(g).is_some();
+    let Some(ra) = g.ra.as_mut().filter(|ra| ra.hardcore_due()) else {
+        return;
+    };
+    if blocked {
+        ra.notify(
+            "This game goes on without hardcore, which starts at the next Power Cycle or game",
+        );
+        return;
+    }
+    if !ra.start_hardcore() {
+        return;
+    }
+    enforce_hardcore(g);
+    if g.dual.is_none() {
+        power_cycle_for_ra(g);
+        if let Some(ra) = g.ra.as_mut() {
+            ra.notify("Hardcore mode is on, so the game was restarted");
         }
     }
-    hardcore_active(g)
+}
+
+/// v3.8.2 — act on what a poll of the session, or a call to it, changed: a login
+/// that has just succeeded, and a hardcore that has ended, after which the
+/// player's Game Genie codes come back.
+fn settle_ra(g: &mut Inner) {
+    let Some(ra) = g.ra.as_mut() else { return };
+    let logged_in = ra.take_just_logged_in();
+    if ra.take_hardcore_lifted() {
+        for code in std::mem::take(&mut g.hardcore_codes) {
+            // It was in the console before, so it is a valid code.
+            let _ = g.nes.add_genie_code(&code);
+        }
+    }
+    if logged_in {
+        start_ra_hardcore_if_due(g);
+    }
 }
 
 /// v3.4.0 — the full reset RA requires when hardcore takes effect over a
@@ -4003,8 +4073,61 @@ impl NesController {
 }
 
 #[cfg(test)]
+#[path = "../../rustynes-ra/src/fake_server.rs"]
+#[allow(dead_code)] // the unlocks are for the desktop's tests
+mod fake_server;
+
+#[cfg(test)]
 mod tests {
+    use super::fake_server::{FakeServer, Login};
     use super::*;
+
+    /// Give `ctrl` a session on `server`, as the first `ra_*` call would on the
+    /// real one.
+    fn use_server(ctrl: &NesController, server: &FakeServer) {
+        let server = server.clone();
+        ctrl.lock().ra = Some(rustynes_ra::RaSession::with_fetch(
+            &rustynes_ra::RaConfig::default(),
+            Box::new(move |r| server.answer(r.url, r.post)),
+        ));
+    }
+
+    /// Run frames until the login is no longer under way.
+    fn settle_login(ctrl: &NesController) -> RaLoginStatus {
+        for _ in 0..2000 {
+            ctrl.step_frame();
+            match ctrl.ra_login_status() {
+                RaLoginStatus::LoggingIn => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                settled => return settled,
+            }
+        }
+        panic!("the login was never answered");
+    }
+
+    /// Log a player in with a typed password.
+    fn log_in(ctrl: &NesController) {
+        ctrl.ra_login_password("User".into(), "dummy".into());
+        assert_eq!(settle_login(ctrl), RaLoginStatus::LoggedIn);
+    }
+
+    /// A console with a player logged in, casual.
+    fn logged_in() -> Arc<NesController> {
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        use_server(&ctrl, &FakeServer::default());
+        log_in(&ctrl);
+        ctrl
+    }
+
+    /// Put the session in hardcore past the bridge's own checks.
+    fn switch_directly(ctrl: &NesController) {
+        let mut g = ctrl.lock();
+        let ra = g.ra.as_mut().expect("session");
+        ra.set_hardcore_wanted(true);
+        assert!(ra.start_hardcore());
+        drop(g);
+    }
 
     /// A minimal NROM-128 (mapper 0) image: 16 KiB PRG + 8 KiB CHR with the
     /// reset vector pointing at a tight `JMP $8000` loop, enough to boot and
@@ -4588,45 +4711,102 @@ mod tests {
         assert_eq!(ctrl.ra_login_status(), RaLoginStatus::LoggedOut);
         assert!(ctrl.ra_user().is_none());
 
-        ctrl.ra_init(true);
+        // Wanted, which the host's switch shows, and not in force: no login.
+        assert!(ctrl.ra_init(true));
         assert!(ctrl.ra_is_enabled());
-        assert!(ctrl.ra_hardcore());
-        ctrl.ra_set_hardcore(false);
         assert!(!ctrl.ra_hardcore());
+        assert!(!ctrl.ra_set_hardcore(false));
 
         // `ra_game_summary` is a fixed-width flat vector even with no game.
         assert_eq!(ctrl.ra_game_summary().len(), 6);
         assert!(ctrl.ra_achievement_list().is_empty());
     }
 
-    // v1.8.6 — a token login against the (unreachable in test) default host
-    // eventually surfaces an error via the toast queue — mirrors the cheevos
-    // `login_completion_fires_on_transport_error` pattern. The session moves to
-    // `LoggingIn` synchronously; the failure toast lands after pumping frames.
+    // v1.8.6 — a token login that fails says so in a toast. Until v3.8.2 this
+    // asked the real server, with a made-up user, and accepted no answer.
     #[test]
     fn ra_token_login_surfaces_error_toast() {
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
-        ctrl.ra_init(false);
-        ctrl.ra_login_token("nobody".to_string(), "deadbeeftoken".to_string());
-        assert_eq!(ctrl.ra_login_status(), RaLoginStatus::LoggingIn);
-
-        // Pump frames so `post_frame_ra` polls the HTTP completion; the worker
-        // does real network I/O (offline CI errors fast). Collect any toasts.
-        let mut error_toast = false;
-        for _ in 0..200 {
-            ctrl.step_frame();
-            if ctrl.ra_poll_toasts().iter().any(|t| t.is_error) {
-                error_toast = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
+        for offline in [false, true] {
+            let server = FakeServer::new(Login::Refuse);
+            server.set_offline(offline);
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            use_server(&ctrl, &server);
+            ctrl.ra_login_token("nobody".to_string(), "deadbeeftoken".to_string());
+            assert_eq!(ctrl.ra_login_status(), RaLoginStatus::LoggingIn);
+            assert_eq!(settle_login(&ctrl), RaLoginStatus::Error);
+            assert!(ctrl.ra_poll_toasts().iter().any(|t| t.is_error));
         }
-        // In the common offline/unreachable case the login must have failed; if
-        // the network is up and the request is still in flight after the budget,
-        // we don't fail the build (timing is environmental), matching the
-        // cheevos test's tolerance.
-        if error_toast {
-            assert_ne!(ctrl.ra_login_status(), RaLoginStatus::LoggedIn);
+    }
+
+    /// v3.8.2 — the phone apps' order at a game's start: `ra_init`, then the
+    /// saved login. Hardcore counts while it is tried, and ends, giving the codes
+    /// back, if it fails.
+    #[test]
+    fn a_saved_login_is_hardcore_until_it_fails() {
+        for accepted in [true, false] {
+            let server = FakeServer::new(Login::Hold);
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            ctrl.cheat_add_genie("SXIOPO".into()).expect("casual");
+            use_server(&ctrl, &server);
+            assert!(ctrl.ra_init(true));
+            assert!(!ctrl.ra_hardcore());
+            ctrl.ra_login_token("User".into(), "ApiToken".into());
+            assert!(ctrl.ra_hardcore());
+            ctrl.step_frame();
+            assert!(ctrl.cheat_genie_codes().is_empty());
+            let state = ctrl.save_state();
+            assert!(ctrl.load_state(state.clone()).is_err());
+            let before = ctrl.lock().nes.frame();
+            server.set_login(if accepted {
+                Login::Accept
+            } else {
+                Login::Refuse
+            });
+            settle_login(&ctrl);
+            assert!(ctrl.lock().nes.frame() > before, "no restart");
+            assert_eq!(ctrl.ra_hardcore(), accepted);
+            assert_eq!(ctrl.cheat_genie_codes().is_empty(), accepted);
+            assert_eq!(ctrl.load_state(state).is_err(), accepted);
+        }
+    }
+
+    /// v3.8.2 — a login over a running game restarts it, or, when that would
+    /// break a recording, leaves it casual until the next power-on.
+    #[test]
+    fn a_typed_login_starts_hardcore_with_a_restart() {
+        type Next = fn(&NesController);
+        let nexts: [Option<Next>; 3] = [
+            None,
+            Some(NesController::power_cycle),
+            Some(|c| c.load_rom(tiny_nrom(), DEFAULT_SAMPLE_RATE).unwrap()),
+        ];
+        for next in nexts {
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            use_server(&ctrl, &FakeServer::default());
+            ctrl.ra_init(true);
+            for _ in 0..30 {
+                ctrl.step_frame();
+            }
+            ctrl.poke_ram(0x0300, 0x5A);
+            if next.is_some() {
+                ctrl.movie_record_from_here();
+            }
+            log_in(&ctrl);
+            if let Some(next) = next {
+                assert!(!ctrl.ra_hardcore());
+                assert_eq!(ctrl.peek_byte(0x0300), 0x5A);
+                assert!(ctrl.movie_is_recording());
+                ctrl.reset();
+                assert!(!ctrl.ra_hardcore(), "a Reset keeps RAM");
+                ctrl.movie_stop_recording();
+                next(&ctrl);
+            }
+            assert!(ctrl.ra_hardcore());
+            assert_ne!(ctrl.lock().nes.peek(0x0300), 0x5A, "restarted");
+            let told = ctrl.ra_poll_toasts();
+            assert!(told.iter().any(|t| t.detail.contains("was restarted")));
+            ctrl.ra_logout();
+            assert!(!ctrl.ra_hardcore());
         }
     }
 
@@ -4634,7 +4814,7 @@ mod tests {
     // `save_state`.
     #[test]
     fn hardcore_blocks_load_state_only() {
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let ctrl = logged_in();
         ctrl.step_frame();
         let blob = ctrl.save_state();
         ctrl.ra_init(true); // hardcore on
@@ -4668,7 +4848,7 @@ mod tests {
     /// return nothing rather than an error, to keep the generated bindings).
     #[test]
     fn hardcore_refuses_cheats_scripts_playback_and_memory_tools() {
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let ctrl = logged_in();
         ctrl.step_frame();
         let movie = short_movie(&ctrl);
         ctrl.ra_init(true);
@@ -4706,7 +4886,7 @@ mod tests {
     /// unloaded.
     #[test]
     fn hardcore_tears_down_running_features_on_the_next_frame() {
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let ctrl = logged_in();
         ctrl.step_frame();
         let movie = short_movie(&ctrl);
         ctrl.cheat_add_genie("SXIOPO".into()).expect("cheat");
@@ -4718,8 +4898,7 @@ mod tests {
         // refused while a movie plays; `creating_a_hardcore_session_obeys_the_switch_rule`),
         // so the session is switched directly: the per-frame enforcement is
         // the backstop for any route that does.
-        ctrl.ra_init(false);
-        ctrl.lock().ra.as_mut().expect("session").set_hardcore(true);
+        switch_directly(&ctrl);
         ctrl.step_frame();
         assert!(!ctrl.movie_is_playing(), "playback stopped");
         assert!(!ctrl.script_is_loaded(), "script unloaded");
@@ -4737,13 +4916,12 @@ mod tests {
     /// a code under hardcore.
     #[test]
     fn hardcore_runs_a_recording_frame_without_its_captured_codes() {
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
-        ctrl.ra_init(false);
+        let ctrl = logged_in();
         ctrl.cheat_add_genie("SXIOPO".into()).expect("casual cheat");
         ctrl.movie_record_from_here();
         ctrl.step_frame();
         assert_eq!(ctrl.cheat_genie_codes().len(), 1, "casual keeps the code");
-        ctrl.lock().ra.as_mut().expect("session").set_hardcore(true);
+        switch_directly(&ctrl);
         for _ in 0..2 {
             ctrl.step_frame();
             assert!(
@@ -4754,13 +4932,12 @@ mod tests {
         assert!(ctrl.movie_is_recording(), "recording is allowed");
     }
 
-    /// Creating the session in hardcore is a switch from casual like any other
-    /// (Codex and `CodeRabbit` on #613): before v3.4.0's review fix,
-    /// `ra_init(true)` / `ra_set_hardcore(true)` with no session yet created a
-    /// hardcore one with no timeline check and no reset, so a casual recording
-    /// (and the Game Genie code it holds) ran on into hardcore. Now a movie
-    /// refuses it, as for an existing session, and the call reports casual;
-    /// with nothing owning the timeline the console is power-cycled.
+    /// `ra_init(true)` is a switch from casual like any other (Codex and
+    /// `CodeRabbit` on #613). A casual recording, and the Game Genie code it
+    /// holds, must not run on into hardcore: a movie refuses the switch, and the
+    /// call reports casual; with nothing owning the timeline the console is
+    /// power-cycled. Creating a session with the call starts nothing at all
+    /// (v3.8.2), as nobody can be logged in to it.
     #[test]
     fn creating_a_hardcore_session_obeys_the_switch_rule() {
         let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
@@ -4768,22 +4945,20 @@ mod tests {
             .expect("no session: casual");
         ctrl.movie_record_from_here();
         ctrl.step_frame();
-        assert!(!ctrl.ra_init(true), "a refused creation reports casual");
-        assert!(ctrl.ra_is_enabled(), "the session is still created");
+        assert!(ctrl.ra_init(true), "remembered");
+        ctrl.step_frame();
         assert!(!ctrl.ra_hardcore(), "hardcore created under a recording");
         assert!(ctrl.movie_is_recording(), "the recording survived");
         assert_eq!(ctrl.cheat_genie_codes().len(), 1, "casual keeps the code");
 
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let ctrl = logged_in();
         ctrl.movie_record_from_here();
         ctrl.step_frame();
-        assert!(
-            !ctrl.ra_set_hardcore(true),
-            "a refused switch reports casual"
-        );
-        assert!(!ctrl.ra_hardcore(), "hardcore created under a recording");
+        assert!(!ctrl.ra_init(true), "a refused switch reports casual");
+        assert!(!ctrl.ra_hardcore(), "hardcore started under a recording");
+        assert!(ctrl.movie_is_recording(), "the recording survived");
 
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let ctrl = logged_in();
         for _ in 0..30 {
             ctrl.step_frame();
         }
@@ -4799,8 +4974,7 @@ mod tests {
     /// counter restarts), and ignores the switch while a movie records.
     #[test]
     fn switching_hardcore_on_power_cycles_and_waits_for_a_recording() {
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
-        ctrl.ra_init(false);
+        let ctrl = logged_in();
         for _ in 0..30 {
             ctrl.step_frame();
         }
@@ -4813,8 +4987,7 @@ mod tests {
         let after = ctrl.lock().nes.frame();
         assert!(after < before, "no power cycle: frame {before} -> {after}");
 
-        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
-        ctrl.ra_init(false);
+        let ctrl = logged_in();
         ctrl.movie_record_from_here();
         ctrl.step_frame();
         assert!(
@@ -4831,9 +5004,12 @@ mod tests {
     #[test]
     fn lazy_session_defaults_softcore() {
         let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
-        // First `ra_*` call is a login (no prior `ra_init`) — must default off.
+        // The session a first call makes. A login on it would reach the network,
+        // so the default is read off it, and the login made on the fake server.
+        assert!(!ensure_ra(&mut ctrl.lock(), false).hardcore_wanted());
+        use_server(&ctrl, &FakeServer::default());
         ctrl.ra_login_token("nobody".to_string(), "deadbeeftoken".to_string());
-        assert!(ctrl.ra_is_enabled());
+        assert_eq!(settle_login(&ctrl), RaLoginStatus::LoggedIn);
         assert!(
             !ctrl.ra_hardcore(),
             "a lazily-created session must default to softcore"

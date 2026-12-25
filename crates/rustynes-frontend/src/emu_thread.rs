@@ -920,7 +920,6 @@ fn drive_one(
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
 ) -> Drove {
-    let inputs = shared_input.load();
     let mut sinks = sinks_for(audio);
     let t_wait = Instant::now();
     let mut guard = emu.lock();
@@ -944,6 +943,9 @@ fn drive_one(
         return Drove::Nothing;
     }
     let core = &mut *guard;
+    // Read under the lock: the UI thread may have reset the game while this
+    // waited, and what was held before is not for the game after.
+    let inputs = shared_input.load();
     core.latch(&inputs);
     // RA is `None` in `sinks`, so a debugger stop is all `fx` can report.
     // Until v3.8.2 it was discarded and breakpoints never paused the game here.
@@ -976,7 +978,6 @@ fn drive_frame_advance(
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
 ) -> Drove {
-    let inputs = shared_input.load();
     let mut sinks = sinks_for(audio);
     let t_wait = Instant::now();
     let mut guard = emu.lock();
@@ -991,6 +992,9 @@ fn drive_frame_advance(
     }
     let core = &mut *guard;
     core.finish_getting_ready();
+    // Read under the lock: the UI thread may have reset the game while this
+    // waited, and what was held before is not for the game after.
+    let inputs = shared_input.load();
     core.latch(&inputs);
     let fx = core.produce_one_frame(&inputs, &mut sinks);
     control.note_break(&fx, core.installs());
@@ -1014,7 +1018,6 @@ fn drive_fast_forward(
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
 ) -> Drove {
-    let inputs = shared_input.load();
     let mut sinks = sinks_for(None);
     let t_wait = Instant::now();
     let mut guard = emu.lock();
@@ -1028,6 +1031,9 @@ fn drive_fast_forward(
         return Drove::Nothing;
     }
     let core = &mut *guard;
+    // Read under the lock: the UI thread may have reset the game while this
+    // waited, and what was held before is not for the game after.
+    let inputs = shared_input.load();
     core.latch(&inputs);
     let fx = core.produce_one_frame(&inputs, &mut sinks);
     control.note_break(&fx, core.installs());
@@ -1052,7 +1058,6 @@ fn drive_wallclock(
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
 ) -> Drove {
-    let inputs = shared_input.load();
     let mut sinks = sinks_for(audio);
     let now = Instant::now();
     let t_wait = Instant::now();
@@ -1069,6 +1074,9 @@ fn drive_wallclock(
         // Moved on while this waited for the lock (a change of speed does that).
         return Drove::Nothing;
     }
+    // Read under the lock: the UI thread may have reset the game while this
+    // waited, and what was held before is not for the game after.
+    let inputs = shared_input.load();
     core.latch(&inputs);
     let fx = core.produce_due_frames(now, next, &inputs, &mut sinks);
     control.note_break(&fx, core.installs());
@@ -1443,6 +1451,32 @@ mod tests {
             assert_eq!(at(&emu), stopped, "{name}: it ran past the event");
             let (hit, _) = control.break_stop().expect("handed over");
             assert!(hit.pc.is_none() && hit.event.is_some(), "{name}");
+        }
+    }
+
+    /// v3.8.2 — a turn that waited for the core runs on the inputs of the moment
+    /// it got it. `App` publishes hardcore and then resets the game under the
+    /// lock; the frame after the reset must not be one with cheats.
+    #[test]
+    fn a_turn_that_waited_runs_on_the_latest_inputs() {
+        let mut drives = drives();
+        drives[3].1 =
+            |e, i, c| drive_wallclock(e, None, i, c, &crate::present_buffer::PresentBuffer::new());
+        for (name, drive) in drives {
+            let emu = EmuHandle::new(core_at_a_breakpoint());
+            let (control, input) = (EmuControl::new(), SharedInput::default());
+            std::thread::scope(|s| {
+                let mut core = emu.lock();
+                core.next_frame_time = Some(Instant::now()); // due
+                let turn = s.spawn(|| drive(&emu, &input, &control));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let mut hardcore = input.load();
+                hardcore.hardcore_blocked = true;
+                input.publish(&hardcore);
+                drop(core);
+                assert_eq!(turn.join().unwrap(), Drove::Frame, "{name}");
+            });
+            assert!(emu.lock().hardcore, "{name}");
         }
     }
 

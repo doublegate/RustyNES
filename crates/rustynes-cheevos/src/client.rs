@@ -350,8 +350,13 @@ impl RaClient {
 
     /// A client whose server calls go to `fetch` instead of the network: the
     /// HTTP seam the end-to-end tests drive with a scripted fake server.
-    #[cfg(test)]
-    pub(crate) fn with_fetch(fetch: http::Fetch) -> Self {
+    ///
+    /// Public but hidden: the tests of `rustynes-ra`, the desktop and the mobile
+    /// bridge use it too, and a crate cannot see another's `cfg(test)`. No
+    /// shipped path calls it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_fetch(fetch: http::Fetch) -> Self {
         Self::with_transport(HttpTransport::with_fetch(fetch))
     }
 

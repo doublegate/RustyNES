@@ -1627,7 +1627,11 @@ private fun EmulatorScreen(
                     // the same game reads it back with at most the frames run
                     // during this preparation missing, not up to a second's worth.
                     emulator.flushBattery(context)
-                    prepareRom(context, read(), uri, name(), settings.raEnabled, settings.raHardcore)
+                    // v3.8.2 — hardcore needs a login, so without a saved one the
+                    // game resumes where it was left.
+                    val savedLogin =
+                        settings.raEnabled && settings.raToken.isNotEmpty() && settings.raUsername.isNotEmpty()
+                    prepareRom(context, read(), uri, name(), savedLogin, settings.raHardcore)
                 }
                 status = publishRom(context, scope, emulator, prepared, settings)
                 emulator.showSubScreen = false

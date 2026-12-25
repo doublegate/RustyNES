@@ -402,8 +402,8 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   RetroAchievements session is created after `prepareRom` builds the controller,
   so the bridge alone let the auto-resume load through and then power-cycled
   when hardcore took effect: the game restarted with nothing saying why.
-  `AutoResume.decide` now refuses the load first when RA and hardcore are both
-  on, keeps the state (it resumes once hardcore is off), and the status line
+  `AutoResume.decide` now refuses the load first when hardcore is on and there is
+  a saved login (until v3.8.2, when RA was on), keeps the state (it resumes once hardcore is off), and the status line
   says "started from power-on: RetroAchievements hardcore does not allow
   resuming a saved state". JVM test: `MobileExtrasTest`. iOS has no auto-resume
   path, so nothing changes there.

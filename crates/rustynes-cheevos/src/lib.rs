@@ -45,6 +45,8 @@ mod util;
 
 pub use client::{RaAchievement, RaClient, RaGameSummary, RaLeaderboard, RaUser};
 pub use events::{RaEvent, RaScoreboardEntry};
+#[doc(hidden)] // for `RaClient::with_fetch`
+pub use http::{Fetch, Request};
 pub use memory::ra_addr_to_nes;
 
 #[cfg(test)]
