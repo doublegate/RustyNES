@@ -280,6 +280,24 @@ impl CallstackTracker {
         nes.set_trace_enabled(false);
     }
 
+    /// The Trace Logger's window has been opened (v3.8.2). While a profile runs the ring
+    /// is on and the window says so ("Record" is ticked); it stays on when the profile
+    /// stops.
+    #[cfg_attr(
+        not(feature = "guest-profiler"),
+        allow(
+            clippy::unused_self,
+            clippy::missing_const_for_fn,
+            clippy::needless_pass_by_ref_mut
+        )
+    )]
+    pub fn trace_window_opened(&mut self) {
+        #[cfg(feature = "guest-profiler")]
+        if self.profiler.is_some() {
+            self.trace_was_on = true;
+        }
+    }
+
     /// v3.7.4 DB-3: the running profile, if any.
     #[cfg(feature = "guest-profiler")]
     #[must_use]

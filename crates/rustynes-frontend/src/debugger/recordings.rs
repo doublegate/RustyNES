@@ -75,7 +75,11 @@ impl Recordings {
     /// two windows share stops with the second one.
     pub(super) fn settle(&mut self, now: Open, nes: &mut Nes, callstack: &mut CallstackTracker) {
         let was = core::mem::replace(&mut self.seen, now);
-        // Before the trace window: a profile gives the trace ring back to it.
+        // Before the profile stops, which gives the trace ring back to this window.
+        if now.trace && !was.trace {
+            callstack.trace_window_opened();
+        }
+        // Before the trace window closes, for the same reason.
         if was.cpu && !now.cpu {
             callstack.stop_profile(nes);
         }
@@ -264,6 +268,37 @@ mod tests {
             assert_eq!(armed(&nes), left);
         }
         assert_eq!(armed(&nes), [""; 0]);
+    }
+
+    /// Trace closed and opened again while a profile runs: the window shows a log that
+    /// is being recorded, and it still is when the profile ends.
+    #[cfg(feature = "guest-profiler")]
+    #[test]
+    fn a_trace_window_opened_during_a_profile_keeps_the_ring() {
+        for together in [false, true] {
+            let (mut nes, mut r) = (nes(), Recordings::default());
+            let mut stack = CallstackTracker::default();
+            let mut open = Open {
+                cpu: true,
+                trace: true,
+                ..Open::default()
+            };
+            r.settle(open, &mut nes, &mut stack);
+            nes.set_trace_enabled(true);
+            stack.start_profile(&mut nes);
+            open.trace = false;
+            r.settle(open, &mut nes, &mut stack);
+            open.trace = true;
+            if !together {
+                r.settle(open, &mut nes, &mut stack);
+            }
+            open.cpu = false;
+            r.settle(open, &mut nes, &mut stack);
+            assert!(!stack.profiling() && nes.trace_enabled(), "{together}");
+            open.trace = false;
+            r.settle(open, &mut nes, &mut stack);
+            assert_eq!(armed(&nes), [""; 0]);
+        }
     }
 
     /// The profiler borrows the trace ring. Whichever of the two windows closes

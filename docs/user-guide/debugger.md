@@ -156,8 +156,11 @@ for the full flow.
   Pixel and Audio Provenance, the profiler, the Memory heatmap and access counters
   and the Watch lists record only while their window is open, because each of them
   costs time on every frame. Move or detach the window if you want it out of the
-  way; what it has recorded is still there when you open it again, except that a
-  profile ends and the access counts start afresh. CPU breakpoints stop the game
+  way. What it has recorded is still there when you open it again, with three
+  exceptions: Pixel and Audio Provenance forget theirs and need arming again, a
+  profile ends, and the access counts start afresh. A recording that two windows use
+  goes on until the second is closed: the Event Viewer's while the PPU window is open,
+  the Trace Logger's while a profile runs. CPU breakpoints stop the game
   whether or not a window is open.
 - The inspection panels are **read-only**: opening, closing, or
   interacting with them never advances emulator-visible state. Snapshot

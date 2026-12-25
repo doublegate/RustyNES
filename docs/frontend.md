@@ -2252,8 +2252,10 @@ pump only ever added to them. Now the overlay compares the windows that are open
 with what it settled last and switches off what belongs to the ones that closed: at
 the end of the egui pass that closed them, or in the pump after the next frame. A
 recording two windows share stops with the second. What was gathered stays, and so
-do the settings; the access counters start afresh, because a byte written while
-nobody counted would read as uninitialised. Two things go on with their window
+do the settings, with two exceptions. The access counters start afresh, because a
+byte written while nobody counted would read as uninitialised. Pixel and Audio
+Provenance forget what they had: their stores live only while they are armed, and a
+write attribution with a gap in it would name the wrong instruction. Two things go on with their window
 closed, on purpose: a CPU breakpoint, which stops the game, and the performance log,
 which is a file.
 
