@@ -1380,6 +1380,13 @@ jobs:
       # itself, and in the weekly run, HEAD~1 is the last change merged.
       - name: Relative frame-time A/B (base vs HEAD, same runner)
         env:
+          # v3.8.2: both commits are built with the code alignment of the Linux
+          # release (release.yml; check-release-align.sh keeps the copies equal).
+          # Without it a change anywhere can move the code after it, which is the
+          # likely reason why #838 read 33 to 36 % slower on one kind of runner and
+          # 2 to 6 % on another while it ran the same instructions (docs/performance.md, "v3.8.2: a speed gate that timed
+          # where the code lay").
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
           BENCH_BASE_REF: >-
             ${{ github.event.pull_request.base.sha || github.event.before
             || (github.ref != 'refs/heads/main' && 'origin/main') || 'HEAD~1' }}
