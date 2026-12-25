@@ -264,6 +264,9 @@ pub struct SettingsPanelState {
     /// import path.
     #[cfg(not(target_arch = "wasm32"))]
     preset_import_status: String,
+    /// Why the last palette import failed (v3.8.2: a file that could not be used
+    /// looked like a cancelled dialog).
+    palette_import_status: String,
     /// v1.5.0 "Lens" Workstream D1 — the palette editor's working state.
     palette_editor: PaletteEditorState,
 }
@@ -1091,21 +1094,21 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                 let read = || {
                     let path =
                         crate::after_ui::choose_file(crate::t!(SetNesPaletteFilter), &["pal"])?;
-                    let base = crate::bounded_read::read(&path)
-                        .ok()
-                        .and_then(|b| crate::config::parse_pal(&b))?;
                     let name = path.file_stem().map_or_else(
                         || "imported".to_string(),
                         |s| s.to_string_lossy().into_owned(),
                     );
-                    Some((name, base))
+                    Some((name, crate::config::load_pal_file(&path)))
                 };
                 let asked = &state.choosers.pal;
                 asked.ask(For::Program, read, |chosen, panels| {
-                    if let Some((name, base)) = chosen {
-                        palette_chosen(panels.settings, panels.config, name, base);
+                    if let Some((name, read)) = chosen {
+                        palette_chosen(panels.settings, panels.config, name, read);
                     }
                 });
+            }
+            if !state.palette_import_status.is_empty() {
+                ui.weak(&state.palette_import_status);
             }
 
             // Delete the active named palette.
@@ -1121,14 +1124,22 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
         });
 }
 
-/// Put an imported palette in the player's bank and in use.
+/// Put an imported palette in the player's bank and in use, or say why it is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn palette_chosen(
     state: &mut SettingsPanelState,
     config: &mut Config,
     name: String,
-    base: [[u8; 3]; 64],
+    read: Result<[[u8; 3]; 64], String>,
 ) {
+    let base = match read {
+        Ok(base) => base,
+        Err(e) => {
+            state.palette_import_status = crate::tf!(SetImportFailed, e);
+            return;
+        }
+    };
+    state.palette_import_status.clear();
     config.save_palette(name.clone(), crate::config::CustomPalette::from_base(base));
     PaletteChoice::Named(name).store(config);
     state.palette_editor.working = base;
@@ -2646,7 +2657,13 @@ mod tests {
         bios_chosen(&mut state, &mut config, path.clone(), Ok(vec![0; size]));
         assert_eq!(config.fds.bios_path.as_ref(), Some(&path));
         saved(true, "a BIOS");
-        palette_chosen(&mut state, &mut config, "mine".into(), [[7; 3]; 64]);
+        let refused = Err("palette file x: too short".to_owned());
+        palette_chosen(&mut state, &mut config, "bad".into(), refused);
+        assert!(state.palette_import_status.contains("too short"));
+        assert_eq!(PaletteChoice::of(&config), PaletteChoice::BuiltIn);
+        saved(false, "no palette");
+        palette_chosen(&mut state, &mut config, "mine".into(), Ok([[7; 3]; 64]));
+        assert_eq!(state.palette_import_status, "", "the last one worked");
         assert_eq!(
             PaletteChoice::of(&config),
             PaletteChoice::Named("mine".into())

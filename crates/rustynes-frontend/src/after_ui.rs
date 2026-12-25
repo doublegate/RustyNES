@@ -38,7 +38,7 @@
 //! * the outcome belongs to the request that made it, and there is no slot for two
 //!   of them to share.
 //!
-//! //! Debug builds refuse the old way: the pass is marked ([`UiPass`]), and a chooser
+//! Debug builds refuse the old way: the pass is marked ([`UiPass`]), and a chooser
 //! or an atomic write inside one is a failed assertion.
 
 use std::cell::{Cell, RefCell};

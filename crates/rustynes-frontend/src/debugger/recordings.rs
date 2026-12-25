@@ -126,11 +126,29 @@ impl LogNeeds {
         }
     }
 
-    /// Set the core's switches to exactly this.
-    pub const fn apply(self, nes: &mut Nes) {
+    /// Set the core's switches to exactly this. Only through [`LogSwitches`], which
+    /// remembers it.
+    const fn apply(self, nes: &mut Nes) {
         nes.set_exec_logging(self.exec);
         nes.set_access_logging(self.access);
         nes.set_interrupt_logging(self.interrupt);
+    }
+}
+
+/// The switches as they were last set, by whichever of the two owners.
+#[derive(Debug, Default)]
+pub struct LogSwitches(LogNeeds);
+
+impl LogSwitches {
+    /// Switch the core's logs to `needs`.
+    pub const fn set(&mut self, needs: LogNeeds, nes: &mut Nes) {
+        self.0 = needs;
+        needs.apply(nes);
+    }
+
+    /// Whether they are not what is needed now, so that somebody has to set them.
+    pub(super) fn owed(&self, needs: LogNeeds) -> bool {
+        self.0 != needs
     }
 }
 
@@ -267,6 +285,23 @@ mod tests {
             left.retain(|name| !gone.contains(name));
             assert_eq!(armed(&nes), left);
         }
+        assert_eq!(armed(&nes), [""; 0]);
+    }
+
+    /// A script switches a log on and is unloaded before the debugger's next pass: a
+    /// pass is owed, and it switches the log off.
+    #[test]
+    fn a_log_a_script_left_on_is_switched_off() {
+        let (mut nes, mut switches) = (nes(), LogSwitches::default());
+        assert!(!switches.owed(LogNeeds::default()));
+        let script = LogNeeds {
+            exec: true,
+            ..LogNeeds::default()
+        };
+        switches.set(script, &mut nes);
+        assert_eq!(armed(&nes), ["exec log"]);
+        assert!(!switches.owed(script) && switches.owed(LogNeeds::default()));
+        switches.set(LogNeeds::default(), &mut nes);
         assert_eq!(armed(&nes), [""; 0]);
     }
 
