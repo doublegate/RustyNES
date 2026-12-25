@@ -501,6 +501,14 @@ impl RaceHost {
         diverged_run(s.ghost_state, &s.setup)
     }
 
+    /// Tells whether the ghost's thread has ended, also after the race has: letting go
+    /// of a ghost does not wait for it. For `benches/frame_turn.rs`.
+    pub fn ghost_has_ended(&self) -> impl Fn() -> bool + 'static {
+        let ghost = self.session.as_ref().and_then(|s| s.ghost.as_ref());
+        let ended = ghost.map(Ghost::worker_has_ended);
+        move || ended.as_ref().is_none_or(|ended| ended())
+    }
+
     /// What the panel shows.
     #[must_use]
     pub fn status(&self) -> RaceStatus {

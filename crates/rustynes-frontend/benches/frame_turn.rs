@@ -246,6 +246,18 @@ fn ghost_run(setup: &RaceSetup, rom: &[u8]) -> GhostRun {
     panic!("the demo's post was not reached");
 }
 
+/// End the race in `core`, and wait until its ghost's thread has ended too: it stops
+/// within a frame, which is long enough to run beside what is timed next.
+fn end_race(core: EmuCore) {
+    let ended = core.race.ghost_has_ended();
+    drop(core);
+    let begun = Instant::now();
+    while !ended() {
+        assert!(begun.elapsed() < Duration::from_secs(60), "it never ends");
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
 fn bench_race(
     group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
     rom: &Arc<[u8]>,
@@ -298,7 +310,9 @@ fn bench_race(
     group.bench_function("turn_race", |b| b.iter_custom(|n| row.time(n, &race)));
     // Its core still has a race on, and with it a ghost's thread, which must not
     // run beside the one the next row times.
-    drop(row);
+    if let Some(core) = row.core.take() {
+        end_race(core);
+    }
     println!("reached: {drawn} race turns with the ghost drawn ({late} late, not timed)");
 
     let mut blocks = 0u64;
@@ -316,6 +330,7 @@ fn bench_race(
                     "the block was there, and not only the two seconds over"
                 );
                 blocks += 1;
+                end_race(core);
             }
             spent
         });

@@ -529,6 +529,14 @@ impl Ghost {
         }
     }
 
+    /// Tells whether the worker has ended, also after this ghost has gone: the drop does
+    /// not wait for it. For measurements, which must not run beside it.
+    pub(super) fn worker_has_ended(&self) -> impl Fn() -> bool + 'static {
+        // The race's end and the worker's console hold it, and nobody else.
+        let gone = Arc::downgrade(&self.gone);
+        move || gone.strong_count() == 0
+    }
+
     /// Draw the ghost into the player's picture, where the player's camera
     /// would see it. Nothing is drawn while the two are in different scenes.
     pub(super) fn draw(&self, player: &RamSample, frame: &mut [u8]) {
@@ -712,6 +720,26 @@ mod tests {
         }
         assert_eq!(held, READY_LIMIT);
         assert_eq!(ghost.step(), Step::Late, "and races without it");
+    }
+
+    /// Letting go of a ghost does not wait for its worker; who needs to can tell when
+    /// it has ended.
+    #[test]
+    fn a_worker_ends_after_its_ghost_and_says_so() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 100 * interval()];
+        let map = Arc::new(GhostMap::fallback());
+        let ghost = Ghost::new(&rom, Arc::new(movie), None, map, |_| Ok(())).expect("starts");
+        let ended = ghost.worker_has_ended();
+        assert!(!ended(), "it waits for room in its queue");
+        drop(ghost);
+        let begun = std::time::Instant::now();
+        while !ended() {
+            assert!(begun.elapsed().as_secs() < 60, "it never ends");
+            std::thread::yield_now();
+        }
     }
 
     /// A race that is given up stops its worker within a frame, in the middle of a

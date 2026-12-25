@@ -8,7 +8,7 @@
 //!
 //! Each `<input>` is a ROM file, a directory (walked for `.nes` / `.unf` / …), or a
 //! manifest text file (one path per line, optional `<TAB>label`; `#` comments and
-//! blank lines ignored). Screenshots go under `--out` (default `target/rustynes-batch`).
+//! blank lines ignored). Screenshots go under `--out` (default `target/rustynes-batch` of the checkout).
 //! Deterministic — the same ROM + `--frames` always yields the same `fb_hash`, so
 //! the JSON output doubles as a boot-regression baseline.
 //!
@@ -152,9 +152,7 @@ fn print_error(label: &str, path: &str, err: &str) {
 fn main() {
     let mut frames: u64 = 280;
     let mut start_at: u64 = 90;
-    // Under `target/`, not a fixed name in the shared `/tmp` (v3.8.2), here and in
-    // the other probes.
-    let mut out_dir = String::from("target/rustynes-batch");
+    let mut out_dir = rustynes_test_harness::default_out_dir("rustynes-batch");
     let mut inputs: Vec<String> = Vec::new();
 
     let mut args = std::env::args().skip(1);
@@ -164,7 +162,7 @@ fn main() {
             "--start-at" => {
                 start_at = args.next().and_then(|s| s.parse().ok()).unwrap_or(start_at);
             }
-            "--out" => out_dir = args.next().unwrap_or(out_dir),
+            "--out" => out_dir = args.next().map_or(out_dir, PathBuf::from),
             "-h" | "--help" => {
                 eprintln!(
                     "usage: batch_runner [--frames N] [--start-at F] [--out DIR] <rom|dir|manifest>..."
@@ -204,7 +202,7 @@ fn main() {
                 let hash = fnv1a(&fb);
                 let health = frame_health(&fb);
                 let is_blank = health.looks_blank();
-                let shot = Path::new(&out_dir).join(format!("{}.png", sanitize_label(label)));
+                let shot = out_dir.join(format!("{}.png", sanitize_label(label)));
                 if let Err(e) = write_png(&shot, &fb) {
                     failed += 1;
                     print_error(label, &path_str, &e);
