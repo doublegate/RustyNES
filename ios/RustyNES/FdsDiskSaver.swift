@@ -66,7 +66,15 @@ final class FdsDiskSaver: @unchecked Sendable {
         let names = (1...9).map { n in
             url.appendingPathExtension(n == 1 ? "corrupt.bak" : "corrupt.\(n).bak")
         }
-        if names.contains(where: { (try? Data(contentsOf: $0)) == data }) { return }
+        // Asked of the name itself, which follows no link: a link to the save would
+        // go with it. A copy of another size is another save's, and is not read.
+        let kept = names.contains { copy in
+            let found = try? FileManager.default.attributesOfItem(atPath: copy.path)
+            return found?[.type] as? FileAttributeType == .typeRegular
+                && (found?[.size] as? NSNumber)?.intValue == data.count
+                && (try? Data(contentsOf: copy)) == data
+        }
+        if kept { return }
         guard let free = names.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) else {
             throw NoNameLeft()
         }

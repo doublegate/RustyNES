@@ -1,6 +1,7 @@
 package com.doublegate.rustynes
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONObject
 import java.io.File
 
@@ -24,11 +25,7 @@ object GameConfig {
 
     /** Remember [filter] (a [VideoFilter] ordinal) as [sha]'s preferred filter. */
     fun setFilter(context: Context, sha: String, filter: Int) {
-        val all = readAll(context)
-        val o = all.optJSONObject(sha) ?: JSONObject()
-        o.put("filter", filter)
-        all.put(sha, o)
-        runCatching { writeAtomic(file(context), all.toString().toByteArray()) }
+        update(file(context), sha) { it.put("filter", filter) }
     }
 
     /**
@@ -40,12 +37,29 @@ object GameConfig {
     fun fourScreens(context: Context, sha: String): Boolean =
         readAll(context).optJSONObject(sha)?.optBoolean("fourScreens", false) ?: false
 
-    /** Remember [on] as [sha]'s four-screen setting. */
-    fun setFourScreens(context: Context, sha: String, on: Boolean) {
-        val all = readAll(context)
-        val o = all.optJSONObject(sha) ?: JSONObject()
-        if (on) o.put("fourScreens", true) else o.remove("fourScreens")
-        all.put(sha, o)
-        runCatching { writeAtomic(file(context), all.toString().toByteArray()) }
-    }
+    /** Remember [on] as [sha]'s four-screen setting. False: it could not be kept. */
+    fun setFourScreens(context: Context, sha: String, on: Boolean): Boolean =
+        update(file(context), sha) { if (on) it.put("fourScreens", true) else it.remove("fourScreens") }
+
+    /**
+     * Change [sha]'s entry in [file], one change at a time: each reads the whole file and
+     * writes it back, so of two at once, on two `Dispatchers.IO` threads, one was lost
+     * (review on #838). Whoever writes this file holds this object's lock
+     * ([RomKeyMigration] too).
+     *
+     * Returns whether it is stored; a failure is logged. A file that is there and cannot
+     * be read is not written: it holds the other games' settings.
+     */
+    internal fun update(file: File, sha: String, change: (JSONObject) -> Unit): Boolean =
+        synchronized(this) {
+            runCatching {
+                val text = if (file.exists()) file.readText() else "{}"
+                // Text that is no JSON holds nothing to keep.
+                val all = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+                val entry = all.optJSONObject(sha) ?: JSONObject()
+                change(entry)
+                all.put(sha, entry)
+                writeAtomic(file, all.toString().toByteArray())
+            }.onFailure { Log.w("RustyNES", "a game's setting was not stored", it) }.isSuccess
+        }
 }

@@ -340,7 +340,7 @@ impl NesController {
 
     /// Whether the player has given the loaded game four screens.
     pub fn four_screens(&self) -> bool {
-        self.lock().four_screens
+        four_screens(&self.lock())
     }
 
     /// v3.8.2 — give the loaded cartridge four screens, or take them back. For a
@@ -355,38 +355,35 @@ impl NesController {
     /// options, which both record this one.
     pub fn set_four_screens(&self, on: bool) -> bool {
         let mut g = self.lock();
-        if g.four_screens == on {
+        if four_screens(&g) == on {
             return true;
         }
-        if movie_owns_timeline(&g) || netplay_owns_timeline(&g) {
+        if movie_owns_timeline(&g) || netplay_owns_timeline(&g) || !four_screens_available(&g) {
             return false;
         }
-        if g.four_screens {
-            let before = g.mirroring_before.take();
-            g.nes.set_mirroring_override(before);
-            g.four_screens = false;
-            return true;
+        if on {
+            let four = Some(Mirroring::FourScreen);
+            return rustynes_gamedb::set_player_mirroring(&mut g.nes, four).is_ok();
         }
-        if !four_screens_available(&g) {
-            return false;
-        }
-        let before = g.nes.mirroring_override();
-        let four = Some(Mirroring::FourScreen);
-        if rustynes_gamedb::set_player_mirroring(&mut g.nes, four).is_err() {
-            return false;
-        }
-        g.mirroring_before = before;
-        g.four_screens = true;
+        let at_load = g.mirroring_at_load;
+        g.nes.set_mirroring_override(at_load);
         true
     }
 }
 
+/// Whether the console runs with four screens that the game did not come with.
+/// Read off the console and not remembered (review on #838): a save state has the
+/// setting it was made with, and brings it.
+fn four_screens(g: &Inner) -> bool {
+    let four = Some(Mirroring::FourScreen);
+    g.nes.mirroring_override() == four && g.mirroring_at_load != four
+}
+
+/// The cartridge's own mirroring, not the console's: giving the game four screens
+/// leaves the switch in place, to take them back.
 fn four_screens_available(g: &Inner) -> bool {
     g.dual.is_none()
-        && g.nes.disk_side_count() == 0
-        && g.nes.nsf_song_count() == 0
-        && !g.nes.is_vs_system()
-        && !g.nes.mapper_serves_nametables()
+        && rustynes_gamedb::takes_four_screens(&g.nes)
         && rustynes_core::BoardDescription::capture(&g.nes).mirroring != Mirroring::FourScreen
 }
 
@@ -651,8 +648,10 @@ mod tests {
         assert!(ctrl.four_screens_available() && !ctrl.four_screens());
         let before = Some(Mirroring::Vertical); // as the database would
         ctrl.lock().nes.set_mirroring_override(before);
+        ctrl.lock().mirroring_at_load = before;
+        let off = ctrl.save_state();
         assert!(ctrl.set_four_screens(true) && ctrl.set_four_screens(true));
-        assert!(ctrl.four_screens());
+        assert!(ctrl.four_screens() && ctrl.four_screens_available());
         assert_eq!(live(), Some(Mirroring::FourScreen));
         ctrl.movie_record_from_power_on();
         assert!(!ctrl.set_four_screens(false), "the movie records them");
@@ -660,6 +659,19 @@ mod tests {
         let _ = ctrl.movie_stop_recording();
         assert!(ctrl.set_four_screens(false) && !ctrl.four_screens());
         assert_eq!(live(), before, "the database's correction again");
+
+        // A state brings its own setting, and the switch follows it, both ways.
+        assert!(ctrl.set_four_screens(true));
+        let on = ctrl.save_state();
+        ctrl.load_state(off).expect("load");
+        assert!(!ctrl.four_screens(), "off in that state");
+        assert!(ctrl.set_four_screens(true));
+        assert_eq!(live(), Some(Mirroring::FourScreen), "given, not only said");
+        assert!(ctrl.set_four_screens(false));
+        ctrl.load_state(on).expect("load");
+        assert!(ctrl.four_screens(), "on in this one");
+        assert!(ctrl.set_four_screens(false));
+        assert_eq!(live(), before, "taken back");
 
         assert!(ctrl.set_four_screens(true));
         ctrl.load_rom(tone_nrom(), 48_000).expect("load");

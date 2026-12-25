@@ -286,11 +286,48 @@ fn a_damaged_fds_save_is_copied_or_left_alone() {
         "{flush}"
     );
     let aside = body(&saver, "static func setAside(", "\n    }\n");
-    let kept = at(aside, "names.contains(where:", "setAside");
+    let kept = at(aside, "names.contains {", "setAside");
+    assert!(
+        aside.contains("== .typeRegular"),
+        "a link is no copy: {aside}"
+    );
     let free = at(aside, "!FileManager.default.fileExists", "setAside");
     let give_up = at(aside, "throw NoNameLeft()", "setAside");
     let write = at(aside, "try DurableWrite.write(data, to: free)", "setAside");
     assert!(kept < free && free < give_up && give_up < write, "{aside}");
+}
+
+/// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the four-screen switch is the game's own,
+/// is stored only once the console took it, and shows what a loaded state brought.
+#[test]
+fn the_four_screen_switch_follows_the_console() {
+    let app = swift("AppModel.swift");
+    let open = body(
+        &app,
+        "func openGame(_ entry: LibraryEntry) async {",
+        "\n    }\n",
+    );
+    assert!(open.contains("loadFourScreens(core, sha: entry.sha)"));
+    let load = body(&app, "private func loadFourScreens(", "\n    }\n");
+    let give = at(load, "core.setFourScreens(true)", "loadFourScreens");
+    assert!(give < at(load, "showFourScreens(core)", "loadFourScreens"));
+    let set = body(&app, "func setFourScreens(_ on: Bool) {", "\n    }\n");
+    let took = at(set, "core.setFourScreens(on) else { return }", "set");
+    assert!(took < at(set, "UserDefaults.standard.set(games", "set"));
+    let slot = body(&app, "func loadSlot(_ slot: Int) {", "\n    }\n");
+    let state = at(slot, "try emulator.loadState(data)", "loadSlot");
+    assert!(state < at(slot, "showFourScreens(emulator)", "loadSlot"));
+    let core = swift("EmulatorCore.swift");
+    for call in [
+        "fourScreensAvailable()",
+        "fourScreens()",
+        "setFourScreens(on:",
+    ] {
+        assert!(core.contains(&format!("controller.{call}")), "{call}");
+    }
+    let settings = swift("SettingsView.swift");
+    assert!(settings.contains("if let fourScreens = model.fourScreens {"));
+    assert!(settings.contains("set: { model.setFourScreens($0) }"));
 }
 
 // --- v3.7.0 (D24, `T-MOBILE-EXTRAS` rows 1-3, `T-MOBILE-GAME-CORRECTIONS`) ------

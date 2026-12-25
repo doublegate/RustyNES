@@ -315,15 +315,17 @@ object RomKeyMigration {
 
     /** Re-key the `game_config.json` object entry, if the new key is free. */
     private fun moveConfigKey(file: File, legacy: String, identity: String): Int {
-        if (!file.isFile) return 0
-        return runCatching {
-            val all = JSONObject(file.readText())
-            if (!all.has(legacy) || all.has(identity)) return 0
-            all.put(identity, all.get(legacy))
-            all.remove(legacy)
-            writeAtomic(file, all.toString().toByteArray())
-            1
-        }.onFailure { Log.w(TAG, "re-keying $legacy in $file failed", it) }.getOrDefault(0)
+        synchronized(GameConfig) {
+            if (!file.isFile) return 0
+            return runCatching {
+                val all = JSONObject(file.readText())
+                if (!all.has(legacy) || all.has(identity)) return 0
+                all.put(identity, all.get(legacy))
+                all.remove(legacy)
+                writeAtomic(file, all.toString().toByteArray())
+                1
+            }.onFailure { Log.w(TAG, "re-keying $legacy in $file failed", it) }.getOrDefault(0)
+        }
     }
 
     /** Re-key the `library.json` entry, keeping its user fields, if the new key is free. */

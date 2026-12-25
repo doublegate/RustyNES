@@ -1119,12 +1119,11 @@ struct Inner {
     /// a disk game had its disk writes stored over the player's (the desktop
     /// had the same defect until v2.9.9, NF-16).
     disk_held: Option<DiskHeld>,
-    /// v3.8.2 — the player has given the loaded cartridge four screens
-    /// ([`NesController::set_four_screens`]).
-    four_screens: bool,
-    /// The mirroring override it had before that (the database's correction, or
-    /// none), to go back to.
-    mirroring_before: Option<rustynes_core::rustynes_mappers::Mirroring>,
+    /// v3.8.2 — the mirroring override the game was loaded with: the database's
+    /// correction, or none. Four screens given by the player go back to it
+    /// ([`NesController::set_four_screens`]). Whether they are on is read off the
+    /// console, since a loaded state brings its own override.
+    mirroring_at_load: Option<rustynes_core::rustynes_mappers::Mirroring>,
     /// Active HD-pack compositor (v1.8.5), if a pack is loaded. `composite_hd_frame`
     /// runs it over the current frame's snapshots.
     hd_pack: Option<rustynes_hdpack::hdpack::HdCompositor>,
@@ -1475,6 +1474,7 @@ impl NesController {
         Ok(Arc::new(Self {
             masks: [const { AtomicU8::new(0) }; 4],
             inner: Mutex::new(Inner {
+                mirroring_at_load: nes.mirroring_override(),
                 nes,
                 fds_bios,
                 dual,
@@ -1485,8 +1485,6 @@ impl NesController {
                 playback_player_options: None,
                 battery_held: None,
                 disk_held: None,
-                four_screens: false,
-                mirroring_before: None,
                 hd_pack: None,
                 script: None,
                 ra: None,
@@ -1527,6 +1525,7 @@ impl NesController {
             correction_listed,
         } = build_console(rom, bios.as_deref(), sample_rate)?;
         let mut g = self.lock();
+        g.mirroring_at_load = nes.mirroring_override();
         g.nes = nes;
         g.dual = dual;
         g.rom_crcs = rom_crcs;
@@ -1543,7 +1542,6 @@ impl NesController {
         g.playback_player_options = None;
         g.battery_held = None;
         g.disk_held = None;
-        g.four_screens = false;
         g.hd_pack = None;
         g.script = None;
         // A new cartridge ends any in-flight netplay session (the peers would

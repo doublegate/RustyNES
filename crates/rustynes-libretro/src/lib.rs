@@ -1086,16 +1086,15 @@ fn apply_console_options(
     if nes.mmc5_revision() != options.mmc5_revision() {
         nes.set_mmc5_revision(options.mmc5_revision());
     }
-    let four = Some(Mirroring::FourScreen);
-    let wanted = if options.four_screens && !nes.is_vs_system() {
-        four
+    // On a board that takes none the wish is not one: compared with every frame, it
+    // would never be met (review on #838).
+    let wanted = if options.four_screens && rustynes_gamedb::takes_four_screens(nes) {
+        Some(Mirroring::FourScreen)
     } else {
         mirroring_base
     };
-    if nes.mirroring_override() != wanted
-        && (wanted != four || rustynes_gamedb::set_player_mirroring(nes, four).is_err())
-    {
-        nes.set_mirroring_override(mirroring_base);
+    if nes.mirroring_override() != wanted {
+        nes.set_mirroring_override(wanted);
     }
     if nes.is_vs_system() {
         let dip = options.dip_for(dip_base);
@@ -1754,10 +1753,8 @@ impl RustyNesLibretro {
             // v3.8.2: with the memory of four screens in it, which a state has
             // once `rustynes_mirroring` gives the game that.
             let base = nes.mirroring_override();
-            if !nes.is_vs_system() {
-                let four = Some(Mirroring::FourScreen);
-                // A board that refuses keeps the state it has.
-                let _ = rustynes_gamedb::set_player_mirroring(nes, four);
+            if rustynes_gamedb::takes_four_screens(nes) {
+                nes.set_mirroring_override(Some(Mirroring::FourScreen));
             }
             nes.snapshot_core_into_slim(&mut self.serialize_buffer);
             if nes.mirroring_override() != base {
@@ -1986,6 +1983,12 @@ impl RustyNesLibretro {
             let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 nes.and_then(Nes::take_last_disk_save_refusal)
             }));
+            if refusal.is_err() {
+                self.log(
+                    retro_log_level::RETRO_LOG_ERROR,
+                    "could not ask whether the game's last disk write was saved",
+                );
+            }
             self.log_disk_refusal(refusal.ok().flatten());
         }
         self.persist_fds_disk();

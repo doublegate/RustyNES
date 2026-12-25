@@ -941,6 +941,8 @@ final class AppModel: ObservableObject {
               let data = saveStates.read(sha: sha, slot: slot) else { return }
         do {
             try emulator.loadState(data)
+            // A state has the setting it was made with (v3.8.2).
+            showFourScreens(emulator)
         } catch {
             errorMessage = "Load state failed: \(error.localizedDescription)"
         }
@@ -1039,6 +1041,10 @@ final class AppModel: ObservableObject {
     private func loadFourScreens(_ core: EmulatorCore, sha: String) {
         let games = UserDefaults.standard.stringArray(forKey: Self.fourScreenGamesKey) ?? []
         if games.contains(sha) { _ = core.setFourScreens(true) }
+        showFourScreens(core)
+    }
+
+    private func showFourScreens(_ core: EmulatorCore) {
         fourScreens = core.fourScreensAvailable ? core.fourScreens : nil
     }
 

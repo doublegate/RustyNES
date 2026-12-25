@@ -931,6 +931,17 @@ pub fn set_player_mirroring(
     Ok(())
 }
 
+/// v3.8.2 — whether a host that asks the player "four screens for this game?" has
+/// anything to ask: a cartridge that does not bring its own nametables. Not a disk,
+/// a music file or an arcade board.
+#[must_use]
+pub fn takes_four_screens(nes: &rustynes_core::Nes) -> bool {
+    nes.disk_side_count() == 0
+        && nes.nsf_song_count() == 0
+        && !nes.is_vs_system()
+        && !nes.mapper_serves_nametables()
+}
+
 /// Test support for the hosts' load-path tests (feature `test-support`):
 /// build an iNES image whose header-excluded CRC32 is a chosen database key.
 ///

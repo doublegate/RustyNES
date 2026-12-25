@@ -563,5 +563,7 @@ header lacks the four-screen mark can be given four screens: Settings shows
 holds the rule (`NesController::set_four_screens`, `four_screens_available`; ADR
 0031): not on a board with nametables of its own, a Vs. System, a disk or an NSF,
 and not while a movie or netplay has the console. The app remembers it per game
-(`game_config.json`) and sets it at the load, before the first frame. Shared with
+(`game_config.json`, changed by one thread at a time; the player is told when it
+cannot be written) and sets it at the load, before the first frame. A save state
+brings the setting it was made with, and the switch then shows that one. Shared with
 iOS, which keeps a list of ROM identities in its defaults.

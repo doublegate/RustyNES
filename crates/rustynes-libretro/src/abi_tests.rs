@@ -2144,6 +2144,30 @@ fn an_oversized_disk_save_is_left_alone() {
     assert!(!copied, "too large to copy, and nothing threatens it");
 }
 
+/// v3.8.2 (review on #838): `rustynes_mirroring = four_screens` is for a cartridge.
+/// A disk game keeps the mirroring its adapter sets, and a state of its size.
+#[test]
+fn a_disk_game_takes_no_four_screens() {
+    let mut nes = Nes::from_disk(synthetic_disk(1), &synthetic_bios()).expect("a disk");
+    let four = crate::options::OptionValues {
+        four_screens: true,
+        ..crate::options::OptionValues::STOCK
+    };
+    crate::apply_console_options(&mut nes, four, 0, false, None);
+    assert_eq!(nes.mirroring_override(), None);
+    let (mut plain, mut with) = (Vec::new(), Vec::new());
+    nes.snapshot_core_into_slim(&mut plain);
+    nes.set_mirroring_override(Some(rustynes_core::rustynes_mappers::Mirroring::FourScreen));
+    nes.snapshot_core_into_slim(&mut with);
+    assert!(with.len() > plain.len(), "fixture: four screens cost room");
+
+    let _frontend = frontend();
+    assert!(load(synthetic_disk(1), true));
+    let size = serialize_size();
+    unload();
+    assert!(size < with.len() + rustynes_core::SAVE_STATE_DEVICE_HEADROOM);
+}
+
 /// v3.8.2: opening a FIFO waits for a writer, for ever. One where a disk save
 /// should be is refused before it is opened, so the game still loads.
 #[cfg(unix)]

@@ -2,6 +2,8 @@ package com.doublegate.rustynes
 
 import android.content.Context
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -45,8 +47,11 @@ fun readSavedDisk(file: File, max: Long): SavedBattery {
     )
 }
 
-/** What came of a disk's saved copy: words for the player, and whether the file may be written. */
-data class RestoredDisk(val notice: String?, val mayWrite: Boolean)
+/**
+ * What came of a disk's saved copy: words for the player, whether the file may be written,
+ * and, for the log, [why] the bridge would not boot it.
+ */
+data class RestoredDisk(val notice: String?, val mayWrite: Boolean, val why: Throwable? = null)
 
 /**
  * Read an FDS disk's saved copy and [boot] it (v3.8.2). When [boot] throws, the file
@@ -60,15 +65,16 @@ fun restoreSavedDisk(file: File, max: Long, boot: (ByteArray) -> Unit): Restored
         is SavedBattery.Unusable -> return RestoredDisk(found.reason, mayWrite = false)
         is SavedBattery.Found -> found.bytes
     }
-    if (runCatching { boot(saved) }.isSuccess) return RestoredDisk(null, mayWrite = true)
+    val why = runCatching { boot(saved) }.exceptionOrNull() ?: return RestoredDisk(null, mayWrite = true)
     val start = "The disk save is damaged; the game starts from the original disk"
     return runCatching { setAside(file, saved) }.fold(
-        { RestoredDisk("$start (a copy is kept beside it).", mayWrite = true) },
+        { RestoredDisk("$start (a copy is kept beside it).", mayWrite = true, why) },
         {
             RestoredDisk(
                 "$start. No copy could be kept (${it.message}), so it was left untouched " +
                     "and this session will not be saved.",
                 mayWrite = false,
+                why,
             )
         },
     )
@@ -88,8 +94,13 @@ private fun setAside(file: File, bytes: ByteArray) {
     val names = (1..SET_ASIDE_COPIES).map {
         file.resolveSibling(file.name + if (it == 1) ".corrupt.bak" else ".corrupt.$it.bak")
     }
-    val kept = { copy: File -> runCatching { copy.readBytes() }.getOrNull()?.contentEquals(bytes) == true }
-    if (names.any { it.length() == bytes.size.toLong() && kept(it) }) return
+    // A file of its own: a link to the save would go with it.
+    val kept = { copy: File ->
+        Files.isRegularFile(copy.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            copy.length() == bytes.size.toLong() &&
+            runCatching { copy.readBytes() }.getOrNull()?.contentEquals(bytes) == true
+    }
+    if (names.any(kept)) return
     val free = names.firstOrNull { !it.exists() }
         ?: throw java.io.IOException("every name for a copy is taken")
     writeAtomic(free, bytes)

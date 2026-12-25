@@ -75,7 +75,8 @@ test, the test is named; the tests are the spec.
   whose header lacks the four-screen mark four screens, as the desktop's ROM
   Database editor does and by the same rule
   (`rustynes_gamedb::set_player_mirroring`, ADR 0031): a board with nametables of
-  its own and a Vs. System keep theirs. It is bit 5 of the record's flags byte.
+  its own, a Vs. System and a disk game keep theirs
+  (`rustynes_gamedb::takes_four_screens`). It is bit 5 of the record's flags byte.
   Back to `cartridge` restores the mirroring from load, the database's correction
   included. Four screens add 2 KiB to a state, so `retro_serialize_size` counts
   them for every game that could be given them. The option stays set for the next

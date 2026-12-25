@@ -806,7 +806,7 @@ internal object FdsSaves {
     fun bootIfSaved(context: Context, ctrl: NesController, sha: String): String? {
         val restored = restoreSavedDisk(file(context, sha), MAX_BYTES) { ctrl.bootSavedDisk(it) }
         if (restored.mayWrite) keepOut.remove(sha) else keepOut.add(sha)
-        restored.notice?.let { android.util.Log.w("RustyNES", it) }
+        restored.notice?.let { android.util.Log.w("RustyNES", it, restored.why) }
         return restored.notice
     }
 
@@ -832,7 +832,8 @@ internal object FdsSaves {
      * write unretried until the next lifecycle flush, because [flushIfDirty]
      * clears the flag before writing (CodeRabbit on #604).
      */
-    fun needsFlush(ctrl: NesController, sha: String): Boolean = ctrl.diskIsDirty() || sha in retry
+    fun needsFlush(ctrl: NesController, sha: String): Boolean =
+        sha !in keepOut && (ctrl.diskIsDirty() || sha in retry)
 
     /**
      * A ROM switch, or the first load: the incoming controller owns its key
@@ -2993,7 +2994,13 @@ private fun EmulatorScreen(
             onFourScreensChange = { on ->
                 val applied = emulator.controller?.let { c -> runCatching { c.setFourScreens(on) }.getOrNull() } == true
                 emulator.romSha?.takeIf { applied && it.isNotEmpty() }?.let { sha ->
-                    scope.launch(Dispatchers.IO) { GameConfig.setFourScreens(context, sha, on) }
+                    scope.launch {
+                        val kept = withContext(Dispatchers.IO) { GameConfig.setFourScreens(context, sha, on) }
+                        if (!kept) {
+                            val text = R.string.settings_four_screens_not_kept
+                            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
                 applied
             },
