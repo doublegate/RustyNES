@@ -12,11 +12,12 @@
 //! `RACE_BENCH_PLAN` lists the phases. Each is warmed up for `WARM_UP`, then measured
 //! for `MEASURE`; the script puts load on the machine while a phase ending in `+load`
 //! runs. The first is `record`, the second `plain`, which ends it. What is measured goes
-//! to stdout, a JSON object a line.
+//! to stdout, a JSON object a line after the word `RACE_BENCH`.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use serde_json::{Value, json};
 use winit::event::ElementState;
 use winit::keyboard::PhysicalKey;
 
@@ -42,9 +43,16 @@ const fn late(status: &RaceStatus) -> Option<bool> {
     None // RACE_BENCH_LATE
 }
 
+/// One line for the script. JSON has no line breaks of its own, whatever is in it.
+fn say(what: &Value) {
+    println!("RACE_BENCH {what}");
+}
+
 #[derive(Default)]
 struct Seen {
     looks: u32,
+    /// The race window was as the phase's name says.
+    window: u32,
     late: u32,
     /// The ghost was there and had not come to its end or lost its way.
     racing: u32,
@@ -83,10 +91,7 @@ impl App {
                 if self.emu.lock().nes.is_none() {
                     return;
                 }
-                println!(
-                    "{{\"commit\":\"{}\"}}",
-                    option_env!("RACE_BENCH_COMMIT").unwrap_or("?")
-                );
+                say(&json!({"commit": option_env!("RACE_BENCH_COMMIT")}));
                 slot.insert(Drive {
                     plan: plan.split(',').map(str::to_owned).collect(),
                     next: 0,
@@ -127,6 +132,12 @@ impl App {
                     drive.seen.late += u32::from(late(&status) == Some(true));
                     let there = matches!(status.ghost, GhostState::Racing | GhostState::Unchecked);
                     drive.seen.racing += u32::from(there);
+                    let wanted = match name.trim_end_matches("+load") {
+                        "docked" => (true, false),
+                        "popped" => (true, true),
+                        _ => (false, false),
+                    };
+                    drive.seen.window += u32::from(self.race_window() == wanted);
                 }
                 if now.duration_since(since) < MEASURE {
                     return;
@@ -135,7 +146,7 @@ impl App {
             }
         }
         let Some(name) = drive.plan.get(drive.next).cloned() else {
-            println!("{{\"done\":true}}");
+            say(&json!({"done": true}));
             self.should_exit = true;
             return;
         };
@@ -143,8 +154,7 @@ impl App {
         drive.from = None;
         self.begin(&name, &mut drive.raced);
         // With what the window would say, such as why there is no race.
-        let said = self.race_ui.message.replace(['"', '\\'], "'");
-        println!("{{\"begin\":\"{name}\",\"said\":\"{said}\"}}");
+        say(&json!({"begin": name, "said": self.race_ui.message}));
         // After what the button did, so that a slow start does not shorten the phase.
         drive.begun = Instant::now();
     }
@@ -202,43 +212,46 @@ impl App {
         self.audio.as_ref().map_or(0, |a| a.queue.underruns())
     }
 
+    /// Whether the race window is open, and in a window of its own.
+    fn race_window(&self) -> (bool, bool) {
+        let open = self.debugger.as_ref();
+        let open = open.is_some_and(crate::debugger::DebuggerOverlay::race_open);
+        (open, self.detached.has_panel("ghost_race"))
+    }
+
     fn report(&self, name: &str, since: Instant, frames: u64, underruns: u64, seen: &Seen) {
-        let (view, now_at, active) = {
+        let (view, at, status) = {
             let emu = self.emu.lock();
             let at = emu.nes.as_ref().map_or(0, rustynes_core::Nes::frame);
-            (emu.perf.view(), at, emu.race.is_active())
+            (emu.perf.view(), at, emu.race.status())
         };
-        let seconds = since.elapsed().as_secs_f64();
+        let (docked, popped) = self.race_window();
+        let gaps = self.underruns();
         let p = view.produced;
-        let knows_late = late(&self.emu.lock().race.status()).is_some();
-        println!(
-            "{{\"phase\":\"{name}\",\"seconds\":{seconds:.3},\"frames\":{},\
-             \"drops\":{},\"bursts\":{},\"underruns\":{},\"audio\":{},\
-             \"p50\":{:.3},\"p95\":{:.3},\"p99\":{:.3},\"max\":{:.3},\"samples\":{},\
-             \"cost_p50\":{:.3},\"cost_p99\":{:.3},\
-             \"race\":{active},\"looks\":{},\"racing\":{},\"late\":{},\
-             \"docked\":{},\"popped\":{}}}",
-            now_at.saturating_sub(frames),
-            view.snap_forwards,
-            view.catchup_bursts,
-            self.underruns() - underruns,
-            self.audio.is_some(),
-            p.p50_ms,
-            p.p95_ms,
-            p.p99_ms,
-            p.max_ms,
-            p.count,
-            view.produce_cost.p50_ms,
-            view.produce_cost.p99_ms,
-            seen.looks,
-            seen.racing,
-            if knows_late {
-                seen.late.to_string()
-            } else {
-                "null".to_owned()
-            },
-            self.debugger.as_ref().is_some_and(crate::debugger::DebuggerOverlay::race_open),
-            self.detached.has_panel("ghost_race"),
-        );
+        say(&json!({
+            "phase": name,
+            "seconds": since.elapsed().as_secs_f64(),
+            // A console that was started again counts from nothing.
+            "frames": at.saturating_sub(frames),
+            "underruns": gaps.saturating_sub(underruns),
+            "drops": view.snap_forwards,
+            "bursts": view.catchup_bursts,
+            // So does a sound output, and what it had lost by then is not known.
+            "audio": self.audio.is_some() && gaps >= underruns,
+            "p50": p.p50_ms,
+            "p95": p.p95_ms,
+            "p99": p.p99_ms,
+            "max": p.max_ms,
+            "samples": p.count,
+            "cost_p50": view.produce_cost.p50_ms,
+            "cost_p99": view.produce_cost.p99_ms,
+            "race": status.active,
+            "looks": seen.looks,
+            "racing": seen.racing,
+            "window": seen.window,
+            "late": late(&status).map(|_| seen.late),
+            "docked": docked,
+            "popped": popped,
+        }));
     }
 }

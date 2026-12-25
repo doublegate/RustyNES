@@ -2562,20 +2562,28 @@ python3 scripts/perf/race_bench.py                # about nine minutes; leave th
   processor. Two runs of each build, in the order base, head, head, base.
 - **What is compared** is each commit's own code, built as a release is. A driver file and
   the two lines that call it go into a throwaway checkout, and the script refuses a build
-  in which anything else differs (`proof.diff` beside each build shows it).
+  in which anything else differs (`proof.diff` beside each build shows it). A kept build
+  is used again only for the same commit, driver, compiler, flags and own cargo settings,
+  and only if the program is still the one that was built (`built.json`).
 - **What it prints.** Emulated frames a second, time drops (the game skipped time because
   it was too far behind), gaps in the sound, percentiles of the time between frames, what
   a frame cost to make, and how much of the time a late ghost was hidden.
 - **The verdict.** A race passes if it loses nothing against the same build's plain game
-  under the same load. There is none, with the reason, on a busy machine, if two runs of a
-  build disagree, if a phase was not the race it should have been, or if the load did not
-  slow v3.8.1 either.
+  under the same load. There is none, with the reason, on a busy machine, with one run of
+  a build (`--repeat 1`) or two that disagree, if a phase was not the race it should have
+  been or its window not as the phase says at every look, or if the load did not slow
+  v3.8.1 either, by whatever name that commit was given.
+- **Your settings.** `--config FILE` takes the picture, sound, run-ahead, rewind and race
+  settings that bear on speed, by a list of what is taken (`KEPT` in the script). A
+  login, a path or a player's name is not on it, so none is copied, however the file is
+  written. The copy is the owner's alone and is deleted when the run ends, by an error
+  too.
 
 It is a release gate from v3.8.2 on: run it for the release commit on a quiet machine, on
 a real display.
 
 **What it cannot show.** One small game, whose picture and sound are simpler than most;
-one machine, one display and its refresh rate; the default settings, or a copy of one
+one machine, one display and its refresh rate; the default settings, or some of one
 player's (`--config`). The load is processor time only: no disk, memory or graphics load,
 which a video player or another game would bring. The player walks to and fro, so no race
 ends in it. It says that the game keeps its speed, not that the ghost is right (the race

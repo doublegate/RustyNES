@@ -27,17 +27,19 @@ What is compared
 What is run
     The game is ``tests/roms/ghost/ghost_demo.nes`` with its ghost map, the same for
     both, steered by the driver. Settings and data are the program's own defaults in a
-    folder of this run; ``--config FILE`` uses a copy of yours, without the
-    achievements account, network settings and recent files. Your own
-    ``config.toml`` is never opened for writing, and its hash is compared at the end.
+    folder of this run. ``--config FILE`` takes from a file of yours the settings that
+    bear on speed (``KEPT`` below: picture, sound, run-ahead, rewind, race) and nothing
+    else, so no login, path or player's name gets into the copy, which is deleted with the run
+    whatever happens to it. Your own ``config.toml`` is never opened for writing, and its
+    hash is compared at the end.
     Two runs of each build, in the order base, head, head, base.
 
 The verdict (exit status)
     0  the newer build keeps up in every race
     1  it does not
     2  nothing was run: another RustyNES is open, a build or an argument is wrong
-    3  no verdict, and why: the machine was busy, two runs of one build disagree, or
-       the base was not slowed by the load either, so that the load proves nothing
+    3  no verdict, and why: the machine was busy, there was one run of a build or two
+       disagree, or v3.8.1 was not slowed by the load either, so that it proves nothing
 
     ``--hidden`` runs on a display of its own that nobody sees. It is for testing this
     script and never gives a verdict.
@@ -62,6 +64,8 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,6 +93,10 @@ CONSOLE_FPS = 60.0988
 QUIET_LOAD = float(os.environ.get("QUIET_LOAD", "1.5"))
 # Of the processors, while an idle phase is measured, by anything but the program.
 QUIET_CORES = 2.0
+# The release whose races are known to be slow under load, which the load has to show.
+KNOWN_SLOW = "v3.8.1"
+# What the driver's lines begin with. The program and its libraries print others.
+MARK = "RACE_BENCH "
 
 
 class Refused(Exception):
@@ -100,6 +108,12 @@ def git(*args: str, cwd: Path = ROOT) -> str:
     if done.returncode:
         raise Refused(f"git {' '.join(args)}: {done.stderr.strip()}")
     return done.stdout
+
+
+def resolve(commit: str) -> str:
+    """The full hash of a commit, whatever it is called."""
+    name = f"{commit}^{{commit}}"
+    return git("rev-parse", "--verify", name).strip()
 
 
 # ---- The two builds ---------------------------------------------------------
@@ -134,7 +148,7 @@ def prove(tree: Path, driver: str) -> str:
     ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", cwd=tree).split()
     if ignored:
         raise Refused(f"the build tree holds ignored files: {ignored[:5]}")
-    diff = git("diff", "--unified=0", cwd=tree)
+    diff = git("diff", "--no-ext-diff", "--no-textconv", "--unified=0", cwd=tree)
     changed = [
         line
         for line in diff.splitlines()
@@ -145,25 +159,68 @@ def prove(tree: Path, driver: str) -> str:
     return diff
 
 
-def build(name: str, commit: str, store: Path, jobs: int) -> Path:
-    """The program at `commit` with the driver. Built once, then kept."""
-    sha = git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
-    # The recipe is part of the name: another one is another build.
-    race_mod = git("show", f"{sha}:crates/rustynes-frontend/src/race/mod.rs")
-    driver = driver_for(race_mod)
-    host = re.search(r"^host: (\S+)$", run_text("rustc", "-vV"), re.M)
+# Settings of a user's shell that would change what is built. `RUSTFLAGS` is set anew.
+BUILD_SETTINGS = ("CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_UNSTABLE_")
+BUILD_SETTING = ("CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_BOOTSTRAP", "RUSTUP_TOOLCHAIN")
+
+
+def build_env(user: Mapping[str, str], home: Path, sha: str, flags: str, jobs: int) -> dict:
+    """The environment of a build: the user's, but for what would change it."""
+    env = {
+        k: v for k, v in user.items() if k not in BUILD_SETTING and not k.startswith(BUILD_SETTINGS)
+    }
+    env.update(
+        CARGO_TARGET_DIR=str(home / "target"),
+        CARGO_BUILD_JOBS=str(jobs),
+        RACE_BENCH_COMMIT=sha,
+        # A release is built for the baseline; the variable goes before what a user's
+        # own cargo settings ask for.
+        RUSTFLAGS=flags,
+    )
+    return env
+
+
+def toolchain_of(sha: str) -> str:
+    """The compiler this commit is built with, as it describes itself."""
+    pin = re.search(r'^channel = "([^"]+)"', git("show", f"{sha}:rust-toolchain.toml"), re.M)
+    if pin is None:
+        raise Refused(f"{sha[:12]} does not say which compiler it needs")
+    return run_text("rustc", f"+{pin.group(1)}", "-vV") + run_text(
+        "cargo", f"+{pin.group(1)}", "-V"
+    )
+
+
+def kept_build(home: Path, recipe: str) -> bool:
+    """Whether `home` holds the program of this recipe, and still the one it built."""
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        record = json.loads((home / "built.json").read_text())
+        return record["recipe"] == recipe and record["sha256"] == digest(home / "rustynes")
+    return False
+
+
+def build(name: str, sha: str, store: Path, jobs: int) -> Path:
+    """The program at commit `sha` with the driver. Built once, then kept."""
+    driver = driver_for(git("show", f"{sha}:crates/rustynes-frontend/src/race/mod.rs"))
+    compiler = toolchain_of(sha)
+    host = re.search(r"^host: (\S+)$", compiler, re.M)
     if host is None:
         raise Refused("rustc does not say what it builds for")
     triple = host.group(1)
     flags = "-C target-cpu=x86-64" if triple.startswith("x86_64") else "-C target-cpu=generic"
-    recipe = "\n".join([driver, HOOK, MODULE, triple, flags, "release full"])
+    command = ["cargo", "build", "--locked", "--release", "-p", "rustynes-frontend"]
+    command += ["--features", "full", "--target", triple]
+    # Everything that decides what comes out, a user's own cargo settings (a linker, a
+    # profile) included. It is part of the folder's name: another recipe, another build.
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    settings = str(digest(cargo_home / "config.toml"))
+    recipe = "\n".join([sha, driver, HOOK, MODULE, compiler, settings, flags, *command])
     key = f"{sha[:12]}-{hashlib.sha256(recipe.encode()).hexdigest()[:8]}"
     home = store / key
     program = home / "rustynes"
-    if program.exists() and (home / "proof.diff").exists():
-        print(f"{name}: {commit} = {sha[:12]}, built before ({key})")
+    if kept_build(home, recipe):
+        print(f"{name}: {sha[:12]}, built before ({key})")
         return program
-    print(f"{name}: {commit} = {sha[:12]}, building; this takes a while")
+    print(f"{name}: {sha[:12]}, building; this takes a while")
     home.mkdir(parents=True, exist_ok=True)
     tree = home / "tree"
     if tree.exists():
@@ -174,17 +231,7 @@ def build(name: str, commit: str, store: Path, jobs: int) -> Path:
         (tree / GUEST).parent.mkdir(exist_ok=True)
         (tree / GUEST).write_text(driver)
         diff = prove(tree, driver)
-        env = dict(
-            os.environ,
-            CARGO_TARGET_DIR=str(home / "target"),
-            CARGO_BUILD_JOBS=str(jobs),
-            RACE_BENCH_COMMIT=sha,
-            # A release is built for the baseline; the variable goes before what a
-            # user's own cargo settings ask for.
-            RUSTFLAGS=flags,
-        )
-        command = ["cargo", "build", "--locked", "--release", "-p", "rustynes-frontend"]
-        command += ["--features", "full", "--target", triple]
+        env = build_env(os.environ, home, sha, flags, jobs)
         with (home / "build.log").open("w") as log:
             built = subprocess.run(command, cwd=tree, env=env, stdout=log, stderr=log)
         if built.returncode:
@@ -192,6 +239,8 @@ def build(name: str, commit: str, store: Path, jobs: int) -> Path:
         prove(tree, driver)
         shutil.copy2(home / "target" / triple / "release" / "rustynes", program)
         (home / "proof.diff").write_text(f"commit {sha}\n{command}\nRUSTFLAGS={flags}\n\n{diff}")
+        record = {"recipe": recipe, "sha256": digest(program)}
+        (home / "built.json").write_text(json.dumps(record, indent=1))
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT)
         shutil.rmtree(home / "target", ignore_errors=True)
@@ -205,17 +254,25 @@ def run_text(*command: str) -> str:
 # ---- The machine ------------------------------------------------------------
 
 
-def others_running() -> list[str]:
+def others_running(proc_root: Path = Path("/proc")) -> list[str]:
     """Every RustyNES process."""
     found = []
-    for proc in Path("/proc").glob("[0-9]*"):
+    for proc in proc_root.glob("[0-9]*"):
+        # The kernel's name for it, and the file it runs, renamed or not. Each may be
+        # hidden from us: the second always is for another user's process.
+        comm = exe = ""
         with contextlib.suppress(OSError):
-            # The kernel's name for it, and the file it runs, renamed or not.
             comm = (proc / "comm").read_text().strip()
+        with contextlib.suppress(OSError):
             exe = Path(os.readlink(proc / "exe")).name.removesuffix(" (deleted)")
-            if comm == "rustynes" or exe == "rustynes":
-                found.append(f"{comm} ({proc.name})")
+        if "rustynes" in (comm, exe):
+            found.append(f"{comm or exe} ({proc.name})")
     return found
+
+
+def tied(command: list[str]) -> list[str]:
+    """`command`, killed by the kernel when this script is gone, however it went."""
+    return ["setpriv", "--pdeathsig", "KILL", "--", *command]
 
 
 def cpu_seconds() -> tuple[float, float]:
@@ -254,19 +311,135 @@ def busy_reasons(seconds: float = 3.0) -> list[str]:
 # ---- One run ----------------------------------------------------------------
 
 # Hardcore mode allows no races, and is on until the player turns it off, account or not.
-NO_HARDCORE = "\n[retroachievements]\nhardcore = false\n"
+FRESH = {"welcome_shown": True, "retroachievements": {"hardcore": False}}
 
 
-def settings_from(text: str) -> str:
-    """A user's `config.toml` for a run: silent, and without account, network and files."""
-    kept, skip = [], False
-    for line in text.splitlines():
-        table = re.match(r"\s*\[+\s*([A-Za-z_]+)", line)
-        if table:
-            skip = table.group(1) in ("retroachievements", "netplay", "recent_roms")
-        if not skip:
-            kept.append(re.sub(r"^(\s*volume\s*=\s*).*", r"\g<1>0.0", line))
-    return "\n".join(kept) + "\n" + NO_HARDCORE
+def number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def numbers(value: object) -> bool:
+    return isinstance(value, list) and all(number(v) for v in value)
+
+
+def flag(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def word(value: object) -> bool:
+    return isinstance(value, str)
+
+
+# The settings that bear on how much work the program has, and what each looks like. A
+# list of what is taken and not of what is left out: a new secret is then left out too.
+KEPT = {
+    "input": {"run_ahead": number},
+    "graphics": {
+        "present_mode": word, "pacing_mode": word, "max_frame_latency": number,
+        "ntsc_filter": word, "ntsc_contrast": number, "ntsc_saturation": number,
+        "ntsc_brightness": number, "ntsc_hue": number, "crt_filter": flag,
+        "crt_scanline": number, "hide_overscan": flag,
+    },
+    "audio": {
+        "sample_rate": number, "latency_ms": number, "drc": flag, "filter_model": word,
+        "output_device": word, "channel_gain": numbers, "pan": numbers, "crossfeed": number,
+        "reverb_mix": number, "reverb_room": number, "eq_enabled": flag, "eq_bands": numbers,
+        "eq_20_band": flag, "eq_bands_20": numbers,
+    },
+    "rewind": {
+        "enabled": flag, "memory_mib": number, "max_seconds": number, "keyframe_period": number,
+    },
+    "race": {"whole_screen": flag},
+    "enhancements": {
+        "disable_sprite_limit": flag, "disable_game_corrections": flag,
+        "overclock_scanlines": number, "cpu_overclock": number,
+    },
+    "emulation": {"fast_dotloop": flag, "famicom_console": flag, "oam_decay": flag},
+    "ui": {"zoom_factor": number, "pixel_aspect_correction": flag, "show_fps": flag},
+}  # fmt: skip
+
+# v3.8.1 refuses a file, whole, in which one of these is missing from a table that is
+# there. The keys are the program's defaults; nobody presses one in a run.
+PAD = ("up", "down", "left", "right", "a", "b", "select", "start")
+NEEDED = {
+    "input": {
+        "player1": dict(zip(PAD, ("ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyX",
+                                  "KeyZ", "ShiftRight", "Enter"), strict=True)),
+        "player2": dict(zip(PAD, ("KeyW", "KeyS", "KeyA", "KeyD", "KeyG", "KeyF", "KeyT",
+                                  "KeyY"), strict=True)),
+        "system": {
+            "quit": "Escape", "save_state": "F1", "load_state": "F4", "rewind": "Backspace",
+            "reset": "F2", "power_cycle": "F3",
+        },
+    },
+    "graphics": {"present_mode": "Mailbox", "shader_presets": {"presets": {}}},
+    "audio": {"sample_rate": 44100, "volume": 0.0},
+    "rewind": {"enabled": True, "max_seconds": 60, "keyframe_period": 60},
+}  # fmt: skip
+
+
+def shader_stack(value: object) -> dict:
+    """The passes of a shader stack, which are built in and have names and numbers."""
+    passes = []
+    if isinstance(value, dict) and isinstance(value.get("passes"), list):
+        for one in value["passes"]:
+            if isinstance(one, dict) and word(one.get("id")):
+                given = one.get("params")
+                params = given if isinstance(given, dict) else {}
+                kept = {k: v for k, v in params.items() if number(v)}
+                on = one.get("enabled") is not False
+                passes.append({"id": one["id"], "enabled": on, "params": kept})
+    return {"passes": passes}
+
+
+def settings_from(text: str) -> dict:
+    """What a run takes from a user's `config.toml`: see `KEPT`. It is silent."""
+    try:
+        theirs = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(f"--config is not a settings file: {e}") from None
+    ours = dict(FRESH)
+    for section, keys in KEPT.items():
+        table = theirs.get(section)
+        if not isinstance(table, dict):
+            continue
+        kept = {k: table[k] for k, fits in keys.items() if k in table and fits(table[k])}
+        if section == "graphics":
+            kept["shader_stack"] = shader_stack(table.get("shader_stack"))
+        ours[section] = NEEDED.get(section, {}) | kept
+    if "audio" not in ours:
+        ours["audio"] = NEEDED["audio"]
+    return ours
+
+
+def toml_text(value: str) -> str:
+    # A JSON string is a TOML one, but for what JSON leaves alone or splits in two.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def toml_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return toml_text(value)
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{toml_text(k)} = {toml_value(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    return repr(value)
+
+
+def to_toml(settings: dict) -> str:
+    """`settings` as a file, plain values first, as TOML wants them."""
+    plain = {k: v for k, v in settings.items() if not isinstance(v, dict)}
+    lines = [f"{k} = {toml_value(v)}" for k, v in plain.items()]
+    for name, table in settings.items():
+        if name not in plain:
+            lines += [f"[{name}]"] + [f"{k} = {toml_value(v)}" for k, v in table.items()]
+    text = "\n".join(lines) + "\n"
+    if tomllib.loads(text) != settings:
+        raise Refused("the settings do not survive being written")
+    return text
 
 
 class Load:
@@ -279,7 +452,7 @@ class Load:
         if on and not self.running:
             for _ in range(self.hogs):
                 hog = ["sha256sum", "/dev/zero"]
-                self.running.append(subprocess.Popen(hog, stdout=subprocess.DEVNULL))
+                self.running.append(subprocess.Popen(tied(hog), stdout=subprocess.DEVNULL))
         if not on:
             for hog in self.running:
                 hog.kill()
@@ -288,22 +461,58 @@ class Load:
             self.running = []
 
 
+@contextlib.contextmanager
+def hidden_display(home: Path) -> Iterator[str]:
+    """A compositor nobody sees. Gives the name of its socket."""
+    name = f"race-bench-{os.getpid()}"
+    socket = Path(os.environ.get("XDG_RUNTIME_DIR", "/nowhere")) / name
+    command = ["kwin_wayland", "--virtual", "--no-lockscreen", "--no-global-shortcuts"]
+    command += ["--width", "1920", "--height", "1200", "--socket", name]
+    # kwin may have a file capability, and the kernel then forgets what `tied` asked for.
+    # It ends with its session instead, and that ends with this script.
+    command += ["--exit-with-session", f"tail --pid={os.getpid()} -f /dev/null"]
+    with (home / "display.log").open("w") as log:
+        display = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True)
+        try:
+            limit = time.monotonic() + 20
+            while not socket.exists():
+                if display.poll() is not None or time.monotonic() > limit:
+                    raise Refused(f"the hidden display did not start, see {home}/display.log")
+                time.sleep(0.05)
+            yield name
+        finally:
+            stop(display, wait=0)
+
+
 def run_once(program: Path, sha: str, home: Path, args: argparse.Namespace) -> dict:
-    """Run the plan. Returns the phases, and what else the run said."""
+    """Run the plan. Returns the phases, and what else the run said. Its logs stay; the
+    settings, which can be a user's, do not."""
     for name in ("config", "data", "state", "cache", "cwd"):
         (home / name).mkdir(parents=True, mode=0o700)
-    settings = "welcome_shown = true\n" + NO_HARDCORE
-    if args.config:
-        settings = settings_from(args.config.read_text())
-    config = home / "config" / "config.toml"
-    config.touch(mode=0o600)
-    config.write_text(settings)
-    rom_sha = hashlib.sha256(ROM.read_bytes()).hexdigest()
+    try:
+        settings = settings_from(args.config.read_text(encoding="utf-8")) if args.config else FRESH
+        config = os.open(
+            home / "config" / "config.toml", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+        )
+        with os.fdopen(config, "w", encoding="utf-8") as file:
+            file.write(to_toml(settings))
+        if not args.hidden:
+            return follow(program, sha, home, args.hogs, dict(os.environ))
+        with hidden_display(home) as display:
+            env = os.environ | {"WAYLAND_DISPLAY": display}
+            env.pop("DISPLAY", None)
+            return follow(program, sha, home, args.hogs, env)
+    finally:
+        shutil.rmtree(home / "config", ignore_errors=True)
+
+
+def follow(program: Path, sha: str, home: Path, hogs: int, user: dict) -> dict:
+    """Start the program and do what its plan needs from outside, until it is through."""
     map_text = GHOST_MAP.read_text()
     maps = home / "data" / "ghost-maps"
     maps.mkdir()
-    (maps / f"{rom_sha_of(map_text) or rom_sha}.toml").write_text(map_text)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RUSTYNES_")}
+    (maps / f"{rom_sha_of(map_text)}.toml").write_text(map_text)
+    env = {k: v for k, v in user.items() if not k.startswith("RUSTYNES_")}
     env.update(
         RUSTYNES_CONFIG_DIR=str(home / "config"),
         RUSTYNES_DATA_DIR=str(home / "data"),
@@ -313,91 +522,84 @@ def run_once(program: Path, sha: str, home: Path, args: argparse.Namespace) -> d
         XDG_CACHE_HOME=str(home / "cache"),
         RACE_BENCH_PLAN=",".join(PLAN),
     )
-    command = [str(program), str(ROM)]
-    if args.hidden:
-        start = home / "start.sh"
-        start.write_text(
-            f"#!/bin/sh\nunset DISPLAY\nexec '{program}' '{ROM}' > '{home}/out' 2> '{home}/err'\n"
-        )
-        start.chmod(0o700)
-        command = ["kwin_wayland", "--virtual", "--no-lockscreen", "--no-global-shortcuts"]
-        command += ["--width", "1920", "--height", "1200", "--socket", f"race-bench-{os.getpid()}"]
-        command += ["--exit-with-session", str(start)]
-    (home / "out").touch()
-    load = Load(args.hogs)
+    load = Load(hogs)
     phases: dict[str, dict] = {}
     said: dict = {}
-    streams = (
-        {}
-        if args.hidden
-        else {
-            "stdout": (home / "out").open("w"),
-            "stderr": (home / "err").open("w"),
-        }
-    )
-    compositor = (home / "display.log").open("w") if args.hidden else None
-    child = subprocess.Popen(
-        command,
-        cwd=home / "cwd",
-        env=env,
-        start_new_session=True,
-        **(streams or {"stdout": compositor, "stderr": compositor}),
-    )
+    line, watch = "", None
+    with (home / "out").open("w") as out, (home / "err").open("w") as err:
+        child = subprocess.Popen(
+            tied([str(program), str(ROM)]),
+            cwd=home / "cwd",
+            env=env,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        )
     limit = time.monotonic() + RUN_SECONDS * 2 + 30
-    read = (home / "out").open()
-    line, idle_mark = "", None
     try:
-        while "done" not in said:
-            part = read.readline()
-            line += part
-            if not line.endswith("\n"):
-                if child.poll() is not None and not part:
-                    raise Refused(f"the program ended early ({child.returncode}), see {home}")
-                if time.monotonic() > limit:
-                    raise Refused(f"the program did not get through its plan, see {home}")
-                time.sleep(0.02)
-                continue
-            message, line = line.strip(), ""
-            if not message.startswith("{"):
-                continue
-            event = json.loads(message)
-            if "commit" in event and event["commit"] != sha:
-                raise Refused(f"the program is {event['commit']}, not {sha}")
-            if "begin" in event:
-                load.set(event["begin"].endswith("+load"))
-                # The warm-up is not looked at: the load of the phase before ends in it.
-                idle_mark = None
-                if not event["begin"].endswith(("+load", "record")):
-                    idle_mark = IdleWatch(child.pid)
-            if "phase" in event:
-                if idle_mark is not None:
-                    cores = idle_mark.cores()
-                    event["others"] = cores
-                phases[event["phase"]] = event | {"said": said.get("said", "")}
-            said.update(event)
+        with (home / "out").open(errors="replace") as read:
+            while "done" not in said:
+                part = read.readline()
+                line += part
+                if not line.endswith("\n"):
+                    if child.poll() is not None and not part:
+                        raise Refused(f"the program ended early ({child.returncode}), see {home}")
+                    if time.monotonic() > limit:
+                        raise Refused(f"the program did not get through its plan, see {home}")
+                    time.sleep(0.02)
+                    continue
+                event, line = event_of(line, home), ""
+                if "commit" in event:
+                    if event["commit"] != sha:
+                        raise Refused(f"the program is {event['commit']}, not {sha}")
+                    if "unusable, using defaults" in (home / "err").read_text(errors="replace"):
+                        raise Refused(f"the program did not take the settings, see {home}/err")
+                if "begin" in event:
+                    load.set(event["begin"].endswith("+load"))
+                    # The warm-up is not looked at: the load of the phase before ends in it.
+                    if watch is not None:
+                        watch.end()
+                    watch = None
+                    if not event["begin"].endswith(("+load", "record")):
+                        watch = IdleWatch(child.pid)
+                if "phase" in event:
+                    if watch is not None:
+                        event["others"] = watch.cores()
+                    phases[event["phase"]] = event | {"said": said.get("said", "")}
+                said.update(event)
     finally:
+        if watch is not None:
+            watch.end()
         load.set(False)
         stop(child)
-        for stream in (*streams.values(), compositor):
-            if stream is not None:
-                stream.close()
-        read.close()
-    err = (home / "err").read_text(errors="replace")
-    pacing = re.findall(r"^rustynes: (pacing = .*)$", err, re.M)
+    text = (home / "err").read_text(errors="replace")
+    pacing = re.findall(r"^rustynes: (pacing = .*)$", text, re.M)
     return {"phases": phases, "problems": not_idle(phases), "pacing": pacing[-1] if pacing else "?"}
+
+
+def event_of(line: str, home: Path) -> dict:
+    """What the driver said in this line; nothing, if somebody else wrote it."""
+    if not line.startswith(MARK):
+        return {}
+    try:
+        event = json.loads(line.removeprefix(MARK))
+    except ValueError:
+        event = None
+    if not isinstance(event, dict):
+        raise Refused(f"the driver said something that makes no sense, see {home}/out")
+    return event
 
 
 def not_idle(phases: dict[str, dict]) -> list[str]:
     """What else ran in the phases that are measured on an idle machine."""
-    most = max((p.get("others", 0.0), name) for name, p in phases.items())
+    most = max(((p.get("others", 0.0), name) for name, p in phases.items()), default=(0.0, ""))
     if most[0] <= QUIET_CORES:
         return []
     return [f"other programs used up to {most[0]:.1f} processors in an idle phase ('{most[1]}')"]
 
 
-def rom_sha_of(map_text: str) -> str | None:
-    found = re.search(r'^rom_sha256 = "([0-9a-f]{64})"$', map_text, re.M)
-    return found.group(1) if found else None
+def rom_sha_of(map_text: str) -> str:
+    return tomllib.loads(map_text)["rom_sha256"]
 
 
 class IdleWatch:
@@ -416,6 +618,9 @@ class IdleWatch:
     def mark(self) -> None:
         self.start = self.now()
 
+    def end(self) -> None:
+        self.timer.cancel()
+
     def cores(self) -> float:
         if self.start is None:
             return 0.0
@@ -433,14 +638,14 @@ def session_pids(session: int) -> list[int]:
     return pids
 
 
-def stop(child: subprocess.Popen) -> None:
+def stop(child: subprocess.Popen, wait: float = 10) -> None:
     """Let it end by itself, then make it: this child and what it started."""
     for sign in (None, signal.SIGINT, signal.SIGKILL):
         if sign is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, sign)
         with contextlib.suppress(subprocess.TimeoutExpired):
-            child.wait(timeout=10)
+            child.wait(timeout=wait if sign is None else 10)
             return
 
 
@@ -471,7 +676,12 @@ def not_a_race(run: dict, name: str) -> list[str]:
             )
         if where != "plain" and got["racing"] < got["looks"]:
             wrong.append(f"{name}: the ghost was gone in part of '{phase}'")
-        if got["popped"] != (where == "popped") or got["docked"] != (where in ("docked", "popped")):
+        at_the_end = (got["docked"], got["popped"])
+        # At every look, and when it was over.
+        if got["window"] < got["looks"] or at_the_end != (
+            where in ("docked", "popped"),
+            where == "popped",
+        ):
             wrong.append(f"{name}: the window was not as '{phase}' says")
         # The driver looks five times a second, at a redraw. Too seldom, and the window
         # was covered or on another desktop, where nothing is drawn.
@@ -514,6 +724,8 @@ def verdict(base: list[dict], head: list[dict], needs_slow_base: bool) -> tuple[
     """(exit status, why)."""
     wrong = []
     for name, runs in (("base", base), ("head", head)):
+        if len(runs) < 2:
+            wrong.append(f"{name}: one run cannot show that another would say the same")
         for run in runs:
             wrong += not_a_race(run, name) + [f"{name}: {p}" for p in run["problems"]]
     if wrong:
@@ -571,6 +783,13 @@ def table(base: dict[str, dict], head: dict[str, dict]) -> str:
 # ---- The command ------------------------------------------------------------
 
 
+def is_known_slow(sha: str) -> bool:
+    """Whether this commit is the release `KNOWN_SLOW`, by whatever name it was given."""
+    with contextlib.suppress(Refused):
+        return sha == resolve(KNOWN_SLOW)
+    return False
+
+
 def user_config() -> Path:
     home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(home) / "rustynes" / "config.toml"
@@ -599,20 +818,17 @@ def main() -> int:
     args = parser.parse_args()
     # A log that is read while this runs.
     sys.stdout.reconfigure(line_buffering=True)
-    if not sys.platform.startswith("linux"):
-        raise Refused("this script reads /proc, so it needs Linux")
+    if not sys.platform.startswith("linux") or shutil.which("setpriv") is None:
+        raise Refused("this script needs Linux (/proc) and setpriv (util-linux)")
     if args.repeat < 1 or args.hogs < 1 or args.jobs < 1:
         raise Refused("--repeat, --hogs and --jobs are at least 1")
     if args.config and not args.config.is_file():
         raise Refused(f"there is no {args.config}")
     store = ROOT / "target" / "race-bench"
-    commits = {}
-    programs = {}
-    for name, commit in (("base", args.base), ("head", args.head)):
-        commits[name] = git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
-        programs[name] = build(name, commit, store, args.jobs)
+    commits = {"base": resolve(args.base), "head": resolve(args.head)}
     if commits["base"] == commits["head"]:
         raise Refused("base and head are the same commit")
+    programs = {name: build(name, sha, store, args.jobs) for name, sha in commits.items()}
     if args.build_only:
         print(f"Built. What differs from each commit: {store}/*/proof.diff")
         return 0
@@ -638,8 +854,6 @@ def main() -> int:
             raise Refused(f"another RustyNES was opened: {', '.join(running)}")
         run = run_once(programs[name], commits[name], logs / f"{n}-{name}", args)
         runs[name].append(run)
-        # Logs stay; the copy of a user's settings does not.
-        shutil.rmtree(logs / f"{n}-{name}" / "config", ignore_errors=True)
     minutes = (time.monotonic() - started) / 60
     if digest(user_config()) != before:
         print(f"WARNING: {user_config()} changed during the runs")
@@ -651,9 +865,9 @@ def main() -> int:
     print(f"{minutes:.1f} minutes; logs: {logs}\n")
     if not any(not_a_race(r, "") for both in runs.values() for r in both):
         print(table(together(runs["base"]), together(runs["head"])) + "\n")
-    status, why = verdict(runs["base"], runs["head"], args.base == "v3.8.1")
+    status, why = verdict(runs["base"], runs["head"], is_known_slow(commits["base"]))
     if busy or args.hidden:
-        because = busy if busy else ["this was a hidden display"]
+        because = busy + ["this was a hidden display"] * args.hidden
         found = {0: "keeps up", 1: "falls behind", 3: "no verdict"}[status]
         print("NOT A MEASUREMENT: " + "; ".join(because))
         print(f"(the rules said: {found}: {'; '.join(why)})")
@@ -663,7 +877,14 @@ def main() -> int:
     return status
 
 
+def ended(signum: int, _frame: object) -> None:
+    """End as after an error, so that what was started and copied goes too."""
+    sys.exit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, ended)
+    signal.signal(signal.SIGHUP, ended)
     try:
         sys.exit(main())
     except Refused as refused:
