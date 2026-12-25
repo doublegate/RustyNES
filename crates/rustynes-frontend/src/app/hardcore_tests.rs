@@ -5,13 +5,14 @@
 //! `App` runs its frames on this thread here, without a window, and the server is
 //! a script. Nothing reaches the network, a config file or a data directory.
 
+#[path = "../../../rustynes-core/tests/support/disk_game.rs"]
+mod disk_game;
 #[path = "../../../rustynes-ra/src/fake_server.rs"]
 mod fake_server;
 
 use std::time::{Duration, Instant};
 
 use fake_server::{FakeServer, Login};
-use rustynes_core::Nes;
 use rustynes_ra::{LoginState, RaSession};
 
 use super::{App, HardcoreFeature, TimelineAction};
@@ -58,6 +59,21 @@ fn poke(app: &App, value: u8) {
     app.emu.lock().nes.as_mut().unwrap().wram_mut()[0] = value;
 }
 
+/// Start recording a movie from here.
+fn record(app: &mut App) {
+    let mut emu = app.emu.lock();
+    let emu = &mut *emu;
+    emu.movie
+        .start_recording_branch(emu.nes.as_mut().unwrap(), false);
+}
+
+fn edit_rom(app: &mut App) {
+    let mut emu = app.emu.lock();
+    let patch = emu.rom_patch.as_mut().unwrap();
+    patch.set_prg(0x100, 0x42).unwrap();
+    assert!(emu.has_rom_edits());
+}
+
 /// The mark a test leaves in RAM. A power cycle clears it.
 const MARK: usize = 0x0300;
 
@@ -86,7 +102,7 @@ fn until(app: &mut App, mut step: impl FnMut(&mut App), mut done: impl FnMut(&Ap
             login(app)
         );
         step(app);
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::yield_now();
     }
 }
 
@@ -244,26 +260,11 @@ fn walk(dir: &std::path::Path) -> Vec<Vec<u8>> {
 #[test]
 fn a_game_that_cannot_be_restarted_stays_casual() {
     type Do = fn(&mut App);
-    let record: Do = |app| {
-        let mut emu = app.emu.lock();
-        let emu = &mut *emu;
-        emu.movie
-            .start_recording_branch(emu.nes.as_mut().unwrap(), false);
-    };
     let stop: Do = |app| {
         app.emu.lock().finish_recording().unwrap();
     };
-    let edit: Do = |app| {
-        let mut emu = app.emu.lock();
-        emu.rom_patch
-            .as_mut()
-            .unwrap()
-            .set_prg(0x100, 0x42)
-            .unwrap();
-        assert!(emu.has_rom_edits());
-    };
     let nothing: Do = |_| {};
-    let power_cycle: Do = |app| assert!(app.start_ra_hardcore_if_due());
+    let power_cycle: Do = |app| assert!(!app.power_cycle_by_player());
     // The console's Reset keeps RAM, so it does not count as a power-on.
     let soft_reset: Do = |app| {
         app.do_reset();
@@ -271,9 +272,9 @@ fn a_game_that_cannot_be_restarted_stays_casual() {
         assert!(!session(app).hardcore_blocks());
     };
     for (begin, end, next) in [
-        (record, stop, power_cycle),
-        (record, stop, load as Do),
-        (edit, nothing, load as Do),
+        (record as Do, stop, power_cycle),
+        (record, stop, load),
+        (edit_rom, nothing, load),
     ] {
         let server = FakeServer::default();
         let mut app = app(&server, "");
@@ -363,13 +364,145 @@ fn a_lost_connection_keeps_hardcore() {
 /// not on what was allowed when it began: no Game Genie code is left in the core.
 #[test]
 fn a_fast_forward_burst_turns_hardcore_at_the_login() {
+    // The answer may come with any frame of a burst. The last one says nothing, as no
+    // frame of the burst follows the restart: then once more.
+    loop {
+        let mut app = app(&FakeServer::default(), "");
+        load(&mut app);
+        type_a_login(&mut app);
+        let hardcore = |a: &App| session(a).hardcore_blocks();
+        until(&mut app, App::produce_fast_forward_frames, hardcore);
+        let core = app.emu.lock();
+        if core.nes.as_ref().unwrap().cycle() > POWER_ON_CYCLES {
+            assert!(core.hardcore, "the last frame of the burst");
+            return;
+        }
+    }
+}
+
+/// More than a console's reset takes, less than a frame.
+const POWER_ON_CYCLES: u64 = 1000;
+
+/// A game that has only just been opened is not restarted: hardcore that waited for
+/// it starts with it, and nothing is said about a restart.
+#[test]
+fn a_new_game_starts_in_hardcore_without_a_restart() {
     let mut app = app(&FakeServer::default(), "");
     load(&mut app);
-    type_a_login(&mut app);
-    std::thread::sleep(Duration::from_millis(100)); // answered in the first frame
-    app.produce_fast_forward_frames();
+    record(&mut app);
+    log_in(&mut app);
+    assert!(!session(&app).hardcore_blocks());
+    // Else loading a game asks where to save it, in a real dialog.
+    app.emu.lock().finish_recording().unwrap();
+    app.set_speed(0.5);
+    load(&mut app);
+    assert_refuses(&mut app, true);
+    assert!((app.speed - 1.0).abs() < f32::EPSILON);
+    assert!(!said(&app, "restarted"));
+    let cycle = |app: &App| app.emu.lock().nes.as_ref().unwrap().cycle();
+    assert!(cycle(&app) < POWER_ON_CYCLES);
+}
+
+/// The player's own Power Cycle is one power cycle, and says what it did.
+#[test]
+fn a_power_cycle_starts_the_hardcore_that_waited() {
+    let mut app = app(&FakeServer::default(), "");
+    load(&mut app);
+    record(&mut app);
+    log_in(&mut app);
+    app.emu.lock().finish_recording().unwrap();
+    let generation = |app: &App| app.emu.lock().nes.as_ref().unwrap().timeline_generation();
+    let before = generation(&app);
+    assert!(!app.power_cycle_by_player(), "it has said so itself");
+    assert_eq!(generation(&app), before + 1);
     assert!(session(&app).hardcore_blocks());
-    assert!(app.emu.lock().hardcore, "the last frame of the burst");
+    assert!(!said(&app, "restarted") && said(&app, "Power cycled"));
+    assert!(app.power_cycle_by_player(), "an ordinary one after");
+}
+
+/// Unsaved ROM edits outlive a Power Cycle, so the player is told what helps, and
+/// ticking the box again neither starts hardcore nor forgets that it is wanted.
+#[test]
+fn unsaved_rom_edits_are_named() {
+    let mut app = app(&FakeServer::default(), "");
+    load(&mut app);
+    edit_rom(&mut app);
+    log_in(&mut app);
+    assert!(said(&app, "unsaved ROM edits"));
+    app.ui.status_message = None;
+    assert!(!app.power_cycle_by_player(), "it has said why not");
+    let status = app.ui.status_message.as_ref().unwrap();
+    assert!(status.text.contains("Reset edits and Power Cycle"));
+    app.set_ra_hardcore(true);
+    assert!(!session(&app).hardcore_blocks());
+    assert!(session(&app).hardcore_wanted());
+    assert!(app.config.retroachievements.hardcore);
+}
+
+/// Only a login that has succeeded costs the player a running game. Here the box is
+/// ticked while the saved login is still being tried.
+#[test]
+fn a_login_that_is_being_tried_restarts_nothing() {
+    for accepted in [false, true] {
+        let server = FakeServer::new(Login::Hold);
+        let mut app = app(&server, "ApiToken");
+        app.set_ra_hardcore(false);
+        load(&mut app);
+        mark(&app);
+        app.set_ra_hardcore(true);
+        app.produce_one_frame();
+        assert!(!restarted(&app) && !session(&app).hardcore_blocks());
+        server.set_login(if accepted {
+            Login::Accept
+        } else {
+            Login::Refuse
+        });
+        frames_until(&mut app, |a| *login(a) != LoginState::LoggingIn);
+        assert_eq!(restarted(&app), accepted);
+        assert_eq!(session(&app).hardcore_blocks(), accepted);
+    }
+}
+
+/// What the game has written to its disk survives the restart, in the drive and in
+/// the save file.
+#[test]
+fn a_disk_save_survives_the_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        crate::atomic_write::write_atomic(&path, bytes).unwrap();
+        path
+    };
+    let mut app = app(&FakeServer::default(), "");
+    app.config.fds.bios_path = Some(write("bios.bin", &disk_game::bios()));
+    app.data_dir = Some(dir.path().join("data"));
+    app.load_rom_at(&write("game.fds", &disk_game::disk()), 0);
+    disk_game::play(app.emu.lock().nes.as_mut().unwrap());
+
+    mark(&app);
+    log_in(&mut app);
+    assert!(restarted(&app) && session(&app).hardcore_blocks());
+    let image = app.emu.lock().nes.as_ref().unwrap().disk_image_bytes();
+    assert!(disk_game::is_saved(&image), "in the drive");
+    let sha = {
+        let mut core = app.emu.lock();
+        assert!(core.flush_battery_now());
+        core.fds_disk_sha256.unwrap()
+    };
+    let save = app.fds_save_path(&sha).unwrap();
+    let file = std::fs::read(save).unwrap();
+    assert!(disk_game::is_saved(&file), "in the file");
+}
+
+/// Where the program would make a session on the real server, a test gets one that
+/// reaches nothing.
+#[test]
+fn a_test_never_reaches_the_real_server() {
+    let mut app = App::new_native(None, crate::config::Config::default(), None, None);
+    type_a_login(&mut app);
+    until(&mut app, App::poll_ra_login, |a| {
+        *login(a) == LoginState::Error("no network in tests".into())
+    });
 }
 
 /// The panel says why a ticked box is not the mode being played.
@@ -391,14 +524,43 @@ fn the_panel_says_when_hardcore_applies() {
     app.handle_cheevos_request(CheevosRequest::Logout);
     assert!(note(&app).contains("until you log in"));
     load(&mut app);
-    {
-        let mut emu = app.emu.lock();
-        let emu = &mut *emu;
-        let nes: &mut Nes = emu.nes.as_mut().unwrap();
-        emu.movie.start_recording_branch(nes, false);
-    }
+    record(&mut app);
     log_in(&mut app);
-    assert!(note(&app).contains("next Power Cycle"));
+    assert!(note(&app).contains("A Power Cycle starts it"));
+}
+
+/// The emulation thread may take its next turn at any moment, so the change of mode
+/// is published before `App` lets go of the console it changed. Else the codes given
+/// back at the end of hardcore are cleared once more, for good, and the first frame
+/// after its start is a casual one.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn the_emulation_thread_is_told_with_every_change() {
+    type Do = fn(&mut App);
+    let off: Do = |app| app.handle_cheevos_request(CheevosRequest::SetHardcore(false));
+    let out: Do = |app| app.handle_cheevos_request(CheevosRequest::Logout);
+    for end in [off, out] {
+        let mut app = app(&FakeServer::default(), "");
+        load(&mut app);
+        app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+        let turn = |app: &App| app.emu_thread.as_ref().unwrap().turn(&app.emu);
+        type_a_login(&mut app);
+        until(
+            &mut app,
+            |a| a.poll_ra(true),
+            |a| session(a).hardcore_blocks(),
+        );
+        turn(&app);
+        assert!(app.emu.lock().hardcore, "started");
+        end(&mut app);
+        // What the cheats window gives back.
+        (app.emu.lock().nes.as_mut().unwrap())
+            .add_genie_code("SXIOPO")
+            .unwrap();
+        turn(&app);
+        let core = app.emu.lock();
+        assert_eq!(core.nes.as_ref().unwrap().genie_codes().count(), 1);
+    }
 }
 
 /// "Find my character" serves the ghost of a race, so hardcore refuses it as it

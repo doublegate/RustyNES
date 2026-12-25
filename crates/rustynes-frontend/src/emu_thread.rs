@@ -656,6 +656,24 @@ pub struct EmuThread {
 }
 
 impl EmuThread {
+    /// The handle without the thread, for a test that takes its turns itself.
+    #[cfg(test)]
+    pub fn without_thread() -> Self {
+        Self {
+            handle: None,
+            control: Arc::default(),
+            shared_input: Arc::default(),
+            tick_tx: sync_channel(1).0,
+        }
+    }
+
+    /// One turn of the thread on `emu`, with what has been published to it.
+    #[cfg(test)]
+    pub fn turn(&self, emu: &EmuHandle) -> Drove {
+        let present = crate::present_buffer::PresentBuffer::new();
+        drive_one(emu, None, &self.shared_input, &self.control, &present)
+    }
+
     /// Spawn the emulation thread. `audio` is the `Send` producer half made
     /// from the cpal output (the stream + the consumer callback stay on the
     /// winit thread); `None` when audio init failed. `present` is the H1
@@ -1459,17 +1477,24 @@ mod tests {
     /// lock; the frame after the reset must not be one with cheats.
     #[test]
     fn a_turn_that_waited_runs_on_the_latest_inputs() {
-        let mut drives = drives();
-        drives[3].1 =
+        // Made due below, under the lock it is to wait for.
+        let wallclock: Drive =
             |e, i, c| drive_wallclock(e, None, i, c, &crate::present_buffer::PresentBuffer::new());
-        for (name, drive) in drives {
+        for (name, drive) in drives() {
+            let drive = if name == "wall clock" {
+                wallclock
+            } else {
+                drive
+            };
             let emu = EmuHandle::new(core_at_a_breakpoint());
             let (control, input) = (EmuControl::new(), SharedInput::default());
             std::thread::scope(|s| {
                 let mut core = emu.lock();
                 core.next_frame_time = Some(Instant::now()); // due
                 let turn = s.spawn(|| drive(&emu, &input, &control));
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                while !emu.is_awaited() {
+                    std::thread::yield_now();
+                }
                 let mut hardcore = input.load();
                 hardcore.hardcore_blocked = true;
                 input.publish(&hardcore);

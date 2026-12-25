@@ -107,6 +107,11 @@ pub struct HttpTransport {
 impl HttpTransport {
     /// Spawn the worker thread with a fresh `ureq::Agent`.
     pub(crate) fn new() -> Self {
+        // A test here never reaches the real server. The other crates' tests link
+        // this one as it ships, so each has its own guard where it makes a session.
+        if cfg!(test) {
+            return Self::with_fetch(Box::new(|_| Err("no network in tests".into())));
+        }
         Self::with_fetch(ureq_fetch())
     }
 

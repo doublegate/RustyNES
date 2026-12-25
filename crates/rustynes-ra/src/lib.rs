@@ -27,7 +27,8 @@
 //! | under way, typed | no |
 //! | done | yes, once the host has reset the game |
 //! | done, the server out of reach | yes: the login stands and unlocks are queued |
-//! | done, and under way again | yes, until the answer |
+//! | done, and under way again for the same account | yes, until the answer |
+//! | done, and under way for another account | no: that is a log out and a log in |
 //! | refused, expired or unanswered | no |
 //! | ended by the player | no |
 //!
@@ -122,6 +123,11 @@ pub struct RaConfig {
 
 /// How long a transient unlock / event toast stays on the HUD.
 const TOAST_TTL: Duration = Duration::from_secs(5);
+
+/// How long a login may go without an answer. Longer than the request's own 30 s
+/// timeout, which answers it in every ordinary case; this is for the request that
+/// is lost, or that waits behind others.
+const LOGIN_LIMIT: Duration = Duration::from_secs(35);
 
 /// Maximum number of toasts shown at once (oldest dropped beyond this).
 const MAX_TOASTS: usize = 6;
@@ -234,6 +240,8 @@ pub struct RaSession {
     saved_login: bool,
     /// The result of the login under way, once there is one.
     login_answer: LoginAnswer,
+    /// When the login under way began ([`LOGIN_LIMIT`]).
+    login_began: Option<Instant>,
     /// Login-dialog username buffer.
     pub username_input: String,
     /// Login-dialog password buffer (never persisted; only the returned token
@@ -280,7 +288,18 @@ impl RaSession {
     /// w.r.t. the network).
     #[must_use]
     pub fn new(config: &RaConfig) -> Self {
+        if cfg!(test) {
+            return Self::without_network(config);
+        }
         Self::with_client(config, RaClient::new())
+    }
+
+    /// A session that can reach no server at all, which is what a test gets where
+    /// the program would talk to the real one.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn without_network(config: &RaConfig) -> Self {
+        Self::with_fetch(config, Box::new(|_| Err("no network in tests".into())))
     }
 
     /// A session whose server calls go to `fetch` instead of the network, for
@@ -302,6 +321,7 @@ impl RaSession {
             login: LoginState::LoggedOut,
             saved_login: false,
             login_answer: LoginAnswer::default(),
+            login_began: None,
             username_input: config.username.clone(),
             password_input: String::new(),
             toasts: Vec::new(),
@@ -425,7 +445,7 @@ impl RaSession {
     /// caller to persist. Ignored while a login is under way, which rcheevos
     /// refuses.
     pub fn begin_login_password(&mut self, username: &str, password: &str) {
-        if let Some(done) = self.expect_login(false) {
+        if let Some(done) = self.expect_login(username, false) {
             self.client.begin_login_password(username, password, done);
         }
     }
@@ -433,7 +453,7 @@ impl RaSession {
     /// Begin a token login (used by [`Self::auto_login`]). Ignored while a login
     /// is under way. The token is a saved one, so hardcore may now be due.
     pub fn begin_login_token(&mut self, username: &str, token: &str) {
-        if let Some(done) = self.expect_login(true) {
+        if let Some(done) = self.expect_login(username, true) {
             self.client.begin_login_token(username, token, done);
         }
     }
@@ -443,11 +463,24 @@ impl RaSession {
     ///
     /// Each login has its own cell, so the answer to one the player gave up is
     /// not taken for the answer to the next.
-    fn expect_login(&mut self, saved: bool) -> Option<impl FnOnce(Result<(), String>) + use<>> {
+    ///
+    /// Another account than the one logged in is a log out first: hardcore ends
+    /// and the game's achievements, which are the first account's, are unloaded.
+    /// The new one's hardcore then takes a reset of its own.
+    fn expect_login(
+        &mut self,
+        username: &str,
+        saved: bool,
+    ) -> Option<impl FnOnce(Result<(), String>) + use<>> {
         if self.login == LoginState::LoggingIn {
             return None;
         }
+        let other = |u: RaUser| !u.username.eq_ignore_ascii_case(username);
+        if self.client.user_info().is_some_and(other) {
+            self.logout();
+        }
         self.login = LoginState::LoggingIn;
+        self.login_began = Some(Instant::now());
         self.saved_login = saved;
         let answer = LoginAnswer::default();
         self.login_answer = Arc::clone(&answer);
@@ -635,7 +668,14 @@ impl RaSession {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         match (answer, self.client.user_info()) {
-            (None, _) => {}
+            (None, _) => {
+                if self
+                    .login_began
+                    .is_some_and(|began| began.elapsed() >= LOGIN_LIMIT)
+                {
+                    self.fail_login("the server did not answer");
+                }
+            }
             (Some(Ok(())), Some(u)) => {
                 self.login = LoginState::LoggedIn;
                 self.just_logged_in = true;
@@ -873,7 +913,7 @@ mod tests {
                 return;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "{:?}", s.login);
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::yield_now();
         }
     }
 
@@ -1043,6 +1083,45 @@ mod tests {
         for _ in 0..10 {
             assert!(!s.do_frame(&mut |_| 0));
         }
+    }
+
+    /// Another account does not take over the game the first one was playing: it is
+    /// a log out and a log in, so the host has to reset the game again. The same
+    /// account goes on.
+    #[test]
+    fn another_account_does_not_inherit_the_game() {
+        for (name, same) in [("user", true), ("Other", false)] {
+            let mut s = logged_in(&FakeServer::default(), true);
+            s.begin_load_game(&nrom(), [1u8; 32], None);
+            frames_until(&mut s, 0, |s| s.game_loaded);
+            assert!(s.start_hardcore());
+            s.reset(&mut |_| 0);
+            s.begin_login_password(name, "dummy");
+            assert_eq!(s.hardcore_blocks(), same, "{name}: while it is tried");
+            frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
+            assert!(s.user_info().unwrap().username.eq_ignore_ascii_case(name));
+            assert_eq!((s.hardcore_blocks(), s.hardcore_due()), (same, !same));
+            assert_eq!(s.game_loaded, same, "{name}: the first one's unlocks");
+        }
+    }
+
+    /// A login whose answer never comes (a lost request, a completion that is
+    /// never called) ends by itself, and another can be made.
+    #[test]
+    fn a_login_without_an_answer_ends() {
+        let server = FakeServer::new(Login::Hold);
+        let mut s = session(&server, true);
+        s.begin_login_token("User", "ApiToken");
+        assert!(s.start_hardcore());
+        let _ = s.do_frame(&mut |_| 0);
+        assert_eq!(s.login, LoginState::LoggingIn, "in time");
+        s.login_began = Instant::now().checked_sub(LOGIN_LIMIT);
+        let _ = s.do_frame(&mut |_| 0);
+        assert!(matches!(s.login, LoginState::Error(_)));
+        assert!(!s.hardcore_blocks());
+        server.set_login(Login::Accept);
+        s.begin_login_password("User", "dummy");
+        frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
     }
 
     /// The answer to a login that was given up is not the next one's.

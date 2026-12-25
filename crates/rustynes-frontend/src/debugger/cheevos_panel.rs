@@ -135,7 +135,7 @@ impl CheevosStatusView {
             (true, true) if self.logged_in => None,
             (true, true) => Some("On while you are being logged in."),
             (true, false) if self.logged_in => {
-                Some("Not in this game: it starts at the next Power Cycle or game.")
+                Some("Not in this game yet. A Power Cycle starts it, or says why it cannot.")
             }
             (true, false) => Some("Off until you log in."),
         }

@@ -165,7 +165,8 @@ mode**, or log out. The game goes on.
   in or tick the box. Battery and disk saves are kept. If you are recording or
   playing a movie, in a race or a netplay session, in TAStudio, or have unsaved ROM edits,
   logging in restarts nothing, and hardcore starts at the next **Power Cycle** or
-  game. Until then your unlocks are casual ones.
+  game. (TAStudio and ROM edits outlast a Power Cycle: the notice says what to do
+  first.) Until then your unlocks are casual ones.
 - **If the saved login fails**, or the server does not answer for about 30 seconds,
   hardcore goes off and a notice says so. Losing the connection later does not log
   you out: hardcore stays on and unlocks are sent when the server is back.

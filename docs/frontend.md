@@ -3976,25 +3976,35 @@ wants it; the gates below ask `RaSession::hardcore_blocks`:
 | --- | --- |
 | none | off: save states, rewind, cheats and ghost races work |
 | under way with the saved token | on, from before the first frame, so success restarts nothing |
-| under way with a typed password | off |
+| under way with a typed password, or in a game that was begun without hardcore | off: only a login that has succeeded may cost a running game |
+| under way again | the same account: as it was; another one: off, for it is a log out and a log in |
 | done | on, after a restart of the running game |
 | done, but the game cannot be restarted now | off until the next power-on (below) |
 | done, the server out of reach | on: the login stands and unlocks are queued |
-| refused, expired, or unanswered for 30 seconds (the request's timeout) | off, and the player is told |
+| refused, expired, or unanswered for 30 seconds (the request's timeout; 35 if the request itself is lost) | off, and the player is told |
 | ended with "Log out" | off |
 
 `hardcore_blocks` is rcheevos' own flag, which it reads for every unlock it
 reports. While the gates are open an unlock is therefore a casual one. Only
 `RaSession::start_hardcore` sets it, and only `App::start_ra_hardcore_if_due` calls
-that with a game running: it stops a script, lifts slowdown, hands the new inputs
-to the emulation thread, power-cycles the game (battery and disk saves are kept)
+that with a game running: it stops a script, lifts slowdown,
+power-cycles the game (battery and disk saves are kept)
 and says so on the status line and among the unlock notices. It is asked at a login,
-at the panel's switch, at a Power Cycle and when a game is loaded.
+at the panel's switch and at a Power Cycle. A game that is being opened has nothing to
+reset: `App::start_ra_hardcore_with_new_game` sets the flag while it is installed,
+under the lock, and nothing is said about a restart.
+
+Whenever hardcore begins or ends, `App::publish_ra_hardcore` tells the windows and the
+emulation thread before the console is changed on account of it. The thread may take
+its next turn as soon as the console is let go; on the old answer that would be a
+first hardcore frame with cheats, or one that clears the Game Genie codes just given
+back.
 
 The restart would destroy a movie being recorded or played, a ghost race, a netplay
 session, a `TAStudio` project or unsaved ROM edits. Then it is not done: the game goes on as a
 casual one, the player is told, and hardcore starts at the next Power Cycle or
-game. The console's Reset does not start it, since it keeps RAM. The achievements
+game. A Power Cycle ends neither a `TAStudio` session nor ROM edits, so for those the
+notice says what does. The console's Reset does not start it, since it keeps RAM. The achievements
 window says under the tick box why hardcore is not on.
 
 A login is polled between frames, and since v3.8.2 also while the game is paused or
@@ -4043,8 +4053,10 @@ after the movie hook, which re-applies a recording's captured options
 (`drop_hardcore_codes`; a recording started in hardcore captures none).
 When hardcore is in force follows the table above, through the bridge's own
 `start_ra_hardcore_if_due`: `ra_init(true)` and `ra_set_hardcore(true)` say that it
-is wanted, and `ra_login_token` (a saved login), a login's success, `power_cycle` and
-`load_rom` start it, power-cycling the console. For a player who is logged in the
+is wanted; `ra_login_token` (a saved login) starts it in a game that has only just been
+opened, `power_cycle` and `load_rom` start it with the console they power on, and a
+login's success starts it in a game that has been played, power-cycling the console.
+The bridge knows the difference by where the console is on its timeline. For a player who is logged in the
 switch is refused while a movie or netplay owns the timeline. Both calls return
 whether hardcore is wanted afterwards, and both apps
 reconcile their stored toggle with that value (Android's `MainActivity`, iOS's
@@ -4061,8 +4073,11 @@ on), now does the same power cycle. Tests:
 `creating_a_hardcore_session_obeys_the_switch_rule`,
 `hardcore_runs_a_recording_frame_without_its_captured_codes` (and the
 v1.8.6 `hardcore_blocks_load_state_only`), and since v3.8.2
-`a_saved_login_is_hardcore_until_it_fails` and
-`a_typed_login_starts_hardcore_with_a_restart`. Outside Rust's reach, the host apps
+`a_saved_login_is_hardcore_until_it_fails`,
+`a_typed_login_starts_hardcore_with_a_restart`,
+`only_an_accepted_login_restarts_a_game_that_was_played`,
+`another_account_starts_the_game_again` and
+`a_disk_save_survives_the_restart_into_hardcore`. Outside Rust's reach, the host apps
 were searched for the rest (2026-10-16): neither app has a slowdown or a
 frame-advance control, except the iOS debugger's "Step", which advances one
 frame through the bridge's `step_frame` (the ordinary per-frame tick, which

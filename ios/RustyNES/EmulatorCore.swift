@@ -726,8 +726,8 @@ final class EmulatorCore {
     // unlock checks, toast/rich-presence refresh) happens inside `post_frame_ra`,
     // which only runs while the core ticks (`runFrame`/`stepFrame`).
 
-    /// v3.4.0 — returns whether hardcore is on afterwards: creating the session
-    /// in hardcore is refused while a movie or netplay owns the timeline.
+    /// v3.8.2 — says whether hardcore is wanted, and returns what is wanted
+    /// afterwards. A login puts it in force (`raHardcore`).
     @discardableResult
     func raInit(hardcore: Bool) -> Bool { controller.raInit(hardcore: hardcore) }
     func raLoginPassword(user: String, password: String) {
@@ -740,8 +740,8 @@ final class EmulatorCore {
     func raLoginStatus() -> RaLoginStatus { controller.raLoginStatus() }
     func raUser() -> RaUserInfo? { controller.raUser() }
     func raToken() -> String? { controller.raToken() }
-    /// v3.4.0 — returns whether hardcore is on afterwards (a switch ON is
-    /// refused while a movie or netplay owns the timeline).
+    /// v3.8.2 — returns whether hardcore is wanted afterwards. For a player who is
+    /// logged in, a switch ON is refused while a movie or netplay owns the timeline.
     @discardableResult
     func raSetHardcore(_ hardcore: Bool) -> Bool { controller.raSetHardcore(hardcore: hardcore) }
     func raHardcore() -> Bool { controller.raHardcore() }

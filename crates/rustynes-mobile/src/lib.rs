@@ -1114,6 +1114,9 @@ struct Inner {
     /// v3.8.2 — the Game Genie codes hardcore took out of this game's console,
     /// for when it ends.
     hardcore_codes: Vec<String>,
+    /// v3.8.2 — where the console was when it was powered on ([`moment`]). While it
+    /// is there still, nobody has played the game. `None` once its RAM was edited.
+    power_on: Option<(u64, u64)>,
     /// Active direct-IP / LAN netplay session (v1.8.6), if any. **Cleared by
     /// `load_rom`** (like `script`/`hd_pack`/movie state — a ROM swap ends any
     /// session, the same way the desktop tears down on ROM change). `None` means
@@ -1399,6 +1402,7 @@ impl NesController {
             rom_crcs,
             correction_listed,
         } = build_console(rom, fds_bios.as_deref(), sample_rate)?;
+        let power_on = Some(moment(&nes));
         Ok(Arc::new(Self {
             masks: [const { AtomicU8::new(0) }; 4],
             inner: Mutex::new(Inner {
@@ -1415,6 +1419,7 @@ impl NesController {
                 script: None,
                 ra: None,
                 hardcore_codes: Vec::new(),
+                power_on,
                 netplay: None,
                 netplay_error: None,
                 netplay_desync: false,
@@ -1490,6 +1495,7 @@ impl NesController {
         g.eq.revoice(sample_rate);
         extras::sync_idle_corrections(&mut g);
         g.hardcore_codes.clear();
+        g.power_on = Some(moment(&g.nes));
         start_ra_hardcore_if_due(&mut g);
         drop(g);
         Ok(())
@@ -1673,6 +1679,7 @@ impl NesController {
         }
         g.coin_frames = 0;
         g.frozen = false;
+        g.power_on = Some(moment(&g.nes));
         start_ra_hardcore_if_due(&mut g);
         drop(g);
     }
@@ -1986,6 +1993,7 @@ impl NesController {
         // behind applies to it (as after a state load).
         g.frozen = false;
         g.coin_frames = 0;
+        g.power_on = Some(moment(&g.nes));
         drop(g);
         Ok(())
     }
@@ -2428,7 +2436,8 @@ impl NesController {
         // Seed `false` (softcore default); see `ra_login_password` for the
         // rationale. An existing session keeps its hardcore flag.
         ensure_ra(&mut g, false).begin_login_token(&user, &token);
-        // v3.8.2 — the token is a saved one, so hardcore, if wanted, counts now.
+        // v3.8.2 — the token is a saved one, so hardcore, if wanted, counts from now
+        // if the game has only just been opened, and else once it is accepted.
         start_ra_hardcore_if_due(&mut g);
         drop(g);
     }
@@ -3069,6 +3078,7 @@ impl NesController {
             return;
         }
         g.nes.poke_ram(addr, value);
+        g.power_on = None;
         drop(g);
     }
 
@@ -3811,9 +3821,12 @@ fn drop_hardcore_codes(g: &mut Inner) {
 fn set_ra_hardcore(g: &mut Inner, hardcore: bool) -> bool {
     let blocked = timeline_refusal(g).is_some();
     let ra = ensure_ra(g, false);
+    let before = ra.hardcore_wanted();
     ra.set_hardcore_wanted(hardcore);
     if ra.hardcore_due() && blocked {
-        ra.set_hardcore_wanted(false);
+        // Not switched on, nor off if it was wanted and is waiting already.
+        ra.set_hardcore_wanted(before);
+        return before;
     }
     start_ra_hardcore_if_due(g);
     settle_ra(g);
@@ -3823,17 +3836,23 @@ fn set_ra_hardcore(g: &mut Inner, hardcore: bool) -> bool {
 
 /// v3.8.2 — put hardcore in force if it is due (`RaSession::hardcore_due`:
 /// wanted, and logged in or logging in with a saved token). The only way in, and
-/// it always resets a running console, so nothing done before it counts.
+/// it resets a console that has been played, so nothing done before it counts.
 ///
 /// Asked when that may have changed (a login, the host's switch) and whenever the
-/// console is powered on. While a movie or a netplay session owns the timeline
-/// the game stays a casual one, until the next power-on. The desktop's
-/// `App::start_ra_hardcore_if_due` is the same rule.
+/// console is powered on. A game that has just been opened ([`Inner::power_on`])
+/// has nothing to reset. One that has been played is restarted for a login that has
+/// succeeded, never for one that is still being tried and may fail. While a movie or
+/// a netplay session owns the timeline the game stays a casual one, until the next
+/// power-on. The desktop's `App::start_ra_hardcore_if_due` is the same rule.
 fn start_ra_hardcore_if_due(g: &mut Inner) {
     let blocked = timeline_refusal(g).is_some();
+    let played = g.dual.is_none() && g.power_on != Some(moment(&g.nes));
     let Some(ra) = g.ra.as_mut().filter(|ra| ra.hardcore_due()) else {
         return;
     };
+    if played && ra.login != rustynes_ra::LoginState::LoggedIn {
+        return;
+    }
     if blocked {
         ra.notify(
             "This game goes on without hardcore, which starts at the next Power Cycle or game",
@@ -3844,12 +3863,23 @@ fn start_ra_hardcore_if_due(g: &mut Inner) {
         return;
     }
     enforce_hardcore(g);
-    if g.dual.is_none() {
+    if played {
         power_cycle_for_ra(g);
         if let Some(ra) = g.ra.as_mut() {
             ra.notify("Hardcore mode is on, so the game was restarted");
         }
+    } else if let Inner {
+        nes, ra: Some(ra), ..
+    } = g
+    {
+        // rcheevos waits for this once hardcore starts with a game loaded.
+        ra.reset(&mut |a| nes.cpu_bus_peek(a));
     }
+}
+
+/// Where a console is on its timeline: it moves with every cycle, restore and reset.
+const fn moment(nes: &Nes) -> (u64, u64) {
+    (nes.cycle(), nes.timeline_generation())
 }
 
 /// v3.8.2 — act on what a poll of the session, or a call to it, changed: a login
@@ -3893,7 +3923,12 @@ fn ensure_ra(g: &mut Inner, hardcore: bool) -> &mut rustynes_ra::RaSession {
             token: String::new(),
             hardcore,
         };
-        g.ra = Some(rustynes_ra::RaSession::new(&config));
+        // No test reaches the real server.
+        g.ra = Some(if cfg!(test) {
+            rustynes_ra::RaSession::without_network(&config)
+        } else {
+            rustynes_ra::RaSession::new(&config)
+        });
     }
     g.ra.as_mut().expect("session just created")
 }
@@ -4073,6 +4108,9 @@ impl NesController {
 }
 
 #[cfg(test)]
+#[path = "../../rustynes-core/tests/support/disk_game.rs"]
+mod disk_game;
+#[cfg(test)]
 #[path = "../../rustynes-ra/src/fake_server.rs"]
 #[allow(dead_code)] // the unlocks are for the desktop's tests
 mod fake_server;
@@ -4094,16 +4132,18 @@ mod tests {
 
     /// Run frames until the login is no longer under way.
     fn settle_login(ctrl: &NesController) -> RaLoginStatus {
-        for _ in 0..2000 {
+        let start = std::time::Instant::now();
+        loop {
             ctrl.step_frame();
             match ctrl.ra_login_status() {
-                RaLoginStatus::LoggingIn => {
-                    std::thread::sleep(std::time::Duration::from_millis(2));
-                }
+                RaLoginStatus::LoggingIn => std::thread::yield_now(),
                 settled => return settled,
             }
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "the login was never answered"
+            );
         }
-        panic!("the login was never answered");
     }
 
     /// Log a player in with a typed password.
@@ -4770,6 +4810,103 @@ mod tests {
         }
     }
 
+    /// v3.8.2 — a power cycle is one, also when it starts a hardcore that waited.
+    #[test]
+    fn a_power_cycle_into_hardcore_is_one_power_cycle() {
+        let ctrl = logged_in();
+        ctrl.movie_record_from_here();
+        ctrl.step_frame();
+        ctrl.ra_logout();
+        ctrl.ra_init(true);
+        log_in(&ctrl);
+        ctrl.movie_stop_recording();
+        assert!(!ctrl.ra_hardcore(), "it waits");
+        let before = ctrl.lock().nes.timeline_generation();
+        ctrl.power_cycle();
+        assert!(ctrl.ra_hardcore());
+        assert_eq!(ctrl.lock().nes.timeline_generation(), before + 1);
+    }
+
+    /// v3.8.2 — a saved login made while a game is played, which the server then
+    /// refuses, costs the player nothing. One it accepts restarts the game then.
+    /// RAM edited in a game that has run no frame counts as played.
+    #[test]
+    fn only_an_accepted_login_restarts_a_game_that_was_played() {
+        for (accepted, frames) in [(false, 30), (true, 30), (false, 0), (true, 0)] {
+            let server = FakeServer::new(Login::Hold);
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            use_server(&ctrl, &server);
+            ctrl.ra_init(true);
+            for _ in 0..frames {
+                ctrl.step_frame();
+            }
+            ctrl.poke_ram(0x0300, 0x5A);
+            ctrl.ra_login_token("User".into(), "expired".into());
+            assert!(!ctrl.ra_hardcore(), "not while it is tried");
+            ctrl.step_frame();
+            assert_eq!(ctrl.peek_byte(0x0300), 0x5A);
+            server.set_login(if accepted {
+                Login::Accept
+            } else {
+                Login::Refuse
+            });
+            settle_login(&ctrl);
+            assert_eq!(ctrl.ra_hardcore(), accepted);
+            assert_eq!(ctrl.lock().nes.peek(0x0300) != 0x5A, accepted, "restarted");
+        }
+    }
+
+    /// v3.8.2 — a second account does not take over the first one's game: the game
+    /// is restarted for it. The first one again goes on playing.
+    #[test]
+    fn another_account_starts_the_game_again() {
+        for (name, same) in [("user", true), ("Other", false)] {
+            let ctrl = logged_in();
+            ctrl.ra_init(true);
+            assert!(ctrl.ra_hardcore());
+            for _ in 0..30 {
+                ctrl.step_frame();
+            }
+            let before = ctrl.lock().nes.frame();
+            ctrl.ra_login_password(name.into(), "dummy".into());
+            assert_eq!(ctrl.ra_hardcore(), same, "{name}: while it is tried");
+            assert_eq!(settle_login(&ctrl), RaLoginStatus::LoggedIn);
+            assert!(ctrl.ra_hardcore());
+            assert_eq!(ctrl.lock().nes.frame() > before, same, "{name}");
+        }
+    }
+
+    /// v3.8.2 — what the game wrote to its disk survives the restart, and the host is
+    /// still told that it is to be saved.
+    #[test]
+    fn a_disk_save_survives_the_restart_into_hardcore() {
+        let ctrl = NesController::new_with_fds_bios(
+            disk_game::disk(),
+            Some(disk_game::bios()),
+            DEFAULT_SAMPLE_RATE,
+        )
+        .expect("load");
+        use_server(&ctrl, &FakeServer::default());
+        ctrl.ra_init(true);
+        disk_game::play(&mut ctrl.lock().nes);
+        let before = ctrl.lock().nes.frame();
+        log_in(&ctrl);
+        assert!(ctrl.ra_hardcore() && ctrl.lock().nes.frame() < before);
+        assert!(disk_game::is_saved(&ctrl.disk_image_bytes()));
+        assert!(ctrl.disk_is_dirty());
+    }
+
+    /// Where the bridge would make a session on the real server, a test gets one that
+    /// reaches nothing.
+    #[test]
+    fn a_test_never_reaches_the_real_server() {
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        ctrl.ra_login_token("nobody".into(), "dummy".into());
+        assert_eq!(settle_login(&ctrl), RaLoginStatus::Error);
+        let told = ctrl.ra_poll_toasts();
+        assert!(told.iter().any(|t| t.detail == "no network in tests"));
+    }
+
     /// v3.8.2 — a login over a running game restarts it, or, when that would
     /// break a recording, leaves it casual until the next power-on.
     #[test]
@@ -4798,13 +4935,18 @@ mod tests {
                 assert!(ctrl.movie_is_recording());
                 ctrl.reset();
                 assert!(!ctrl.ra_hardcore(), "a Reset keeps RAM");
+                // Asked again, it is still wanted, and still waits.
+                assert!(ctrl.ra_init(true) && ctrl.ra_set_hardcore(true));
+                assert!(!ctrl.ra_hardcore() && ctrl.movie_is_recording());
                 ctrl.movie_stop_recording();
                 next(&ctrl);
             }
             assert!(ctrl.ra_hardcore());
-            assert_ne!(ctrl.lock().nes.peek(0x0300), 0x5A, "restarted");
+            assert_ne!(ctrl.lock().nes.peek(0x0300), 0x5A, "a new start");
+            // Powered on by the player, it has not been restarted on top of that.
             let told = ctrl.ra_poll_toasts();
-            assert!(told.iter().any(|t| t.detail.contains("was restarted")));
+            let restarted = told.iter().any(|t| t.detail.contains("was restarted"));
+            assert_eq!(restarted, next.is_none());
             ctrl.ra_logout();
             assert!(!ctrl.ra_hardcore());
         }

@@ -930,6 +930,16 @@ const SPIN_MARGIN: Duration = Duration::from_millis(2);
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_CHUNK: Duration = Duration::from_millis(2);
 
+/// v3.8.2 — why RA hardcore cannot start in the running game
+/// (`App::ra_hardcore_must_wait`), in the words for each way of asking.
+#[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+struct HardcoreWait {
+    /// To a player who ticks the box: what to do first.
+    refusal: &'static str,
+    /// To one who logs in or power-cycles: the game goes on casual, and until when.
+    goes_on: &'static str,
+}
+
 /// v2.8.0 Phase 2 — the resolved frame-pacing regime (the canonical
 /// display-sync matrix; see `[graphics] pacing_mode` in `config.rs`).
 /// Native-only: the wasm rAF loop has its own pacing.
@@ -1774,7 +1784,13 @@ impl App {
         // host-agnostic `rustynes_ra::RaConfig` (the `host` field is not part of
         // the session's config surface — rcheevos uses its default host).
         let ra_config = Self::ra_config_from(&config.retroachievements);
-        Self::sign_in(rustynes_ra::RaSession::new(&ra_config), &ra_config)
+        // No test reaches the real server.
+        let session = if cfg!(test) {
+            rustynes_ra::RaSession::without_network(&ra_config)
+        } else {
+            rustynes_ra::RaSession::new(&ra_config)
+        };
+        Self::sign_in(session, &ra_config)
     }
 
     /// Log a new session in with the saved token, if there is one.
@@ -2581,8 +2597,12 @@ impl App {
         // pacing regime itself; see below.
         #[cfg(not(target_arch = "wasm32"))]
         let had_console;
+        #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+        let hardcore_began;
         {
-            let mut guard = self.emu.lock();
+            // By a handle of its own: the last step below needs all of `self`.
+            let core = self.emu.clone();
+            let mut guard = core.lock();
             let emu = &mut *guard;
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -2647,6 +2667,15 @@ impl App {
             {
                 battery_notice = emu.attach_battery(data_dir.as_deref());
             }
+            // v3.8.2 — a hardcore that waited for this, under the same lock.
+            #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+            {
+                hardcore_began = self.start_ra_hardcore_with_new_game();
+            }
+        }
+        #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+        if hardcore_began {
+            self.stop_what_hardcore_forbids();
         }
         #[cfg(not(target_arch = "wasm32"))]
         let save_notice = battery_notice.or(fds_notice);
@@ -6158,12 +6187,19 @@ impl App {
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
-            if let Some(status) = fx.ra_status
-                && let Some(debugger) = self.debugger.as_mut()
-            {
-                debugger.set_cheevos_status(status);
-            }
             self.settle_ra();
+            if fx.ra_polled {
+                self.show_ra_status();
+            }
+        }
+    }
+
+    /// Give the windows the RA session as it is now. After [`Self::settle_ra`],
+    /// which may change it.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    fn show_ra_status(&mut self) {
+        if let (Some(ra), Some(debugger)) = (self.ra.as_ref(), self.debugger.as_mut()) {
+            debugger.set_cheevos_status(crate::debugger::CheevosStatusView::from_session(ra));
         }
     }
 
@@ -6171,18 +6207,14 @@ impl App {
     /// just run.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     fn poll_ra(&mut self, ran: bool) {
-        let status = {
-            let mut guard = self.emu.lock();
-            self.ra
-                .as_mut()
-                .map(|ra| crate::emu::drive_ra(guard.nes.as_mut(), ra, ran))
-        };
-        if let Some(status) = status
-            && let Some(debugger) = self.debugger.as_mut()
         {
-            debugger.set_cheevos_status(status);
+            let mut guard = self.emu.lock();
+            if let Some(ra) = self.ra.as_mut() {
+                crate::emu::drive_ra(guard.nes.as_mut(), ra, ran);
+            }
         }
         self.settle_ra();
+        self.show_ra_status();
     }
 
     /// v3.8.2 — while no frame runs (no game, or paused) nothing else polls RA,
@@ -6196,10 +6228,7 @@ impl App {
             return;
         }
         ra.expire_toasts();
-        let status = crate::debugger::CheevosStatusView::from_session(ra);
-        if let Some(debugger) = self.debugger.as_mut() {
-            debugger.set_cheevos_status(status);
-        }
+        self.show_ra_status();
     }
 
     /// Act on what a poll of the RA session changed: a login that has just
@@ -6216,6 +6245,7 @@ impl App {
         }
         if logged_in {
             self.persist_ra_token_if_new();
+            self.start_ra_hardcore_if_due(false);
             self.load_ra_game();
         }
     }
@@ -6223,7 +6253,9 @@ impl App {
     /// v3.8.2 — why hardcore cannot start now: it power-cycles the game, and that
     /// would destroy what the player is doing.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn ra_hardcore_must_wait(&self) -> Option<&'static str> {
+    fn ra_hardcore_must_wait(&self) -> Option<HardcoreWait> {
+        const NEXT: &str =
+            "This game goes on without hardcore, which starts at the next Power Cycle or game";
         let (recording, playing) = self.movie_session();
         let owners = crate::session_policy::SessionOwners {
             recording,
@@ -6232,63 +6264,112 @@ impl App {
             hardcore: false,
         };
         if crate::session_policy::refusal(TimelineAction::PowerCycle, owners).is_some() {
-            return Some("Stop the movie or netplay session before enabling hardcore");
+            return Some(HardcoreWait {
+                refusal: "Stop the movie or netplay session before enabling hardcore",
+                goes_on: NEXT,
+            });
         }
         if self.emu.lock().race.is_active() {
-            return Some("End the ghost race before enabling hardcore");
+            return Some(HardcoreWait {
+                refusal: "End the ghost race before enabling hardcore",
+                goes_on: NEXT,
+            });
         }
+        // A `TAStudio` session outlives its window, and a Power Cycle does not end it.
         if self
             .debugger
             .as_ref()
             .is_some_and(crate::debugger::DebuggerOverlay::tas_active)
         {
-            return Some("Close TAStudio before enabling hardcore");
+            return Some(HardcoreWait {
+                refusal: "Save the TAStudio project and load the game again before enabling hardcore",
+                goes_on: "This game goes on without hardcore, as TAStudio has it: save the project \
+                          and load the game again to start it",
+            });
         }
         // v3.7.0 (security review): live ROM edits are refused WHILE hardcore is
         // on, but starting it only power-cycles, and `Nes::power_cycle` keeps the
         // mapper and its edited buffers. So a ROM patched before would run in
         // hardcore. Refuse rather than revert: reverting would discard unsaved
         // edits.
-        self.emu.lock().has_rom_edits().then_some(
-            "Save the patch and load the patched ROM, or Reset edits, before enabling hardcore",
-        )
+        self.emu.lock().has_rom_edits().then_some(HardcoreWait {
+            refusal: "Save the patch and load the patched ROM, or Reset edits, before enabling \
+                      hardcore",
+            goes_on: "This game goes on without hardcore, as it has unsaved ROM edits: save the \
+                      patch and load the patched ROM, or Reset edits and Power Cycle",
+        })
     }
 
     /// v3.8.2 — put RA hardcore in force if it is due (`RaSession::hardcore_due`:
-    /// wanted, and logged in or logging in with a saved token). The only way in,
-    /// and it always resets a running game, so nothing done before it counts.
+    /// wanted, and logged in or logging in with a saved token). With a game running
+    /// this is the only way in, and it resets it, so nothing done before it counts.
+    /// ([`Self::start_ra_hardcore_with_new_game`] is the way in with a new one.)
     ///
-    /// Asked when that may have changed (a login, the panel's switch) and
-    /// whenever a game is powered on. If it has to wait
-    /// ([`Self::ra_hardcore_must_wait`]) the game stays a casual one, whose
-    /// unlocks rcheevos reports as casual, until the next power-on.
+    /// Asked when that may have changed (a login, the panel's switch) and at the
+    /// player's own Power Cycle (`asked`). Only a login that has succeeded costs a
+    /// running game: while a saved one is tried, nothing is restarted unless the
+    /// player asks for it. If it has to wait ([`Self::ra_hardcore_must_wait`]) the
+    /// game stays a casual one, whose unlocks rcheevos reports as casual.
     ///
     /// Returns whether it power-cycled the game.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn start_ra_hardcore_if_due(&mut self) -> bool {
-        if !self
-            .ra
-            .as_ref()
-            .is_some_and(rustynes_ra::RaSession::hardcore_due)
-        {
+    fn start_ra_hardcore_if_due(&mut self, asked: bool) -> bool {
+        let Some(ra) = self.ra.as_ref().filter(|ra| ra.hardcore_due()) else {
+            return false;
+        };
+        let logged_in = ra.login == rustynes_ra::LoginState::LoggedIn;
+        let running = self.emu.lock().nes.is_some();
+        if running && !asked && !logged_in {
             return false;
         }
-        if self.ra_hardcore_must_wait().is_some() {
-            self.tell_about_hardcore(
-                "This game goes on without hardcore, which starts at the next Power Cycle or game",
-            );
+        if let Some(wait) = self.ra_hardcore_must_wait() {
+            self.tell_about_hardcore(wait.goes_on);
             return false;
         }
-        if !self
+        if !self.arm_ra_hardcore() {
+            return false;
+        }
+        self.stop_what_hardcore_forbids();
+        if running {
+            self.do_power_cycle();
+            self.tell_about_hardcore(if asked {
+                "Power cycled: hardcore mode is on"
+            } else {
+                "Hardcore mode is on, so the game was restarted"
+            });
+        }
+        running
+    }
+
+    /// v3.8.2 — hardcore for a game that is being installed, if it is due. It has run
+    /// no frame, so there is nothing to reset and nothing to say: installing it has
+    /// ended the movie, the race, the `TAStudio` session and the ROM edits of the one
+    /// before, and the achievement runtime is about to load it.
+    ///
+    /// Called with the core locked, before the emulation thread can run the game; it
+    /// takes no lock. The caller calls [`Self::stop_what_hardcore_forbids`] after.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    fn start_ra_hardcore_with_new_game(&mut self) -> bool {
+        !self.netplay.is_active() && self.arm_ra_hardcore()
+    }
+
+    /// Set the flag, and tell everybody. The caller resets the console.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    fn arm_ra_hardcore(&mut self) -> bool {
+        let started = self
             .ra
             .as_mut()
-            .is_some_and(rustynes_ra::RaSession::start_hardcore)
-        {
-            return false;
+            .is_some_and(rustynes_ra::RaSession::start_hardcore);
+        if started {
+            self.publish_ra_hardcore();
         }
-        if let Some(debugger) = self.debugger.as_mut() {
-            debugger.set_hardcore_active(true);
-        }
+        started
+    }
+
+    /// End what may be under way and is not allowed in hardcore, beside what the
+    /// frame itself drops (`EmuCore::produce_one_frame`).
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    fn stop_what_hardcore_forbids(&mut self) {
         // A search for the player's character, or its question.
         self.race_ui.find.stop();
         #[cfg(feature = "scripting")]
@@ -6298,23 +6379,31 @@ impl App {
         if self.speed < 1.0 {
             self.set_speed(1.0);
         }
-        // Before the reset, so that the emulation thread runs no frame after it on
-        // what was allowed before (cheats, a held rewind).
-        #[cfg(feature = "emu-thread")]
-        self.publish_shared_input();
-        let running = self.emu.lock().nes.is_some();
-        if running {
-            self.do_power_cycle();
-            self.tell_about_hardcore("Hardcore mode is on, so the game was restarted");
-        }
-        running
     }
 
     /// Without the RA feature nothing is ever due.
     #[cfg(not(all(not(target_arch = "wasm32"), feature = "retroachievements")))]
     #[allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)]
-    const fn start_ra_hardcore_if_due(&mut self) -> bool {
+    const fn start_ra_hardcore_if_due(&mut self, _asked: bool) -> bool {
         false
+    }
+
+    /// The player's Power Cycle, which starts a hardcore that waited. Returns whether
+    /// the caller has to say that it was done: not when hardcore has said something.
+    fn power_cycle_by_player(&mut self) -> bool {
+        if self.start_ra_hardcore_if_due(true) {
+            return false;
+        }
+        self.do_power_cycle();
+        #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+        if self
+            .ra
+            .as_ref()
+            .is_some_and(rustynes_ra::RaSession::hardcore_due)
+        {
+            return false; // still waiting, and it has said for what
+        }
+        true
     }
 
     /// Say `what` on the status line and, as that may be hidden, where the
@@ -6327,16 +6416,30 @@ impl App {
         self.ui.set_status(StatusMessage::info(what));
     }
 
+    /// Tell the windows and the emulation thread that hardcore has begun or ended.
+    ///
+    /// To be called before the console is changed on account of it. The thread may
+    /// take its next turn as soon as the console is let go, and would run it on what
+    /// it was told last: a first frame in hardcore with cheats, or, after the end,
+    /// one that clears the codes just given back.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    fn publish_ra_hardcore(&mut self) {
+        let active = self.ra_hardcore_blocks();
+        if let Some(debugger) = self.debugger.as_mut() {
+            debugger.set_hardcore_active(active);
+        }
+        #[cfg(feature = "emu-thread")]
+        self.publish_shared_input();
+    }
+
     /// Hardcore has ended: give back the player's Game Genie codes, which it
     /// removed from the core (`EmuCore::produce_one_frame`).
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     fn end_ra_hardcore(&mut self) {
+        self.publish_ra_hardcore();
         let mut guard = self.emu.lock();
-        if let Some(debugger) = self.debugger.as_mut() {
-            debugger.set_hardcore_active(false);
-            if let Some(nes) = guard.nes.as_mut() {
-                debugger.reapply_genie_codes(nes);
-            }
+        if let (Some(debugger), Some(nes)) = (self.debugger.as_mut(), guard.nes.as_mut()) {
+            debugger.reapply_genie_codes(nes);
         }
     }
 
@@ -6536,9 +6639,6 @@ impl App {
     fn load_ra_game(&mut self) {
         // Save the OUTGOING game's progress before switching ROMs.
         self.save_ra_progress();
-        // v3.8.2 — a game that has just been loaded, or was running when the
-        // player logged in. After the save above, which a reset would empty.
-        self.start_ra_hardcore_if_due();
         // Read the rom hash + sidecar path before borrowing `self.ra` mutably.
         let Some(rom_sha256) = self.emu.lock().nes.as_ref().map(|n| *n.rom_sha256()) else {
             return;
@@ -6645,12 +6745,14 @@ impl App {
     fn set_ra_hardcore(&mut self, on: bool) {
         let wait = self.ra_hardcore_must_wait();
         let Some(ra) = self.ra.as_mut() else { return };
+        let before = ra.hardcore_wanted();
         ra.set_hardcore_wanted(on);
         if ra.hardcore_due()
-            && let Some(why) = wait
+            && let Some(wait) = wait
         {
-            ra.set_hardcore_wanted(false);
-            self.ui.set_status(StatusMessage::info(why));
+            // Not switched on, nor off if it was wanted and is waiting already.
+            ra.set_hardcore_wanted(before);
+            self.ui.set_status(StatusMessage::info(wait.refusal));
             return;
         }
         if on && !ra.hardcore_due() && !ra.hardcore_blocks() {
@@ -6659,7 +6761,7 @@ impl App {
             ));
         }
         self.config.retroachievements.hardcore = on;
-        self.start_ra_hardcore_if_due();
+        self.start_ra_hardcore_if_due(false);
         self.settle_ra();
         // Last, after any status above, so a failed save's error replaces it
         // (#719 review).
@@ -6819,9 +6921,8 @@ impl App {
             }
             MenuAction::PowerCycle => {
                 if !self.refuse_timeline_action(TimelineAction::PowerCycle)
-                    && !self.start_ra_hardcore_if_due()
+                    && self.power_cycle_by_player()
                 {
-                    self.do_power_cycle();
                     self.ui.set_status(StatusMessage::info("Power cycled"));
                 }
             }
@@ -8721,10 +8822,8 @@ impl App {
                 }
             }
             SysAction::PowerCycle => {
-                if !self.refuse_timeline_action(TimelineAction::PowerCycle)
-                    && !self.start_ra_hardcore_if_due()
-                {
-                    self.do_power_cycle();
+                if !self.refuse_timeline_action(TimelineAction::PowerCycle) {
+                    self.power_cycle_by_player();
                 }
             }
             SysAction::ToggleDebug => {
@@ -15747,23 +15846,24 @@ mod tests {
             "the panel's hardcore toggle bypasses set_ra_hardcore"
         );
         // The behaviour is in `hardcore_tests`. What needs a window is pinned
-        // here: `TAStudio` blocks the reset too, the emulation thread is told
-        // before it, and a player's Power Cycle asks first.
+        // here: `TAStudio` blocks the reset too, the windows are shown the session
+        // after it settled, and both of the player's Power Cycles ask.
         for (name, needle, later) in [
             (
                 "start_ra_hardcore_if_due",
-                "self.ra_hardcore_must_wait().is_some()",
-                "rustynes_ra::RaSession::start_hardcore",
+                "self.ra_hardcore_must_wait()",
+                "self.arm_ra_hardcore()",
             ),
             (
                 "start_ra_hardcore_if_due",
-                "self.publish_shared_input();",
+                "self.arm_ra_hardcore()",
                 "self.do_power_cycle();",
             ),
+            ("poll_ra", "self.settle_ra();", "self.show_ra_status();"),
             (
-                "set_ra_hardcore",
-                "self.ra_hardcore_must_wait()",
-                "ra.set_hardcore_wanted(on);",
+                "apply_produce_fx",
+                "self.settle_ra();",
+                "self.show_ra_status();",
             ),
         ] {
             assert_before(name, needle, later);
@@ -15800,13 +15900,11 @@ mod tests {
         assert_eq!(
             production.matches("start_hardcore").count(),
             2,
-            "hardcore is started outside sign_in and start_ra_hardcore_if_due"
+            "hardcore is started outside sign_in and arm_ra_hardcore"
         );
         // The two Power Cycles of the player, menu and key.
         assert_eq!(
-            production
-                .matches("!self.start_ra_hardcore_if_due()")
-                .count(),
+            production.matches("self.power_cycle_by_player()").count(),
             2,
             "a Power Cycle does not start a hardcore that waited"
         );

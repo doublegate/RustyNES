@@ -15,10 +15,11 @@
 //! unlock need, cut down to the fields `rc_client` reads. The game has one
 //! achievement, earned when the byte at `$0000` becomes 1.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-const LOGIN: &str = r#"{"Success":true,"User":"User","AvatarUrl":"","Token":"ApiToken",
+/// The user in it is the one who asked.
+const LOGIN: &str = r#"{"Success":true,"User":"@","AvatarUrl":"","Token":"ApiToken",
     "Score":10,"SoftcoreScore":0,"Messages":0}"#;
 const REFUSED: &str = r#"{"Success":false,"Error":"The access token has expired. Please log in again.",
     "Code":"expired_token"}"#;
@@ -53,7 +54,7 @@ struct State {
 
 /// The server. A clone is the same server.
 #[derive(Clone, Debug, Default)]
-pub struct FakeServer(Arc<Mutex<State>>);
+pub struct FakeServer(Arc<(Mutex<State>, Condvar)>);
 
 impl FakeServer {
     /// A server that treats logins as `login` says.
@@ -64,12 +65,13 @@ impl FakeServer {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Change how logins are treated. Releases one that is held.
     pub fn set_login(&self, login: Login) {
         self.state().login = login;
+        self.0.1.notify_all();
     }
 
     /// Take the server off the network, or put it back.
@@ -109,18 +111,17 @@ impl FakeServer {
             }
             _ => (r#"{"Success":true}"#, 200),
         };
-        Ok((body.as_bytes().to_vec(), status))
+        Ok((body.replace('@', &field("u")).into_bytes(), status))
     }
 
     /// Wait while logins are held. Bounded, so that a failing test ends.
     fn settled_login(&self) -> Login {
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            let login = self.state().login;
-            if login != Login::Hold || Instant::now() > end {
-                return login;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        let held = |s: &mut State| s.login == Login::Hold;
+        self.0
+            .1
+            .wait_timeout_while(self.state(), Duration::from_secs(20), held)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .login
     }
 }

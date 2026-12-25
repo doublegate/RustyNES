@@ -453,6 +453,12 @@ impl EmuHandle {
         }
     }
 
+    /// Whether a thread is blocked in [`Self::lock`] now.
+    #[cfg(test)]
+    pub fn is_awaited(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) != 0
+    }
+
     /// Lock the core. Poisoning is ignored deliberately: a panic on one
     /// thread must not wedge the other (the core's state is a plain value;
     /// the next frame either works or panics identically).
@@ -725,9 +731,9 @@ pub struct FrameSinks<'a> {
 /// work: status pushes into the debugger, RA token persistence).
 #[derive(Default)]
 pub struct ProduceFx {
-    /// Latest RA status snapshot for the debugger (refreshed per frame).
+    /// The RA session was polled, so what the windows show of it may be old.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    pub ra_status: Option<crate::debugger::CheevosStatusView>,
+    pub ra_polled: bool,
     /// v1.1.0 beta.2 (Workstream C) — a breakpoint fired this frame at this PC.
     /// `App` pauses emulation + opens the debugger so the user can inspect.
     pub breakpoint_hit: Option<u16>,
@@ -775,9 +781,7 @@ impl ProduceFx {
     fn merge(&mut self, later: Self) {
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
-            if later.ra_status.is_some() {
-                self.ra_status = later.ra_status;
-            }
+            self.ra_polled |= later.ra_polled;
         }
         if later.breakpoint_hit.is_some() {
             self.breakpoint_hit = later.breakpoint_hit;
@@ -2919,7 +2923,8 @@ impl EmuCore {
             if let Some(ra) = sinks.ra.as_deref_mut() {
                 // Not a frame of the game yet when a breakpoint stopped inside it.
                 let ran = !rewinding && fx.breakpoint_hit.is_none();
-                fx.ra_status = Some(drive_ra(self.nes.as_mut(), ra, ran));
+                drive_ra(self.nes.as_mut(), ra, ran);
+                fx.ra_polled = true;
             }
         }
         // v1.6.0 "Studio" Workstream G — A/V recording tap. A read-only copy of
@@ -3726,16 +3731,14 @@ impl Default for EmuCore {
     }
 }
 
-/// v2.7.0 — advance the `RetroAchievements` session by one tick and return
-/// the refreshed status view (the caller pushes it into the debugger). On a
-/// produced (non-rewind) frame it runs `do_frame`; otherwise it `idle`s. A
+/// v2.7.0 — advance the `RetroAchievements` session by one tick. On a produced (non-rewind) frame it runs `do_frame`; otherwise it `idle`s. A
 /// `Reset` event resets the emulator.
 #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
 pub(crate) fn drive_ra(
     nes: Option<&mut Nes>,
     ra: &mut rustynes_ra::RaSession,
     produced_frame: bool,
-) -> crate::debugger::CheevosStatusView {
+) {
     match nes {
         Some(nes) => {
             let reset = if produced_frame {
@@ -3754,7 +3757,6 @@ pub(crate) fn drive_ra(
     }
     ra.refresh_views();
     ra.expire_toasts();
-    crate::debugger::CheevosStatusView::from_session(ra)
 }
 
 /// Apply the player's configured console options to `nes` (only those that

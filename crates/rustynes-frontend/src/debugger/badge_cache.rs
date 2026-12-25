@@ -239,6 +239,9 @@ fn worker_loop(job_rx: &Receiver<String>, fetch_tx: &Sender<BadgeFetch>) {
 
 /// Fetch one badge PNG, returning its bytes or `None` on any error.
 fn fetch(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
+    if cfg!(test) {
+        return None; // no test reaches the real server
+    }
     // RA badge PNGs are small; ureq's 10 MB default read cap is plenty.
     let bytes = agent.get(url).call().ok()?.body_mut().read_to_vec().ok()?;
     if bytes.is_empty() {
