@@ -333,10 +333,11 @@ pub fn push_samples(samples: &[f32]) {
         return;
     }
     // DRC: set the ratio from the reported occupancy, then resample. The
-    // resampled batch is what actually reaches the device.
+    // resampled batch is what actually reaches the device. It is made in a buffer
+    // kept from frame to frame, taken out of the state while it is used (v3.8.2: it
+    // was cloned for that).
     let (mode, batch) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let (mode, gain) = (s.mode, s.gain);
         let fill = if s.latency_samples > 0 {
             #[allow(clippy::cast_precision_loss)]
             {
@@ -345,28 +346,23 @@ pub fn push_samples(samples: &[f32]) {
         } else {
             0.5
         };
-        // Take the resampler out to satisfy the borrow checker (re-inserted).
-        if let Some(mut rs) = s.drc.take() {
+        let mut buf = std::mem::take(&mut s.resample_buf);
+        buf.clear();
+        if let Some(rs) = s.drc.as_mut() {
             rs.set_ratio(drc_ratio(fill));
-            let mut buf = std::mem::take(&mut s.resample_buf);
-            buf.clear();
             rs.process(samples, &mut buf);
-            apply_gain(&mut buf, gain);
-            s.drc = Some(rs);
-            let out = buf.clone();
-            s.resample_buf = buf;
-            (mode, out)
         } else {
-            let mut out = samples.to_vec();
-            apply_gain(&mut out, gain);
-            (mode, out)
+            buf.extend_from_slice(samples);
         }
+        apply_gain(&mut buf, s.gain);
+        (s.mode, buf)
     });
 
     match mode {
         Mode::Worklet => post_to_worklet(&batch),
         Mode::ScriptProcessor | Mode::Uninit => push_to_staging(&batch),
     }
+    STATE.with(|s| s.borrow_mut().resample_buf = batch);
 }
 
 /// v3.8.2 — play what is pushed from now on at `gain`, 0 to 1. What is waiting in

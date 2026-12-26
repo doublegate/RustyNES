@@ -9416,7 +9416,8 @@ impl App {
                 crate::wasm_netplay::BrowserNetplayPhase::InGame
             )
         {
-            crate::wasm_audio::push_samples(&nes.drain_audio());
+            let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
+            crate::wasm_audio::push_samples(&emu.audio_buf[..n]);
             // v2.8.0 Phase 3 — refresh the presented framebuffer.
             emu.present_fb.clear();
             emu.present_fb.extend_from_slice(nes.framebuffer());
@@ -10170,12 +10171,14 @@ impl App {
     /// [`crate::perf::PerfView`]: a panel that reads it is open, or the perf
     /// log is due a row. See the comment at the call in
     /// `post_produce_housekeeping`.
-    #[cfg(not(target_arch = "wasm32"))]
     fn perf_view_wanted(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.perf_logger.row_due() {
+            return true;
+        }
         self.debugger
             .as_ref()
             .is_some_and(DebuggerOverlay::perf_view_wanted)
-            || self.perf_logger.row_due()
     }
 
     /// v2.8.0 Phase 3 — feed the run-ahead budget throttle, every produced
@@ -11316,9 +11319,16 @@ impl App {
                 // String clone); no determinism surface.
                 crate::wasm_share::publish_live(&self.config);
 
+                // v3.8.2 (S3.11) — as on the desktop since v3.4.0: the view sorts six
+                // rings of 600, so it is made only for a panel that shows it.
+                let want_view = self.perf_view_wanted();
                 let (fps, movie_status, region, mut perf_view) = {
                     let emu = self.emu.lock();
-                    let mut view = emu.perf.view();
+                    let mut view = if want_view {
+                        emu.perf.view()
+                    } else {
+                        crate::perf::PerfView::default()
+                    };
                     view.target_ms = emu.frame_duration.as_secs_f32() * 1000.0;
                     let region = emu
                         .nes
@@ -11339,7 +11349,7 @@ impl App {
                     underruns,
                     overrun_dropped,
                 };
-                if let Some(gfx) = self.gfx.as_ref() {
+                if want_view && let Some(gfx) = self.gfx.as_ref() {
                     perf_view.present_mode = format!("{:?}", gfx.effective_present_mode());
                     perf_view.present_mode_fell_back = gfx.present_mode_fell_back();
                     perf_view.gpu_ms = gfx.last_gpu_pass_ms();
@@ -11348,7 +11358,9 @@ impl App {
                     debugger.set_fps(fps);
                     debugger.set_movie_status(movie_status);
                     debugger.set_replay_info(movie_status, replay_info);
-                    debugger.set_perf_view(perf_view);
+                    if want_view {
+                        debugger.set_perf_view(perf_view);
+                    }
                     // v1.7.0 — pull the live enabled raw-cheat list edited in
                     // the cheat panel so the next produce iteration pokes the
                     // current set (mirrors the fps / movie-status pull).

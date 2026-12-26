@@ -180,6 +180,7 @@ noted; its text is left as recorded.
 | v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
 | v3.8.2 | [v3.8.2 S3.9 — HD packs: one picture for each frame, and a third of its cost (instruction counts)](#v382-s39-hd-packs-one-picture-for-each-frame) | adopted | a composite -70%, with a content condition -74%; no composite for a redraw with nothing new | counts, not time |
 | v3.8.2 | [v3.8.2 S3.10 — the EPSM reads its registers when they change (instruction counts)](#v382-s310-the-epsm-reads-its-registers-when-they-change) | adopted | a frame of an EPSM game -18.6%, output identical | counts, not time |
+| v3.8.2 | [v3.8.2 S3.11 — the browser frame, without what the desktop stopped doing (instruction counts)](#v382-s311-the-browser-frame) | adopted | 0.30 M instructions and two buffers a frame | too small to see in a browser at load 9-12 |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2999,6 +3000,25 @@ after, for three ROMs at 100 and 700 frames.
 **Rejected: saving the chip without copying it first.** `Ymf288::snapshot` clones the
 chip to reuse the loader's code. With a state saved every frame, the whole save costs
 12.5 k instructions, 0.03% of the frame.
+
+<a id="v382-s311-the-browser-frame"></a>
+
+### v3.8.2 S3.11 — the browser frame, without what the desktop stopped doing
+
+Three things v3.4.0 took out of the desktop's frame were still in the browser's:
+
+- The Performance panel's view was built for every frame, panel or no panel: six windows
+  of 600 samples, copied and sorted. `view_cost_probe` in `perf.rs` puts one at 296 k
+  instructions (native, release build, full windows, `perf stat -e instructions:u`). It
+  is made now when a panel shows it, as on the desktop.
+- The console's samples were drained into a new buffer each frame, and the resampler's
+  kept buffer was cloned to be sent. Both buffers are kept now.
+
+Against a frame of about 50 M instructions that is 0.6%, and no browser run could show it
+here: three interleaved rounds of `web_demo_bench.py` in Chrome 159, headless, load 9 to
+12, gave a renderer CPU per frame of 18.5, 14.8, 12.8 ms before and 13.6, 16.2, 14.5 ms
+after. **No speed-up in a browser is claimed.** An earlier profile of the demo had the
+view at 0.30% of Chrome's main thread and 0.53% of Firefox's, which agrees.
 
 ### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
 

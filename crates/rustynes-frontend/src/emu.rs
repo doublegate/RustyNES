@@ -2848,7 +2848,10 @@ impl EmuCore {
                 // wasm32 (Sprint 1.4c): push this frame's APU samples into
                 // the shared Web Audio ring.
                 #[cfg(target_arch = "wasm32")]
-                crate::wasm_audio::push_samples(&nes.drain_audio());
+                {
+                    let n = Self::take_audio(nes, &mut self.audio_buf);
+                    crate::wasm_audio::push_samples(&self.audio_buf[..n]);
+                }
             }
 
             // v3.5.0 (`T-SPEEDRUN-MEMIF`) — time and publish the finished
@@ -3129,7 +3132,10 @@ impl EmuCore {
         // The browser plays the MAIN console through the Web Audio ring, the
         // sink the single-console wasm path feeds.
         #[cfg(target_arch = "wasm32")]
-        crate::wasm_audio::push_samples(&dual.main_mut().drain_audio());
+        {
+            let n = Self::take_audio(dual.main_mut(), &mut self.audio_buf);
+            crate::wasm_audio::push_samples(&self.audio_buf[..n]);
+        }
         // Bound the SUB console's APU buffer even though its audio is not played:
         // drain it into the reusable `audio_buf` scratch (never a fresh `Vec`).
         Self::take_audio(dual.sub_mut(), &mut self.audio_buf);

@@ -1013,6 +1013,26 @@ mod lock_gap_tests {
 mod tests {
     use super::*;
 
+    /// What building the Performance panel's view costs once the windows are full:
+    /// `RUSTYNES_VIEW_PROBE` views (default 1,000). Run it under
+    /// `perf stat -e instructions:u` with two counts and take the difference.
+    #[test]
+    #[ignore = "measurement probe; run explicitly"]
+    fn view_cost_probe() {
+        let views = std::env::var("RUSTYNES_VIEW_PROBE").map_or(1_000, |n| n.parse().unwrap());
+        let mut perf = PerfStats::default();
+        let mut now = Instant::now();
+        for i in 0..2 * WINDOW as u64 {
+            now += Duration::from_micros(16_000 + i * 7_919 % 1_300);
+            perf.record_produced(now);
+            perf.record_presented(now);
+            perf.record_produce_cost(Duration::from_micros(3_000 + i * 104_729 % 900));
+        }
+        for _ in 0..views {
+            std::hint::black_box(std::hint::black_box(&perf).view());
+        }
+    }
+
     #[test]
     fn empty_ring_yields_zeroed_stats() {
         let r = SampleRing::default();
