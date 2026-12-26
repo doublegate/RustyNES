@@ -143,8 +143,9 @@ Since v3.0.0 a refused session says why, on a v3.0.0 (or later) client:
 
 A v2.9.9 or older client cannot read a v3.0.0 handshake, so on its side the
 connection simply times out. In a two-player session between releases of
-different epochs only the host shows the reason; the joining player sees the
-connection time out (measured v3.7.6 against v3.8.0, both ways).
+different epochs both players see the reason if the host runs v3.8.2 or later. An
+older host shows it on its own side only, and the joining player sees the
+connection time out.
 
 See [Save states and rewind](./save-states-and-rewind.md) for the file
 layout and [File locations](./file-locations.md) for `<data_dir>` per

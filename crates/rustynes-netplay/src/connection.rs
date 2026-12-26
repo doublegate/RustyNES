@@ -991,7 +991,17 @@ impl NetplayConnection {
                     if let Some(m) = m {
                         // A mismatched emulator, ROM or configuration is
                         // rejected the same way whether or not we have adopted
-                        // this peer yet.
+                        // this peer yet. Whoever dialed a listening host has
+                        // not heard from it: v3.8.2 answers once, so that both
+                        // sides know the reason (a lost answer leaves the other
+                        // with its timeout, as before).
+                        if !remote_known && self.transport.set_remote(from) {
+                            self.transport.send(&NetMessage::Sync {
+                                magic: NetMessage::SYNC_MAGIC,
+                                identity: self.identity,
+                                key_share: self.key_share,
+                            });
+                        }
                         self.state = ConnectionState::Disconnected;
                         self.disconnect_reason = Some(refusal_reason(m));
                         return self.state;
@@ -1478,6 +1488,49 @@ mod tests {
         assert!(!a.is_synced() && !b.is_synced());
     }
 
+    /// v3.8.2 (review on #843): a listening host that refuses the player who dialed
+    /// it answers with its own `Sync`, so the reason is known on both sides. Until
+    /// then the player waited for a host that had gone, and was told of a timeout.
+    #[test]
+    fn a_refusing_host_tells_the_player_who_dialed_it() {
+        let host = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
+        for (what, theirs) in [
+            ("epoch", {
+                let mut id = host;
+                id.epoch -= 1;
+                id
+            }),
+            ("ROM", SessionIdentity::new([0x22u8; 32], [0xC0; 32])),
+        ] {
+            let sock = UdpSocket::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+            let addr = sock.local_addr().unwrap();
+            let listening = UdpTransport::from_socket_opt(sock, None).unwrap();
+            let mut a = NetplayConnection::with_transport(listening, host);
+            let mut b = NetplayConnection::with_transport(bind_loopback(addr), theirs);
+            for _ in 0..200 {
+                b.pump(0);
+                a.pump(0);
+                if b.state() == ConnectionState::Disconnected {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            for (side, c) in [("host", &a), ("player", &b)] {
+                assert!(
+                    matches!(
+                        c.disconnect_reason(),
+                        Some(
+                            DisconnectReason::EmulatorMismatch { .. }
+                                | DisconnectReason::RomMismatch
+                        )
+                    ),
+                    "{what}, {side}: {:?}",
+                    c.disconnect_reason()
+                );
+            }
+        }
+    }
+
     /// v3.8.2 raised the epoch from 14 to 15 (ADR 0045): a v3.8.1 peer speaks the
     /// same protocol, and this side refuses it with a reason that names both.
     #[test]
@@ -1507,7 +1560,8 @@ mod tests {
         };
         assert_eq!((ours, theirs), (rustynes_core::EMULATION_EPOCH, Some(14)));
         let why = crate::message::emulator_mismatch_text(ours, theirs);
-        assert!(why.contains("epoch 14; this one is 15"), "{why}");
+        let both = format!("epoch 14; this one is {}", rustynes_core::EMULATION_EPOCH);
+        assert!(why.contains(&both), "{why}");
         assert!(!a.is_synced());
     }
 
