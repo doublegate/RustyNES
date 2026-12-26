@@ -85,10 +85,10 @@ def _alternatives(spellings: tuple[str, ...]) -> str:
 _AFTER = r"(?![a-z0-9_])"
 EMU_RE = {k: re.compile(rf"(?<!\w)(?:{_alternatives(v)}){_AFTER}") for k, v in EMULATORS.items()}
 
-# A base name may hold dots: `GeraNESApp.MenuUI.inl`.
+# A base name may hold dots and hyphens: `GeraNESApp.MenuUI.inl`, `lua-engine.cpp`.
 # Not before `.c` or `.h`, where `cpu.p.c` is a field.
 PATH_RE = re.compile(
-    r"(?<![\w.])[\w/]{0,200}\w(?:(?:\.\w+){0,4}\.(?:cpp|cxx|cc|hpp|hxx|inl|cs)|\.[ch])(?![\w(.])"
+    r"(?<![\w.])[\w/-]{0,200}\w(?:(?:\.\w+){0,4}\.(?:cpp|cxx|cc|hpp|hxx|inl|cs)|\.[ch])(?![\w(.])"
 )
 # HDL counts only beside NES_MiSTer: every other `.sv` / `.v` here is our own sibling core's or
 # the MiSTer framework's.
@@ -108,9 +108,10 @@ CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 # The same, where the claim is the noun after the name: "the BizHawk atomic-edit pattern". Singular
-# only: "Mesen2 models the latch" says what that emulator does.
+# only: "Mesen2 models the latch" says what that emulator does. The noun must be in the same sentence:
+# "Does Mesen2 agree? Our model is independent." is about ours.
 NOUN_RE = re.compile(
-    r"[^.;:()|]{0,40}?\b(?:approach|model|idea|convention|pattern|technique|scheme|design)\b",
+    r"[^.;:()|?!]{0,40}?\b(?:approach|model|idea|convention|pattern|technique|scheme|design)\b",
     re.IGNORECASE,
 )
 # ... or where only its place tells "after" from a time: "the drive model, after `puNES`".
@@ -119,9 +120,9 @@ BEFORE_NAME_RE = re.compile(
     r"\b(after|mirroring|mirrored|(?:mirror|copy|clone)\s+of)\s+(?:the\s+)?[`*]*$",
     re.IGNORECASE,
 )
-# What stands between two names of one list: "mirroring Mesen2 / FCEUX".
+# What stands between two names of one list: "mirroring Mesen2 / FCEUX", "the Mesen2 and the FCEUX".
 LIST_RE = re.compile(
-    r"(?:['’]s?)?[`*]{0,3}(?:['’]s?)?\s{0,3}(?:,\s{1,3}(?:and|or)\b|[/,&]|and\b|or\b)\s{0,3}[`*]{0,3}",
+    r"(?:['’]s?)?[`*]{0,3}(?:['’]s?)?\s{0,3}(?:,\s{1,3}(?:and|or)\b|[/,&]|and\b|or\b)\s{0,3}(?:the\s{1,3})?[`*]{0,3}",
     re.IGNORECASE,
 )
 # A class or function named without its member, right behind the emulator: `GeraNES`'s
@@ -163,7 +164,7 @@ CLAIM_REACH = 60  # characters between a claim and the emulator it is about
 # programs. The sibling's testbench (`tb/*.cpp`) is ours too.
 NOT_EMULATOR = re.compile(
     r"^(?:\w*libretro|rc_\w+|rcheevos|consoleinfo|hash\w*|md5|aes|cdreader|static_asserts|lstrlib"
-    r"|math|stdlib|stdint|errno|processthreadsapi|checkpoint\w*|rustynes_\w+|RustyNESCore|Header"
+    r"|math|stdlib|stdint|errno|processthreadsapi|checkpoint\w*|rustynes_\w+|RustyNESCore|RustyNES-Bridging-Header"
     r"|dapdemo|hello|game|main|runloop|core_info|user_io|file_io|cart_map|verivalue_elab)\.(?:c|h|cpp)$"
 )
 
