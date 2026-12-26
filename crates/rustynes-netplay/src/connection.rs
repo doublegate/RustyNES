@@ -798,6 +798,23 @@ impl NetplayConnection {
         matches!(self.state, ConnectionState::Synced)
     }
 
+    /// Always `None`.
+    #[deprecated(
+        since = "3.8.2",
+        note = "nothing answers a `Quality` message, so there was never a round trip to time"
+    )]
+    #[must_use]
+    pub const fn ping_ms(&self) -> Option<u32> {
+        None
+    }
+
+    /// Always 0, which is what every release's desktop and mobile program sent.
+    #[deprecated(since = "3.8.2", note = "no peer ever reported one")]
+    #[must_use]
+    pub const fn remote_frame_advantage(&self) -> i32 {
+        0
+    }
+
     /// Borrow the underlying transport (e.g. to drive a session, or inspect
     /// dropped-datagram stats).
     #[must_use]
@@ -915,9 +932,12 @@ impl NetplayConnection {
     /// once per frame) while the state is [`ConnectionState::Connecting`], and
     /// optionally afterwards to keep the link alive.
     ///
+    /// The argument was this peer's frame advantage. Nothing read it at the other end,
+    /// and since v3.8.2 it is not sent; it stays so that callers compile.
+    ///
     /// Returns the current [`ConnectionState`]. Idempotent once
     /// [`ConnectionState::Synced`] or [`ConnectionState::Disconnected`].
-    pub fn pump(&mut self) -> ConnectionState {
+    pub fn pump(&mut self, _local_frame_advantage: i32) -> ConnectionState {
         if matches!(self.state, ConnectionState::Disconnected) {
             return self.state;
         }
@@ -1113,6 +1133,21 @@ mod tests {
         assert_eq!(got, msgs);
     }
 
+    /// v3.8.2 took the "ping" away. What v3.8.1 published still compiles, and says that
+    /// there is none.
+    #[allow(deprecated)]
+    #[test]
+    fn what_v3_8_1_published_is_still_there() {
+        let _: fn(&mut NetplayConnection, i32) -> ConnectionState = NetplayConnection::pump;
+        let ping: fn(&NetplayConnection) -> Option<u32> = NetplayConnection::ping_ms;
+        let ahead: fn(&NetplayConnection) -> i32 = NetplayConnection::remote_frame_advantage;
+        let (transport, _peer) = transport_pair();
+        let id = SessionIdentity::new([0; 32], [0; 32]);
+        let mut a = NetplayConnection::with_transport(transport, id);
+        a.pump(5);
+        assert_eq!((ping(&a), ahead(&a)), (None, 0));
+    }
+
     #[test]
     fn malformed_and_foreign_datagrams_are_dropped_not_panicked() {
         let (a, mut b) = transport_pair();
@@ -1155,8 +1190,8 @@ mod tests {
         // Pump both until synced or a bounded number of rounds elapse.
         let mut rounds = 0;
         while !(a.is_synced() && b.is_synced()) && rounds < 200 {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1180,8 +1215,8 @@ mod tests {
 
         let mut rounds = 0;
         while !(a.is_synced() && b.is_synced()) && rounds < 200 {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1194,7 +1229,7 @@ mod tests {
         let mut timed_out = false;
         for _ in 0..200 {
             std::thread::sleep(Duration::from_millis(5));
-            let state = a.pump();
+            let state = a.pump(0);
             if a.peer_link() == PeerLink::Interrupted {
                 saw_interrupted = true;
             }
@@ -1267,8 +1302,8 @@ mod tests {
             NetplayConnection::with_transport(UdpTransport::from_socket(v4, a_addr).unwrap(), hash)
                 .with_ping_interval(Duration::from_millis(20));
         for _ in 0..200 {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             if a.is_synced() && b.is_synced() {
                 break;
             }
@@ -1278,8 +1313,8 @@ mod tests {
         // Both keep talking for well past the 250 ms disconnect threshold.
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(800) {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(
@@ -1312,8 +1347,8 @@ mod tests {
 
         let mut rounds = 0;
         while !(host.is_synced() && join.is_synced()) && rounds < 200 {
-            host.pump();
-            join.pump();
+            host.pump(0);
+            join.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1352,7 +1387,7 @@ mod tests {
             .unwrap();
         // Pump so the host drains the stray traffic; it must adopt no one.
         for _ in 0..10 {
-            host.pump();
+            host.pump(0);
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
@@ -1364,8 +1399,8 @@ mod tests {
         let mut join = NetplayConnection::with_transport(bind_loopback(host_addr), hash);
         let mut rounds = 0;
         while !(host.is_synced() && join.is_synced()) && rounds < 200 {
-            host.pump();
-            join.pump();
+            host.pump(0);
+            join.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1391,8 +1426,8 @@ mod tests {
             (ConnectionState::Disconnected, _) | (_, ConnectionState::Disconnected)
         ) && rounds < 200
         {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1421,8 +1456,8 @@ mod tests {
             (ConnectionState::Disconnected, _) | (_, ConnectionState::Disconnected)
         ) && rounds < 200
         {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1458,8 +1493,8 @@ mod tests {
             (ConnectionState::Disconnected, _) | (_, ConnectionState::Disconnected)
         ) && rounds < 200
         {
-            a.pump();
-            b.pump();
+            a.pump(0);
+            b.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1481,7 +1516,7 @@ mod tests {
             .with_handshake_timeout(Duration::from_millis(50));
         let mut rounds = 0;
         while !matches!(c.state(), ConnectionState::Disconnected) && rounds < 200 {
-            c.pump();
+            c.pump(0);
             rounds += 1;
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1516,7 +1551,7 @@ mod tests {
             stranger.send_to(&refusal, me).unwrap();
             std::thread::sleep(Duration::from_millis(1));
             assert_ne!(
-                c.pump(),
+                c.pump(0),
                 ConnectionState::Disconnected,
                 "a stranger's refusal is ignored: {:?}",
                 c.disconnect_reason()
@@ -1525,7 +1560,7 @@ mod tests {
         for _ in 0..50 {
             peer.send_to(&refusal, me).unwrap();
             std::thread::sleep(Duration::from_millis(1));
-            if c.pump() == ConnectionState::Disconnected {
+            if c.pump(0) == ConnectionState::Disconnected {
                 break;
             }
         }

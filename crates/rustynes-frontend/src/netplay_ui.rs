@@ -698,7 +698,7 @@ impl NetplayUi {
             unreachable!("tick_connecting only runs in the Connecting state");
         };
 
-        let net_state = conn.pump();
+        let net_state = conn.pump(0);
         self.status.phase = NetplayPhase::Connecting;
         self.status.is_host = self.is_host;
 

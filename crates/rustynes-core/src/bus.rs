@@ -6202,8 +6202,7 @@ impl SystemBus {
     /// nothing without an EPSM.
     pub fn set_epsm_rhythm_rom(&mut self, rom: Option<rustynes_apu::ymf288::RhythmRom>) {
         if let Some(port) = self.epsm.as_deref_mut() {
-            port.chip.set_rhythm_rom(rom);
-            port.level = None;
+            port.set_rhythm_rom(rom);
         }
     }
 
@@ -6381,6 +6380,11 @@ impl EpsmPort {
         self.level = None;
     }
 
+    fn set_rhythm_rom(&mut self, rom: Option<rustynes_apu::ymf288::RhythmRom>) {
+        self.chip.set_rhythm_rom(rom);
+        self.level = None;
+    }
+
     /// A write to the chip.
     fn write(&mut self, a1: bool, a0: bool, data: u8) {
         self.chip.write(a1, a0, data);
@@ -6523,7 +6527,7 @@ impl EpsmPort {
         self.acc %= self.den;
         // At most 16 * 640000 / 2128137 + 1 < 6 per call: fits in u32.
         #[allow(clippy::cast_possible_truncation)]
-        if self.chip.run(cycles as u32) {
+        if self.chip.run_and_tell(cycles as u32) {
             self.level = None;
         }
     }

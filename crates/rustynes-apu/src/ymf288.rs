@@ -413,10 +413,13 @@ impl Ymf288 {
     /// overflow; whether hardware reloads is not stated (open question 14),
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
-    ///
-    /// Returns whether it made a sample, without which [`Self::output`] and
-    /// [`Self::audible_output`] are what they were.
-    pub fn run(&mut self, master_cycles: u32) -> bool {
+    pub fn run(&mut self, master_cycles: u32) {
+        let _ = self.run_and_tell(master_cycles);
+    }
+
+    /// v3.8.2 — [`Self::run`], and whether it made a sample, without which
+    /// [`Self::output`] and [`Self::audible_output`] are what they were.
+    pub fn run_and_tell(&mut self, master_cycles: u32) -> bool {
         let sounded = self.clock_samples(master_cycles);
         self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
@@ -769,6 +772,8 @@ mod tests {
     /// read again after a load: a chip that was playing one note plays the loaded one.
     #[test]
     fn a_loaded_note_is_played_with_its_own_registers() {
+        // The signature is the one v3.8.1 published: `run_and_tell` was added beside it.
+        let _: fn(&mut Ymf288, u32) = Ymf288::run;
         let note = |fnumber: u8| {
             let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
             // Algorithm 7, the fastest attack, four carriers, keyed.

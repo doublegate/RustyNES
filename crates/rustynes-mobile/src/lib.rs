@@ -3813,7 +3813,7 @@ fn np_tick_negotiating(g: &mut Inner, mut nat: NatConnect, is_host: bool) -> NpT
 /// timeout / rom-mismatch records an error and leaves `netplay = None`. Called
 /// holding the lock, having `take()`n the session out.
 fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool) -> NpTick {
-    match conn.pump() {
+    match conn.pump(0) {
         ConnectionState::Connecting => {
             g.netplay = Some(NetplaySession::Connecting(Box::new(conn), is_host));
             NpTick::STALLED
@@ -3903,7 +3903,8 @@ fn np_tick_in_game(
             } else {
                 g.netplay_stalled_ticks + 1
             };
-            if g.netplay_stalled_ticks > NP_SILENT_TICKS {
+            if g.netplay_stalled_ticks >= NP_SILENT_TICKS {
+                g.netplay_stalled_ticks = 0;
                 g.netplay = None;
                 g.netplay_error =
                     Some("peer connection lost (no data for several seconds)".to_string());
@@ -6631,7 +6632,9 @@ mod tests {
             }
             host.np_status()
         };
-        let waiting = after(NP_SILENT_TICKS - 20);
+        // It plays on as far as it may predict; then it stands still.
+        while !after(1).stalled {}
+        let waiting = after(NP_SILENT_TICKS - 2);
         assert_eq!(waiting.phase, NpPhase::InGame, "{}", waiting.message);
         assert!(waiting.stalled);
 
@@ -6652,7 +6655,7 @@ mod tests {
             }
         }
 
-        let lost = after(100);
+        let lost = after(1);
         assert_eq!(lost.phase, NpPhase::Error);
         assert!(lost.message.contains("connection lost"), "{}", lost.message);
         assert!(!lost.desync);
