@@ -428,7 +428,7 @@ configuration that knows a hosted service (`[netplay] hosted_base_url`).
 
 | | |
 | --- | --- |
-| The service | Checks that a file has the shape of a run of that ROM, epoch and length. It has no ROM and **cannot replay a run**, so every time it lists is a claim |
+| The service | Checks that a file has the shape of a run of that ROM, epoch and length, and refuses one that declares Game Genie codes, a CPU overclock or extra scanlines. It has no ROM and **cannot replay a run**, so every time it lists is a claim |
 | **Check** and **Race** | Download the run and replay it on your own ROM. "Checked" means the input reaches the goal in exactly that time |
 | Your own run | Is checked the same way before it is sent, and against the seed the service has for that challenge. A run with more than 32 KiB of input beyond the controllers (a light gun's aim, for one) is too large to send |
 | Never checked | Whether a person played it. A tool-assisted run passes |
