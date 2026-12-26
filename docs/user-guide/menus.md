@@ -103,7 +103,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 
 | Item | Key | Notes |
 |------|-----|-------|
-| Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel |
+| Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel. A change made during a movie, netplay or `TAStudio` takes effect when it ends |
 | Movies & Recording ▸ | `F6` / `F7` / `F8` | Record / Play / Branch a TAS movie; import & export `.fm2` / `.bk2` and `.srt` subtitles; TAStudio; Replay / TAS; Record A/V…; Export Last 30s (`.rnm`) |
 | Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race, Turn Ghost Off, End Run, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
 | Audio ▸ | | NSF Player (NSF / NSFe playback), Audio Mixer (per-channel balance, scopes, VU) |

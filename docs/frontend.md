@@ -4000,7 +4000,11 @@ its next turn as soon as the console is let go; on the old answer that would be 
 first hardcore frame with cheats, or one that clears the Game Genie codes just given
 back. While a movie, a `TAStudio` project or a netplay session has the console, the
 codes wait: they change the program, so the movie would not replay and the peer would
-part from the other. The bridge does the same.
+part from the other. So does a change made in the Cheats window meanwhile, which says
+so; until v3.8.2 it reached the console in the middle of the session, on one side only.
+`App::give_back_genie_codes`, asked at every turn of the event loop, applies them once
+the console is free, paused or not. The bridge does the same before every frame and
+where a session ends (`settle_codes`), and lists the codes that will be on.
 
 The restart would destroy a movie being recorded or played, a ghost race, a netplay
 session, a `TAStudio` project or unsaved ROM edits. Then it is not done: the game goes on as a
@@ -4013,6 +4017,14 @@ A login is polled between frames, and since v3.8.2 also while the game is paused
 there is none. A login that fails now ends: until v3.8.2 the window went on
 showing "Logging in..." for good, because the error was expected as an event that
 rcheevos does not raise for a login.
+
+rcheevos has one login state, so an answer that comes after its login was given up
+(it took too long, or the player logged out) would be taken for the next login's.
+`RaClient::logout` therefore fails a login still under way at once, and the transport
+drops the late answer. A login that fails also unloads the game's achievements, and so
+does one with another account. The desktop loads them after every login. The phone apps
+ask once per game, so there the bridge keeps the game and asks again itself
+(`settle_ra`).
 
 Until v3.8.2 the setting alone was the rule, so a player who had never logged in
 could not load a state. Tests: `rustynes_ra::tests` (the session against a scripted

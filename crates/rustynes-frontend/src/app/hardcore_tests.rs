@@ -366,7 +366,7 @@ fn a_lost_connection_keeps_hardcore() {
 fn a_fast_forward_burst_turns_hardcore_at_the_login() {
     // The answer may come with any frame of a burst. The last one says nothing, as no
     // frame of the burst follows the restart: then once more.
-    loop {
+    for _ in 0..100 {
         let mut app = app(&FakeServer::default(), "");
         load(&mut app);
         type_a_login(&mut app);
@@ -378,6 +378,7 @@ fn a_fast_forward_burst_turns_hardcore_at_the_login() {
             return;
         }
     }
+    panic!("in 100 tries every login was answered in the last frame of its burst");
 }
 
 /// More than a console's reset takes, less than a frame.
@@ -401,6 +402,29 @@ fn a_new_game_starts_in_hardcore_without_a_restart() {
     assert!(!said(&app, "restarted"));
     let cycle = |app: &App| app.emu.lock().nes.as_ref().unwrap().cycle();
     assert!(cycle(&app) < POWER_ON_CYCLES);
+}
+
+/// Loading a game tells the emulation thread of a hardcore that starts with it while
+/// the console is locked. That must not wait for the lock, and the thread's first turn
+/// on the game is in hardcore.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn a_new_game_tells_the_emulation_thread_at_once() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut app = app(&FakeServer::default(), "");
+        load(&mut app);
+        record(&mut app);
+        log_in(&mut app);
+        app.emu.lock().finish_recording().unwrap();
+        app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+        load(&mut app);
+        assert!(session(&app).hardcore_blocks());
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+        done.send(app.emu.lock().hardcore).unwrap();
+    });
+    let in_hardcore = finished.recv_timeout(Duration::from_secs(60));
+    assert_eq!(in_hardcore, Ok(true), "an error: it hangs, or failed above");
 }
 
 /// The player's own Power Cycle is one power cycle, and says what it did.
@@ -575,8 +599,40 @@ fn codes_wait_for_the_end_of_a_recording() {
     app.produce_one_frame();
     assert!(!session(&app).hardcore_blocks() && app.genie_codes_due);
     app.emu.lock().finish_recording().unwrap();
-    app.produce_one_frame();
+    app.give_back_genie_codes(); // `pace_frames`, so with no frame in between
     assert!(!app.genie_codes_due, "given back");
+}
+
+/// Nor does a netplay session, whose peer would go on without them.
+#[test]
+fn codes_wait_for_the_end_of_netplay() {
+    let mut app = app(&FakeServer::default(), "");
+    load(&mut app);
+    log_in(&mut app);
+    let identity = { rustynes_netplay::SessionIdentity::of(app.emu.lock().nes.as_ref().unwrap()) };
+    app.netplay.start_host(0, 2, identity);
+    assert!(app.netplay_is_active());
+    app.handle_cheevos_request(CheevosRequest::Logout);
+    for _ in 0..3 {
+        app.give_back_genie_codes();
+        assert!(!session(&app).hardcore_blocks() && app.genie_codes_due);
+    }
+    app.netplay.leave();
+    app.give_back_genie_codes();
+    assert!(!app.genie_codes_due, "given back");
+}
+
+/// With the game paused no frame polls the session, and the achievements of the game
+/// come after the login all the same.
+#[test]
+fn a_login_while_paused_brings_the_achievements() {
+    let mut app = app(&FakeServer::default(), "");
+    app.set_ra_hardcore(false);
+    load(&mut app);
+    type_a_login(&mut app);
+    until(&mut app, App::poll_ra_login, |a| {
+        !session(a).achievements.is_empty()
+    });
 }
 
 /// "Find my character" serves the ghost of a race, so hardcore refuses it as it

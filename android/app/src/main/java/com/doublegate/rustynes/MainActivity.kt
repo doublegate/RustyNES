@@ -1885,19 +1885,24 @@ private fun EmulatorScreen(
         if (!settings.raEnabled) return
         scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) {
+                // v3.8.2: loaded only if it was asked for. Until v3.8.2 a game opened
+                // while the saved login was still being tried counted as loaded, so
+                // the login that followed did not ask either. (From the first request
+                // on, the bridge repeats it itself after a login that needs it.)
+                val asked = withContext(Dispatchers.IO) {
                     if (!ctrl.raIsEnabled() || ctrl.raLoginStatus() != RaLoginStatus.LOGGED_IN) {
-                        return@withContext
+                        return@withContext false
                     }
                     // v2.9.9 (NF-21): read the sidecar from the key raSaveProgress
                     // writes it under (the ROM identity); until v2.9.9 this read the
                     // whole file's hash while the write used emulator.romSha.
-                    val shaHex = emulator.romSha ?: return@withContext
+                    val shaHex = emulator.romSha ?: return@withContext false
                     val sha = shaHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
                     val sidecar = RaProgressStore.load(context, shaHex)
                     ctrl.raLoadGame(bytes, sha, sidecar)
+                    true
                 }
-                raGameLoaded = true
+                if (asked) raGameLoaded = true
             }.onFailure { status = "RA load failed: ${it.message}" }
         }
     }

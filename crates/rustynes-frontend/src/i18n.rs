@@ -428,6 +428,7 @@ catalog! {
     CheatErrBadValue => "invalid hex value '{0}'", Some("valor hexadecimal no válido '{0}'");
     CheatErrBadCompare => "invalid hex compare '{0}'", Some("comparación hexadecimal no válida '{0}'");
     CheatNotSaved => "cheats not saved: {0}", Some("trucos no guardados: {0}");
+    CheatsHeld => "A movie, netplay or TAStudio is using the game. Changes take effect when it ends.", Some("Una película, el juego en red o TAStudio está usando el juego. Los cambios se aplicarán cuando termine.");
 
     // ----- Input bindings panel (debugger/input_rebind_panel.rs) -----
     RebindTitle => "Input bindings", Some("Asignación de controles");

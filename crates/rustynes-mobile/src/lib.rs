@@ -47,11 +47,12 @@
 // though some are only read. This is dictated by the binding ABI, not a smell.
 #![allow(clippy::needless_pass_by_value)]
 
+use std::collections::BTreeMap;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rustynes_core::{Buttons, Emu, Nes, Region, VsDualSystem};
+use rustynes_core::{Buttons, Emu, GenieCode, Nes, Region, VsDualSystem};
 // v3.5.0 (`FE-06`) — the shared warning codes, declared to UniFFI below as a remote enum.
 pub use rustynes_core::HostWarning;
 use rustynes_netplay::{
@@ -1111,9 +1112,13 @@ struct Inner {
     /// ROM re-identifies via `ra_load_game`). Native-only; the bridge is never a
     /// wasm target so it is always compiled.
     ra: Option<rustynes_ra::RaSession>,
-    /// v3.8.2 — the Game Genie codes hardcore took out of this game's console,
-    /// for when it ends.
-    hardcore_codes: Vec<String>,
+    /// v3.8.2 — the game last given to [`NesController::ra_load_game`], for the next
+    /// login: one that fails, or that is another account's, unloads it. Held here so
+    /// that no app has to notice. Gone with the game.
+    ra_game: Option<(Vec<u8>, [u8; 32])>,
+    /// v3.8.2 — the player's Game Genie codes, by address, while the console may not
+    /// have them ([`codes_must_wait`]). `None` when it has them.
+    codes_waiting: Option<BTreeMap<u16, GenieCode>>,
     /// v3.8.2 — where the console was when it was powered on ([`moment`]). While it
     /// is there still, nobody has played the game. `None` once its RAM was edited.
     power_on: Option<(u64, u64)>,
@@ -1315,6 +1320,7 @@ impl NesController {
         // v3.7.0 — the player's correction setting, unless a movie or netplay
         // holds the options (a setting changed during one lands here after).
         extras::sync_idle_corrections(g);
+        settle_codes(g); // the same for the player's Game Genie codes
         if g.dual.is_some() {
             run_cabinet_frame(&self.masks, g);
             return;
@@ -1418,7 +1424,8 @@ impl NesController {
                 hd_pack: None,
                 script: None,
                 ra: None,
-                hardcore_codes: Vec::new(),
+                ra_game: None,
+                codes_waiting: None,
                 power_on,
                 netplay: None,
                 netplay_error: None,
@@ -1494,7 +1501,8 @@ impl NesController {
         // cleared), and the player's correction setting on the new console.
         g.eq.revoice(sample_rate);
         extras::sync_idle_corrections(&mut g);
-        g.hardcore_codes.clear();
+        g.ra_game = None;
+        g.codes_waiting = None;
         g.power_on = Some(moment(&g.nes));
         start_ra_hardcore_if_due(&mut g);
         drop(g);
@@ -1994,6 +2002,9 @@ impl NesController {
         g.frozen = false;
         g.coin_frames = 0;
         g.power_on = Some(moment(&g.nes));
+        // As at every other power-on: hardcore may have waited for one, if a movie
+        // has ended since.
+        start_ra_hardcore_if_due(&mut g);
         drop(g);
         Ok(())
     }
@@ -2158,6 +2169,7 @@ impl NesController {
         // v2.9.8 — a power-on recording is the player's own run: restore
         // their options if a movie was playing, before they are captured.
         end_playback(&mut g);
+        settle_codes(&mut g);
         rustynes_core::power_on_for_movie(&mut g.nes);
         // v3.4.0 — a hardcore recording captures no Game Genie code.
         drop_hardcore_codes(&mut g);
@@ -2185,7 +2197,10 @@ impl NesController {
     /// Finish recording and return the serialized `.rnm` movie bytes (empty if not
     /// recording). The caller writes them to storage.
     pub fn movie_stop_recording(&self) -> Vec<u8> {
-        let rec = self.lock().recorder.take();
+        let mut g = self.lock();
+        let rec = g.recorder.take();
+        settle_codes(&mut g);
+        drop(g);
         rec.map_or_default(|r| r.finish().serialize())
     }
 
@@ -2282,6 +2297,7 @@ impl NesController {
         let mut g = self.lock();
         g.recorder = None;
         end_playback(&mut g);
+        settle_codes(&mut g);
         drop(g);
     }
 
@@ -2535,6 +2551,7 @@ impl NesController {
         // Seed `false` (softcore default); see `ra_login_password` for the
         // rationale. An existing session keeps its hardcore flag.
         ensure_ra(&mut g, false).begin_load_game(&rom, sha, pending);
+        g.ra_game = Some((rom, sha));
         drop(g);
         Ok(())
     }
@@ -2543,6 +2560,7 @@ impl NesController {
     /// login.
     pub fn ra_unload_game(&self) {
         let mut g = self.lock();
+        g.ra_game = None;
         if let Some(ra) = g.ra.as_mut() {
             ra.unload_game();
         }
@@ -2871,6 +2889,7 @@ impl NesController {
         g.netplay_last_stalled = false;
         g.netplay_relayed = false;
         g.netplay_ended = None;
+        settle_codes(&mut g);
         drop(g);
     }
 
@@ -3022,35 +3041,39 @@ impl NesController {
         let mut g = self.lock();
         // v3.4.0 — RA hardcore disables cheats, the Game Genie included.
         refuse_hardcore(&g, rustynes_ra::hardcore::Feature::Cheats)?;
-        let r = g.nes.add_genie_code(&code).map_err(|e| MobileError::Cheat {
+        let code = GenieCode::new(&code).map_err(|e| MobileError::Cheat {
             reason: e.to_string(),
+        })?;
+        change_codes(&mut g, |codes| {
+            codes.insert(code.addr(), code);
         });
         drop(g);
-        r
+        Ok(())
     }
 
     /// Remove a previously-added Game Genie code (no-op if not present).
     pub fn cheat_remove_genie(&self, code: String) {
-        let mut g = self.lock();
-        g.nes.remove_genie_code(&code);
-        g.hardcore_codes.retain(|c| !c.eq_ignore_ascii_case(&code));
-        drop(g);
+        change_codes(&mut self.lock(), |codes| {
+            codes.retain(|_, c| !c.code().eq_ignore_ascii_case(&code));
+        });
     }
 
     /// Remove every active Game Genie code.
     pub fn cheat_clear_genie(&self) {
-        let mut g = self.lock();
-        g.nes.clear_genie_codes();
-        g.hardcore_codes.clear();
-        drop(g);
+        change_codes(&mut self.lock(), BTreeMap::clear);
     }
 
-    /// The currently-active Game Genie codes.
+    /// The player's Game Genie codes. Under a movie or a netplay session the console
+    /// may still have others: it gets these when that is over. None in hardcore.
     pub fn cheat_genie_codes(&self) -> Vec<GenieCodeInfo> {
         let g = self.lock();
-        let codes = g
-            .nes
-            .genie_codes()
+        let codes = if hardcore_active(&g) {
+            BTreeMap::new()
+        } else {
+            wanted_codes(&g)
+        };
+        let codes = codes
+            .values()
             .map(|c| GenieCodeInfo {
                 code: c.code().to_string(),
                 addr: c.addr(),
@@ -3781,14 +3804,61 @@ fn drop_hardcore_codes(g: &mut Inner) {
     if rustynes_ra::hardcore::refuses(rustynes_ra::hardcore::Feature::Cheats, hardcore_active(g))
         && g.nes.genie_codes().next().is_some()
     {
-        // Kept for when hardcore ends (`settle_ra`). A recording puts the same
-        // ones back every frame.
-        for code in g.nes.genie_codes() {
-            if !g.hardcore_codes.iter().any(|c| c == code.code()) {
-                g.hardcore_codes.push(code.code().to_owned());
-            }
+        // Kept for when hardcore ends (`settle_codes`), once: a recording puts the
+        // same ones back every frame, and the player may have removed some since.
+        if g.codes_waiting.is_none() {
+            g.codes_waiting = Some(wanted_codes(g));
         }
         g.nes.clear_genie_codes();
+    }
+}
+
+/// v3.8.2 — whether the player's Game Genie codes may not go into the console now.
+/// Hardcore allows none. And codes change the program, so a movie would not replay
+/// and a netplay session would part from its peer. The desktop's rule too
+/// (`App::give_back_genie_codes`).
+fn codes_must_wait(g: &Inner) -> bool {
+    hardcore_active(g) || timeline_refusal(g).is_some()
+}
+
+/// The codes the player has on, which are not the console's while they wait or while
+/// a movie is played with its own.
+fn wanted_codes(g: &Inner) -> BTreeMap<u16, GenieCode> {
+    if let Some(codes) = &g.codes_waiting {
+        return codes.clone();
+    }
+    g.playback_player_options.as_ref().map_or_else(
+        || g.nes.genie_codes().map(|c| (c.addr(), c.clone())).collect(),
+        |options| {
+            let codes = options.genie_codes.iter();
+            codes
+                .filter_map(|c| GenieCode::new(c).ok())
+                .map(|c| (c.addr(), c))
+                .collect()
+        },
+    )
+}
+
+/// Change the player's codes: in the console now, or once it may have them.
+fn change_codes(g: &mut Inner, change: impl FnOnce(&mut BTreeMap<u16, GenieCode>)) {
+    let mut codes = wanted_codes(g);
+    change(&mut codes);
+    g.codes_waiting = Some(codes);
+    settle_codes(g);
+}
+
+/// Put the codes that wait into the console, if it may have them by now. Asked
+/// before every frame and where something they wait for ends.
+fn settle_codes(g: &mut Inner) {
+    if g.codes_waiting.is_none() || codes_must_wait(g) {
+        return;
+    }
+    g.nes.clear_genie_codes();
+    for code in g.codes_waiting.take().unwrap_or_default().values() {
+        if let Err(e) = g.nes.add_genie_code(code.code()) {
+            // Not expected: each has been decoded before.
+            eprintln!("rustynes: Game Genie code {} lost: {e}", code.code());
+        }
     }
 }
 
@@ -3888,16 +3958,21 @@ const fn moment(nes: &Nes) -> (u64, u64) {
 fn settle_ra(g: &mut Inner) {
     let Some(ra) = g.ra.as_mut() else { return };
     let logged_in = ra.take_just_logged_in();
-    // Codes change the program, so not into a console that a movie or a netplay
-    // session has: the one would not replay, the other would part from its peer.
-    if !ra.hardcore_blocks() && !g.hardcore_codes.is_empty() && timeline_refusal(g).is_none() {
-        for code in std::mem::take(&mut g.hardcore_codes) {
-            // It was in the console before, so it is a valid code.
-            let _ = g.nes.add_genie_code(&code);
-        }
+    settle_codes(g);
+    if !logged_in {
+        return;
     }
-    if logged_in {
-        start_ra_hardcore_if_due(g);
+    start_ra_hardcore_if_due(g);
+    // The apps ask for a game's achievements once. The session may have lost them
+    // since, or have refused them because nobody was logged in.
+    if let Inner {
+        ra: Some(ra),
+        ra_game: Some((rom, sha256)),
+        ..
+    } = g
+        && ra.needs_game()
+    {
+        ra.load_game_again(rom, *sha256);
     }
 }
 
@@ -4858,9 +4933,18 @@ mod tests {
         }
     }
 
+    /// The codes the console runs with, and those the app is shown.
+    fn codes(ctrl: &NesController) -> (Vec<String>, Vec<String>) {
+        let g = ctrl.lock();
+        let console = g.nes.genie_codes().map(|c| c.code().into()).collect();
+        drop(g);
+        let shown = ctrl.cheat_genie_codes().into_iter().map(|c| c.code);
+        (console, shown.collect())
+    }
+
     /// v3.8.2 — codes change the program, so they do not come back into a console that
-    /// a recording has (nor a netplay peer's, by the same question): the movie would
-    /// not replay. They do once it is over.
+    /// a recording has: the movie would not replay. They do once it is over, before
+    /// another frame runs.
     #[test]
     fn codes_wait_for_the_end_of_a_recording() {
         let ctrl = logged_in();
@@ -4872,12 +4956,150 @@ mod tests {
         ctrl.ra_logout();
         assert!(!ctrl.ra_hardcore());
         for _ in 0..3 {
-            assert!(ctrl.cheat_genie_codes().is_empty(), "the movie has none");
+            assert!(codes(&ctrl).0.is_empty(), "the movie has none");
             ctrl.step_frame();
         }
         ctrl.movie_stop_recording();
+        assert_eq!(codes(&ctrl).0, ["SXIOPO"]);
+    }
+
+    /// v3.8.2 — nor does a change to them reach the console of a movie or of a netplay
+    /// session, whose peer would go on without it. The app is shown what will be on.
+    #[test]
+    fn a_code_changed_during_a_session_waits_for_its_end() {
+        type Step = fn(&NesController);
+        let sessions: [(&str, Step, Step, Step); 3] = [
+            (
+                "recording",
+                NesController::movie_record_from_here,
+                NesController::step_frame,
+                |c| drop(c.movie_stop_recording()),
+            ),
+            (
+                "playback",
+                |c| {
+                    c.movie_record_from_power_on();
+                    for _ in 0..30 {
+                        c.step_frame();
+                    }
+                    let movie = c.movie_stop_recording();
+                    c.movie_play(movie).expect("play");
+                },
+                NesController::step_frame,
+                NesController::movie_stop,
+            ),
+            (
+                "netplay",
+                |c| {
+                    c.np_host(0, 2).expect("host bind");
+                },
+                |c| {
+                    c.np_advance_frame(0);
+                },
+                NesController::np_leave,
+            ),
+        ];
+        for (what, start, step, stop) in sessions {
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            ctrl.cheat_add_genie("SXIOPO".into()).expect("free");
+            ctrl.cheat_add_genie("AAAAAA".into()).expect("free");
+            let both = codes(&ctrl).0;
+            assert_eq!(both.len(), 2);
+            start(&ctrl);
+            step(&ctrl);
+            assert_eq!(codes(&ctrl).0, both, "{what}: it began with them");
+            ctrl.cheat_remove_genie("aaaaaa".into());
+            ctrl.cheat_add_genie("GOSSIP".into()).expect("it waits");
+            assert!(
+                ctrl.cheat_add_genie("NOPE".into()).is_err(),
+                "still checked"
+            );
+            step(&ctrl);
+            let (console, shown) = codes(&ctrl);
+            assert_eq!(console, both, "{what}: goes on as it began");
+            assert_eq!(shown.len(), 2, "{what}: {shown:?}");
+            assert!(shown.contains(&"GOSSIP".into()) && shown.contains(&"SXIOPO".into()));
+            stop(&ctrl);
+            assert_eq!(codes(&ctrl).0, shown, "{what}: over");
+        }
+    }
+
+    /// v3.8.2 — the app asks for a game's achievements once, perhaps before anybody
+    /// is logged in. A login that loses them, or was not there yet, is followed by
+    /// one that has them, whoever logs in.
+    #[test]
+    fn a_later_login_has_the_achievements_of_the_game() {
+        let load = |c: &NesController| {
+            c.ra_load_game(tiny_nrom(), vec![1; 32], Vec::new())
+                .expect("32 bytes");
+        };
+        let has_them = |c: &NesController| {
+            let start = std::time::Instant::now();
+            while c.ra_achievement_list().is_empty() && start.elapsed().as_secs() < 5 {
+                c.step_frame();
+            }
+            !c.ra_achievement_list().is_empty()
+        };
+        for hardcore in [false, true] {
+            // The saved login is refused; the player then types the password.
+            let server = FakeServer::new(Login::Refuse);
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            use_server(&ctrl, &server);
+            ctrl.ra_init(hardcore);
+            ctrl.ra_login_token("User".into(), "expired".into());
+            load(&ctrl);
+            assert_eq!(settle_login(&ctrl), RaLoginStatus::Error);
+            server.set_login(Login::Accept);
+            log_in(&ctrl);
+            assert!(has_them(&ctrl), "after a refused one");
+            // Another account.
+            ctrl.ra_login_password("Other".into(), "dummy".into());
+            assert!(ctrl.ra_achievement_list().is_empty());
+            assert_eq!(settle_login(&ctrl), RaLoginStatus::LoggedIn);
+            assert!(has_them(&ctrl), "another account");
+            // Out, and in again.
+            ctrl.ra_logout();
+            log_in(&ctrl);
+            assert!(has_them(&ctrl), "in again");
+            assert_eq!(ctrl.ra_hardcore(), hardcore);
+        }
+        // Nobody was logged in when the game was opened.
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        use_server(&ctrl, &FakeServer::default());
+        ctrl.ra_init(false);
+        load(&ctrl);
+        log_in(&ctrl);
+        assert!(has_them(&ctrl), "the first login");
+        // A game that was closed does not come back.
+        ctrl.ra_logout();
+        ctrl.ra_unload_game();
+        log_in(&ctrl);
+        for _ in 0..20 {
+            ctrl.step_frame();
+        }
+        assert!(ctrl.ra_achievement_list().is_empty());
+        assert_eq!(ctrl.ra_game_sha256(), [0u8; 0]);
+    }
+
+    /// v3.8.2 — booting the saved disk is a power-on, so it starts a hardcore that
+    /// waited for one.
+    #[test]
+    fn booting_the_saved_disk_starts_a_hardcore_that_waited() {
+        let ctrl = NesController::new_with_fds_bios(
+            disk_game::disk(),
+            Some(disk_game::bios()),
+            DEFAULT_SAMPLE_RATE,
+        )
+        .expect("load");
+        use_server(&ctrl, &FakeServer::default());
+        ctrl.ra_init(true);
         ctrl.step_frame();
-        assert_eq!(ctrl.cheat_genie_codes().len(), 1);
+        ctrl.movie_record_from_here();
+        log_in(&ctrl);
+        ctrl.movie_stop_recording();
+        assert!(!ctrl.ra_hardcore(), "it waits");
+        ctrl.boot_saved_disk(disk_game::disk()).expect("boot");
+        assert!(ctrl.ra_hardcore());
     }
 
     /// v3.8.2 — a second account does not take over the first one's game: the game

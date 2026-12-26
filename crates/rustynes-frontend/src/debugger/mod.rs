@@ -925,6 +925,8 @@ pub struct DebuggerOverlay {
     /// otherwise be a RAM-watch cheat surface) to a "disabled in hardcore"
     /// placeholder.
     hardcore_active: bool,
+    /// v3.8.2 — see [`Self::set_timeline_owned`].
+    timeline_owned: bool,
     /// Native-only per-ROM cheat persistence context (data dir + ROM hash),
     /// set by the app via [`DebuggerOverlay::set_cheat_persist`] each time a
     /// ROM is loaded. `None` until then; absent on wasm32 (no filesystem).
@@ -1222,6 +1224,7 @@ impl DebuggerOverlay {
             perf_ui: perf_panel::PerfPanelState::default(),
             cheevos_ui: cheevos_panel::CheevosPanelState::default(),
             hardcore_active: false,
+            timeline_owned: false,
             #[cfg(not(target_arch = "wasm32"))]
             cheat_persist: None,
             fps: 0.0,
@@ -1540,6 +1543,19 @@ impl DebuggerOverlay {
     /// byte-identical.
     pub fn reapply_genie_codes(&mut self, nes: &mut Nes) {
         self.cheat_ui.reapply_to_nes(nes);
+    }
+
+    /// v3.8.2 — whether the Cheats window was edited while its codes had to wait,
+    /// and the app has still to [apply](Self::reapply_genie_codes) them.
+    #[must_use]
+    pub const fn genie_codes_wait(&self) -> bool {
+        self.cheat_ui.codes_wait()
+    }
+
+    /// v3.8.2 — whether a movie or a netplay session has the console, whose program
+    /// the Cheats window must then leave alone (`TAStudio` is known here).
+    pub const fn set_timeline_owned(&mut self, owned: bool) {
+        self.timeline_owned = owned;
     }
 
     /// v2.1.3 — set the loaded ROM's full-file (No-Intro) CRC32 for the Game
@@ -3110,6 +3126,7 @@ impl DebuggerOverlay {
                     crc_len += 1;
                 }
                 let rom_crcs = &crc_buf[..crc_len];
+                let held = self.timeline_owned || self.tas_editor.is_some();
                 #[cfg(not(target_arch = "wasm32"))]
                 cheat_panel::show(
                     ctx,
@@ -3119,6 +3136,7 @@ impl DebuggerOverlay {
                     nes,
                     self.cheat_persist.as_ref(),
                     rom_crcs,
+                    held,
                 );
                 #[cfg(target_arch = "wasm32")]
                 cheat_panel::show(
@@ -3128,6 +3146,7 @@ impl DebuggerOverlay {
                     &mut self.cheat_ui,
                     nes,
                     rom_crcs,
+                    held,
                 );
             }
         }

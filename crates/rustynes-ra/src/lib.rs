@@ -88,8 +88,19 @@ pub use rustynes_cheevos::{
     RaScoreboardEntry as ScoreboardEntry, RaUser as User,
 };
 
-/// Where the completion of a login leaves its result for the next poll.
-type LoginAnswer = Arc<Mutex<Option<Result<(), String>>>>;
+/// Where the completion of a login or of a game's load leaves its result for the
+/// next poll.
+type Answer = Arc<Mutex<Option<Result<(), String>>>>;
+
+/// A cell for the next answer, and the completion that fills it. Each request has
+/// its own, so a late answer is not taken for the next one's.
+fn answer() -> (Answer, impl FnOnce(Result<(), String>)) {
+    let cell = Answer::default();
+    let filled = Arc::clone(&cell);
+    (cell, move |result| {
+        *filled.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+    })
+}
 
 /// Compile-time proof that [`RaSession`] is `Send` (the whole reason the
 /// session was extracted into this crate): the mobile bridge moves it into a
@@ -239,7 +250,9 @@ pub struct RaSession {
     /// The login under way uses a saved token.
     saved_login: bool,
     /// The result of the login under way, once there is one.
-    login_answer: LoginAnswer,
+    login_answer: Answer,
+    /// The result of the last game load asked for, once there is one.
+    load_answer: Answer,
     /// When the login under way began ([`LOGIN_LIMIT`]).
     login_began: Option<Instant>,
     /// Login-dialog username buffer.
@@ -320,7 +333,8 @@ impl RaSession {
             hardcore_lifted: false,
             login: LoginState::LoggedOut,
             saved_login: false,
-            login_answer: LoginAnswer::default(),
+            login_answer: Answer::default(),
+            load_answer: Answer::default(),
             login_began: None,
             username_input: config.username.clone(),
             password_input: String::new(),
@@ -461,9 +475,6 @@ impl RaSession {
     /// Enter `LoggingIn` and return the completion that records the answer for
     /// [`Self::reconcile_login`]; `None` while a login is under way.
     ///
-    /// Each login has its own cell, so the answer to one the player gave up is
-    /// not taken for the answer to the next.
-    ///
     /// Another account than the one logged in is a log out first: hardcore ends
     /// and the game's achievements, which are the first account's, are unloaded.
     /// The new one's hardcore then takes a reset of its own.
@@ -482,11 +493,9 @@ impl RaSession {
         self.login = LoginState::LoggingIn;
         self.login_began = Some(Instant::now());
         self.saved_login = saved;
-        let answer = LoginAnswer::default();
-        self.login_answer = Arc::clone(&answer);
-        Some(move |result| {
-            *answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
-        })
+        let (cell, done) = answer();
+        self.login_answer = cell;
+        Some(done)
     }
 
     /// Auto-login from config at startup if enabled and a token is saved.
@@ -511,7 +520,9 @@ impl RaSession {
         self.client.logout();
         self.lift_hardcore();
         self.login = state;
-        self.login_answer = LoginAnswer::default();
+        self.login_answer = Answer::default();
+        self.login_began = None;
+        self.saved_login = false;
         self.password_input.clear();
         self.clear_game_caches();
         self.game_loaded = false;
@@ -559,7 +570,38 @@ impl RaSession {
                 sidecar
             };
         self.clear_game_caches();
-        self.client.begin_load_game(rom, move |_res| {});
+        let (cell, done) = answer();
+        self.load_answer = cell;
+        self.client.begin_load_game(rom, done);
+    }
+
+    /// Whether the client has no game and none is on its way: none was asked for, it
+    /// was refused (nobody was logged in), or a login that ended has unloaded it.
+    #[must_use]
+    pub fn needs_game(&self) -> bool {
+        self.game_sha256.is_none() || matches!(self.load_result(), Some(Err(_)))
+    }
+
+    fn load_result(&self) -> Option<Result<(), String>> {
+        self.load_answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// [`Self::begin_load_game`] for a game this session was given before and
+    /// [needs](Self::needs_game) again. Saved progress it has not used yet stays.
+    pub fn load_game_again(&mut self, rom: &[u8], sha256: [u8; 32]) {
+        let sidecar = self.pending_progress.take();
+        self.begin_load_game(rom, sha256, sidecar);
+    }
+
+    /// Whether a login or a game's load is under way, so that a host which runs no
+    /// frames (it is paused) has to go on polling with [`Self::idle`]. A game without
+    /// achievements never counts as loaded, so this stays `true` for it.
+    #[must_use]
+    pub fn waits_for_server(&self) -> bool {
+        self.login == LoginState::LoggingIn || (!self.game_loaded && !self.needs_game())
     }
 
     /// Unload the current game (on ROM close).
@@ -678,6 +720,8 @@ impl RaSession {
             }
             (Some(Ok(())), Some(u)) => {
                 self.login = LoginState::LoggedIn;
+                self.login_began = None;
+                self.saved_login = false;
                 self.just_logged_in = true;
                 self.password_input.clear();
                 self.notify(&format!("Logged in as {}", u.display_name));
@@ -1139,6 +1183,65 @@ mod tests {
         let _ = s.do_frame(&mut |_| 0);
         assert_eq!(s.login, LoginState::LoggedOut);
         server.set_login(Login::Accept);
+    }
+
+    /// A login that was given up, and is answered only after the next one has begun,
+    /// neither ends that one nor puts its own user in: rcheevos has one login state
+    /// for both.
+    #[test]
+    fn a_late_answer_leaves_the_next_login_alone() {
+        for late in [Login::Refuse, Login::Accept] {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (first, second) = (FakeServer::new(late), FakeServer::default());
+            let mut slow = Some(wait);
+            let mut s = RaSession::with_fetch(
+                &cfg(true, false, "", ""),
+                Box::new(move |r| {
+                    if let Some(wait) = slow.take() {
+                        let _ = wait.recv_timeout(Duration::from_secs(20));
+                        return first.answer(r.url, r.post);
+                    }
+                    second.answer(r.url, r.post)
+                }),
+            );
+            s.begin_login_password("Old", "dummy");
+            s.login_began = Instant::now().checked_sub(LOGIN_LIMIT);
+            let _ = s.do_frame(&mut |_| 0);
+            assert!(matches!(s.login, LoginState::Error(_)), "given up");
+            s.begin_login_password("New", "dummy");
+            go.send(()).unwrap();
+            frames_until(&mut s, 0, |s| {
+                let user = s.user_info().map(|u| u.username);
+                assert_ne!(user.as_deref(), Some("Old"), "{late:?}");
+                s.login != LoginState::LoggingIn
+            });
+            assert_eq!(s.login, LoginState::LoggedIn, "{late:?}");
+        }
+    }
+
+    /// A game asked for before a login is asked for again after it, if the login
+    /// state has lost it since, and only then. Its saved progress is not lost.
+    #[test]
+    fn a_game_lost_with_a_login_is_loaded_after_the_next() {
+        let server = FakeServer::new(Login::Refuse);
+        let mut s = session(&server, false);
+        s.begin_load_game(&nrom(), [1; 32], None);
+        assert!(s.needs_game(), "nobody was logged in");
+        s.begin_login_token("User", "expired");
+        s.begin_load_game(&nrom(), [1; 32], Some(vec![7]));
+        assert!(!s.needs_game(), "it waits for the login");
+        frames_until(&mut s, 0, |s| matches!(s.login, LoginState::Error(_)));
+        assert!(s.needs_game(), "the login failed");
+        server.set_login(Login::Accept);
+        s.begin_login_password("User", "dummy");
+        frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
+        assert!(s.needs_game());
+        s.load_game_again(&nrom(), [1; 32]);
+        assert!(!s.needs_game());
+        assert_eq!(s.pending_progress.as_deref(), Some(&[7u8][..]));
+        assert!(s.waits_for_server());
+        frames_until(&mut s, 0, |s| s.game_loaded);
+        assert!(!s.needs_game() && !s.waits_for_server());
     }
 
     fn nrom() -> Vec<u8> {

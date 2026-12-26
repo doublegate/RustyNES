@@ -1443,7 +1443,6 @@ pub struct App {
     ra: Option<rustynes_ra::RaSession>,
     /// v3.8.2 — hardcore has ended and the player's Game Genie codes are still to be
     /// given back ([`Self::give_back_genie_codes`]).
-    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     genie_codes_due: bool,
     /// v1.5.0 "Lens" Workstream G — EXPERIMENTAL casual-only browser
     /// `RetroAchievements` session (ADR 0015). wasm-only + behind the
@@ -1764,7 +1763,6 @@ impl App {
             family_keyboard: [0; 9],
             #[cfg(feature = "retroachievements")]
             ra: Some(ra),
-            #[cfg(feature = "retroachievements")]
             genie_codes_due: false,
         };
         if let Some(notice) = app.unread_config_notice() {
@@ -1886,6 +1884,7 @@ impl App {
             proxy: Some(proxy),
             should_exit: false,
             auto_paused: false,
+            genie_codes_due: false,
             browser_netplay: None,
             netplay_holds_save: false,
             netplay_save_wait: crate::web_battery::SaveWait::default(),
@@ -4009,6 +4008,9 @@ impl App {
             // Finish under a short lock; the (blocking) rfd save dialog runs
             // with the guard dropped.
             let finished = self.race_change_picture(crate::emu::EmuCore::finish_recording);
+            // Now, not at the next turn of the event loop: the dialog holds that up,
+            // and the emulation thread plays on.
+            self.give_back_genie_codes();
             let Some(movie) = finished else {
                 return;
             };
@@ -6225,11 +6227,12 @@ impl App {
 
     /// v3.8.2 — while no frame runs (no game, or paused) nothing else polls RA,
     /// so a login under way would not end, nor the hardcore that a saved one
-    /// brings. Also keeps the achievements window up to date.
+    /// brings, nor would the game's achievements arrive after it. Also keeps the
+    /// achievements window up to date.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     fn poll_ra_login(&mut self) {
         let Some(ra) = self.ra.as_mut() else { return };
-        if ra.login == rustynes_ra::LoginState::LoggingIn {
+        if ra.waits_for_server() {
             self.poll_ra(false);
             return;
         }
@@ -6440,23 +6443,37 @@ impl App {
         self.publish_shared_input();
     }
 
-    /// Once hardcore has ended, give back the player's Game Genie codes, which it
-    /// removed from the core (`EmuCore::produce_one_frame`).
+    /// Whether the player's Game Genie codes may not go into the console now.
     ///
     /// Codes change the program. Under a movie or a `TAStudio` project they would
     /// make it another one than was recorded, and a netplay peer would part from the
-    /// other. So they wait until nothing of the kind has the console.
-    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn give_back_genie_codes(&mut self) {
-        if !self.genie_codes_due || self.ra_hardcore_blocks() || self.netplay.is_active() {
-            return;
-        }
+    /// other. So they wait until nothing of the kind has the console, as they do in
+    /// hardcore, which allows none.
+    fn genie_codes_must_wait(&self) -> bool {
         let (recording, playing) = self.movie_session();
-        let tas = self
-            .debugger
-            .as_ref()
-            .is_some_and(crate::debugger::DebuggerOverlay::tas_active);
-        if recording || playing || tas {
+        self.ra_hardcore_blocks()
+            || self.netplay_is_active()
+            || recording
+            || playing
+            || self
+                .debugger
+                .as_ref()
+                .is_some_and(crate::debugger::DebuggerOverlay::tas_active)
+    }
+
+    /// Put the player's Game Genie codes into the core once they may go there, if
+    /// they are not in it: hardcore had removed them (`EmuCore::produce_one_frame`),
+    /// or the Cheats window was edited while they had to wait.
+    ///
+    /// Asked at every turn of the event loop, so also while the game is paused:
+    /// whatever ends (a movie, a session, `TAStudio`) needs no call of its own.
+    fn give_back_genie_codes(&mut self) {
+        let due = self.genie_codes_due
+            || self
+                .debugger
+                .as_ref()
+                .is_some_and(crate::debugger::DebuggerOverlay::genie_codes_wait);
+        if !due || self.genie_codes_must_wait() {
             return;
         }
         self.genie_codes_due = false;
@@ -9682,6 +9699,7 @@ impl App {
     // the native body + the `about_to_wait` caller, so allow the lint there.
     #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_ref_mut))]
     fn pace_frames(&mut self, event_loop: &ActiveEventLoop) {
+        self.give_back_genie_codes(); // cheap: takes the lock only if some are due
         // v2.3.0 "Datum II" (perf) — answer "is a ROM loaded?" WITHOUT taking the
         // emulator mutex. This runs on every `about_to_wait` iteration (a tight spin
         // in the wall-clock `Poll` regime), and the emulation thread holds that mutex
@@ -12885,6 +12903,9 @@ impl ApplicationHandler<AppEvent> for App {
                     )
                 };
                 let netplay_active = self.netplay_is_active();
+                if let Some(debugger) = self.debugger.as_mut() {
+                    debugger.set_timeline_owned(netplay_active || movie_recording || movie_playing);
+                }
                 // v3.7.4 (IN-3) — the Data Recorder's transport for the menu.
                 let (tape, saving_is_off) = {
                     let emu = self.emu.lock();
@@ -15902,9 +15923,14 @@ mod tests {
                 "self.genie_codes_due = true; } self.give_back_genie_codes();",
             ),
             (
-                "give_back_genie_codes",
+                "genie_codes_must_wait",
                 "is_some_and(crate::debugger::DebuggerOverlay::tas_active)",
             ),
+            (
+                "give_back_genie_codes",
+                "is_some_and(crate::debugger::DebuggerOverlay::genie_codes_wait)",
+            ),
+            ("pace_frames", "{ self.give_back_genie_codes();"),
             (
                 "give_back_genie_codes",
                 "debugger.reapply_genie_codes(nes);",
@@ -15931,6 +15957,13 @@ mod tests {
             production.matches("start_hardcore").count(),
             2,
             "hardcore is started outside sign_in and arm_ra_hardcore"
+        );
+        let flat = production.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "debugger.set_timeline_owned(netplay_active || movie_recording || movie_playing);"
+            ),
+            "the Cheats window is not told who has the console"
         );
         // The two Power Cycles of the player, menu and key.
         assert_eq!(

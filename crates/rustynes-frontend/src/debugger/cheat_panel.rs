@@ -94,6 +94,8 @@ pub struct CheatPanelState {
     /// Keyed on the ROM's CRC *set* (`Vec<u32>` — the header-excluded + full-file
     /// keys); rebuilt only when that set changes (i.e. a new ROM loads).
     genie_cache: Option<(Vec<u32>, GenieGroups)>,
+    /// v3.8.2 — the list was edited while the console could not have it.
+    codes_wait: bool,
 }
 
 /// Category-grouped Game Genie DB codes for one ROM: `(category, codes)` rows.
@@ -122,6 +124,25 @@ impl CheatPanelState {
         // a ROM change would report a failure against a game it never touched --
         // the stale-panel-state seam this project has hit three times.
         self.save_error.clear();
+        self.codes_wait = false; // the caller has put these in
+    }
+
+    /// v3.8.2 — whether an edit has not reached the console yet ([`Self::sync`]).
+    pub const fn codes_wait(&self) -> bool {
+        self.codes_wait
+    }
+
+    /// v3.8.2 — keep the console to the list, except while it is `held`: a movie, a
+    /// netplay session or `TAStudio` has it, and began with the codes it has. An
+    /// edit then waits, and the app applies it when that is over, with the window
+    /// closed too. Until v3.8.2 it reached the console in the middle of the session,
+    /// and of this peer only.
+    fn sync(&mut self, nes: &mut Nes, changed: bool, held: bool) {
+        if held {
+            self.codes_wait |= changed;
+        } else {
+            resync_nes(self, nes);
+        }
     }
 
     /// The currently-ENABLED raw RAM cheats, cloned for the app's produce
@@ -156,6 +177,7 @@ pub fn show(
     nes: &mut Nes,
     persist: Option<&CheatPersist>,
     rom_crcs: &[u32],
+    held: bool,
 ) {
     let mut changed = false;
     super::detachable_window(
@@ -170,11 +192,12 @@ pub fn show(
         },
         open,
         |ui| {
-            changed = body(ui, state, rom_crcs);
+            changed = body(ui, state, rom_crcs, held);
         },
     );
     // v1.0.0 (UX3 BUG-3) — re-sync the live core to the panel's enabled set on
-    // EVERY frame the panel is open, not just when the list `changed`. The core
+    // EVERY frame the panel is open, not just when the list `changed` (but see
+    // `CheatPanelState::sync` for who may hold the console). The core
     // could have silently lost the codes between edits (a Reset / Power-Cycle, a
     // fresh ROM load that built a new `Nes`, or any future state swap), in which
     // case the `changed`-only resync never re-applied them and the codes "did
@@ -183,7 +206,7 @@ pub fn show(
     // reflect what the panel shows. With no enabled codes this is just a
     // `clear_genie_codes` on an already-empty map, so the no-cheat PRG-read path
     // stays byte-identical. Persistence still only fires on an actual change.
-    resync_nes(state, nes);
+    state.sync(nes, changed, held);
     // v3.8.2: the write itself waits for the pass to end, which can hold the
     // emulator lock.
     if changed {
@@ -201,7 +224,9 @@ pub fn show(
     state: &mut CheatPanelState,
     nes: &mut Nes,
     rom_crcs: &[u32],
+    held: bool,
 ) {
+    let mut changed = false;
     super::detachable_window(
         ctx,
         detached,
@@ -214,16 +239,20 @@ pub fn show(
         },
         open,
         |ui| {
-            let _ = body(ui, state, rom_crcs);
+            changed = body(ui, state, rom_crcs, held);
         },
     );
     // v1.0.0 (UX3 BUG-3) — every-frame resync (see the native variant above).
-    resync_nes(state, nes);
+    state.sync(nes, changed, held);
 }
 
 /// The window body. Returns `true` if the cheat set changed this frame.
-fn body(ui: &mut egui::Ui, state: &mut CheatPanelState, rom_crcs: &[u32]) -> bool {
+fn body(ui: &mut egui::Ui, state: &mut CheatPanelState, rom_crcs: &[u32], held: bool) -> bool {
     let mut changed = false;
+
+    if held {
+        ui.add(egui::Label::new(crate::t!(CheatsHeld)).wrap());
+    }
 
     // A failed save is reported FIRST, above the lists it failed to persist. It
     // used to go to `stderr`, which nobody reads on a windowed build -- so the
@@ -679,6 +708,7 @@ fn decode_label(code: &str) -> String {
 /// happen — entries are pre-validated) disables that entry and surfaces the
 /// error inline.
 fn resync_nes(state: &mut CheatPanelState, nes: &mut Nes) {
+    state.codes_wait = false;
     nes.clear_genie_codes();
     for entry in &mut state.cheats {
         if !entry.enabled {
@@ -710,6 +740,42 @@ fn persist_cheats(state: &CheatPanelState, persist: Option<&CheatPersist>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.2 — an edit made while a session has the console waits for its end, and
+    /// the open window does not put the list back in either. Shown through the real
+    /// window, whose every pass syncs.
+    #[test]
+    fn an_edit_during_a_session_waits_for_its_end() {
+        use crate::debugger::PanelStates;
+        let mut nes = PanelStates::game(0xEA);
+        let mut state = CheatPanelState::default();
+        assert!(add_code_by_str(&mut state, "SXIOPO"));
+        let codes =
+            |nes: &Nes| -> Vec<String> { nes.genie_codes().map(|c| c.code().to_owned()).collect() };
+        let pass = |state: &mut CheatPanelState, nes: &mut Nes, held| {
+            let ctx = egui::Context::default();
+            let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut open = true;
+                let detached = &mut std::collections::HashSet::new();
+                show(ui.ctx(), detached, &mut open, state, nes, None, &[], held);
+            });
+            drawn.textures_delta.clear(); // or egui asserts
+        };
+        pass(&mut state, &mut nes, false);
+        assert_eq!(codes(&nes), ["SXIOPO"], "free");
+        // As the session may have its own: a movie's, here none.
+        nes.clear_genie_codes();
+        pass(&mut state, &mut nes, true);
+        assert!(codes(&nes).is_empty(), "held");
+        assert!(!state.codes_wait(), "nothing was edited");
+        assert!(add_code_by_str(&mut state, "GOSSIP"));
+        state.sync(&mut nes, true, true);
+        pass(&mut state, &mut nes, true);
+        assert!(codes(&nes).is_empty() && state.codes_wait());
+        state.reapply_to_nes(&mut nes);
+        assert_eq!(codes(&nes).len(), 2);
+        assert!(!state.codes_wait());
+    }
 
     /// v3.8.2 — a cheat list that could not be saved is said in the panel of its game,
     /// with the window closed too, and not in that of the game loaded since.
