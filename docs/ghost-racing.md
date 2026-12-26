@@ -234,7 +234,11 @@ To measure it on your own games: [`scripts/race/README.md`](https://github.com/d
 Put a map at `<data directory>/ghost-maps/<ROM hash>.toml` to have it found
 automatically, or load one for the session with **Load map...**. A ghost that is racing
 already is drawn by the map its race began with, and the window says so (since v3.8.2):
-restart the race to use the new one. This is the map
+restart the race to use the new one. **Keep for this game** installs a loaded map there,
+unless the game has one already, and **Remove map** stops using it: one loaded for the
+session is forgotten, an installed one is renamed to `<ROM hash>.removed-1.toml` beside
+its place and not deleted. The window shows the ROM's hash, with a button that copies
+it. This is the map
 for the test game `tests/roms/ghost/ghost_demo.nes`:
 
 ```toml

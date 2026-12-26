@@ -533,6 +533,16 @@ catalog! {
     RaceCancelled => "Cancelled", Some("Cancelado");
     RaceMapLoaded => "Ghost map loaded for this session", Some("Mapa de fantasma cargado para esta sesión");
     RaceMapLoadedWaits => "Ghost map loaded for this session. Restart the race to use it", Some("Mapa de fantasma cargado para esta sesión. Reinicia la carrera para usarlo");
+    RaceMapInstall => "Keep for this game", Some("Guardar para este juego");
+    RaceMapRemove => "Remove map", Some("Quitar el mapa");
+    RaceMapInstalled => "The map is kept for this game", Some("El mapa queda guardado para este juego");
+    RaceMapNotInstalled => "The map was not kept: {0}", Some("No se guardó el mapa: {0}");
+    RaceMapNoFolder => "There is no map to keep, or no data folder to keep it in", Some("No hay ningún mapa que guardar, o no hay carpeta de datos donde guardarlo");
+    RaceMapForgotten => "The map is no longer in use", Some("El mapa ya no está en uso");
+    RaceMapSetAside => "The map is no longer in use. The file is now {0}", Some("El mapa ya no está en uso. El archivo es ahora {0}");
+    RaceMapNotRemoved => "The map could not be removed: {0}", Some("No se pudo quitar el mapa: {0}");
+    RaceRomHash => "ROM {0}...", Some("ROM {0}...");
+    RaceCopyHash => "Copy", Some("Copiar");
     RaceMapWaits => "The race under way goes on as it began. Restart it to use this.", Some("La carrera en curso sigue como empezó. Reiníciala para usar esto.");
     RaceNotRaced => "That run cannot be raced here ({0}). Its time stays on record.", Some("No se puede competir aquí contra esa partida ({0}). Su tiempo sigue registrado.");
     RaceCannotHere => "cannot be raced here", Some("no se puede competir aquí");

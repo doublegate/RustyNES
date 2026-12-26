@@ -533,6 +533,49 @@ impl RaceStore {
         }
     }
 
+    /// Install `text`, a map the player has loaded, as the game's own: read from now on
+    /// whenever the game is. It is the player's file, and nothing of ours writes over it.
+    ///
+    /// # Errors
+    ///
+    /// It is no map for this game, the game has one already, or the write failed.
+    pub fn install_map(&self, text: &str, rom_sha256: &[u8; 32]) -> Result<(), String> {
+        GhostMap::parse_for(text, rom_sha256)?;
+        let path = self.map_path(rom_sha256);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            return Err(format!("{} is there already", path.display()));
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        write_new(&path, text)
+    }
+
+    /// Take the player's own map of a game out of use, and return where it is now: beside
+    /// its place under another name, for it may be the only copy there is. Nothing is
+    /// done about an answer of [`Self::keep_found_map`], nor where there is none.
+    ///
+    /// # Errors
+    ///
+    /// It is still in use, with the reason.
+    pub fn set_map_aside(&self, rom_sha256: &[u8; 32]) -> Result<Option<PathBuf>, String> {
+        let path = self.map_path(rom_sha256);
+        match is_ours(&path, MAX_MAP_BYTES) {
+            Ok(false) => {}
+            Ok(true) => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        }
+        let free = (1..=99)
+            .map(|n| path.with_extension(format!("removed-{n}.toml")))
+            .find(|p| std::fs::symlink_metadata(p).is_err())
+            .ok_or("99 maps of this game have been removed before; delete some")?;
+        std::fs::rename(&path, &free)
+            .map_err(|e| format!("cannot rename {}: {e}", path.display()))?;
+        Ok(Some(free))
+    }
+
     fn map_path(&self, rom_sha256: &[u8; 32]) -> PathBuf {
         let name = format!("{}.toml", hex::encode(rom_sha256));
         self.root.join("ghost-maps").join(name)
@@ -923,7 +966,17 @@ pub fn load_challenge(path: &Path) -> Result<Challenge, String> {
 ///
 /// The reason it cannot be used.
 pub fn load_map(path: &Path, rom_sha256: &[u8; 32]) -> Result<GhostMap, String> {
-    GhostMap::parse_for(&text(path, MAX_MAP_BYTES)?, rom_sha256)
+    load_map_text(path, rom_sha256).map(|(map, _)| map)
+}
+
+/// [`load_map`], with the text it was read from, for [`RaceStore::install_map`].
+///
+/// # Errors
+///
+/// As [`load_map`].
+pub fn load_map_text(path: &Path, rom_sha256: &[u8; 32]) -> Result<(GhostMap, String), String> {
+    let text = text(path, MAX_MAP_BYTES)?;
+    GhostMap::parse_for(&text, rom_sha256).map(|map| (map, text))
 }
 
 #[cfg(test)]
@@ -1095,6 +1148,37 @@ mod tests {
         // Windows says that as "not found".
         #[cfg(unix)]
         assert!(store.map(&ROM).is_err());
+    }
+
+    /// A map the player installs is theirs: it is read as it was written, never replaced,
+    /// and set aside rather than deleted, however often. An answer of ours is neither
+    /// replaced by one nor set aside.
+    #[test]
+    fn a_map_is_installed_once_and_set_aside_whole() {
+        let (_dir, store) = store();
+        let text = format!(
+            "# mine\nformat = 1\nrom_sha256 = \"{}\"\n[sprites]\nslots = [4]\n",
+            hex::encode(ROM)
+        );
+        assert!(store.install_map(&text, &[8; 32]).is_err(), "another game");
+        assert_eq!(store.set_map_aside(&ROM), Ok(None), "there is none");
+        let mut aside = Vec::new();
+        for _ in 0..2 {
+            store.install_map(&text, &ROM).expect("installed");
+            let read = store.map(&ROM).expect("readable").expect("there");
+            assert!(!read.is_found());
+            let why = store.install_map(&text, &ROM).expect_err("not twice");
+            assert!(why.contains("already"), "{why}");
+            let at = store.set_map_aside(&ROM).expect("moved").expect("one");
+            assert_eq!(std::fs::read_to_string(&at).expect("there"), text);
+            assert_eq!(store.map(&ROM), Ok(None));
+            aside.push(at);
+        }
+        assert_ne!(aside[0], aside[1]);
+        keep(&store, &map(1, 1)).expect("an answer");
+        assert!(store.install_map(&text, &ROM).is_err());
+        assert_eq!(store.set_map_aside(&ROM), Ok(None));
+        assert!(store.map(&ROM).expect("readable").is_some(), "it stays");
     }
 
     /// Two windows on one data folder: an answer taken back in one is not brought back by

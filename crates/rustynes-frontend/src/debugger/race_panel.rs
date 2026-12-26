@@ -44,6 +44,10 @@ pub enum RaceRequest {
     KeepLast,
     /// Choose a ghost map for this game.
     LoadMap,
+    /// Keep the map loaded for the session as the game's own.
+    InstallMap,
+    /// Stop using the map in use.
+    RemoveMap,
     /// With no map, draw the ghost's whole screen (true) or no ghost.
     WholeScreen(bool),
     /// Draw the ghost so.
@@ -220,6 +224,8 @@ pub struct RaceView {
     pub map: Option<String>,
     /// "Find my character".
     pub find: FindView,
+    /// It was loaded for the session and is not installed.
+    pub map_loaded: bool,
     /// It is for the next race: the ghost of the one under way is still drawn by the map
     /// that one began with.
     pub map_waits: bool,
@@ -521,7 +527,27 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
             ),
         };
         button(ui, true, "Load map...", RaceRequest::LoadMap);
+        if view.map_loaded {
+            let install = crate::t!(RaceMapInstall);
+            button(ui, true, install, RaceRequest::InstallMap);
+        }
+        // An answer is taken back with "That's not me", which also has it not asked again.
+        if view.map.is_some() && !view.confirmed {
+            let remove = crate::t!(RaceMapRemove);
+            button(ui, true, remove, RaceRequest::RemoveMap);
+        }
     });
+    if let Some(rom) = &view.rom {
+        ui.horizontal(|ui| {
+            // What a map for this game has to name.
+            let hash = hex::encode(rom);
+            ui.weak(crate::tf!(RaceRomHash, &hash[..12]))
+                .on_hover_text(&hash);
+            if ui.small_button(crate::t!(RaceCopyHash)).clicked() {
+                ui.ctx().copy_text(hash);
+            }
+        });
+    }
     if view.map_waits {
         ui.colored_label(ui.visuals().warn_fg_color, crate::t!(RaceMapWaits));
     }
@@ -865,6 +891,26 @@ mod tests {
             osd(late, None).show(ui.ctx());
         });
         out.textures_delta.clear();
+    }
+
+    /// The game's hash is there for whoever writes a map, and each map has its buttons.
+    #[test]
+    fn a_map_can_be_kept_and_removed_and_the_hash_is_shown() {
+        let mut view = ready();
+        view.rom = Some([0xAB; 32]);
+        let text = drawn(view.clone());
+        assert!(text.contains("ROM abababababab..."), "{text}");
+        assert!(!text.contains("Remove map") && !text.contains("Keep for this game"));
+        view.map = Some("Mine".into());
+        assert!(drawn(view.clone()).contains("Remove map"));
+        view.map_loaded = true;
+        assert!(drawn(view.clone()).contains("Keep for this game"));
+        view.map_loaded = false;
+        view.confirmed = true;
+        assert!(
+            !drawn(view).contains("Remove map"),
+            "That's not me is for that"
+        );
     }
 
     /// Each control is in the window, and what hides a ghost is said there.

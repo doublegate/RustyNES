@@ -63,6 +63,9 @@ pub(super) struct RaceUi {
     /// The console it was installed on ([`crate::emu::EmuCore::installs`]).
     install: u32,
     pub(super) map: Option<Arc<GhostMap>>,
+    /// The text of `map`, if it was loaded for the session and is not the game's
+    /// installed one.
+    pub(super) loaded: Option<String>,
     pub(super) kept: Vec<KeptRun>,
     challenges: Vec<Arc<Challenge>>,
     /// Kept runs whose ghost diverged on this version, this session.
@@ -91,6 +94,53 @@ pub(super) struct RaceUi {
 const VIEW_EVERY: Duration = Duration::from_millis(100);
 
 impl RaceUi {
+    /// Keep the map loaded for the session as the game's own. Returns what to say.
+    fn install_map(&mut self, store: Option<&RaceStore>) -> String {
+        let (Some(store), Some(rom), Some(text)) = (store, self.rom, &self.loaded) else {
+            return crate::t!(RaceMapNoFolder).to_string();
+        };
+        match store.install_map(text, &rom) {
+            Ok(()) => {
+                self.loaded = None;
+                crate::t!(RaceMapInstalled).to_string()
+            }
+            Err(e) => crate::tf!(RaceMapNotInstalled, e),
+        }
+    }
+
+    /// Stop using the map in use: one loaded for the session is forgotten, and the
+    /// game's installed one counts again; without such a one the installed one is set
+    /// aside. An answer of the player's goes by "That's not me". Returns what to say.
+    fn remove_map(&mut self, store: Option<&RaceStore>) -> String {
+        let Some(rom) = self.rom else {
+            return String::new();
+        };
+        if self.loaded.take().is_some() {
+            self.map = None;
+            if let Some(store) = store {
+                self.message.clear();
+                self.read_map(store, &rom);
+                if !self.message.is_empty() {
+                    // What is installed was refused, with the reason.
+                    return self.message.clone();
+                }
+            }
+            return crate::t!(RaceMapForgotten).to_string();
+        }
+        match store.map(|s| s.set_map_aside(&rom)) {
+            Some(Ok(Some(at))) => {
+                self.map = None;
+                crate::tf!(RaceMapSetAside, at.display())
+            }
+            Some(Err(e)) => crate::tf!(RaceMapNotRemoved, e),
+            Some(Ok(None)) | None => {
+                // Gone already, by another hand.
+                self.map = self.found_map().cloned();
+                crate::t!(RaceMapForgotten).to_string()
+            }
+        }
+    }
+
     /// Keep [`Self::group`] that of `setup`, working it out only for a race it
     /// does not know. A setup in an `Arc` never changes, so the same one has the
     /// same group.
@@ -880,10 +930,11 @@ impl App {
                 else {
                     return;
                 };
-                match store::load_map(&path, &rom_sha) {
-                    Ok(map) => {
+                match store::load_map_text(&path, &rom_sha) {
+                    Ok((map, text)) => {
                         self.race_ui.find.stop();
                         self.race_ui.map = Some(Arc::new(map));
+                        self.race_ui.loaded = Some(text);
                         let waits = {
                             let next = self.race_map();
                             let emu = self.emu.lock();
@@ -899,6 +950,14 @@ impl App {
                     }
                     Err(e) => self.race_say(format!("The ghost map was refused: {e}")),
                 }
+            }
+            RaceRequest::InstallMap => {
+                let said = self.race_ui.install_map(self.race_store().as_ref());
+                self.race_say(said);
+            }
+            RaceRequest::RemoveMap => {
+                let said = self.race_ui.remove_map(self.race_store().as_ref());
+                self.race_say(said);
             }
             RaceRequest::NewSeed { seed, goal } => {
                 let seed = if seed.is_empty() {
@@ -1038,6 +1097,7 @@ impl App {
             status,
             hz,
             map: u.map.as_ref().map(|m| m.name.clone()),
+            map_loaded: u.loaded.is_some(),
             find: u.find_view(recorded || !u.kept.is_empty()),
             confirmed: u.found_map().is_some(),
             not_me: u.has_answer() || found_ghost,
@@ -1379,6 +1439,50 @@ mod tests {
         }
     }
 
+    /// From loaded to installed to removed, and back to what was installed before.
+    #[test]
+    fn a_map_is_kept_and_removed_from_the_window() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let rom = [7; 32];
+        let text = |slot: u8| {
+            let rom = hex::encode(rom);
+            format!(
+                "format = 1\nrom_sha256 = \"{rom}\"\nname = \"{slot}\"\n[sprites]\nslots = [{slot}]\n"
+            )
+        };
+        let mut ui = RaceUi {
+            rom: Some(rom),
+            ..RaceUi::default()
+        };
+        let load = |ui: &mut RaceUi, slot| {
+            let map = GhostMap::parse_for(&text(slot), &rom).expect("valid");
+            ui.map = Some(Arc::new(map));
+            ui.loaded = Some(text(slot));
+        };
+        let name = |ui: &RaceUi| ui.map.as_ref().map(|m| m.name.clone());
+        load(&mut ui, 1);
+        assert!(ui.install_map(None).contains("no data folder"));
+        assert!(ui.install_map(Some(&store)).contains("is kept"));
+        assert!(ui.loaded.is_none() && store.map(&rom).expect("reads").is_some());
+        // Another one for the session, which cannot take its place unasked.
+        load(&mut ui, 2);
+        assert!(ui.install_map(Some(&store)).contains("already"));
+        assert!(ui.loaded.is_some(), "still there to try again");
+        ui.remove_map(Some(&store));
+        assert_eq!(
+            name(&ui).as_deref(),
+            Some("1"),
+            "the installed one counts again"
+        );
+        let said = ui.remove_map(Some(&store));
+        assert!(said.contains("removed-1.toml"), "{said}");
+        assert_eq!(name(&ui), None);
+        assert_eq!(store.map(&rom), Ok(None));
+        ui.remove_map(Some(&store));
+        assert_eq!(name(&ui), None);
+    }
+
     /// A key does what the button does, and does not throw away a game that is not the
     /// race's: `race::tests` has when that is.
     #[test]
@@ -1569,6 +1673,8 @@ mod tests {
             RaceRequest::SaveLast,
             RaceRequest::KeepLast,
             RaceRequest::LoadMap,
+            RaceRequest::InstallMap,
+            RaceRequest::RemoveMap,
             RaceRequest::SaveChallenge,
         ];
         #[cfg(feature = "race-online")]
