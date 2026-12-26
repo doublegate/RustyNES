@@ -33,7 +33,8 @@ The player knows what the search has to guess: where they are. A few clicks say 
    Where the player has a map of their own, marking is not offered, and the window says
    which button changes that.
 4. **It is shown outlined in the recording's frames before it is kept.** If it contradicts
-   the answer the game has, it takes that one's place, and the window says so before.
+   the answer the game has, it takes that one's place, and the window says so before. If it
+   does not, but the map has no room for it, nothing is changed, and the window says that.
 5. **It does not look for the bytes that say which scene it is, or that nobody is to be
    drawn.** A handful of frames cannot decide them: with 2,048 bytes and six frames,
    hundreds of bytes are alike in some of them and different in the others, and one picked

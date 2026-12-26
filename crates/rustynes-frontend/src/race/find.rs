@@ -184,6 +184,11 @@ impl Plan {
         })
     }
 
+    /// From one picture kept to the next, in frames.
+    fn picture_every(&self) -> usize {
+        (self.end - self.first).div_ceil(self.pictures).max(1)
+    }
+
     const fn is_test(&self, frame: usize) -> bool {
         self.every > 0 && frame >= self.first && (frame - self.first).is_multiple_of(self.every)
     }
@@ -296,6 +301,12 @@ impl Played {
             }
         }
         Some(out)
+    }
+
+    /// What of `marks` can be seen: a blank sprite is drawn by no race.
+    #[must_use]
+    pub fn visible(&self, marks: &[u64]) -> Vec<u64> {
+        marks.iter().zip(&self.seen).map(|(m, s)| m & s).collect()
     }
 
     /// Up to [`PICTURES`] frames in which `marks` shows somebody, spread over all there
@@ -454,7 +465,7 @@ fn play_through(
     moments: &SyncSender<Moment>,
 ) -> Result<Played, Stop> {
     let from = plan.first.saturating_sub(LEAD);
-    let picture_every = ((plan.end - plan.first) / plan.pictures).max(1);
+    let picture_every = plan.picture_every();
     let mut p = Played {
         play: Play {
             first: plan.first - from,
@@ -629,7 +640,7 @@ impl<T: Send + 'static> Task<T> {
                     wake();
                 }
             })
-            .map_err(|e| format!("The search could not be started: {e}"))?;
+            .map_err(|e| format!("The recording could not be looked at: {e}"))?;
         Ok(Self { job, answer })
     }
 }
@@ -697,6 +708,26 @@ mod tests {
         GhostRun {
             movie: Arc::new(movie),
             record: None,
+        }
+    }
+
+    /// No more pictures are kept than were asked for, however long the recording is.
+    #[test]
+    fn no_more_pictures_than_there_should_be() {
+        for frames in [300, 359, 479, 1_000, 3_600] {
+            for pictures in [KEEP, KEEP_TO_MARK] {
+                let plan = Plan {
+                    first: 0,
+                    end: frames,
+                    every: 0,
+                    pictures,
+                };
+                let kept = frames.div_ceil(plan.picture_every());
+                assert!(
+                    (pictures * 2 / 3..=pictures).contains(&kept),
+                    "{frames}: {kept}"
+                );
+            }
         }
     }
 

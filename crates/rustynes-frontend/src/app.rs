@@ -1239,6 +1239,9 @@ pub struct App {
     /// How many scripts were loaded: the number of the one that runs.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     script_no: u32,
+    /// The editor of a test, which has no window and so no debugger to hold one.
+    #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+    editor_in_test: Option<crate::tastudio::TasEditor>,
     /// v1.7.0 "Forge" Workstream E1 — the host-mediated IPC bridge that OWNS the
     /// `comm.*` TCP / HTTP / WebSocket / memory-mapped-file connections. `None`
     /// until a script is loaded. The Lua sandbox never sees a socket: the engine
@@ -1720,6 +1723,8 @@ impl App {
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_no: 0,
+            #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+            editor_in_test: None,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
             #[cfg(all(feature = "script-wasm", target_arch = "wasm32"))]
@@ -1889,6 +1894,8 @@ impl App {
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_no: 0,
+            #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+            editor_in_test: None,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
             #[cfg(all(feature = "script-wasm", target_arch = "wasm32"))]
@@ -7444,11 +7451,7 @@ impl App {
 
         let running = self.script.is_some();
         let listener = running.then_some(self.script_no);
-        if let Some(editor) = self
-            .debugger
-            .as_mut()
-            .and_then(DebuggerOverlay::tas_editor_mut)
-        {
+        if let Some(editor) = self.scripted_editor_mut() {
             editor.listen(listener);
         }
         if !running {
@@ -7628,13 +7631,12 @@ impl App {
         if self.script.is_none() {
             return;
         }
-        let editor_revision = self
-            .debugger
-            .as_ref()
-            .and_then(crate::debugger::DebuggerOverlay::tas_editor)
-            .map(crate::tastudio::TasEditor::revision);
+        let editor = self.scripted_editor();
+        let editor_revision = editor.map(crate::tastudio::TasEditor::revision);
         if editor_revision != self.tas_snapshot_revision {
-            let tas_snapshot = Self::build_tas_snapshot(self.debugger.as_ref());
+            // Empty when no editor session exists, so a script's `tastudio:engaged()` is
+            // `false` and every query returns its `nil` / empty form.
+            let tas_snapshot = editor.map_or_default(crate::tastudio::script::snapshot);
             if let Some(engine) = self.script.as_mut() {
                 engine.set_tas_snapshot(tas_snapshot);
             }
@@ -7646,30 +7648,37 @@ impl App {
     /// player's edits since the last frame did, outside the emulator lock.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn fire_tas_events(&mut self) {
-        let Some(dbg) = self.debugger.as_mut() else {
-            return;
-        };
-        let events = dbg
-            .tas_editor_mut()
-            .map(crate::tastudio::TasEditor::take_events);
+        let editor = self.scripted_editor_mut();
+        let events = editor.map(crate::tastudio::TasEditor::take_events);
         if let (Some(engine), Some(events)) = (self.script.as_ref(), events)
             && let Err(e) = crate::tastudio::script::fire(engine, &events)
+            && let Some(dbg) = self.debugger.as_mut()
         {
             dbg.script_panel().set_error(e.to_string());
         }
     }
 
-    /// v1.7.0 "Forge" Workstream B (B1) — build the read-only `TAStudio` snapshot
-    /// the script's `tastudio.*` query API reads. Empty (editor not engaged)
-    /// when no editor session exists, so a script's `tastudio:engaged()` is
-    /// `false` and every query returns its `nil` / empty form.
+    /// The `TAStudio` editor a script talks to, if there is one.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
-    fn build_tas_snapshot(
-        debugger: Option<&crate::debugger::DebuggerOverlay>,
-    ) -> rustynes_script::TasSnapshot {
-        debugger
-            .and_then(crate::debugger::DebuggerOverlay::tas_editor)
-            .map_or_default(crate::tastudio::script::snapshot)
+    fn scripted_editor(&self) -> Option<&crate::tastudio::TasEditor> {
+        #[cfg(test)]
+        if self.editor_in_test.is_some() {
+            return self.editor_in_test.as_ref();
+        }
+        self.debugger.as_ref().and_then(DebuggerOverlay::tas_editor)
+    }
+
+    /// [`Self::scripted_editor`], to change it.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    const fn scripted_editor_mut(&mut self) -> Option<&mut crate::tastudio::TasEditor> {
+        #[cfg(test)]
+        if self.editor_in_test.is_some() {
+            return self.editor_in_test.as_mut();
+        }
+        match self.debugger.as_mut() {
+            Some(d) => d.tas_editor_mut(),
+            None => None,
+        }
     }
 
     /// v1.7.0 "Forge" Workstream B (B1) — apply the drained `tastudio.*` editor
@@ -7679,15 +7688,9 @@ impl App {
     /// [`crate::tastudio::script::apply`].
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn apply_tas_commands(&mut self, cmds: &[rustynes_script::TasCmd]) {
-        let mut guard = self.emu.lock();
-        let Some(nes) = guard.nes.as_mut() else {
-            return;
-        };
-        let Some(editor) = self
-            .debugger
-            .as_mut()
-            .and_then(crate::debugger::DebuggerOverlay::tas_editor_mut)
-        else {
+        let emu = self.emu.clone();
+        let mut guard = emu.lock();
+        let (Some(nes), Some(editor)) = (guard.nes.as_mut(), self.scripted_editor_mut()) else {
             return;
         };
         crate::tastudio::script::apply(editor, nes, cmds);
@@ -8082,11 +8085,7 @@ impl App {
                 }
                 self.script = Some(engine);
                 // What was edited before it ran is not its business.
-                if let Some(editor) = self
-                    .debugger
-                    .as_mut()
-                    .and_then(DebuggerOverlay::tas_editor_mut)
-                {
+                if let Some(editor) = self.scripted_editor_mut() {
                     editor.take_events();
                 }
                 // v1.7.0 "Forge" E1 — spawn the host-mediated IPC bridge that
@@ -14891,6 +14890,51 @@ mod tests {
             app.script_no
         };
         assert_ne!(load(), load());
+    }
+
+    /// The first pass of a script, the first one and one in place of another: it is told of
+    /// what its own commands did, those it gave while it was loaded among them, and of
+    /// nothing from before.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_new_script_hears_of_its_own_first_commands() {
+        use crate::tastudio::TasEditor;
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("a.lua");
+        let script = "tastudio:onbranchload(function(i) print('loaded ' .. i) end) \
+                      tastudio:loadbranch(2) \
+                      local n = 0 \
+                      emu.onFrame(function() \
+                          n = n + 1 if n == 1 then tastudio:loadbranch(1) end \
+                      end)";
+        std::fs::write(&path, script).expect("written");
+        let rom = std::fs::read(nestest_path()).expect("nestest.nes is committed");
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        let mut editor = TasEditor::new_from_power_on(&mut nes, 1 << 24, 16);
+        for f in 0..20 {
+            editor.set_input(f, rustynes_core::FrameInput::default());
+        }
+        for at in [5, 10, 15] {
+            editor.seek(&mut nes, at);
+            editor.create_branch(&mut nes);
+        }
+        let mut app = test_app(None);
+        app.emu.lock().set_nes(nes);
+        app.editor_in_test = Some(editor);
+        let mut wait = std::time::Duration::ZERO;
+        for which in ["the first", "in place of another"] {
+            // The third branch, by hand, before the script is there.
+            {
+                let mut core = app.emu.lock();
+                let editor = app.editor_in_test.as_mut().expect("there");
+                assert!(editor.load_branch(2, core.nes.as_mut().expect("there")));
+            }
+            app.load_script_from_path(&path);
+            // The rest of the redraw in which it was loaded.
+            app.pump_scripts(&mut wait);
+            let said = app.script.as_mut().expect("runs").drain_log();
+            assert_eq!(said, ["loaded 2", "loaded 1"], "{which}");
+        }
     }
 
     /// A reset or a power cycle ends the frame a breakpoint split.

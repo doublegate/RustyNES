@@ -398,7 +398,7 @@ mod tests {
             crate::t!(MarkAbsent),
             crate::t!(MarkSkip),
             crate::t!(MarkBack),
-            "Click 1 done, 4 wanted. Recording at 0:12",
+            "Clicks done: 1 of 4. Recording at 0:12",
         ] {
             assert!(text.contains(want), "{want:?} not in {text}");
         }

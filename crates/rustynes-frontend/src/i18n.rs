@@ -544,7 +544,7 @@ catalog! {
     MarkPreparing => "Playing the recording to choose frames from. You can go on playing.", Some("Reproduciendo la grabación para elegir fotogramas. Puedes seguir jugando.");
     MarkSolving => "Working out who that is...", Some("Averiguando quién es...");
     MarkQuestion => "Where are you? Click the middle of your character.", Some("¿Dónde estás? Haz clic en el centro de tu personaje.");
-    MarkProgress => "Click {0} done, {1} wanted. Recording at {2}. With the keyboard: Tab to the picture, arrow keys, Enter.", Some("Clics hechos: {0} de {1}. Grabación en {2}. Con el teclado: Tab hasta la imagen, flechas, Intro.");
+    MarkProgress => "Clicks done: {0} of {1}. Recording at {2}. With the keyboard: Tab to the picture, arrow keys, Enter.", Some("Clics hechos: {0} de {1}. Grabación en {2}. Con el teclado: Tab hasta la imagen, flechas, Intro.");
     MarkPicture => "A frame of the recording. Click your character in it, or move the cross with the arrow keys and press Enter", Some("Un fotograma de la grabación. Haz clic en tu personaje, o mueve la cruz con las flechas y pulsa Intro");
     MarkAbsent => "I am not on this frame", Some("No estoy en este fotograma");
     MarkAbsentHint => "A menu, a cutscene, or your character is hidden: no ghost will be drawn in a frame like this", Some("Un menú, una escena, o tu personaje está oculto: en un fotograma así no se dibujará ningún fantasma");
@@ -560,6 +560,7 @@ catalog! {
     MarkDoubtful => "Your click in this frame does not go with the others. Click again, or skip it.", Some("Tu clic en este fotograma no concuerda con los demás. Haz clic otra vez o sáltalo.");
     MarkOneMore => "Then one more frame: click your character again.", Some("Entonces un fotograma más: haz clic otra vez en tu personaje.");
     MarkNothing => "Nothing in this game goes with all your clicks, so nothing was kept. Try a recording with more moving about, click the middle of the character, and mark one character only: not a vehicle, nor a map screen. Some games cannot be read this way.", Some("Nada en este juego concuerda con todos tus clics, así que no se guardó nada. Prueba con una grabación con más movimiento, haz clic en el centro del personaje y marca un solo personaje: ni un vehículo ni una pantalla de mapa. Algunos juegos no se pueden leer así.");
+    MarkFull => "Your clicks lead to one character, but this game's ghost map has no room for another, so nothing was changed. To start the map again, take your answers back with That's not me and mark again.", Some("Tus clics llevan a un personaje, pero en el mapa de fantasma de este juego no cabe otro, así que no se cambió nada. Para empezar el mapa de nuevo, retira tus respuestas con That's not me y vuelve a marcar.");
     MarkNoFrames => "There are not enough frames with your character in this recording. Record a longer run and try again.", Some("No hay suficientes fotogramas con tu personaje en esta grabación. Graba una partida más larga e inténtalo de nuevo.");
     MarkMapChanged => "The answer saved for this game has changed meanwhile, so your clicks are worked out again.", Some("La respuesta guardada para este juego ha cambiado entretanto, así que tus clics se vuelven a evaluar.");
     MarkResult => "Is this right? See the Ghost Race window.", Some("¿Es correcto? Mira la ventana Ghost Race.");

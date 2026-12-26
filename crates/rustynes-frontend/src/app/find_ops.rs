@@ -231,8 +231,11 @@ impl RaceUi {
     fn marked_beside_another_map(&self) -> Option<Marking> {
         self.find.asking.as_ref()?.marked?;
         let mark = self.find.mark.as_ref()?;
+        // One of the player's own has no parts to compare. Working the clicks out again says
+        // what is to be said to it.
+        let is_own = self.map.is_some() && self.found_map().is_none();
         let now = self.map.as_ref().map_or(&[][..], |m| m.parts());
-        (now != mark.known).then(|| mark.marking.clone())?
+        (is_own || now != mark.known).then(|| mark.marking.clone())?
     }
 
     /// The player says it is not.
@@ -345,9 +348,14 @@ impl RaceUi {
             }
             Ok(Outcome::Undecided(n)) => (n, crate::t!(MarkUndecided)),
             Ok(Outcome::Doubtful(n)) => (n, crate::t!(MarkDoubtful)),
-            Ok(Outcome::Nothing) => {
+            Ok(done @ (Outcome::Nothing | Outcome::Full)) => {
                 self.find.mark = None;
-                return Some(crate::t!(MarkNothing).to_string());
+                let say = if done == Outcome::Full {
+                    crate::t!(MarkFull)
+                } else {
+                    crate::t!(MarkNothing)
+                };
+                return Some(say.to_string());
             }
             Err(why) => {
                 self.find.mark = None;
@@ -1358,6 +1366,15 @@ mod tests {
         assert_eq!(store.map(&sha), Ok(Some(other)), "not yet");
         let again = until(&mut app, |v| !matches!(v, FindView::Preparing(_)));
         assert!(matches!(again, FindView::Asking { .. }), "{again:?}");
+        // A map of the player's own has no parts, and so differs from none by them.
+        let (map, known) = (app.race_ui.map.take(), {
+            let mark = app.race_ui.find.mark.as_mut().expect("still there");
+            std::mem::take(&mut mark.known)
+        });
+        app.race_ui.map = Some(Arc::new(GhostMap::whole_screen()));
+        assert!(app.race_ui.marked_beside_another_map().is_some());
+        app.race_ui.map = map;
+        app.race_ui.find.mark.as_mut().expect("still there").known = known;
         app.handle_find_request(FindRequest::Yes);
         let kept = store.map(&sha).expect("readable").expect("kept");
         assert_eq!(

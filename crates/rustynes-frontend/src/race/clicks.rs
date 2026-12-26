@@ -111,7 +111,7 @@ pub enum Next {
 }
 
 /// What [`solve`] comes to.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// A rule that explains every answer.
     Found(Solution),
@@ -121,6 +121,8 @@ pub enum Outcome {
     Doubtful(usize),
     /// None does.
     Nothing,
+    /// One does, and goes with what the game's map has, but the map has no room for it.
+    Full,
 }
 
 /// A rule that explains every answer.
@@ -433,7 +435,12 @@ pub fn solve(marking: &Marking, known: &[Part], stop: &dyn Fn() -> bool) -> Opti
     };
     let fits = without(None)?;
     let Some(best) = fits.first() else {
-        return doubtful(marking, &without);
+        // Once enough was asked no frame is asked about again.
+        return if marking.more < MORE {
+            doubtful(marking, &without)
+        } else {
+            Some(Outcome::Nothing)
+        };
     };
     // Once enough was asked it is the best of them. The player sees what it draws.
     if marking.more < MORE
@@ -443,13 +450,25 @@ pub fn solve(marking: &Marking, known: &[Part], stop: &dyn Fn() -> bool) -> Opti
     }
     // What the map had stays if the two together still explain every answer.
     let mut parts = known.to_vec();
-    let both = (!known.is_empty() && player::add(&mut parts, &best.part).is_ok())
-        .then(|| search::marks(&played.play, &parts))
+    let has_room = player::add(&mut parts, &best.part).is_ok();
+    let both = (!known.is_empty())
+        .then(|| {
+            let mut marks = search::marks(&played.play, &parts);
+            if !has_room {
+                // What it would draw with the new part, which is not in it.
+                let new = best.marks.iter();
+                marks.iter_mut().zip(new).for_each(|(m, new)| *m |= new);
+            }
+            marks
+        })
         .filter(|m| Solver::new(played, marking.said.iter(), &copies, stop).explains(m));
     let replaces = both.is_none();
+    if !has_room && !replaces {
+        return Some(Outcome::Full);
+    }
     // What is shown is what a yes keeps. Before the first frame looked at nobody is marked.
     let marks = both.as_ref().unwrap_or(&best.marks);
-    let visible: Vec<u64> = marks.iter().zip(&played.seen).map(|(m, s)| m & s).collect();
+    let visible = played.visible(marks);
     let shown = visible.iter().filter(|m| **m != 0).count();
     let all = played.play.shots.len() - played.play.first;
     Some(Outcome::Found(Solution {
@@ -467,15 +486,15 @@ fn doubtful(
 ) -> Option<Outcome> {
     // The answers without which a rule fits, each with how much that rule draws.
     let mut alone: Vec<(usize, usize)> = Vec::new();
-    // With three left there is something the rest agree on; with two there always is.
-    if marking.clicks().0 >= 4 {
-        for (n, answer) in &marking.said {
-            if *answer != Answer::Skipped
-                && let Some(best) = without(Some(*n))?.first()
-            {
-                // A byte cut out of two that fits is chance more often than one as it is.
-                alone.push((best.shown * (10 - usize::from(best.odd)) / 10, *n));
-            }
+    for (n, answer) in &marking.said {
+        // With three clicks left there is something they agree on; with two there always is.
+        let clicks = marking.clicks().0 - usize::from(matches!(answer, Answer::Here(..)));
+        if clicks >= 3
+            && *answer != Answer::Skipped
+            && let Some(best) = without(Some(*n))?.first()
+        {
+            // A byte cut out of two that fits is chance more often than one as it is.
+            alone.push((best.shown * (10 - usize::from(best.odd)) / 10, *n));
         }
     }
     alone.sort_unstable_by_key(|(shown, n)| (Reverse(*shown), *n));
@@ -699,11 +718,8 @@ impl<'a> Solver<'a> {
                 continue;
             };
             let marks = search::marks(self.play, std::slice::from_ref(&part));
-            let shown = marks
-                .iter()
-                .zip(&self.played.seen)
-                .filter(|(m, s)| *m & *s != 0)
-                .count();
+            let shown = self.played.visible(&marks);
+            let shown = shown.iter().filter(|m| **m != 0).count();
             if shown >= FEWEST && self.explains(&marks) && self.wanders(&marks) {
                 let of = |(f, all): &(usize, Vec<Sprite>)| {
                     let mine = all.iter().filter(|s| marks[*f] >> (s.slot & 63) & 1 == 1);
@@ -712,7 +728,7 @@ impl<'a> Solver<'a> {
                 out.push(Fits {
                     drawn: self.sample.iter().map(of).sum(),
                     part,
-                    marks,
+                    marks: self.played.visible(&marks),
                     shown,
                     odd: *odd,
                 });
@@ -732,8 +748,10 @@ impl<'a> Solver<'a> {
         Some(out)
     }
 
-    /// Whether what `marks` draws is at every click, and nobody where nobody is.
+    /// Whether what `marks` draws is at every click, and nobody where nobody is. Blank
+    /// sprites are nobody: the player cannot know of them, nor would a race show any.
     fn explains(&self, marks: &[u64]) -> bool {
+        let marks = self.played.visible(marks);
         let is_there = |&(f, at): &(usize, (i32, i32))| {
             let sprites = &self.play.shots[f].sprites;
             search::outline(sprites, marks[f], height(self.played, f)).is_some_and(|r| {
@@ -741,25 +759,25 @@ impl<'a> Solver<'a> {
                     && (r[1] - MARGIN..r[3] + MARGIN).contains(&at.1)
             })
         };
-        // Blank sprites are nobody: the player cannot know of them, nor would a race show any.
-        let is_nobody = |f: &usize| marks[*f] & self.played.seen[*f] == 0;
+        let is_nobody = |f: &usize| marks[*f] == 0;
         self.here.iter().all(is_there) && self.absent.iter().all(is_nobody)
     }
 
     /// Whether what is drawn goes about: a word that stands still is nobody.
     fn wanders(&self, marks: &[u64]) -> bool {
-        let shots = self.play.shots.iter().zip(marks);
+        let shots = self.play.shots.iter().zip(self.played.visible(marks));
         let at = shots.filter_map(|(s, m)| {
-            let r = search::outline(&s.sprites, *m, 8)?;
+            // Where it begins, for which its height is nothing.
+            let r = search::outline(&s.sprites, m, 8)?;
             let camera = s.camera.unwrap_or_default();
-            Some((r[0] + camera.0, r[1] + camera.1))
+            Some([r[0] + camera.0, r[1] + camera.1])
         });
-        let (mut xs, mut ys): (Vec<i32>, Vec<i32>) = at.unzip();
-        let range = |v: &mut Vec<i32>| {
-            v.sort_unstable();
-            v.last().zip(v.first()).map_or(0, |(a, b)| a - b)
-        };
-        range(&mut xs).max(range(&mut ys)) >= 24
+        let ends = at.map(|p| (p, p)).reduce(|(a, b), (c, d)| {
+            let of = |i: usize| (a[i].min(c[i]), b[i].max(d[i]));
+            let (x, y) = (of(0), of(1));
+            ([x.0, y.0], [x.1, y.1])
+        });
+        ends.is_some_and(|(a, b)| (b[0] - a[0]).max(b[1] - a[1]) >= 24)
     }
 
     /// The rule of two bytes, with the sprites that are the character's.
@@ -1395,5 +1413,95 @@ pub(super) mod tests {
         assert_eq!((alone.shown, both.shown), (70, 100));
         assert!(both.pictures.iter().any(|p| p.frame >= 420));
         assert!(alone.pictures.iter().all(|p| p.frame < 420));
+    }
+
+    /// `n` parts that each mean another place, and draw nobody.
+    fn nobody(n: u16) -> impl Iterator<Item = Part> {
+        (0..n).map(|i| Part {
+            x: search::axis((0x100 + usize::from(i), 0, false), 0),
+            y: search::axis((0x200, 0, false), 0),
+            kinds: [(
+                Kind {
+                    tile: 99,
+                    palette: 0,
+                },
+                Mark::Certain,
+            )]
+            .into(),
+        })
+    }
+
+    /// A map with no room is not one that the clicks contradict: nothing takes its place.
+    /// One that they do contradict is replaced, full or not.
+    #[test]
+    fn a_full_map_is_not_replaced() {
+        let p = Arc::new(two_ways());
+        let look = p.play.shots[0].sprites[0].kind();
+        let held = Part {
+            x: search::axis((0x41, 0, false), 0),
+            y: search::axis((0x50, 0, false), 0),
+            kinds: [(look, Mark::Certain)].into(),
+        };
+        let max = player::MAX_PARTS as u16;
+        let with = |known: &[Part], absent: Option<usize>| {
+            let here = [2, 8, 14, 20].map(|n| {
+                let s = p.play.shots[n * 10].sprites[0];
+                (n, Answer::Here(s.x + 8, s.y + 4))
+            });
+            let absent = absent.map(|n| (n, Answer::Absent));
+            let marking = Marking {
+                said: here.into_iter().chain(absent).collect(),
+                ..Marking::new(Arc::clone(&p)).expect("a frame")
+            };
+            solve(&marking, known, &|| false)
+        };
+        let map = |n: u16| {
+            std::iter::once(held.clone())
+                .chain(nobody(n - 1))
+                .collect::<Vec<_>>()
+        };
+        let replaces = |o: Option<Outcome>| match o {
+            Some(Outcome::Found(s)) => s.replaces,
+            other => panic!("{other:?}"),
+        };
+        assert!(!replaces(with(&map(max - 1), None)), "there is room");
+        assert_eq!(with(&map(max), None), Some(Outcome::Full));
+        // The map draws somebody in frame 450, where the player says they are not.
+        assert!(replaces(with(&map(max - 1), Some(45))));
+        assert!(replaces(with(&map(max), Some(45))));
+    }
+
+    /// A rule that draws only what cannot be seen is at no click, and goes nowhere.
+    #[test]
+    fn a_rule_of_blank_sprites_explains_nothing() {
+        let mut p = two_ways();
+        // The second sprite is blank throughout.
+        p.seen = vec![0b01; 600];
+        let copies = [false; RAM / 256];
+        let s = p.play.shots[0].sprites[1];
+        let said = [(0, Answer::Here(s.x, s.y + 4))];
+        let solver = Solver::new(&p, said.iter(), &copies, &|| false);
+        assert!(solver.explains(&[0b01; 600]) && solver.wanders(&[0b01; 600]));
+        assert!(!solver.explains(&[0b10; 600]));
+        assert!(!solver.wanders(&[0b10; 600]));
+    }
+
+    /// A wrong "not on this frame" beside three clicks is asked about again: without it
+    /// there are still three.
+    #[test]
+    fn a_wrong_absence_beside_three_clicks_is_found() {
+        let p = Arc::new(two_ways());
+        let here = [19, 25, 31].map(|n| {
+            let s = p.play.shots[n * 10].sprites[0];
+            (n, Answer::Here(s.x + 8, s.y + 4))
+        });
+        let mut marking = Marking {
+            said: here.into_iter().chain([(35, Answer::Absent)]).collect(),
+            ..Marking::new(Arc::clone(&p)).expect("a frame")
+        };
+        assert_eq!(solve(&marking, &[], &|| false), Some(Outcome::Doubtful(35)));
+        // Once enough was asked it could not be asked about.
+        marking.more = MORE;
+        assert_eq!(solve(&marking, &[], &|| false), Some(Outcome::Nothing));
     }
 }

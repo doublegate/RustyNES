@@ -267,7 +267,8 @@ pixel), and press Enter or the space bar.
 What is kept is the same kind of answer as that of **Find my character**, so **That's not me** takes
 it back. If you had given an answer for the game before and the new one contradicts it, the
 new one takes its place; the window says so before you keep it. If the two go together, both
-are kept, and the four frames show both. If you have a map of your own
+are kept, and the four frames show both. A map holds eight places at most; when it is full you
+are told, and it stays as it is. If you have a map of your own
 for the game, nobody is marked: press **Remove map** first, which keeps the file under
 another name.
 

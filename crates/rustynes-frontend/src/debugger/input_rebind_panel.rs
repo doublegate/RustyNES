@@ -838,7 +838,7 @@ fn holder(config: &Config, slot: Slot) -> Option<Cow<'static, str>> {
     let runs = (crate::input::system_keys(&config.input).into_iter().rev())
         .find(|(name, _)| crate::input::parse_keycode(name) == Some(key))
         .map(|(_, action)| system_slot(action));
-    let is_shown = |other: Slot| is_it(other) && (!is_system(other) || runs == Some(other));
+    let is_shown = |other: Slot| is_it(other) && (!is_system(config, other) || runs == Some(other));
     let row = KB_ROWS.iter().find(|(other, _)| is_shown(*other));
     row.map(|(_, label)| row_label(label)).or_else(|| {
         let mut devices = std::iter::once(Slot::Microphone).chain((0..12).map(Slot::PowerPad));
@@ -850,9 +850,8 @@ fn holder(config: &Config, slot: Slot) -> Option<Cow<'static, str>> {
 
 /// Whether `slot` is one of the system's actions, the race's own two apart.
 #[cfg(not(target_arch = "wasm32"))]
-fn is_system(slot: Slot) -> bool {
-    let any = crate::config::InputConfig::default();
-    let mut all = crate::input::system_keys(&any).into_iter();
+fn is_system(config: &Config, slot: Slot) -> bool {
+    let mut all = crate::input::system_keys(&config.input).into_iter();
     all.any(|(_, action)| system_slot(action) == slot)
 }
 
