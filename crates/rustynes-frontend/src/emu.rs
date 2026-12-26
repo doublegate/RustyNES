@@ -4155,6 +4155,47 @@ pub(crate) mod tests {
         assert!(handle.try_lock().is_some(), "poisoned: recovered, not None");
     }
 
+    /// The emulation thread's hand-over with the collision forced (v3.8.2,
+    /// `T-TOOLS-PUBLIC-HARNESSES`). Each round holds the lock until the other
+    /// thread is known to wait for it, lets go, and takes it back at once, as
+    /// the thread does between two frames: only `let_waiters_in` decides who is
+    /// first. The test in `emu_thread.rs` that runs the real loop samples it at
+    /// random moments; this one needs no moment to be lucky.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_waiter_gets_the_lock_before_it_is_taken_back() {
+        const ROUNDS: u32 = 40;
+        let emu = EmuHandle::new(EmuCore::new());
+        let mut first = 0;
+        for _ in 0..ROUNDS {
+            let held = emu.lock();
+            let had_it = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let waiter = {
+                let (emu, had_it) = (emu.clone(), had_it.clone());
+                std::thread::spawn(move || {
+                    let _guard = emu.lock();
+                    had_it.store(true, Ordering::Release);
+                })
+            };
+            while !emu.is_awaited() {
+                std::thread::yield_now();
+            }
+            drop(held);
+            emu.let_waiters_in();
+            let back = emu.lock();
+            first += u32::from(had_it.load(Ordering::Acquire));
+            drop(back);
+            waiter.join().expect("the waiter ran");
+        }
+        // Not every round: the hand-over gives up after 5 ms, and a loaded machine
+        // may leave a woken thread standing longer. Without it the lock goes back
+        // to the thread that has just let go nearly every time.
+        assert!(
+            first >= ROUNDS / 2,
+            "the waiter was first in {first} of {ROUNDS} rounds"
+        );
+    }
+
     /// The shared cost model divides the measured cost over `running + 1`
     /// frames: depth 0 is one frame, depth 2 is three.
     #[test]
