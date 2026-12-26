@@ -5669,6 +5669,9 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         if self.netplay.is_active() {
             self.produce_one_frame_netplay();
+            // Not `do_frame`: a rollback may take the frame back, so it earns nothing.
+            #[cfg(feature = "retroachievements")]
+            self.poll_ra_login();
             return;
         }
         #[cfg(target_arch = "wasm32")]
@@ -6225,7 +6228,8 @@ impl App {
         self.show_ra_status();
     }
 
-    /// v3.8.2 — while no frame runs (no game, or paused) nothing else polls RA,
+    /// v3.8.2 — while no frame of a single game runs (no game, paused, or netplay, where
+    /// frames are not evaluated) nothing else polls RA,
     /// so a login under way would not end, nor the hardcore that a saved one
     /// brings, nor would the game's achievements arrive after it. Also keeps the
     /// achievements window up to date.
@@ -6257,7 +6261,15 @@ impl App {
         if logged_in {
             self.persist_ra_token_if_new();
             self.start_ra_hardcore_if_due(false);
-            self.load_ra_game();
+            // Not again if it has it (the same account, or it was asked for while the
+            // login was under way): that would lose the running game's progress.
+            if self
+                .ra
+                .as_ref()
+                .is_some_and(rustynes_ra::RaSession::needs_game)
+            {
+                self.load_ra_game();
+            }
         }
     }
 
@@ -6783,7 +6795,7 @@ impl App {
     /// same way. Turning it OFF ends it at once.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     fn set_ra_hardcore(&mut self, on: bool) {
-        let wait = self.ra_hardcore_must_wait();
+        let wait = on.then(|| self.ra_hardcore_must_wait()).flatten();
         let Some(ra) = self.ra.as_mut() else { return };
         let before = ra.hardcore_wanted();
         ra.set_hardcore_wanted(on);

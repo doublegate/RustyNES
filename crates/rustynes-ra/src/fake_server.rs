@@ -28,6 +28,10 @@ const GAME: &str = r#"{"Success":true,"GameId":1234,"Title":"Test","ConsoleId":7
     "Title":null,"Type":"core","ImageIconUrl":"","Achievements":[{"ID":5501,"Title":"One",
     "Description":"d","Flags":3,"Points":5,"MemAddr":"0xH0000=1","Author":"a","BadgeName":"00001",
     "Created":1,"Modified":1}],"Leaderboards":[]}]}"#;
+/// The same game, known to the server but without achievements.
+const NO_SET: &str = r#"{"Success":true,"GameId":1234,"Title":"Test","ConsoleId":7,"ImageIconUrl":"",
+    "RichPresenceGameId":1234,"RichPresencePatch":"","Sets":[{"AchievementSetId":1111,"GameId":1234,
+    "Title":null,"Type":"core","ImageIconUrl":"","Achievements":[],"Leaderboards":[]}]}"#;
 const SESSION: &str = r#"{"Success":true,"Unlocks":[],"HardcoreUnlocks":[]}"#;
 const AWARD: &str = r#"{"Success":true,"Score":15,"SoftcoreScore":0,"AchievementID":5501,
     "AchievementsRemaining":0}"#;
@@ -48,6 +52,7 @@ pub enum Login {
 struct State {
     login: Login,
     offline: bool,
+    no_set: bool,
     /// The `h=` of each unlock received: `true` for a hardcore one.
     awards: Vec<bool>,
 }
@@ -77,6 +82,12 @@ impl FakeServer {
     /// Take the server off the network, or put it back.
     pub fn set_offline(&self, offline: bool) {
         self.state().offline = offline;
+        self.0.1.notify_all();
+    }
+
+    /// Let the game have no achievements.
+    pub fn drop_achievements(&self) {
+        self.state().no_set = true;
     }
 
     /// The unlocks received so far: `true` for each hardcore one.
@@ -103,6 +114,7 @@ impl FakeServer {
                 Login::Refuse => (REFUSED, 401),
                 Login::Hold => return Err("timeout (test)".into()),
             },
+            "achievementsets" if self.state().no_set => (NO_SET, 200),
             "achievementsets" => (GAME, 200),
             "startsession" => (SESSION, 200),
             "awardachievement" => {
@@ -116,7 +128,7 @@ impl FakeServer {
 
     /// Wait while logins are held. Bounded, so that a failing test ends.
     fn settled_login(&self) -> Login {
-        let held = |s: &mut State| s.login == Login::Hold;
+        let held = |s: &mut State| s.login == Login::Hold && !s.offline;
         self.0
             .1
             .wait_timeout_while(self.state(), Duration::from_secs(20), held)

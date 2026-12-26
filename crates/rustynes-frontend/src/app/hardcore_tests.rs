@@ -8,6 +8,7 @@
 #[path = "../../../rustynes-core/tests/support/disk_game.rs"]
 mod disk_game;
 #[path = "../../../rustynes-ra/src/fake_server.rs"]
+#[allow(dead_code)] // the game without achievements is for the session's own tests
 mod fake_server;
 
 use std::time::{Duration, Instant};
@@ -633,6 +634,55 @@ fn a_login_while_paused_brings_the_achievements() {
     until(&mut app, App::poll_ra_login, |a| {
         !session(a).achievements.is_empty()
     });
+}
+
+/// A login still under way when a netplay session begins is answered during it. The
+/// session's frames earn nothing: a rollback may take them back.
+#[test]
+fn a_login_is_answered_during_netplay() {
+    for accepted in [false, true] {
+        let server = FakeServer::new(Login::Hold);
+        let mut app = app(&server, "ApiToken");
+        load(&mut app);
+        assert!(session(&app).hardcore_blocks());
+        let identity =
+            { rustynes_netplay::SessionIdentity::of(app.emu.lock().nes.as_ref().unwrap()) };
+        app.netplay.start_host(0, 2, identity);
+        app.produce_one_frame();
+        server.set_login(if accepted {
+            Login::Accept
+        } else {
+            Login::Refuse
+        });
+        frames_until(&mut app, |a| *login(a) != LoginState::LoggingIn);
+        assert!(app.netplay_is_active());
+        assert_eq!(session(&app).hardcore_blocks(), accepted);
+        if !accepted {
+            continue;
+        }
+        frames_until(&mut app, |a| session(a).game_loaded);
+        for value in [0, 1] {
+            poke(&app, value);
+            for _ in 0..20 {
+                app.produce_one_frame();
+            }
+        }
+        assert!(session(&app).achievements.iter().all(|a| !a.unlocked));
+        app.netplay.leave();
+        earn(&mut app, &server);
+    }
+}
+
+/// Logging in once more as the same player goes on with the achievements as they
+/// are: loading them again would lose the progress of the running game.
+#[test]
+fn the_same_player_keeps_the_progress() {
+    let mut app = app(&FakeServer::default(), "");
+    load(&mut app);
+    log_in(&mut app);
+    frames_until(&mut app, |a| session(a).game_loaded);
+    log_in(&mut app);
+    assert!(session(&app).game_loaded);
 }
 
 /// "Find my character" serves the ghost of a race, so hardcore refuses it as it

@@ -282,6 +282,8 @@ pub struct RaSession {
     pub summary: RaGameSummary,
     /// `true` once a game has been (successfully) loaded into the client.
     pub game_loaded: bool,
+    /// The load asked for has been answered, with no achievements in it.
+    no_achievements: bool,
     /// SHA-256 of the loaded game's ROM bytes — the progress-sidecar key.
     game_sha256: Option<[u8; 32]>,
     /// Sidecar progress bytes loaded at `begin_load_game` time, pending until
@@ -348,6 +350,7 @@ impl RaSession {
             leaderboards: Vec::new(),
             summary: RaGameSummary::default(),
             game_loaded: false,
+            no_achievements: false,
             game_sha256: None,
             pending_progress: None,
             just_logged_in: false,
@@ -572,6 +575,7 @@ impl RaSession {
         self.clear_game_caches();
         let (cell, done) = answer();
         self.load_answer = cell;
+        self.no_achievements = false;
         self.client.begin_load_game(rom, done);
     }
 
@@ -597,11 +601,11 @@ impl RaSession {
     }
 
     /// Whether a login or a game's load is under way, so that a host which runs no
-    /// frames (it is paused) has to go on polling with [`Self::idle`]. A game without
-    /// achievements never counts as loaded, so this stays `true` for it.
+    /// frames (it is paused) has to go on polling with [`Self::idle`].
     #[must_use]
     pub fn waits_for_server(&self) -> bool {
-        self.login == LoginState::LoggingIn || (!self.game_loaded && !self.needs_game())
+        let game = !self.game_loaded && !self.no_achievements && !self.needs_game();
+        self.login == LoginState::LoggingIn || game
     }
 
     /// Unload the current game (on ROM close).
@@ -750,7 +754,9 @@ impl RaSession {
         }
         let summary = self.client.user_game_summary();
         if summary.num_core_achievements == 0 && summary.num_unofficial_achievements == 0 {
-            return; // not loaded yet (or nothing to track).
+            // Not loaded yet, or, if the load has been answered, nothing to track.
+            self.no_achievements = self.load_result().is_some();
+            return;
         }
         self.game_loaded = true;
         self.refresh_lists();
@@ -1242,6 +1248,18 @@ mod tests {
         assert!(s.waits_for_server());
         frames_until(&mut s, 0, |s| s.game_loaded);
         assert!(!s.needs_game() && !s.waits_for_server());
+    }
+
+    /// A game without achievements is an answer too: a paused host stops polling.
+    #[test]
+    fn a_game_without_achievements_is_not_waited_for() {
+        let server = FakeServer::default();
+        server.drop_achievements();
+        let mut s = logged_in(&server, false);
+        s.begin_load_game(&nrom(), [1; 32], None);
+        assert!(s.waits_for_server());
+        frames_until(&mut s, 0, |s| !s.waits_for_server());
+        assert!(!s.game_loaded && !s.needs_game());
     }
 
     fn nrom() -> Vec<u8> {

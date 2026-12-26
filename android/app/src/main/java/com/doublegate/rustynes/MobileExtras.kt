@@ -122,6 +122,14 @@ enum class AutoResume {
         }
 
         /**
+         * v3.8.2: whether a saved login will be tried for the game being opened, which
+         * is when hardcore can apply to it. RetroAchievements being enabled is not
+         * enough: without a login the game resumes where it was left.
+         */
+        fun savedLogin(raEnabled: Boolean, token: String, username: String): Boolean =
+            raEnabled && token.isNotEmpty() && username.isNotEmpty()
+
+        /**
          * The same decision when the load itself was refused: a hardcore refusal from
          * the bridge (`MobileException.HardcoreBlocked`, seen as [refusedForHardcore])
          * gets the notice, any other failure (a state from another version) none.

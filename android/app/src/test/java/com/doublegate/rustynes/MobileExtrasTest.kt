@@ -33,6 +33,22 @@ class MobileExtrasTest {
         }
     }
 
+    /** The hardcore switch alone does not cost a player without a login the state. */
+    @Test
+    fun without_a_saved_login_the_state_loads() {
+        val cases = listOf(
+            Triple(false, "t", "User"),
+            Triple(true, "", "User"),
+            Triple(true, "t", ""),
+        )
+        for ((enabled, token, user) in cases) {
+            val saved = AutoResume.savedLogin(enabled, token, user)
+            assertFalse("$enabled '$token' '$user'", saved)
+            assertEquals(AutoResume.LOAD, AutoResume.decide(true, saved, hardcore = true))
+        }
+        assertTrue(AutoResume.savedLogin(true, "t", "User"))
+    }
+
     /** Without a saved state there is nothing to refuse, so no notice either way. */
     @Test
     fun no_slot_is_a_plain_power_on_without_a_notice() {

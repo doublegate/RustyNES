@@ -1630,7 +1630,7 @@ private fun EmulatorScreen(
                     // v3.8.2 — hardcore needs a login, so without a saved one the
                     // game resumes where it was left.
                     val savedLogin =
-                        settings.raEnabled && settings.raToken.isNotEmpty() && settings.raUsername.isNotEmpty()
+                        AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
                     prepareRom(context, read(), uri, name(), savedLogin, settings.raHardcore)
                 }
                 status = publishRom(context, scope, emulator, prepared, settings)

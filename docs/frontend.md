@@ -3560,7 +3560,10 @@ overclock is recorded as set and replayed with it.
   plugged in and keeps all four pads.
 - **Raw RAM cheats are suspended while a movie records or plays.** They are
   frontend pokes after each frame that a `.rnm` cannot carry. Game Genie codes
-  are core state and are recorded.
+  are core state and are recorded. Netplay frames get no such poke either. A
+  `TAStudio` session suspends nothing while the game runs, but its seeks re-emulate
+  without the pokes. On phones, where a RAM edit is a single write, the bridge refuses
+  it during a movie or netplay (v3.8.2; until then it went through).
 - **No recording over live ROM edits (v3.7.0).** While the debugger's
   live-patch recorder holds a PRG / CHR edit, F6 / F8 (and the menu and
   replay-panel buttons that call them) and opening TAStudio are refused with

@@ -2169,6 +2169,7 @@ impl NesController {
         // v2.9.8 — a power-on recording is the player's own run: restore
         // their options if a movie was playing, before they are captured.
         end_playback(&mut g);
+        g.recorder = None; // over already, for the codes that waited for its end
         settle_codes(&mut g);
         rustynes_core::power_on_for_movie(&mut g.nes);
         // v3.4.0 — a hardcore recording captures no Game Genie code.
@@ -2188,6 +2189,9 @@ impl NesController {
         }
         // v2.9.8 — a branch continues the machine as it is, movie options
         // included (the desktop's rule); the player's return at the next load.
+        // Over a recording it is the player's machine, with the codes that waited.
+        g.recorder = None;
+        settle_codes(&mut g);
         g.playback = None;
         g.playback_player_options = None;
         drop_hardcore_codes(&mut g);
@@ -2873,6 +2877,7 @@ impl NesController {
                     None => NpTick::STALLED,
                 };
                 g.netplay_last_stalled = tick.stalled;
+                poll_ra_in_netplay(g);
                 tick
             },
             // Recovery already ended any session, so a frozen tick is a stall.
@@ -3097,7 +3102,10 @@ impl NesController {
         let addr = addr & 0x1FFF;
         let mut g = self.lock();
         // v3.4.0 — a memory editor: refused (a no-op) in RA hardcore.
-        if refuse_hardcore(&g, rustynes_ra::hardcore::Feature::MemoryEditor).is_err() {
+        // v3.8.2 — nor while a movie or a netplay session has the console: a movie
+        // cannot carry it, and the peer does not get it. The desktop's rule.
+        let refused = refuse_hardcore(&g, rustynes_ra::hardcore::Feature::MemoryEditor).is_err();
+        if refused || timeline_refusal(&g).is_some() {
             return;
         }
         g.nes.poke_ram(addr, value);
@@ -3550,6 +3558,23 @@ fn post_frame_ra(g: &mut Inner) {
         power_cycle_for_ra(g);
     }
     settle_ra(g);
+}
+
+/// v3.8.2 — let a login that was under way when the session began be answered, and end
+/// the hardcore of one that is refused. No achievement is evaluated: a rollback may
+/// take the frame back.
+fn poll_ra_in_netplay(g: &mut Inner) {
+    let Inner {
+        nes, ra: Some(ra), ..
+    } = g
+    else {
+        return;
+    };
+    ra.expire_toasts();
+    if ra.waits_for_server() {
+        let _ = ra.idle(&mut |a| nes.cpu_bus_peek(a));
+        settle_ra(g);
+    }
 }
 
 /// A short human-readable label for a [`NatPhase`], for [`NpStatus::detail`].
@@ -5024,6 +5049,70 @@ mod tests {
         }
     }
 
+    /// v3.8.2 — a recording started over another one is a new session: it begins with
+    /// the codes the player has on by then.
+    #[test]
+    fn a_recording_over_another_begins_with_the_codes_that_waited() {
+        type Start = fn(&NesController);
+        let starts: [Start; 2] = [
+            NesController::movie_record_from_power_on,
+            NesController::movie_record_from_here,
+        ];
+        for start in starts {
+            let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            ctrl.cheat_add_genie("SXIOPO".into()).expect("free");
+            start(&ctrl);
+            ctrl.cheat_clear_genie();
+            ctrl.cheat_add_genie("GOSSIP".into()).expect("it waits");
+            ctrl.step_frame();
+            assert_eq!(codes(&ctrl).0, ["SXIOPO"]);
+            start(&ctrl);
+            ctrl.step_frame();
+            assert_eq!(codes(&ctrl).0, ["GOSSIP"]);
+            assert!(ctrl.movie_is_recording());
+        }
+    }
+
+    /// v3.8.2 — a movie cannot carry a RAM edit, and a netplay peer does not get it.
+    #[test]
+    fn ram_is_not_edited_during_a_session() {
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let edit = |value| {
+            ctrl.poke_ram(0x0300, value);
+            ctrl.peek_byte(0x0300) == value
+        };
+        assert!(edit(1));
+        ctrl.movie_record_from_here();
+        assert!(!edit(2), "recording");
+        ctrl.movie_stop_recording();
+        assert!(edit(3));
+        ctrl.np_host(0, 2).expect("host bind");
+        assert!(!edit(4), "netplay");
+        ctrl.np_leave();
+        assert!(edit(5));
+    }
+
+    /// v3.8.2 — a saved login still under way when a netplay session begins is
+    /// answered during it.
+    #[test]
+    fn a_login_is_answered_during_netplay() {
+        let server = FakeServer::new(Login::Hold);
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        use_server(&ctrl, &server);
+        ctrl.ra_init(true);
+        ctrl.ra_login_token("User".into(), "expired".into());
+        assert!(ctrl.ra_hardcore());
+        ctrl.np_host(0, 2).expect("host bind");
+        server.set_login(Login::Refuse);
+        let start = std::time::Instant::now();
+        while ctrl.ra_login_status() == RaLoginStatus::LoggingIn && start.elapsed().as_secs() < 5 {
+            ctrl.np_advance_frame(0);
+            std::thread::yield_now();
+        }
+        assert_eq!(ctrl.ra_login_status(), RaLoginStatus::Error);
+        assert!(!ctrl.ra_hardcore());
+    }
+
     /// v3.8.2 — the app asks for a game's achievements once, perhaps before anybody
     /// is logged in. A login that loses them, or was not there yet, is followed by
     /// one that has them, whoever logs in.
@@ -5263,9 +5352,9 @@ mod tests {
         ctrl.ra_set_hardcore(false);
         ctrl.cheat_add_genie("SXIOPO".into()).expect("casual cheat");
         ctrl.load_script(String::new()).expect("casual script");
-        ctrl.movie_play(movie).expect("casual playback");
         ctrl.poke_ram(0x0300, 0xAB);
         assert_eq!(ctrl.peek_byte(0x0300), 0xAB);
+        ctrl.movie_play(movie).expect("casual playback");
         assert_ne!(ctrl.debug_cpu_state().pc, 0);
     }
 
