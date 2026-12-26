@@ -65,10 +65,11 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "race/store.rs",
         "OpenOptions::new(",
-        1,
+        2,
         "v3.8.0: `claim` takes the name of a new kept run with create_new, so that a \
          run already there is never replaced; it truncates nothing and writes no \
-         bytes, and write_atomic then writes the run",
+         bytes, and write_atomic then writes the run. v3.8.2: `have_alone` opens \
+         `races/.lock` with truncate(false) only to lock it, and writes no bytes",
     ),
     (
         "output_dir.rs",

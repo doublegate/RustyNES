@@ -48,26 +48,33 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::mpsc::{channel, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustynes_core::rustynes_ppu::SpriteOwnerPixel;
 use rustynes_core::{Movie, Nes};
 
+use super::Machine;
 use super::camera::{self, Eye, View};
+use super::challenge::GoalClock;
 use super::map::{GhostMap, RamSample, RamSampler};
 use super::player::{Follower, Sprite};
 use super::record::{RunRecord, interval, state_hash};
+use crate::config::GhostTint;
+use crate::perf::Cost;
 
 const WIDTH: i32 = 256;
 const HEIGHT: i32 = 240;
 
-/// The player's pixels of one ghost frame, at the ghost's screen positions.
+/// The player's pixels of one ghost frame, at the ghost's screen positions. The colour
+/// is the PPU's number for it, which becomes one of the player's own palette when it is
+/// drawn: the ghost's console has never heard of their settings, which can change while
+/// the race runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Overlay {
-    pixels: Vec<(u8, u8, [u8; 3])>,
+    pixels: Vec<(u8, u8, u16)>,
 }
 
 impl Overlay {
@@ -99,28 +106,85 @@ impl Overlay {
             p.x.checked_sub(left).is_some_and(|x| x < 8)
                 && (top..top + height).contains(&u16::from(p.y))
         };
-        self.pixels
-            .extend(frame.pixels().iter().filter(mine).map(|p| {
-                let [r, g, b, _] = nes.index_to_rgba(p.index);
-                (p.x, p.y, [r, g, b])
-            }));
+        self.pixels.extend(
+            frame
+                .pixels()
+                .iter()
+                .filter(mine)
+                .map(|p| (p.x, p.y, p.index)),
+        );
     }
 
-    /// Blend the pixels into `frame` (256x240 RGBA) at half strength, moved by
-    /// `shift`.
-    fn blend(&self, frame: &mut [u8], shift: (i32, i32)) {
-        for &(x, y, rgb) in &self.pixels {
+    /// Blend the pixels into `frame` (256x240 RGBA) as `look` says, moved by
+    /// `shift`, in the colours `palette` gives them.
+    fn blend(
+        &self,
+        frame: &mut [u8],
+        shift: (i32, i32),
+        look: Look,
+        field: Option<[u16; 4]>,
+        palette: impl Fn(u16) -> [u8; 4],
+    ) {
+        let [left, top, right, bottom] = field.map_or([0, 0, WIDTH, HEIGHT], |f| f.map(i32::from));
+        for &(x, y, index) in &self.pixels {
             let (x, y) = (i32::from(x) + shift.0, i32::from(y) + shift.1);
-            if !(0..WIDTH).contains(&x) || !(0..HEIGHT).contains(&y) {
+            if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
                 continue;
             }
             let i = ((y * WIDTH + x) * 4) as usize;
             if let Some(dst) = frame.get_mut(i..i + 3) {
-                for (d, s) in dst.iter_mut().zip(rgb) {
-                    *d = d.midpoint(s);
-                }
+                let [red, green, blue, _] = palette(index);
+                look.over(dst, [red, green, blue]);
             }
         }
+    }
+}
+
+/// How strongly a ghost is drawn, and in what tint. The player's choice; it changes
+/// nothing but the picture, and at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The ghost's share of a pixel, of 256.
+    share: i32,
+    /// What its colours are mixed with, half and half.
+    tint: Option<[u8; 3]>,
+}
+
+impl Look {
+    /// `percent` is taken into 10 to 100: a ghost that cannot be seen is turned off, not
+    /// made faint.
+    #[must_use]
+    pub fn new(percent: u8, tint: GhostTint) -> Self {
+        Self {
+            share: (i32::from(percent.clamp(10, 100)) * 256 + 50) / 100,
+            tint: match tint {
+                GhostTint::None => None,
+                GhostTint::Red => Some([255, 40, 40]),
+                GhostTint::Green => Some([40, 255, 40]),
+                GhostTint::Blue => Some([60, 90, 255]),
+                GhostTint::White => Some([255; 3]),
+            },
+        }
+    }
+
+    /// One of the ghost's colours over what is there.
+    fn over(self, there: &mut [u8], mut colour: [u8; 3]) {
+        if let Some(tint) = self.tint {
+            for (c, t) in colour.iter_mut().zip(tint) {
+                *c = c.midpoint(t);
+            }
+        }
+        for (d, s) in there.iter_mut().zip(colour) {
+            let there = i32::from(*d);
+            // At a half this is `midpoint`, which is what it was before v3.8.2.
+            *d = (there + (((i32::from(s) - there) * self.share) >> 8)) as u8;
+        }
+    }
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self::new(50, GhostTint::None)
     }
 }
 
@@ -198,6 +262,112 @@ pub(super) enum Ready {
     Waiting,
 }
 
+/// What the worker does, for the performance log: measured only while one is written, read
+/// by whoever writes it, and waited for by nobody. Without a log a frame costs one relaxed
+/// load.
+#[derive(Debug, Default)]
+struct Work {
+    /// How far the console is, told once a block, also without a log.
+    made: AtomicU32,
+    /// Which log this is for, the frames since the last look, the longest of them and the
+    /// microseconds they took, in one number ([`Self::pack`]): so no look has a part of a
+    /// frame, and no log one that began before it. The log's number is odd while one is
+    /// written.
+    spent: AtomicU64,
+}
+
+impl Work {
+    /// Bits of the log's number; of the count, a second's worth of frames many times
+    /// over; and of the longest, 16 seconds. The sum has the other 26, over a minute.
+    /// What does not fit stays at the most there is.
+    const LOG: u32 = 4;
+    const COUNT: u32 = 10;
+    const LONGEST: u32 = 24;
+
+    const fn most(bits: u32) -> u64 {
+        (1 << bits) - 1
+    }
+
+    /// The log, the count, the longest and the sum.
+    const fn unpack(spent: u64) -> [u64; 4] {
+        [
+            spent & Self::most(Self::LOG),
+            spent >> Self::LOG & Self::most(Self::COUNT),
+            spent >> (Self::LOG + Self::COUNT) & Self::most(Self::LONGEST),
+            spent >> (Self::LOG + Self::COUNT + Self::LONGEST),
+        ]
+    }
+
+    fn pack([log, count, longest, sum]: [u64; 4]) -> u64 {
+        let rest = 64 - Self::LOG - Self::COUNT - Self::LONGEST;
+        log & Self::most(Self::LOG)
+            | count.min(Self::most(Self::COUNT)) << Self::LOG
+            | longest.min(Self::most(Self::LONGEST)) << (Self::LOG + Self::COUNT)
+            | sum.min(Self::most(rest)) << (Self::LOG + Self::COUNT + Self::LONGEST)
+    }
+
+    /// The log that is written, if one is.
+    fn log(&self) -> Option<u64> {
+        let [log, ..] = Self::unpack(self.spent.load(Ordering::Relaxed));
+        (log % 2 == 1).then_some(log)
+    }
+
+    /// When a frame begins: for which log and now, if anybody wants to know.
+    fn begin(&self) -> Option<(u64, Instant)> {
+        self.log().map(|log| (log, Instant::now()))
+    }
+
+    /// It is made.
+    fn frame(&self, (log, began): (u64, Instant)) {
+        self.add(log, began.elapsed());
+    }
+
+    /// Nothing, if `log` is not the one written now.
+    fn add(&self, log: u64, took: Duration) {
+        let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        self.spent
+            .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                let [now, count, longest, sum] = Self::unpack(spent);
+                if now != log {
+                    return spent;
+                }
+                Self::pack([log, count + 1, longest.max(took), sum.saturating_add(took)])
+            });
+    }
+
+    /// Measure from now on, for a new log, or no more.
+    fn set(&self, on: bool) {
+        if self.log().is_some() != on {
+            self.spent
+                .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                    Self::pack([Self::unpack(spent)[0] + 1, 0, 0, 0])
+                });
+        }
+    }
+
+    /// The cost of a frame since this was last asked.
+    fn cost(&self) -> Cost {
+        let spent = self
+            .spent
+            .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                Self::pack([Self::unpack(spent)[0], 0, 0, 0])
+            });
+        let [_, count, longest, sum] = Self::unpack(spent);
+        Cost::of(
+            count as u32,
+            Duration::from_micros(sum),
+            Duration::from_micros(longest),
+        )
+    }
+}
+
+/// A map's `hidden_when`: whether the game has no player to show.
+struct Hidden {
+    when: GoalClock,
+    /// What it came to at the last frame.
+    last: bool,
+}
+
 /// The console that replays the run. It is the worker's alone.
 struct Console {
     nes: Box<Nes>,
@@ -214,6 +384,8 @@ struct Console {
     audio: Vec<f32>,
     /// The race has let go ([`Ghost`]'s drop): make nothing more.
     gone: Arc<AtomicBool>,
+    work: Arc<Work>,
+    hidden: Option<Hidden>,
 }
 
 impl Console {
@@ -230,7 +402,13 @@ impl Console {
             .seek_to_start_any_epoch(&mut nes)
             .map_err(|e| e.to_string())?;
         nes.set_sprite_owner_capture(true);
+        let hidden = map
+            .hidden_when
+            .as_deref()
+            .map(|when| GoalClock::new(when).map(|when| Hidden { when, last: false }))
+            .transpose()?;
         Ok(Self {
+            hidden,
             nes,
             movie,
             record,
@@ -241,6 +419,7 @@ impl Console {
             eye: Eye::default(),
             audio: Vec::new(),
             gone: Arc::default(),
+            work: Arc::default(),
         })
     }
 
@@ -254,6 +433,16 @@ impl Console {
             return Err(End::Over);
         };
         self.ram.sample(&self.map, &mut self.nes);
+        // Asked of the same RAM as where the sprites are.
+        let hidden = self.hidden.as_mut().is_some_and(|hidden| {
+            let now = hidden.when.reached(&mut self.nes);
+            let before = std::mem::replace(&mut hidden.last, now);
+            if RamSampler::sprites_lag(&self.map) {
+                before
+            } else {
+                now
+            }
+        });
         let oam = self.nes.oam();
         let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
@@ -270,8 +459,8 @@ impl Console {
         } else {
             None
         };
-        let ram = self.ram.shown(&self.map).copied();
-        let slots = ram.map_or(0, |ram| {
+        let ram = self.ram.shown(&self.map);
+        let slots = ram.filter(|_| !hidden).map_or(0, |ram| {
             // Where the camera was: by the map, or else as it was just seen.
             let camera = if self.map.has_seen_camera() {
                 view.as_ref().map(View::gone)
@@ -318,8 +507,15 @@ impl Console {
             if self.gone.load(Ordering::Relaxed) {
                 break End::Over;
             }
-            match self.run_one(spare()) {
-                Ok(frame) => frames.push(frame),
+            let overlay = spare();
+            let began = self.work.begin();
+            match self.run_one(overlay) {
+                Ok(frame) => {
+                    if let Some(began) = began {
+                        self.work.frame(began);
+                    }
+                    frames.push(frame);
+                }
                 Err(end) => break end,
             }
             match self.confirmed(frames.len()) {
@@ -360,6 +556,8 @@ impl Console {
                 spares.try_recv().unwrap_or_default()
             });
             let last = block.end.is_some();
+            let made = u32::try_from(self.cursor).unwrap_or(u32::MAX);
+            self.work.made.store(made, Ordering::Relaxed);
             // Waits while the queue is full; an error means the race let go.
             if blocks.send(block).is_err() || last {
                 return;
@@ -389,6 +587,7 @@ pub(super) struct Ghost {
     held: u32,
     /// Tells the worker to stop within a frame, rather than at the end of its block.
     gone: Arc<AtomicBool>,
+    work: Arc<Work>,
     /// Wait for the worker instead of going on without it, so that a test sees
     /// every frame whatever the machine is doing.
     #[cfg(test)]
@@ -396,12 +595,12 @@ pub(super) struct Ghost {
 }
 
 impl Ghost {
-    /// Build a console from `rom`, put it at `movie`'s start and set it going.
-    /// `board` is asked about it first.
+    /// Build a console from `rom`, put it at `movie`'s start and set it going. Returns
+    /// what it is a console of too.
     ///
     /// # Errors
     ///
-    /// The image does not load, `board` refuses, whatever `Movie::seek_to_start`
+    /// The image does not load, whatever `Movie::seek_to_start`
     /// refuses other than the epoch (another ROM, region or board, or a start
     /// state this version cannot load), or there is no thread to be had.
     pub(super) fn new(
@@ -409,15 +608,15 @@ impl Ghost {
         movie: Arc<Movie>,
         record: Option<Arc<RunRecord>>,
         map: Arc<GhostMap>,
-        board: impl FnOnce(&Nes) -> Result<(), String>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Machine, Self), String> {
         let console = Console::new(rom, movie, record, map)?;
-        board(&console.nes)?;
+        let machine = Machine::of(&console.nes);
         let (send, blocks) = sync_channel(BLOCKS_AHEAD);
         let (spares, used) = channel();
         #[cfg(test)]
         let every = interval();
         let gone = Arc::clone(&console.gone);
+        let work = Arc::clone(&console.work);
         // Not joined, because the drop happens under the emulator lock. It ends
         // within a frame (`gone`), so ghosts started one after another do not pile up.
         std::thread::Builder::new()
@@ -429,11 +628,16 @@ impl Ghost {
                 console.work(&send, &used, real_time);
             })
             .map_err(|e| format!("the ghost could not be started: {e}"))?;
-        Ok(Self::over(blocks, spares, gone))
+        Ok((machine, Self::over(blocks, spares, gone, work)))
     }
 
     /// The race's end of a queue.
-    const fn over(blocks: Receiver<Block>, spares: Sender<Overlay>, gone: Arc<AtomicBool>) -> Self {
+    const fn over(
+        blocks: Receiver<Block>,
+        spares: Sender<Overlay>,
+        gone: Arc<AtomicBool>,
+        work: Arc<Work>,
+    ) -> Self {
         Self {
             blocks,
             spares,
@@ -445,6 +649,7 @@ impl Ghost {
             begun: false,
             held: 0,
             gone,
+            work,
             #[cfg(test)]
             patient: true,
         }
@@ -555,6 +760,19 @@ impl Ghost {
         }
     }
 
+    /// Whether a performance log is written, which wants [`Self::cost`].
+    pub(super) fn measure(&self, on: bool) {
+        self.work.set(on);
+    }
+
+    /// How many frames the worker is ahead of the race, and what one has cost it since
+    /// this was last asked.
+    pub(super) fn cost(&self) -> (u32, Cost) {
+        let made = self.work.made.load(Ordering::Relaxed);
+        let due = u32::try_from(self.due).unwrap_or(u32::MAX);
+        (made.saturating_sub(due), self.work.cost())
+    }
+
     /// Tells whether the worker has ended, also after this ghost has gone: the drop does
     /// not wait for it. For measurements, which must not run beside it.
     pub(super) fn worker_has_ended(&self) -> impl Fn() -> bool + 'static {
@@ -566,16 +784,19 @@ impl Ghost {
     /// Draw the ghost into the player's picture, where the player's camera would see
     /// it. Nothing is drawn while the two are in different scenes, nor, for a map
     /// whose camera is found by looking (`view` is what the player's console
-    /// showed), when nothing says that they are in one place.
+    /// showed), when nothing says that they are in one place. `nes` is the player's
+    /// console, for its palette.
     pub(super) fn draw(
         &self,
         map: &GhostMap,
         player: &RamSample,
         view: Option<&View>,
+        nes: &Nes,
+        look: Look,
         frame: &mut [u8],
     ) {
         let Some(ghost) = &self.now else { return };
-        let shift = ghost.ram.shift_to(player).and_then(|named| {
+        let shift = ghost.ram.shift_to(player, map).and_then(|named| {
             if map.has_seen_camera() {
                 camera::shift(ghost.view.as_ref()?, view?)
             } else {
@@ -583,7 +804,11 @@ impl Ghost {
             }
         });
         if let Some(shift) = shift {
-            ghost.overlay.blend(frame, shift);
+            ghost
+                .overlay
+                .blend(frame, shift, look, map.playfield, |index| {
+                    nes.index_to_rgba(index)
+                });
         }
     }
 }
@@ -596,6 +821,10 @@ impl Drop for Ghost {
 
 #[cfg(test)]
 impl Ghost {
+    pub(super) fn measures(&self) -> bool {
+        self.work.log().is_some()
+    }
+
     /// The worker has come to nothing and will not be waited for.
     pub(super) fn stall(&mut self) {
         self.patient = false;
@@ -664,7 +893,7 @@ mod tests {
             rustynes_core::MovieRecorder::power_on(&Nes::from_rom(&rom).expect("loads")).finish();
         movie.frames = vec![rustynes_core::FrameInput::default(); 60];
         let map = Arc::new(GhostMap::fallback());
-        let mut ghost = Ghost::new(&rom, Arc::new(movie), None, map, |_| Ok(())).expect("stands");
+        let (_, mut ghost) = Ghost::new(&rom, Arc::new(movie), None, map).expect("stands");
         for n in 0..good {
             assert_eq!(ghost.step(), Step::Shown, "{n} of {good}");
         }
@@ -673,7 +902,7 @@ mod tests {
 
     /// A one-pixel frame that says which it is.
     fn marked(n: u8) -> Frame {
-        let pixels = vec![(n, 0, [n; 3])];
+        let pixels = vec![(n, 0, u16::from(n))];
         Frame {
             overlay: Overlay { pixels },
             ..Frame::default()
@@ -687,7 +916,7 @@ mod tests {
     fn by_hand() -> (SyncSender<Block>, Receiver<Overlay>, Ghost) {
         let (send, blocks) = sync_channel(BLOCKS_AHEAD);
         let (spares, used) = channel();
-        let mut ghost = Ghost::over(blocks, spares, Arc::default());
+        let mut ghost = Ghost::over(blocks, spares, Arc::default(), Arc::default());
         ghost.patient = false;
         (send, used, ghost)
     }
@@ -774,7 +1003,7 @@ mod tests {
         let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
         movie.frames = vec![rustynes_core::FrameInput::default(); 100 * interval()];
         let map = Arc::new(GhostMap::fallback());
-        let ghost = Ghost::new(&rom, Arc::new(movie), None, map, |_| Ok(())).expect("starts");
+        let (_, ghost) = Ghost::new(&rom, Arc::new(movie), None, map).expect("starts");
         let ended = ghost.worker_has_ended();
         assert!(!ended(), "it waits for room in its queue");
         drop(ghost);
@@ -783,6 +1012,89 @@ mod tests {
             assert!(begun.elapsed().as_secs() < 60, "it never ends");
             std::thread::yield_now();
         }
+    }
+
+    /// The ghost's thread reads no clock unless a performance log is written; what was
+    /// measured for one log is no part of the next; and a look at it takes the frames and
+    /// their time together.
+    #[test]
+    fn the_ghost_measures_only_for_a_log() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 60];
+        let map = Arc::new(GhostMap::fallback());
+        let mut console = Console::new(&rom, Arc::new(movie), None, map).expect("stands");
+        let work = Arc::clone(&console.work);
+        assert_eq!(work.begin(), None);
+        console.block(Overlay::default);
+        assert_eq!(work.cost(), Cost::default(), "no log");
+        work.set(true);
+        console.block(Overlay::default);
+        work.set(true);
+        let cost = work.cost();
+        assert_eq!(cost.times(), UNCHECKED_BLOCK as u32, "still the same log");
+        assert!(cost.ms().0 > 0.0 && cost.ms().1 >= cost.ms().0);
+        console.block(Overlay::default);
+        work.set(false);
+        work.set(true);
+        assert_eq!(work.cost(), Cost::default(), "another log");
+        let log = work.log().expect("one is written");
+        for ms in [3, 9, 6] {
+            work.add(log, Duration::from_millis(ms));
+        }
+        let cost = work.cost();
+        assert_eq!((cost.times(), cost.ms()), (3, (6.0, 9.0)));
+        // More than there is room for is the most there is, and spoils no neighbour.
+        for _ in 0..3 {
+            work.add(log, Duration::from_secs(1000));
+        }
+        let cost = work.cost();
+        assert_eq!(cost.times(), 3);
+        assert!(cost.ms().1 > 16_000.0 && cost.ms().1 < 17_000.0);
+    }
+
+    /// A frame that was begun for one log and ends under the next belongs to neither.
+    #[test]
+    fn a_frame_from_the_last_log_is_not_in_the_next() {
+        let work = Work::default();
+        for _ in 0..20 {
+            work.set(true);
+            let begun = work.begin().expect("measured");
+            work.set(false);
+            work.frame(begun);
+            assert_eq!(work.cost(), Cost::default(), "no log");
+            work.set(true);
+            work.frame(begun);
+            assert_eq!(work.cost(), Cost::default(), "another log");
+            work.frame(work.begin().expect("measured"));
+            assert_eq!(work.cost().times(), 1);
+            work.set(false);
+        }
+    }
+
+    /// Every look has whole frames, whatever the ghost's thread is at: here each takes the
+    /// same, so the mean is the longest at every look that has any.
+    #[test]
+    fn a_look_never_has_a_part_of_a_frame() {
+        let work = Arc::new(Work::default());
+        work.set(true);
+        let (theirs, done) = (Arc::clone(&work), Arc::new(AtomicBool::new(false)));
+        let told = Arc::clone(&done);
+        let writer = std::thread::spawn(move || {
+            for _ in 0..200_000 {
+                theirs.add(1, Duration::from_micros(8));
+            }
+            told.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            let cost = work.cost();
+            if cost.times() < 1000 {
+                let (mean, longest) = cost.ms();
+                assert!((mean - longest).abs() < 1e-6, "{mean} {longest}");
+            }
+        }
+        writer.join().expect("ran");
     }
 
     /// A race that is given up stops its worker within a frame, in the middle of a
@@ -845,8 +1157,8 @@ mod tests {
             };
             assert_eq!((want.len(), end), (movie.len(), End::Over));
             assert!(want.iter().filter(|f| !f.overlay.pixels.is_empty()).count() > 100);
-            let mut ghost =
-                Ghost::new(&rom, movie.clone(), record, map.clone(), |_| Ok(())).expect("stands");
+            let (_, mut ghost) =
+                Ghost::new(&rom, movie.clone(), record, map.clone()).expect("stands");
             for (n, want) in want.iter().enumerate() {
                 assert_eq!(ghost.step(), Step::Shown);
                 assert!(ghost.now.as_ref() == Some(want), "frame {n}");
@@ -858,19 +1170,57 @@ mod tests {
     #[test]
     fn blending_is_half_strength_and_clips_at_the_edges() {
         let overlay = Overlay {
-            pixels: vec![(0, 0, [200, 100, 0]), (255, 239, [10, 10, 10])],
+            pixels: vec![(0, 0, 1), (255, 239, 2)],
         };
+        let palette = |i| [[0; 4], [200, 100, 0, 0], [10, 10, 10, 0]][usize::from(i)];
         let mut frame = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut frame, (0, 0));
+        overlay.blend(&mut frame, (0, 0), Look::default(), None, palette);
         assert_eq!(frame[..4], [150, 100, 50, 100], "alpha is left alone");
         assert_eq!(frame[(256 * 240 - 1) * 4], 55);
         let mut moved = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut moved, (-1, 0));
+        overlay.blend(&mut moved, (-1, 0), Look::default(), None, palette);
         assert_eq!(moved[..4], [100; 4], "off the left edge, not wrapped");
         assert_eq!(moved[(256 * 240 - 2) * 4], 55);
         let mut below = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut below, (0, 240));
+        overlay.blend(&mut below, (0, 240), Look::default(), None, palette);
         assert!(below.iter().all(|&b| b == 100));
+        // A map's playfield keeps the ghost out of the status bar.
+        let mut barred = vec![100u8; 256 * 240 * 4];
+        let field = Some([0, 1, 256, 240]);
+        overlay.blend(&mut barred, (0, 0), Look::default(), field, palette);
+        assert_eq!(barred[..4], [100; 4], "above it");
+        assert_eq!(barred[(256 * 240 - 1) * 4], 55);
+    }
+
+    /// The strength is the ghost's share of a pixel, the tint half of its colour, and at
+    /// the defaults every pair of values comes out as it did before there was a choice.
+    #[test]
+    fn a_ghost_looks_as_the_player_chose() {
+        let over = |percent, tint, there: [u8; 3], colour| {
+            let mut there = there;
+            Look::new(percent, tint).over(&mut there, colour);
+            there
+        };
+        for d in 0..=255u8 {
+            for s in 0..=255u8 {
+                let got = over(50, GhostTint::None, [d; 3], [s; 3]);
+                assert_eq!(got, [d.midpoint(s); 3], "{s} over {d}");
+            }
+        }
+        assert_eq!(
+            over(100, GhostTint::None, [9; 3], [1, 200, 255]),
+            [1, 200, 255]
+        );
+        assert_eq!(
+            over(0, GhostTint::None, [0; 3], [250; 3]),
+            [25; 3],
+            "a tenth at least"
+        );
+        assert_eq!(over(200, GhostTint::None, [0; 3], [250; 3]), [250; 3]);
+        for tint in GhostTint::ALL {
+            let got = over(100, tint, [0; 3], [100; 3]);
+            assert_eq!(got == [100; 3], tint == GhostTint::None, "{tint:?}");
+        }
     }
 
     /// A map that says where the camera is has its player looked for by that camera, and
@@ -898,6 +1248,56 @@ mod tests {
         };
         assert_eq!(drawn("[camera]\nx = [0x12]\n"), 256);
         assert_eq!(drawn(""), 0, "by the scroll, which is 0");
+    }
+
+    /// `hidden_when`: no ghost while it holds in the ghost's game, looked at in the same
+    /// RAM as the sprites; and it comes back.
+    #[test]
+    fn a_player_who_is_not_there_is_not_drawn() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        let mut right = rustynes_core::FrameInput::default();
+        right.p1 = rustynes_core::Buttons::RIGHT;
+        movie.frames = vec![right; 30];
+        let movie = Arc::new(movie);
+        let drawn = |more: &str, delay: u8| -> Vec<bool> {
+            let text = format!(
+                "format = 2\nrom_sha256 = \"{}\"\nram_delay = {delay}\n{more}\n\
+                 [sprites]\nslots = [4, 5, 6, 7]\n[camera]\nx = [0x13, 0x14]\n",
+                hex::encode(nes.rom_sha256())
+            );
+            let map = Arc::new(GhostMap::parse(&text).expect("valid"));
+            let mut console = Console::new(&rom, movie.clone(), None, map).expect("stands");
+            let mut frames = Vec::new();
+            while frames.len() < 30 {
+                frames.extend(console.block(Overlay::default).frames);
+            }
+            frames
+                .iter()
+                .map(|f| !f.overlay.pixels.is_empty())
+                .collect()
+        };
+        // X, one step a frame from 24 on.
+        let when = "hidden_when = \"0xH0010>=30_0xH0010<34_0xH0012=120\"";
+        for delay in [0, 1] {
+            let (all, some) = (drawn("", delay), drawn(when, delay));
+            let gone: Vec<usize> = (0..30).filter(|&n| all[n] && !some[n]).collect();
+            assert!((2..=8).contains(&gone.len()), "{gone:?}");
+            assert_eq!(
+                gone.len(),
+                gone[gone.len() - 1] - gone[0] + 1,
+                "in one piece"
+            );
+            assert!(some[29], "and is back");
+            assert!((0..30).all(|n| all[n] || !some[n]));
+        }
+        let first = |delay| drawn(when, delay).iter().skip(10).position(|&d| !d);
+        assert_eq!(
+            first(1),
+            first(0).map(|n| n + 1),
+            "with the sprites it is about"
+        );
     }
 
     /// The scroll starts again every 480 pixels and a byte every 256. The player is not
@@ -975,9 +1375,9 @@ mod tests {
         o.cut(&nes, &before, false, 1 << 4);
         assert_eq!(o.pixels.len(), 8 * 5);
         let fb = nes.framebuffer();
-        for (x, y, rgb) in cut(u64::MAX) {
+        for (x, y, index) in cut(u64::MAX) {
             let i = (usize::from(y) * 256 + usize::from(x)) * 4;
-            assert_eq!(fb[i..i + 3], rgb);
+            assert_eq!(fb[i..i + 3], nes.index_to_rgba(index)[..3]);
         }
     }
 }

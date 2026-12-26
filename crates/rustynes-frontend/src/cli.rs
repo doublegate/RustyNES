@@ -671,6 +671,8 @@ System & emulation hotkeys
   F8 ......... TAS movie: branch
   F9 ......... Swap disk side (FDS)
   F10 ........ Insert coin (Vs. System)
+  [ .......... Restart the ghost race (during it and right after it)
+  ] .......... Turn the ghost off
   F11 ........ Toggle fullscreen
   F12 ........ Open ROM
   M .......... Toggle the menu bar
