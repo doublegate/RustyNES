@@ -31,6 +31,8 @@ pub enum RaceRequest {
     AcceptUnchecked,
     /// Start the same race again.
     Restart,
+    /// Give up what the worker thread is at.
+    CancelWork,
     /// Take the ghost off the screen.
     GhostOff,
     /// End the run.
@@ -230,6 +232,8 @@ pub struct RaceView {
     pub unchecked_notice: bool,
     /// Work is under way on the worker thread.
     pub busy: bool,
+    /// It can still be given up.
+    pub can_cancel: bool,
     /// The last message.
     pub message: String,
     /// The online part.
@@ -353,6 +357,9 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     }
     if !view.message.is_empty() {
         ui.label(&view.message);
+    }
+    if view.can_cancel {
+        button(ui, true, "Cancel", RaceRequest::CancelWork);
     }
     if view.find.is_open() {
         // First, so that the question and its answers are on show without scrolling.

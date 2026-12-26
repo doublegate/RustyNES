@@ -46,7 +46,8 @@ is logged in, does not allow ghosts, nor looking for your character for one.
 With a goal (from a ghost map or a challenge) a run ends on the frame the goal is
 reached and its time is its length. Without one, you end it yourself. A kept run
 is raced to the goal it was made with, or to none if it had none; only a bare
-`.rnm` takes the map's.
+`.rnm` takes the map's. The run of a challenge is raced in that challenge again, to its
+limit, and the new run counts for it and can be sent (since v3.8.2, for runs made since).
 
 The ghost has the colours of the palette you have chosen. Recording a video during a race records it too. The composite NTSC filters
 and HD packs draw from the console's own picture data, so the ghost does not
@@ -333,9 +334,11 @@ machine state, byte for byte, whatever their settings.
   filled from a 64-bit seed. Leave the seed empty for a random one.
 - **Start from here**: where the game is now. If the game has been recorded since
   power-on (a race, or a movie) and the recording is 1 to 36,000 frames long (ten
-  minutes), the challenge holds that recording and rebuilds the start by replaying
-  it. Otherwise, after a longer recording too, it holds a save state. A movie you
-  were recording ends when the challenge starts, and is offered for saving first.
+  minutes), the challenge holds that recording, and whoever you give it to rebuilds
+  the start by replaying it. You start at once: your game is there already. Otherwise,
+  after a longer recording too, or one in which you rewound, it holds a save state. A
+  movie you were recording ends when the challenge starts, and is offered for saving
+  first.
 - **Save challenge...** and **Open challenge...** exchange it as a file
   (`.rnchallenge`).
 
@@ -343,6 +346,17 @@ Prefer a seed for a challenge that should outlive an update. A recorded start is
 replayed and checked, and refused if this version does not arrive at the same
 state. A save state may not load on another version at all. Either way the refusal
 gives the reason.
+
+The replay of a recorded start, and of a result you check, shows **Cancel** while it
+goes on.
+
+A challenge also says which machine it is for (since v3.8.2): the region and board that
+the header of your copy of the game gives, and the console's stock options. Someone
+whose copy has another header is told so, with what differs, before anything starts: on
+another board the two of you would not be playing the same game. A challenge file from before v3.8.2, and one from the online
+service, does not say it, and runs as before; a run sent from another board is then
+refused by whoever checks it, with the reason. v3.8.1 and earlier do not open a
+challenge file that has it.
 
 A challenge made from here contains the recorded input or the save state, never
 the ROM file.

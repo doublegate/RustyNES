@@ -22,7 +22,7 @@ use std::time::Duration;
 use rustynes_core::{EMULATION_EPOCH, Movie};
 use rustynes_netplay::challenge::{self as service, Board, Entry};
 
-use super::challenge::{Challenge, ChallengeStart, verify_run};
+use super::challenge::{Challenge, ChallengeStart, verify_run_while};
 use super::map::{check_goal, check_limit};
 use super::{GhostRun, RaceEnd, RaceResult};
 
@@ -55,6 +55,8 @@ fn from_service(
         goal: Some(board.goal),
         limit_frames: board.limit,
         closes_at: Some(closes_at),
+        // The service does not say.
+        machine: None,
     })
 }
 
@@ -214,7 +216,7 @@ pub fn checked_run(
         return Err(TURNED_OFF.to_string());
     }
     let movie = Movie::deserialize(&bytes).map_err(|e| e.to_string())?;
-    let frames = verify_run(rom, c, &movie)?;
+    let frames = verify_run_while(rom, c, &movie, allowed)?;
     if frames != e.frames {
         return Err(format!(
             "the run takes {frames} frames, not the {} it claims",
@@ -269,7 +271,7 @@ pub fn submit(
     if let Some(why) = service::over_limit(&run) {
         return Err(why);
     }
-    let frames = verify_run(rom, c, &movie)?;
+    let frames = verify_run_while(rom, c, &movie, allowed)?;
     // A challenge file can have been edited. A run from another seed would stand
     // on the board and be rejected by everyone who checks it.
     still_on()?;

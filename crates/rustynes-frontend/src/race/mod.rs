@@ -117,7 +117,7 @@ pub mod search;
 pub mod store;
 
 use camera::Eye;
-use challenge::{Challenge, GoalClock, start_of};
+use challenge::{Challenge, GoalClock, Here, start_of};
 use ghost::{Ghost, Ready, Step};
 use map::{GhostMap, RamSampler};
 use record::{Checkpoints, RunRecord, interval};
@@ -293,15 +293,24 @@ impl RaceSetup {
                 .ok()
                 .map(|n| BoardDescription::capture(&n));
         }
+        // And its own limit and challenge; the map's limit, for a recording that has none
+        // of its own, does not end the race before the ghost is home.
+        let of = record.and_then(|r| r.challenge.as_ref());
+        let challenge = of.and_then(|of| Challenge::from_run(&rom, &run.movie, goal.clone(), of));
+        let length = u32::try_from(run.movie.len()).unwrap_or(u32::MAX);
+        let limit_frames = of.map_or_else(
+            || map.limit_frames.map(|limit| limit.max(length)),
+            |of| Some(of.limit_frames),
+        );
         Self {
             rom,
             start: Arc::new(start),
             ghost: Some(run),
             accept_unchecked: false,
             goal,
-            limit_frames: map.limit_frames,
+            limit_frames,
             map,
-            challenge: None,
+            challenge: challenge.map(Arc::new),
             kept: None,
         }
     }
@@ -317,12 +326,26 @@ impl RaceSetup {
         challenge: Arc<Challenge>,
         map: Arc<GhostMap>,
     ) -> Result<Self, String> {
+        Self::for_challenge_while(rom, challenge, map, &|| true)
+    }
+
+    /// [`Self::for_challenge`], given up within a frame once `wanted` says no.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::for_challenge`], or [`challenge::NOT_WANTED`].
+    pub fn for_challenge_while(
+        rom: Arc<[u8]>,
+        challenge: Arc<Challenge>,
+        map: Arc<GhostMap>,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
         // First, for the start can take minutes to rebuild.
         if let Some(goal) = &challenge.goal {
             map::check_goal_reads(goal)?;
         }
         Ok(Self {
-            start: Arc::new(challenge.start_movie(&rom)?),
+            start: Arc::new(challenge.start_movie_while(&rom, wanted)?),
             rom,
             ghost: None,
             accept_unchecked: false,
@@ -330,6 +353,35 @@ impl RaceSetup {
             limit_frames: Some(challenge.limit_frames),
             map,
             challenge: Some(challenge),
+            kept: None,
+        })
+    }
+
+    /// A run of the challenge that starts where the game is ([`Here`]), at once.
+    ///
+    /// # Errors
+    ///
+    /// The goal cannot be used, or `rom` is another game.
+    pub fn from_here(
+        rom: Arc<[u8]>,
+        here: Here,
+        goal: Option<String>,
+        limit_frames: u32,
+        map: Arc<GhostMap>,
+    ) -> Result<Self, String> {
+        if let Some(goal) = &goal {
+            map::check_goal_reads(goal)?;
+        }
+        let (challenge, start) = here.challenge(&rom, goal, limit_frames)?;
+        Ok(Self {
+            start: Arc::new(start),
+            rom,
+            ghost: None,
+            accept_unchecked: false,
+            goal: challenge.goal.clone(),
+            limit_frames: Some(limit_frames),
+            map,
+            challenge: Some(Arc::new(challenge)),
             kept: None,
         })
     }
@@ -704,7 +756,8 @@ impl RaceHost {
             ". The {whole} frames before that are the last run"
         );
         // A whole number of checkpoints, so the console is not asked for one.
-        let record = s.checkpoints.finish(nes, &run, None);
+        let mut record = s.checkpoints.finish(nes, &run, None);
+        record.challenge = s.setup.challenge.as_ref().map(|c| c.of_run());
         let result = RaceResult {
             end: RaceEnd::Stopped,
             movie: Arc::new(run),
@@ -858,7 +911,8 @@ impl RaceHost {
         let goal = s.setup.goal.clone().filter(|_| end == RaceEnd::Finished);
         // Before the options go back: they may rewrite nothing the hash reads,
         // but the record is of the run as it ended.
-        let record = s.checkpoints.finish(nes, &run, goal);
+        let mut record = s.checkpoints.finish(nes, &run, goal);
+        record.challenge = s.setup.challenge.as_ref().map(|c| c.of_run());
         Self::give_back_options(&s.player_options, nes);
         // Why the ghost went, if it did, is news whenever the run ends.
         let ghost = matches!(s.ghost_state, GhostState::Diverged(_))
@@ -2302,8 +2356,7 @@ mod tests {
                 .expect_err("refused")
                 .contains("tape")
         );
-        let nes = core.nes.as_mut().expect("loaded");
-        let here = Challenge::from_here(nes, Some(&movie), None, 600);
+        let here = challenge_here(&mut core, Some(movie), None).0;
         assert!(
             matches!(here.start, ChallengeStart::State(_)),
             "not by replay"
@@ -2371,7 +2424,8 @@ mod tests {
         }
         let so_far = core.movie.recording_snapshot();
         let nes = core.nes.as_mut().expect("loaded");
-        let here = Challenge::from_here(nes, so_far.as_ref(), None, 600);
+        assert!(core.movie.recording_leads_to(nes));
+        let here = challenge_here(&mut core, so_far, None).0;
         assert!(matches!(here.start, ChallengeStart::Inputs { .. }));
         // The worker replays it while the recording goes on.
         for _ in 0..3 {
@@ -3154,10 +3208,13 @@ mod tests {
             }
             let lead_in = core.movie.recording_snapshot().expect("recording");
             let nes = core.nes.as_mut().expect("loaded");
-            let here = Challenge::from_here(nes, Some(&lead_in), None, 600);
+            let here = Here::of(nes, Some(lead_in.clone()));
+            let (here, start) = here.challenge(&rom, None, 600).expect("the same game");
             assert!(matches!(here.start, ChallengeStart::Inputs { .. }));
-            here.start_movie(&rom)
+            let rebuilt = here
+                .start_movie(&rom)
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(rebuilt == start, "{what}");
             core.nes.as_mut().expect("loaded").reset();
             stop(&mut core);
             let cut = core.race.last().expect("kept").clone();
@@ -3420,12 +3477,7 @@ mod tests {
         };
         let lead_in = c.movie.recording_snapshot().expect("recording");
         let here = state(&c);
-        let mut by_inputs = Challenge::from_here(
-            c.nes.as_mut().expect("loaded"),
-            Some(&lead_in),
-            demo_map().goal.clone(),
-            900,
-        );
+        let mut by_inputs = challenge_here(&mut c, Some(lead_in), demo_map().goal.clone()).0;
         assert!(matches!(by_inputs.start, ChallengeStart::Inputs { .. }));
         by_inputs.epoch -= 1;
         std::fs::write(&path, by_inputs.to_toml()).expect("write");
@@ -3449,8 +3501,7 @@ mod tests {
         unloadable.start = ChallengeStart::State(old);
         assert!(refused(&unloadable).contains("starts from a seed"));
         // With no recording from power-on, the state itself is embedded.
-        let nes = d.nes.as_mut().expect("loaded");
-        let embedded = Challenge::from_here(nes, None, None, 900);
+        let embedded = challenge_here(&mut d, None, None).0;
         assert!(matches!(embedded.start, ChallengeStart::State(_)));
 
         let mut other = seeded;
@@ -3462,6 +3513,139 @@ mod tests {
             ram(&c) != ram(&core()) && ram(&c) != ram(&by_seed),
             "another seed"
         );
+    }
+
+    /// "Start from here": the challenge, and the start this machine makes of it.
+    fn challenge_here(
+        core: &mut EmuCore,
+        recording: Option<Movie>,
+        goal: Option<String>,
+    ) -> (Challenge, Movie) {
+        let nes = core.nes.as_mut().expect("loaded");
+        let here = Here::of(nes, recording);
+        here.challenge(&rom(), goal, 900).expect("the same game")
+    }
+
+    /// Whoever is given the challenge starts from the bytes its maker started from,
+    /// though the maker's console has played before and the other's plays the recording:
+    /// so the maker need not wait for a replay. On boards of several kinds.
+    #[test]
+    fn the_maker_of_a_challenge_starts_where_everyone_else_will() {
+        let roms = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/roms");
+        for (name, frames) in [
+            ("ghost/ghost_demo.nes", 25),
+            ("nestest/nestest.nes", 25),
+            ("accuracycoin/AccuracyCoin.nes", 40),
+            ("blargg/mmc3_test_2/1-clocking.nes", 40),
+            ("mmc5/mapper_mmc5test_v2.nes", 40),
+            ("rambo1/g6_raster.nes", 40),
+            ("blargg/apu_test/1-len_ctr.nes", 40),
+        ] {
+            let rom = std::fs::read(roms.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&rom).expect("loads"));
+            for _ in 0..13 {
+                frame(&mut core, Buttons::START);
+            }
+            core.prepare_power_on_recording();
+            let nes = core.nes.as_mut().expect("loaded");
+            core.movie.start_recording_power_on(nes, false);
+            for n in 0..frames {
+                let held = [Buttons::RIGHT, Buttons::START, Buttons::A][n / 3 % 3];
+                frame(&mut core, held);
+            }
+            let recording = core.movie.recording_snapshot();
+            let nes = core.nes.as_mut().expect("loaded");
+            let here = Here::of(nes, recording);
+            let (challenge, start) = here.challenge(&rom, None, 900).expect("the same game");
+            assert!(matches!(challenge.start, ChallengeStart::Inputs { .. }));
+            let theirs = Challenge::from_toml(&challenge.to_toml()).expect("parses");
+            assert!(theirs.start_movie(&rom) == Ok(start), "{name}");
+        }
+    }
+
+    /// After a rewind the recording still has every input, and playing it leads
+    /// somewhere else.
+    #[test]
+    fn a_recording_that_was_rewound_is_no_way_to_the_start() {
+        let mut core = core();
+        core.nes.as_mut().expect("loaded").enable_rewind();
+        core.prepare_power_on_recording();
+        let nes = core.nes.as_mut().expect("loaded");
+        core.movie.start_recording_power_on(nes, false);
+        for _ in 0..20 {
+            frame(&mut core, Buttons::RIGHT);
+        }
+        let leads = |core: &EmuCore| {
+            let nes = core.nes.as_ref().expect("loaded");
+            core.movie.recording_leads_to(nes)
+        };
+        assert!(leads(&core));
+        let back = FrameInputs {
+            rewind_held: true,
+            ..inputs(Buttons::empty())
+        };
+        frame_with(&mut core, &back, &mut Speakers::default());
+        assert!(core.movie.is_recording() && !leads(&core));
+    }
+
+    /// The replay of a long lead-in, and of a result, is given up at the next frame.
+    #[test]
+    fn a_replay_that_is_not_wanted_any_more_stops() {
+        let asked = std::cell::Cell::new(0);
+        let wanted = || {
+            asked.set(asked.get() + 1);
+            asked.get() < 5
+        };
+        let mut c = Challenge::from_seed(sha(), 1, None, 900);
+        c.start = ChallengeStart::Inputs {
+            lead_in: first_run(0).movie.serialize(),
+            check: 0,
+        };
+        let c = Arc::new(c);
+        let e = RaceSetup::for_challenge_while(rom(), c, demo_map(), &wanted).expect_err("stopped");
+        assert_eq!((e.as_str(), asked.get()), (challenge::NOT_WANTED, 5));
+        asked.set(0);
+        let setup = seeded_setup(demo_map().goal.as_deref());
+        let mut movie = (*setup.start).clone();
+        movie.frames.clone_from(&first_run(0).movie.frames);
+        let c = setup.challenge.expect("one");
+        let e = challenge::verify_run_while(&rom(), &c, &movie, &wanted).expect_err("stopped");
+        assert_eq!((e.as_str(), asked.get()), (challenge::NOT_WANTED, 5));
+    }
+
+    /// Two copies of a game with the same hash and other headers are two machines. The
+    /// player with the other one is told before anything starts, and a file from before
+    /// v3.8.2, which cannot tell, runs as it did.
+    #[test]
+    fn a_challenge_is_refused_on_another_machine() {
+        let mut other = rom().to_vec();
+        other[6] ^= 1; // the mirroring
+        let other: Arc<[u8]> = other.into();
+        let made = Challenge::from_seed(sha(), 5, None, 60);
+        let old = Arc::new(Challenge::from_toml(&made.to_toml()).expect("parses"));
+        assert_eq!(old.machine, None);
+        assert!(RaceSetup::for_challenge(other.clone(), old, demo_map()).is_ok());
+        let mut core = core();
+        for _ in 0..8 {
+            frame(&mut core, Buttons::empty());
+        }
+        let from_state = challenge_here(&mut core, None, None).0;
+        for c in [made.on_this_machine(&rom()).expect("loads"), from_state] {
+            let c = Arc::new(Challenge::from_toml(&c.to_file().expect("good")).expect("parses"));
+            assert!(c.machine.is_some());
+            let e = RaceSetup::for_challenge(other.clone(), c.clone(), demo_map());
+            let e = e.expect_err("another machine");
+            assert!(e.contains("mirroring"), "{e}");
+            let mine = RaceSetup::for_challenge(rom(), c.clone(), demo_map()).expect("the same");
+            // A stock console of another version may have other options: the file's count.
+            let mut machine = (**c.machine.as_ref().expect("there")).clone();
+            machine.options.four_score = !machine.options.four_score;
+            let mut c = (*c).clone();
+            c.machine = Some(Arc::new(machine));
+            let theirs = c.start_movie(&rom()).expect("starts");
+            assert_ne!(theirs.options.four_score, mine.start.options.four_score);
+        }
     }
 
     /// Said before the lead-in is replayed, which can take ten minutes of frames.
@@ -3870,6 +4054,65 @@ mod tests {
         assert_eq!(setup.goal, demo_map().goal, "else the map's");
     }
 
+    /// The run of a challenge, kept, read back and raced, is raced in that challenge: to
+    /// its limit, and with a result that counts for it. From each kind of start.
+    #[test]
+    fn a_kept_challenge_run_is_raced_in_its_challenge() {
+        let goal = demo_map().goal.clone();
+        let mut online = Challenge::from_seed(sha(), 42, goal.clone(), 900);
+        online.id = Some("r-ABCD2345".into());
+        online.closes_at = Some(9);
+        let local = Challenge::from_seed(sha(), 43, goal.clone(), 901);
+        let local = local.on_this_machine(&rom()).expect("loads");
+        let by_state = {
+            let mut core = core();
+            core.nes.as_mut().expect("loaded").set_four_score(true);
+            for _ in 0..6 {
+                frame(&mut core, Buttons::empty());
+            }
+            challenge_here(&mut core, None, goal).0
+        };
+        // A map with a limit of its own, and one shorter than any run.
+        let mut map = (*demo_map()).clone();
+        map.limit_frames = Some(3);
+        let map = Arc::new(map);
+        for c in [online, local, by_state] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = RaceStore::new(dir.path().to_path_buf());
+            let run = run_challenge(Arc::new(c.clone()), 0);
+            store.keep(&run).expect("kept");
+            let kept = store.runs(&sha())[0].load().expect("reads");
+            assert_eq!(kept, run.as_ghost());
+            let setup = RaceSetup::against(rom(), kept, map.clone());
+            assert_eq!(setup.limit_frames, Some(c.limit_frames));
+            assert_eq!(setup.challenge.as_deref(), Some(&c));
+            let mut core = core();
+            start(&mut core, setup).expect("starts");
+            let again = run_to_goal(&mut core, 0);
+            assert_eq!(again.end, RaceEnd::Finished);
+            let counts = verify_run(
+                &rom(),
+                again.setup.challenge.as_ref().unwrap(),
+                &again.movie,
+            );
+            assert_eq!(counts, Ok(again.movie.len() as u32));
+            // One changed by hand to name a challenge the run is not of has none, and
+            // keeps its limit.
+            let mut other = run.as_ghost();
+            let mut movie = (*other.movie).clone();
+            movie.options.four_score = !movie.options.four_score;
+            other.movie = Arc::new(movie);
+            let setup = RaceSetup::against(rom(), other, map.clone());
+            assert_eq!(setup.challenge.is_none(), c.id.is_some());
+            assert_eq!(setup.limit_frames, Some(c.limit_frames));
+        }
+        // A run from before v3.8.2 says nothing of a limit, and the map's does not cut
+        // the race short.
+        let run = first_run(0);
+        let setup = RaceSetup::against(rom(), run.as_ghost(), map);
+        assert_eq!(setup.limit_frames, Some(run.movie.len() as u32));
+    }
+
     /// The hardware options of movie format 10 are recorded with a run, held
     /// during a race against it, and the player's own given back afterwards.
     #[test]
@@ -3903,12 +4146,7 @@ mod tests {
             assert_eq!(ghost.movie.options, setup.start.options);
 
             // A challenge from where this game is, sent to someone with neither.
-            let c = Challenge::from_here(
-                theirs.nes.as_mut().expect("loaded"),
-                Some(&run.movie),
-                None,
-                3600,
-            );
+            let c = challenge_here(&mut theirs, Some((*run.movie).clone()), None).0;
             let c = Challenge::from_toml(&c.to_file().expect("writes")).expect("reads");
             let started = c.start_movie(&rom()).expect("starts");
             assert_eq!(started.options, setup.start.options);

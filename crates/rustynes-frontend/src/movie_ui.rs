@@ -112,6 +112,8 @@ pub struct MovieUi {
     playback: Option<Playback>,
     /// How many recordings have been started, which tells one from another.
     recordings: u32,
+    /// `Nes::timeline_generation` when the last one was.
+    began: u64,
 }
 
 /// Owned movie + playback cursor.
@@ -180,6 +182,13 @@ impl MovieUi {
         self.recorder.as_ref().map(|_| self.recordings)
     }
 
+    /// Whether playing the recording under way leads to where `nes` is now. A rewind
+    /// takes the console back and leaves every input in the recording.
+    #[must_use]
+    pub const fn recording_leads_to(&self, nes: &Nes) -> bool {
+        self.recorder.is_some() && self.began == nes.timeline_generation()
+    }
+
     /// Start recording from `nes`'s fresh power-on. Power-cycles `nes` and
     /// clears its cartridge RAM (v2.9.0, `rustynes_core::power_on_for_movie`)
     /// so the recording starts from the exact state a replay reconstructs.
@@ -208,6 +217,7 @@ impl MovieUi {
         }
         self.recorder = Some(rec);
         self.recordings = self.recordings.wrapping_add(1);
+        self.began = nes.timeline_generation();
     }
 
     /// Start recording a *branch* from `nes`'s current state (embeds a
@@ -228,6 +238,7 @@ impl MovieUi {
         }
         self.recorder = Some(rec);
         self.recordings = self.recordings.wrapping_add(1);
+        self.began = nes.timeline_generation();
     }
 
     /// Finish recording and return the completed [`Movie`] for the caller

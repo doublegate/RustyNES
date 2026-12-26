@@ -34,7 +34,8 @@ use rustynes_core::{EMULATION_EPOCH, Movie, Nes};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::map::check_goal;
+use super::challenge::valid_id;
+use super::map::{check_goal, check_limit};
 
 /// Frames between checkpoints: half a second, which is also how far ahead a
 /// checked ghost runs.
@@ -73,6 +74,23 @@ pub(super) fn set_interval(frames: usize) {
 pub const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const RECORD_FORMAT: u32 = 1;
 
+/// The challenge a run was made in, as far as its recording does not say: that has the
+/// start itself, and the record the goal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunOf {
+    /// `Challenge::id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// `Challenge::epoch`.
+    pub epoch: u32,
+    /// `Challenge::limit_frames`.
+    pub limit_frames: u32,
+    /// `Challenge::closes_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closes_at: Option<u64>,
+}
+
 /// A run's time and checkpoints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunRecord {
@@ -89,6 +107,9 @@ pub struct RunRecord {
     /// The state hash after frames `INTERVAL`, `2 * INTERVAL`, ... and after
     /// the last frame.
     checkpoints: Vec<u64>,
+    /// The challenge it was a run of. Not in a record from before v3.8.2; and those
+    /// versions take no record that has it, so only the run of a challenge does.
+    pub challenge: Option<RunOf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -103,6 +124,9 @@ struct RawRecord {
     movie_sha256: String,
     interval: usize,
     checkpoints: Vec<String>,
+    /// Last, as TOML wants a table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    challenge: Option<RunOf>,
 }
 
 /// The state that decides a run, hashed; see the module docs.
@@ -147,6 +171,7 @@ impl Checkpoints {
             version: env!("CARGO_PKG_VERSION").to_string(),
             movie_sha256: Sha256::digest(movie.serialize()).into(),
             checkpoints: self.0,
+            challenge: None,
         }
     }
 }
@@ -190,6 +215,12 @@ impl RunRecord {
         if let Some(goal) = &raw.goal {
             check_goal(goal)?;
         }
+        if let Some(of) = &raw.challenge {
+            check_limit(of.limit_frames)?;
+            if of.id.as_deref().is_some_and(|id| !valid_id(id)) {
+                return Err("the challenge id is malformed".to_string());
+            }
+        }
         let want = (raw.frames as usize).div_ceil(interval());
         if raw.frames == 0 || raw.checkpoints.len() != want {
             return Err("the checkpoints do not cover the run".to_string());
@@ -208,6 +239,7 @@ impl RunRecord {
                 .iter()
                 .map(|c| super::challenge::parse_hex64(c))
                 .collect::<Result<_, _>>()?,
+            challenge: raw.challenge,
         })
     }
 
@@ -255,6 +287,7 @@ impl RunRecord {
                 .iter()
                 .map(|c| format!("{c:016x}"))
                 .collect(),
+            challenge: self.challenge.clone(),
         })
         .expect("plain values serialize")
     }
@@ -271,6 +304,7 @@ impl RunRecord {
             version: "3.7.5".to_string(),
             movie_sha256: Sha256::digest(movie.serialize()).into(),
             checkpoints: vec![7; movie.len().div_ceil(interval())],
+            challenge: None,
         }
     }
 
@@ -321,6 +355,7 @@ mod tests {
             version: "3.7.5".into(),
             movie_sha256: [7; 32],
             checkpoints: (0..u64::from(frames.div_ceil(30))).collect(),
+            challenge: None,
         }
     }
 
@@ -341,7 +376,26 @@ mod tests {
         shipped_interval();
         let r = record(75);
         let text = r.to_toml();
-        assert_eq!(RunRecord::from_toml(&text), Ok(r));
+        assert_eq!(RunRecord::from_toml(&text), Ok(r.clone()));
+        assert!(!text.contains("challenge"), "as every version wrote it");
+        let mut of = r;
+        of.challenge = Some(RunOf {
+            id: Some("r-ABCD2345".into()),
+            epoch: 12,
+            limit_frames: 900,
+            closes_at: Some(u64::MAX >> 1),
+        });
+        let with = of.to_toml();
+        assert_eq!(RunRecord::from_toml(&with), Ok(of));
+        for (from, to) in [
+            ("r-ABCD2345", "../x"),
+            ("limit_frames = 900", "limit_frames = 0"),
+        ] {
+            assert!(
+                RunRecord::from_toml(&with.replacen(from, to, 1)).is_err(),
+                "{to}"
+            );
+        }
         for (from, to, why) in [
             ("format = 1", "format = 2", "another version"),
             ("interval = 30", "interval = 1", "another version"),

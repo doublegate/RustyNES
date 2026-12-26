@@ -8,7 +8,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 #[cfg(feature = "race-online")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,8 @@ use crate::debugger::find_view::FindRequest;
 use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
 use crate::debugger::race_panel::{KeptRow, RaceRequest, RaceView, fmt_time};
 use crate::emu::EmuCore;
-use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, parse_hex64};
+use crate::race::challenge::NOT_WANTED;
+use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, Here, parse_hex64};
 use crate::race::map::{GhostMap, typed_goal};
 use crate::race::store::{self, Kept, KeptRun, RaceStore};
 use crate::race::{GhostRun, RaceEnd, RaceResult, RaceSetup};
@@ -31,9 +33,6 @@ enum Done {
         setup: Box<RaceSetup>,
         /// Keep it for offline.
         keep: bool,
-        /// The recording it was made from, which ends for it
-        /// ([`MovieUi::recording_id`](crate::movie_ui::MovieUi::recording_id)).
-        over_recording: Option<u32>,
     },
     /// The board of the current challenge.
     #[cfg(feature = "race-online")]
@@ -108,6 +107,8 @@ struct Worker<T> {
     job: Option<Receiver<Result<T, String>>>,
     /// The thread holds the other end until its work is over, wanted or not.
     running: std::sync::Weak<()>,
+    /// The player has given the work up; the thread looks at every frame it replays.
+    cancelled: Arc<AtomicBool>,
 }
 
 impl<T> Default for Worker<T> {
@@ -115,12 +116,14 @@ impl<T> Default for Worker<T> {
         Self {
             job: None,
             running: std::sync::Weak::new(),
+            cancelled: Arc::default(),
         }
     }
 }
 
 impl<T: Send + 'static> Worker<T> {
-    /// Run `work`, then `wake`, on a thread.
+    /// Run `work`, then `wake`, on a thread. `work` is given something to ask whether
+    /// it is still wanted.
     ///
     /// # Errors
     ///
@@ -128,7 +131,7 @@ impl<T: Send + 'static> Worker<T> {
     /// longer wanted, or there is no thread to be had.
     fn start(
         &mut self,
-        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+        work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
         wake: impl FnOnce() + Send + 'static,
     ) -> Result<(), String> {
         if self.is_busy() {
@@ -137,10 +140,13 @@ impl<T: Send + 'static> Worker<T> {
         let (tx, rx) = channel();
         let running = Arc::new(());
         self.running = Arc::downgrade(&running);
+        // One of its own, so that a job forgotten before stays cancelled.
+        self.cancelled = Arc::default();
+        let cancelled = Arc::clone(&self.cancelled);
         std::thread::Builder::new()
             .name("rustynes-race".to_string())
             .spawn(move || {
-                let done = work();
+                let done = work(&|| !cancelled.load(Ordering::Relaxed));
                 drop(running);
                 let _ = tx.send(done);
                 wake();
@@ -167,9 +173,20 @@ impl<T: Send + 'static> Worker<T> {
         Some(done)
     }
 
-    /// The outcome is of no use any more. The work goes on to its end all the
-    /// same, and keeps the next from starting until then.
+    /// Ask the work to stop. Its outcome is still to be collected: what it did before
+    /// it stopped, such as sending a run, it did.
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.job.is_some() && self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// The outcome is of no use any more. The work stops as soon as it asks, and keeps
+    /// the next from starting until then.
     fn forget(&mut self) {
+        self.cancel();
         self.job = None;
     }
 }
@@ -508,7 +525,10 @@ impl App {
     }
 
     /// Run `work` on a thread, unless one is already at it.
-    fn race_job(&mut self, work: impl FnOnce() -> Result<Done, String> + Send + 'static) {
+    fn race_job(
+        &mut self,
+        work: impl FnOnce(&dyn Fn() -> bool) -> Result<Done, String> + Send + 'static,
+    ) {
         // The racing window may be the only one being drawn, and then nothing
         // else would come to collect the outcome.
         let proxy = self.event_proxy.clone();
@@ -527,34 +547,33 @@ impl App {
     /// turns the service off before it is done, what it fetched is dropped.
     /// (Sending a run asks for itself, so that a run that was sent is said to be.)
     #[cfg(feature = "race-online")]
-    fn race_online_job(&mut self, work: impl FnOnce() -> Result<Done, String> + Send + 'static) {
+    fn race_online_job(
+        &mut self,
+        work: impl FnOnce(&dyn Fn() -> bool) -> Result<Done, String> + Send + 'static,
+    ) {
         let allowed = crate::race::online::while_unchanged(&self.race_ui.online);
-        self.race_job(move || until_off(&allowed, work));
+        self.race_job(move |wanted| {
+            let wanted = || allowed() && wanted();
+            until_off(&allowed, || work(&wanted))
+        });
     }
 
     fn race_collect_job(&mut self) {
+        let cancelled = self.race_ui.worker.is_cancelled();
         let Some(done) = self.race_ui.worker.collect() else {
             return;
         };
         self.race_ui.message.clear();
         match done {
+            // A race that was ready just before, or whatever kept it from being.
+            Err(_) | Ok(Done::Setup { .. }) if cancelled => self.race_say(NOT_WANTED),
             Err(why) => self.race_say(why),
-            Ok(Done::Setup {
-                setup,
-                keep,
-                over_recording,
-            }) => {
+            Ok(Done::Setup { setup, keep }) => {
                 let unkept = match (&setup.challenge, self.race_store()) {
                     (Some(c), Some(store)) if keep => store.keep_challenge(c).err(),
                     _ => None,
                 };
                 self.race_reload();
-                // Not for a race that would be refused all the same.
-                let same = over_recording.is_some()
-                    && self.emu.lock().movie.recording_id() == over_recording;
-                if same && self.race_busy().refuses_a_race(true).is_none() {
-                    self.end_recording_for_race();
-                }
                 self.start_race(*setup);
                 if let Some(e) = unkept {
                     eprintln!("rustynes: {e}");
@@ -594,14 +613,13 @@ impl App {
     }
 
     /// Run `challenge`, rebuilding its start on the worker.
-    fn race_challenge(&mut self, challenge: Arc<Challenge>, over_recording: Option<u32>) {
+    fn race_challenge(&mut self, challenge: Arc<Challenge>) {
         let (rom, map) = (Arc::from(self.rom_bytes.as_slice()), self.race_map());
-        self.race_job(move || {
-            let setup = RaceSetup::for_challenge(rom, challenge, map)?;
+        self.race_job(move |wanted| {
+            let setup = RaceSetup::for_challenge_while(rom, challenge, map, wanted)?;
             Ok(Done::Setup {
                 setup: Box::new(setup),
                 keep: false,
-                over_recording,
             })
         });
     }
@@ -727,6 +745,10 @@ impl App {
                     None => self.race_say("There is no race to restart"),
                 }
             }
+            RaceRequest::CancelWork => {
+                self.race_ui.worker.cancel();
+                self.race_ui.message = "Cancelling...".to_string();
+            }
             RaceRequest::GhostOff => self.race_change_picture(EmuCore::race_ghost_off),
             RaceRequest::End => self.race_change_picture(EmuCore::race_end),
             RaceRequest::SaveLast => {
@@ -779,7 +801,10 @@ impl App {
                     Ok((seed, goal)) => {
                         let limit = self.race_limit();
                         let c = Challenge::from_seed(rom_sha, seed, goal, limit);
-                        self.race_challenge(Arc::new(c), None);
+                        match c.on_this_machine(&self.rom_bytes) {
+                            Ok(c) => self.race_challenge(Arc::new(c)),
+                            Err(e) => self.race_say(e),
+                        }
                     }
                     Err(e) => self.race_say(e),
                 }
@@ -787,17 +812,27 @@ impl App {
             RaceRequest::FromHere { goal } => match parse_goal(&goal) {
                 Ok(goal) => {
                     let limit = self.race_limit();
-                    let (challenge, recorded) = {
+                    let here = {
                         let mut emu = self.emu.lock();
-                        let recording = emu.movie.recording_snapshot();
-                        let challenge = emu
-                            .nes
-                            .as_mut()
-                            .map(|n| Challenge::from_here(n, recording.as_ref(), goal, limit));
-                        (challenge, emu.movie.recording_id())
+                        let EmuCore { nes, movie, .. } = &mut *emu;
+                        nes.as_mut().map(|nes| {
+                            let recording = movie
+                                .recording_leads_to(nes)
+                                .then(|| movie.recording_snapshot())
+                                .flatten();
+                            Here::of(nes, recording)
+                        })
                     };
-                    if let Some(c) = challenge {
-                        self.race_challenge(Arc::new(c), recorded);
+                    let Some(here) = here else { return };
+                    let (rom, map) = (Arc::from(self.rom_bytes.as_slice()), self.race_map());
+                    match RaceSetup::from_here(rom, here, goal, limit, map) {
+                        Ok(setup) => {
+                            if self.race_busy().refuses_a_race(true).is_none() {
+                                self.end_recording_for_race();
+                            }
+                            self.start_race(setup);
+                        }
+                        Err(e) => self.race_say(e),
                     }
                 }
                 Err(e) => self.race_say(e),
@@ -807,7 +842,7 @@ impl App {
                     return;
                 };
                 match store::load_challenge(&path) {
-                    Ok(c) => self.race_challenge(Arc::new(c), None),
+                    Ok(c) => self.race_challenge(Arc::new(c)),
                     Err(e) => self.race_say(format!("That challenge was refused: {e}")),
                 }
             }
@@ -831,7 +866,7 @@ impl App {
             }
             RaceRequest::RunKeptChallenge(i) => {
                 if let Some(c) = self.race_ui.challenges.get(i).cloned() {
-                    self.race_challenge(c, None);
+                    self.race_challenge(c);
                 }
             }
             #[cfg(feature = "race-online")]
@@ -919,6 +954,7 @@ impl App {
             challenge: challenge.as_ref().map(|c| describe(c)),
             unchecked_notice: u.waiting.is_some(),
             busy: u.worker.is_busy(),
+            can_cancel: u.worker.job.is_some() && !u.worker.is_cancelled(),
             message: u.message.clone(),
             #[cfg(feature = "race-online")]
             online: OnlineView {
@@ -996,7 +1032,6 @@ impl App {
             RaceSetup::for_challenge(rom, Arc::new(c), map).map(|s| Done::Setup {
                 setup: Box::new(s),
                 keep: true,
-                over_recording: None,
             })
         };
         match req {
@@ -1006,7 +1041,7 @@ impl App {
                     Ok(goal) => goal,
                     Err(e) => return self.race_say(e),
                 };
-                self.race_online_job(move || {
+                self.race_online_job(move |_| {
                     run(online::daily(&base, &rom_sha, &goal, limit)?, rom, map)
                 });
             }
@@ -1015,16 +1050,16 @@ impl App {
                     Ok(goal) => goal,
                     Err(e) => return self.race_say(e),
                 };
-                self.race_online_job(move || {
+                self.race_online_job(move |_| {
                     run(online::create(&base, &rom_sha, &goal, limit)?, rom, map)
                 });
             }
             OnlineRequest::Join(id) => {
-                self.race_online_job(move || run(online::join(&base, &rom_sha, &id)?, rom, map));
+                self.race_online_job(move |_| run(online::join(&base, &rom_sha, &id)?, rom, map));
             }
             OnlineRequest::Board => {
                 if let Some(c) = current {
-                    self.race_online_job(move || online::board(&base, &c).map(Done::Board));
+                    self.race_online_job(move |_| online::board(&base, &c).map(Done::Board));
                 }
             }
             OnlineRequest::Submit => {
@@ -1033,8 +1068,8 @@ impl App {
                 };
                 let name = self.config.race.display_name.clone();
                 let allowed = online::while_unchanged(&self.race_ui.online);
-                self.race_job(move || {
-                    online::submit(&base, &rom, &name, &r, &allowed)
+                self.race_job(move |wanted| {
+                    online::submit(&base, &rom, &name, &r, &|| allowed() && wanted())
                         .map(|()| Done::Said("Run sent".to_string()))
                 });
             }
@@ -1047,9 +1082,12 @@ impl App {
                 if let (Some(Ok(ghost)), true) = (checked, race) {
                     self.race_against_result(ghost);
                 } else if let Some(c) = current {
-                    let allowed = online::while_unchanged(&self.race_ui.online);
-                    self.race_online_job(move || {
-                        let run = online::checked_run(&base, &rom, &c, &entry, &allowed);
+                    self.race_online_job(move |wanted| {
+                        let run = online::checked_run(&base, &rom, &c, &entry, wanted);
+                        if !wanted() {
+                            // Not a verdict on the run.
+                            return Err(NOT_WANTED.to_string());
+                        }
                         Ok(Done::Checked {
                             challenge: c,
                             row,
@@ -1251,7 +1289,7 @@ mod tests {
         let (go, wait) = channel::<()>();
         let (woken, wake) = channel();
         let mut w = Worker::default();
-        let first = move || {
+        let first = move |_: &dyn Fn() -> bool| {
             let _ = wait.recv();
             Ok(1)
         };
@@ -1260,17 +1298,17 @@ mod tests {
             .expect("starts");
         w.forget();
         assert!(w.is_busy() && w.collect().is_none());
-        assert_eq!(w.start(|| Ok(2), || ()), Err(STILL_WORKING.to_string()));
+        assert_eq!(w.start(|_| Ok(2), || ()), Err(STILL_WORKING.to_string()));
         go.send(()).expect("sent");
         wake.recv().expect("woken");
         assert!(!w.is_busy(), "and its outcome is dropped");
-        w.start(|| Ok(3), move || woken.send(()).expect("heard"))
+        w.start(|_| Ok(3), move || woken.send(()).expect("heard"))
             .expect("starts");
         wake.recv().expect("woken");
         assert!(w.is_busy(), "not collected yet");
         assert_eq!(w.collect(), Some(Ok(3)));
         assert!(!w.is_busy());
-        w.start(|| panic!("as a fault in a replay would"), || ())
+        w.start(|_| panic!("as a fault in a replay would"), || ())
             .expect("starts");
         let failed = loop {
             if let Some(done) = w.collect() {
@@ -1279,6 +1317,40 @@ mod tests {
             std::thread::yield_now();
         };
         assert!(failed.is_err());
+    }
+
+    /// Work that is given up ends by itself, soon, and says what came of it. A job
+    /// forgotten with its game is given up too.
+    #[test]
+    fn work_that_is_cancelled_stops() {
+        let until_stopped = |wanted: &dyn Fn() -> bool| {
+            while wanted() {
+                std::thread::yield_now();
+            }
+            Err::<i32, _>(NOT_WANTED.to_string())
+        };
+        let mut w = Worker::default();
+        w.start(until_stopped, || ()).expect("starts");
+        assert!(!w.is_cancelled() && w.collect().is_none());
+        w.cancel();
+        assert!(w.is_cancelled());
+        let said = loop {
+            if let Some(done) = w.collect() {
+                break done;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(said, Err(NOT_WANTED.to_string()));
+        assert!(!w.is_cancelled(), "it is over");
+        while w.is_busy() {
+            std::thread::yield_now();
+        }
+        w.start(until_stopped, || ())
+            .expect("starts, not cancelled");
+        w.forget();
+        while w.is_busy() {
+            std::thread::yield_now();
+        }
     }
 
     /// Every request, in every state of the rest of the program: what would end
@@ -1308,6 +1380,7 @@ mod tests {
         #[allow(unused_mut)]
         let mut other = vec![
             RaceRequest::Open,
+            RaceRequest::CancelWork,
             RaceRequest::GhostOff,
             RaceRequest::End,
             RaceRequest::SaveLast,
