@@ -220,7 +220,8 @@ the frontend's unit tests cannot obtain the real config path at all
   lists every family, its tier and its evidence.
 - **Four-screen boards** (mappers 4, 99, 151, 206 and others with the header's
   mark) get the cartridge's other two nametables (v3.8.0; before, two of the four
-  screens mirrored the others).
+  screens mirrored the others). A cartridge whose header lacks the mark can be
+  given them by hand, since v3.8.2 on phones and in RetroArch too.
 - **Self-flashing homebrew boards** (GTROM, UNROM 512) emulate their SST39SF040
   flash chip, so games that save by rewriting their own ROM keep those saves.
 - **Battery saves** persist on desktop, Android and iOS, and in the browser
@@ -251,7 +252,8 @@ the frontend's unit tests cannot obtain the real config path at all
 - **RetroAchievements** on desktop, Android, iOS and the libretro core.
 - **Ghost racing** (desktop, v3.8.0): your best run, or a `.rnm` recorded with
   v3.7.4 or later, plays beside you on a second console, with its player drawn
-  translucently. It works offline, and keeps the fastest runs for each game, start
+  translucently once RustyNES knows who that is: from a ghost map, or by asking you
+  (**Find my character**, v3.8.2). It works offline, and keeps the fastest runs for each game, start
   and goal; same-seed challenges are files you give a friend, and daily challenges
   and shared races use our online service only if you turn it on. A listed time is
   a claim until **Check** has replayed it on your own copy of the game

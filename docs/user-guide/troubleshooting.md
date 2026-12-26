@@ -285,10 +285,19 @@ or movies (v3.8.0); one overwritten earlier is gone unless a save state holds it
 ## "The ghost does not show in a race"
 
 Ghost racing (**Tools → Ghost Race**, desktop only) draws the ghost into the
-picture you see. The composite NTSC filters and HD packs build the image
-from the console's own picture data, so the ghost does not appear under
-them: switch the filter off or unload the HD pack while racing. Without a ghost map for
-the game, every sprite of the ghost is drawn. FDS disks, NSF files and
+picture you see. There are three usual reasons why it is not there:
+
+- **The game has no ghost map** (v3.8.2). RustyNES then does not know which
+  sprites are the player, and draws none. Press **Find my character** in the
+  Ghost Race window, load a map, or tick **Show its whole screen**.
+- **A filter or an HD pack.** The Bisqwit NTSC filter, shaders that read the
+  console's colour numbers, and HD packs build the image from the console's own
+  picture data, so the ghost does not appear under them: switch the filter off or
+  unload the HD pack while racing. The window says so.
+- **The computer is busy.** A ghost picture that is late is left out, and the
+  ghost comes back when it has caught up.
+
+FDS disks, NSF files and
 Vs. DualSystem cabinets cannot be raced. See
 [`docs/ghost-racing.md`](../ghost-racing.md).
 
