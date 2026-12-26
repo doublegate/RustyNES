@@ -7550,6 +7550,7 @@ impl App {
         if !tas_cmds.is_empty() {
             self.apply_tas_commands(&tas_cmds);
         }
+        self.fire_tas_events();
 
         // Apply control commands (these `&mut self` methods re-lock the emu).
         // `writes_locked` is the same gate `emu.write` uses; SetInput honors it.
@@ -7562,6 +7563,23 @@ impl App {
         // source when locked; this re-checks `writes_locked` as defence in depth.
         for cmd in &clients {
             self.apply_script_client(cmd, writes_locked);
+        }
+    }
+
+    /// v3.8.2 (`T-LUA-TAS-EVENTS`) — tell the script what its commands and the
+    /// player's edits since the last frame did, outside the emulator lock.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    fn fire_tas_events(&mut self) {
+        let Some(dbg) = self.debugger.as_mut() else {
+            return;
+        };
+        let events = dbg
+            .tas_editor_mut()
+            .map(crate::tastudio::TasEditor::take_events);
+        if let (Some(engine), Some(events)) = (self.script.as_ref(), events)
+            && let Err(e) = crate::tastudio::script::fire(engine, events)
+        {
+            dbg.script_panel().set_error(e.to_string());
         }
     }
 
@@ -7983,6 +8001,14 @@ impl App {
                     }
                 }
                 self.script = Some(engine);
+                // What was edited before it ran is not its business.
+                if let Some(editor) = self
+                    .debugger
+                    .as_mut()
+                    .and_then(DebuggerOverlay::tas_editor_mut)
+                {
+                    editor.take_events();
+                }
                 // v1.7.0 "Forge" E1 — spawn the host-mediated IPC bridge that
                 // owns the `comm.*` connections (off the emu lock). The Lua
                 // sandbox never gets a socket; the host marshals plain values.

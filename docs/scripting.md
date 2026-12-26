@@ -457,9 +457,10 @@ end)
 
 ### `tastudio` analysis-canvas callbacks (B2)
 
-Annotate the piano-roll grid programmatically. The cell-query callbacks are
-**pure overlay** — they return a colour / text / icon the host paints, and can
-never mutate state. The event callbacks are observational.
+The event callbacks are observational: they are told what happened. The cell-query
+callbacks are meant to annotate the piano roll, as **pure overlay** that can never
+mutate state. **The desktop does not ask them yet**, so nothing they return is drawn
+(`T-LUA-TAS-CELLS`).
 
 | Call | Effect |
 |---|---|
@@ -467,8 +468,11 @@ never mutate state. The event callbacks are observational.
 | `tastudio:onqueryitemtext(fn)` | `fn(frame, column)` returns replacement cell text, or `nil`. |
 | `tastudio:onqueryitemicon(fn)` | `fn(frame, column)` returns an icon key, or `nil`. |
 | `tastudio:clearIconCache()` | Ask the host to drop its cached cell icons. |
-| `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is meant to fire when an edit invalidates the greenzone. The desktop does not fire it yet (`T-LUA-TAS-EVENTS`). |
-| `tastudio:onbranchload(fn)` | `fn(index)` is meant to fire when a branch loads. The desktop does not fire it yet (`T-LUA-TAS-EVENTS`). |
+| `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is called when an edit, a merge, a branch load or a project load makes cached states stale, with the first frame that lost its state. Several edits between two frames are one call, with the earliest. |
+| `tastudio:onbranchload(fn)` | `fn(index)` is called for each branch loaded, by the player or a script, with the number `tastudio:getbranches()` gives it. |
+
+Both are called with the next frame the game runs, after the script's own frame callback
+(v3.8.2; they were never called before).
 
 ### Full Lua parity (B3, Mesen2)
 
