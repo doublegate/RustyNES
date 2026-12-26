@@ -5,14 +5,42 @@
 //!
 //! - the **login state machine** (logged-out / logging-in / logged-in / error)
 //!   plus the login-dialog text buffers (username + password + token);
-//! - the **hardcore** flag (mirrored from the client so the UI + gating
-//!   predicate can read it without a `&mut`);
+//! - **hardcore**, as two facts: what the player wants, and whether it is in
+//!   force (see below);
 //! - the **unlock-toast queue** (transient HUD notifications) and the active
 //!   **leaderboard trackers** + rich-presence string the HUD renders;
 //! - the cached **achievement list** + **game summary** (refreshed when the
 //!   game loads / an achievement unlocks);
 //! - the **per-game progress** persistence bookkeeping (the loaded game's ROM
 //!   bytes hash → `<data_dir>/ra-progress/<sha>.rap`).
+//!
+//! # When hardcore is in force (v3.8.2)
+//!
+//! Hardcore protects unlocks, so it is for a player who can earn one. Wanting it
+//! ([`RaSession::hardcore_wanted`], the default) is not enough; the hosts' gates
+//! ask [`RaSession::hardcore_blocks`]:
+//!
+//! | login | in force |
+//! | --- | --- |
+//! | none | no |
+//! | under way, from a saved token | yes: it was there before the game |
+//! | under way, typed | no |
+//! | done | yes, once the host has reset the game |
+//! | done, the server out of reach | yes: the login stands and unlocks are queued |
+//! | done, and under way again for the same account | yes, until the answer |
+//! | done, and under way for another account | no: that is a log out and a log in |
+//! | refused, expired or unanswered | no |
+//! | ended by the player | no |
+//!
+//! `hardcore_blocks` is rcheevos' own flag, which it reads for every unlock it
+//! reports. While the gates are open an unlock is therefore a casual one,
+//! whatever a host does. The way in is two steps, because only the host can reset
+//! the console: [`RaSession::hardcore_due`] says that it should, and
+//! [`RaSession::start_hardcore`] that it is about to. A host that cannot reset
+//! yet (a recording, a netplay session) leaves the game casual.
+//!
+//! Until v3.8.2 the wish alone was the rule, so a player with no account could
+//! not load a state.
 //!
 //! This crate was extracted from the desktop frontend in v1.8.6 so the mobile
 //! bridge (`rustynes-mobile`) can drive the same session over `UniFFI`. It is
@@ -44,6 +72,7 @@
 pub mod hardcore;
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustynes_cheevos::{
@@ -58,6 +87,20 @@ pub use rustynes_cheevos::{
     RaGameSummary as GameSummary, RaLeaderboard as Leaderboard,
     RaScoreboardEntry as ScoreboardEntry, RaUser as User,
 };
+
+/// Where the completion of a login or of a game's load leaves its result for the
+/// next poll.
+type Answer = Arc<Mutex<Option<Result<(), String>>>>;
+
+/// A cell for the next answer, and the completion that fills it. Each request has
+/// its own, so a late answer is not taken for the next one's.
+fn answer() -> (Answer, impl FnOnce(Result<(), String>)) {
+    let cell = Answer::default();
+    let filled = Arc::clone(&cell);
+    (cell, move |result| {
+        *filled.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+    })
+}
 
 /// Compile-time proof that [`RaSession`] is `Send` (the whole reason the
 /// session was extracted into this crate): the mobile bridge moves it into a
@@ -84,12 +127,18 @@ pub struct RaConfig {
     pub username: String,
     /// The login **token** returned by a successful login (NOT the password).
     pub token: String,
-    /// Hardcore mode (no save-state load / rewind / cheats / RAM-watch).
+    /// The player wants hardcore mode (no save-state load / rewind / cheats /
+    /// RAM-watch). It needs a login to take effect.
     pub hardcore: bool,
 }
 
 /// How long a transient unlock / event toast stays on the HUD.
 const TOAST_TTL: Duration = Duration::from_secs(5);
+
+/// How long a login may go without an answer. Longer than the request's own 30 s
+/// timeout, which answers it in every ordinary case; this is for the request that
+/// is lost, or that waits behind others.
+const LOGIN_LIMIT: Duration = Duration::from_secs(35);
 
 /// Maximum number of toasts shown at once (oldest dropped beyond this).
 const MAX_TOASTS: usize = 6;
@@ -184,14 +233,28 @@ pub struct Trackers {
 }
 
 /// The `RetroAchievements` session, held by a host as `Option<RaSession>`.
+#[allow(clippy::struct_excessive_bools)] // independent facts, each read by itself
 pub struct RaSession {
     /// The safe rcheevos client.
     client: RaClient,
     /// Mirror of `client.get_hardcore_enabled()` so the UI + the gating
-    /// predicate can read it cheaply (kept in sync on every toggle).
+    /// predicate can read it cheaply: hardcore is in force.
     hardcore: bool,
+    /// The player wants hardcore (see the crate docs).
+    hardcore_wanted: bool,
+    /// Hardcore has ended since the host last asked
+    /// ([`Self::take_hardcore_lifted`]).
+    hardcore_lifted: bool,
     /// Login state machine.
     pub login: LoginState,
+    /// The login under way uses a saved token.
+    saved_login: bool,
+    /// The result of the login under way, once there is one.
+    login_answer: Answer,
+    /// The result of the last game load asked for, once there is one.
+    load_answer: Answer,
+    /// When the login under way began ([`LOGIN_LIMIT`]).
+    login_began: Option<Instant>,
     /// Login-dialog username buffer.
     pub username_input: String,
     /// Login-dialog password buffer (never persisted; only the returned token
@@ -219,6 +282,8 @@ pub struct RaSession {
     pub summary: RaGameSummary,
     /// `true` once a game has been (successfully) loaded into the client.
     pub game_loaded: bool,
+    /// The load asked for has been answered, with no achievements in it.
+    no_achievements: bool,
     /// SHA-256 of the loaded game's ROM bytes — the progress-sidecar key.
     game_sha256: Option<[u8; 32]>,
     /// Sidecar progress bytes loaded at `begin_load_game` time, pending until
@@ -232,20 +297,47 @@ pub struct RaSession {
 }
 
 impl RaSession {
-    /// Construct a session from the persisted config. Applies the configured
-    /// hardcore flag and unofficial-off default; does NOT begin a login (the
+    /// Construct a session from the persisted config. Remembers whether hardcore
+    /// is wanted and applies the unofficial-off default; does NOT begin a login (the
     /// caller drives [`Self::auto_login`] once, to keep `new` side-effect-free
     /// w.r.t. the network).
     #[must_use]
     pub fn new(config: &RaConfig) -> Self {
-        let mut client = RaClient::new();
-        client.set_hardcore_enabled(config.hardcore);
+        if cfg!(test) {
+            return Self::without_network(config);
+        }
+        Self::with_client(config, RaClient::new())
+    }
+
+    /// A session that can reach no server at all, which is what a test gets where
+    /// the program would talk to the real one.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn without_network(config: &RaConfig) -> Self {
+        Self::with_fetch(config, Box::new(|_| Err("no network in tests".into())))
+    }
+
+    /// A session whose server calls go to `fetch` instead of the network, for
+    /// the tests of this crate and of its hosts. No shipped path calls it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_fetch(config: &RaConfig, fetch: rustynes_cheevos::Fetch) -> Self {
+        Self::with_client(config, RaClient::with_fetch(fetch))
+    }
+
+    fn with_client(config: &RaConfig, mut client: RaClient) -> Self {
+        client.set_hardcore_enabled(false); // rcheevos starts with it on
         client.set_unofficial_enabled(false);
-        let hardcore = client.get_hardcore_enabled();
         Self {
             client,
-            hardcore,
+            hardcore: false,
+            hardcore_wanted: config.hardcore,
+            hardcore_lifted: false,
             login: LoginState::LoggedOut,
+            saved_login: false,
+            login_answer: Answer::default(),
+            load_answer: Answer::default(),
+            login_began: None,
             username_input: config.username.clone(),
             password_input: String::new(),
             toasts: Vec::new(),
@@ -258,21 +350,37 @@ impl RaSession {
             leaderboards: Vec::new(),
             summary: RaGameSummary::default(),
             game_loaded: false,
+            no_achievements: false,
             game_sha256: None,
             pending_progress: None,
             just_logged_in: false,
         }
     }
 
-    /// Whether hardcore mode is enabled (cheap mirror; no `&mut` needed).
+    /// Whether the player wants hardcore. For the settings control only: what is
+    /// refused is [`Self::hardcore_blocks`].
     #[must_use]
-    pub const fn hardcore(&self) -> bool {
-        self.hardcore
+    pub const fn hardcore_wanted(&self) -> bool {
+        self.hardcore_wanted
     }
 
-    /// The predicate the host's gating sites consult: when this session is
-    /// hardcore, the "soft" affordances (save-state load, rewind, cheats,
-    /// frame-advance, RAM-watch / memory editing) are refused.
+    /// Whether hardcore should be in force and is not: the host resets the game
+    /// and calls [`Self::start_hardcore`] as soon as it can.
+    #[must_use]
+    pub const fn hardcore_due(&self) -> bool {
+        self.hardcore_wanted
+            && !self.hardcore
+            && match self.login {
+                LoginState::LoggedIn => true,
+                LoginState::LoggingIn => self.saved_login,
+                LoginState::LoggedOut | LoginState::Error(_) => false,
+            }
+    }
+
+    /// The predicate the host's gating sites consult: while hardcore is in
+    /// force, the "soft" affordances (save-state load, rewind, cheats,
+    /// frame-advance, RAM-watch / memory editing) are refused. The crate docs
+    /// have the table.
     ///
     /// Save-state SAVE and Reset/PowerCycle are NOT gated by this (they stay
     /// allowed); only the loosely-cheating affordances are.
@@ -297,48 +405,100 @@ impl RaSession {
         self.client.can_pause()
     }
 
-    /// Toggle hardcore mode. rcheevos resets the active achievement session on
-    /// a hardcore change, so this also clears the cached lists; the caller is
-    /// responsible for any emulator reset the RA `Reset` event then requests.
-    ///
-    /// Returns `true` exactly when hardcore was OFF and is now ON. RA requires
-    /// that switching to hardcore mid-session "must result in a full reset of
-    /// the game" (compliance requirements, section B; section G makes it an
-    /// automatic rejection), so on `true` a host with a game running must
-    /// power-cycle the console, then call [`Self::reset`] (v3.4.0). Turning
-    /// hardcore off mid-session is allowed and needs nothing.
-    ///
-    /// v3.4.0 — turning hardcore on also drops a saved-progress blob still
-    /// waiting for its game to load (see [`Self::begin_load_game`]).
-    pub fn set_hardcore(&mut self, enabled: bool) -> bool {
-        let was = self.hardcore;
-        self.client.set_hardcore_enabled(enabled);
-        self.hardcore = self.client.get_hardcore_enabled();
-        if self.hardcore {
-            self.pending_progress = None;
+    /// Remember whether the player wants hardcore. `false` ends it at once,
+    /// which RA allows mid-session. `true` starts nothing: the host then asks
+    /// [`Self::hardcore_due`].
+    pub fn set_hardcore_wanted(&mut self, wanted: bool) {
+        self.hardcore_wanted = wanted;
+        if !wanted {
+            self.lift_hardcore();
         }
-        !was && self.hardcore
+    }
+
+    /// Put hardcore in force if it is due. Nothing else does.
+    ///
+    /// Returns `true` when it did. RA requires that switching to hardcore
+    /// mid-session "must result in a full reset of the game" (compliance
+    /// requirements, section B; section G makes it an automatic rejection), so
+    /// on `true` a host with a game running must power-cycle the console, then
+    /// call [`Self::reset`]. Until that call rcheevos evaluates nothing.
+    ///
+    /// Also drops a saved-progress blob still waiting for its game to load (see
+    /// [`Self::begin_load_game`]).
+    #[must_use]
+    pub fn start_hardcore(&mut self) -> bool {
+        if !self.hardcore_due() {
+            return false;
+        }
+        self.client.set_hardcore_enabled(true);
+        self.hardcore = self.client.get_hardcore_enabled();
+        self.pending_progress = None;
+        // With a game loaded rcheevos raises `Reset` here. The caller is about to
+        // do it; left in the queue, the event would reset the game again.
+        let _ = self.drain_events();
+        self.hardcore
+    }
+
+    fn lift_hardcore(&mut self) {
+        self.hardcore_lifted |= self.hardcore;
+        self.client.set_hardcore_enabled(false);
+        self.hardcore = self.client.get_hardcore_enabled();
+    }
+
+    /// Whether hardcore has ended since the last call, so that the host can give
+    /// back what it had taken away (the Game Genie codes).
+    #[must_use]
+    pub const fn take_hardcore_lifted(&mut self) -> bool {
+        core::mem::replace(&mut self.hardcore_lifted, false)
+    }
+
+    /// Show the player a line where the unlocks are shown.
+    pub fn notify(&mut self, detail: &str) {
+        self.push_toast("RetroAchievements", detail, false);
     }
 
     /// Begin a username + password login (the dialog "Login" button). On
     /// success the returned token is surfaced via `Self::user_token` for the
-    /// caller to persist.
+    /// caller to persist. Ignored while a login is under way, which rcheevos
+    /// refuses.
     pub fn begin_login_password(&mut self, username: &str, password: &str) {
-        self.login = LoginState::LoggingIn;
-        // The async completion only carries Ok/Err; the resolved login state +
-        // token are read back from `user_info()` during `poll` after success.
-        self.client
-            .begin_login_password(username, password, move |_res| {
-                // The outcome is reconciled in `poll` (which checks
-                // `user_info`); nothing thread-unsafe to do here.
-            });
+        if let Some(done) = self.expect_login(username, false) {
+            self.client.begin_login_password(username, password, done);
+        }
     }
 
-    /// Begin a token login (used by [`Self::auto_login`]).
+    /// Begin a token login (used by [`Self::auto_login`]). Ignored while a login
+    /// is under way. The token is a saved one, so hardcore may now be due.
     pub fn begin_login_token(&mut self, username: &str, token: &str) {
+        if let Some(done) = self.expect_login(username, true) {
+            self.client.begin_login_token(username, token, done);
+        }
+    }
+
+    /// Enter `LoggingIn` and return the completion that records the answer for
+    /// [`Self::reconcile_login`]; `None` while a login is under way.
+    ///
+    /// Another account than the one logged in is a log out first: hardcore ends
+    /// and the game's achievements, which are the first account's, are unloaded.
+    /// The new one's hardcore then takes a reset of its own.
+    fn expect_login(
+        &mut self,
+        username: &str,
+        saved: bool,
+    ) -> Option<impl FnOnce(Result<(), String>) + use<>> {
+        if self.login == LoginState::LoggingIn {
+            return None;
+        }
+        let other = |u: RaUser| !u.username.eq_ignore_ascii_case(username);
+        if self.client.user_info().is_some_and(other) {
+            self.logout();
+        }
         self.login = LoginState::LoggingIn;
-        self.client
-            .begin_login_token(username, token, move |_res| {});
+        self.login_began = Some(Instant::now());
+        self.saved_login = saved;
+        let (cell, done) = answer();
+        self.login_answer = cell;
+        Some(done)
     }
 
     /// Auto-login from config at startup if enabled and a token is saved.
@@ -352,10 +512,20 @@ impl RaSession {
         }
     }
 
-    /// Log out and clear the cached per-game state.
+    /// Log out and clear the cached per-game state. Ends hardcore; that it is
+    /// wanted is kept.
     pub fn logout(&mut self) {
+        self.end_login(LoginState::LoggedOut);
+    }
+
+    /// Leave nobody logged in, in `state`, with no game and no hardcore.
+    fn end_login(&mut self, state: LoginState) {
         self.client.logout();
-        self.login = LoginState::LoggedOut;
+        self.lift_hardcore();
+        self.login = state;
+        self.login_answer = Answer::default();
+        self.login_began = None;
+        self.saved_login = false;
         self.password_input.clear();
         self.clear_game_caches();
         self.game_loaded = false;
@@ -403,7 +573,39 @@ impl RaSession {
                 sidecar
             };
         self.clear_game_caches();
-        self.client.begin_load_game(rom, move |_res| {});
+        let (cell, done) = answer();
+        self.load_answer = cell;
+        self.no_achievements = false;
+        self.client.begin_load_game(rom, done);
+    }
+
+    /// Whether the client has no game and none is on its way: none was asked for, it
+    /// was refused (nobody was logged in), or a login that ended has unloaded it.
+    #[must_use]
+    pub fn needs_game(&self) -> bool {
+        self.game_sha256.is_none() || matches!(self.load_result(), Some(Err(_)))
+    }
+
+    fn load_result(&self) -> Option<Result<(), String>> {
+        self.load_answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// [`Self::begin_load_game`] for a game this session was given before and
+    /// [needs](Self::needs_game) again. Saved progress it has not used yet stays.
+    pub fn load_game_again(&mut self, rom: &[u8], sha256: [u8; 32]) {
+        let sidecar = self.pending_progress.take();
+        self.begin_load_game(rom, sha256, sidecar);
+    }
+
+    /// Whether a login or a game's load is under way, so that a host which runs no
+    /// frames (it is paused) has to go on polling with [`Self::idle`].
+    #[must_use]
+    pub fn waits_for_server(&self) -> bool {
+        let game = !self.game_loaded && !self.no_achievements && !self.needs_game();
+        self.login == LoginState::LoggingIn || game
     }
 
     /// Unload the current game (on ROM close).
@@ -497,24 +699,49 @@ impl RaSession {
 
     // --- internal ---------------------------------------------------------
 
-    /// Reconcile the login state machine against the client's actual user info
-    /// (the async completion only carries Ok/Err, so we read the resolved
-    /// state here after `poll_http_completions`).
+    /// Act on the answer to the login under way, once `poll_http_completions`
+    /// has delivered it. The user is read back from the client.
+    ///
+    /// Until v3.8.2 a failure was expected as a server-error event. rcheevos
+    /// raises none for a login, so a refused one stayed "Logging in" for good.
     fn reconcile_login(&mut self) {
-        if self.login == LoginState::LoggingIn
-            && let Some(u) = self.client.user_info()
-        {
-            self.login = LoginState::LoggedIn;
-            self.just_logged_in = true;
-            self.password_input.clear();
-            self.push_toast(
-                "RetroAchievements",
-                &format!("Logged in as {}", u.display_name),
-                false,
-            );
+        if self.login != LoginState::LoggingIn {
+            return;
         }
-        // If still no user_info, stay LoggingIn; a hard failure surfaces as
-        // a ServerError event handled in `drain_events`.
+        let answer = self
+            .login_answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        match (answer, self.client.user_info()) {
+            (None, _) => {
+                if self
+                    .login_began
+                    .is_some_and(|began| began.elapsed() >= LOGIN_LIMIT)
+                {
+                    self.fail_login("the server did not answer");
+                }
+            }
+            (Some(Ok(())), Some(u)) => {
+                self.login = LoginState::LoggedIn;
+                self.login_began = None;
+                self.saved_login = false;
+                self.just_logged_in = true;
+                self.password_input.clear();
+                self.notify(&format!("Logged in as {}", u.display_name));
+            }
+            (Some(Ok(())), None) => self.fail_login("the server named no user"),
+            (Some(Err(why)), _) => self.fail_login(&why),
+        }
+    }
+
+    fn fail_login(&mut self, why: &str) {
+        let was_hardcore = self.hardcore;
+        self.end_login(LoginState::Error(why.to_owned()));
+        self.push_toast("RetroAchievements login failed", why, true);
+        if was_hardcore {
+            self.notify("Hardcore mode is off: you are not logged in");
+        }
     }
 
     /// Once the async game-load completes, mark the game loaded, refresh the
@@ -527,7 +754,9 @@ impl RaSession {
         }
         let summary = self.client.user_game_summary();
         if summary.num_core_achievements == 0 && summary.num_unofficial_achievements == 0 {
-            return; // not loaded yet (or nothing to track).
+            // Not loaded yet, or, if the load has been answered, nothing to track.
+            self.no_achievements = self.load_result().is_some();
+            return;
         }
         self.game_loaded = true;
         self.refresh_lists();
@@ -651,9 +880,6 @@ impl RaSession {
                     self.push_toast("RetroAchievements", "Server reconnected", false);
                 }
                 RaEvent::ServerError { msg, .. } => {
-                    if self.login == LoginState::LoggingIn {
-                        self.login = LoginState::Error(msg.clone());
-                    }
                     self.push_toast("RA server error", &msg, true);
                 }
                 // Other: an event type the wrapper does not model in detail.
@@ -713,8 +939,60 @@ impl RaSession {
 }
 
 #[cfg(test)]
+mod fake_server;
+
+#[cfg(test)]
 mod tests {
+    use super::fake_server::{FakeServer, Login};
     use super::*;
+
+    fn session(server: &FakeServer, hardcore: bool) -> RaSession {
+        let server = server.clone();
+        RaSession::with_fetch(
+            &cfg(true, hardcore, "User", "ApiToken"),
+            Box::new(move |r| server.answer(r.url, r.post)),
+        )
+    }
+
+    /// Run frames, with `ram` at `$0000`, until `done`; panics after 10 s.
+    fn frames_until(s: &mut RaSession, ram: u8, mut done: impl FnMut(&RaSession) -> bool) {
+        let start = Instant::now();
+        loop {
+            let _ = s.do_frame(&mut |a| if a == 0 { ram } else { 0 });
+            if done(s) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{:?}", s.login);
+            std::thread::yield_now();
+        }
+    }
+
+    /// Without an account nothing can be unlocked, so nothing is refused, though
+    /// hardcore is wanted by default.
+    #[test]
+    fn hardcore_refuses_nothing_without_a_login() {
+        let mut s = session(&FakeServer::default(), true);
+        assert!(!s.hardcore_blocks());
+        s.begin_load_game(&[0u8; 16], [1u8; 32], None);
+        for _ in 0..20 {
+            let _ = s.do_frame(&mut |_| 0);
+            assert!(!s.hardcore_blocks());
+        }
+    }
+
+    /// A refused, expired or unanswered login ends. It used to stay "Logging in".
+    #[test]
+    fn a_login_that_fails_says_so() {
+        for offline in [false, true] {
+            let server = FakeServer::new(Login::Refuse);
+            server.set_offline(offline);
+            let mut s = session(&server, true);
+            s.begin_login_password("User", "dummy");
+            frames_until(&mut s, 0, |s| matches!(s.login, LoginState::Error(_)));
+            assert!(!s.hardcore_blocks());
+            assert!(s.toasts.iter().any(|t| t.is_error));
+        }
+    }
 
     fn cfg(enabled: bool, hardcore: bool, user: &str, token: &str) -> RaConfig {
         RaConfig {
@@ -725,27 +1003,275 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hardcore_blocks_mirrors_flag() {
-        let mut s = RaSession::new(&cfg(false, true, "", ""));
-        assert!(s.hardcore());
-        assert!(s.hardcore_blocks());
-        s.set_hardcore(false);
-        assert!(!s.hardcore());
-        assert!(!s.hardcore_blocks());
-        s.set_hardcore(true);
-        assert!(s.hardcore_blocks());
+    /// Logged in, hardcore wanted or not, and nothing started.
+    fn logged_in(server: &FakeServer, hardcore: bool) -> RaSession {
+        let mut s = session(server, hardcore);
+        s.begin_login_password("User", "dummy");
+        frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
+        s
     }
 
-    /// v3.4.0 — `set_hardcore` reports the OFF -> ON transition (the one RA
-    /// requires a full reset for) and nothing else.
+    /// `start_hardcore` reports the switch on (the one RA requires a full reset
+    /// for) and nothing else, and only for a player who is logged in.
     #[test]
-    fn set_hardcore_reports_only_the_switch_on() {
-        let mut s = RaSession::new(&cfg(false, false, "", ""));
-        assert!(s.set_hardcore(true), "off -> on");
-        assert!(!s.set_hardcore(true), "on -> on");
-        assert!(!s.set_hardcore(false), "on -> off");
-        assert!(!s.set_hardcore(false), "off -> off");
+    fn start_hardcore_reports_only_the_switch_on() {
+        let mut out = session(&FakeServer::default(), true);
+        assert!(!out.hardcore_due() && !out.start_hardcore(), "no login");
+
+        let mut s = logged_in(&FakeServer::default(), false);
+        assert!(!s.hardcore_due() && !s.start_hardcore(), "not wanted");
+        s.set_hardcore_wanted(true);
+        assert!(s.hardcore_due() && !s.hardcore_blocks(), "due, not started");
+        assert!(s.start_hardcore() && s.hardcore_blocks());
+        assert!(!s.hardcore_due() && !s.start_hardcore(), "already on");
+        s.set_hardcore_wanted(false);
+        assert!(!s.hardcore_blocks(), "ended at once");
+        assert!(s.take_hardcore_lifted() && !s.take_hardcore_lifted());
+    }
+
+    /// A saved login counts while it is tried, a typed one when it is accepted.
+    #[test]
+    fn only_a_saved_login_counts_before_its_answer() {
+        let server = FakeServer::new(Login::Hold);
+        let mut typed = session(&server, true);
+        typed.begin_login_password("User", "dummy");
+        assert!(!typed.hardcore_due());
+        let mut saved = session(&server, true);
+        assert!(saved.auto_login(&cfg(true, true, "User", "ApiToken")));
+        assert!(saved.start_hardcore() && saved.hardcore_blocks());
+
+        server.set_login(Login::Accept);
+        frames_until(&mut typed, 0, RaSession::hardcore_due);
+        assert!(!typed.hardcore_blocks(), "the host has not reset yet");
+        frames_until(&mut saved, 0, |s| s.login == LoginState::LoggedIn);
+        assert!(saved.hardcore_blocks() && !saved.hardcore_due(), "no reset");
+    }
+
+    /// A saved login that is refused, or never answered, lifts hardcore.
+    #[test]
+    fn a_saved_login_that_fails_lifts_hardcore() {
+        for offline in [false, true] {
+            let server = FakeServer::new(Login::Refuse);
+            server.set_offline(offline);
+            let mut s = session(&server, true);
+            s.auto_login(&cfg(true, true, "User", "ApiToken"));
+            assert!(s.start_hardcore());
+            frames_until(&mut s, 0, |s| matches!(s.login, LoginState::Error(_)));
+            assert!(!s.hardcore_blocks() && !s.hardcore_due());
+            assert!(s.take_hardcore_lifted() && s.hardcore_wanted());
+        }
+    }
+
+    /// Losing the server is not logging out.
+    #[test]
+    fn a_lost_connection_keeps_hardcore() {
+        let server = FakeServer::default();
+        let mut s = logged_in(&server, true);
+        s.begin_load_game(&nrom(), [1u8; 32], None);
+        assert!(s.start_hardcore());
+        s.reset(&mut |_| 0);
+        frames_until(&mut s, 0, |s| s.game_loaded);
+        frames(&mut s, 0, 10);
+        server.set_offline(true);
+        frames_until(&mut s, 1, |s| {
+            s.toasts.iter().any(|t| t.detail == "Server disconnected")
+        });
+        assert_eq!(s.login, LoginState::LoggedIn);
+        assert!(s.hardcore_blocks());
+        server.set_offline(false);
+        frames_until(&mut s, 1, |_| !server.awards().is_empty());
+        assert_eq!(server.awards(), [true]);
+    }
+
+    #[test]
+    fn logging_out_ends_hardcore_and_keeps_the_wish() {
+        let mut s = logged_in(&FakeServer::default(), true);
+        assert!(s.start_hardcore());
+        s.logout();
+        assert!(!s.hardcore_blocks() && !s.hardcore_due() && s.hardcore_wanted());
+        assert!(s.take_hardcore_lifted());
+    }
+
+    /// The integrity rule: an unlock is a hardcore one only when hardcore was
+    /// started, and rcheevos evaluates nothing between that and the host's reset.
+    #[test]
+    fn a_casual_game_never_reports_a_hardcore_unlock() {
+        // Due, and never started, as when the host has to wait: casual.
+        let server = FakeServer::default();
+        let mut s = logged_in(&server, true);
+        s.begin_load_game(&nrom(), [1u8; 32], None);
+        frames_until(&mut s, 0, |s| s.game_loaded);
+        assert!(s.hardcore_due());
+        frames(&mut s, 0, 10);
+        frames_until(&mut s, 1, |_| !server.awards().is_empty());
+        assert_eq!(server.awards(), [false]);
+
+        // Started over a running game: nothing until the reset.
+        let server = FakeServer::default();
+        let mut s = logged_in(&server, true);
+        s.begin_load_game(&nrom(), [1u8; 32], None);
+        frames_until(&mut s, 0, |s| s.game_loaded);
+        frames(&mut s, 0, 10);
+        assert!(s.start_hardcore());
+        frames(&mut s, 1, 30);
+        assert!(server.awards().is_empty(), "before the reset");
+        s.reset(&mut |_| 0);
+        frames(&mut s, 0, 10);
+        frames_until(&mut s, 1, |_| !server.awards().is_empty());
+        assert_eq!(server.awards(), [true]);
+    }
+
+    /// The host resets when it starts hardcore. The event rcheevos raises for the
+    /// same reset must not ask for a second one.
+    #[test]
+    fn starting_hardcore_asks_for_one_reset() {
+        let mut s = logged_in(&FakeServer::default(), true);
+        s.begin_load_game(&nrom(), [1u8; 32], None);
+        frames_until(&mut s, 0, |s| s.game_loaded);
+        assert!(s.start_hardcore());
+        s.reset(&mut |_| 0);
+        for _ in 0..10 {
+            assert!(!s.do_frame(&mut |_| 0));
+        }
+    }
+
+    /// Another account does not take over the game the first one was playing: it is
+    /// a log out and a log in, so the host has to reset the game again. The same
+    /// account goes on.
+    #[test]
+    fn another_account_does_not_inherit_the_game() {
+        for (name, same) in [("user", true), ("Other", false)] {
+            let mut s = logged_in(&FakeServer::default(), true);
+            s.begin_load_game(&nrom(), [1u8; 32], None);
+            frames_until(&mut s, 0, |s| s.game_loaded);
+            assert!(s.start_hardcore());
+            s.reset(&mut |_| 0);
+            s.begin_login_password(name, "dummy");
+            assert_eq!(s.hardcore_blocks(), same, "{name}: while it is tried");
+            frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
+            assert!(s.user_info().unwrap().username.eq_ignore_ascii_case(name));
+            assert_eq!((s.hardcore_blocks(), s.hardcore_due()), (same, !same));
+            assert_eq!(s.game_loaded, same, "{name}: the first one's unlocks");
+        }
+    }
+
+    /// A login whose answer never comes (a lost request, a completion that is
+    /// never called) ends by itself, and another can be made.
+    #[test]
+    fn a_login_without_an_answer_ends() {
+        let server = FakeServer::new(Login::Hold);
+        let mut s = session(&server, true);
+        s.begin_login_token("User", "ApiToken");
+        assert!(s.start_hardcore());
+        let _ = s.do_frame(&mut |_| 0);
+        assert_eq!(s.login, LoginState::LoggingIn, "in time");
+        s.login_began = Instant::now().checked_sub(LOGIN_LIMIT);
+        let _ = s.do_frame(&mut |_| 0);
+        assert!(matches!(s.login, LoginState::Error(_)));
+        assert!(!s.hardcore_blocks());
+        server.set_login(Login::Accept);
+        s.begin_login_password("User", "dummy");
+        frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
+    }
+
+    /// The answer to a login that was given up is not the next one's.
+    #[test]
+    fn a_login_given_up_does_not_answer_for_the_next() {
+        let server = FakeServer::new(Login::Hold);
+        let mut s = session(&server, true);
+        s.begin_login_token("User", "ApiToken");
+        let first = Arc::clone(&s.login_answer);
+        s.begin_login_token("User", "ApiToken");
+        assert!(Arc::ptr_eq(&first, &s.login_answer), "one at a time");
+        s.logout();
+        *first.lock().unwrap() = Some(Err("late".into()));
+        assert_eq!(s.login, LoginState::LoggedOut);
+        let _ = s.do_frame(&mut |_| 0);
+        assert_eq!(s.login, LoginState::LoggedOut);
+        server.set_login(Login::Accept);
+    }
+
+    /// A login that was given up, and is answered only after the next one has begun,
+    /// neither ends that one nor puts its own user in: rcheevos has one login state
+    /// for both.
+    #[test]
+    fn a_late_answer_leaves_the_next_login_alone() {
+        for late in [Login::Refuse, Login::Accept] {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (first, second) = (FakeServer::new(late), FakeServer::default());
+            let mut slow = Some(wait);
+            let mut s = RaSession::with_fetch(
+                &cfg(true, false, "", ""),
+                Box::new(move |r| {
+                    if let Some(wait) = slow.take() {
+                        let _ = wait.recv_timeout(Duration::from_secs(20));
+                        return first.answer(r.url, r.post);
+                    }
+                    second.answer(r.url, r.post)
+                }),
+            );
+            s.begin_login_password("Old", "dummy");
+            s.login_began = Instant::now().checked_sub(LOGIN_LIMIT);
+            let _ = s.do_frame(&mut |_| 0);
+            assert!(matches!(s.login, LoginState::Error(_)), "given up");
+            s.begin_login_password("New", "dummy");
+            go.send(()).unwrap();
+            frames_until(&mut s, 0, |s| {
+                let user = s.user_info().map(|u| u.username);
+                assert_ne!(user.as_deref(), Some("Old"), "{late:?}");
+                s.login != LoginState::LoggingIn
+            });
+            assert_eq!(s.login, LoginState::LoggedIn, "{late:?}");
+        }
+    }
+
+    /// A game asked for before a login is asked for again after it, if the login
+    /// state has lost it since, and only then. Its saved progress is not lost.
+    #[test]
+    fn a_game_lost_with_a_login_is_loaded_after_the_next() {
+        let server = FakeServer::new(Login::Refuse);
+        let mut s = session(&server, false);
+        s.begin_load_game(&nrom(), [1; 32], None);
+        assert!(s.needs_game(), "nobody was logged in");
+        s.begin_login_token("User", "expired");
+        s.begin_load_game(&nrom(), [1; 32], Some(vec![7]));
+        assert!(!s.needs_game(), "it waits for the login");
+        frames_until(&mut s, 0, |s| matches!(s.login, LoginState::Error(_)));
+        assert!(s.needs_game(), "the login failed");
+        server.set_login(Login::Accept);
+        s.begin_login_password("User", "dummy");
+        frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
+        assert!(s.needs_game());
+        s.load_game_again(&nrom(), [1; 32]);
+        assert!(!s.needs_game());
+        assert_eq!(s.pending_progress.as_deref(), Some(&[7u8][..]));
+        assert!(s.waits_for_server());
+        frames_until(&mut s, 0, |s| s.game_loaded);
+        assert!(!s.needs_game() && !s.waits_for_server());
+    }
+
+    /// A game without achievements is an answer too: a paused host stops polling.
+    #[test]
+    fn a_game_without_achievements_is_not_waited_for() {
+        let server = FakeServer::default();
+        server.drop_achievements();
+        let mut s = logged_in(&server, false);
+        s.begin_load_game(&nrom(), [1; 32], None);
+        assert!(s.waits_for_server());
+        frames_until(&mut s, 0, |s| !s.waits_for_server());
+        assert!(!s.game_loaded && !s.needs_game());
+    }
+
+    fn nrom() -> Vec<u8> {
+        let mut rom = vec![0u8; 16 + 0x4000];
+        rom[..5].copy_from_slice(b"NES\x1a\x01");
+        rom
+    }
+
+    fn frames(s: &mut RaSession, ram: u8, n: u32) {
+        for _ in 0..n {
+            let _ = s.do_frame(&mut |a| if a == 0 { ram } else { 0 });
+        }
     }
 
     /// v3.4.0 — saved achievement progress is not restored in hardcore (a
@@ -754,15 +1280,13 @@ mod tests {
     #[test]
     fn hardcore_never_restores_saved_progress() {
         let blob = Some(vec![1, 2, 3]);
-        let mut casual = RaSession::new(&cfg(false, false, "", ""));
-        casual.begin_load_game(&[0u8; 16], [1u8; 32], blob.clone());
-        assert_eq!(casual.pending_progress, blob, "casual keeps it");
-        casual.set_hardcore(true);
-        assert_eq!(casual.pending_progress, None, "switching on drops it");
-
-        let mut hc = RaSession::new(&cfg(false, true, "", ""));
-        hc.begin_load_game(&[0u8; 16], [1u8; 32], blob);
-        assert_eq!(hc.pending_progress, None, "hardcore never queues it");
+        let mut s = logged_in(&FakeServer::default(), true);
+        s.begin_load_game(&[0u8; 16], [1u8; 32], blob.clone());
+        assert_eq!(s.pending_progress, blob, "casual keeps it");
+        assert!(s.start_hardcore());
+        assert_eq!(s.pending_progress, None, "switching on drops it");
+        s.begin_load_game(&[0u8; 16], [1u8; 32], blob);
+        assert_eq!(s.pending_progress, None, "hardcore never queues it");
     }
 
     #[test]
@@ -777,7 +1301,7 @@ mod tests {
         assert!(!s.auto_login(&cfg(true, true, "bob", "")));
 
         // Enabled + user + token → login started.
-        let mut s = RaSession::new(&cfg(true, true, "bob", "tok"));
+        let mut s = session(&FakeServer::default(), true);
         assert!(s.auto_login(&cfg(true, true, "bob", "tok")));
         assert_eq!(s.login, LoginState::LoggingIn);
     }
@@ -814,7 +1338,7 @@ mod tests {
     #[test]
     fn can_pause_unblocked_in_softcore() {
         let mut s = RaSession::new(&cfg(false, false, "", ""));
-        assert!(!s.hardcore());
+        assert!(!s.hardcore_blocks());
         assert_eq!(s.can_pause(), (true, 0));
     }
 

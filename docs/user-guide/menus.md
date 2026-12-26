@@ -103,7 +103,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 
 | Item | Key | Notes |
 |------|-----|-------|
-| Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel |
+| Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel. During a movie, netplay or `TAStudio`, a change to a Game Genie code takes effect when it ends. RAM cheats are off during a movie or netplay; in `TAStudio` they stay on while the game runs, and a change to them takes effect at once |
 | Movies & Recording ▸ | `F6` / `F7` / `F8` | Record / Play / Branch a TAS movie; import & export `.fm2` / `.bk2` and `.srt` subtitles; TAStudio; Replay / TAS; Record A/V…; Export Last 30s (`.rnm`) |
 | Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race, Turn Ghost Off, End Run, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
 | Audio ▸ | | NSF Player (NSF / NSFe playback), Audio Mixer (per-channel balance, scopes, VU) |
@@ -112,7 +112,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 | Analysis ▸ | | Latency Oracle, Pixel Provenance, Audio Provenance (what wrote each APU register, and the per-CPU-cycle mix trace), RAM Atlas, Divergence Lens, BasicBot — see [Analysis tools](./analysis-tools.md) |
 | HD Pack ▸ | | Load / unload an HD pack, Pixel Inspector, Build HD Pack (native, opt-in feature) |
 | Netplay… | | Host or join a rollback session (native only). Since v3.7.0 the panel can also publish a match to the hosted relay, so spectators can watch from any point by match ID. It also has an opt-in desync report, which both peers must enable, naming the frame and byte where the two consoles first differed ([`netplay-session.md`](../netplay-session.md)) |
-| RetroAchievements… | | Login, achievements, leaderboards (native only, opt-in feature) |
+| RetroAchievements… | | Login, achievements, leaderboards, and hardcore mode, which takes a login to be on ([what it blocks](./troubleshooting.md)) (native only, opt-in feature) |
 
 Netplay and RetroAchievements sit below a separator at the top level rather than
 in a submenu: they change what the *session* is, rather than being a tool you

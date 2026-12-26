@@ -428,6 +428,7 @@ catalog! {
     CheatErrBadValue => "invalid hex value '{0}'", Some("valor hexadecimal no válido '{0}'");
     CheatErrBadCompare => "invalid hex compare '{0}'", Some("comparación hexadecimal no válida '{0}'");
     CheatNotSaved => "cheats not saved: {0}", Some("trucos no guardados: {0}");
+    CheatsHeld => "A movie, netplay or TAStudio is using the game. Game Genie changes take effect when it ends. RAM cheats are off during a movie or netplay, and stay on in TAStudio.", Some("Una película, el juego en red o TAStudio está usando el juego. Los cambios de Game Genie se aplicarán cuando termine. Los trucos de RAM no actúan durante una película o el juego en red, y siguen activos en TAStudio.");
 
     // ----- Input bindings panel (debugger/input_rebind_panel.rs) -----
     RebindTitle => "Input bindings", Some("Asignación de controles");

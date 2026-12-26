@@ -19,9 +19,12 @@
 //! stack [`rc_api_server_response_t`] that borrows the response bytes for the
 //! duration of the call.
 //!
-//! The `rc_client` callback pointer + `callback_data` are carried as `usize` (raw
-//! pointer bits) so the job is `Send`; they are only ever dereferenced back on
-//! the main thread in `poll_completions`.
+//! The `rc_client` callback pointer + `callback_data` stay with the transport, on
+//! the main thread, under the request's number; the worker sees the number only.
+//! So a request can be [given up](HttpTransport::give_up): rcheevos is told at
+//! once that it failed, and a later answer finds nobody waiting. `rc_client` needs
+//! that for a login. It has one login state, so the answer to an abandoned login
+//! would be taken for the next one's (v3.8.2).
 //!
 //! ## Offline unlocks (v3.4.0, `T-RA-HARDCORE`)
 //!
@@ -49,6 +52,8 @@
 //! shipped build, a scripted fake server in the tests (the HTTP seam the
 //! end-to-end retry test drives).
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::os::raw::c_void;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
@@ -57,19 +62,28 @@ use crate::ffi;
 
 /// A queued HTTP request handed off to the worker thread.
 struct HttpJob {
+    /// Its key in [`HttpTransport::waiting`].
+    id: u64,
     url: String,
     /// `Some` => POST with this body, `None` => GET.
     post: Option<Vec<u8>>,
     content_type: String,
-    /// `rc_client_server_callback_t` as raw bits (invoked on the main thread).
-    callback: usize,
-    /// rcheevos `callback_data` as raw bits.
-    callback_data: usize,
 }
 
-// SAFETY: the `callback`/`callback_data` pointer bits are inert on the worker;
-// they are only turned back into pointers and invoked on the main thread.
-unsafe impl Send for HttpJob {}
+/// Whom to give the answer to a request: rcheevos' completion callback and its
+/// `callback_data`. Stays on the driving thread; the worker knows a request by its
+/// number only.
+#[derive(Clone, Copy)]
+struct Waiting {
+    /// NULL is allowed, and then nobody is told.
+    callback: ffi::rc_client_server_callback_t,
+    callback_data: *mut c_void,
+}
+
+// SAFETY: `callback_data` is never dereferenced here, only given back to rcheevos,
+// once, by the thread that drives the client. It may move with the client it belongs
+// to, whose own `Send` (`RaClient`) states why that is sound.
+unsafe impl Send for Waiting {}
 
 /// One request as the [`Fetch`] sees it.
 pub struct Request<'a> {
@@ -88,25 +102,31 @@ pub type Fetch = Box<dyn FnMut(&Request<'_>) -> Result<(Vec<u8>, i32), String> +
 
 /// A completed HTTP exchange ready to be delivered to rcheevos.
 struct HttpCompletion {
+    id: u64,
     body: Vec<u8>,
     http_status_code: i32,
-    callback: usize,
-    callback_data: usize,
 }
-
-// SAFETY: as above, the pointer bits are only used on the main thread.
-unsafe impl Send for HttpCompletion {}
 
 /// Owns the worker thread and the channels bridging it to the main thread.
 pub struct HttpTransport {
     job_tx: Option<Sender<HttpJob>>,
     completion_rx: Receiver<HttpCompletion>,
     worker: Option<JoinHandle<()>>,
+    /// The number of the next request.
+    next_id: Cell<u64>,
+    /// The requests rcheevos has had no answer to. Each is taken out when it is
+    /// answered, so none is answered twice.
+    waiting: RefCell<HashMap<u64, Waiting>>,
 }
 
 impl HttpTransport {
     /// Spawn the worker thread with a fresh `ureq::Agent`.
     pub(crate) fn new() -> Self {
+        // A test here never reaches the real server. The other crates' tests link
+        // this one as it ships, so each has its own guard where it makes a session.
+        if cfg!(test) {
+            return Self::with_fetch(Box::new(|_| Err("no network in tests".into())));
+        }
         Self::with_fetch(ureq_fetch())
     }
 
@@ -125,11 +145,28 @@ impl HttpTransport {
             job_tx: Some(job_tx),
             completion_rx,
             worker: Some(worker),
+            next_id: Cell::new(0),
+            waiting: RefCell::default(),
         }
     }
 
-    /// Enqueue a job (called from the `server_call` trampoline).
-    fn enqueue(&self, job: HttpJob) {
+    /// The number the next request will get. Those a call into rcheevos makes are
+    /// the ones from what this was before it.
+    pub(crate) const fn next_id(&self) -> u64 {
+        self.next_id.get()
+    }
+
+    /// Enqueue a request (called from the `server_call` trampoline).
+    fn enqueue(&self, url: String, post: Option<Vec<u8>>, content_type: String, who: Waiting) {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        self.waiting.borrow_mut().insert(id, who);
+        let job = HttpJob {
+            id,
+            url,
+            post,
+            content_type,
+        };
         if let Some(tx) = &self.job_tx {
             // If the worker is gone, drop the job: rcheevos will time the
             // request out on its own (we simply never call the completion).
@@ -141,48 +178,45 @@ impl HttpTransport {
     /// current (main) thread.
     pub(crate) fn poll_completions(&self) {
         while let Ok(done) = self.completion_rx.try_recv() {
-            // Rebuild the C callback pointer + data from the carried bits.
-            let cb: ffi::rc_client_server_callback_t = {
-                // rcheevos may pass a NULL completion callback; the trampoline
-                // carried it as 0 (v3.2.0, the callback type is an `Option`),
-                // and it is skipped below instead of called.
-                if done.callback == 0 {
-                    None
-                } else {
-                    // SAFETY: a non-zero `done.callback` is the bits of the exact
-                    // non-null `extern "C" fn` rcheevos handed the trampoline
-                    // (`server_call_trampoline`), so transmuting them back yields
-                    // that pointer; it is invoked here, on the main thread.
-                    unsafe {
-                        std::mem::transmute::<usize, ffi::rc_client_server_callback_t>(
-                            done.callback,
-                        )
-                    }
-                }
-            };
-            let callback_data = done.callback_data as *mut c_void;
-
-            // rcheevos may look at the first byte of a body whose length is 0
-            // (v12.5.0 does, for every reply), and the pointer of an empty `Vec`
-            // is dangling: an empty reply crashed the process until v3.8.2. Hand
-            // it an empty C string instead.
-            let body = if done.body.is_empty() {
-                c"".as_ptr()
-            } else {
-                done.body.as_ptr().cast::<std::os::raw::c_char>()
-            };
-            let response = ffi::rc_api_server_response_t {
-                body,
-                body_length: done.body.len(),
-                http_status_code: done.http_status_code,
-            };
-            // SAFETY: `cb` is a valid rcheevos completion callback; `response`
-            // points at `done.body`, which outlives this call, or at a static
-            // empty string.
-            if let Some(cb_fn) = cb {
-                cb_fn(&raw const response, callback_data);
-            }
+            self.answer(done.id, &done.body, done.http_status_code);
         }
+    }
+
+    /// Answer request `id` now, as failed, if it has had no answer yet. What the
+    /// server says to it later is dropped.
+    pub(crate) fn give_up(&self, id: u64) {
+        let why = b"given up";
+        self.answer(id, why, ffi::RC_API_SERVER_RESPONSE_CLIENT_ERROR);
+    }
+
+    /// Invoke the callback of request `id`, unless it has been invoked.
+    fn answer(&self, id: u64, body: &[u8], http_status_code: i32) {
+        // Not borrowed during the call, which may make the next request.
+        let who = self.waiting.borrow_mut().remove(&id);
+        // rcheevos may pass a NULL completion callback.
+        let Some((callback, callback_data)) =
+            who.and_then(|w| w.callback.map(|f| (f, w.callback_data)))
+        else {
+            return;
+        };
+        // rcheevos may look at the first byte of a body whose length is 0
+        // (v12.5.0 does, for every reply), and the pointer of an empty slice
+        // may dangle: an empty reply crashed the process until v3.8.2. Hand
+        // it an empty C string instead.
+        let start = if body.is_empty() {
+            c"".as_ptr()
+        } else {
+            body.as_ptr().cast::<std::os::raw::c_char>()
+        };
+        let response = ffi::rc_api_server_response_t {
+            body: start,
+            body_length: body.len(),
+            http_status_code,
+        };
+        // The callback and its data are as rcheevos gave them, used once, as it
+        // expects; `response` points at `body`, which outlives this call, or at a
+        // static empty string.
+        callback(&raw const response, callback_data);
     }
 }
 
@@ -418,10 +452,9 @@ fn worker_loop(
     while let Ok(job) = job_rx.recv() {
         let (body, status) = perform(&mut fetch, &job);
         let _ = completion_tx.send(HttpCompletion {
+            id: job.id,
             body,
             http_status_code: status,
-            callback: job.callback,
-            callback_data: job.callback_data,
         });
     }
 }
@@ -496,18 +529,11 @@ pub extern "C" fn server_call_trampoline(
             Some(cstr.to_bytes().to_vec())
         };
 
-        let cb_bits = callback.map_or(0, |f| f as usize);
-        let data_bits = callback_data as usize;
-
-        crate::client::with_transport(|t| {
-            t.enqueue(HttpJob {
-                url,
-                post,
-                content_type,
-                callback: cb_bits,
-                callback_data: data_bits,
-            });
-        });
+        let who = Waiting {
+            callback,
+            callback_data,
+        };
+        crate::client::with_transport(|t| t.enqueue(url, post, content_type, who));
     });
 }
 

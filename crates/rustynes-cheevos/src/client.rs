@@ -313,6 +313,8 @@ impl std::fmt::Debug for RaUser {
 pub struct RaClient {
     raw: *mut ffi::rc_client_t,
     transport: HttpTransport,
+    /// The request of the last login begun. Harmless once it has been answered.
+    login_request: Option<u64>,
     // Make the type !Send + !Sync explicitly.
     _not_send: std::marker::PhantomData<*const ()>,
 }
@@ -350,8 +352,13 @@ impl RaClient {
 
     /// A client whose server calls go to `fetch` instead of the network: the
     /// HTTP seam the end-to-end tests drive with a scripted fake server.
-    #[cfg(test)]
-    pub(crate) fn with_fetch(fetch: http::Fetch) -> Self {
+    ///
+    /// Public but hidden: the tests of `rustynes-ra`, the desktop and the mobile
+    /// bridge use it too, and a crate cannot see another's `cfg(test)`. No
+    /// shipped path calls it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_fetch(fetch: http::Fetch) -> Self {
         Self::with_transport(HttpTransport::with_fetch(fetch))
     }
 
@@ -388,6 +395,7 @@ impl RaClient {
         Self {
             raw,
             transport,
+            login_request: None,
             _not_send: std::marker::PhantomData,
         }
     }
@@ -696,6 +704,7 @@ impl RaClient {
         let user = CString::new(username).unwrap_or_default();
         let pass = CString::new(password).unwrap_or_default();
         let userdata = box_completion(on_done);
+        let first = self.transport.next_id();
         let _t = TransportGuard::new(&self.transport);
         // SAFETY: valid client; strings valid for the call (rcheevos copies
         // what it needs); `userdata` is consumed by completion_trampoline.
@@ -708,6 +717,15 @@ impl RaClient {
                 userdata,
             );
         }
+        self.note_login_request(first);
+    }
+
+    /// Remember the request a login has just made, if it made one: the first since
+    /// `first`.
+    const fn note_login_request(&mut self, first: u64) {
+        if self.transport.next_id() > first {
+            self.login_request = Some(first);
+        }
     }
 
     /// Begin an asynchronous token login.
@@ -718,6 +736,7 @@ impl RaClient {
         let user = CString::new(username).unwrap_or_default();
         let tok = CString::new(token).unwrap_or_default();
         let userdata = box_completion(on_done);
+        let first = self.transport.next_id();
         let _t = TransportGuard::new(&self.transport);
         // SAFETY: as in begin_login_password.
         unsafe {
@@ -729,12 +748,20 @@ impl RaClient {
                 userdata,
             );
         }
+        self.note_login_request(first);
     }
 
-    /// Log out the current user.
+    /// Log out the current user. A login still without an answer fails now
+    /// ("Login aborted"), and its answer, if one comes, is dropped: `rc_client` has
+    /// one login state, and would take it for the next login's.
     pub fn logout(&mut self) {
+        let _t = TransportGuard::new(&self.transport);
         // SAFETY: valid client.
         unsafe { ffi::rc_client_logout(self.raw) };
+        // After the log out, so that rcheevos sees an aborted login.
+        if let Some(id) = self.login_request.take() {
+            self.transport.give_up(id);
+        }
     }
 
     /// Begin loading a game from raw ROM bytes (console = NES). rcheevos hashes

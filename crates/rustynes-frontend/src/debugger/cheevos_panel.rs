@@ -34,8 +34,10 @@ pub struct CheevosStatusView {
     pub error: String,
     /// Display name (when logged in).
     pub display_name: String,
-    /// Hardcore-mode flag.
+    /// Hardcore is in force.
     pub hardcore: bool,
+    /// The player wants hardcore, in force or not.
+    pub hardcore_wanted: bool,
     /// Total user score (points).
     pub score: u32,
     /// Unlocked / total achievement counts for the loaded game.
@@ -125,6 +127,20 @@ impl AchievementRow {
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
 impl CheevosStatusView {
+    /// Why the ticked hardcore box is not, or not yet, the mode being played.
+    #[must_use]
+    pub fn hardcore_note(&self) -> Option<&'static str> {
+        match (self.hardcore_wanted, self.hardcore) {
+            (false, _) => None,
+            (true, true) if self.logged_in => None,
+            (true, true) => Some("On while you are being logged in."),
+            (true, false) if self.logged_in => {
+                Some("Not in this game yet. A Power Cycle starts it, or says why it cannot.")
+            }
+            (true, false) => Some("Off until you log in."),
+        }
+    }
+
     /// Build a status snapshot from a live `RaSession`.
     #[must_use]
     pub fn from_session(s: &rustynes_ra::RaSession) -> Self {
@@ -158,7 +174,8 @@ impl CheevosStatusView {
                 _ => String::new(),
             },
             display_name: user.as_ref().map_or_default(|u| u.display_name.clone()),
-            hardcore: s.hardcore(),
+            hardcore: s.hardcore_blocks(),
+            hardcore_wanted: s.hardcore_wanted(),
             score: user.as_ref().map_or(0, |u| u.score),
             unlocked: s.summary.num_unlocked_achievements,
             total: s.summary.num_core_achievements,
@@ -432,16 +449,19 @@ fn body(
     ui.separator();
 
     // --- Hardcore toggle ---
-    let mut hardcore = st.hardcore;
+    let mut hardcore = st.hardcore_wanted;
     if ui
         .checkbox(&mut hardcore, "Hardcore mode")
         .on_hover_text(
             "Disables save-state load, rewind, cheats, frame-advance, and the \
-             memory editor. Toggling resets the current achievement session.",
+             memory editor. Needs a login. Starting it restarts the game.",
         )
         .changed()
     {
         state.request = Some(CheevosRequest::SetHardcore(hardcore));
+    }
+    if let Some(note) = st.hardcore_note() {
+        ui.label(egui::RichText::new(note).weak());
     }
 
     ui.separator();

@@ -50,6 +50,10 @@ pub const RC_OK: c_int = 0;
 /// `rc_client_idle` with a doubling back-off capped at two minutes.
 pub const RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR: c_int = -2;
 
+/// `RC_API_SERVER_RESPONSE_CLIENT_ERROR` (`rc_api_request.h`): a non-HTTP failure
+/// that is not to be retried.
+pub const RC_API_SERVER_RESPONSE_CLIENT_ERROR: c_int = -1;
+
 // ---------------------------------------------------------------------------
 // Callback typedefs.
 // ---------------------------------------------------------------------------
