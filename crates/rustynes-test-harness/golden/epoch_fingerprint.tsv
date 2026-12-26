@@ -3,10 +3,10 @@
 # RUSTYNES_BLESS_EPOCH_FINGERPRINT=1. `last_release_epoch` is the epoch
 # the last release shipped, set by hand at each release cut: output may
 # move only while EMULATION_EPOCH is above it.
-# epoch	14
+# epoch	15
 # last_release_epoch	14
 # rom	rom_fnv	frames	framebuffer_fnv	audio_fnv	ram_fnv	cpu_cycles
-accuracycoin/AccuracyCoin.nes	297347dc4528e4a0	3200	d9de2350d8f064c2	909b29bf9d99992a	c327520eb03ccd77	95268166
+accuracycoin/AccuracyCoin.nes	297347dc4528e4a0	3200	3c5842d127254130	909b29bf9d99992a	c327520eb03ccd77	95268166
 blargg/apu_mixer/triangle.nes	8bfe1e8f8b0c5733	600	1b6dac56c42f267a	212f4b21c3fed0b3	983e19fe15e197d6	17838587
 blargg/sprite_overflow_tests/3.Timing.nes	97ff16dacd000b82	300	9635ace2306de88e	27a58631a32a1a2a	d7e9312891460c14	8904388
 nes-test-roms/dmc_tests/latency.nes	1dd442c3cb51d2ca	240	b112947dcb56f813	101cbdbc033f924f	286ebb8ad39d4642	7117579

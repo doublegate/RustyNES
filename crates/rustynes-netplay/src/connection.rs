@@ -1478,6 +1478,39 @@ mod tests {
         assert!(!a.is_synced() && !b.is_synced());
     }
 
+    /// v3.8.2 raised the epoch from 14 to 15 (ADR 0045): a v3.8.1 peer speaks the
+    /// same protocol, and this side refuses it with a reason that names both.
+    #[test]
+    fn an_epoch_14_peer_is_refused_with_a_reason() {
+        let (ta, mut tb) = transport_pair();
+        let ours = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
+        let mut theirs = ours;
+        theirs.epoch = 14;
+        let mut a = NetplayConnection::with_transport(ta, ours);
+        for _ in 0..200 {
+            tb.send(&NetMessage::Sync {
+                magic: NetMessage::SYNC_MAGIC,
+                identity: theirs,
+                key_share: [7; crate::message::KEY_SHARE_LEN],
+            });
+            if a.pump(0) == ConnectionState::Disconnected {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let Some(DisconnectReason::EmulatorMismatch { ours, theirs }) = a.disconnect_reason()
+        else {
+            panic!(
+                "refused as another emulator, not {:?}",
+                a.disconnect_reason()
+            );
+        };
+        assert_eq!((ours, theirs), (rustynes_core::EMULATION_EPOCH, Some(14)));
+        let why = crate::message::emulator_mismatch_text(ours, theirs);
+        assert!(why.contains("epoch 14; this one is 15"), "{why}");
+        assert!(!a.is_synced());
+    }
+
     /// v2.9.8 — same ROM, different machine configuration: refused, with the
     /// reason that says so (not a ROM mismatch, not a timeout).
     #[test]

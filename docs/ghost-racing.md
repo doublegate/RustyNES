@@ -398,8 +398,8 @@ service, does not say it, and runs as before; a run sent from another board is t
 refused by whoever checks it, with the reason. A file that says it is of `format = 2`,
 which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
 the run record of a challenge's run, which names the challenge. An older version does not
-read such a record, and one of the same emulation epoch that keeps the very same run once
-more, input for input, writes its own in its place, without the challenge.
+read such a record. Nor does it replace it: v3.8.2 raised the emulation epoch, and only a
+version of the same epoch writes a run's record anew.
 
 The machine in a file says which console the two of you play on, and cannot help anyone:
 one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any

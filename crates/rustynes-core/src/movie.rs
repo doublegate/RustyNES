@@ -2821,6 +2821,38 @@ mod tests {
         ));
     }
 
+    /// v3.8.2 raised the epoch from 14 to 15 (ADR 0045), so a movie v3.8.1 wrote
+    /// is refused, and the message names both epochs and the way out. The bytes
+    /// are the hosted service's example run, recorded under epoch 14; its format
+    /// is still this one, so only the epoch refuses it.
+    #[test]
+    fn a_movie_recorded_under_epoch_14_is_refused_with_a_reason() {
+        let json = include_str!("../../../services/hosted/test/vectors/run.json");
+        let hex = json
+            .split_once("\"movie\": \"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .expect("the example's movie")
+            .0;
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+            .collect();
+        assert_eq!(&bytes[8..10], &MOVIE_FORMAT_VERSION.to_le_bytes());
+        assert_eq!(&bytes[10..14], &14u32.to_le_bytes());
+        let err = Movie::deserialize(&bytes).expect_err("another epoch");
+        assert!(matches!(
+            err,
+            MovieError::EpochMismatch {
+                movie: 14,
+                core: crate::EMULATION_EPOCH
+            }
+        ));
+        let why = alloc::format!("{err}");
+        assert!(why.contains("emulation epoch 14"), "{why}");
+        assert!(why.contains("this version is epoch 15"), "{why}");
+        assert!(why.contains("re-record it"), "{why}");
+    }
+
     /// v3.0.0: the epoch is enforced on PLAYBACK too, not only when parsing.
     /// `Movie::epoch` is a public field and a `Movie` can be built in memory,
     /// so a deserialize-only check left `seek_to_start` and `verify` open to

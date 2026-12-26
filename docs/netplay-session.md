@@ -11,7 +11,8 @@ changes nothing in sections 1 to 3; it adds messages, so a protocol-9 peer is
 refused at the handshake. v3.8.0 keeps protocol 10 and adds the frontend's
 check that the cartridge save is written before a session begins (section 6);
 its emulation epoch is 14 (`EMULATION_EPOCH` in
-`crates/rustynes-core/src/hardware_options.rs`). Transport, NAT traversal,
+`crates/rustynes-core/src/hardware_options.rs`). v3.8.2 keeps the protocol and
+raises the epoch to 15, so it and v3.8.0 or v3.8.1 refuse each other, naming both. Transport, NAT traversal,
 WebRTC, the lobby and the hosted service's limits are in
 [`netplay-webrtc.md`](netplay-webrtc.md).
 
