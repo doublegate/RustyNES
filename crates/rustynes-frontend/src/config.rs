@@ -1913,10 +1913,6 @@ pub struct AudioConfig {
     /// (default) is a no-op.
     #[serde(default = "default_audio_volume")]
     pub volume_game: f32,
-    /// v1.7.0 H3 — gain applied while in a menu / no game is running
-    /// `0.0..=1.0`. `1.0` (default) is a no-op.
-    #[serde(default = "default_audio_volume")]
-    pub volume_menu: f32,
 }
 
 /// Serde default for [`AudioConfig::eq_bands`] — flat (0 dB) across all bands.
@@ -2022,7 +2018,6 @@ impl Default for AudioConfig {
             output_device: None,
             master_volume: default_audio_volume(),
             volume_game: default_audio_volume(),
-            volume_menu: default_audio_volume(),
         }
     }
 }
@@ -2042,16 +2037,12 @@ impl AudioConfig {
 
     /// v1.7.0 H3 — the master gain folded with the per-context mixer legs:
     /// [`Self::effective_gain`] × `master_volume` × (`volume_game` when
-    /// `in_game`, else `volume_menu`). All the new legs default to `1.0`, so the
+    /// `in_game`; nothing sounds otherwise). All the new legs default to `1.0`, so the
     /// product equals [`Self::effective_gain`] exactly until the user moves a
     /// per-context slider — keeping the default output byte-identical.
     #[must_use]
     pub fn effective_gain_for(&self, in_game: bool) -> f32 {
-        let context = if in_game {
-            self.volume_game
-        } else {
-            self.volume_menu
-        };
+        let context = if in_game { self.volume_game } else { 1.0 };
         self.effective_gain() * bounded_gain(self.master_volume) * bounded_gain(context)
     }
 }
@@ -5931,6 +5922,27 @@ start = "Start"
             (audio.volume_game, audio.master_volume) = (1.0, volume);
             assert_eq!(audio.effective_gain_for(true).to_bits(), f32::to_bits(gain));
         }
+    }
+
+    /// v3.8.2 — a settings file from before with the "Menu" volume, which nothing ever
+    /// sounded at: it loads, nothing else in it is lost, and it is gone when saved.
+    #[test]
+    fn a_menu_volume_from_before_costs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let old = "[audio]\nvolume = 0.5\nmaster_volume = 0.25\nvolume_menu = 0.75\n\
+                   volume_game = 0.125\nmuted = true\n\n[race]\nclock = false\n";
+        std::fs::write(&path, old).unwrap();
+        let config = Config::load_from(&path).expect("loads");
+        let audio = &config.audio;
+        assert_eq!(
+            [audio.volume, audio.master_volume, audio.volume_game].map(f32::to_bits),
+            [0.5, 0.25, 0.125].map(f32::to_bits)
+        );
+        assert!(audio.muted && !config.race.clock);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no .bak");
+        let again = toml::to_string(&config).unwrap();
+        assert!(again.contains("volume_game") && !again.contains("volume_menu"));
     }
 
     /// Saving unchanged settings neither writes nor creates a backup, so an

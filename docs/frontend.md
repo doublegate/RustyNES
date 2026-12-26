@@ -604,9 +604,11 @@ mono samples, all bypass-by-default so the shipped sound is byte-identical
   true and the callback emits the mono value duplicated to L/R **bit-for-bit** —
   the byte-identical pre-H3 output. The reverb is rebuilt on the audio thread only
   when a param generation changes (the params are pushed lock-free from the UI).
-- **Per-context volume** (`[audio] master_volume` / `volume_game` / `volume_menu`)
-  — master × per-context (game vs menu) legs folded into the single cpal consume
-  gain alongside `volume` / `muted` (`AudioConfig::effective_gain_for`). All three
+- **Per-context volume** (`[audio] master_volume` / `volume_game`)
+  — master × game legs folded into the single cpal consume
+  gain alongside `volume` / `muted` (`AudioConfig::effective_gain_for`). (Until v3.8.2 there
+  was a `volume_menu` too, for while no game is loaded, when nothing sounds. A settings file
+  that has it still loads; it is left out when the file is next written.) Both
   default to `1.0`, so the product equals the existing `effective_gain()` exactly
   until a slider moves — byte-identical default.
 - **Output device picker** (`[audio] output_device`) — a combo box listing the

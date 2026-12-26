@@ -813,7 +813,6 @@ catalog! {
     SetContextVolume => "Context volume", Some("Volumen por contexto");
     SetMaster => "Master", Some("Maestro");
     SetGame => "Game", Some("Juego");
-    SetMenu => "Menu", Some("Menú");
     SetOutputDevice => "Output device", Some("Dispositivo de salida");
     SetSystemDefault => "System default", Some("Predeterminado del sistema");
     SetSaveAudio => "Save audio settings", Some("Guardar configuración de audio");

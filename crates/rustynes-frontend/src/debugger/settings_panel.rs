@@ -1904,7 +1904,7 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
             }
         }
 
-        // v1.7.0 H3 — per-context master volumes (master / game / menu). All
+        // v1.7.0 H3 — per-context master volumes (master / game). All
         // default to 1.0 (no-op → byte-identical).
         ui.add_space(6.0);
         ui.label(crate::t!(SetContextVolume));
@@ -1925,7 +1925,6 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
             };
             if vol_slider(ui, &mut config.audio.master_volume, crate::t!(SetMaster))
                 || vol_slider(ui, &mut config.audio.volume_game, crate::t!(SetGame))
-                || vol_slider(ui, &mut config.audio.volume_menu, crate::t!(SetMenu))
             {
                 state.apply.audio_gain = true;
                 save_config(config);
