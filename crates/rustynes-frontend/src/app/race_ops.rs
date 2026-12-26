@@ -19,6 +19,7 @@ use crate::debugger::find_view::FindRequest;
 use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
 use crate::debugger::race_panel::{HiddenBy, KeptRow, RaceOsd, RaceRequest, RaceView, fmt_time};
 use crate::emu::EmuCore;
+#[cfg(any(test, feature = "race-online"))]
 use crate::race::challenge::NOT_WANTED;
 use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, Here, parse_hex64};
 use crate::race::map::{GhostMap, typed_goal};

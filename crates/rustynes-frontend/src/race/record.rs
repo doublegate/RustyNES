@@ -278,7 +278,7 @@ impl RunRecord {
         }
     }
 
-    /// The record as a file. One in no file yet ([`Self::of_file`]) is of no recording.
+    /// The record as a file. One in no file yet (`of_file`) is of no recording.
     ///
     /// # Panics
     ///

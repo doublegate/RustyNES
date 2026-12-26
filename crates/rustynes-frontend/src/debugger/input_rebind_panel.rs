@@ -94,7 +94,9 @@ enum Slot {
     MovieBranch,
     DiskSwap,
     InsertCoin,
+    #[cfg(not(target_arch = "wasm32"))]
     RaceRestart,
+    #[cfg(not(target_arch = "wasm32"))]
     RaceGhostOff,
     Fullscreen,
     ToggleMenuBar,
@@ -1011,7 +1013,9 @@ fn read_slot(cfg: &Config, slot: Slot) -> String {
         Slot::MovieBranch => i.system.movie_branch.clone(),
         Slot::DiskSwap => i.system.disk_swap.clone(),
         Slot::InsertCoin => i.system.insert_coin.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
         Slot::RaceRestart => i.system.race_restart.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
         Slot::RaceGhostOff => i.system.race_ghost_off.clone(),
         Slot::Fullscreen => i.system.fullscreen.clone(),
         Slot::ToggleMenuBar => i.system.toggle_menu_bar.clone(),
@@ -1127,7 +1131,9 @@ fn apply_slot(cfg: &mut Config, slot: Slot, name: &str) {
         Slot::MovieBranch => &mut i.system.movie_branch,
         Slot::DiskSwap => &mut i.system.disk_swap,
         Slot::InsertCoin => &mut i.system.insert_coin,
+        #[cfg(not(target_arch = "wasm32"))]
         Slot::RaceRestart => &mut i.system.race_restart,
+        #[cfg(not(target_arch = "wasm32"))]
         Slot::RaceGhostOff => &mut i.system.race_ghost_off,
         Slot::Fullscreen => &mut i.system.fullscreen,
         Slot::ToggleMenuBar => &mut i.system.toggle_menu_bar,
