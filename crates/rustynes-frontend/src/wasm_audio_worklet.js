@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The browser's audio thread (`wasm_audio.rs`, which embeds this file and loads it
-// from a Blob URL). In: a Float32Array of samples to play, or any other message to
-// throw away what is waiting. Out, about every 2048 samples: [samples waiting,
+// from a Blob URL). In: a Float32Array of samples to play, or "clear" to throw
+// away what is waiting. Out, about every 2048 samples: [samples waiting,
 // callbacks that ran out, samples dropped because the ring was full].
 class NesAudioProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -13,10 +13,11 @@ class NesAudioProcessor extends AudioWorkletProcessor {
     this.sinceReport = 0;
     this.port.onmessage = (e) => {
       const d = e.data;
-      if (!(d instanceof Float32Array)) {
+      if (d === "clear") {
         this.clear();
         return;
       }
+      if (!(d instanceof Float32Array)) return;
       for (let i = 0; i < d.length; i++) {
         if (this.count < this.cap) {
           this.ring[this.head] = d[i];

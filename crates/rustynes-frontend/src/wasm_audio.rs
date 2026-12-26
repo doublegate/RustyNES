@@ -365,10 +365,12 @@ pub fn push_samples(samples: &[f32]) {
     STATE.with(|s| s.borrow_mut().resample_buf = batch);
 }
 
-/// v3.8.2 — play what is pushed from now on at `gain`, 0 to 1. What is waiting in
-/// the ring keeps its volume, so a change is heard after about 80 ms.
+/// v3.8.2 — play what is pushed from now on at `gain`, 0 to 1.
+///
+/// `AudioConfig` makes silence of a volume that is no number. What is waiting in the ring
+/// keeps its volume, so a change is heard after about 80 ms.
 pub fn set_gain(gain: f32) {
-    STATE.with(|s| s.borrow_mut().gain = gain);
+    STATE.with(|s| s.borrow_mut().gain = gain.clamp(0.0, 1.0));
 }
 
 fn apply_gain(samples: &mut [f32], gain: f32) {
@@ -425,8 +427,10 @@ fn push_to_staging(batch: &[f32]) {
 pub fn clear_ring() {
     STAGING.with(|ring| ring.borrow_mut().clear());
     WORKLET.with(|w| {
-        if let Some(port) = w.borrow().as_ref().and_then(|node| node.port().ok()) {
-            let _ = port.post_message(&JsValue::from_str("clear"));
+        if let Some(port) = w.borrow().as_ref().and_then(|node| node.port().ok())
+            && let Err(e) = port.post_message(&JsValue::from_str("clear"))
+        {
+            crate::wasm_io::log(&format!("audio: the ring was not cleared: {e:?}"));
         }
     });
     STATE.with(|s| {

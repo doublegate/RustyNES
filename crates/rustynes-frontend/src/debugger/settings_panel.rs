@@ -379,8 +379,6 @@ pub fn tab_section(
         }
         SettingsTab::Input => {}
     }
-    #[cfg(target_arch = "wasm32")]
-    ui.weak(crate::t!(SetWebNoSave));
 }
 
 /// v1.8.9 — the Famicom Disk System firmware manager: point at a `disksys.rom`,

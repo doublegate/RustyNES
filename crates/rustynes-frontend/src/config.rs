@@ -1950,7 +1950,8 @@ impl AudioConfig {
     /// (volume 1.0, not muted) returns 1.0 = today's sound exactly.
     #[must_use]
     pub const fn effective_gain(&self) -> f32 {
-        if self.muted {
+        // `nan` is a number to TOML, and stays one through `clamp`.
+        if self.muted || self.volume.is_nan() {
             0.0
         } else {
             self.volume.clamp(0.0, 1.0)
@@ -1969,8 +1970,9 @@ impl AudioConfig {
         } else {
             self.volume_menu
         };
-        (self.effective_gain() * self.master_volume.clamp(0.0, 1.0) * context.clamp(0.0, 1.0))
-            .clamp(0.0, 1.0)
+        let gain =
+            self.effective_gain() * self.master_volume.clamp(0.0, 1.0) * context.clamp(0.0, 1.0);
+        if gain.is_nan() { 0.0 } else { gain }
     }
 }
 
@@ -5797,6 +5799,24 @@ start = "Start"
         );
         let files = std::fs::read_dir(dir.path()).expect("list").count();
         assert_eq!(files, 1 + CONFIG_BACKUPS, "the config and three backups");
+    }
+
+    /// v3.8.2 — a volume that is no number (`nan` is one in TOML, in a settings file and
+    /// in a share link) is silence, and one past the ends counts as the end.
+    #[test]
+    fn a_volume_that_is_no_number_is_silence() {
+        for (volume, gain) in [(f32::NAN, 0.0), (-1.0, 0.0), (0.25, 0.25), (7.0, 1.0)] {
+            let mut audio = AudioConfig {
+                volume,
+                ..AudioConfig::default()
+            };
+            assert_eq!(audio.effective_gain().to_bits(), f32::to_bits(gain));
+            assert_eq!(audio.effective_gain_for(true).to_bits(), f32::to_bits(gain));
+            (audio.volume, audio.volume_game) = (1.0, volume);
+            assert_eq!(audio.effective_gain_for(true).to_bits(), f32::to_bits(gain));
+            (audio.volume_game, audio.master_volume) = (1.0, volume);
+            assert_eq!(audio.effective_gain_for(true).to_bits(), f32::to_bits(gain));
+        }
     }
 
     /// Saving unchanged settings neither writes nor creates a backup, so an

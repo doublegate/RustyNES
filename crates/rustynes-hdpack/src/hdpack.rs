@@ -489,16 +489,20 @@ impl HdPack {
     /// The rules for a live tile, by its two keys ([`tile_keys`]): the exact
     /// palette+content key first, then the palette-agnostic default key (Mesen
     /// `GetMatchingTile`), then the `<fallback>` map for an undefined CHR-ROM
-    /// tile.
-    fn rules_for(&self, rec: HdTileSource, exact: u32, wild: u32) -> Option<&Vec<TileRule>> {
+    /// tile. Of the tile it gets only what the composite's caches key by.
+    fn rules_for(
+        &self,
+        (chr_tile_index, palette_colors): (u32, u32),
+        (exact, wild): (u32, u32),
+    ) -> Option<&Vec<TileRule>> {
         let by = |exact, wild| self.tiles.get(&exact).or_else(|| self.tiles.get(&wild));
         by(exact, wild).or_else(|| {
-            if rec.chr_tile_index == HD_CHR_RAM {
+            if chr_tile_index == HD_CHR_RAM {
                 return None;
             }
-            let fallback = *self.fallback_tiles.get(&rec.chr_tile_index)?;
+            let fallback = *self.fallback_tiles.get(&chr_tile_index)?;
             by(
-                chr_rom_key(fallback, rec.palette_colors),
+                chr_rom_key(fallback, palette_colors),
                 chr_rom_key(fallback, 0xFFFF_FFFF),
             )
         })
@@ -1914,14 +1918,6 @@ impl HdCompositor {
         self.frame = frame;
     }
 
-    /// v3.8.2 — whether a picture depends on the frame's number at all. If not, the
-    /// same inputs give the same picture whichever frame they are of.
-    #[must_use]
-    pub fn is_animated(&self) -> bool {
-        let counts = |c: &Condition| matches!(c.kind, ConditionKind::FrameRange { .. });
-        self.pack.conditions.iter().any(counts)
-    }
-
     /// The loaded pack (diagnostic access).
     #[must_use]
     pub const fn pack(&self) -> &HdPack {
@@ -2100,7 +2096,9 @@ impl HdCompositor {
                         // Two-stage lookup (Mesen `GetMatchingTile`): exact
                         // palette+content key first, then the palette-agnostic default
                         // key; then the `<fallback>` map for an undefined CHR-ROM tile.
-                        let rules = self.pack.rules_for(rec, exact, wild);
+                        let rules = self
+                            .pack
+                            .rules_for((rec.chr_tile_index, rec.palette_colors), (exact, wild));
                         last = Some((cache_key, rules));
                         rules
                     }
@@ -2419,7 +2417,10 @@ impl HdCompositor {
         }
         let (exact, wild) = tile_keys(rec, &mut chr_peek);
         out.chr_hash = Some(exact);
-        let Some(rules) = self.pack.rules_for(rec, exact, wild) else {
+        let Some(rules) = self
+            .pack
+            .rules_for((rec.chr_tile_index, rec.palette_colors), (exact, wild))
+        else {
             return Some(out);
         };
         // Walk the rules in priority order (conditional first); record the gating

@@ -2556,8 +2556,8 @@ keeps it safe.
 >   profile were the sign of that, read as proof of the opposite.
 > - **Wrong:** the decision's reason, "the throttle is what keeps it safe".
 > - **Still good:** the 60 Hz, 119 Hz and CPU figures, as eight rounds of one program.
->   They are the idle-host Chrome baseline `T-WEB-IDLE-BASELINE` asks for; its Firefox
->   half is still owed.
+>   They are not the idle-host baseline `T-WEB-IDLE-BASELINE` asks for, which wants a load
+>   under 2: these ran at 1.4 to 3.0. Chrome and Firefox are both still owed.
 > - **Never measured:** what run-ahead would cost in the browser. At about 7 ms a frame,
 >   depth 1 needs about 14 of 16.6 ms, an estimate that is past the desktop throttle's
 >   75%. That is why v3.8.2 takes the setting out of the browser and does not build it.
@@ -2949,10 +2949,23 @@ four of those 3.87 ms turns, worked out here, not measured.)
 
 `HdCompositor::composite` drew the picture again for every redraw of the window, so twice
 a frame at 120 Hz and all the while a game was paused. A redraw now keeps the last picture
-if the frame, its picture, tile sources, tiles, watched memory and scroll are what they
-were (`App::composite_hd_frame`, `HdShown`). A pack with no `frameRange` condition also
-keeps it across frames that look the same. The comparison replaces the copies it is
-made beside: a buffer that differs differs early, one that does not is not copied.
+until another frame is captured or the picture shown changes (`App::composite_hd_frame`,
+`HdShown`, `HdSeen::taken`).
+
+What a redraw reads for it, it reads under the emulator lock (`hd_snapshot_cost_probe` in
+`app.rs`, per redraw):
+
+| Under the lock | instructions | cycles |
+| --- | --- | --- |
+| v3.8.1: copy everything, 3.4 MB, every time | 0.001 M | 0.43 M |
+| a new frame: the same copies | 0.001 M | 0.47 M |
+| the same frame again | 0.033 M | 0.03 M |
+
+**Rejected: comparing the inputs to find out whether they changed.** That was this row's
+first form. A repeated redraw then read all 3.4 MB twice, 4.3 M instructions and 3 to 6 M
+cycles, seven times or more what the copy costs and about what the composite it saved
+does; the review of the pull request asked for the measurement. Counting the captures
+costs nothing. The cycles are from a busy machine, so only their order counts.
 
 The picture itself, in instructions (`perf stat -e instructions:u`, release build,
 `composite_cost_probe` in `rustynes-hdpack`: 512 tiles over a whole screen at 1x, 200
@@ -3059,6 +3072,23 @@ loops is proposed here**. What was found beside them:
 - **Left, to be timed: the EPSM's clock.** `EpsmPort::cycle` divides two 64-bit numbers
   on every CPU cycle to get a quotient below 6. Subtracting instead costs more
   instructions and probably less time, which a count cannot show.
+
+**The common path carries none of this.** The changes to the APU, bus and mapper crates
+(S3.10 and this row) are in the EPSM port and the Namco 163 alone. Instructions a frame,
+the parent `413a9271` against this branch, both built with the options of CI's speed job:
+
+| Workload | before | after |
+| --- | --- | --- |
+| core, `nestest` / `_fast` | 49.9092 M / 42.1241 M | 49.9092 M / 42.1241 M |
+| core, `flowing_palette` / `_fast` | 37.4305 M / 37.3554 M | 37.4305 M / 37.3554 M |
+| shipped, `nestest` / `_fast` | 61.7497 M / 54.5682 M | 61.7497 M / 54.5682 M |
+| shipped, `flowing_palette` / `_fast` | 48.6034 M / 48.5767 M | 48.6034 M / 48.5767 M |
+| `turn_plain`, `turn_run_ahead_1` | 55.8229 M, 111.6854 M | 55.8229 M, 111.6853 M |
+| `race_ghost_block` | 1,665.2 M | 1,665.2 M |
+
+Thousands of frames in each row, 40 blocks in the last, start-up subtracted. A hosted
+timing run at the same time read `flowing_palette_fast` 9.3% slower with 4.7% noise, and
+`race_ghost_block` 5.2% slower: whatever that was, it was not more work.
 
 ### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
 

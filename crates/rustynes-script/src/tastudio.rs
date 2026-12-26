@@ -605,7 +605,7 @@ pub fn query_cell(
 /// releasing the `RefCell` borrow before the caller invokes any of them — so a
 /// callback that re-enters the same list (registering another callback) can't
 /// double-borrow-panic.
-fn resolve_cbs(lua: &Lua, list: &Shared<Vec<RegistryKey>>) -> mlua::Result<Vec<Function>> {
+pub fn resolve_cbs(lua: &Lua, list: &Shared<Vec<RegistryKey>>) -> mlua::Result<Vec<Function>> {
     list.borrow()
         .iter()
         .map(|k| lua.registry_value::<Function>(k))

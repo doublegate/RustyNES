@@ -251,9 +251,10 @@ brightness.
   or a movie runs.
 
   At the end of the tab is the **FDS BIOS**: the `disksys.rom` that Famicom Disk
-  System games start from. The video recorder's options (codec, quality, audio
-  bitrate, sync offset) are at the end of the **Video** tab. Until v3.8.2 neither
-  could be reached from the menus.
+  System games start from (desktop only; the web version asks for the file itself).
+  The video recorder's options (codec, quality, audio bitrate, sync offset) are at
+  the end of the **Video** tab, in a build that has the recorder (`av-record`, part
+  of the `full` build). Until v3.8.2 neither could be reached from the menus.
 
 The Video / Audio / Emulation tabs each have a **Reset to Defaults** button
 (two-click confirm) that restores that section's settings to their defaults and

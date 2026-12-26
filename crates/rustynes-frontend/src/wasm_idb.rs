@@ -50,6 +50,7 @@
 // `future_not_send` rather than fake-`Send` the JS handles.
 #![allow(clippy::doc_markdown, clippy::future_not_send)]
 
+use crate::ui_shell::StatusMessage;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -424,9 +425,9 @@ thread_local! {
     /// refused record), waiting for the frontend's next tick.
     static BATTERY_NOTICES: core::cell::RefCell<Vec<String>> =
         const { core::cell::RefCell::new(Vec::new()) };
-    /// v2.9.9 (NF-19) — the outcomes of the asynchronous save-state tasks
-    /// (`true` = success), waiting for the frontend's next tick.
-    static STATE_NOTICES: core::cell::RefCell<Vec<(bool, String)>> =
+    /// v2.9.9 (NF-19) — the outcomes of the asynchronous save tasks (states, and since
+    /// v3.8.2 movies), waiting for the frontend's next tick.
+    static STATE_NOTICES: core::cell::RefCell<Vec<StatusMessage>> =
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
@@ -460,12 +461,21 @@ pub fn take_battery_notices() -> Vec<String> {
 /// v2.9.9 (NF-19) — queue a save-state task's outcome for the status line
 /// (`ok` selects success or error styling).
 pub fn push_state_notice(ok: bool, text: String) {
-    STATE_NOTICES.with(|q| q.borrow_mut().push((ok, text)));
+    push_status(if ok {
+        StatusMessage::success(text)
+    } else {
+        StatusMessage::error(text)
+    });
+}
+
+/// v3.8.2 — queue any other outcome for the status line.
+pub fn push_status(message: StatusMessage) {
+    STATE_NOTICES.with(|q| q.borrow_mut().push(message));
 }
 
 /// v2.9.9 (NF-19) — take the save-state outcomes queued since the last call.
 #[must_use]
-pub fn take_state_notices() -> Vec<(bool, String)> {
+pub fn take_state_notices() -> Vec<StatusMessage> {
     STATE_NOTICES.with(|q| core::mem::take(&mut *q.borrow_mut()))
 }
 

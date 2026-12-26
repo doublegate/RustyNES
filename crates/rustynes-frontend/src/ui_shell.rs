@@ -422,7 +422,7 @@ impl UiShell {
     pub fn add_status(&mut self, message: StatusMessage) {
         self.status_message = Some(match self.status_message.take() {
             Some(old) if old.is_error() && !old.is_expired() => StatusMessage::new(
-                format!("{}. {}", old.text, message.text),
+                format!("{}. {}", old.text.trim_end_matches('.'), message.text),
                 old.color,
                 old.duration + message.duration,
             ),
@@ -2351,6 +2351,8 @@ impl UiShell {
                         SettingsTab::Emulation => settings_body(ui, config, SettingsTab::Emulation),
                         SettingsTab::Input => input_body(ui, config),
                     });
+                #[cfg(target_arch = "wasm32")]
+                ui.weak(crate::t!(SetWebNoSave));
             });
         // v1.3.0 auto-save — persist once if any tab mutated the config. The
         // per-control `save_config` calls in the panel sections remain (harmless
@@ -3130,6 +3132,10 @@ mod tests {
         assert_eq!(shown.text, "settings will not be saved. no drums");
         assert_eq!(shown.color, error.color);
         assert_eq!(shown.duration, Duration::from_secs(8), "time for both");
+        shell.set_status(StatusMessage::error("A sentence."));
+        shell.add_status(StatusMessage::info("no drums"));
+        let shown = shell.status_message.clone().expect("said");
+        assert_eq!(shown.text, "A sentence. no drums");
         shell.set_status(StatusMessage::info("something else"));
         shell.add_status(StatusMessage::info("no drums"));
         assert_eq!(shell.status_message.expect("said").text, "no drums");

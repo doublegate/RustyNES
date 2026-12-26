@@ -54,20 +54,18 @@ pub fn snapshot(editor: &TasEditor) -> TasSnapshot {
 ///
 /// # Errors
 ///
-/// What a callback raised. The later ones are not called then, as after a raise in
-/// a frame callback.
+/// The first thing a callback raised. The others are told all the same, unless the
+/// batch has used up a frame's instruction budget, which it shares.
 pub fn fire(
     engine: &rustynes_script::ScriptEngine,
-    events: super::TasEvents,
+    events: &super::TasEvents,
 ) -> Result<(), rustynes_script::ScriptError> {
-    if let Some(first) = events.invalidated {
-        engine.fire_greenzone_invalidated(first)?;
+    if *events == super::TasEvents::default() {
+        return Ok(());
     }
-    for index in events.loaded {
-        // Scripts number branches from 1 (`TasCmd::LoadBranch`).
-        engine.fire_branch_load(index + 1)?;
-    }
-    Ok(())
+    // Scripts number branches from 1 (`TasCmd::LoadBranch`).
+    let loaded: Vec<usize> = events.loaded.iter().map(|index| index + 1).collect();
+    engine.fire_tas_events(events.invalidated, &loaded)
 }
 
 /// Apply a frame's queued commands to the editor, in order.
@@ -337,19 +335,25 @@ mod tests {
             )
             .expect("load");
         let said = |ed: &mut TasEditor| {
-            fire(&engine, ed.take_events()).expect("the callbacks run");
+            fire(&engine, &ed.take_events()).expect("the callbacks run");
             engine.drain_log()
         };
         let b = FrameInput::new(Buttons::B, Buttons::empty());
         assert_eq!(said(&mut ed), [""; 0]);
         ed.set_input(18, b);
         assert_eq!(said(&mut ed), [""; 0], "no state is kept after frame 18");
-        // States are kept at 0 and 16: two edits, one event, of the earlier.
-        ed.set_input(12, b);
-        ed.set_input(9, b);
-        assert_eq!(said(&mut ed), ["stale 13"]);
-        ed.seek(&mut nes, 20);
-        assert_eq!(said(&mut ed), [""; 0], "built again");
+        // States are kept at 0 and 16: two edits, one event, of the earlier, in
+        // whichever order they come.
+        for (input, frames) in [(b, [12, 9]), (FrameInput::default(), [9, 12])] {
+            for frame in frames {
+                ed.set_input(frame, input);
+            }
+            assert_eq!(said(&mut ed), ["stale 10"], "{frames:?}");
+            ed.set_input(5, input);
+            assert_eq!(said(&mut ed), [""; 0], "no state is left to go stale");
+            ed.seek(&mut nes, 20);
+            assert_eq!(said(&mut ed), [""; 0], "built again");
+        }
         ed.create_branch(&mut nes);
         ed.set_input(3, b);
         ed.seek(&mut nes, 20);

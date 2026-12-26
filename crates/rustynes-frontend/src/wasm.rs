@@ -674,6 +674,7 @@ fn end_movie_session(emu: &mut Emu) {
                 ".rnm",
                 "application/octet-stream",
                 bytes,
+                |_| (),
             );
         }
     } else if emu.movie.is_playing() {
@@ -708,6 +709,7 @@ fn movie_record_toggle() {
                 ".rnm",
                 "application/octet-stream",
                 bytes,
+                |_| (),
             );
             log(&format!(
                 "movie finished ({} frames, {byte_len} bytes) — save triggered",

@@ -2503,6 +2503,29 @@ impl VmBackend for MluaBackend {
         self.with_budget(|| tastudio::fire_event(&self.lua, &self.tas.branch_load_cbs, index))
     }
 
+    fn fire_tas_events(
+        &self,
+        invalidated: Option<usize>,
+        loaded: &[usize],
+    ) -> Result<(), ScriptError> {
+        let stale = invalidated.map(|frame| (&self.tas.greenzone_cbs, frame));
+        let loaded = loaded.iter().map(|&i| (&self.tas.branch_load_cbs, i));
+        self.with_budget(|| {
+            let mut outcome = Ok(());
+            for (callbacks, arg) in stale.into_iter().chain(loaded) {
+                let arg = u64::try_from(arg).unwrap_or(0);
+                for callback in tastudio::resolve_cbs(&self.lua, callbacks)? {
+                    let told = callback.call::<()>(arg);
+                    if self.budget_tripped.get() {
+                        return told;
+                    }
+                    outcome = outcome.and(told);
+                }
+            }
+            outcome
+        })
+    }
+
     // v2.1.10 "Creator Tools" (B9) — host-fired lifecycle events. Each replays
     // the registered `addEventCallback(fn, "<name>")` list with a single scalar
     // arg via the shared `fire_event_list` helper (the same output-only,

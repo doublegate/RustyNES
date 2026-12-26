@@ -558,7 +558,12 @@ counts stay self-consistent and `Movie::verify` would report `Mismatch` on an
 honest recording. "Not attested" is the truthful outcome. A **Reset**, a **Power Cycle**
 and a **loaded state** drop it for the same reason (v3.8.2): a movie holds none of them.
 The recording goes on, and when it is saved the status line says that it has no replay
-check, and why.
+check, and why. In a browser with a "Save as" dialog it says so once the file is written,
+and says when it was not.
+
+The canvas-only browser build (`wasm-canvas`, not the one published) does neither. It has
+no status line, and its frame loop folds no frames, so what it records has no attestation
+at all, loaded state or not.
 
 Two other paths deliberately produce no attestation: a **history-viewer export**
 (the rewind ring stores state, not the per-frame video an attestation hashes) and

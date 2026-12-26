@@ -417,7 +417,8 @@ pub struct Branch {
 /// told, whoever caused it: an edit in the piano roll, a merge, a script.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct TasEvents {
-    /// The first frame whose cached state an edit made stale, of all the edits.
+    /// The frame after the earliest edit since the first that made a cached state
+    /// stale: from there on, states are run again.
     pub invalidated: Option<usize>,
     /// The branches loaded, in order.
     pub loaded: Vec<usize>,
@@ -995,14 +996,16 @@ impl TasEditor {
         Ok(())
     }
 
-    /// Drop the cached states after `frame`, noting it if there were any.
+    /// Drop the cached states after `frame`, noting it if there were any. An edit
+    /// before one already noted counts although nothing is left for it to drop, or the
+    /// frame told would depend on the order of the edits.
     fn invalidate_after(&mut self, frame: usize) {
         let cached = self.greenzone.len();
         self.greenzone.invalidate_after(frame);
-        if self.greenzone.len() < cached {
+        let noted = &mut self.events.invalidated;
+        if self.greenzone.len() < cached || noted.is_some() {
             let first = frame + 1;
-            let known = self.events.invalidated.get_or_insert(first);
-            *known = first.min(*known);
+            *noted = Some(noted.map_or(first, |known| known.min(first)));
         }
     }
 

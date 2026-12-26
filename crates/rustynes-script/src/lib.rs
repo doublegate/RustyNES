@@ -459,6 +459,21 @@ impl ScriptEngine {
         self.inner.fire_branch_load(index)
     }
 
+    /// v3.8.2 — both of the above for one frame's events, in one instruction budget:
+    /// the first frame gone stale, then every branch loaded, in order. A callback that
+    /// raises does not keep the others from being told.
+    ///
+    /// # Errors
+    /// Returns the first [`ScriptError`] raised, or that the budget ran out, which ends
+    /// the batch.
+    pub fn fire_tas_events(
+        &self,
+        invalidated: Option<usize>,
+        loaded: &[usize],
+    ) -> Result<(), ScriptError> {
+        self.inner.fire_tas_events(invalidated, loaded)
+    }
+
     /// B2 — `true` if any `tastudio.onqueryitem*` callback is registered, so the
     /// host knows to call [`Self::query_tas_cell`] while painting the grid.
     #[must_use]
@@ -2367,6 +2382,41 @@ mod tests {
         nes.run_frame();
         eng.on_frame(&mut nes).expect("on_frame");
         assert_eq!(eng.drain_log(), vec!["gz=37 bl=2"]);
+    }
+
+    /// v3.8.2 — a frame's events share one instruction budget, however many branches were
+    /// loaded, and one callback's error is not the end of the others.
+    #[cfg(not(feature = "script-wasm"))]
+    #[test]
+    fn a_frames_tastudio_events_share_a_budget() {
+        let load = |code: &str| {
+            let mut eng = ScriptEngine::new().expect("engine");
+            eng.load(code).expect("load");
+            eng
+        };
+        let eng = load(
+            "tastudio:ongreenzoneinvalidated(function(f) print('stale ' .. f) error('oh') end) \
+             tastudio:onbranchload(function(i) error('no') end) \
+             tastudio:onbranchload(function(i) print('loaded ' .. i) end)",
+        );
+        let e = eng.fire_tas_events(Some(7), &[2, 1]).expect_err("raised");
+        assert!(e.to_string().contains("oh"), "the first: {e}");
+        assert_eq!(eng.drain_log(), ["stale 7", "loaded 2", "loaded 1"]);
+
+        // Each call is well inside a budget; a thousand of them are not.
+        let eng = load("tastudio:onbranchload(function(i) print(i) for _ = 1, 200000 do end end)");
+        eng.fire_tas_events(None, &[1]).expect("one is fine");
+        assert_eq!(eng.drain_log(), ["1"]);
+        let e = eng.fire_tas_events(None, &[1; 1000]).expect_err("spent");
+        assert!(
+            e.to_string()
+                .contains("exceeded the per-frame instruction budget"),
+            "{e}"
+        );
+        let told = eng.drain_log().len();
+        assert!((2..500).contains(&told), "{told}");
+        eng.fire_tas_events(None, &[1])
+            .expect("the next frame's is a new one");
     }
 
     /// B3 — `getScreenBuffer` / `getPixel` read the framebuffer; `setScreenBuffer`
