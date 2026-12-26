@@ -331,7 +331,7 @@ mod tests {
             crate::tastudio::TasEvents::default(),
             "nobody listened"
         );
-        ed.listen(true);
+        ed.listen(Some(1));
         let mut engine = ScriptEngine::new().expect("engine");
         engine
             .load(
@@ -410,10 +410,17 @@ mod tests {
         assert_eq!(loaded(said(&mut ed)), [""; 0]);
         // And a script that starts later hears nothing old.
         assert!(ed.load_branch(0, &mut nes));
-        ed.listen(false);
+        ed.listen(None);
         assert!(ed.load_branch(0, &mut nes));
-        ed.listen(true);
+        ed.listen(Some(2));
         assert_eq!(said(&mut ed), [""; 0]);
+        // Nor does one that takes the place of another within a redraw.
+        assert!(ed.load_branch(0, &mut nes));
+        ed.listen(Some(3));
+        assert_eq!(said(&mut ed), [""; 0]);
+        assert!(ed.load_branch(0, &mut nes));
+        ed.listen(Some(3));
+        assert_eq!(loaded(said(&mut ed)), ["loaded 1"], "its own");
     }
 
     /// The ticket's gate: Lua adds, saves, removes, diffs and merges.

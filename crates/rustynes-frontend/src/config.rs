@@ -5943,6 +5943,21 @@ start = "Start"
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no .bak");
         let again = toml::to_string(&config).unwrap();
         assert!(again.contains("volume_game") && !again.contains("volume_menu"));
+
+        // A whole file, every setting in it other than the default as far as a few of each
+        // section go: the key makes no difference to any of them.
+        let mut changed = Config::default();
+        changed.audio.volume_game = 0.5;
+        changed.graphics.hide_overscan = !changed.graphics.hide_overscan;
+        changed.input.system.save_state = "F9".into();
+        changed.rewind.enabled = !changed.rewind.enabled;
+        changed.race.whole_screen = !changed.race.whole_screen;
+        let whole = toml::to_string(&changed).unwrap();
+        let with = whole.replacen("volume_game = ", "volume_menu = 0.3\nvolume_game = ", 1);
+        assert_ne!(whole, with);
+        std::fs::write(&path, with).unwrap();
+        let read = Config::load_from(&path).expect("loads");
+        assert_eq!(toml::to_string(&read).unwrap(), whole);
     }
 
     /// Saving unchanged settings neither writes nor creates a backup, so an

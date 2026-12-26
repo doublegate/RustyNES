@@ -1236,6 +1236,9 @@ pub struct App {
     /// prior snapshot). Reset when the editor's revision moves or it opens/closes.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     tas_snapshot_revision: Option<u64>,
+    /// How many scripts were loaded: the number of the one that runs.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    script_no: u32,
     /// v1.7.0 "Forge" Workstream E1 — the host-mediated IPC bridge that OWNS the
     /// `comm.*` TCP / HTTP / WebSocket / memory-mapped-file connections. `None`
     /// until a script is loaded. The Lua sandbox never sees a socket: the engine
@@ -1715,6 +1718,8 @@ impl App {
             script_draws: Vec::new(),
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             tas_snapshot_revision: None,
+            #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+            script_no: 0,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
             #[cfg(all(feature = "script-wasm", target_arch = "wasm32"))]
@@ -1882,6 +1887,8 @@ impl App {
             script_draws: Vec::new(),
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             tas_snapshot_revision: None,
+            #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+            script_no: 0,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
             #[cfg(all(feature = "script-wasm", target_arch = "wasm32"))]
@@ -7436,12 +7443,13 @@ impl App {
         }
 
         let running = self.script.is_some();
+        let listener = running.then_some(self.script_no);
         if let Some(editor) = self
             .debugger
             .as_mut()
             .and_then(DebuggerOverlay::tas_editor_mut)
         {
-            editor.listen(running);
+            editor.listen(listener);
         }
         if !running {
             return;
@@ -8030,8 +8038,10 @@ impl App {
         // Drop any running script up front so a failed (re)load can't leave the
         // old script's callbacks + overlay running behind an error (gemini #48).
         self.script = None;
-        // The new one has not been given the editor yet, whatever the last one had.
+        // The new one has not been given the editor yet, whatever the last one had, and is
+        // not told of what happened there before it (`TasEditor::listen`).
         self.tas_snapshot_revision = None;
+        self.script_no = self.script_no.wrapping_add(1);
         self.script_draws.clear();
         let src = match crate::bounded_read::read_to_string(path) {
             Ok(s) => s,
@@ -14864,6 +14874,23 @@ mod tests {
     fn nestest_path() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/roms/nestest/nestest.nes")
+    }
+
+    /// A script that takes the place of one is another to the editor, which keeps for each
+    /// only what happened since it was loaded (`TasEditor::listen`).
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_script_in_place_of_another_is_another() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("a.lua");
+        std::fs::write(&path, "local a = 1").expect("written");
+        let mut app = test_app(None);
+        let mut load = || {
+            app.load_script_from_path(&path);
+            assert!(app.script.is_some());
+            app.script_no
+        };
+        assert_ne!(load(), load());
     }
 
     /// A reset or a power cycle ends the frame a breakpoint split.

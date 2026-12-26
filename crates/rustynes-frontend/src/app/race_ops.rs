@@ -162,7 +162,7 @@ impl RaceUi {
 
     /// The game was loaded again: the map is what is on the disk now, whatever it was,
     /// except for one the player has loaded for the session.
-    fn reread_map(&mut self, store: &RaceStore, rom: &[u8; 32]) {
+    pub(super) fn reread_map(&mut self, store: &RaceStore, rom: &[u8; 32]) {
         if self.loaded.is_none() {
             self.map = None;
         }
@@ -564,7 +564,7 @@ impl App {
         }
         if now_or_never {
             // Whatever is between two tries now has its last one, and says what came of it.
-            for (r, _) in std::mem::take(&mut self.race_ui.unkept.runs) {
+            for (r, _) in std::mem::take(&mut self.race_ui.unkept).runs {
                 self.race_keep_for(r, KEEP_PATIENCE);
             }
         }
@@ -1892,6 +1892,10 @@ mod tests {
             app.race_ui.message.clear();
             app.race_keep_waiting(true);
             assert!(app.race_ui.unkept.runs.is_empty());
+            assert_eq!(
+                app.race_ui.unkept.again, None,
+                "nothing is left to wait for"
+            );
             let said = &app.race_ui.message;
             let want = if free {
                 "New personal best"

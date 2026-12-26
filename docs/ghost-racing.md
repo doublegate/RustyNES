@@ -247,8 +247,8 @@ which **Find my character** finds nobody, or somebody else: you point at yoursel
 2. Press **Mark my character** in the Ghost Race window, or under **Tools, Ghost Race**. The
    recording is played in the background, which takes some seconds; you can go on playing.
 3. A frame of it is shown. **Click the middle of your character.** Then the next frame is
-   shown, in which it is somewhere else. Four clicks are asked for. A few pixels beside do
-   not matter. A larger window shows a larger frame.
+   shown, in which it is somewhere else. Four clicks are asked for, or three if the
+   recording has no more frames to show. A few pixels beside do not matter. A larger window shows a larger frame.
    - **I am not on this frame**: a menu, or your character is hidden. No ghost will be drawn
      in a frame like it.
    - **Skip this frame**: you cannot tell. Another one is shown.
@@ -266,7 +266,8 @@ pixel), and press Enter or the space bar.
 
 What is kept is the same kind of answer as that of **Find my character**, so **That's not me** takes
 it back. If you had given an answer for the game before and the new one contradicts it, the
-new one takes its place; the window says so before you keep it. If you have a map of your own
+new one takes its place; the window says so before you keep it. If the two go together, both
+are kept, and the four frames show both. If you have a map of your own
 for the game, nobody is marked: press **Remove map** first, which keeps the file under
 another name.
 

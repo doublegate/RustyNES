@@ -59,11 +59,12 @@ impl Default for Cross {
 /// The pixel of the console's picture at `at` on a screen where the picture fills `place`.
 /// `None` beside it.
 pub(super) fn pixel(place: egui::Rect, at: egui::Pos2) -> Option<(u8, u8)> {
-    let by = (at - place.min) / place.size();
-    let (x, y) = ((by.x * 256.0).floor(), (by.y * 240.0).floor());
-    // A picture with no size gives no number, which is in no range.
-    let is_on = (0.0..256.0).contains(&x) && (0.0..240.0).contains(&y);
-    is_on.then_some((x as u8, y as u8))
+    // A click on the far edge is one on the picture, and so on its last pixel.
+    (place.is_positive() && place.contains(at)).then(|| {
+        let by = (at - place.min) / place.size();
+        let (x, y) = ((by.x * 256.0).min(255.0), (by.y * 240.0).min(239.0));
+        (x as u8, y as u8)
+    })
 }
 
 /// Draw the question about `view`, whose picture is the texture `shown`.
@@ -311,6 +312,9 @@ mod tests {
                 let middle = at(f32::from(x) + 0.5, f32::from(y) + 0.5);
                 assert_eq!(pixel(place, middle), Some((x, y)), "{across}");
             }
+            // On the very edge it is still the last one.
+            assert_eq!(pixel(place, place.max), Some((255, 239)));
+            assert_eq!(pixel(place, place.min), Some((0, 0)));
             for (x, y) in [(-0.5, 5.0), (5.0, -0.5), (256.5, 5.0), (5.0, 240.5)] {
                 assert_eq!(pixel(place, at(x, y)), None);
             }

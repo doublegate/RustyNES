@@ -17,10 +17,11 @@ The player knows what the search has to guess: where they are. A few clicks say 
 ## Decision
 
 1. **"Mark my character" shows frames of a recording one after another, and the player
-   clicks the character in each.** Four clicks at least. Each frame is chosen when the last
-   one is answered: the one in which the character and the camera are furthest from where
-   they were. A frame can be skipped, or answered with "I am not on this frame", and the
-   last answer can be taken back.
+   clicks the character in each.** Four clicks are asked for; three are enough when the
+   recording has no more frames to show. Each frame is chosen when the last one is answered:
+   the one in which the character and the camera are furthest from where they were. A frame
+   can be skipped, or answered with "I am not on this frame", and the last answer can be
+   taken back.
 2. **A rule has to explain every answer.** It draws the character at each click and nobody
    where the player says they are not. One that contradicts an answer is not used. When
    several rules are left and they draw different things, one more frame is asked about, in

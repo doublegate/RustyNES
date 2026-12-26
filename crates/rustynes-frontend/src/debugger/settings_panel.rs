@@ -318,7 +318,11 @@ fn reset_to_defaults_button(ui: &mut egui::Ui, armed: &mut bool, section: &str) 
             *armed = false;
             return true;
         }
-    } else if ui.button(crate::t!(SetResetToDefaults)).clicked() {
+    } else if ui
+        // Not all that is on the tab: its section alone.
+        .button(crate::tf!(SetResetToDefaults, section))
+        .clicked()
+    {
         *armed = true;
     }
     false
@@ -2472,20 +2476,29 @@ mod tests {
         use crate::ui_shell::SettingsTab;
         let ctx = egui::Context::default();
         // Where it is, above the button that ends the tab, if it is there.
-        let on = |tab, group: &str| {
+        let on = |tab, group: &str, section: &str| {
             let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
             let mut at = |text: &str| {
                 find_text(&ctx, screen(vec![]), text, |ui| {
                     tab_section(ui, &mut state, &mut cfg, tab);
                 })
             };
-            let reset = at(crate::t!(SetResetToDefaults)).expect("every tab has one");
+            // It says what it resets, which is not the group.
+            let reset = at(&crate::tf!(SetResetToDefaults, section)).expect("every tab has one");
             at(group).map(|group| group.bottom() < reset.top())
         };
-        let recorder = on(SettingsTab::Video, crate::t!(SetRecordingHeader));
+        let recorder = on(
+            SettingsTab::Video,
+            crate::t!(SetRecordingHeader),
+            crate::t!(SetSectionGraphics),
+        );
         // With the recorder only.
         assert_eq!(recorder, cfg!(feature = "av-record").then_some(true));
-        let disk = on(SettingsTab::Emulation, crate::t!(SetFdsHeader));
+        let disk = on(
+            SettingsTab::Emulation,
+            crate::t!(SetFdsHeader),
+            crate::t!(SetSectionLatencyRewind),
+        );
         assert_eq!(disk, Some(true));
     }
 

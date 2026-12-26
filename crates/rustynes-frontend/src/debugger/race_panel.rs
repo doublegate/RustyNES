@@ -9,7 +9,7 @@
 //! part is only in a build with the `race-online` feature, and its buttons
 //! appear only once the player has switched it on.
 
-use super::find_view::{FindPanel, FindRequest, FindView};
+use super::find_view::{FindPanel, FindRequest, FindView, MarkRequest};
 use crate::config::GhostTint;
 use crate::race::{Clock, GhostState, RaceEnd, RaceStatus};
 
@@ -386,11 +386,22 @@ impl RacePanelState {
     }
 
     /// The pending request, once, if it answers whose the outlined character or the
-    /// ghost is. Such an answer writes to the disk, and is about the game that runs.
+    /// ghost is, or says something to a frame being marked. Such an answer may write to the
+    /// disk, and is about the game that runs. What starts something is not among them: it
+    /// can be refused.
     pub fn take_find_answer(&mut self) -> Option<FindRequest> {
         match self.request {
             Some(RaceRequest::Find(
-                answer @ (FindRequest::Yes | FindRequest::No | FindRequest::NotMe),
+                answer @ (FindRequest::Yes
+                | FindRequest::No
+                | FindRequest::NotMe
+                | FindRequest::Cancel
+                | FindRequest::Mark(
+                    MarkRequest::Here(..)
+                    | MarkRequest::Absent
+                    | MarkRequest::Skip
+                    | MarkRequest::Back,
+                )),
             )) => {
                 self.request = None;
                 Some(answer)
@@ -1172,11 +1183,22 @@ mod tests {
             assert_eq!(early.is_none(), state.take_request().is_some());
             early
         };
-        for answer in [FindRequest::Yes, FindRequest::No, FindRequest::NotMe] {
+        for answer in [
+            FindRequest::Yes,
+            FindRequest::No,
+            FindRequest::NotMe,
+            FindRequest::Cancel,
+            FindRequest::Mark(MarkRequest::Here(1, 2)),
+            FindRequest::Mark(MarkRequest::Absent),
+            FindRequest::Mark(MarkRequest::Skip),
+            FindRequest::Mark(MarkRequest::Back),
+        ] {
             assert_eq!(taken(RaceRequest::Find(answer)), Some(answer));
         }
-        assert_eq!(taken(RaceRequest::Find(FindRequest::Start)), None);
-        assert_eq!(taken(RaceRequest::Find(FindRequest::Cancel)), None);
+        // These can be refused, and the reason is given where they are acted on.
+        for start in [FindRequest::Start, FindRequest::Mark(MarkRequest::Start)] {
+            assert_eq!(taken(RaceRequest::Find(start)), None);
+        }
         assert_eq!(taken(RaceRequest::Record), None);
     }
 

@@ -561,6 +561,7 @@ catalog! {
     MarkOneMore => "Then one more frame: click your character again.", Some("Entonces un fotograma más: haz clic otra vez en tu personaje.");
     MarkNothing => "Nothing in this game goes with all your clicks, so nothing was kept. Try a recording with more moving about, click the middle of the character, and mark one character only: not a vehicle, nor a map screen. Some games cannot be read this way.", Some("Nada en este juego concuerda con todos tus clics, así que no se guardó nada. Prueba con una grabación con más movimiento, haz clic en el centro del personaje y marca un solo personaje: ni un vehículo ni una pantalla de mapa. Algunos juegos no se pueden leer así.");
     MarkNoFrames => "There are not enough frames with your character in this recording. Record a longer run and try again.", Some("No hay suficientes fotogramas con tu personaje en esta grabación. Graba una partida más larga e inténtalo de nuevo.");
+    MarkMapChanged => "The answer saved for this game has changed meanwhile, so your clicks are worked out again.", Some("La respuesta guardada para este juego ha cambiado entretanto, así que tus clics se vuelven a evaluar.");
     MarkResult => "Is this right? See the Ghost Race window.", Some("¿Es correcto? Mira la ventana Ghost Race.");
     MarkNoSprite => "There is nothing there that a ghost could be. Click on your character, or say that you are not on this frame.", Some("Ahí no hay nada que pueda ser un fantasma. Haz clic en tu personaje o indica que no estás en este fotograma.");
     RaceMapInstalledUnsure => "The map is kept for this game, with a warning: {0}", Some("El mapa queda guardado para este juego, con un aviso: {0}");
@@ -708,7 +709,7 @@ catalog! {
     ShellPlayer4 => "Player 4 (Four Score)", Some("Jugador 4 (Four Score)");
 
     // ----- Settings panel sections (debugger/settings_panel.rs) -----
-    SetResetToDefaults => "Reset to Defaults", Some("Restablecer valores predeterminados");
+    SetResetToDefaults => "Reset {0} to Defaults", Some("Restablecer valores predeterminados de {0}");
     SetWebNoSave => "(config save unavailable on web — changes are in-memory only)", Some("(guardar la configuración no está disponible en la web: los cambios solo se mantienen en memoria)");
     SetNotSet => "(not set)", Some("(sin definir)");
     SetBrowseBios => "Browse for disksys.rom\u{2026}", Some("Buscar disksys.rom\u{2026}");

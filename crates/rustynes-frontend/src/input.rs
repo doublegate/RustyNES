@@ -303,6 +303,36 @@ pub fn race_keys(cfg: &InputConfig) -> [Option<&str>; 2] {
     })
 }
 
+/// The keys of the system's actions, the race's own two apart ([`race_keys`]). In the order
+/// they are bound: of two on one key the later one gets it.
+#[must_use]
+pub fn system_keys(cfg: &InputConfig) -> [(&str, SysAction); 21] {
+    let s = &cfg.system;
+    [
+        (&s.quit, SysAction::Quit),
+        (&s.save_state, SysAction::SaveState),
+        (&s.load_state, SysAction::LoadState),
+        (&s.rewind, SysAction::Rewind),
+        (&s.reset, SysAction::Reset),
+        (&s.power_cycle, SysAction::PowerCycle),
+        (&s.debug_overlay, SysAction::ToggleDebug),
+        (&s.open_rom, SysAction::OpenRom),
+        (&s.movie_record, SysAction::MovieRecordToggle),
+        (&s.movie_play, SysAction::MoviePlayToggle),
+        (&s.movie_branch, SysAction::MovieBranch),
+        (&s.disk_swap, SysAction::DiskSwap),
+        (&s.insert_coin, SysAction::InsertCoin),
+        (&s.fullscreen, SysAction::ToggleFullscreen),
+        (&s.toggle_menu_bar, SysAction::ToggleMenuBar),
+        (&s.fast_forward, SysAction::FastForward),
+        (&s.frame_advance, SysAction::FrameAdvance),
+        (&s.pause, SysAction::TogglePause),
+        (&s.speed_up, SysAction::SpeedUp),
+        (&s.speed_down, SysAction::SpeedDown),
+        (&s.speed_reset, SysAction::SpeedReset),
+    ]
+}
+
 impl KeyBindings {
     /// Build from a parsed [`InputConfig`]. Bindings whose string doesn't
     /// match a known [`KeyCode`] are silently dropped (a `eprintln!` warns
@@ -314,59 +344,9 @@ impl KeyBindings {
         let player3 = pad_to_map(&cfg.player3);
         let player4 = pad_to_map(&cfg.player4);
         let mut system = HashMap::new();
-        try_bind(&mut system, &cfg.system.quit, SysAction::Quit);
-        try_bind(&mut system, &cfg.system.save_state, SysAction::SaveState);
-        try_bind(&mut system, &cfg.system.load_state, SysAction::LoadState);
-        try_bind(&mut system, &cfg.system.rewind, SysAction::Rewind);
-        try_bind(&mut system, &cfg.system.reset, SysAction::Reset);
-        try_bind(&mut system, &cfg.system.power_cycle, SysAction::PowerCycle);
-        try_bind(
-            &mut system,
-            &cfg.system.debug_overlay,
-            SysAction::ToggleDebug,
-        );
-        try_bind(&mut system, &cfg.system.open_rom, SysAction::OpenRom);
-        try_bind(
-            &mut system,
-            &cfg.system.movie_record,
-            SysAction::MovieRecordToggle,
-        );
-        try_bind(
-            &mut system,
-            &cfg.system.movie_play,
-            SysAction::MoviePlayToggle,
-        );
-        try_bind(
-            &mut system,
-            &cfg.system.movie_branch,
-            SysAction::MovieBranch,
-        );
-        try_bind(&mut system, &cfg.system.disk_swap, SysAction::DiskSwap);
-        try_bind(&mut system, &cfg.system.insert_coin, SysAction::InsertCoin);
-        try_bind(
-            &mut system,
-            &cfg.system.fullscreen,
-            SysAction::ToggleFullscreen,
-        );
-        try_bind(
-            &mut system,
-            &cfg.system.toggle_menu_bar,
-            SysAction::ToggleMenuBar,
-        );
-        try_bind(
-            &mut system,
-            &cfg.system.fast_forward,
-            SysAction::FastForward,
-        );
-        try_bind(
-            &mut system,
-            &cfg.system.frame_advance,
-            SysAction::FrameAdvance,
-        );
-        try_bind(&mut system, &cfg.system.pause, SysAction::TogglePause);
-        try_bind(&mut system, &cfg.system.speed_up, SysAction::SpeedUp);
-        try_bind(&mut system, &cfg.system.speed_down, SysAction::SpeedDown);
-        try_bind(&mut system, &cfg.system.speed_reset, SysAction::SpeedReset);
+        for (key, action) in system_keys(cfg) {
+            try_bind(&mut system, key, action);
+        }
         let devices = DeviceKeyMap::from_config(&cfg.device_keys);
         // The browser has no races, and nothing there would answer.
         #[cfg(not(target_arch = "wasm32"))]

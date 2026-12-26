@@ -225,7 +225,12 @@ fn run_one(nes: &mut Nes, input: &FrameInput, audio: &mut Vec<f32>) -> Option<Sh
 /// The slots that drew a pixel of the frame that just ran.
 fn seen(nes: &Nes) -> u64 {
     let pixels = nes.sprite_owner_frame().map_or(&[][..], |f| f.pixels());
-    pixels.iter().fold(0, |all, p| all | 1 << (p.owner & 63))
+    slots(pixels.iter().map(|p| p.owner))
+}
+
+fn slots(owners: impl Iterator<Item = u8>) -> u64 {
+    // Above 63 is no slot: nobody's pixel, or one whose sprite the PPU cannot name.
+    owners.filter(|o| *o < 64).fold(0, |all, o| all | 1 << o)
 }
 
 /// A stretch of a recording as it was played for the search, with the buttons tried.
@@ -693,6 +698,18 @@ mod tests {
             movie: Arc::new(movie),
             record: None,
         }
+    }
+
+    /// A pixel whose sprite the PPU cannot name is nobody's, and not slot 62's.
+    #[test]
+    fn a_pixel_of_no_known_sprite_is_nobodys() {
+        use rustynes_core::rustynes_ppu::{SPRITE_OWNER_NONE, SPRITE_OWNER_UNKNOWN};
+        let known = [0, 5, 62, 63];
+        let all = known
+            .into_iter()
+            .chain([SPRITE_OWNER_UNKNOWN, SPRITE_OWNER_NONE]);
+        assert_eq!(slots(all), 1 | 1 << 5 | 1 << 62 | 1 << 63);
+        assert_eq!(slots([SPRITE_OWNER_UNKNOWN].into_iter()), 0);
     }
 
     /// The camera is followed from the first frame of the recording, as a ghost's is, and

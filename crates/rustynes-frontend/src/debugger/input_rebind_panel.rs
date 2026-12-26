@@ -801,15 +801,18 @@ fn binding_grid(
                         } else {
                             off
                         };
-                        ui.monospace(key.unwrap_or_else(|| crate::t!(RebindUnbound)));
-                        if key.is_none()
-                            && let Some(holder) = holder(config, slot)
-                        {
-                            // The file keeps only the key's name: one chosen again on
-                            // purpose looks like the default, and gives way like it.
-                            let key = read_slot(config, slot);
-                            ui.weak(crate::tf!(RebindTaken, key, holder));
-                        }
+                        // One cell, as in the other rows: the button is under theirs.
+                        ui.vertical(|ui| {
+                            ui.monospace(key.unwrap_or_else(|| crate::t!(RebindUnbound)));
+                            if key.is_none()
+                                && let Some(holder) = holder(config, slot)
+                            {
+                                // The file keeps only the key's name: one chosen again on
+                                // purpose looks like the default, and gives way like it.
+                                let key = read_slot(config, slot);
+                                ui.weak(crate::tf!(RebindTaken, key, holder));
+                            }
+                        });
                     }
                     _ => _ = ui.monospace(read_slot(config, slot)),
                 }
@@ -830,13 +833,58 @@ fn holder(config: &Config, slot: Slot) -> Option<Cow<'static, str>> {
     let key = of(slot)?;
     let has_it = |other: Slot| of(other).is_some_and(|k| k == key);
     let is_it = |other: Slot| other != slot && has_it(other);
-    let row = KB_ROWS.iter().find(|(other, _)| is_it(*other));
+    // Of two system actions on the key it does the later one. The pads and the devices read
+    // it beside them.
+    let runs = (crate::input::system_keys(&config.input).into_iter().rev())
+        .find(|(name, _)| crate::input::parse_keycode(name) == Some(key))
+        .map(|(_, action)| system_slot(action));
+    let is_shown = |other: Slot| is_it(other) && (!is_system(other) || runs == Some(other));
+    let row = KB_ROWS.iter().find(|(other, _)| is_shown(*other));
     row.map(|(_, label)| row_label(label)).or_else(|| {
         let mut devices = std::iter::once(Slot::Microphone).chain((0..12).map(Slot::PowerPad));
         devices
             .any(is_it)
             .then(|| Cow::Borrowed(crate::t!(RebindTakenDevice)))
     })
+}
+
+/// Whether `slot` is one of the system's actions, the race's own two apart.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_system(slot: Slot) -> bool {
+    let any = crate::config::InputConfig::default();
+    let mut all = crate::input::system_keys(&any).into_iter();
+    all.any(|(_, action)| system_slot(action) == slot)
+}
+
+/// The row of a system action.
+#[cfg(not(target_arch = "wasm32"))]
+const fn system_slot(action: crate::input::SysAction) -> Slot {
+    use crate::input::SysAction as A;
+    match action {
+        A::Quit => Slot::Quit,
+        A::SaveState => Slot::SaveState,
+        A::LoadState => Slot::LoadState,
+        A::Rewind => Slot::Rewind,
+        A::Reset => Slot::Reset,
+        A::PowerCycle => Slot::PowerCycle,
+        A::ToggleDebug => Slot::DebugOverlay,
+        A::OpenRom => Slot::OpenRom,
+        A::MovieRecordToggle => Slot::MovieRecord,
+        A::MoviePlayToggle => Slot::MoviePlay,
+        A::MovieBranch => Slot::MovieBranch,
+        A::DiskSwap => Slot::DiskSwap,
+        A::InsertCoin => Slot::InsertCoin,
+        A::ToggleFullscreen => Slot::Fullscreen,
+        A::ToggleMenuBar => Slot::ToggleMenuBar,
+        A::FastForward => Slot::FastForward,
+        A::FrameAdvance => Slot::FrameAdvance,
+        A::TogglePause => Slot::Pause,
+        A::SpeedUp => Slot::SpeedUp,
+        A::SpeedDown => Slot::SpeedDown,
+        A::SpeedReset => Slot::SpeedReset,
+        A::RaceRestart => Slot::RaceRestart,
+        A::RaceGhostOff => Slot::RaceGhostOff,
+    }
 }
 
 fn slot_label(slot: Slot) -> &'static str {
@@ -1417,5 +1465,63 @@ mod tests {
             }
         }
         assert!(text.contains(&format!("BracketLeft is {named}")), "{text}");
+    }
+
+    /// Two system actions on one key: what is named is the one that the key does.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_holder_named_is_the_one_that_runs() {
+        let named = |slot| Some(row_label(slot_label(slot)));
+        for (first, second, runs) in [
+            (Slot::SaveState, Slot::LoadState, Slot::LoadState),
+            (Slot::SpeedReset, Slot::Quit, Slot::SpeedReset),
+            // Bound in another order than the rows are in.
+            (Slot::Fullscreen, Slot::MovieRecord, Slot::Fullscreen),
+        ] {
+            let mut cfg = Config::default();
+            for slot in [first, second] {
+                apply_slot(&mut cfg, slot, "BracketLeft");
+            }
+            assert_eq!(holder(&cfg, Slot::RaceRestart), named(runs));
+        }
+        // The pad's buttons are read beside the system's keys.
+        let mut cfg = Config::default();
+        apply_slot(&mut cfg, Slot::P2A, "BracketLeft");
+        assert_eq!(holder(&cfg, Slot::RaceRestart), named(Slot::P2A));
+    }
+
+    /// A row with the reason has as many cells as the others: its button is under theirs.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_reason_moves_no_button() {
+        let mut cfg = Config::default();
+        apply_slot(&mut cfg, Slot::SaveState, "BracketLeft");
+        apply_slot(&mut cfg, Slot::RaceRestart, "BracketLeft");
+        let ctx = egui::Context::default();
+        let mut state = InputPanelState::default();
+        let mut buttons = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rows = [
+                    (Slot::SaveState, "Save state"),
+                    (Slot::RaceRestart, "Restart ghost race"),
+                ];
+                binding_grid(ui, "t", "Key", &rows, &mut state, &cfg);
+            });
+            out.textures_delta.clear();
+            let mut stack: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
+            buttons.clear();
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::Shape::Text(t) if t.galley.text() == crate::t!(RebindButton) => {
+                        buttons.push(t.pos.x);
+                    }
+                    egui::Shape::Vec(v) => stack.extend(v),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(buttons.len(), 2);
+        assert!((buttons[0] - buttons[1]).abs() < 0.5, "{buttons:?}");
     }
 }

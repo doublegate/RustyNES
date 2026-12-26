@@ -431,8 +431,8 @@ pub struct TasEditor {
     /// What happened since [`Self::take_events`] was last asked; nothing while nobody
     /// listens ([`Self::listen`]).
     events: TasEvents,
-    /// Whether a script is there to be told.
-    listened: bool,
+    /// The script that is there to be told: a number of its own for each that was loaded.
+    listener: Option<u32>,
     /// The editable movie — one input per frame, index = frame number. Shared
     /// with the branches and the script snapshot; an edit copies it only while
     /// one of those still holds it ([`Self::log_mut`]).
@@ -499,7 +499,7 @@ impl TasEditor {
         greenzone.store(0, nes.snapshot(), 0);
         Self {
             events: TasEvents::default(),
-            listened: false,
+            listener: None,
             input_log: Arc::default(),
             greenzone,
             cursor: 0,
@@ -866,7 +866,7 @@ impl TasEditor {
         if !replay && nes.restore(&b.state).is_err() {
             return false;
         }
-        if self.listened {
+        if self.listener.is_some() {
             self.events.loaded.push(idx);
         }
         self.current_branch = Some(idx);
@@ -1016,17 +1016,18 @@ impl TasEditor {
         let cached = self.greenzone.len();
         self.greenzone.invalidate_after(frame);
         let noted = &mut self.events.invalidated;
-        if self.listened && (self.greenzone.len() < cached || noted.is_some()) {
+        if self.listener.is_some() && (self.greenzone.len() < cached || noted.is_some()) {
             let first = frame.saturating_add(1);
             *noted = Some(noted.map_or(first, |known| known.min(first)));
         }
     }
 
-    /// Say whether a script is there to be told what happens. While none is, nothing is
-    /// kept: a script started later is not told of what was before it.
-    pub fn listen(&mut self, listened: bool) {
-        self.listened = listened;
-        if !listened {
+    /// Say which script is there to be told what happens, if one is. While none is, nothing
+    /// is kept, and what was kept for another is dropped: a script is not told of what was
+    /// before it.
+    pub fn listen(&mut self, listener: Option<u32>) {
+        if self.listener != listener {
+            self.listener = listener;
             self.events = TasEvents::default();
         }
     }

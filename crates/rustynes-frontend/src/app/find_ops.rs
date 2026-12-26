@@ -75,6 +75,8 @@ struct MarkUi {
     work: Option<Work>,
     /// Why the frame on show is asked about, or why the click was not taken.
     note: &'static str,
+    /// What the game's map had when the clicks were held against it.
+    known: Vec<Part>,
 }
 
 /// What a thread is at for it.
@@ -221,6 +223,16 @@ impl RaceUi {
             self.find.mark = None;
         }
         Some(format!("{said} Start a race to see your ghost."))
+    }
+
+    /// The clicks behind the question, if the game's map is no longer the one they were held
+    /// against: another copy of the program has saved an answer meanwhile, and the game was
+    /// loaded again. What to keep of the map was decided for the old one.
+    fn marked_beside_another_map(&self) -> Option<Marking> {
+        self.find.asking.as_ref()?.marked?;
+        let mark = self.find.mark.as_ref()?;
+        let now = self.map.as_ref().map_or(&[][..], |m| m.parts());
+        (now != mark.known).then(|| mark.marking.clone())?
     }
 
     /// The player says it is not.
@@ -463,8 +475,10 @@ impl App {
         let answer = (self.debugger.as_mut()).and_then(|d| d.race_ui.take_find_answer());
         if let Some(answer) = answer {
             self.race_answer(answer);
-            // What the window shows has changed.
+            // What the window shows has changed. Not with a redraw of the main window alone:
+            // one that is minimised or covered may get none.
             self.race_ui.view_due = None;
+            self.find_wake()();
             if let Some(gfx) = self.gfx.as_ref() {
                 gfx.window.request_redraw();
             }
@@ -490,12 +504,30 @@ impl App {
                 self.race_ui.find.stop();
                 Some(String::new())
             }
-            FindRequest::Yes => self.race_ui.find_yes(store.as_ref()),
+            FindRequest::Yes => match self.race_ui.marked_beside_another_map() {
+                Some(marking) => {
+                    self.race_ui.find.asking = None;
+                    let failed = self.mark_solve(marking).err();
+                    if failed.is_some() {
+                        self.race_ui.find.mark = None;
+                    }
+                    Some(failed.unwrap_or_else(|| crate::t!(MarkMapChanged).to_string()))
+                }
+                None => self.race_ui.find_yes(store.as_ref()),
+            },
             FindRequest::No => self.race_ui.find_no(),
             FindRequest::Mark(MarkRequest::Start) => self.mark_start().err(),
             FindRequest::Mark(req) => match self.race_ui.mark_answer(req) {
                 Marks::Ask => None,
-                Marks::Solve(marking) => self.mark_solve(marking).err(),
+                Marks::Solve(marking) => {
+                    let failed = self.mark_solve(marking).err();
+                    let mark = self.race_ui.find.mark.as_mut().filter(|_| failed.is_some());
+                    if let Some(marking) = mark.and_then(|m| m.marking.as_mut()) {
+                        // Its frame is still the one on show, to be answered again.
+                        marking.back();
+                    }
+                    failed
+                }
                 Marks::Say(text) => Some(text.to_string()),
             },
             FindRequest::NotMe => {
@@ -570,9 +602,11 @@ impl App {
     /// Have the clicks of `marking` worked out.
     fn mark_solve(&mut self, marking: Marking) -> Result<(), String> {
         let known = self.find_known()?;
-        let work = move |stop: &dyn Fn() -> bool| clicks::solve(&marking, &known, stop);
+        let beside = known.clone();
+        let work = move |stop: &dyn Fn() -> bool| clicks::solve(&marking, &beside, stop);
         let task = Task::of(work, self.find_wake())?;
         if let Some(mark) = &mut self.race_ui.find.mark {
+            mark.known = known;
             mark.work = Some(Work::Solve(task));
         }
         Ok(())
@@ -1268,5 +1302,68 @@ mod tests {
         }
         ui.find_yes(Some(&store)).expect("said");
         assert_eq!(saved(&store).expect("kept").parts().len(), 2);
+    }
+
+    /// The clicks could not be worked out: the last one is asked for again, and is not there
+    /// twice.
+    #[test]
+    fn a_click_that_led_to_nothing_is_not_kept_twice() {
+        let (_dir, mut app) = recorded();
+        mark(&mut app, MarkRequest::Start);
+        until(&mut app, |v| matches!(v, FindView::Marking(_)));
+        for _ in 0..3 {
+            let (x, y) = player_in(&app);
+            mark(&mut app, MarkRequest::Here(x, y));
+        }
+        // Whatever keeps the thread from starting: here a map of the player's own.
+        app.race_ui.map = Some(Arc::new(GhostMap::whole_screen()));
+        for _ in 0..2 {
+            let (x, y) = player_in(&app);
+            mark(&mut app, MarkRequest::Here(x, y));
+            assert!(!app.race_ui.message.is_empty(), "it is said");
+            let marking = app
+                .race_ui
+                .find
+                .mark
+                .as_ref()
+                .and_then(|m| m.marking.as_ref());
+            assert_eq!(marking.expect("still asked").clicks().0, 3);
+        }
+    }
+
+    /// Another copy of the program has saved an answer since the clicks were worked out, and
+    /// the game was loaded again: what was decided about the old one is not done to the new
+    /// one. The clicks are worked out again.
+    #[test]
+    fn a_yes_is_about_the_answer_the_clicks_were_held_against() {
+        let (_dir, mut app) = recorded();
+        let store = app.race_store().expect("a folder");
+        mark(&mut app, MarkRequest::Start);
+        let asked = loop {
+            let view = until(&mut app, |v| !matches!(v, FindView::Preparing(_)));
+            if !matches!(view, FindView::Marking(_)) {
+                break view;
+            }
+            let (x, y) = player_in(&app);
+            mark(&mut app, MarkRequest::Here(x, y));
+        };
+        assert!(matches!(asked, FindView::Asking { .. }), "{asked:?}");
+        let sha = app.race_ui.rom.expect("a game");
+        let other = GhostMap::of_player(sha, vec![part(0x300, 9)]);
+        store
+            .keep_found_map(&other, None)
+            .expect("the other window");
+        app.race_ui.reread_map(&store, &sha);
+        app.handle_find_request(FindRequest::Yes);
+        assert_eq!(store.map(&sha), Ok(Some(other)), "not yet");
+        let again = until(&mut app, |v| !matches!(v, FindView::Preparing(_)));
+        assert!(matches!(again, FindView::Asking { .. }), "{again:?}");
+        app.handle_find_request(FindRequest::Yes);
+        let kept = store.map(&sha).expect("readable").expect("kept");
+        assert_eq!(
+            kept.parts().len(),
+            2,
+            "beside the new one, which it does not contradict"
+        );
     }
 }

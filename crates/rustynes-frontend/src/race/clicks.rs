@@ -95,6 +95,8 @@ pub struct Marking {
     want: usize,
     /// Frames asked about since the first ones.
     more: usize,
+    /// The answers that led to something the player said no to.
+    refused: Option<Vec<(usize, Answer)>>,
 }
 
 /// What comes after an answer.
@@ -144,6 +146,7 @@ impl Marking {
             said: Vec::new(),
             now: 0,
             want: WANTED,
+            refused: None,
             more: 0,
         };
         marking.now = marking.another()?;
@@ -195,7 +198,9 @@ impl Marking {
 
     fn go_on(&mut self) -> Next {
         let (have, want) = self.clicks();
-        if have >= want {
+        // The same answers lead to the same result, and the player has said no to that.
+        let refused = self.refused.as_ref() == Some(&self.told());
+        if have >= want && !refused {
             return Next::Solve;
         }
         match self.another() {
@@ -204,7 +209,7 @@ impl Marking {
                 Next::Ask
             }
             // Fewer than wanted can still decide it.
-            None if have >= 3 => Next::Solve,
+            None if have >= 3 && !refused => Next::Solve,
             None => Next::End,
         }
     }
@@ -215,7 +220,21 @@ impl Marking {
             return false;
         };
         self.now = n;
+        // After a click was asked about again three were enough, and after further questions
+        // it takes as many as there were. Of fewer than three it is as at the beginning.
+        let have = self.clicks().0;
+        self.want = if have < 3 {
+            WANTED
+        } else {
+            self.want.min(WANTED.max(have + 1))
+        };
         true
+    }
+
+    /// The answers that say something.
+    fn told(&self) -> Vec<(usize, Answer)> {
+        let told = self.said.iter().filter(|(_, a)| *a != Answer::Skipped);
+        told.copied().collect()
     }
 
     /// Ask about `picture` too, or again. False once enough was asked.
@@ -234,6 +253,7 @@ impl Marking {
     /// Ask about one more frame of any kind: the player says that what was found is not
     /// them. False if there is none.
     pub fn ask_more(&mut self) -> bool {
+        self.refused = Some(self.told());
         self.another().is_some_and(|n| self.ask_about(n))
     }
 
@@ -316,7 +336,10 @@ fn height(played: &Played, f: usize) -> i32 {
 /// nobody. Its sprites of another palette are found with the rule (`Solver::kinds`): from
 /// one frame they cannot be told from somebody else who stands there.
 fn look(played: &Played, f: usize, at: (u8, u8)) -> Vec<Sprite> {
-    let sprites = &played.play.shots[f].sprites;
+    // Only what the player can see: a blank sprite beside the character is no part of it.
+    let sprites: Vec<Sprite> = (played.play.shots[f].sprites.iter().copied())
+        .filter(|s| played.seen[f] >> (s.slot & 63) & 1 == 1)
+        .collect();
     let tall = height(played, f);
     let at = (i32::from(at.0), i32::from(at.1));
     // How far outside a sprite the click is.
@@ -325,18 +348,14 @@ fn look(played: &Played, f: usize, at: (u8, u8)) -> Vec<Sprite> {
         let out = |v: i32, from: i32, size: i32| (from - v).max(v - (from + size - 1)).max(0);
         out(at.0, x, 8).max(out(at.1, y, tall))
     };
-    // Somebody the player can see.
-    let visible = sprites
-        .iter()
-        .filter(|s| played.seen[f] >> (s.slot & 63) & 1 == 1);
-    let Some(nearest) = visible.map(beside).min().filter(|d| *d <= BESIDE) else {
+    let Some(nearest) = sprites.iter().map(beside).min().filter(|d| *d <= BESIDE) else {
         return Vec::new();
     };
     let is_close = |s: &Sprite| {
         let (x, y) = s.at();
         (x + 4 - at.0).abs() <= LARGE.0 && (y + tall / 2 - at.1).abs() <= LARGE.1
     };
-    let (mut mine, mut rest): (Vec<Sprite>, Vec<Sprite>) = (sprites.iter().copied())
+    let (mut mine, mut rest): (Vec<Sprite>, Vec<Sprite>) = (sprites.into_iter())
         .filter(is_close)
         .partition(|s| beside(s) <= nearest);
     let touch = |a: &Sprite, b: &Sprite| {
@@ -424,17 +443,19 @@ pub fn solve(marking: &Marking, known: &[Part], stop: &dyn Fn() -> bool) -> Opti
     }
     // What the map had stays if the two together still explain every answer.
     let mut parts = known.to_vec();
-    let replaces = player::add(&mut parts, &best.part).is_err() || {
-        let marks = search::marks(&played.play, &parts);
-        !Solver::new(played, marking.said.iter(), &copies, stop).explains(&marks)
-    };
+    let both = (!known.is_empty() && player::add(&mut parts, &best.part).is_ok())
+        .then(|| search::marks(&played.play, &parts))
+        .filter(|m| Solver::new(played, marking.said.iter(), &copies, stop).explains(m));
+    let replaces = both.is_none();
+    // What is shown is what a yes keeps. Before the first frame looked at nobody is marked.
+    let marks = both.as_ref().unwrap_or(&best.marks);
+    let visible: Vec<u64> = marks.iter().zip(&played.seen).map(|(m, s)| m & s).collect();
+    let shown = visible.iter().filter(|m| **m != 0).count();
     let all = played.play.shots.len() - played.play.first;
-    let visible = best.marks.iter().zip(&played.seen).map(|(m, s)| m & s);
-    let visible: Vec<u64> = visible.collect();
     Some(Outcome::Found(Solution {
         part: best.part.clone(),
         pictures: played.pictures_of(&visible),
-        shown: (best.shown * 100 / all.max(1)) as u8,
+        shown: (shown * 100 / all.max(1)) as u8,
         replaces: replaces && !known.is_empty(),
     }))
 }
@@ -1255,5 +1276,124 @@ pub(super) mod tests {
         assert!(!marking.ask_about(5) && !marking.ask_more());
         let last = solve(&marking, &[], &|| false);
         assert!(matches!(last, Some(Outcome::Found(_))), "the best of them");
+    }
+
+    /// After "No, mark another frame" a frame that is skipped leads to another one, and not
+    /// back to what was refused: nothing has been said since. An answer does lead on.
+    #[test]
+    fn a_skip_after_a_no_shows_another_frame() {
+        let p = played();
+        let say = |f| player_at(&p, f).map_or(Answer::Absent, |at| click(at, (0, 0)));
+        let (mut marking, ended) = mark(say);
+        found(&ended);
+        assert!(marking.ask_more());
+        let mut seen = vec![marking.asked().0];
+        for _ in 0..8 {
+            assert_eq!(marking.answer(Answer::Skipped), Ok(Next::Ask));
+            assert!(!seen.contains(&marking.asked().0), "each a new one");
+            seen.push(marking.asked().0);
+        }
+        let f = marking.asked().0 - p.from;
+        assert_eq!(marking.answer(say(f)), Ok(Next::Solve));
+        // Back over the answer, the question is open again, and so after a skip.
+        assert!(marking.back());
+        assert_eq!(marking.answer(Answer::Skipped), Ok(Next::Ask));
+        // With no frame left that is said.
+        while marking.answer(Answer::Skipped) == Ok(Next::Ask) {}
+        assert_eq!(marking.answer(Answer::Skipped), Ok(Next::End));
+    }
+
+    /// A skipped frame that was to tell two rules apart leads to another that does.
+    #[test]
+    fn a_skip_of_a_deciding_frame_asks_about_another() {
+        let p = Arc::new(two_ways());
+        let middle = |f: usize| {
+            let s = p.play.shots[f].sprites[0];
+            Answer::Here(s.x + 8, s.y + 4)
+        };
+        let mut marking = Marking {
+            said: [19, 25, 31, 38].map(|n| (n, middle(n * 10))).into(),
+            ..Marking::new(Arc::clone(&p)).expect("a frame")
+        };
+        let mut asked = Vec::new();
+        for _ in 0..MORE {
+            let Some(Outcome::Undecided(n)) = solve(&marking, &[], &|| false) else {
+                panic!("two rules, after {asked:?}")
+            };
+            assert!(!asked.contains(&n) && !(18..42).contains(&n));
+            asked.push(n);
+            assert!(marking.ask_about(n));
+            assert_eq!(marking.answer(Answer::Skipped), Ok(Next::Solve));
+        }
+        let last = solve(&marking, &[], &|| false);
+        assert!(matches!(last, Some(Outcome::Found(_))), "the best of them");
+    }
+
+    /// Back to the first frame after a click was asked about again: as many are wanted as at
+    /// first.
+    #[test]
+    fn going_back_wants_as_many_clicks_as_before() {
+        let p = played();
+        let say = |f| player_at(&p, f).map_or(Answer::Absent, |at| click(at, (0, 0)));
+        let (mut marking, _) = mark(say);
+        let first = marking.said()[0].0;
+        assert!(marking.ask_about(first));
+        assert_eq!(marking.clicks(), (3, 3));
+        while marking.back() {}
+        assert_eq!(marking.clicks(), (0, WANTED));
+    }
+
+    /// Blank sprites beside the character are no part of it.
+    #[test]
+    fn what_cannot_be_seen_is_no_part_of_the_look() {
+        let mut p = two_ways();
+        let s = p.play.shots[100].sprites[1];
+        for (tile, slot, x) in [(7, 2, s.x + 8), (8, 3, s.x)] {
+            let y = if slot == 3 { s.y + 8 } else { s.y };
+            p.play.shots[100].sprites.push(Sprite {
+                x,
+                y,
+                tile,
+                slot,
+                ..s
+            });
+        }
+        let tiles = |p: &Played| -> BTreeSet<u8> {
+            look(p, 100, (s.x, s.y)).iter().map(|s| s.tile).collect()
+        };
+        assert_eq!(tiles(&p), [1].into(), "slots 2 and 3 draw nothing");
+        p.seen[100] = 0b1111;
+        assert_eq!(tiles(&p), [1, 7, 8].into());
+    }
+
+    /// What is shown before a yes is what the yes keeps: with the part the map had.
+    #[test]
+    fn the_preview_is_of_the_whole_map() {
+        let p = Arc::new(two_ways());
+        let part = |at| Part {
+            x: search::axis((at, 0, false), 0),
+            y: search::axis((0x50, 0, false), 0),
+            kinds: [(p.play.shots[0].sprites[0].kind(), Mark::Certain)].into(),
+        };
+        // It holds from frame 180 on, the one that is clicked up to 420.
+        let known = [part(0x41)];
+        let marking = Marking {
+            said: [2, 8, 14, 20]
+                .map(|n| {
+                    let s = p.play.shots[n * 10].sprites[0];
+                    (n, Answer::Here(s.x + 8, s.y + 4))
+                })
+                .into(),
+            ..Marking::new(Arc::clone(&p)).expect("a frame")
+        };
+        let of = |known: &[Part]| match solve(&marking, known, &|| false) {
+            Some(Outcome::Found(s)) => s,
+            other => panic!("{other:?}"),
+        };
+        let (alone, both) = (of(&[]), of(&known));
+        assert!(!both.replaces && alone.part == both.part);
+        assert_eq!((alone.shown, both.shown), (70, 100));
+        assert!(both.pictures.iter().any(|p| p.frame >= 420));
+        assert!(alone.pictures.iter().all(|p| p.frame < 420));
     }
 }

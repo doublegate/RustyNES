@@ -93,6 +93,14 @@ mod lab {
         std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Take away what an earlier run left at `path`.
+    fn forget(path: &str) -> Done<()> {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{path}: {e}")),
+            _ => Ok(()),
+        }
+    }
+
     fn console(rom: &[u8]) -> Done<Nes> {
         Nes::from_rom(rom).map_err(|e| e.to_string())
     }
@@ -170,11 +178,7 @@ mod lab {
         write(format!("{out}.png"), &sheet(&rows)?)?;
         // A rule of an earlier search is not one of this.
         let rule = format!("{out}.toml");
-        if let Err(e) = std::fs::remove_file(&rule)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(format!("{rule}: {e}"));
-        }
+        forget(&rule)?;
         let map = map_of(&found, rom)?;
         if let Some(text) = map.as_ref().and_then(GhostMap::to_toml) {
             write(&rule, text.as_bytes())?;
@@ -207,6 +211,9 @@ mod lab {
     /// and skips a frame in which it shows nobody. The search is no judge of who the player
     /// is; what this measures is whether clicks lead to the same rule.
     fn clicks(rec: &str, out: &str) -> Done<String> {
+        let sheet_at = format!("{out}.png");
+        // Of an earlier run, whatever comes of this one.
+        forget(&sheet_at)?;
         let (played, rom) = unpack(&read(rec)?)?;
         let found = played.candidates(&[], &[], &|| false).unwrap_or_default();
         let Some(map) = map_of(&found, rom)? else {
@@ -239,7 +246,7 @@ mod lab {
             return Ok(format!("nothing fits; {said}"));
         };
         let mine = marks(&played.play, &[solution.part]);
-        write(format!("{out}.png"), &sheet(&[&solution.pictures])?)?;
+        write(sheet_at, &sheet(&[&solution.pictures])?)?;
         let (both, same) = agree(&played.play, &want, &mine);
         Ok(format!(
             "shown {}%, by the search {}%; elsewhere than the search in {} of {both} frames; {said}",
@@ -374,7 +381,7 @@ mod lab {
 
     /// The first bytes of a recording file. It is read only by the version of this tool
     /// that wrote it: record again after a change to what is recorded.
-    const MAGIC: &[u8; 8] = b"RNFIND02";
+    const MAGIC: &[u8; 8] = b"RNFIND03";
 
     fn pack(p: &Played, rom: &[u8; 32]) -> Vec<u8> {
         fn shot(out: &mut Vec<u8>, s: &Shot) {
@@ -394,8 +401,9 @@ mod lab {
         number(&mut out, p.from);
         number(&mut out, p.play.first);
         number(&mut out, p.play.shots.len());
-        for (s, tall) in p.play.shots.iter().zip(&p.tall) {
+        for ((s, tall), seen) in p.play.shots.iter().zip(&p.tall).zip(&p.seen) {
             out.push(u8::from(*tall));
+            out.extend(seen.to_le_bytes());
             shot(&mut out, s);
         }
         number(&mut out, p.play.tests.len());
@@ -469,6 +477,7 @@ mod lab {
         };
         for _ in 0..b.number()? {
             p.tall.push(b.array::<1>()? != [0]);
+            p.seen.push(u64::from_le_bytes(b.array()?));
             play.shots.push(b.shot()?);
         }
         for _ in 0..b.number()? {
@@ -483,8 +492,6 @@ mod lab {
             p.pictures.push((f, rgb.into()));
         }
         p.play = play;
-        // Not in the file, and only the clicks ask.
-        p.seen = vec![u64::MAX; p.tall.len()];
         let frames = p.play.shots.len();
         if p.pictures.iter().any(|(f, _)| *f >= frames) {
             Err("a picture is of a frame that is not there".to_string())
@@ -531,7 +538,7 @@ mod lab {
                 },
                 from: 880,
                 tall: vec![true, false, true, false, false, true],
-                seen: vec![u64::MAX; 6],
+                seen: vec![0, u64::MAX, 0x15, 1, 0, 1 << 63],
                 pictures: vec![(1, vec![5; PICTURE.0 * PICTURE.1 * 3].into())],
             }
         }
@@ -549,6 +556,20 @@ mod lab {
             let mut p = played();
             p.play.tests[0].at = 6;
             assert!(unpack(&pack(&p, &[9; 32])).is_err(), "a test past the end");
+        }
+
+        /// Nor does marking that comes to nothing leave the picture of an earlier one.
+        #[test]
+        fn clicks_that_lead_nowhere_take_the_old_picture_away() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let at = |name: &str| dir.path().join(name).display().to_string();
+            let mut nobody = played();
+            nobody.play.tests.clear();
+            write(at("a.rec"), &pack(&nobody, &[9; 32])).expect("written");
+            write(at("a.png"), b"of the last run").expect("written");
+            let said = clicks(&at("a.rec"), &at("a"));
+            assert_eq!(said, Ok("nobody to click".to_string()));
+            assert!(!Path::new(&at("a.png")).exists());
         }
 
         /// A search that finds nobody leaves no rule of an earlier one to be applied.
