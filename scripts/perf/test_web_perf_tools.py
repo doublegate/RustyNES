@@ -13,6 +13,7 @@ import contextlib
 import http.client
 import importlib.util
 import io
+import json
 import os
 import shutil
 import socket
@@ -28,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(Path(name).name, HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -731,6 +732,54 @@ class ProfileMath(unittest.TestCase):
         self.assertEqual(prof.main(["web_profile_breakdown.py"]), 2)
         self.assertEqual(prof.main(["web_profile_breakdown.py", "--help"]), 0)
         self.assertEqual(prof.main(["web_profile_breakdown.py", "f.cpuprofile", "zero"]), 2)
+
+
+class WasmCoreBench(unittest.TestCase):
+    """scripts/perf/wasm_core_bench/: what it can be asked without building the core."""
+
+    BENCH = HERE / "wasm_core_bench"
+
+    def test_the_optimiser_flags_are_the_web_builds(self):
+        flags = _load("wasm_core_bench/web_opt_flags")
+        page = (HERE.parents[1] / "crates/rustynes-frontend/web/index.html").read_text("utf-8")
+        self.assertEqual(flags.flags(page), ["-O4", "--enable-simd", "--enable-bulk-memory"])
+        # The link, not a comment that talks about it; and no guess when it is gone.
+        self.assertEqual(
+            flags.flags('<!-- data-wasm-opt="9" --><link data-trunk rel="rust" data-wasm-opt="z">'),
+            ["-Oz"],
+        )
+        with self.assertRaises(SystemExit):
+            flags.flags('<!-- <link data-trunk rel="rust" data-wasm-opt="4"> -->')
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_rounds_are_compared_in_pairs(self):
+        # Each round runs other frames of the ROM than the last, and scenes cost what they cost: B
+        # is 10 % slower in every round, whatever that round had to draw.
+        code = """
+          import { pathToFileURL } from 'node:url';
+          const { pairedRatio, median, hex } = await import(pathToFileURL(process.argv[1]));
+          const a = [1, 2, 10], b = [1.1, 2.2, 11];
+          console.log(JSON.stringify([pairedRatio(a, b), median([3, 1, 2, 10]), hex(-1n), hex(255n)]));
+        """
+        done = subprocess.run(
+            ["node", "--input-type=module", "-e", code, str(self.BENCH / "stats.mjs")],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        ratio, middle, all_ones, small = json.loads(done.stdout or "[]") or [None] * 4
+        self.assertAlmostEqual(ratio or 0, 1.1, msg=done.stderr)
+        self.assertEqual((middle, all_ones, small), (2.5, "f" * 16, "00000000000000ff"))
+
+    def test_a_tree_with_a_carriage_return_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = os.path.join(d, "a\rb")
+            os.mkdir(tree)
+            done = subprocess.run(
+                ["bash", str(self.BENCH / "build.sh"), tree, "x"],
+                env={**os.environ, "WASM_BENCH_DIR": os.path.join(d, "out")},
+                capture_output=True, text=True, check=False,
+            )  # fmt: skip
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertFalse(os.path.exists(os.path.join(d, "out")))
 
 
 if __name__ == "__main__":

@@ -1076,6 +1076,19 @@ jobs:
       # is compiled per build).
       - name: clippy (wasm-winit — default, unified winit/wgpu/egui)
         run: cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --lib --bins -- -D warnings
+      # The core's own wasm benchmark lives outside the workspace, so nothing else
+      # notices when the core's API moves away from it (v3.8.2,
+      # `T-WASM-CORE-BENCH-FOLLOWUPS`). Built without wasm-opt and run once: the
+      # two copies of one module must hash the same, and no time is judged.
+      - name: wasm core benchmark builds and runs
+        env:
+          WASM_BENCH_DIR: ${{ runner.temp }}/wasm-core-bench
+          WASM_OPT: none
+        run: |
+          bash scripts/perf/wasm_core_bench/build.sh . ci debug-hooks
+          m="$WASM_BENCH_DIR/out/ci-raw.wasm"
+          node scripts/perf/wasm_core_bench/run.mjs tests/roms/ghost/ghost_demo.nes 60 2 "$m" "$m"
+          node scripts/perf/wasm_core_bench/hashlist.mjs "$m" 60 tests/roms/ghost/ghost_demo.nes tests/roms/nestest/nestest.nes
       - name: clippy (wasm-canvas — lightweight embed mode)
         run: cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --no-default-features --features wasm-canvas --lib --bins -- -D warnings
       # `browser-cheevos` (casual-mode RetroAchievements wasm scaffolding, ADR 0015)
