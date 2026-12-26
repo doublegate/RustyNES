@@ -3115,6 +3115,28 @@ Thousands of frames in each row, 40 blocks in the last, start-up subtracted. A h
 timing run at the same time read `flowing_palette_fast` 9.3% slower with 4.7% noise, and
 `race_ghost_block` 5.2% slower: whatever that was, it was not more work.
 
+### v3.8.2 S1.9 — the ghost's sound that nobody hears (decision: left as it is)
+
+A ghost is a second console, and its sound is made and thrown away. The question was
+whether to give the core a switch for the output stage alone: the mix and the band-limited
+buffer, never a timer, an IRQ or the DMC, which the game can see.
+
+Measured first, as user instructions (`perf stat -e instructions:u`, repeatable on a busy
+machine) for each frame, over 1,200 frames after the first 60, of the release profile
+with `debug-hooks`, headless, draining the sound as the ghost does. "Without" returns from
+`Apu::tick_with_external` before the mix, so it is the most such a switch could save:
+
+| program | with the output stage | without | share |
+| --- | --- | --- | --- |
+| `flowing_palette` | 39.84 M | 38.26 M | 4.0% |
+| `nestest` | 45.54 M | 44.05 M | 3.3% |
+| `db_vrc7` (expansion sound) | 37.36 M | 35.55 M | 4.8% |
+
+That is 3% to 5% of a thread of its own, which has most of each frame to spare since
+v3.8.2's S1 rows. Against it stands a test in the APU's per-cycle path that every player
+would pay for, and the EPSM board's filter, whose state is part of a save state and
+would have to run on. The switch was not built.
+
 ### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
 
 The relative frame-time gate failed #838 (`fd07ee19` against `f678860a`), and its repeat in
