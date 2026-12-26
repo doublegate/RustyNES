@@ -46,10 +46,11 @@ agy_body_head() {
   local marker="$1"
   # Stops at the SECTION sentinel, not the start sentinel: the `<details>` wrapper lives
   # between the two, and capturing it here would append a stray opener to the newest round.
+  # Reads to the end of its input either way: `exit` would kill a writer still writing (SIGPIPE).
   # Falls back to the start sentinel so a body written before the section sentinel existed
   # still splits correctly.
   awk -v s="$AGY_ARCHIVE_START" -v sec="$AGY_ARCHIVE_SECTION" \
-      '$0 == sec { exit } $0 == s { exit } { print }' \
+      'done { next } { l = $0; sub(/\r$/, "", l) } l == sec || l == s { done = 1; next } { print }' \
     | grep -v -F -x "$marker" || true
 }
 
@@ -105,6 +106,7 @@ agy_body_archive() {
 agy_body_dropped_count() {
   awk -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" -v r="$AGY_ROUND_MARK" '
     done { next }
+    { sub(/\r$/, "") }
     $0 == sec { between = 1; next }
     $0 == s   { between = 0; pre = 1; next }
     pre && $0 == r { done = 1; next }
@@ -203,14 +205,16 @@ AGY_REVIEWED_SHA_PREFIX='<!-- agy-reviewed-sha: '
 
 # The value of a hidden header line of the NEWEST round (reviewed-at or reviewed-sha), from a
 # whole comment body on stdin. Reads only the first lines and stops at the archive, so a header
-# quoted inside an archived round is never mistaken for the current one.
+# quoted inside an archived round is never mistaken for the current one. The rest of the input is
+# read and dropped, not left unread: under pipefail that would fail the pipeline (SIGPIPE).
 #
 # Args: $1 the prefix (AGY_REVIEWED_AT_PREFIX or AGY_REVIEWED_SHA_PREFIX).
 agy_body_header_value() {
   awk -v p="$1" -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" '
+    done { next }
     { sub(/\r$/, "") }
-    NR > 8 || $0 == sec || $0 == s { exit }
-    index($0, p) == 1 { v = substr($0, length(p) + 1); if (sub(/ -->$/, "", v)) print v; exit }'
+    NR > 8 || $0 == sec || $0 == s { done = 1; next }
+    index($0, p) == 1 { v = substr($0, length(p) + 1); if (sub(/ -->$/, "", v)) print v; done = 1 }'
 }
 
 # The reviewed head sha of the newest round, or nothing when the body predates the marker or the
@@ -281,7 +285,7 @@ AGY_MD_AWK='
 # as content.
 agy_blocking_verdict() {
   awk "$AGY_MD_AWK"'
-    BEGIN { state = 0; fence = ""; items = 0; other = 0; nonefound = 0; lvl = 0 }
+    BEGIN { state = 0; fence = ""; items = 0; nested = 0; other = 0; nonefound = 0; lvl = 0 }
     {
       raw = $0; gsub(/\r/, "", raw)
       t = norm($0)
@@ -408,10 +412,10 @@ agy_gate_status() {
   fi
   case "$section" in
     none)
-      if [ "$n" -eq 0 ]; then printf 'success\tno blocking issues in the final round\n'
+      if [ "$n" = 0 ]; then printf 'success\tno blocking issues in the final round\n'
       else printf 'failure\tverdict line says %s blocking but the section says none; read it, then /agy-ack <sha> <reason>\n' "$n"; fi ;;
     blocking\ *)
-      if [ "$n" -eq 0 ]; then printf 'failure\tverdict line says 0 blocking but the section lists items; read it, then /agy-ack <sha> <reason>\n'
+      if [ "$n" = 0 ]; then printf 'failure\tverdict line says 0 blocking but the section lists items; read it, then /agy-ack <sha> <reason>\n'
       else printf 'failure\t%s blocking issue(s); fix them or /agy-ack <sha> <reason>\n' "${section#blocking }"; fi ;;
     empty)   printf 'failure\tthe Blocking issues section is empty; read the round, then /agy-ack <sha> <reason>\n' ;;
     *)       printf 'error\tunrecognized review verdict\n' ;;

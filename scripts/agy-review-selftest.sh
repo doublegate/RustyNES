@@ -230,6 +230,9 @@ check "the dropped-count reader drains a large piped body (no SIGPIPE under pipe
   "$(set +e; set -o pipefail; n="$(printf '%s\n%s\n' "$dropped_body" "$big_tail" | agy_body_dropped_count)"; echo "$n $?")"
 check "the dropped-count reader drains a large piped body with no note too" "0 0" \
   "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\nR\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" "$big_tail" "$AGY_ARCHIVE_END" | agy_body_dropped_count)"; echo "$n $?")"
+# GitHub's web editor saves a comment with CRLF line ends; the sentinels must still be seen.
+check "the dropped count is read from a CRLF body" "3" \
+  "$(printf '%s\n' "$dropped_body" | sed 's/$/\r/' | agy_body_dropped_count)"
 check "a body without a dropped note reads as 0" "0" \
   "$(printf '%s\n' "$round_trip_body" | agy_body_dropped_count)"
 check "a dropped note quoted inside a ROUND is not counted" "0" \
@@ -1469,6 +1472,10 @@ for args in "ok 0|none|1|" "ok 999|blocking 999|1|" "ok 0|blocking 1|1|" "ok 9|n
 done
 check "gate: every description fits GitHub's 140 characters" "yes" "$([ "$desc_max" -le 140 ] && echo yes || echo no)"
 
+# A count wider than the shell's integers is still a count, and nothing goes to stderr.
+check "gate: a blocking count past 64 bits fails quietly" "failure:" \
+  "$(agy_gate_status "ok 99999999999999999999999" "blocking 1" 1 "" 2>"$TMPD/gate.err" | cut -f1):$(cat "$TMPD/gate.err")"
+
 # The reviewer wiring for the nonce, the truncation reason and the verdict line.
 check "wiring: the prompt carries the run's nonce in the verdict instruction" "1" \
   "$(grep -cF 'AGY-VERDICT ${AGY_NONCE} BLOCKING=' "$SCRIPT_DIR/agy-review.sh")"
@@ -1476,7 +1483,7 @@ check "wiring: the nonce is 128 random bits, refused if unavailable" "2" \
   "$(grep -cE 'od -An -N16 -tx1 /dev/urandom|\^\[0-9a-f\]\{32\}\$ \]\] \|\| \{ log "could not draw a verdict nonce' "$SCRIPT_DIR/agy-review.sh")"
 check "wiring: the nonce is never logged" "0" "$(grep -cE 'log .*\$\{?AGY_NONCE' "$SCRIPT_DIR/agy-review.sh")"
 check "wiring: the verdict line is classified and stripped BEFORE the round cap" "yes" \
-  "$(awk '/verdict_line="\$\(agy_verdict_line/ {v=NR} /agy_strip_verdict_lines "\$AGY_NONCE"/ {s=NR} /^if agy_cap_round "\$out_file"/ {c=NR} END {print (v && s && c && v < c && s < c) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
+  "$(awk '/verdict_line="\$\(agy_verdict_line/ {v=NR} /agy_strip_verdict_lines "\$AGY_NONCE"/ {s=NR} /^if agy_cap_round "\$out_file"/ {c=NR} END {print (v && s && c && v < s && s < c) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
 check "wiring: a diff cut, prompt cap and round cap each set a truncation reason" "3" \
   "$(grep -cE '^ *trunc_reason="(diff truncated|\$\{trunc_reason:-(prompt|review output) truncated\})"$' "$SCRIPT_DIR/agy-review.sh")"
 check "wiring: the gate combines line, section, count and truncation" "yes" \
@@ -1503,6 +1510,13 @@ check "sha marker: a body without the marker (older reviewer) reads as empty" ""
 check "sha marker: an archived-only marker is not read as the newest round's" "" \
   "$(printf '%s\n%s%s -->\n## r\n%s\n%s\n%s\n' "$MARKER" "$AGY_REVIEWED_AT_PREFIX" "x" \
        "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$arch" | agy_body_reviewed_sha)"
+# As the dropped-count reader above: a reader that stops early kills a writer still writing.
+check "sha marker: the header reader drains a large piped body (no SIGPIPE under pipefail)" "$sha_a 0" \
+  "$(set +e; set -o pipefail; n="$(printf '%s\n%s\n' "$body_a" "$big_tail" | agy_body_reviewed_sha)"; echo "$n $?")"
+check "the newest-round reader drains a large piped archive (no SIGPIPE under pipefail)" "NEW 0" \
+  "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$big_tail" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
+check "the newest round of a CRLF body stops at its archive" "1" \
+  "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER" | grep -c 'agy-reviewed-sha')"
 check "sha marker: a short or non-hex value is refused" "" \
   "$(printf '%s\n%s%s -->\n' "$MARKER" "$AGY_REVIEWED_SHA_PREFIX" "66ed2dfc" | agy_body_reviewed_sha)"
 check "sha marker: agy-review.sh writes it right after the reviewed-at line" "yes" \
@@ -1632,7 +1646,7 @@ reset_stub; STUB_HEAD="$sha_a"
 check "head guard: a moved head exits 0 (the new push's run takes over)" "0" \
   "$(head_guard_rc "$sha_b")"
 check "wiring: the head is re-checked before the comment is posted" "yes" \
-  "$(awk '/^agy_require_head_unchanged$/ {g=NR} /^log "final-round verdict/ {v=NR} /^if ! post_output=/ {p=NR} END {print (g && v && p && g < v && v < p) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
+  "$(awk '/^gate_sd=/ {d=NR} d && /^agy_require_head_unchanged$/ {g=NR} /^log "final-round verdict/ {v=NR} /^if ! post_output=/ {p=NR} END {print (g && v && p && g < v && v < p) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
 reset_stub; STUB_CUR="failure 2026-12-11T08:00:00Z"
 check "ack: refused in a dry run, with no status and no reply" "1:none:0" \
   "$(AGY_DRY_RUN=1 ack doublegate 2026-12-11T09:00:00Z '/agy-ack 2222222 test'):$(posted "$sha_b"):$(wc -l < "$TMPD/replies")"
