@@ -358,6 +358,12 @@ service, does not say it, and runs as before; a run sent from another board is t
 refused by whoever checks it, with the reason. v3.8.1 and earlier do not open a
 challenge file that has it.
 
+The machine in a file says which console the two of you play on, and cannot help anyone:
+one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any
+machine in a challenge of the online service, whose runs everybody checks on the stock
+console. For the same reason **Start from here** is refused while a recording made with
+any of the three runs.
+
 A challenge made from here contains the recorded input or the save state, never
 the ROM file.
 

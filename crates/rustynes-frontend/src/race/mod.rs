@@ -3614,6 +3614,45 @@ mod tests {
         assert_eq!((e.as_str(), asked.get()), (challenge::NOT_WANTED, 5));
     }
 
+    /// A recording made with codes or an overclock is no start to hand out: its maker is
+    /// told, rather than given a file others cannot open. And a run kept from a start that
+    /// v3.8.1 let through has its limit, and no challenge to save.
+    #[test]
+    fn a_start_with_help_in_it_is_not_made_into_a_challenge() {
+        type Set = fn(&mut Nes);
+        let ways: [(&str, Set); 2] = [
+            ("Game Genie", |n| n.add_genie_code("SXIOPO").expect("valid")),
+            ("overclock", |n| n.set_cpu_overclock(2)),
+        ];
+        for (what, set) in ways {
+            let mut core = core();
+            let nes = core.nes.as_mut().expect("loaded");
+            set(nes);
+            core.movie.start_recording_power_on(nes, false);
+            for _ in 0..12 {
+                frame(&mut core, Buttons::RIGHT);
+            }
+            let recording = core.movie.recording_snapshot();
+            let nes = core.nes.as_mut().expect("loaded");
+            let here = Here::of(nes, recording.clone());
+            let e = RaceSetup::from_here(rom(), here, None, 60, demo_map()).expect_err("refused");
+            assert!(e.contains(what), "{e}");
+
+            let mut start = start_of(&recording.expect("recorded"));
+            start.start = StartPoint::SaveState(core.nes.as_ref().unwrap().snapshot());
+            start.frames = vec![rustynes_core::FrameInput::default(); 9];
+            let mut record = RunRecord::made_up(&start);
+            record.challenge = Some(Challenge::from_seed(sha(), 1, None, 60).of_run());
+            let run = GhostRun {
+                movie: Arc::new(start),
+                record: Some(Arc::new(record)),
+            };
+            let setup = RaceSetup::against(rom(), run, demo_map());
+            assert_eq!(setup.limit_frames, Some(60));
+            assert!(setup.challenge.is_none(), "{what}");
+        }
+    }
+
     /// Two copies of a game with the same hash and other headers are two machines. The
     /// player with the other one is told before anything starts, and a file from before
     /// v3.8.2, which cannot tell, runs as it did.

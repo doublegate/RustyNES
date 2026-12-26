@@ -62,6 +62,10 @@ fn from_service(
 
 /// The board a challenge's results belong to.
 fn board_of(c: &Challenge) -> Result<Board, String> {
+    // Everybody else checks a run on the stock machine.
+    if c.machine.is_some() {
+        return Err("this challenge has a machine of its own, so it has no board".to_string());
+    }
     let (Some(id), Some(goal), ChallengeStart::Seed(_)) = (&c.id, &c.goal, &c.start) else {
         return Err("this challenge did not come from the service, so it has no board".to_string());
     };
@@ -571,6 +575,34 @@ mod tests {
         assert!(got.rows(Some(&c))[0].1.is_none(), "another board's check");
         got.checked(&c, 0, Err("no".into()));
         assert!(got.rows(Some(&c))[0].1.is_some());
+    }
+
+    /// A challenge with a machine of its own has no board: neither its results nor a
+    /// check nor a run of it goes over the network, even if one came to have an id.
+    #[test]
+    fn a_challenge_with_a_machine_has_no_board() {
+        let nobody = "http://127.0.0.1:1";
+        let mut r = challenge_run();
+        let mut c = (**r.setup.challenge.as_ref().expect("one")).clone();
+        assert!(board_of(&c).is_ok());
+        c.machine = c.clone().on_this_machine(&rom()).expect("loads").machine;
+        c.machine = c.machine.or_else(|| {
+            let local = Challenge::from_seed(c.rom_sha256, 1, None, 60);
+            local.on_this_machine(&rom()).expect("loads").machine
+        });
+        assert!(c.machine.is_some());
+        let said = |e: String| assert!(e.contains("machine of its own"), "{e}");
+        said(board(nobody, &c).expect_err("no board"));
+        let entry = Entry {
+            id: "0f".repeat(16),
+            name: "Ada".into(),
+            frames: 9,
+        };
+        said(checked_run(nobody, &rom(), &c, &entry, ON).expect_err("not checked"));
+        let mut setup = (*r.setup).clone();
+        setup.challenge = Some(Arc::new(c));
+        r.setup = Arc::new(setup);
+        said(submit(nobody, &rom(), "Ada", &r, ON).expect_err("not sent"));
     }
 
     /// What this version writes, for the service's own tests to accept
