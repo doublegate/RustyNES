@@ -455,6 +455,9 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
             "profile": os.path.basename(profile_path) if profile_path else None,
             "graphics": "webgpu" if data["cfgs"] else "webgl2" if data["gl"] else None,
             "worklet": data["worklet"],
+            # How long the page took to its first surface: the start-up a visitor waits
+            # for, wasm compilation included. WebGPU only; a WebGL2 context has no time.
+            "surface_ms": round(data["cfgs"][0][0], 1) if data["cfgs"] else None,
             "adapter": page.evaluate(ADAPTER_JS),
             "canvas": page.evaluate(CANVAS_JS),
             "configures_in_window": sum(1 for c in data["cfgs"] if t0 <= c[0] <= t1),
