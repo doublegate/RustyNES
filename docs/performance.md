@@ -178,6 +178,7 @@ noted; its text is left as recorded.
 | v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | **corrected in v3.8.2** | 60 Hz emulated, 119 Hz presented; both builds were the same program, as the browser has no run-ahead | load 1.4-3.0 |
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
 | v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
+| v3.8.2 | [v3.8.2 S3.9 — HD packs: one picture for each frame, and a third of its cost (instruction counts)](#v382-s39-hd-packs-one-picture-for-each-frame) | adopted | a composite -70%, with a content condition -74%; no composite for a redraw with nothing new | counts, not time |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2558,8 +2559,6 @@ keeps it safe.
 >   depth 1 needs about 14 of 16.6 ms, an estimate that is past the desktop throttle's
 >   75%. That is why v3.8.2 takes the setting out of the browser and does not build it.
 
-<a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
-
 ### v3.8.2 S1.2 — what a race costs: `race_bench.py`
 
 Benchmarks compare what two commits both have. No commit before v3.8.2 has one of a
@@ -2635,6 +2634,8 @@ ends in it. It says that the game keeps its speed, not that the ghost is right (
 tests do) or that input feels immediate. The Linux archive's extra profile-guided step is
 left out. A driver that looks at the race five times a second takes the emulator lock that
 often, in both builds alike.
+
+<a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
 
 ### v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)
 
@@ -2938,6 +2939,36 @@ hand-over they ran into the thousands. (The chart's millisecond bar is one to
 four of those 3.87 ms turns, worked out here, not measured.)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/lock-waits-799-dark.svg"><img src="images/performance/lock-waits-799-light.svg" alt="Horizontal bar chart on a log scale of the longest wait for one emulator lock: 20.1 s in v3.7.6 in fast-forward, 24.8 s before the change in fast-forward, 7.6 s for a race in fast-forward, 1.0 to 1.6 s on a machine that is behind, and 3.87 to 15.5 ms (one to four turns) with the hand-over"></picture>
+
+<a id="v382-s39-hd-packs-one-picture-for-each-frame"></a>
+
+### v3.8.2 S3.9 — HD packs: one picture for each frame, and a third of its cost
+
+`HdCompositor::composite` drew the picture again for every redraw of the window, so twice
+a frame at 120 Hz and all the while a game was paused. A redraw now keeps the last picture
+if the frame, its picture, tile sources, tiles, watched memory and scroll are what they
+were (`App::composite_hd_frame`, `HdShown`). A pack with no `frameRange` condition also
+keeps it across frames that look the same. The comparison replaces the copies it is
+made beside: a buffer that differs differs early, one that does not is not copied.
+
+The picture itself, in instructions (`perf stat -e instructions:u`, release build,
+`composite_cost_probe` in `rustynes-hdpack`: 512 tiles over a whole screen at 1x, 200
+pictures, the start-up subtracted):
+
+| A picture | before | after | |
+| --- | --- | --- | --- |
+| no content condition | 31.3 M | 9.3 M | -70% |
+| with a `tileNearby` content condition | 40.4 M | 10.6 M | -74% |
+
+- Two map look-ups for every pixel became two for every run of pixels of one tile.
+- A content condition hashed the 16 bytes of every pixel's tile, 983,040 reads a
+  picture. Each of the 512 tile addresses is read once; a test counts them.
+
+The output is the same but for one thing that was wrong: `frameRange` conditions counted
+pictures drawn, so a pack's animation ran at twice its speed at 120 Hz and went on in a
+paused game. They go by the game's frame number now. At a larger scale the copying of
+texels, which is unchanged, is a larger share, so the percentage is smaller. Not timed on
+a real pack or display.
 
 ### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
 

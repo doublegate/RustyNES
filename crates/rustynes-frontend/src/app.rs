@@ -1143,6 +1143,9 @@ pub struct App {
     /// byte-identical to the stock build.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     hd_compositor: Option<crate::hdpack::HdCompositor>,
+    /// v3.8.2 (S3.9) — which of the captured inputs its picture shows.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    hd_shown: HdShown,
     /// v1.7.0 "Forge" G5 — the active HD-Pack BUILDER recorder, `Some` only
     /// while the user is recording a starter pack. It observes the same per-frame
     /// tile-source + CHR snapshot the compositor consumes (output-only); `None`
@@ -1683,6 +1686,8 @@ impl App {
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd_compositor: None,
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_shown: HdShown::default(),
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd_pack_builder: None,
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_hd_tiles: Vec::new(),
@@ -1854,6 +1859,8 @@ impl App {
             gfx: None,
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd_compositor: None,
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_shown: HdShown::default(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd_pack_builder: None,
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -2899,40 +2906,58 @@ impl App {
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn snapshot_hd_inputs(
         emu: &mut crate::emu::EmuCore,
-        comp: Option<&crate::hdpack::HdCompositor>,
-        building: bool,
+        (comp, building): (Option<&crate::hdpack::HdCompositor>, bool),
         tiles: &mut Vec<rustynes_core::rustynes_ppu::HdTileSource>,
         chr: &mut Vec<u8>,
         watched: &mut crate::hdpack::WatchedMemory,
         scroll: &mut (i32, i32),
+        shown: &mut HdShown,
     ) {
         let wanted = comp.is_some() || building;
         emu.set_hd_capture(wanted);
         let Some(nes) = emu.nes.as_mut().filter(|_| wanted) else {
             return;
         };
-        tiles.clear();
-        tiles.extend_from_slice(nes.hd_tile_source());
+        shown.frame = nes.frame();
+        let picture = &emu.present_fb;
+        shown.new |= Self::refresh(&mut shown.picture, picture);
+        shown.new |= Self::refresh(tiles, nes.hd_tile_source());
         // v1.8.9 — the frame's BG scroll, for parallax `<background>` layers.
-        *scroll = nes.hd_bg_scroll();
+        let now = nes.hd_bg_scroll();
+        shown.new |= core::mem::replace(scroll, now) != now;
         // v1.8.9 — the produce-time CHR snapshot (the visible frame, in step with
         // `present_fb` and the tile sources) so run-ahead doesn't flicker animated
         // tiles; a live peek before the first capture lands.
         let captured = emu.hd_chr_snapshot.len() == 0x2000;
-        chr.clear();
         if captured {
-            chr.extend_from_slice(&emu.hd_chr_snapshot);
+            shown.new |= Self::refresh(chr, &emu.hd_chr_snapshot);
         } else {
-            chr.extend((0u16..0x2000).map(|addr| nes.peek_ppu(addr)));
+            let live: Vec<u8> = (0u16..0x2000).map(|addr| nes.peek_ppu(addr)).collect();
+            shown.new |= Self::refresh(chr, &live);
         }
         // v1.3.0 E1 — and the watched memory, of the same frame.
         if let Some(comp) = comp {
             if captured {
-                watched.clone_from(&emu.hd_watched_mem);
+                if *watched != emu.hd_watched_mem {
+                    watched.clone_from(&emu.hd_watched_mem);
+                    shown.new = true;
+                }
             } else {
+                shown.new = true;
                 crate::emu::EmuCore::peek_watched(comp.watched_addresses(), watched, nes);
             }
         }
+    }
+
+    /// Make `to` the same as `from`; whether it was not.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    fn refresh<T: Copy + PartialEq>(to: &mut Vec<T>, from: &[T]) -> bool {
+        if to == from {
+            return false;
+        }
+        to.clear();
+        to.extend_from_slice(from);
+        true
     }
 
     /// Run the HD-pack compositor on the captured frame, for both render
@@ -2945,14 +2970,32 @@ impl App {
         chr: &[u8],
         watched: &crate::hdpack::WatchedMemory,
         scroll: (i32, i32),
+        shown: &mut HdShown,
     ) -> Option<(u32, u32)> {
         // Both buffers whole, or nothing: with no game there is a black picture
         // and no tile sources, and the compositor indexes one by the other.
         let pixels = (NES_W * NES_H) as usize;
         if tiles.len() != pixels || picture.len() != pixels * 4 {
+            shown.drawn = None;
             return None;
         }
-        let comp = comp?;
+        let Some(comp) = comp else {
+            shown.drawn = None;
+            return None;
+        };
+        // v3.8.2 (S3.9) — a redraw that shows what the last one did keeps its picture:
+        // every second one at 120 Hz, and all of them while the game is paused.
+        let same = |drawn: u64| drawn == shown.frame || !comp.is_animated();
+        if !shown.new && shown.drawn.is_some_and(same) {
+            return Some(comp.dimensions());
+        }
+        (shown.new, shown.drawn) = (false, Some(shown.frame));
+        #[cfg(test)]
+        {
+            shown.pictures += 1;
+        }
+        #[allow(clippy::cast_possible_truncation)] // it counts round, as the pack's own did
+        comp.set_frame_number(shown.frame as u32);
         comp.set_frame_scroll(scroll.0, scroll.1);
         comp.composite(picture, tiles, watched, |addr| {
             chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
@@ -2965,6 +3008,7 @@ impl App {
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn drop_hd_pack(&mut self) {
         self.hd_compositor = None;
+        self.hd_shown = HdShown::default();
         self.present_hd_tiles.clear();
         self.present_chr_snapshot.clear();
         {
@@ -3080,6 +3124,7 @@ impl App {
                 );
             }
             self.hd_compositor = Some(comp);
+            self.hd_shown = HdShown::default();
             self.sync_hd_capture();
             let audio_note = if track_count > 0 {
                 format!(", {track_count} audio tracks")
@@ -9273,6 +9318,10 @@ impl App {
         // path. Only on an actual produced frame (a connecting / stalled / error
         // tick advances nothing, so there are no new samples to drain).
         if tick.produced_frame {
+            // v3.8.2 — an HD pack reads the tiles of this frame, not those captured by
+            // the last frame before the session.
+            #[cfg(feature = "hd-pack")]
+            emu.hd_chr_snapshot.clear();
             let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             if let Some(audio) = &mut self.audio {
                 // v1.6.0 H — HD-pack HD audio: peek `$4100` (side-effect-free)
@@ -13192,14 +13241,17 @@ impl ApplicationHandler<AppEvent> for App {
                             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                             Self::snapshot_hd_inputs(
                                 emu,
-                                self.hd_compositor.as_ref(),
-                                self.hd_pack_builder
-                                    .as_ref()
-                                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                                (
+                                    self.hd_compositor.as_ref(),
+                                    self.hd_pack_builder
+                                        .as_ref()
+                                        .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                                ),
                                 &mut self.present_hd_tiles,
                                 &mut self.present_chr_snapshot,
                                 &mut self.present_watched_mem,
                                 &mut self.present_bg_scroll,
+                                &mut self.hd_shown,
                             );
                         } else {
                             Self::blank_present_staging(
@@ -13223,6 +13275,7 @@ impl ApplicationHandler<AppEvent> for App {
                         &self.present_chr_snapshot,
                         &self.present_watched_mem,
                         self.present_bg_scroll,
+                        &mut self.hd_shown,
                     );
                     // v1.7.0 "Forge" G5 — feed the HD-Pack BUILDER the same
                     // already-captured snapshots (the *native* framebuffer, the
@@ -13595,14 +13648,17 @@ impl ApplicationHandler<AppEvent> for App {
                             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                             Self::snapshot_hd_inputs(
                                 emu,
-                                self.hd_compositor.as_ref(),
-                                self.hd_pack_builder
-                                    .as_ref()
-                                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                                (
+                                    self.hd_compositor.as_ref(),
+                                    self.hd_pack_builder
+                                        .as_ref()
+                                        .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                                ),
                                 &mut self.present_hd_tiles,
                                 &mut self.present_chr_snapshot,
                                 &mut self.present_watched_mem,
                                 &mut self.present_bg_scroll,
+                                &mut self.hd_shown,
                             );
                         } else {
                             // No ROM: present a black NES image (the shell still
@@ -13625,6 +13681,7 @@ impl ApplicationHandler<AppEvent> for App {
                         &self.present_chr_snapshot,
                         &self.present_watched_mem,
                         self.present_bg_scroll,
+                        &mut self.hd_shown,
                     );
                     // v1.7.0 "Forge" G5 — feed the HD-Pack BUILDER the same
                     // already-captured snapshots (the *native* framebuffer, the
@@ -14509,6 +14566,24 @@ pub fn run_wasm() -> winit::event_loop::EventLoopProxy<AppEvent> {
     proxy
 }
 
+/// v3.8.2 (S3.9) — what the HD compositor's picture shows, so that a redraw with
+/// nothing new to show does not draw it again.
+#[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+#[derive(Debug, Default)]
+struct HdShown {
+    /// The picture last captured; the other inputs are in `App`'s `present_*`.
+    picture: Vec<u8>,
+    /// The emulated frame last captured.
+    frame: u64,
+    /// Whether an input changed since the picture was drawn.
+    new: bool,
+    /// The frame it was drawn for, if there is one.
+    drawn: Option<u64>,
+    /// How many were drawn.
+    #[cfg(test)]
+    pictures: u32,
+}
+
 /// v3.8.2 (S4.14) — what the player reads when a recording has been written:
 /// also that it cannot be checked by a replay (`rustynes verify`), and why.
 fn movie_saved_status(movie: &rustynes_core::Movie) -> StatusMessage {
@@ -15009,6 +15084,7 @@ mod tests {
                 &app.present_chr_snapshot,
                 &app.present_watched_mem,
                 app.present_bg_scroll,
+                &mut app.hd_shown,
             )
         };
         let dir = tempfile::tempdir().expect("tempdir");
@@ -15214,14 +15290,17 @@ mod tests {
             app.present_staging.clone_from(&core.present_fb);
             super::App::snapshot_hd_inputs(
                 &mut core,
-                app.hd_compositor.as_ref(),
-                app.hd_pack_builder
-                    .as_ref()
-                    .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                (
+                    app.hd_compositor.as_ref(),
+                    app.hd_pack_builder
+                        .as_ref()
+                        .is_some_and(crate::hdpack_builder::HdPackBuilder::active),
+                ),
                 &mut app.present_hd_tiles,
                 &mut app.present_chr_snapshot,
                 &mut app.present_watched_mem,
                 &mut app.present_bg_scroll,
+                &mut app.hd_shown,
             );
         }
         if let Some(builder) = app.hd_pack_builder.as_mut() {
@@ -15236,7 +15315,52 @@ mod tests {
             &app.present_chr_snapshot,
             &app.present_watched_mem,
             app.present_bg_scroll,
+            &mut app.hd_shown,
         )
+    }
+
+    /// v3.8.2 (S3.9) — a pack's animation goes by the game's frames. It went by the
+    /// pictures drawn, so it ran twice as fast on a 120 Hz display and went on while the
+    /// game was paused. A redraw with nothing new keeps the picture it has.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn an_hd_packs_animation_goes_by_the_games_frames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rom = dir.path().join("one.nes");
+        std::fs::write(&rom, one_tile_rom(true)).expect("written");
+        let text = "<ver>106\n<scale>1\n<img>tiles.png\n<condition>odd,frameRange,2,1\n\
+                    [odd]<tile>0,1,00000000,0,0,1,Y\n";
+        std::fs::write(dir.path().join("hires.txt"), text).expect("written");
+        write_sheet(
+            &dir.path().join("tiles.png"),
+            &[255, 0, 255, 255].repeat(64),
+        );
+        let mut app = test_app(None);
+        app.load_rom_at(&rom, 0);
+        assert!(app.load_hd_pack_from_path(dir.path()));
+        for _ in 0..8 {
+            app.produce_one_frame();
+        }
+        for _ in 0..4 {
+            app.produce_one_frame();
+            let frame = app.emu.lock().nes.as_ref().expect("a game").frame();
+            for redraw in 0..3 {
+                assert_eq!(hd_redraw(&mut app), Some((256, 240)));
+                let shown = app.hd_compositor.as_ref().expect("loaded").frame();
+                let painted = shown != app.present_staging.as_slice();
+                assert_eq!(painted, frame % 2 == 1, "frame {frame}, redraw {redraw}");
+                assert_eq!(app.hd_shown.drawn, Some(frame));
+            }
+        }
+        assert_eq!(
+            app.hd_shown.pictures, 4,
+            "one for each frame, of 12 redraws"
+        );
+        // A picture that changes under one frame number (a loaded state) is drawn.
+        app.emu.lock().present_fb[0] ^= 0xFF;
+        hd_redraw(&mut app);
+        let shown = app.hd_compositor.as_ref().expect("loaded").frame();
+        assert_eq!(shown[0], app.present_staging[0]);
     }
 
     /// v3.8.2 (S4.4) — the HD-Pack Builder from end to end: capture a game's tile,

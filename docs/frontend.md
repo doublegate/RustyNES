@@ -665,6 +665,10 @@ together with its tiles (`EmuCore::capture_hd`), not when it is drawn. With run-
 the console has gone back to an earlier frame by then, and a condition on a flag that
 changes every frame chose the replacement for the wrong one.
 
+The picture is composed once for a frame, whatever the display's rate, and not again
+while nothing it depends on changes (`HdShown`). A `frameRange` condition counts the
+game's frames; before v3.8.2 it counted redraws.
+
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
 
 A pack belongs to its game, picture and music together (v3.8.2,
