@@ -633,7 +633,7 @@ mod tests {
         );
     }
 
-    /// Runs that declare help the service must refuse, and one that declares none, for
+    /// Runs that declare help the service must refuse, and two that declare none, for
     /// the service's own tests (`services/hosted/test/vectors/declared.json`). The
     /// service reads three options at fixed places in the record, so this holds those
     /// places to what `HardwareOptions::write_to` writes.
@@ -641,7 +641,7 @@ mod tests {
     fn the_services_declared_runs_are_what_this_version_writes() {
         use std::fmt::Write as _;
         type Change = fn(&mut rustynes_core::HardwareOptions);
-        let cases: [(&str, bool, Change); 6] = [
+        let cases: [(&str, bool, Change); 7] = [
             ("nothing", true, |_| {}),
             ("another console", true, |o| {
                 o.console_model = rustynes_core::ConsoleModel::Famicom;
@@ -650,6 +650,9 @@ mod tests {
             }),
             ("one Game Genie code", false, |o| {
                 o.genie_codes = vec!["SXIOPO".into()];
+            }),
+            ("two Game Genie codes", false, |o| {
+                o.genie_codes = vec!["SXIOPO".into(), "AAAAAA".into()];
             }),
             ("a CPU overclock", false, |o| o.cpu_overclock = 2),
             ("one extra scanline", false, |o| o.extra_scanlines = 1),
@@ -667,6 +670,12 @@ mod tests {
         for (i, (what, taken, change)) in cases.into_iter().enumerate() {
             movie.options = stock.clone();
             change(&mut movie.options);
+            // What RustyNES refuses for its own challenges is what the service refuses.
+            assert_eq!(
+                super::super::challenge::not_for_a_challenge(&movie.options).is_none(),
+                taken,
+                "{what}"
+            );
             let comma = if i == 0 { "" } else { "," };
             write!(
                 json,

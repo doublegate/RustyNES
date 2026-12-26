@@ -10,7 +10,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/index";
 import type { Budget } from "../src/budget";
-import { BOARD_BYTES, BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
+import { BOARD_BYTES, BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, declaresHelp, handleChallenge } from "../src/challenge";
 import type { Env } from "../src/env";
 import declared from "./vectors/declared.json";
 import run from "./vectors/run.json";
@@ -268,7 +268,7 @@ describe("results", () => {
     expect(r.status).toBe(200);
   });
 
-  it("refuses a run that declares codes or an overclock (RustyNES's tests keep vectors/declared.json)", async () => {
+  it("refuses a run that declares codes, an overclock or extra scanlines (RustyNES's tests keep vectors/declared.json)", async () => {
     const rules = { rom: declared.rom, epoch: declared.epoch };
     const id = await daily();
     let taken = 0;
@@ -285,6 +285,12 @@ describe("results", () => {
         expect(message).toMatch(/Game Genie/);
       }
     }
+    // A speed of 0 is no speed, and a file cut short declares nothing.
+    const stopped = movie(100);
+    expect(declaresHelp(stopped)).toBe(false);
+    stopped[57 + 16] = 0;
+    expect(declaresHelp(stopped)).toBe(true);
+    expect(declaresHelp(stopped.slice(0, 60))).toBe(true);
     expect(taken).toBeGreaterThan(0);
     expect(declared.runs.length).toBeGreaterThan(taken);
     expect(await count("results")).toBe(taken);

@@ -139,6 +139,16 @@ function parseRules(get: (k: string) => unknown): Omit<BoardKey, "id"> | undefin
 /** The movie format this service reads: `MOVIE_FORMAT_VERSION` in movie.rs. */
 const MOVIE_FORMAT = 10;
 
+/** The movie header, up to and with the frame width. */
+const HEADER = 53;
+/** Where a run's options start: after the header and their own length. */
+const OPTIONS_AT = HEADER + 4;
+/**
+ * The shortest options: every fixed field and no Game Genie code. The board
+ * description, when the run has one, follows them in the same block.
+ */
+const MIN_OPTIONS = 32;
+
 /**
  * Whether `bytes` is a movie in a format from before {@link MOVIE_FORMAT}. It is
  * refused with that reason: a challenge is played on the current version, and
@@ -158,8 +168,7 @@ export function isOldMovie(bytes: Uint8Array): boolean {
  * whether it replays.
  */
 export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames: number): boolean {
-  const HEADER = 53;
-  if (bytes.byteLength < HEADER + 4) return false;
+  if (bytes.byteLength < OPTIONS_AT) return false;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = "RNESMOV1";
   for (let i = 0; i < magic.length; i++) if (bytes[i] !== magic.charCodeAt(i)) return false;
@@ -174,7 +183,7 @@ export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames
   for (let i = 16; i < 48; i++) sha += bytes[i].toString(16).padStart(2, "0");
   if (sha !== rom || v.getUint32(48, true) !== frames || bytes[52] !== 5) return false;
   const options = v.getUint32(HEADER, true);
-  const events = HEADER + 4 + options + frames * 5;
+  const events = OPTIONS_AT + options + frames * 5;
   if (options < MIN_OPTIONS || options > MAX_OPTIONS || events + 4 > bytes.byteLength) return false;
   const length = v.getUint32(events, true);
   // After the events, only the re-record count. The optional attestation is
@@ -199,11 +208,6 @@ const MESSAGES: Record<string, string> = {
   "daily-cap": "Today's limit is used up; try again after 00:00 UTC.",
 };
 
-/** Where a run's options start: after the header and their own length. */
-const OPTIONS_AT = 57;
-/** The shortest options record: every fixed field, and no Game Genie code. */
-const MIN_OPTIONS = 32;
-
 /**
  * Whether a run that passed {@link checkMovie} declares help that nobody else in
  * the race has: Game Genie codes, a CPU overclock or extra scanlines. A race is
@@ -217,6 +221,7 @@ const MIN_OPTIONS = 32;
  * one finds that it does not reach the goal.
  */
 export function declaresHelp(movie: Uint8Array): boolean {
+  if (movie.byteLength < OPTIONS_AT + MIN_OPTIONS) return true;
   const extraScanlines = movie[OPTIONS_AT + 14] | movie[OPTIONS_AT + 15];
   const overclock = movie[OPTIONS_AT + 16];
   const codes = movie[OPTIONS_AT + 25];
