@@ -81,6 +81,11 @@ skip() {
 cosim=crates/rustynes-cosim/Cargo.toml
 
 gate citation-scan python3 -I scripts/provenance/citation_scan.py --check
+# The tools' own tests that ci.yml's lint job runs; no build, about a minute together.
+gate web-perf-tools-test python3 -B scripts/perf/test_web_perf_tools.py
+gate coverage-test python3 -B scripts/ci/test_coverage.py
+gate bench-gate-selftest bash scripts/bench_relative_check-selftest.sh
+gate merge-ready-selftest bash scripts/ci/pr-merge-ready-selftest.sh
 gate fmt cargo fmt --all --check
 gate fmt-cosim cargo fmt --manifest-path "$cosim" --check
 gate clippy-workspace cargo clippy --workspace --all-targets -- -D warnings

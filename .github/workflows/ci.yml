@@ -528,6 +528,8 @@ jobs:
       # gives when. ~1 s; no build, no window.
       - name: race_bench rules
         run: python3 -B scripts/perf/test_race_bench.py
+      - name: coverage runner tests
+        run: python3 -B scripts/ci/test_coverage.py
       # v3.8.2 (`T-WEB-BENCH-FOLLOWUPS`): the arithmetic, the probes and the result
       # endpoint of the web benchmarks. Nothing ran these tests before. ~15 s; no
       # browser.
@@ -1497,9 +1499,10 @@ jobs:
     needs: [changes, setup]
     if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
     runs-on: ubuntu-26.04
-    # Usually 15 to 23 minutes. The same commit hit a 45-minute limit three times
-    # on 2026-12-19 with every test group 2 to 3 times slower, crates the change
-    # cannot reach included, and no failure.
+    # 29 to 41 minutes on most hosted runners and 63 to 90 on the others, for the
+    # same code, until v3.8.2 (T-CI-COVERAGE-SLOW): all threads of a test process
+    # count in the same memory, and what that costs depends on the processor.
+    # coverage.py gives each few tests a process of their own.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -1512,7 +1515,7 @@ jobs:
       - uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-llvm-cov
-      - run: bash scripts/ci/isolated-home.sh cargo llvm-cov --workspace --lib --summary-only --fail-under-lines 70
+      - run: bash scripts/ci/isolated-home.sh python3 -B scripts/ci/coverage.py --fail-under-lines 70
 
   # Single summary status — the ONE check to require in branch protection / the
   # merge queue. It runs always (even when a needed job fails or is skipped) and

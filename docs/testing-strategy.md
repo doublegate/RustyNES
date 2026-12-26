@@ -256,8 +256,8 @@ fails if any job it aggregates failed):
   `script-ipc,script-sqlite`.
 - **Test ROMs:** `cargo test --workspace --features test-roms` in release mode.
 - **Fuzz:** see Layer 5.
-- **Coverage (since v2.9.4):** `cargo llvm-cov --workspace --lib
-  --fail-under-lines 70`. The scope is the workspace's **lib tests only**; the
+- **Coverage (since v2.9.4):** `python3 scripts/ci/coverage.py --fail-under-lines 70`,
+  which measures what `cargo llvm-cov --workspace --lib` does. The scope is the workspace's **lib tests only**; the
   integration suites are too slow instrumented (the `determinism` suite alone ran
   past 16 minutes). Baseline at v2.9.4: **71.66% of lines on the CI runner**
   (76.10% of functions, 74.07% of regions); the same tree measured 72.01% on the
@@ -265,8 +265,11 @@ fails if any job it aggregates failed):
   Raise it when a release raises the number; never lower it to make a change
   pass.
   Emulated frames are dear there: 38 ms each on one thread and 240 ms each on
-  four (measured on the maintainer's machine, 2026-12-19), because all threads
-  count in the same memory. Run few frames in a lib test. A long one that has to
+  four (measured on the maintainer's machine, 2026-12-19), because all threads of
+  a process count in the same memory. So since v3.8.2 the script runs the tests in
+  batches of twelve, each batch in a process with one thread, several at a time
+  (`T-CI-COVERAGE-SLOW`), and fails if a listed test is not reported. Run few frames
+  in a lib test all the same. A long one that has to
   stay is left out with `#[cfg_attr(coverage, ignore = "...")]` and still runs in
   the `test` job.
 - **Also:** the no_std cross-build, the libretro buildbot targets, and the
