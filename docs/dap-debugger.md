@@ -117,6 +117,14 @@ caller frames show their own locals. Stopped on a function's opening brace,
 before its frame hook has run, its frame-relative variables say "frame base
 not yet set".
 
+Which frames have returned is told by how deep the 6502's stack is. `S` alone does not
+say it: it is eight bits and wraps from `$00` to `$FF`, so a function that has pushed 250
+bytes and one that has pushed 6 across the wrap can leave the same value. Since v3.8.2
+the engine follows `S` through every instruction, from the core's trace ring, while the
+machine still runs whole frames between stops (`rustynes_core::stack_follow`, shared with
+`nsf-rip`). One limit: the ring keeps no opcodes, so they are read after the run, and a
+`TXS` across the wrap in a bank that was switched out within the same run can be misread.
+
 ## Lua scripts (thread 2)
 
 v3.7.4 (`DB-4`, `T-LUA-DAP-THREAD`). A `launch` that names a `script` runs

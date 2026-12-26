@@ -46,6 +46,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustynes_core::Nes;
+use rustynes_core::stack_follow::{StackFollower, StackStep};
 
 use crate::debuginfo::{DebugInfo, Encoding, FrameBase, Function, Loc, VarLoc, Variable};
 
@@ -95,29 +96,10 @@ pub enum StepKind {
 struct Shadow {
     func: usize,
     entry_s: u8,
+    /// The same without its wrap, for telling which of two frames is the deeper
+    /// one ([`StackFollower::sp`]).
+    depth: i32,
     base: Option<u16>,
-}
-
-/// How far `s` sits above `mark` on the stack, in bytes: positive when the stack
-/// has climbed past `mark` (calls made there have returned), negative when it is
-/// deeper, zero at it.
-///
-/// `S` is eight bits and wraps: a program that puts its stack low in page 1
-/// pushes from `$0100` to `$01FF`, and there the plain comparison reads a deeper
-/// stack as one that has returned. Two values at least 240 apart are therefore
-/// taken to lie on either side of the wrap. Below that the plain order holds, so
-/// a function that uses most of the page is still seen as one. The two cannot
-/// always be told apart from a pair of values (`T-DAP-STACK-DEPTH`).
-const fn climb(s: u8, mark: u8) -> i16 {
-    const WRAPPED: i16 = 0xF0;
-    let d = s as i16 - mark as i16;
-    if d >= WRAPPED {
-        d - 0x100
-    } else if d <= -WRAPPED {
-        d + 0x100
-    } else {
-        d
-    }
 }
 
 /// One frame of a stack trace.
@@ -163,8 +145,15 @@ pub struct Engine {
     entries: HashMap<u16, Vec<usize>>,
     hooks: HashMap<u16, Vec<usize>>,
     /// The temporary breakpoint: an address and, when a call has to have
-    /// returned, the least `S` it counts at ([`climb`]).
-    temp: Option<(u16, Option<u8>)>,
+    /// returned, the least stack depth it counts at.
+    temp: Option<(u16, Option<i32>)>,
+    /// How deep the stack is, across the wrap of `S`
+    /// (`T-DAP-STACK-DEPTH`). Two values of `S` do not say it: from `$FD` down to
+    /// `$03` is a function with 250 bytes on the stack, or six bytes pushed by one
+    /// that began at `$03`. The machine runs whole frames between stops, and the
+    /// core's trace ring has kept `S` for every instruction of them
+    /// ([`Self::follow`]).
+    depth: StackFollower,
     frames: Vec<Shadow>,
     seen: Option<(u16, u64)>,
     /// The per-frame host callback, if any, and the frame it last ran after.
@@ -186,8 +175,10 @@ impl Engine {
     /// armed at once, so frames are recorded from the first instruction.
     #[must_use]
     pub fn new(nes: Nes, info: Option<DebugInfo>) -> Self {
+        let depth = StackFollower::new(nes.cpu().s);
         let mut e = Self {
             nes,
+            depth,
             info,
             source_bps: HashMap::new(),
             function_bps: BTreeSet::new(),
@@ -204,6 +195,8 @@ impl Engine {
             #[cfg(feature = "guest-profiler")]
             profiler: None,
         };
+        e.nes.set_trace_enabled(true);
+        e.nes.clear_trace();
         e.place_hooks();
         e.sync();
         e
@@ -248,6 +241,8 @@ impl Engine {
                 {
                     self.frames.clear();
                     self.seen = None;
+                    self.nes.clear_trace();
+                    self.depth = StackFollower::new(self.nes.cpu().s);
                 }
             }
         }
@@ -283,11 +278,10 @@ impl Engine {
     }
 
     /// v3.7.4 DB-3: stop the guest profiler and drop its counts. The trace
-    /// ring it read goes off with it.
+    /// ring it read stays on: [`Self::follow`] reads it too.
     #[cfg(feature = "guest-profiler")]
     pub fn profiler_stop(&mut self) {
         self.profiler = None;
-        self.nes.set_trace_enabled(false);
     }
 
     /// v3.7.4 DB-3: the running profile, brought up to the current cycle
@@ -535,6 +529,7 @@ impl Engine {
         self.seen = Some(key);
         if let Some(funcs) = self.entries.get(&pc).cloned() {
             let s = self.s();
+            let depth = self.depth.sp();
             self.prune();
             // A frame entered at this same depth or deeper has returned: a
             // caller still running sits HIGHER on the 6502's descending
@@ -543,7 +538,7 @@ impl Engine {
             // repeated calls at one depth stacked up old frames as fictitious
             // callers (Codex on #631). Returns are not hooked, so this is
             // where they are noticed.
-            while self.frames.last().is_some_and(|f| climb(s, f.entry_s) >= 0) {
+            while self.frames.last().is_some_and(|f| depth >= f.depth) {
                 self.frames.pop();
             }
             for func in funcs {
@@ -553,6 +548,7 @@ impl Engine {
                 self.frames.push(Shadow {
                     func,
                     entry_s: s,
+                    depth,
                     base: None,
                 });
             }
@@ -587,17 +583,68 @@ impl Engine {
     /// Drop frames that have returned: the stack has climbed past their entry
     /// `S`.
     fn prune(&mut self) {
-        let s = self.s();
-        while self.frames.last().is_some_and(|f| climb(s, f.entry_s) > 0) {
+        let depth = self.depth.sp();
+        while self.frames.last().is_some_and(|f| depth > f.depth) {
             self.frames.pop();
         }
+    }
+
+    /// Bring [`Self::depth`] up to the machine, from what the trace ring recorded
+    /// of the run that has just ended. Before anything else may move the machine.
+    ///
+    /// The ring does not keep opcodes, so they are read from the bus now. Where the
+    /// run changed the bank after executing one, that can be another byte: a `TXS`
+    /// may then be missed, or seen where there was none, and only one that crosses
+    /// the wrap makes a difference.
+    fn follow(&mut self) {
+        let records = self.nes.trace_records();
+        self.nes.clear_trace();
+        for (i, r) in records.iter().enumerate() {
+            let next = records.get(i + 1).map_or_else(
+                || {
+                    let c = self.nes.cpu();
+                    (c.pc, c.s, c.a)
+                },
+                |n| (n.pc, n.s, n.a),
+            );
+            let opcode = self.peek(r.pc);
+            self.follow_step(opcode, (r.s, r.a, r.x), next);
+        }
+        self.depth.resync(self.s());
+    }
+
+    /// Follow one step of the CPU: `S`, A and X before it, and the program counter,
+    /// `S` and A after.
+    fn follow_step(&mut self, opcode: u8, before: (u8, u8, u8), after: (u16, u8, u8)) {
+        let (s, a, x) = before;
+        let (pc, s_after, a_after) = after;
+        self.depth.resync(s);
+        // Servicing an interrupt is a step of its own: three bytes pushed, and on to
+        // a vector's target (`nsf_rip`'s tracer tells it the same way).
+        let interrupt = s.wrapping_sub(s_after) == 3
+            && (pc == self.peek16(0xFFFA) || pc == self.peek16(0xFFFE));
+        self.depth.step(
+            StackStep {
+                opcode,
+                interrupt,
+                s: (s, s_after),
+                a: (a, a_after),
+                x,
+            },
+            self.frames.is_empty(),
+        );
     }
 
     fn exec_one(&mut self) {
         self.arrive();
         #[cfg(feature = "guest-profiler")]
         let frame = self.nes.frame();
+        let opcode = self.peek(self.pc());
+        let c = self.nes.cpu();
+        let before = (c.s, c.a, c.x);
         self.nes.step_instruction();
+        let c = self.nes.cpu();
+        self.follow_step(opcode, before, (c.pc, c.s, c.a));
         // v3.7.4 DB-3: close the profiler's frame at the instruction that
         // completes it, so its totals never include part of the next one.
         #[cfg(feature = "guest-profiler")]
@@ -662,9 +709,9 @@ impl Engine {
             {
                 return stop;
             }
-            if let Some((t, min_s)) = self.temp
+            if let Some((t, least)) = self.temp
                 && t == pc
-                && min_s.is_none_or(|m| climb(self.s(), m) >= 0)
+                && least.is_none_or(|m| self.depth.sp() >= m)
             {
                 return Stop::Step;
             }
@@ -677,6 +724,7 @@ impl Engine {
                 p.absorb(&mut self.nes);
             }
             let hit = self.nes.take_break_hit().is_some();
+            self.follow();
             self.after_run();
             if !hit && poll() {
                 return Stop::Pause;
@@ -692,8 +740,8 @@ impl Engine {
         }
     }
 
-    fn run_to(&mut self, addr: u16, min_s: Option<u8>, poll: &mut dyn FnMut() -> bool) -> Stop {
-        self.temp = Some((addr, min_s));
+    fn run_to(&mut self, addr: u16, least: Option<i32>, poll: &mut dyn FnMut() -> bool) -> Stop {
+        self.temp = Some((addr, least));
         self.sync();
         let stop = self.resume(poll);
         self.temp = None;
@@ -717,18 +765,18 @@ impl Engine {
         };
         let start_pc = self.pc();
         let start = info.line_at(start_pc);
-        let start_s = self.s();
+        let start_depth = self.depth.sp();
         let mut executed: u64 = 0;
         loop {
             if self.nes.cpu().is_jammed() {
                 return Stop::Jam;
             }
             let pc = self.pc();
-            let s_before = self.s();
+            let depth_before = self.depth.sp();
             if self.peek(pc) == 0x20 {
                 let target = self.peek16(pc.wrapping_add(1));
                 if kind == StepKind::Over || !self.has_source(target) {
-                    match self.run_to(pc.wrapping_add(3), Some(s_before), poll) {
+                    match self.run_to(pc.wrapping_add(3), Some(depth_before), poll) {
                         Stop::Step => {}
                         other => return other,
                     }
@@ -775,7 +823,7 @@ impl Engine {
             }
             let info = self.info.as_ref().unwrap_or_else(|| unreachable!());
             if let Some(loc) = info.stmt_at(pc)
-                && (Some(loc) != start || pc == start_pc || climb(self.s(), start_s) > 0)
+                && (Some(loc) != start || pc == start_pc || self.depth.sp() > start_depth)
             {
                 return Stop::Step;
             }
@@ -807,7 +855,7 @@ impl Engine {
             return self.step_instruction();
         };
         let ret = self.pushed_return(top.entry_s).wrapping_add(1);
-        self.run_to(ret, Some(top.entry_s.wrapping_add(1)), poll)
+        self.run_to(ret, Some(top.depth + 1), poll)
     }
 
     /// The word a `JSR` pushed for a frame whose entry stack pointer is
@@ -954,7 +1002,7 @@ fn render(bytes: &[u8], enc: Encoding) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Engine, Shadow, Stop, climb, render};
+    use super::{Engine, Shadow, Stop, render};
     use crate::debuginfo::Encoding;
     use rustynes_core::Nes;
 
@@ -1019,20 +1067,43 @@ mod tests {
         }
     }
 
+    /// `T-DAP-STACK-DEPTH`: a function that pushes `n` bytes and pulls them again
+    /// keeps its caller's frame while it is that deep, and returns to it. 250 bytes
+    /// from `$FD` do not wrap, and used to be taken for a wrap; 100 bytes from `$20`
+    /// wrap, and used to be taken for a return.
     #[test]
-    fn the_stack_order_survives_the_wrap() {
-        for s in 0u8..=255 {
-            assert_eq!(climb(s, s), 0);
-            // A `JSR` and an `RTS` from anywhere, the wrap included.
-            assert_eq!(climb(s.wrapping_sub(2), s), -2, "{s:02X}");
-            assert_eq!(climb(s.wrapping_add(2), s), 2, "{s:02X}");
+    fn a_deep_function_keeps_its_caller() {
+        for (s, n) in [(0xFDu8, 250u8), (0x20, 100), (0x20, 5), (0xFD, 5)] {
+            let mut bytes = rom();
+            #[rustfmt::skip]
+            let code = [
+                0xA2, s, 0x9A,          // C000 LDX #s / TXS
+                0x20, 0x10, 0xC0,       // C003 JSR $C010
+                0x4C, 0x06, 0xC0,       // C006 JMP $C006
+                0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+                0xA0, n,                // C010 LDY #n
+                0x48, 0x88, 0xD0, 0xFC, // C012 PHA / DEY / BNE $C012
+                0xA0, n,                // C016 LDY #n
+                0x68, 0x88, 0xD0, 0xFC, // C018 PLA / DEY / BNE $C018
+                0x60,                   // C01C RTS
+            ];
+            bytes[16..16 + code.len()].copy_from_slice(&code);
+            let mut e = Engine::new(Nes::from_rom(&bytes).expect("rom"), None);
+            e.entries.insert(0xC010, vec![0]);
+            e.set_address_breakpoints(&[0xC016]).expect("armed");
+            let what = format!("{n} bytes from {s:02X}");
+            assert_eq!(e.proceed(&mut ten_frames()), Stop::Breakpoint, "{what}");
+            e.prune();
+            assert_eq!(e.frames.len(), 1, "{what}: the function is still running");
+            let entry = e.frames[0];
+            assert_eq!(entry.entry_s, s.wrapping_sub(2), "{what}");
+            // The bottom of it is no return to the caller.
+            e.set_address_breakpoints(&[]).expect("none");
+            let stop = e.run_to(0xC006, Some(entry.depth + 1), &mut ten_frames());
+            assert_eq!((stop, e.s()), (Stop::Step, s), "{what}");
+            e.prune();
+            assert!(e.frames.is_empty(), "{what}: returned");
         }
-        // A frame that uses most of the page is still a deeper one.
-        assert_eq!(climb(0x70, 0xFD), -0x8D);
-        assert_eq!(climb(0x3D, 0xFD), -0xC0);
-        assert_eq!(climb(0x10, 0xFD), -0xED);
-        // And a stack reset from near the bottom has returned.
-        assert_eq!(climb(0xFF, 0x20), 0xDF);
     }
 
     /// Stepping over a call compares `S` with the caller's. With the stack at
@@ -1041,7 +1112,8 @@ mod tests {
     fn step_over_waits_for_the_outer_return_across_the_wrap() {
         for s in [0x80, 0x03, 0x01, 0x00] {
             let mut e = recursing(s);
-            let stop = e.run_to(0xC006, Some(s), &mut ten_frames());
+            let depth = e.depth.sp();
+            let stop = e.run_to(0xC006, Some(depth), &mut ten_frames());
             assert_eq!(stop, Stop::Step, "S = {s:02X}");
             assert_eq!((e.pc(), e.s()), (0xC006, s));
         }
@@ -1059,7 +1131,8 @@ mod tests {
             // The address the `JSR` pushed, read back across the wrap too.
             let ret = e.pushed_return(entry).wrapping_add(1);
             assert_eq!(ret, 0xC006, "S = {s:02X}");
-            let stop = e.run_to(ret, Some(entry.wrapping_add(1)), &mut ten_frames());
+            let depth = e.depth.sp() + 1;
+            let stop = e.run_to(ret, Some(depth), &mut ten_frames());
             assert_eq!(stop, Stop::Step, "S = {s:02X}");
             assert_eq!((e.pc(), e.s()), (0xC006, s));
         }
@@ -1101,6 +1174,7 @@ mod tests {
         e.frames.push(Shadow {
             func: 0,
             entry_s: 0xFF,
+            depth: 0xFF,
             base: None,
         });
         e.seen = Some((0xC000, 1));
