@@ -79,11 +79,15 @@ impl StatusMessage {
     /// Create an error message (red text, 5 seconds). v1.4.0 D1.
     #[must_use]
     pub fn error(text: impl Into<String>) -> Self {
-        Self::new(
-            text,
-            egui::Color32::from_rgb(0xE0, 0x60, 0x60),
-            Duration::from_secs(5),
-        )
+        Self::new(text, Self::ERROR, Duration::from_secs(5))
+    }
+
+    /// The colour of an error.
+    const ERROR: egui::Color32 = egui::Color32::from_rgb(0xE0, 0x60, 0x60);
+
+    /// Whether this is an error message.
+    fn is_error(&self) -> bool {
+        self.color == Self::ERROR
     }
 
     /// Returns `true` once the message has outlived its [`Self::duration`].
@@ -410,6 +414,20 @@ impl UiShell {
     /// Set a transient status message (replaces any prior one).
     pub fn set_status(&mut self, message: StatusMessage) {
         self.status_message = Some(message);
+    }
+
+    /// v3.8.2 — show `message` with the error already on the line, if there is one,
+    /// instead of in its place. For what a starting game has to say: the program may
+    /// just have said that its settings file is damaged.
+    pub fn add_status(&mut self, message: StatusMessage) {
+        self.status_message = Some(match self.status_message.take() {
+            Some(old) if old.is_error() && !old.is_expired() => StatusMessage::new(
+                format!("{}. {}", old.text, message.text),
+                old.color,
+                old.duration + message.duration,
+            ),
+            _ => message,
+        });
     }
 
     /// Drop the current status message if it has fully faded.
@@ -988,24 +1006,7 @@ impl UiShell {
                     )
                     .on_hover_text(crate::t!(ShellFastForwardHover));
                     ui.separator();
-                    ui.menu_button(
-                        ic(
-                            glyph::SLIDERS,
-                            &format!("Run-Ahead: {}", config.input.run_ahead),
-                        ),
-                        |ui| {
-                            for n in 0u32..=3 {
-                                if ui
-                                    .radio(config.input.run_ahead == n, format!("{n}"))
-                                    .clicked()
-                                {
-                                    config.input.run_ahead = n;
-                                    save_config(config);
-                                    ui.close();
-                                }
-                            }
-                        },
-                    );
+                    run_ahead_menu(ui, config, crate::runahead::AVAILABLE);
                     // v1.0.0 — emulation-speed presets (transient; not
                     // persisted, so the menu always opens at 100% on launch).
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -2982,6 +2983,33 @@ fn shortcuts_grid(ui: &mut egui::Ui, id: &str) {
         });
 }
 
+/// The Emulation menu's Run-Ahead choice, left out where the build cannot run
+/// ahead (`available`, [`crate::runahead::AVAILABLE`]; the Settings page says why).
+fn run_ahead_menu(ui: &mut egui::Ui, config: &mut Config, available: bool) {
+    use crate::icons::{glyph, label as ic};
+    if !available {
+        return;
+    }
+    ui.menu_button(
+        ic(
+            glyph::SLIDERS,
+            &format!("Run-Ahead: {}", config.input.run_ahead),
+        ),
+        |ui| {
+            for n in 0u32..=3 {
+                if ui
+                    .radio(config.input.run_ahead == n, format!("{n}"))
+                    .clicked()
+                {
+                    config.input.run_ahead = n;
+                    save_config(config);
+                    ui.close();
+                }
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3081,17 +3109,53 @@ mod tests {
         }
     }
 
+    /// The text of a drawn shape.
+    fn texts(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => out.push_str(t.galley.text()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+
+    /// v3.8.2 — what a starting game says joins an error that is still shown, and
+    /// replaces anything else.
+    #[test]
+    fn a_starting_game_does_not_hide_an_error() {
+        let mut shell = UiShell::new(&Config::default());
+        let error = StatusMessage::error("settings will not be saved");
+        shell.add_status(error.clone());
+        shell.add_status(StatusMessage::info("no drums"));
+        let shown = shell.status_message.clone().expect("said");
+        assert_eq!(shown.text, "settings will not be saved. no drums");
+        assert_eq!(shown.color, error.color);
+        assert_eq!(shown.duration, Duration::from_secs(8), "time for both");
+        shell.set_status(StatusMessage::info("something else"));
+        shell.add_status(StatusMessage::info("no drums"));
+        assert_eq!(shell.status_message.expect("said").text, "no drums");
+    }
+
+    /// v3.8.2 (S4.12) — no Run-Ahead in the menu of a build that cannot.
+    #[test]
+    fn the_menu_offers_run_ahead_only_where_it_works() {
+        let ctx = egui::Context::default();
+        crate::icons::install(&ctx);
+        let mut config = Config::default();
+        for available in [true, false] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                run_ahead_menu(ui, &mut config, available);
+            });
+            out.textures_delta.clear(); // nothing is painted
+            let mut text = String::new();
+            out.shapes.iter().for_each(|s| texts(&s.shape, &mut text));
+            assert_eq!(text.contains("Run-Ahead"), available, "{text:?}");
+        }
+    }
+
     /// The notice that nothing is saved is on the bar for as long as it is true,
     /// not for the few seconds of a status message, and on no other game's.
     #[test]
     fn the_status_bar_says_that_saving_is_off_until_it_is_not() {
-        fn texts(shape: &egui::Shape, out: &mut String) {
-            match shape {
-                egui::Shape::Text(t) => out.push_str(t.galley.text()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
-                _ => {}
-            }
-        }
         let mut config = Config {
             welcome_shown: true,
             ..Default::default()

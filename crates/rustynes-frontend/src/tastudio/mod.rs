@@ -413,9 +413,21 @@ pub struct Branch {
     pub text: String,
 }
 
+/// v3.8.2 (`T-LUA-TAS-EVENTS`) — what a script's `tastudio` event callbacks are
+/// told, whoever caused it: an edit in the piano roll, a merge, a script.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TasEvents {
+    /// The first frame whose cached state an edit made stale, of all the edits.
+    pub invalidated: Option<usize>,
+    /// The branches loaded, in order.
+    pub loaded: Vec<usize>,
+}
+
 /// The `TAStudio` editor model: an editable input log over a frame-keyed
 /// save-state greenzone, with deterministic seek + edit-invalidation.
 pub struct TasEditor {
+    /// What happened since [`Self::take_events`] was last asked.
+    events: TasEvents,
     /// The editable movie — one input per frame, index = frame number. Shared
     /// with the branches and the script snapshot; an edit copies it only while
     /// one of those still holds it ([`Self::log_mut`]).
@@ -481,6 +493,7 @@ impl TasEditor {
         greenzone.add_anchor(0);
         greenzone.store(0, nes.snapshot(), 0);
         Self {
+            events: TasEvents::default(),
             input_log: Arc::default(),
             greenzone,
             cursor: 0,
@@ -843,6 +856,7 @@ impl TasEditor {
         if !replay && nes.restore(&b.state).is_err() {
             return false;
         }
+        self.events.loaded.push(idx);
         self.current_branch = Some(idx);
         self.input_log = b.input_log;
         self.markers = b.markers;
@@ -850,7 +864,7 @@ impl TasEditor {
         // Keep frame 0 (power-on, input-independent), drop the rest + every
         // stale marker anchor, then pin the branch state at its frame.
         self.greenzone.clear_non_default_anchors();
-        self.greenzone.invalidate_after(0);
+        self.invalidate_after(0);
         if !replay {
             self.greenzone.store(b.frame, b.state, b.frame);
         }
@@ -970,7 +984,7 @@ impl TasEditor {
         self.branch_numbering = next_numbering();
         // Drop stale marker anchors before re-pinning the loaded set.
         self.greenzone.clear_non_default_anchors();
-        self.greenzone.invalidate_after(0);
+        self.invalidate_after(0);
         let marker_frames: Vec<usize> = self.markers.keys().copied().collect();
         for f in marker_frames {
             self.greenzone.add_anchor(f);
@@ -979,6 +993,22 @@ impl TasEditor {
         self.cursor = 0;
         self.bump();
         Ok(())
+    }
+
+    /// Drop the cached states after `frame`, noting it if there were any.
+    fn invalidate_after(&mut self, frame: usize) {
+        let cached = self.greenzone.len();
+        self.greenzone.invalidate_after(frame);
+        if self.greenzone.len() < cached {
+            let first = frame + 1;
+            let known = self.events.invalidated.get_or_insert(first);
+            *known = first.min(*known);
+        }
+    }
+
+    /// What happened since the last call.
+    pub fn take_events(&mut self) -> TasEvents {
+        core::mem::take(&mut self.events)
     }
 
     /// Set the input at `frame`, growing the log with default (no-button)
@@ -1000,7 +1030,7 @@ impl TasEditor {
         // `frame`'s input (keyframe `frame+1` onward) is stale. Frame `frame`'s
         // own lag verdict can change (different input -> different execution),
         // so drop the lag log from `frame` onward too.
-        self.greenzone.invalidate_after(frame);
+        self.invalidate_after(frame);
         self.lag_log.truncate(frame);
         self.bump();
         self.bump_rerecord();
@@ -1012,7 +1042,7 @@ impl TasEditor {
     pub fn insert_frame(&mut self, frame: usize) {
         let at = frame.min(self.input_log.len());
         self.log_mut().insert(at, FrameInput::default());
-        self.greenzone.invalidate_after(at.saturating_sub(1));
+        self.invalidate_after(at.saturating_sub(1));
         self.lag_log.truncate(at);
         self.shift_markers(at, 1);
         self.bump();
@@ -1024,7 +1054,7 @@ impl TasEditor {
     pub fn delete_frame(&mut self, frame: usize) {
         if frame < self.input_log.len() {
             self.log_mut().remove(frame);
-            self.greenzone.invalidate_after(frame.saturating_sub(1));
+            self.invalidate_after(frame.saturating_sub(1));
             self.lag_log.truncate(frame);
             self.shift_markers(frame, -1);
             self.cursor = self.cursor.min(self.input_log.len());
@@ -1094,7 +1124,7 @@ impl TasEditor {
         }
         log[frame] = input;
         // Editing here invalidates any stale downstream cache.
-        self.greenzone.invalidate_after(frame);
+        self.invalidate_after(frame);
         // v2.9.9 (NF-14) — recorded frames run under the frame-0 options too.
         self.hold_start_options(nes);
         input.apply_to(nes);

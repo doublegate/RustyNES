@@ -308,6 +308,43 @@ fn a_viewer_joining_from_a_checkpoint_matches_the_players() {
     }
 }
 
+/// v3.8.2 — a viewer that runs several frames at once, or goes back, plays the
+/// sound of the frame it stops at. It queued the sound of every frame on the way.
+#[test]
+fn a_viewer_that_jumps_hears_one_frame() {
+    let rom = nestest();
+    let mut m = Match::new(&rom);
+    while m.confirmed() < 90 {
+        m.tick();
+    }
+    let mut viewer = EdgeSpectator::new(m.identity(), EdgeConfig::default());
+    let mut nes = Nes::from_rom(&rom).expect("rom");
+    deliver(&mut viewer, &m.relay);
+    let mut heard = |viewer: &mut EdgeSpectator, go: &dyn Fn(&mut EdgeSpectator, &mut Nes)| {
+        go(viewer, &mut nes);
+        let mut n = 0;
+        loop {
+            let more = nes.drain_audio().len();
+            n += more;
+            if more == 0 {
+                return n;
+            }
+        }
+    };
+    // The machine's first frames are short.
+    heard(&mut viewer, &|v, nes| assert_eq!(v.catch_up(nes, 5), 5));
+    let one = heard(&mut viewer, &|v, nes| assert_eq!(v.catch_up(nes, 1), 1));
+    assert!(one > 600, "a frame has sound: {one}");
+    // A frame is a few samples longer or shorter than the one before.
+    let one_frame = one - 40..one + 40;
+    let n = heard(&mut viewer, &|v, nes| assert_eq!(v.catch_up(nes, 4), 4));
+    assert!(one_frame.contains(&n), "four frames at once: {n}");
+    let n = heard(&mut viewer, &|v, nes| assert!(v.catch_up(nes, 500) > 60));
+    assert!(one_frame.contains(&n), "all there are: {n}");
+    let n = heard(&mut viewer, &|v, nes| v.seek(nes, 50).expect("seeks"));
+    assert_eq!(n, 0, "it has been heard");
+}
+
 #[test]
 fn seek_and_rewind_land_on_the_players_frames() {
     let rom = nestest();

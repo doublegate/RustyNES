@@ -2426,8 +2426,12 @@ const MAX_DISK_SAVE: u64 = 16 * 1024 * 1024;
 /// left alone.
 fn read_disk_save(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
-    if !std::fs::metadata(path)?.is_file() {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
         return Err(std::io::Error::other("not a regular file"));
+    }
+    if meta.len() > MAX_DISK_SAVE {
+        return Err(std::io::Error::other("too large for a disk"));
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)?

@@ -47,7 +47,7 @@ Famicom Disk System and Multicart appear only for games that use them; Ghost Rac
 | Frame Advance | `\` | Step exactly one frame — meant for use while paused |
 | Fast Forward (hold Tab) | `Tab` | Hint only — hold `Tab` to run unthrottled (audio muted); there is no toggle |
 | Speed ▸ | `=` / `-` / `0` | Pick an emulation-speed preset — 25% / 50% / 75% / 100% / 150% / 200% / 300% (the current one is checkmarked). `=` steps up, `-` steps down, `0` resets to 100%. The speed is transient (always launches at 100%); the status bar shows it when it is not 100%. Audio pitch-shifts naturally at non-100% speeds — distinct from the muted hold-`Tab` fast-forward |
-| Run-Ahead ▸ | | Choose the run-ahead depth, 0–3 frames. **Tools → Analysis → Latency Oracle** can measure the depth this game actually needs |
+| Run-Ahead ▸ | | Choose the run-ahead depth, 0–3 frames. **Tools → Analysis → Latency Oracle** can measure the depth this game actually needs. Not in the browser version, which has no run-ahead |
 | Region | | Read-only NTSC / PAL / Dendy label |
 | Vs. Insert Coin | `F10` | Vs. System games only — insert a coin into acceptor #1 |
 | Famicom Disk System ▸ | `F9` | FDS games only — Swap Disk Side, plus direct side selection and Eject. `F9` works without opening the menu. A disk set opened from a bundle lists its sides by name ("Disk 1 side A", ...) |
@@ -103,7 +103,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 
 | Item | Key | Notes |
 |------|-----|-------|
-| Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel. During a movie, netplay or `TAStudio`, a change to a Game Genie code takes effect when it ends. RAM cheats are off during a movie or netplay; in `TAStudio` they stay on while the game runs, and a change to them takes effect at once |
+| Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel. During a movie, netplay or `TAStudio`, a change to a Game Genie code takes effect when it ends. RAM cheats are off during a movie or netplay; in `TAStudio` they stay on while the game runs, and a change to them takes effect at once, but they are not applied while it seeks to a frame |
 | Movies & Recording ▸ | `F6` / `F7` / `F8` | Record / Play / Branch a TAS movie; import & export `.fm2` / `.bk2` and `.srt` subtitles; TAStudio; Replay / TAS; Record A/V…; Export Last 30s (`.rnm`) |
 | Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race, Turn Ghost Off, End Run, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
 | Audio ▸ | | NSF Player (NSF / NSFe playback), Audio Mixer (per-channel balance, scopes, VU) |
@@ -231,6 +231,8 @@ brightness.
   dynamic-rate-control toggle, a master **Volume** slider (0–100%) and a
   **Mute** checkbox, and six per-channel mute checkboxes (Pulse 1, Pulse 2,
   Triangle, Noise, DMC, Mapper Audio), all on by default.
+  In the browser version only the volume, mute, filter and channel settings are there;
+  the browser decides the rest.
 - **Input** — the full rebind panel (the same one Tools → Input surfaces),
   plus an analog-stick **deadzone** slider (0.05–0.95) for the gamepads,
   applied live.
@@ -247,6 +249,11 @@ brightness.
   Like the other hardware options, each is recorded in a movie, and both
   netplay peers must have the same setting. A change is held back while netplay
   or a movie runs.
+
+  At the end of the tab is the **FDS BIOS**: the `disksys.rom` that Famicom Disk
+  System games start from. The video recorder's options (codec, quality, audio
+  bitrate, sync offset) are at the end of the **Video** tab. Until v3.8.2 neither
+  could be reached from the menus.
 
 The Video / Audio / Emulation tabs each have a **Reset to Defaults** button
 (two-click confirm) that restores that section's settings to their defaults and

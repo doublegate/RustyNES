@@ -216,10 +216,6 @@ pub struct SettingsPanelState {
     /// Pending live-apply request, accumulated across edits and drained by
     /// the app via [`Self::take_apply`].
     apply: SettingsApply,
-    /// Status text after a save / failure. Native-only — the wasm32 panel
-    /// has no `config.toml` save path, so there is nothing to report.
-    #[cfg(not(target_arch = "wasm32"))]
-    status: String,
     /// v1.8.9 — the last FDS BIOS (`disksys.rom`) recognition result shown in the
     /// Settings -> FDS section, set when the user browses for one. Native-only
     /// (the rfd file picker is native; wasm uploads the BIOS via a file input).
@@ -355,104 +351,36 @@ impl SettingsPanelState {
     }
 }
 
-/// Render the settings panel. Edits `config` in place; native builds persist
-/// the whole config to `config.toml` on the "Save to config.toml" button.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn show(
-    ctx: &egui::Context,
-    detached: &mut std::collections::HashSet<&'static str>,
-    open: &mut bool,
-    state: &mut SettingsPanelState,
-    config: &mut Config,
-) {
-    super::detachable_window(
-        ctx,
-        detached,
-        "settings",
-        crate::t!(SettingsTitle),
-        super::WindowCfg {
-            default_pos: Some([560.0, 64.0]),
-            default_size: Some([420.0, 420.0]),
-            resizable: Some(true),
-            ..Default::default()
-        },
-        open,
-        |ui| {
-            body(ui, state, config);
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(crate::t!(SetSaveToConfig)).clicked() {
-                    // Native-only like this whole `show`; wasm32 has its own.
-                    crate::after_ui::save_config_and_tell(For::Program, |saved, panels| {
-                        panels.settings.status = match saved {
-                            Ok(()) => crate::t!(SetSaved).into(),
-                            Err(e) => crate::tf!(SetSaveError, e),
-                        };
-                    });
-                }
-            });
-            if !state.status.is_empty() {
-                ui.label(state.status.clone());
-            }
-        },
-    );
-}
-
-/// wasm32 variant: identical UI but no filesystem persistence (the panel
-/// still edits the in-memory config, and the live-apply flags still fire).
-#[cfg(target_arch = "wasm32")]
-pub fn show(
-    ctx: &egui::Context,
-    detached: &mut std::collections::HashSet<&'static str>,
-    open: &mut bool,
-    state: &mut SettingsPanelState,
-    config: &mut Config,
-) {
-    super::detachable_window(
-        ctx,
-        detached,
-        "settings",
-        crate::t!(SettingsTitle),
-        super::WindowCfg {
-            default_pos: Some([560.0, 64.0]),
-            default_size: Some([420.0, 420.0]),
-            resizable: Some(true),
-            ..Default::default()
-        },
-        open,
-        |ui| {
-            body(ui, state, config);
-            ui.separator();
-            ui.label(crate::t!(SetWebNoSave));
-        },
-    );
-}
-
-/// The full settings body: graphics / audio / rewind sections, rendered one
-/// after another. Used by the debugger's standalone Settings window (`show`),
-/// which is a single scrolling panel.
+/// What a tab of the Settings window holds. The Input tab is another panel's
+/// (`input_rebind_panel`).
 ///
-/// The always-on UX shell instead calls the three `*_section` functions
-/// directly, one per Settings-window tab, so each tab shows only its own
-/// controls (v1.0.0 settings split — the prior `body`-for-every-tab wiring
-/// duplicated every control on every tab).
-pub fn body(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    video_section(ui, state, config);
-    ui.add_space(8.0);
-    // v1.3.0 — the shader stack is a dedicated Settings tab; the combined
-    // tool-panel view still stacks it after the Graphics section.
-    shader_stack_section(ui, state, config);
-    ui.add_space(8.0);
-    audio_section(ui, state, config);
-    ui.add_space(8.0);
-    recording_section(ui, config);
-    ui.add_space(8.0);
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        fds_section(ui, state, config);
-        ui.add_space(8.0);
+/// v3.8.2 — a separate Settings window, which nothing could open any more, was the only
+/// place that drew the video recording options and the FDS BIOS. They are part of the
+/// Video and Emulation tabs now, and that window is gone.
+pub fn tab_section(
+    ui: &mut egui::Ui,
+    state: &mut SettingsPanelState,
+    config: &mut Config,
+    tab: crate::ui_shell::SettingsTab,
+) {
+    use crate::ui_shell::SettingsTab;
+    match tab {
+        SettingsTab::Video => {
+            video_section(ui, state, config);
+            #[cfg(all(feature = "av-record", not(target_arch = "wasm32")))]
+            recording_section(ui, config);
+        }
+        SettingsTab::Shaders => shader_stack_section(ui, state, config),
+        SettingsTab::Audio => audio_section(ui, state, config),
+        SettingsTab::Emulation => {
+            advanced_section(ui, state, config);
+            #[cfg(not(target_arch = "wasm32"))]
+            fds_section(ui, state, config);
+        }
+        SettingsTab::Input => {}
     }
-    advanced_section(ui, state, config);
+    #[cfg(target_arch = "wasm32")]
+    ui.weak(crate::t!(SetWebNoSave));
 }
 
 /// v1.8.9 — the Famicom Disk System firmware manager: point at a `disksys.rom`,
@@ -532,8 +460,9 @@ fn bios_chosen(
 ///
 /// Writes plain `config.recording` strings + numbers (persisted to `config.toml`);
 /// the recorder's arm path (gated by `av-record`) parses them via
-/// `AvRecordOptions::from_parts`. Deliberately un-gated so the picker shows even in
-/// a build without the feature — the values just have no effect there.
+/// `AvRecordOptions::from_parts`. Gated like it (v3.8.2): without the feature the
+/// values have no effect.
+#[cfg(all(feature = "av-record", not(target_arch = "wasm32")))]
 fn recording_section(ui: &mut egui::Ui, config: &mut Config) {
     egui::CollapsingHeader::new(crate::t!(SetRecordingHeader)).show(ui, |ui| {
         let rec = &mut config.recording;
@@ -600,11 +529,9 @@ fn recording_section(ui: &mut egui::Ui, config: &mut Config) {
     });
 }
 
-/// The Graphics section: present mode, pacing, swapchain depth, NTSC filter.
-/// Mutates `config` directly and accumulates live-apply flags on `state.apply`.
-pub fn video_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    ui.heading(crate::t!(SetGraphics));
-
+/// How frames reach the screen: present mode, pacing, swapchain depth.
+#[cfg(not(target_arch = "wasm32"))]
+fn presentation_settings(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
     // Present mode: persisted only — a live change needs a surface rebuild.
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetPresentMode));
@@ -654,6 +581,17 @@ pub fn video_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
         );
         ui.weak(crate::t!(SetMaxFrameLatencyNote));
     });
+}
+
+/// The Graphics section: present mode, pacing, swapchain depth, NTSC filter.
+/// Mutates `config` directly and accumulates live-apply flags on `state.apply`.
+pub fn video_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
+    ui.heading(crate::t!(SetGraphics));
+
+    // v3.8.2 — not in the browser, which picks its own presentation and keeps no
+    // settings for a restart: none of these did anything there.
+    #[cfg(not(target_arch = "wasm32"))]
+    presentation_settings(ui, state, config);
 
     // NTSC filter: applied live (binary on/off in the gfx post-pass).
     ui.horizontal(|ui| {
@@ -1593,6 +1531,49 @@ fn epsm_louder_switch(
     changed
 }
 
+/// The audio stream's settings, read when it opens: sample rate, latency, dynamic
+/// rate control.
+#[cfg(not(target_arch = "wasm32"))]
+fn stream_settings(ui: &mut egui::Ui, config: &mut Config) {
+    // Sample rate: persisted only — a live change needs an audio-stream
+    // (and APU) rebuild. Offer the two common presets plus a numeric edit.
+    ui.horizontal(|ui| {
+        ui.label(crate::t!(SetSampleRate));
+        egui::ComboBox::from_id_salt("settings-sample-rate")
+            .selected_text(format!("{}", config.audio.sample_rate))
+            .show_ui(ui, |ui| {
+                for rate in [44_100_u32, 48_000] {
+                    ui.selectable_value(&mut config.audio.sample_rate, rate, format!("{rate}"));
+                }
+            });
+        ui.add(
+            egui::DragValue::new(&mut config.audio.sample_rate)
+                .speed(100.0)
+                .range(8_000..=192_000),
+        );
+        ui.weak(crate::t!(SetRestartToApply));
+    });
+
+    // v2.8.0 Phase 1 — DRC latency target. Persisted only (the queue +
+    // start-gate are sized at stream open).
+    ui.horizontal(|ui| {
+        ui.label(crate::t!(SetAudioLatency));
+        ui.add(
+            egui::DragValue::new(&mut config.audio.latency_ms)
+                .speed(1.0)
+                .range(20..=250)
+                .suffix(" ms"),
+        );
+        ui.weak(crate::t!(SetRestartToApply));
+    });
+
+    // v2.8.0 Phase 1 — dynamic rate control toggle. Persisted only.
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut config.audio.drc, crate::t!(SetDrc));
+        ui.weak(crate::t!(SetDrcNote));
+    });
+}
+
 /// The Audio section: master volume, sample rate, DRC latency target,
 /// dynamic rate control.
 pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
@@ -1989,43 +1970,10 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
         }
     }
 
-    // Sample rate: persisted only — a live change needs an audio-stream
-    // (and APU) rebuild. Offer the two common presets plus a numeric edit.
-    ui.horizontal(|ui| {
-        ui.label(crate::t!(SetSampleRate));
-        egui::ComboBox::from_id_salt("settings-sample-rate")
-            .selected_text(format!("{}", config.audio.sample_rate))
-            .show_ui(ui, |ui| {
-                for rate in [44_100_u32, 48_000] {
-                    ui.selectable_value(&mut config.audio.sample_rate, rate, format!("{rate}"));
-                }
-            });
-        ui.add(
-            egui::DragValue::new(&mut config.audio.sample_rate)
-                .speed(100.0)
-                .range(8_000..=192_000),
-        );
-        ui.weak(crate::t!(SetRestartToApply));
-    });
-
-    // v2.8.0 Phase 1 — DRC latency target. Persisted only (the queue +
-    // start-gate are sized at stream open).
-    ui.horizontal(|ui| {
-        ui.label(crate::t!(SetAudioLatency));
-        ui.add(
-            egui::DragValue::new(&mut config.audio.latency_ms)
-                .speed(1.0)
-                .range(20..=250)
-                .suffix(" ms"),
-        );
-        ui.weak(crate::t!(SetRestartToApply));
-    });
-
-    // v2.8.0 Phase 1 — dynamic rate control toggle. Persisted only.
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut config.audio.drc, crate::t!(SetDrc));
-        ui.weak(crate::t!(SetDrcNote));
-    });
+    // v3.8.2 — not in the browser, as with [`presentation_settings`]: it plays at its
+    // own rate with its own buffer, and dynamic rate control is always on.
+    #[cfg(not(target_arch = "wasm32"))]
+    stream_settings(ui, config);
 
     ui.add_space(4.0);
     // v1.0.0 — reset the Audio section to defaults; re-apply the live gain.
@@ -2042,13 +1990,15 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
     }
 }
 
-/// The Advanced section: run-ahead depth + rewind enable / window / keyframe.
-pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    ui.heading(crate::t!(SetLatency));
-
-    // v2.8.0 Phase 3 — run-ahead depth. Applied live (the produce path
-    // reads the config each frame). Native-only feature; the wasm panel
-    // shows the control but the wasm produce path ignores it.
+/// v2.8.0 Phase 3 — run-ahead depth. Applied live (the produce path reads the
+/// config each frame). v3.8.2: where the build cannot run ahead (`available`,
+/// [`crate::runahead::AVAILABLE`]) the reason stands in its place; the browser
+/// showed the control and ignored it.
+fn run_ahead_setting(ui: &mut egui::Ui, config: &mut Config, available: bool) {
+    if !available {
+        ui.weak(crate::t!(RunAheadNotInBrowser));
+        return;
+    }
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetRunAhead));
         ui.add(
@@ -2058,6 +2008,13 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
         );
         ui.weak(crate::t!(SetRunAheadNote));
     });
+}
+
+/// The Advanced section: run-ahead depth + rewind enable / window / keyframe.
+pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
+    ui.heading(crate::t!(SetLatency));
+
+    run_ahead_setting(ui, config, crate::runahead::AVAILABLE);
 
     ui.add_space(8.0);
     ui.heading(crate::t!(SetRewind));
@@ -2070,13 +2027,13 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
         state.apply.rewind_enabled = true;
     }
 
-    // Window + keyframe period: persisted only — they size the ring when it
-    // is armed, so editing them while rewind is already on does not resize
-    // the live buffer.
+    // Window + keyframe period: they size the ring when it is armed, which is when
+    // a game is loaded or rewind is switched on; editing them does not resize the
+    // live buffer.
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetRewindMemory));
         rewind_memory(ui, &mut config.rewind);
-        ui.weak(crate::t!(SetRestartToApply));
+        ui.weak(crate::t!(SetNextGameToApply));
     });
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetKeyframePeriod));
@@ -2085,7 +2042,7 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
                 .speed(1.0)
                 .range(1..=600),
         );
-        ui.weak(crate::t!(SetRestartToApply));
+        ui.weak(crate::t!(SetNextGameToApply));
     });
 
     ui.add_space(8.0);
@@ -2390,9 +2347,6 @@ fn enhancements_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
                 save_config(config);
             }
         });
-    // The enhancement toggles do not yet drive a live core apply (no core hook);
-    // they are persisted by the auto-save backstop + the explicit save above.
-    let _ = state;
 }
 
 /// The rewind memory limit (v3.8.2), as both the Rewind and the Enhancements
@@ -2489,6 +2443,47 @@ mod tests {
             events,
             ..Default::default()
         }
+    }
+
+    /// v3.8.2 (S4.12) — where a build cannot run ahead, the page offers no depth
+    /// and says why; where it can, it offers one.
+    #[test]
+    fn run_ahead_is_offered_only_where_it_works() {
+        let mut cfg = Config::default();
+        let ctx = egui::Context::default();
+        let mut shown = |what: &str, available| {
+            find_text(&ctx, screen(vec![]), what, |ui| {
+                ui.set_min_width(4000.0);
+                run_ahead_setting(ui, &mut cfg, available);
+            })
+            .is_some()
+        };
+        let (control, reason) = (crate::t!(SetRunAhead), crate::t!(RunAheadNotInBrowser));
+        assert!(shown(control, true) && !shown(reason, true));
+        assert!(!shown(control, false) && shown(reason, false));
+    }
+
+    /// v3.8.2 (S4.18) — the video recording options and the FDS BIOS are on a tab of
+    /// the Settings window. They were on none.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn every_group_of_settings_is_on_a_tab() {
+        use crate::ui_shell::SettingsTab;
+        let ctx = egui::Context::default();
+        let on = |tab, group: &str| {
+            let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
+            find_text(&ctx, screen(vec![]), group, |ui| {
+                tab_section(ui, &mut state, &mut cfg, tab);
+            })
+            .is_some()
+        };
+        let recorder = on(SettingsTab::Video, crate::t!(SetRecordingHeader));
+        assert_eq!(
+            recorder,
+            cfg!(feature = "av-record"),
+            "with the recorder only"
+        );
+        assert!(on(SettingsTab::Emulation, "Famicom Disk System (FDS BIOS)"));
     }
 
     /// v3.7.5 — the audio page offers the rhythm ROM, unset by default.

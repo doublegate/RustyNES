@@ -18,7 +18,7 @@
 //!
 //! 1. **Ingest** — poll the transport, fold remote `Input`s (each tagged with
 //!    its `player` index) into history, answer with `InputAck`, process
-//!    `Sync` / `Checksum` / `Quality`.
+//!    `Sync` / `Checksum`.
 //! 2. **Rollback (on misprediction)** — if any freshly-ingested remote input
 //!    disagrees with the prediction we previously used for that frame,
 //!    restore the snapshot at the earliest affected frame and re-run forward
@@ -209,7 +209,8 @@ pub struct AdvanceOutcome {
 }
 
 impl AdvanceOutcome {
-    /// The outcome for a tick that stalled (produced nothing) for time-sync.
+    /// The outcome for a tick that stalled (produced nothing) for time-sync, before
+    /// the correction it may have made is filled in.
     const STALLED: Self = Self {
         produced_frame: false,
         rolled_back: false,
@@ -927,8 +928,11 @@ impl<T: Transport> RollbackSession<T> {
         // Time-sync: if we are running too far ahead of the confirmed frame,
         // stall so the peers can catch up and we stay inside the window.
         if self.should_stall() {
-            self.send_quality();
-            return Ok(AdvanceOutcome::STALLED);
+            return Ok(AdvanceOutcome {
+                rolled_back,
+                resimulated_frames: resimulated,
+                ..AdvanceOutcome::STALLED
+            });
         }
 
         // 4. Predict the remote inputs for the frame we're about to run.
@@ -1085,10 +1089,10 @@ impl<T: Transport> RollbackSession<T> {
                     self.ingest_checksum(frame, hash, fb_hash)?;
                     let _ = nes;
                 }
-                // `Quality`: Stage 1 time-sync is driven by our own
-                // confirmed-frame lag (see `should_stall`), so remote Quality
-                // hints are accepted but not yet acted on (Stage 2 folds ping +
-                // remote frame_advantage into the stall decision).
+                // `Quality`: how far ahead we may run is decided by our own
+                // confirmed-frame lag (see `should_stall`), so nothing here
+                // reads one. A build before v3.8.2 sends it when it stalls, and
+                // the handshake as a sign of life.
                 // `Roster`: consumed by the N-peer handshake
                 // (`mesh_net::MeshHost`/`MeshJoiner`) BEFORE the session exists;
                 // a stray one reaching the running session is ignored (it never
@@ -1397,14 +1401,6 @@ impl<T: Transport> RollbackSession<T> {
         Ok(())
     }
 
-    /// Send a time-sync hint to the peers.
-    fn send_quality(&mut self) {
-        self.transport.send(&NetMessage::Quality {
-            ping_ms: 0,
-            frame_advantage: self.frame_advantage(),
-        });
-    }
-
     /// Redundantly resend this peer's recent **local** inputs that the remote
     /// has not yet acknowledged (`remote_ack_frame`), so a packet dropped by the
     /// unreliable transport is recovered within a few frames instead of causing
@@ -1536,6 +1532,70 @@ mod tests {
         bytes.extend_from_slice(&prg);
         bytes.extend_from_slice(&vec![0u8; 8 * 1024]);
         bytes
+    }
+
+    /// A link end that keeps a copy of what it was given to send.
+    struct Logged(
+        MemoryTransport,
+        std::rc::Rc<std::cell::RefCell<Vec<NetMessage>>>,
+    );
+
+    impl Transport for Logged {
+        fn send(&mut self, msg: &NetMessage) {
+            self.1.borrow_mut().push(msg.clone());
+            self.0.send(msg);
+        }
+
+        fn poll(&mut self) -> Vec<NetMessage> {
+            self.0.poll()
+        }
+    }
+
+    /// v3.8.2 (S4.16) — a stalled session sends what its peer can use, the inputs it
+    /// has not acknowledged and an acknowledgement of its own, and nothing else. It
+    /// also sent a `Quality` that no session has ever read. The correction that
+    /// arrives on a tick that stalls is reported, not only done: a peer whose input
+    /// has a gap contradicts a guess without confirming anything.
+    #[test]
+    fn a_stalled_tick_sends_nothing_unread_and_reports_its_correction() {
+        let rom = synth_nrom();
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        let hash = SessionIdentity::of(&nes);
+        let (link, mut peer) = MemoryTransport::pair(LinkConditions::PERFECT, 11);
+        let sent = std::rc::Rc::default();
+        let link = Logged(link, std::rc::Rc::clone(&sent));
+        let mut session = RollbackSession::new(SessionConfig::default(), link, hash);
+        let mut tick = |session: &mut RollbackSession<Logged>| {
+            session.add_local_input(Buttons::A);
+            session.advance(&mut nes).expect("advance")
+        };
+        let ran = (0..100).take_while(|_| tick(&mut session).produced_frame);
+        assert!((1..99).contains(&ran.count()), "it runs, then waits");
+        sent.borrow_mut().clear();
+        assert!(!tick(&mut session).produced_frame);
+        let unread = |m: &NetMessage| {
+            !matches!(
+                m,
+                NetMessage::Input { .. }
+                    | NetMessage::InputBatch { .. }
+                    | NetMessage::InputAck { .. }
+            )
+        };
+        let stalled = sent.take();
+        assert!(
+            !stalled.is_empty() && !stalled.iter().any(unread),
+            "{stalled:?}"
+        );
+
+        let last = session.current_frame() - 1;
+        peer.send(&NetMessage::Input {
+            player: 1,
+            frame: last,
+            input: Buttons::B.bits(),
+        });
+        let out = tick(&mut session);
+        assert!(!out.produced_frame, "a frame before it is still missing");
+        assert!(out.rolled_back && out.resimulated_frames == 1, "{out:?}");
     }
 
     /// Every frame-indexed store a remote frame number could size: the input

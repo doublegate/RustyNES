@@ -839,6 +839,8 @@ Settings: Video (Graphics)
   Overscan (per-side)  WYSIWYG Top / Bottom / Left / Right sliders.
   CRT / scanlines .... a built-in scanline pass + intensity (the full
                        stack is under [[Shaders|set-shaders]]).
+  Recording .......... codec, quality, audio bitrate and sync offset of
+                       Tools > Record A/V (builds with the recorder).
   Palette ............ built-in or a saved named palette; Load / Clear
                        a legacy .pal; the Palette editor (a 64-swatch
                        grid + save / import).
@@ -909,13 +911,17 @@ Settings: Emulation
 
   Run-ahead .......... 0-3 frames; removes the game's internal input
                        lag (1 fits most games).
-  Rewind ............. enable + the window length (seconds) + keyframe
-                       period (restart to resize the buffer).
-  Enhancements ....... the non-accuracy group: disable the
-                       8-sprite-per-scanline limit and an overclock
-                       (extra scanlines). Both are STAGED-but-INERT
-                       pending the v2.0 master-clock work, so they do
-                       not yet change emulation or AccuracyCoin.
+  Rewind ............. enable + a memory limit (MiB) + keyframe period.
+                       A new limit holds from the next game loaded.
+  Accuracy ........... hardware choices: Famicom console, MMC3 IRQ
+                       revision, open-bus decay, late 2A03, MMC5A.
+  Enhancements ....... the non-accuracy group: no 8-sprite-per-line
+                       limit, overclock (extra scanlines or a 2-4x
+                       CPU), no per-game picture corrections. Off by
+                       default. A movie replays with the ones it was
+                       recorded with; netplay runs without the extra
+                       scanlines and needs the others to match.
+  FDS BIOS ........... the disksys.rom that .fds disks start from.
 
 Run-ahead + rewind snapshot/restore live in the frontend, never in the
 synthesis core, so the determinism contract is preserved.",

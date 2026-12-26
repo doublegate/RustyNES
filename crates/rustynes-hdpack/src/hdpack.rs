@@ -345,7 +345,7 @@ struct BackgroundRegion {
 /// Mirrors Mesen's `HdScreenInfo::WatchedAddressValues`. Keyed by the
 /// (marker-tagged) address so a memoryCheck reads exactly the byte the produce
 /// path captured.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WatchedMemory {
     values: HashMap<u32, u8>,
 }
@@ -1906,6 +1906,22 @@ impl HdCompositor {
         &self.out
     }
 
+    /// v3.8.2 (S3.9) — number the frame the next [`Self::composite`] draws, for
+    /// `frameRange` conditions. A host that may draw one emulated frame twice, or skip
+    /// one, passes the emulated frame's number: counted by pictures drawn, a pack's
+    /// animation ran twice as fast on a 120 Hz display.
+    pub const fn set_frame_number(&mut self, frame: u32) {
+        self.frame = frame;
+    }
+
+    /// v3.8.2 — whether a picture depends on the frame's number at all. If not, the
+    /// same inputs give the same picture whichever frame they are of.
+    #[must_use]
+    pub fn is_animated(&self) -> bool {
+        let counts = |c: &Condition| matches!(c.kind, ConditionKind::FrameRange { .. });
+        self.pack.conditions.iter().any(counts)
+    }
+
     /// The loaded pack (diagnostic access).
     #[must_use]
     pub const fn pack(&self) -> &HdPack {
@@ -2041,17 +2057,29 @@ impl HdCompositor {
         let mut content_hashes = core::mem::take(&mut self.content_hashes);
         content_hashes.clear();
         if needs_content {
+            // v3.8.2 (S3.9) — each address once a picture, not once a pixel. There are
+            // 512 tile addresses in pattern space.
+            let mut known = [None; 512];
             content_hashes.extend(tile_source.iter().map(|rec| {
                 if rec.chr_addr == HD_TILE_NONE {
                     return 0;
                 }
-                let mut td = [0u8; 16];
-                for (j, b) in td.iter_mut().enumerate() {
-                    *b = chr_peek(rec.chr_addr.wrapping_add(u16::try_from(j).unwrap_or(0)));
+                let mut hash = || {
+                    let mut td = [0u8; 16];
+                    for (j, b) in (0..).zip(&mut td) {
+                        *b = chr_peek(rec.chr_addr.wrapping_add(j));
+                    }
+                    calculate_hash(&td)
+                };
+                match known.get_mut(usize::from(rec.chr_addr >> 4)) {
+                    Some(slot) if rec.chr_addr.is_multiple_of(16) => *slot.get_or_insert_with(hash),
+                    _ => hash(),
                 }
-                calculate_hash(&td)
             }));
         }
+        // v3.8.2 (S3.9) — the last pixel's tile and its rules. A tile spans up to eight
+        // pixels of a line, so this saves most of the map look-ups below.
+        let mut last = None;
         // Overscan-cropped: iterate the visible region; `tile_source` is still
         // indexed in full-frame NES coords (conditions key on the NES position).
         for y in ov_top..ov_top + crop_h {
@@ -2062,17 +2090,22 @@ impl HdCompositor {
                 }
                 // Tile identity (incl. palette) -> (exact, wildcard) keys, cached.
                 let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
-                let (exact, wild) = if let Some(&kw) = self.hash_cache.get(&cache_key) {
-                    kw
-                } else {
-                    let kw = tile_keys(rec, &mut chr_peek);
-                    self.hash_cache.insert(cache_key, kw);
-                    kw
+                let rules = match last {
+                    Some((key, rules)) if key == cache_key => rules,
+                    _ => {
+                        let (exact, wild) = *self
+                            .hash_cache
+                            .entry(cache_key)
+                            .or_insert_with(|| tile_keys(rec, &mut chr_peek));
+                        // Two-stage lookup (Mesen `GetMatchingTile`): exact
+                        // palette+content key first, then the palette-agnostic default
+                        // key; then the `<fallback>` map for an undefined CHR-ROM tile.
+                        let rules = self.pack.rules_for(rec, exact, wild);
+                        last = Some((cache_key, rules));
+                        rules
+                    }
                 };
-                // Two-stage lookup (Mesen `GetMatchingTile`): exact palette+content
-                // key first, then the palette-agnostic default key; then the
-                // `<fallback>` map for an undefined CHR-ROM tile.
-                let Some(rules) = self.pack.rules_for(rec, exact, wild) else {
+                let Some(rules) = rules else {
                     continue;
                 };
                 // First rule whose conditions all hold wins (unconditional rules
@@ -2097,8 +2130,9 @@ impl HdCompositor {
                 // block. Transparent texels (alpha 0) leave the upscaled base.
                 let img_w = img.width as usize;
                 let img_h = img.height as usize;
-                let src_tx = rule.x as usize + usize::from(rec.offset_x) * scale;
-                let src_ty = rule.y as usize + usize::from(rec.offset_y) * scale;
+                let Some((src_tx, src_ty)) = texel_corner(rule, &rec, scale) else {
+                    continue;
+                };
                 for sub_y in 0..scale {
                     let sy = src_ty + sub_y;
                     let dy = (y - ov_top) * scale + sub_y;
@@ -2257,8 +2291,9 @@ impl HdCompositor {
                     };
                     let img_w = img.width as usize;
                     let img_h = img.height as usize;
-                    let src_tx = rule.x as usize + usize::from(rec.offset_x) * scale;
-                    let src_ty = rule.y as usize + usize::from(rec.offset_y) * scale;
+                    let Some((src_tx, src_ty)) = texel_corner(rule, &rec, scale) else {
+                        continue;
+                    };
                     let otx = tx as usize - ov_left;
                     let oty = ty as usize - ov_top;
                     for sub_y in 0..scale {
@@ -2425,8 +2460,9 @@ impl HdCompositor {
             return false;
         };
         let (width, height) = (img.width as usize, img.height as usize);
-        let left = rule.x as usize + usize::from(rec.offset_x) * scale;
-        let top = rule.y as usize + usize::from(rec.offset_y) * scale;
+        let Some((left, top)) = texel_corner(rule, rec, scale) else {
+            return false;
+        };
         (top..(top + scale).min(height)).any(|y| {
             (left..(left + scale).min(width)).any(|x| img.rgba[(y * width + x) * 4 + 3] != 0)
         })
@@ -2492,6 +2528,24 @@ impl HdCompositor {
             );
         }
     }
+}
+
+/// The texel of `rule`'s image that the pixel `rec` begins at, or `None` where the
+/// `scale` by `scale` block from there would pass the end of a `u32`: no image
+/// reaches there, and a 32-bit `usize` would wrap round to texels at its start.
+fn texel_corner(rule: &TileRule, rec: &HdTileSource, scale: usize) -> Option<(usize, usize)> {
+    texel_corner_at((rule.x, rule.y), rec, scale)
+}
+
+/// [`texel_corner`] for a rule placed at `(x, y)`.
+fn texel_corner_at((x, y): (u32, u32), rec: &HdTileSource, scale: usize) -> Option<(usize, usize)> {
+    let scale = u32::try_from(scale).ok()?;
+    let start = |at: u32, offset: u8| {
+        let start = at.checked_add(u32::from(offset).checked_mul(scale)?)?;
+        start.checked_add(scale)?;
+        usize::try_from(start).ok()
+    };
+    Some((start(x, rec.offset_x)?, start(y, rec.offset_y)?))
 }
 
 /// Alpha-blit one background region into `out`.
@@ -2745,6 +2799,25 @@ mod tests {
                 .unwrap();
         }
         out
+    }
+
+    /// A tile rule's place in its image comes from the pack's text and may be any
+    /// `u32`. One so far out that the block of texels ends past `u32::MAX` draws
+    /// nothing, on a 32-bit phone as on a 64-bit desktop.
+    #[test]
+    fn a_tile_placed_past_the_end_of_the_numbers_draws_nothing() {
+        let rec = HdTileSource {
+            offset_x: 7,
+            offset_y: 1,
+            ..Default::default()
+        };
+        let at = |x, y| texel_corner_at((x, y), &rec, 4);
+        assert_eq!(at(0, 0), Some((28, 4)));
+        let last = u32::MAX - 32;
+        assert_eq!(at(last, 0), Some((last as usize + 28, 4)));
+        assert_eq!(at(last + 1, 0), None);
+        assert_eq!(at(u32::MAX, 0), None);
+        assert_eq!(at(0, u32::MAX), None);
     }
 
     /// SEC-01: the decode buffer was sized from the header with no bound, so a
@@ -3800,6 +3873,72 @@ mod tests {
                 .inspect_pixel(0, 0, &fb, &ts, &watched, |_| byte)
                 .unwrap();
             assert_eq!(seen.matched, held, "the inspector, {byte}");
+        }
+    }
+
+    /// A whole screen of 512 tiles, eight pixels of each at a time, for the cost of
+    /// a picture.
+    fn full_screen() -> (Vec<u8>, Vec<HdTileSource>) {
+        let ts = (0..(NES_W * NES_H) as usize)
+            .map(|i| {
+                let tile = (i / 256 / 8 * 32 + i % 256 / 8) % 512;
+                HdTileSource {
+                    chr_addr: u16::try_from(tile * 16).unwrap(),
+                    chr_tile_index: u32::try_from(tile).unwrap(),
+                    offset_x: i.to_le_bytes()[0] % 8,
+                    offset_y: (i / 256).to_le_bytes()[0] % 8,
+                    ..HdTileSource::default()
+                }
+            })
+            .collect();
+        (vec![0x40; (NES_W * NES_H * 4) as usize], ts)
+    }
+
+    const NEAR: &str = "<condition>near,tileNearby,8,0,00000000000000000000000000000000,\
+                        00000000\n[near]<tile>0,A,00000000,0,0,1,Y\n";
+
+    /// v3.8.2 (S3.9) — a content condition needs each tile's 16 bytes once a
+    /// picture. They were read again for each of its pixels, 983,040 reads.
+    #[test]
+    fn a_content_condition_reads_each_tile_once() {
+        let mut comp = red_green_pack(NEAR);
+        let (fb, ts) = full_screen();
+        let mut reads = 0;
+        let hashes = |ts: &[HdTileSource]| -> Vec<u32> {
+            ts.iter()
+                .map(|t| calculate_hash(&[(t.chr_addr >> 4).to_le_bytes()[0]; 16]))
+                .collect()
+        };
+        comp.composite(&fb, &ts, &WatchedMemory::new(), |addr| {
+            reads += 1;
+            (addr >> 4).to_le_bytes()[0]
+        });
+        assert_eq!(comp.content_hashes, hashes(&ts), "the same hashes");
+        // Once for the condition, and once for a CHR-RAM tile's own key.
+        assert!(reads <= 2 * 512 * 16, "{reads} reads");
+    }
+
+    /// What a picture costs: `RUSTYNES_HDPACK_PROBE` composites (default 60) of a
+    /// full screen, with (`content`) or without a content condition. Run it under
+    /// `perf stat -e instructions:u` with two counts and take the difference.
+    #[test]
+    #[ignore = "measurement probe; run explicitly"]
+    fn composite_cost_probe() {
+        let var = |name| std::env::var(name).ok();
+        let pictures: u32 = var("RUSTYNES_HDPACK_PROBE").map_or(60, |n| n.parse().unwrap());
+        let content = var("RUSTYNES_HDPACK_PROBE_CONTENT").is_some();
+        let mut comp = red_green_pack(if content {
+            NEAR
+        } else {
+            "<tile>0,A,00000000,0,0,1,Y\n"
+        });
+        let (fb, ts) = full_screen();
+        // Read as the app reads it.
+        let chr: Vec<u8> = (0..0x2000_u16).map(|a| a.to_le_bytes()[0]).collect();
+        let chr = std::hint::black_box(chr);
+        for _ in 0..pictures {
+            let peek = |a: u16| chr.get(usize::from(a & 0x1FFF)).copied().unwrap_or(0);
+            std::hint::black_box(comp.composite(&fb, &ts, &WatchedMemory::new(), peek));
         }
     }
 

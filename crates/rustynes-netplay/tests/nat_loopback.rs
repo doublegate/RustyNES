@@ -249,7 +249,7 @@ fn dispatch(
 /// Drive a [`NetplayConnection`] to [`ConnectionState::Synced`] (bounded).
 fn pump_connection_to_synced(conn: &mut NetplayConnection, rounds: usize) {
     for _ in 0..rounds {
-        conn.pump(0);
+        conn.pump();
         if conn.is_synced() {
             break;
         }
@@ -309,8 +309,8 @@ fn nat_connect_loopback_punch_then_session_digests_agree() {
     let mut join_conn = join.into_connection();
     let rounds = 400;
     for _ in 0..rounds {
-        host_conn.pump(0);
-        join_conn.pump(0);
+        host_conn.pump();
+        join_conn.pump();
         if host_conn.is_synced() && join_conn.is_synced() {
             break;
         }

@@ -42,8 +42,6 @@ pub struct NetplayStatusView {
     pub phase: NetplayPhaseView,
     /// `true` if this peer hosts (player 0 / P1).
     pub is_host: bool,
-    /// Smoothed round-trip ping in ms, once measured.
-    pub ping_ms: Option<u32>,
     /// Frame being produced next (`InGame`).
     pub current_frame: u32,
     /// Newest both-confirmed frame (`InGame`).
@@ -320,9 +318,6 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
                     }
                 ),
             );
-            if let Some(ms) = st.ping_ms {
-                ui.label(crate::tf!(NpPingMs, ms));
-            }
             // v3.7.1 — a host waiting for its peer already knows the id it
             // will publish under, and needs it to invite spectators now.
             if !st.relay_match.is_empty() {
@@ -343,8 +338,6 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
             );
             ui.label(crate::tf!(
                 NpInGameStats,
-                st.ping_ms
-                    .map_or_else(|| "-".to_string(), |ms| format!("{ms} ms")),
                 st.current_frame,
                 st.confirmed_frame
                     .map_or_else(|| "-".to_string(), |f| f.to_string()),

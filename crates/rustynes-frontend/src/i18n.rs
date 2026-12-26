@@ -352,9 +352,8 @@ catalog! {
     NpWasmNativeOnly => "This UDP netplay panel is native-only (a browser cannot open a raw UDP socket). In the browser, use the separate \"Netplay (browser)\" panel, which runs the same rollback netcode over WebRTC via a signaling server (2-4 players).", Some("Este panel de juego en red UDP es solo nativo (un navegador no puede abrir un socket UDP directo). En el navegador, usa el panel separado \"Juego en red (navegador)\", que ejecuta el mismo código de red con rollback sobre WebRTC mediante un servidor de señalización (2-4 jugadores).");
     NpWasmTip => "Tip: keep BOTH browser windows visible side-by-side — a backgrounded tab is rAF-throttled by the browser and will desync the session.", Some("Consejo: mantén AMBAS ventanas del navegador visibles lado a lado; el navegador limita requestAnimationFrame en una pestaña en segundo plano y la sesión se desincronizará.");
     NpConnectingAs => "Connecting as {0}...", Some("Conectando como {0}...");
-    NpPingMs => "ping: {0} ms", Some("ping: {0} ms");
     NpInGameAs => "In game as {0}", Some("En partida como {0}");
-    NpInGameStats => "ping: {0}   frame: {1}   confirmed: {2}", Some("ping: {0}   fotograma: {1}   confirmado: {2}");
+    NpInGameStats => "frame: {0}   confirmed: {1}", Some("fotograma: {0}   confirmado: {1}");
     NpRollback => "rollback x{0}", Some("rollback x{0}");
     NpSpectateStats => "frame: {0}   confirmed: {1}   behind: {2}", Some("fotograma: {0}   confirmado: {1}   atrasado: {2}");
     NpSpectateNote => "You are watching the match's confirmed input stream. Your controls do nothing and you send no input.", Some("Estás viendo el flujo de entradas confirmadas de la partida. Tus controles no hacen nada y no envías ninguna entrada.");
@@ -428,7 +427,7 @@ catalog! {
     CheatErrBadValue => "invalid hex value '{0}'", Some("valor hexadecimal no válido '{0}'");
     CheatErrBadCompare => "invalid hex compare '{0}'", Some("comparación hexadecimal no válida '{0}'");
     CheatNotSaved => "cheats not saved: {0}", Some("trucos no guardados: {0}");
-    CheatsHeld => "A movie, netplay or TAStudio is using the game. Game Genie changes take effect when it ends. RAM cheats are off during a movie or netplay, and stay on in TAStudio.", Some("Una película, el juego en red o TAStudio está usando el juego. Los cambios de Game Genie se aplicarán cuando termine. Los trucos de RAM no actúan durante una película o el juego en red, y siguen activos en TAStudio.");
+    CheatsHeld => "A movie, netplay or TAStudio is using the game. Game Genie changes take effect when it ends. RAM cheats are off during a movie or netplay. In TAStudio they stay on while the game runs, but not while it seeks.", Some("Una película, el juego en red o TAStudio está usando el juego. Los cambios de Game Genie se aplicarán cuando termine. Los trucos de RAM no actúan durante una película o el juego en red. En TAStudio siguen activos mientras el juego avanza, pero no mientras busca un fotograma.");
 
     // ----- Input bindings panel (debugger/input_rebind_panel.rs) -----
     RebindTitle => "Input bindings", Some("Asignación de controles");
@@ -643,8 +642,6 @@ catalog! {
 
     // ----- Settings panel sections (debugger/settings_panel.rs) -----
     SetResetToDefaults => "Reset to Defaults", Some("Restablecer valores predeterminados");
-    SetSaveToConfig => "Save to config.toml", Some("Guardar en config.toml");
-    SetSaved => "Saved.", Some("Guardado.");
     SetWebNoSave => "(config save unavailable on web — changes are in-memory only)", Some("(guardar la configuración no está disponible en la web: los cambios solo se mantienen en memoria)");
     SetNotSet => "(not set)", Some("(sin definir)");
     SetBrowseBios => "Browse for disksys.rom\u{2026}", Some("Buscar disksys.rom\u{2026}");
@@ -664,6 +661,7 @@ catalog! {
     SetPacingDisplay => "display (sync to vsync)", Some("display (sincroniza con vsync)");
     SetPacingWallclock => "wallclock (classic)", Some("wallclock (clásico)");
     SetMaxFrameLatency => "Max frame latency", Some("Latencia máxima de fotogramas");
+    SetNextGameToApply => "(from the next game loaded)", Some("(a partir del próximo juego que cargues)");
     SetMaxFrameLatencyNote => "(1 = lowest latency; restart to apply)", Some("(1 = menor latencia; reinicia para aplicar)");
     SetNtscFilter => "NTSC filter", Some("Filtro NTSC");
     SetContrast => "Contrast", Some("Contraste");
@@ -761,6 +759,9 @@ catalog! {
     SetDrcNote => "(±0.5% drift compensation; restart to apply)", Some("(compensación de deriva de ±0.5%; reinicia para aplicar)");
     SetLatency => "Latency", Some("Latencia");
     SetRunAhead => "Run-ahead (frames)", Some("Run-ahead (fotogramas)");
+    RunAheadNotInBrowser => "Run-ahead is not available in the browser: it runs each frame twice or more, which a page has no time for. The desktop app has it.", Some("Run-ahead no está disponible en el navegador: ejecuta cada fotograma dos veces o más, y una página no tiene tiempo para ello. La aplicación de escritorio lo tiene.");
+    MovieSaved => "Movie saved ({0} frames)", Some("Película guardada ({0} fotogramas)");
+    MovieSavedUnattested => "Movie saved ({0} frames), without a replay check: the game was rewound, reset or loaded from a state while it recorded", Some("Película guardada ({0} fotogramas), sin comprobación de reproducción: durante la grabación se rebobinó, se reinició o se cargó un estado del juego");
     SetRunAheadNote => "(removes the game's internal input lag; 1 fits most games)", Some("(elimina el retraso de entrada interno del juego; 1 sirve para la mayoría de los juegos)");
     SetRewind => "Rewind", Some("Rebobinado");
     SetEnabled => "Enabled", Some("Activado");
@@ -794,12 +795,11 @@ catalog! {
     SetCpuOverclockOff => "Off (x1)", Some("Desactivado (x1)");
     SetEnhCpuOverclockNote => "Runs the game's CPU 2 to 4 times faster against the same picture and sound, which removes slowdown. Movies record it and replay with it; netplay players must all use the same setting.", Some("Ejecuta la CPU del juego de 2 a 4 veces más rápido con la misma imagen y el mismo sonido, lo que elimina la ralentización. Las películas lo graban y lo reproducen; en el juego en red todos los jugadores deben usar el mismo ajuste.");
     SetMaxRewind => "Rewind memory limit", Some("Límite de memoria del rebobinado");
-    SetMaxRewindNote => "(also in Rewind; restart to resize the buffer)", Some("(también en Rebobinado; reinicia para redimensionar el búfer)");
+    SetMaxRewindNote => "(also in Rewind; from the next game loaded)", Some("(también en Rebobinado; a partir del próximo juego que cargues)");
     SetConfirmReset => "Confirm reset {0}?", Some("¿Confirmar restablecimiento de {0}?");
     SetSectionGraphics => "graphics", Some("gráficos");
     SetSectionAudio => "audio", Some("audio");
     SetSectionLatencyRewind => "latency/rewind", Some("latencia/rebobinado");
-    SetSaveError => "save error: {0}", Some("error al guardar: {0}");
     SetFdsWrongSize => "Not an FDS BIOS: {0} bytes (need 8192) - path NOT changed.", Some("No es una BIOS de FDS: {0} bytes (se necesitan 8192) - la ruta NO cambió.");
     SetFdsRecognized => "Recognized: {0} - path set.", Some("Reconocida: {0} - ruta establecida.");
     SetFdsUnverified => "8 KiB, unverified dump (sha256 {0}\u{2026}) - path set.", Some("8 KiB, volcado no verificado (sha256 {0}\u{2026}) - ruta establecida.");

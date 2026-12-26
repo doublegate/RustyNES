@@ -496,6 +496,12 @@ before the live feed. Each publish connection is a session: a new one from
 the owner restarts the match's log. The relay carries nothing else: never a
 frame, a sample or a state.
 
+A relay viewer runs one frame a tick while it is within two batches of the newest, and
+four a tick when it is further behind (`edge_frames_per_tick`, v3.8.2). At a flat four it
+ran each batch of eight in two ticks and stood still for the next six, for the whole
+match. When several frames run in one tick, or a viewer seeks, only the sound of the
+frame it stops at is played.
+
 ### 5.2 The viewer
 
 `EdgeSpectator` refuses another identity as `SpectatorSession` does, keeps

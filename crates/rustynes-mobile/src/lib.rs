@@ -406,8 +406,10 @@ pub struct NpStatus {
     pub is_host: bool,
     /// Number of players in the session (2 for the direct-IP path).
     pub num_players: u8,
-    /// Smoothed round-trip ping in ms (`InGame`/`Connecting` once measured), or
-    /// `None` before the first RTT sample.
+    /// Always `None`: the protocol has nothing to measure a round trip with
+    /// (`T-NETPLAY-PING`), and the figure given while connecting until v3.8.1 was
+    /// not one. Kept so that the apps, which show it only when it is there, need no
+    /// change when it can be filled in.
     pub ping_ms: Option<u32>,
     /// The frame the session is producing next (`InGame` only; 0 otherwise).
     pub current_frame: u64,
@@ -1163,6 +1165,8 @@ struct Inner {
     netplay_error: Option<String>,
     netplay_desync: bool,
     netplay_last_stalled: bool,
+    /// v3.8.2 — ticks in a row on which the match stood still ([`NP_SILENT_TICKS`]).
+    netplay_stalled_ticks: u32,
     /// v3.7.0 (`T-NETPLAY-DESYNC-FORENSICS`) — opt the next session into
     /// desync forensics ([`NesController::np_set_desync_forensics`]).
     netplay_forensics: bool,
@@ -1520,6 +1524,7 @@ impl NesController {
                 netplay_forensics: false,
                 netplay_ended: None,
                 netplay_last_stalled: false,
+                netplay_stalled_ticks: 0,
                 netplay_relayed: false,
                 warnings: Vec::new(),
                 frozen: false,
@@ -3114,11 +3119,11 @@ impl NesController {
                 detail: nat_phase_detail(&nat.phase()),
                 relayed: false,
             },
-            Some(NetplaySession::Connecting(conn, is_host)) => NpStatus {
+            Some(NetplaySession::Connecting(_, is_host)) => NpStatus {
                 phase: NpPhase::Connecting,
                 is_host: *is_host,
                 num_players: 2,
-                ping_ms: conn.ping_ms(),
+                ping_ms: None,
                 current_frame: 0,
                 confirmed_frame: None,
                 stalled: g.netplay_last_stalled,
@@ -3808,8 +3813,7 @@ fn np_tick_negotiating(g: &mut Inner, mut nat: NatConnect, is_host: bool) -> NpT
 /// timeout / rom-mismatch records an error and leaves `netplay = None`. Called
 /// holding the lock, having `take()`n the session out.
 fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool) -> NpTick {
-    // No session yet, so our own frame advantage is 0.
-    match conn.pump(0) {
+    match conn.pump() {
         ConnectionState::Connecting => {
             g.netplay = Some(NetplaySession::Connecting(Box::new(conn), is_host));
             NpTick::STALLED
@@ -3835,6 +3839,7 @@ fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool)
                 session.enable_forensics(rustynes_netplay::ForensicsConfig::default());
             }
             g.netplay_ended = None;
+            g.netplay_stalled_ticks = 0;
             g.netplay = Some(NetplaySession::InGame(Box::new(session), is_host));
             NpTick::STALLED
         }
@@ -3866,6 +3871,14 @@ fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool)
     }
 }
 
+/// v3.8.2 — how many ticks in a row a match may stand still before it ends with a
+/// reason: five seconds at 60 Hz, the desktop's limit.
+///
+/// It stands still when the peer's inputs stop, and it stood for ever if they never
+/// came back. Counted in ticks and not by the clock, because a phone that comes back
+/// from another app has let time pass without giving the peer's messages a chance.
+const NP_SILENT_TICKS: u32 = 300;
+
 /// Drive an `InGame` rollback session one tick (v1.8.6): feed the local input,
 /// advance the emulator, and map the [`AdvanceOutcome`] to an [`NpTick`]. A
 /// [`NetplayError`] tears the session down to an error (a desync also sets the
@@ -3885,6 +3898,17 @@ fn np_tick_in_game(
             frame,
             ..
         }) => {
+            g.netplay_stalled_ticks = if produced_frame {
+                0
+            } else {
+                g.netplay_stalled_ticks + 1
+            };
+            if g.netplay_stalled_ticks > NP_SILENT_TICKS {
+                g.netplay = None;
+                g.netplay_error =
+                    Some("peer connection lost (no data for several seconds)".to_string());
+                return NpTick::STALLED;
+            }
             g.netplay = Some(NetplaySession::InGame(Box::new(session), is_host));
             NpTick {
                 produced_frame,
@@ -6600,6 +6624,17 @@ mod tests {
         );
         assert!(!hs.desync && !js.desync, "no desync detected");
 
+        // The joiner vanishes. The host waits for it, and not for ever (v3.8.2).
+        let after = |ticks: u32| {
+            for _ in 0..ticks {
+                host.np_advance_frame(0);
+            }
+            host.np_status()
+        };
+        let waiting = after(NP_SILENT_TICKS - 20);
+        assert_eq!(waiting.phase, NpPhase::InGame, "{}", waiting.message);
+        assert!(waiting.stalled);
+
         // Both peers confirmed a common prefix; their confirmed digests must
         // agree (the cross-peer determinism property). Find a frame both have
         // confirmed and compare via the live sessions.
@@ -6616,6 +6651,11 @@ mod tests {
                 assert_eq!(hd, jd, "confirmed entering digests agree at frame {probe}");
             }
         }
+
+        let lost = after(100);
+        assert_eq!(lost.phase, NpPhase::Error);
+        assert!(lost.message.contains("connection lost"), "{}", lost.message);
+        assert!(!lost.desync);
     }
 
     // --- Netplay (v1.8.7) — room-code / internet path --------------------

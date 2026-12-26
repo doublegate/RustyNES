@@ -168,6 +168,9 @@ pub(crate) struct Namco163Audio {
     /// 15-cycle prescaler.  When it reaches 15, we update the next
     /// channel and reset.
     prescaler: u8,
+    /// v3.8.2 — what [`Self::mix`] last worked out, until the sound RAM it is
+    /// made of changes: by a write, a channel's step or a load. Not state.
+    mixed: Option<i16>,
 }
 
 // When the `mapper-audio` feature is OFF, the audio struct still exists
@@ -192,6 +195,8 @@ impl Default for Namco163Audio {
             auto_inc: false,
             tick_index: 0,
             prescaler: 0,
+            #[cfg(feature = "mapper-audio")]
+            mixed: None,
         }
     }
 }
@@ -217,6 +222,10 @@ impl Namco163Audio {
     pub(crate) fn write_data_port(&mut self, value: u8) {
         let idx = (self.addr_latch & 0x7F) as usize;
         self.ram[idx] = value;
+        #[cfg(feature = "mapper-audio")]
+        {
+            self.mixed = None;
+        }
         self.step_addr();
     }
 
@@ -345,6 +354,7 @@ impl Namco163Audio {
             phase %= modulus;
         }
         self.set_channel_phase(base, phase as u32);
+        self.mixed = None;
     }
 
     /// Per-channel output sample, bipolar: `(nibble - 8) * volume`,
@@ -379,8 +389,22 @@ impl Namco163Audio {
     /// effectively the same average since each channel only drives the
     /// output `1/n` of the time.  Before v2.1.6 the scale was `64` (~1.48x —
     /// ~12 dB too quiet).
+    ///
+    /// Asked on every CPU cycle, and new on one in 15 (v3.8.2): the last answer is
+    /// kept while the sound RAM is what it was.
     #[cfg(feature = "mapper-audio")]
-    pub(crate) fn mix(&self) -> i16 {
+    pub(crate) fn mix(&mut self) -> i16 {
+        if let Some(mixed) = self.mixed {
+            return mixed;
+        }
+        let mixed = self.mix_channels();
+        self.mixed = Some(mixed);
+        mixed
+    }
+
+    /// [`Self::mix`] from the sound RAM.
+    #[cfg(feature = "mapper-audio")]
+    fn mix_channels(&self) -> i16 {
         let n = self.channel_count();
         if n == 0 {
             return 0;
@@ -445,6 +469,10 @@ impl Namco163Audio {
         self.auto_inc = src[129] != 0;
         self.tick_index = src[130];
         self.prescaler = src[131];
+        #[cfg(feature = "mapper-audio")]
+        {
+            self.mixed = None;
+        }
         Ok(())
     }
 }
@@ -1376,6 +1404,39 @@ mod tests {
         m.cpu_write(0xE000, 0x00);
         assert!(!m.sound_disabled);
         assert_ne!(m.mix_audio(), 0);
+    }
+
+    /// v3.8.2 (S3.12) — the mix kept between the channels' steps is dropped by all
+    /// that changes the sound RAM: a step, a write and a loaded state.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn namco163_mix_kept_is_never_an_old_one() {
+        let mut m = namco163_for_audio();
+        // Four channels over one wave, each at its own pitch and volume.
+        for (i, sample) in (0..16).zip([0xF0, 0x3C, 0xA5, 0x17].into_iter().cycle()) {
+            n163_write_ram(&mut m, i, false, sample);
+        }
+        for ch in 0..4u8 {
+            let base = 0x60 + ch * 8;
+            for (register, value) in [(0, 0x40 + ch), (2, 0x90), (4, 0xE1), (6, ch), (7, 9 + ch)] {
+                n163_write_ram(&mut m, base + register, false, value);
+            }
+        }
+        n163_write_ram(&mut m, 0x7F, false, 0x3C); // C = 3: four channels
+        let mut heard = alloc::collections::BTreeSet::new();
+        for cycle in 0..20_000u32 {
+            m.audio.clock();
+            if cycle % 1_000 == 999 {
+                n163_write_ram(&mut m, 0x7F, false, 0x30 | (cycle / 1_000 % 16) as u8);
+            }
+            assert_eq!(m.audio.mix(), m.audio.mix_channels(), "cycle {cycle}");
+            heard.insert(m.audio.mix());
+        }
+        assert!(heard.len() > 10, "{heard:?}");
+        let silent = namco163_for_audio().save_state();
+        assert_ne!(m.audio.mix(), 0);
+        m.load_state(&silent).unwrap();
+        assert_eq!(m.audio.mix(), 0, "the loaded state's");
     }
 
     #[test]
