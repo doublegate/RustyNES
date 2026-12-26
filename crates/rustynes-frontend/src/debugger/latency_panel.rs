@@ -287,7 +287,11 @@ fn body(
     if !can_measure {
         ui.weak("Load a ROM to measure.");
     }
-    ui.weak(format!("Run-ahead is currently {current}."));
+    if crate::runahead::AVAILABLE {
+        ui.weak(format!("Run-ahead is currently {current}."));
+    } else {
+        ui.weak(crate::t!(RunAheadNotInBrowser));
+    }
 
     if let Some(report) = &state.report {
         ui.separator();
@@ -298,7 +302,7 @@ fn body(
             state.frame_ms,
             render_work,
             present_lat,
-            &mut state.pending_apply,
+            crate::runahead::AVAILABLE.then_some(&mut state.pending_apply),
         );
     }
 
@@ -316,7 +320,8 @@ fn report_body(
     frame_ms: f64,
     render_work: crate::perf::IntervalStats,
     present_lat: crate::perf::IntervalStats,
-    pending_apply: &mut Option<u32>,
+    // `None` where run-ahead does not work: nothing is recommended then.
+    pending_apply: Option<&mut Option<u32>>,
 ) {
     if let Some(frames) = report.frames {
         let plural = if frames == 1 { "frame" } else { "frames" };
@@ -342,7 +347,9 @@ fn report_body(
             report.reacting_buttons, report.probed_buttons, report.trials_used
         ));
 
-        if let Some(depth) = report.suggested_run_ahead(MAX_DEPTH) {
+        if let Some(pending_apply) = pending_apply
+            && let Some(depth) = report.suggested_run_ahead(MAX_DEPTH)
+        {
             ui.separator();
             ui.horizontal(|ui| {
                 if depth == current {
@@ -911,6 +918,29 @@ mod tests {
             None,
             "storing a report queued a run-ahead change the user never asked for"
         );
+    }
+
+    /// v3.8.2 (S4.12) — and a build that cannot run ahead recommends none.
+    #[test]
+    fn a_depth_is_recommended_only_where_run_ahead_works() {
+        let measured = report(Some(2), Confidence::Unanimous);
+        let ctx = egui::Context::default();
+        for works in [true, false] {
+            let mut apply = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let none = crate::perf::IntervalStats::default();
+                let apply = works.then_some(&mut apply);
+                report_body(ui, &measured, 0, 16.6, none, none, apply);
+            });
+            out.textures_delta.clear(); // nothing is painted
+            let said = |what: &str| {
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(what)),
+                )
+            };
+            assert!(said("Internal lag: 2"));
+            assert_eq!(said("Recommended run-ahead"), works);
+        }
     }
 
     /// An inconclusive report must offer no depth at all — not zero.

@@ -988,24 +988,7 @@ impl UiShell {
                     )
                     .on_hover_text(crate::t!(ShellFastForwardHover));
                     ui.separator();
-                    ui.menu_button(
-                        ic(
-                            glyph::SLIDERS,
-                            &format!("Run-Ahead: {}", config.input.run_ahead),
-                        ),
-                        |ui| {
-                            for n in 0u32..=3 {
-                                if ui
-                                    .radio(config.input.run_ahead == n, format!("{n}"))
-                                    .clicked()
-                                {
-                                    config.input.run_ahead = n;
-                                    save_config(config);
-                                    ui.close();
-                                }
-                            }
-                        },
-                    );
+                    run_ahead_menu(ui, config, crate::runahead::AVAILABLE);
                     // v1.0.0 — emulation-speed presets (transient; not
                     // persisted, so the menu always opens at 100% on launch).
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -2982,6 +2965,33 @@ fn shortcuts_grid(ui: &mut egui::Ui, id: &str) {
         });
 }
 
+/// The Emulation menu's Run-Ahead choice, left out where the build cannot run
+/// ahead (`available`, [`crate::runahead::AVAILABLE`]; the Settings page says why).
+fn run_ahead_menu(ui: &mut egui::Ui, config: &mut Config, available: bool) {
+    use crate::icons::{glyph, label as ic};
+    if !available {
+        return;
+    }
+    ui.menu_button(
+        ic(
+            glyph::SLIDERS,
+            &format!("Run-Ahead: {}", config.input.run_ahead),
+        ),
+        |ui| {
+            for n in 0u32..=3 {
+                if ui
+                    .radio(config.input.run_ahead == n, format!("{n}"))
+                    .clicked()
+                {
+                    config.input.run_ahead = n;
+                    save_config(config);
+                    ui.close();
+                }
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3081,17 +3091,36 @@ mod tests {
         }
     }
 
+    /// The text of a drawn shape.
+    fn texts(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => out.push_str(t.galley.text()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+
+    /// v3.8.2 (S4.12) — no Run-Ahead in the menu of a build that cannot.
+    #[test]
+    fn the_menu_offers_run_ahead_only_where_it_works() {
+        let ctx = egui::Context::default();
+        crate::icons::install(&ctx);
+        let mut config = Config::default();
+        for available in [true, false] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                run_ahead_menu(ui, &mut config, available);
+            });
+            out.textures_delta.clear(); // nothing is painted
+            let mut text = String::new();
+            out.shapes.iter().for_each(|s| texts(&s.shape, &mut text));
+            assert_eq!(text.contains("Run-Ahead"), available, "{text:?}");
+        }
+    }
+
     /// The notice that nothing is saved is on the bar for as long as it is true,
     /// not for the few seconds of a status message, and on no other game's.
     #[test]
     fn the_status_bar_says_that_saving_is_off_until_it_is_not() {
-        fn texts(shape: &egui::Shape, out: &mut String) {
-            match shape {
-                egui::Shape::Text(t) => out.push_str(t.galley.text()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
-                _ => {}
-            }
-        }
         let mut config = Config {
             welcome_shown: true,
             ..Default::default()

@@ -47,7 +47,7 @@ Famicom Disk System and Multicart appear only for games that use them; Ghost Rac
 | Frame Advance | `\` | Step exactly one frame — meant for use while paused |
 | Fast Forward (hold Tab) | `Tab` | Hint only — hold `Tab` to run unthrottled (audio muted); there is no toggle |
 | Speed ▸ | `=` / `-` / `0` | Pick an emulation-speed preset — 25% / 50% / 75% / 100% / 150% / 200% / 300% (the current one is checkmarked). `=` steps up, `-` steps down, `0` resets to 100%. The speed is transient (always launches at 100%); the status bar shows it when it is not 100%. Audio pitch-shifts naturally at non-100% speeds — distinct from the muted hold-`Tab` fast-forward |
-| Run-Ahead ▸ | | Choose the run-ahead depth, 0–3 frames. **Tools → Analysis → Latency Oracle** can measure the depth this game actually needs |
+| Run-Ahead ▸ | | Choose the run-ahead depth, 0–3 frames. **Tools → Analysis → Latency Oracle** can measure the depth this game actually needs. Not in the browser version, which has no run-ahead |
 | Region | | Read-only NTSC / PAL / Dendy label |
 | Vs. Insert Coin | `F10` | Vs. System games only — insert a coin into acceptor #1 |
 | Famicom Disk System ▸ | `F9` | FDS games only — Swap Disk Side, plus direct side selection and Eject. `F9` works without opening the menu. A disk set opened from a bundle lists its sides by name ("Disk 1 side A", ...) |

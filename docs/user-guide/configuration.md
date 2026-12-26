@@ -183,7 +183,9 @@ A top-level `run_ahead` key in the `[input]` table (default `1`, range
 speculatively runs and discards each frame to hide a game's own internal
 input lag. Pick it live from **Emulation → Run-Ahead ▸** (the value
 persists). `0` disables run-ahead; higher values cost more CPU. Run-ahead
-is automatically suspended during netplay, movie playback, and rewind.
+is automatically suspended during netplay, movie recording and playback, and rewind.
+The browser version has no run-ahead: it would run each frame at least twice, and a
+page has no time for that.
 
 ### `[input.system]`
 

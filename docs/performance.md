@@ -175,7 +175,7 @@ noted; its text is left as recorded.
 | v3.8.1 | [v3.8.1 — the web demo in the browser (T-WEB-PERF, decision: FINDING, no code change)](#v381-the-web-demo-in-the-browser-t-web-perf-decision-finding-no-code-change) | finding | core 78.7% of the main thread; renderer 1.55-1.74x native CPU per frame (core alone about 1.22-1.37x) | all under load 22-49 |
 | v3.8.1 | [v3.8.1 — Firefox (T-WEB-FIREFOX-SLOW, decision: FINDING, the slow Firefox is Playwright's build)](#v381-firefox-t-web-firefox-slow-decision-finding-the-slow-firefox-is-playwrights-build) | finding | Mozilla Firefox 162 58.7-60.7 emulated Hz; Playwright's 148 build 15.9-24.8 (no Ion for WebAssembly, and 3x slower than baseline-only even so); core 12.8 against 62.5 ms a frame | all under load 14-28 |
 | v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.6-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
-| v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | finding (default stays 1) | 60 Hz emulated, 119 Hz presented, same CPU both ways; the throttle keeps the effective depth at 0 | load 1.4-3.0 |
+| v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | **corrected in v3.8.2** | 60 Hz emulated, 119 Hz presented; both builds were the same program, as the browser has no run-ahead | load 1.4-3.0 |
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
 | v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
@@ -2540,6 +2540,23 @@ holds the effective depth at 0. **So on this host, Run-Ahead 1 in the
 browser gives no latency benefit: the page runs at depth 0 either way.** By
 the maintainer's rule the default stays 1, because the throttle is what
 keeps it safe.
+
+> **Correction, 2026-12-26 (v3.8.2, S4.12 and S4.13).** This compared a program with
+> itself. Run-ahead is not compiled into the browser build: in `7b3e35d6` the produce
+> path has `let ran_ahead = false` under `cfg(target_arch = "wasm32")`, and
+> `effective_run_ahead` and the throttle are both left out. The byte that differed was a
+> setting nothing read.
+>
+> - **Wrong:** the explanation. No throttle held the depth at 0; there was no depth to
+>   hold. "One emulated frame per displayed frame" and "no state restore at all" in the
+>   profile were the sign of that, read as proof of the opposite.
+> - **Wrong:** the decision's reason, "the throttle is what keeps it safe".
+> - **Still good:** the 60 Hz, 119 Hz and CPU figures, as eight rounds of one program.
+>   They are the idle-host Chrome baseline `T-WEB-IDLE-BASELINE` asks for; its Firefox
+>   half is still owed.
+> - **Never measured:** what run-ahead would cost in the browser. At about 7 ms a frame,
+>   depth 1 needs about 14 of 16.6 ms, an estimate that is past the desktop throttle's
+>   75%. That is why v3.8.2 takes the setting out of the browser and does not build it.
 
 <a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
 

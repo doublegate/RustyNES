@@ -2042,13 +2042,15 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
     }
 }
 
-/// The Advanced section: run-ahead depth + rewind enable / window / keyframe.
-pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    ui.heading(crate::t!(SetLatency));
-
-    // v2.8.0 Phase 3 — run-ahead depth. Applied live (the produce path
-    // reads the config each frame). Native-only feature; the wasm panel
-    // shows the control but the wasm produce path ignores it.
+/// v2.8.0 Phase 3 — run-ahead depth. Applied live (the produce path reads the
+/// config each frame). v3.8.2: where the build cannot run ahead (`available`,
+/// [`crate::runahead::AVAILABLE`]) the reason stands in its place; the browser
+/// showed the control and ignored it.
+fn run_ahead_setting(ui: &mut egui::Ui, config: &mut Config, available: bool) {
+    if !available {
+        ui.weak(crate::t!(RunAheadNotInBrowser));
+        return;
+    }
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetRunAhead));
         ui.add(
@@ -2058,6 +2060,13 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
         );
         ui.weak(crate::t!(SetRunAheadNote));
     });
+}
+
+/// The Advanced section: run-ahead depth + rewind enable / window / keyframe.
+pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
+    ui.heading(crate::t!(SetLatency));
+
+    run_ahead_setting(ui, config, crate::runahead::AVAILABLE);
 
     ui.add_space(8.0);
     ui.heading(crate::t!(SetRewind));
@@ -2489,6 +2498,24 @@ mod tests {
             events,
             ..Default::default()
         }
+    }
+
+    /// v3.8.2 (S4.12) — where a build cannot run ahead, the page offers no depth
+    /// and says why; where it can, it offers one.
+    #[test]
+    fn run_ahead_is_offered_only_where_it_works() {
+        let mut cfg = Config::default();
+        let ctx = egui::Context::default();
+        let mut shown = |what: &str, available| {
+            find_text(&ctx, screen(vec![]), what, |ui| {
+                ui.set_min_width(4000.0);
+                run_ahead_setting(ui, &mut cfg, available);
+            })
+            .is_some()
+        };
+        let (control, reason) = (crate::t!(SetRunAhead), crate::t!(RunAheadNotInBrowser));
+        assert!(shown(control, true) && !shown(reason, true));
+        assert!(!shown(control, false) && shown(reason, false));
     }
 
     /// v3.7.5 — the audio page offers the rhythm ROM, unset by default.

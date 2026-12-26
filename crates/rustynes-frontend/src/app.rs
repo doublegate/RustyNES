@@ -10264,7 +10264,7 @@ impl App {
             // v1.5.0 "Lens" Workstream H8 — surface the run-ahead + rewind
             // state the Performance panel/log previously omitted, captured
             // under the same lock as the perf view.
-            view.run_ahead = self.config.input.run_ahead;
+            view.run_ahead = crate::runahead::depth_here(self.config.input.run_ahead);
             Self::fill_throttle_perf(&mut view, emu);
             view.rewind_enabled = self.config.rewind.enabled;
             view.rewind_frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::rewind_len);
@@ -12959,7 +12959,7 @@ impl ApplicationHandler<AppEvent> for App {
                     let tape = emu.nes.as_ref().and_then(Nes::tape_mode);
                     (tape, emu.saving_is_off())
                 };
-                let run_ahead = self.config.input.run_ahead;
+                let run_ahead = crate::runahead::depth_here(self.config.input.run_ahead);
                 // Keep the shell's save-slot mirror in sync with the app's.
                 self.ui.active_slot = self.active_save_slot;
                 // v3.5.0 (`FE-04`) — the open Multi-Disk bundle's names.

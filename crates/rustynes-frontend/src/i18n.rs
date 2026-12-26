@@ -761,6 +761,7 @@ catalog! {
     SetDrcNote => "(±0.5% drift compensation; restart to apply)", Some("(compensación de deriva de ±0.5%; reinicia para aplicar)");
     SetLatency => "Latency", Some("Latencia");
     SetRunAhead => "Run-ahead (frames)", Some("Run-ahead (fotogramas)");
+    RunAheadNotInBrowser => "Run-ahead is not available in the browser: it runs each frame twice or more, which a page has no time for. The desktop app has it.", Some("Run-ahead no está disponible en el navegador: ejecuta cada fotograma dos veces o más, y una página no tiene tiempo para ello. La aplicación de escritorio lo tiene.");
     SetRunAheadNote => "(removes the game's internal input lag; 1 fits most games)", Some("(elimina el retraso de entrada interno del juego; 1 sirve para la mayoría de los juegos)");
     SetRewind => "Rewind", Some("Rebobinado");
     SetEnabled => "Enabled", Some("Activado");

@@ -2710,7 +2710,7 @@ impl DebuggerOverlay {
         // write lives here rather than inside the panel: "measured" and
         // "applied" stay two separate, auditable steps.
         if self.show_latency {
-            let current = config.input.run_ahead;
+            let current = crate::runahead::depth_here(config.input.run_ahead);
             // v2.3.9 — the per-game key, computed from the LIVE `nes` under the
             // lock the caller already holds. Same helper and same convention as
             // `graphics.hd_packs`, so "per-game" means one thing in this config.
