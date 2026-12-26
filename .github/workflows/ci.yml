@@ -1600,7 +1600,7 @@ jobs:
           cache: pip
           cache-dependency-path: docs/images/requirements.txt
       - name: Install the pinned font tools
-        run: python3 -m pip install -r docs/images/requirements.txt
+        run: python3 -m pip install --require-hashes -r docs/images/requirements.txt
       # The fonts the renders are measured in and embed: the upstream DejaVu 2.37
       # release, checked by SHA-256 (embed_font.py), not the runner's own copy;
       # mermaid-cli/fonts.conf makes them the only fonts the renderer sees.

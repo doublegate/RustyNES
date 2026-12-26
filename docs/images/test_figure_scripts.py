@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -548,6 +549,39 @@ class EmbeddedFont(unittest.TestCase):
             once = self.EF.embed(self.SVG, {"regular": "A", "families": ['"DejaVu Sans", Verdana']})
             with self.assertRaises(ValueError):
                 self.EF.embed(once, {"regular": "A", "families": ['"DejaVu Sans"']})
+
+    def test_a_label_that_says_font_face_is_only_text(self) -> None:
+        # CodeRabbit on #823: only a rule inside a <style> means a font is already there.
+        ok = {"regular": "@font-face", "families": ['"DejaVu Sans", Verdana']}
+        with mock.patch.object(self.EF, "subset", lambda f, c: b"x"):
+            out = self.EF.embed(self.SVG.replace("Ab", "@font-face"), ok)
+            self.assertEqual(out.count("@font-face{"), 1)
+            for head in ("<style>", "<style type='text/css'>", "<STYLE>"):
+                second = self.SVG.replace("</svg>", f"{head}@Font-Face {{}}</style></svg>")
+                with self.assertRaises(ValueError, msg=head):
+                    self.EF.embed(second, ok)
+
+    def test_a_face_the_embedder_does_not_know_is_refused(self) -> None:
+        # Dropped without a word, its characters would be drawn in the reader's own font.
+        with mock.patch.object(self.EF, "subset", lambda f, c: b"x"):
+            with self.assertRaises(ValueError):
+                self.EF.embed(
+                    self.SVG, {"regular": "A", "italic": "b", "families": ['"DejaVu Sans"']}
+                )
+
+    def test_every_package_is_pinned_by_hash_and_ci_requires_it(self) -> None:
+        # T-FIG-PIP-HASHES: a version alone can be served with other bytes.
+        text = (HERE / "requirements.txt").read_text(encoding="utf-8")
+        entries = re.split(
+            r"\n(?=\w)", "\n".join(re.sub(r"#.*", "", ln) for ln in text.split("\n"))
+        )
+        entries = [e for e in entries if "==" in e]
+        self.assertEqual(set(self.EF.requirement_pins(text)), {"fonttools", "brotli"})
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            self.assertRegex(entry, r"--hash=sha256:[0-9a-f]{64}")
+        ci = (HERE.parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("pip install --require-hashes -r docs/images/requirements.txt", ci)
 
     @unittest.skipUnless(
         importlib.util.find_spec("fontTools")

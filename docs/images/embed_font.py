@@ -112,6 +112,8 @@ NAME_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 13, 14]
 # The first family of every computed font-family stack a diagram may use.
 STACK_RE = re.compile(r"""^\s*["']?DejaVu Sans["']?\s*(,|$)""")
 FONT_FACE_RE = re.compile(r"@font-face\b", re.IGNORECASE)
+# The text of each <style>: only there is an @font-face a rule. A label may say the word.
+STYLE_RE = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.IGNORECASE | re.DOTALL)
 
 
 def _sha256(p: Path) -> str:
@@ -201,13 +203,13 @@ def verify() -> None:
         import fontTools
     except ImportError as e:
         raise SystemExit(
-            f"{e.name} is not installed: pip install -r docs/images/requirements.txt"
+            f"{e.name} is not installed: pip install --require-hashes -r docs/images/requirements.txt"
         ) from None
     for name, have in (("fonttools", fontTools.version), ("brotli", brotli.__version__)):
         if have != pins.get(name):
             raise SystemExit(
                 f"{name} {have} installed, {pins.get(name)} pinned "
-                "(pip install -r docs/images/requirements.txt)"
+                "(pip install --require-hashes -r docs/images/requirements.txt)"
             )
 
 
@@ -283,7 +285,10 @@ def embed(svg: str, faces: dict[str, str | list[str]]) -> str:
     for fam in faces.get("families", []):
         if not STACK_RE.match(fam):
             raise SystemExit(f"a label is drawn in {fam!r}, not in {FAMILY} (palette.FONT_SANS)")
-    if FONT_FACE_RE.search(svg):
+    unknown = sorted(set(faces) - set(FACES) - {"families"})
+    if unknown:
+        raise ValueError(f"faces this script has no font for: {unknown}")
+    if any(FONT_FACE_RE.search(css) for css in STYLE_RE.findall(svg)):
         raise ValueError("this SVG already carries an @font-face")
     if "<style>" not in svg:
         raise ValueError("not a Mermaid SVG: no <style>")
