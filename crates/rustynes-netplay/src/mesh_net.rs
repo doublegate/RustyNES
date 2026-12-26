@@ -549,9 +549,9 @@ impl MeshHost {
         peers
     }
 
-    /// The host's zero-share `Sync`: its identity, with no key share. It is
-    /// both the answer to a refused joiner (which then names the mismatch)
-    /// and the "adopted, still gathering" answer to an accepted one.
+    /// The host's zero-share `Sync`: its identity, with no key share, the
+    /// "adopted, still gathering" answer to an accepted joiner. (A refused one
+    /// is answered with [`NetMessage::refusal`].)
     fn identity_sync(&self) -> Vec<u8> {
         NetMessage::Sync {
             magic: NetMessage::SYNC_MAGIC,
@@ -628,10 +628,12 @@ impl MeshHost {
                         // `Roster`, heard nothing and reported a bare timeout
                         // (Copilot on #586): the silent failure ADR 0045
                         // exists to remove. Its `pump` already refuses a
-                        // mismatched `Sync` with the reason. A peer older than
-                        // protocol 6 ignores this datagram's magic, so it is
-                        // no worse off than before.
-                        let _ = socket.send_to(&self.identity_sync(), from);
+                        // mismatched `Sync` with the reason. v3.8.2: in the
+                        // joiner's own protocol, since it ignores a newer
+                        // one's magic; a peer older than protocol 6 is no
+                        // worse off than before.
+                        let answer = NetMessage::refusal(magic, self.identity);
+                        let _ = socket.send_to(&answer, from);
                         // v3.4.0 (Antigravity on #613): a refusal ends the
                         // gathering only while nobody is adopted. After that
                         // one mismatched (or forged) `Sync` from any source
@@ -1350,6 +1352,45 @@ mod tests {
         assert!(
             matches!(joiner_err, Some(MeshError::EmulatorMismatch { .. })),
             "joiner names the epoch too, not a timeout: {joiner_err:?}"
+        );
+    }
+
+    /// v3.8.2 -- a joiner of protocol 8 (v3.2.x, v3.3.x) is answered under its own
+    /// magic and at its own length, or it would ignore the answer.
+    #[test]
+    fn an_older_joiner_is_refused_in_its_own_protocol() {
+        let probe = UdpSocket::bind(loopback()).unwrap();
+        let port = probe.local_addr().unwrap();
+        drop(probe);
+        let ours = SessionIdentity::new([0x11u8; 32], [1; 32]);
+        let mut host = MeshHost::bind(port, port, 3, ours).unwrap();
+        let old = UdpSocket::bind(loopback()).unwrap();
+        old.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut hello = NetMessage::Sync {
+            magic: NetMessage::PROTOCOL_8_SYNC_MAGIC,
+            identity: SessionIdentity { epoch: 4, ..ours },
+            key_share: [0; KEY_SHARE_LEN],
+        }
+        .to_bytes();
+        hello.truncate(73);
+        old.send_to(&hello, port).unwrap();
+        for _ in 0..500 {
+            if host.pump().is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut buf = [0u8; 256];
+        let (len, _) = old.recv_from(&mut buf).expect("answered");
+        let Some(NetMessage::Sync {
+            magic, identity, ..
+        }) = NetMessage::from_bytes(&buf[..len])
+        else {
+            panic!("not a Sync: {:02X?}", &buf[..len]);
+        };
+        assert_eq!(
+            (len, magic, identity),
+            (73, NetMessage::PROTOCOL_8_SYNC_MAGIC, ours)
         );
     }
 
