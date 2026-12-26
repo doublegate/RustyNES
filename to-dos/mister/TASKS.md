@@ -557,6 +557,28 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
+## v3.8.2 — saves, resets and loads (in progress)
+
+The plan is the oracle's `to-dos/plans/v3.8.2-plan.md`, sprints S6, S7 and S8.3; its
+"Outcome" table and the tickets' rows in `to-dos/ROADMAP.md` have the detail. No board
+has run it.
+
+- [x] **Resets, saves, loads and files that meet** (S6.1 to S6.5, S6.7 to S6.10;
+      sibling #106): the Reset waits for the save engine, the console waits for its
+      battery save, a short file is refused, the disk save has limits.
+- [x] **The carried defects and the test bench** (S6.6, S6.11 to S6.17, S6.19 and
+      S8.3; sibling #107): memory cleared at every load, the console's Reset button,
+      mapper 1 submapper 7, the older headers' RAM at `$6000`; ladders 406 / 0 / 4 and
+      504 / 0 / 9 at its head, 558 mutants in the tables, not all of them run there.
+- [ ] **The oracle's epoch 15**: the core follows or is shown to be right already; it
+      lands with the re-pin.
+- [ ] **S7**: the re-pin, `VERIFY=1`, both ladders, every mutant, the seed rule. At
+      #107's head seed 1 closes both builds and misses the bar on-die by 0.079 ns of
+      setup, so a sweep is needed.
+- [ ] **New features before the v3.9.0 freeze**: none was taken; a decision.
+- [ ] Left from S6.18: `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
+      `T-MISTER-DIVIDERS`; and `T-MISTER-SYNC-COLUMN`.
+
 ## v3.8.1 "Whetstone" — the remediation release (2026-12-23)
 
 The plan is the oracle's `to-dos/plans/v3.8.1-plan.md`, sprints S1 to S3; each
@@ -571,9 +593,9 @@ ticket's row in `to-dos/ROADMAP.md` names its change. No board has run it.
 - [x] **The test bench** (sibling #101): the NSF call gate, rows N12, N13 and S50,
       the VRC7 pulse check, `cpu_main.cpp` against the RTL, `run_mutants.py`, and
       two documents that contradicted the code.
-- [~] **The review gate** (sibling #100, `T-AGY-SIBLING-GATE`): status and merge
-      script live, a required check since 2026-12-23. Not yet seen: a blocking
-      finding turning it red.
+- [x] **The review gate** (sibling #100, `T-AGY-SIBLING-GATE`): status and merge
+      script live, a required check since 2026-12-23. A blocking finding turned it
+      red on sibling #107 (2026-12-26).
 - [x] **Both bitstreams rebuilt**: seed 1 for both builds, two identical compiles
       of each; ladders 399 / 0 / 4 and 497 / 0 / 9 (13 gates of each run apart),
       456 mutants caught.
@@ -602,12 +624,12 @@ gates passing; everything below marked released shipped in the sibling's v3.8.0
       (`T-MISTER-BAND-LIMITED`).
 - [x] **The power-on frame** (`T-PPU-POWER-ON-PARITY`): released in v3.8.0,
       with the oracle's half.
-- [x] **What Reset leaves the PPU**: released in v3.8.0. The CPU and APU half is
-      `T-MISTER-WARM-RESET-CPU`, open.
+- [x] **What Reset leaves the PPU**: released in v3.8.0. The CPU and APU half,
+      `T-MISTER-WARM-RESET-CPU`, came with v3.8.2.
 - [x] **Stale mutation rows**: twelve that tested nothing are aimed at today's
       code and caught, and a stale row now fails. Measured in v3.8.1 (plan S2.8):
       that closes `T-MISTER-REGION-P22` and `T-MISTER-SS-MUTANT-FINDS`, and not
-      `T-MISTER-APU-MUTANT-MISSES`.
+      `T-MISTER-APU-MUTANT-MISSES`, which v3.8.2 closed.
 - [x] **`T-MISTER-KI1-WRITEBACK-FINISH`**: closed, would do harm (maintainer,
       2026-12-20); see the next section.
 - [x] **Integration**: sibling #95, pin `97e09d90`, goldens, both ladders
