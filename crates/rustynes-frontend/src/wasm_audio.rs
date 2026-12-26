@@ -62,51 +62,11 @@ const WASM_LATENCY_MS: f64 = 80.0;
 /// GitHub-Pages `--public-url` path-prefix concern). Runs in
 /// `AudioWorkletGlobalScope`, where `sampleRate` is a global. Receives
 /// `Float32Array` sample batches from the main thread, drains them in
-/// `process()` (silence on underrun), and posts `[occupancy, underruns]`
-/// back ~every 2048 frames for the main-thread DRC + Perf HUD.
-const WORKLET_JS: &str = r"
-class NesAudioProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this.cap = Math.max(8192, Math.floor(sampleRate * 0.5));
-    this.ring = new Float32Array(this.cap);
-    this.head = 0; this.tail = 0; this.count = 0;
-    this.underruns = 0; this.sinceReport = 0;
-    this.port.onmessage = (e) => {
-      const d = e.data;
-      for (let i = 0; i < d.length; i++) {
-        if (this.count < this.cap) {
-          this.ring[this.head] = d[i];
-          this.head++; if (this.head === this.cap) this.head = 0;
-          this.count++;
-        }
-      }
-    };
-  }
-  process(inputs, outputs) {
-    const out = outputs[0][0];
-    if (!out) return true;
-    let under = false;
-    for (let i = 0; i < out.length; i++) {
-      if (this.count > 0) {
-        out[i] = this.ring[this.tail];
-        this.tail++; if (this.tail === this.cap) this.tail = 0;
-        this.count--;
-      } else {
-        out[i] = 0; under = true;
-      }
-    }
-    if (under) this.underruns++;
-    this.sinceReport += out.length;
-    if (this.sinceReport >= 2048) {
-      this.sinceReport = 0;
-      this.port.postMessage(Float64Array.of(this.count, this.underruns));
-    }
-    return true;
-  }
-}
-registerProcessor('nes-audio', NesAudioProcessor);
-";
+/// `process()` (silence on underrun), and posts `[occupancy, underruns, dropped]`
+/// back ~every 2048 frames for the main-thread DRC + Perf HUD. v3.8.2: any other
+/// message empties it ([`clear_ring`]). Its test is
+/// `services/hosted/test/audio-worklet.test.ts`, beside the RA glue's.
+const WORKLET_JS: &str = include_str!("wasm_audio_worklet.js");
 
 /// Which output backend is live.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,6 +95,9 @@ struct State {
     underruns: u64,
     /// Main-side dropped samples (node not live yet, or fallback ring full).
     overruns: u64,
+    /// v3.8.2 — samples the worklet dropped because its own ring was full, as it
+    /// reported them. Until then these were lost without being counted.
+    worklet_dropped: u64,
     mode: Mode,
 }
 
@@ -148,6 +111,7 @@ impl State {
             occupancy: 0,
             underruns: 0,
             overruns: 0,
+            worklet_dropped: 0,
             mode: Mode::Uninit,
         }
     }
@@ -267,19 +231,22 @@ fn attach_worklet_node(ctx: &AudioContext) -> bool {
     let Ok(node) = web_sys::AudioWorkletNode::new(base, "nes-audio") else {
         return false;
     };
-    // The worklet posts back `Float64Array[occupancy, underruns]`.
+    // The worklet posts back `Float64Array[occupancy, underruns, dropped]`.
     let on_msg = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
         if let Ok(arr) = ev.data().dyn_into::<js_sys::Float64Array>()
-            && arr.length() >= 2
+            && arr.length() >= 3
         {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let occ = arr.get_index(0) as usize;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let und = arr.get_index(1) as u64;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let dropped = arr.get_index(2) as u64;
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.occupancy = occ;
                 s.underruns = und;
+                s.worklet_dropped = dropped;
             });
         }
     });
@@ -433,13 +400,24 @@ fn push_to_staging(batch: &[f32]) {
 
 /// Clear buffered samples on ROM (re)load so stale audio from the previous
 /// cartridge doesn't bleed into the new one. Resets the DRC + counters.
+///
+/// v3.8.2 (S4.15) — the worklet's ring too, which is where the sound waits on
+/// every current browser. Only the fallback's was emptied, so up to half a second
+/// of the last game played on into the next. Messages arrive in order, so nothing
+/// the new game posts is thrown away with it.
 pub fn clear_ring() {
     STAGING.with(|ring| ring.borrow_mut().clear());
+    WORKLET.with(|w| {
+        if let Some(port) = w.borrow().as_ref().and_then(|node| node.port().ok()) {
+            let _ = port.post_message(&JsValue::from_str("clear"));
+        }
+    });
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.occupancy = 0;
         s.underruns = 0;
         s.overruns = 0;
+        s.worklet_dropped = 0;
         if s.drc.is_some() {
             s.drc = Some(HermiteResampler::new());
         }
@@ -453,7 +431,12 @@ pub fn clear_ring() {
 pub fn audio_health() -> (usize, u32, u64, u64) {
     STATE.with(|s| {
         let s = s.borrow();
-        (s.occupancy, s.sample_rate, s.underruns, s.overruns)
+        (
+            s.occupancy,
+            s.sample_rate,
+            s.underruns,
+            s.overruns + s.worklet_dropped,
+        )
     })
 }
 

@@ -723,6 +723,13 @@ an automatic fallback when the browser lacks `AudioWorklet`. The worklet
 ring health (occupancy / underruns / overruns) is surfaced in the wasm
 Performance panel.
 
+Loading a game empties the worklet's ring with a message (`clear_ring`, v3.8.2). Before,
+only the fallback's ring was emptied, so up to half a second of the last game's sound
+played into the next. The worklet also counts the samples it drops when its ring is full,
+which the Performance panel shows with the main thread's; they went uncounted. The
+worklet is `src/wasm_audio_worklet.js`, and `services/hosted/test/audio-worklet.test.ts`
+runs it without a browser.
+
 ### Browser pacing (rAF display-sync)
 
 On wasm the frame loop is driven by `requestAnimationFrame` (winit's web
