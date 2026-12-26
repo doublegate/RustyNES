@@ -335,6 +335,7 @@ impl Ymf288 {
             }
             _ => self.regs[bank][usize::from(index)] = data,
         }
+        self.fm.registers_changed();
         self.apply_masks();
         // The busy window follows the mode the chip was in when the write
         // arrived [YMF288 data sheet p.2-123].
@@ -412,8 +413,11 @@ impl Ymf288 {
     /// overflow; whether hardware reloads is not stated (open question 14),
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
-    pub fn run(&mut self, master_cycles: u32) {
-        self.clock_samples(master_cycles);
+    ///
+    /// Returns whether it made a sample, without which [`Self::output`] and
+    /// [`Self::audible_output`] are what they were.
+    pub fn run(&mut self, master_cycles: u32) -> bool {
+        let sounded = self.clock_samples(master_cycles);
         self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
         let control = self.regs[0][0x27];
@@ -434,10 +438,11 @@ impl Ymf288 {
             }
         }
         self.apply_masks();
+        sounded
     }
 
-    /// Make one output sample for every 144 master cycles that pass.
-    fn clock_samples(&mut self, master_cycles: u32) {
+    /// Make one output sample for every 144 master cycles that pass; whether one did.
+    fn clock_samples(&mut self, master_cycles: u32) -> bool {
         let (samples, phase) = samples_due(self.sample_phase, master_cycles);
         self.sample_phase = phase;
         for _ in 0..samples {
@@ -448,6 +453,7 @@ impl Ymf288 {
             self.ssg.clock(&self.regs[0]);
             self.rhythm.clock(&self.regs[0]);
         }
+        samples > 0
     }
 
     /// Count `cycles` down from `remaining`, reloading with `period` on each
@@ -757,6 +763,36 @@ mod tests {
     fn reg(chip: &mut Ymf288, bank_b: bool, index: u8, value: u8) {
         chip.write(bank_b, false, index);
         chip.write(bank_b, true, value);
+    }
+
+    /// v3.8.2 (S3.10) — what the FM unit keeps of the registers between samples is
+    /// read again after a load: a chip that was playing one note plays the loaded one.
+    #[test]
+    fn a_loaded_note_is_played_with_its_own_registers() {
+        let note = |fnumber: u8| {
+            let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+            // Algorithm 7, the fastest attack, four carriers, keyed.
+            for (index, value) in [(0xB0, 7), (0x50, 0x1F), (0xA4, 0x22), (0xA0, fnumber)] {
+                reg(&mut chip, A, index, value);
+            }
+            reg(&mut chip, A, 0x28, 0xF0);
+            chip.run(144 * 50);
+            chip
+        };
+        let heard = |chip: &mut Ymf288| -> Vec<[i32; 2]> {
+            (0..200)
+                .map(|_| {
+                    chip.run(144);
+                    chip.output()
+                })
+                .collect()
+        };
+        let (mut low, mut high) = (note(0x10), note(0xF0));
+        low.restore(&high.snapshot()).expect("its state");
+        let expected = heard(&mut high);
+        assert!(expected.iter().any(|s| s[0] != 0));
+        assert_eq!(heard(&mut low), expected);
+        assert_ne!(heard(&mut note(0x10)), expected, "two notes");
     }
 
     fn close(actual: f64, expected: f64, tolerance: f64) -> bool {

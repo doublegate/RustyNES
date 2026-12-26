@@ -179,6 +179,7 @@ noted; its text is left as recorded.
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
 | v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
 | v3.8.2 | [v3.8.2 S3.9 — HD packs: one picture for each frame, and a third of its cost (instruction counts)](#v382-s39-hd-packs-one-picture-for-each-frame) | adopted | a composite -70%, with a content condition -74%; no composite for a redraw with nothing new | counts, not time |
+| v3.8.2 | [v3.8.2 S3.10 — the EPSM reads its registers when they change (instruction counts)](#v382-s310-the-epsm-reads-its-registers-when-they-change) | adopted | a frame of an EPSM game -18.6%, output identical | counts, not time |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -2969,6 +2970,35 @@ pictures drawn, so a pack's animation ran at twice its speed at 120 Hz and went 
 paused game. They go by the game's frame number now. At a larger scale the copying of
 texels, which is unchanged, is a larger share, so the percentage is smaller. Not timed on
 a real pack or display.
+
+<a id="v382-s310-the-epsm-reads-its-registers-when-they-change"></a>
+
+### v3.8.2 S3.10 — the EPSM reads its registers when they change
+
+Two things were worked out far more often than they change, in a game whose header names
+the EPSM. Others are not touched: they never had the code.
+
+- **The board's level**, summed from 15 voices on every CPU cycle. The chip makes a
+  sample every 144 of its own cycles, one CPU cycle in about 32. The sum is kept until a
+  sample, a write, a load or one of the host's two settings (`EpsmPort::level`).
+- **What the registers say** of the 24 FM operators, read and decoded for every sample.
+  It is kept until a register is written, a state is loaded or the vibrato moves a step
+  (`Fm::voices`).
+
+`epsm_cost_probe` in `epsm_register_path.rs`, release build, 600 frames
+(`perf stat -e instructions:u`, the first 100 subtracted):
+
+| ROM | before | the level kept | and the registers | |
+| --- | --- | --- | --- | --- |
+| `epsm_notes.nes` | 49.86 M a frame | 44.48 M | 40.57 M | -18.6% |
+| `epsm_direct.nes` | 50.70 M | 45.32 M | 41.13 M | -18.9% |
+
+The probe also hashes every sample of the sound and the last state: the same before and
+after, for three ROMs at 100 and 700 frames.
+
+**Rejected: saving the chip without copying it first.** `Ymf288::snapshot` clones the
+chip to reuse the loader's code. With a state saved every frame, the whole save costs
+12.5 k instructions, 0.03% of the frame.
 
 ### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
 

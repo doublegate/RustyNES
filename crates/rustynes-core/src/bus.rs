@@ -5600,7 +5600,7 @@ impl Bus for SystemBus {
             // bit 1, A0 address bit 0. Reads stay open bus (open question 6).
             0x401C..=0x401F => {
                 if let Some(port) = self.epsm.as_deref_mut() {
-                    port.chip.write(addr & 0x02 != 0, addr & 0x01 != 0, value);
+                    port.write(addr & 0x02 != 0, addr & 0x01 != 0, value);
                 }
             }
             0x4018..=0x401B => {}
@@ -6190,11 +6190,11 @@ impl SystemBus {
     /// nothing without an EPSM.
     pub fn set_epsm_louder(&mut self, louder: bool) {
         if let Some(port) = self.epsm.as_deref_mut() {
-            port.mix_level = if louder {
+            port.set_mix_level(if louder {
                 EPSM_LOUDER_LEVEL
             } else {
                 EPSM_MIX_LEVEL
-            };
+            });
         }
     }
 
@@ -6203,6 +6203,7 @@ impl SystemBus {
     pub fn set_epsm_rhythm_rom(&mut self, rom: Option<rustynes_apu::ymf288::RhythmRom>) {
         if let Some(port) = self.epsm.as_deref_mut() {
             port.chip.set_rhythm_rom(rom);
+            port.level = None;
         }
     }
 
@@ -6210,7 +6211,7 @@ impl SystemBus {
     /// without an EPSM.
     pub fn set_epsm_muted(&mut self, voices: u16) {
         if let Some(port) = self.epsm.as_deref_mut() {
-            port.chip.set_muted(voices);
+            port.set_muted(voices);
         }
     }
 
@@ -6313,6 +6314,9 @@ struct EpsmPort {
     /// An OUT1 edge from a `$4016` store made on a PUT cycle: OUT1 changes on
     /// the next cycle, and the EPSM latches the data bus there.
     delayed: EpsmDelay,
+    /// v3.8.2 — what [`Self::level`] last worked out, until something that may change
+    /// it happens: a new sample, a write, a load, a setting of the host. Not state.
+    level: Option<f32>,
 }
 
 impl EpsmPort {
@@ -6330,6 +6334,7 @@ impl EpsmPort {
             out1: false,
             rise: 0,
             delayed: EpsmDelay::None,
+            level: None,
         }
     }
 
@@ -6366,14 +6371,33 @@ impl EpsmPort {
         }
     }
 
+    const fn set_mix_level(&mut self, level: f32) {
+        self.mix_level = level;
+        self.level = None;
+    }
+
+    const fn set_muted(&mut self, voices: u16) {
+        self.chip.set_muted(voices);
+        self.level = None;
+    }
+
+    /// A write to the chip.
+    fn write(&mut self, a1: bool, a0: bool, data: u8) {
+        self.chip.write(a1, a0, data);
+        self.level = None;
+    }
+
     /// What the board adds to the console's sound, in the mixer's units: the mean
     /// of the chip's two sides, because the console's output is mono, so a voice
     /// on one side only is half as loud as one on both.
     #[allow(clippy::cast_precision_loss)] // 17 bits fit an f32 exactly
-    fn level(&self) -> f32 {
-        // What is heard: the voices muted in the debugger are left out.
-        let [left, right] = self.chip.audible_output();
-        (left + right) as f32 / 65_536.0 * self.mix_level
+    fn level(&mut self) -> f32 {
+        // v3.8.2 (S3.10): asked on every CPU cycle, and new on one in 32 or so.
+        *self.level.get_or_insert_with(|| {
+            // What is heard: the voices muted in the debugger are left out.
+            let [left, right] = self.chip.audible_output();
+            (left + right) as f32 / 65_536.0 * self.mix_level
+        })
     }
 
     /// The `EPSM` save-state section: the port's own state, its audio, the chip's. Always
@@ -6433,6 +6457,7 @@ impl EpsmPort {
             }
         };
         port.chip.restore(chip).map_err(|e| format!("{e}"))?;
+        port.level = None;
         Ok((port, audio))
     }
 
@@ -6440,6 +6465,7 @@ impl EpsmPort {
     /// power-on; the clock ratio is the cartridge's region and stays.
     fn power_cycle(&mut self) {
         self.chip = self.chip.power_cycled();
+        self.level = None;
         self.acc = 0;
         self.out1 = false;
         self.rise = 0;
@@ -6470,7 +6496,7 @@ impl EpsmPort {
             let data = (self.rise & 0xF0) | (bus >> 4);
             let a0 = self.rise & 0x08 != 0;
             let a1 = self.rise & 0x04 != 0;
-            self.chip.write(a1, a0, data);
+            self.write(a1, a0, data);
         }
     }
 
@@ -6497,7 +6523,9 @@ impl EpsmPort {
         self.acc %= self.den;
         // At most 16 * 640000 / 2128137 + 1 < 6 per call: fits in u32.
         #[allow(clippy::cast_possible_truncation)]
-        self.chip.run(cycles as u32);
+        if self.chip.run(cycles as u32) {
+            self.level = None;
+        }
     }
 }
 
@@ -6516,6 +6544,50 @@ mod epsm_port_tests {
 
     fn port() -> EpsmPort {
         EpsmPort::new(rustynes_mappers::Region::Ntsc)
+    }
+
+    /// v3.8.2 (S3.10) — the level kept between samples is dropped by everything that
+    /// can change it: a tone's samples, the host's two settings and a loaded state.
+    #[test]
+    fn the_level_kept_is_never_an_old_one() {
+        let anew = |port: &EpsmPort| {
+            let mut port = port.clone();
+            port.level = None;
+            port.level()
+        };
+        let mut port = port();
+        // SSG channel A, a tone at full volume.
+        for (register, value) in [(0x00, 0x40), (0x07, 0x3E), (0x08, 0x0F)] {
+            port.write(false, false, register);
+            port.write(false, true, value);
+        }
+        let mut heard = std::collections::BTreeSet::new();
+        for _ in 0..2_000 {
+            port.cycle(0, 12);
+            assert_eq!(port.level().to_bits(), anew(&port).to_bits());
+            heard.insert(port.level().to_bits());
+        }
+        assert!(heard.len() > 1, "a tone moves");
+        let loud = (0..2_000)
+            .map(|_| {
+                port.cycle(0, 12);
+                port.level()
+            })
+            .find(|&level| level > 0.0)
+            .expect("the tone's high half");
+        port.set_mix_level(super::EPSM_LOUDER_LEVEL);
+        assert_eq!(port.level().to_bits(), anew(&port).to_bits());
+        assert!(port.level() > loud);
+        port.set_muted(u16::MAX);
+        assert!(port.level() == 0.0, "muted");
+        port.set_muted(0);
+        assert!(port.level() > loud);
+
+        let mut apu = super::Apu::new(rustynes_apu::Region::Ntsc, 44_100);
+        apu.attach_board();
+        let silent = EpsmPort::new(rustynes_mappers::Region::Ntsc).encode(apu.board_audio_state());
+        let (mut loaded, _) = port.decode(&silent, &apu).expect("a state");
+        assert!(loaded.level() == 0.0, "a silent state's");
     }
 
     /// One CPU cycle: its start (with the previous access's bus value), then

@@ -1121,3 +1121,38 @@ fn the_note_sequence_is_deterministic() {
         assert!(same, "{voice}: differs after a restore");
     }
 }
+
+/// What the EPSM costs, and that a change to it is inaudible: `RUSTYNES_EPSM_PROBE`
+/// frames (default 600) of the notes ROM, saving a state each frame with
+/// `RUSTYNES_EPSM_PROBE_SAVE`. Prints an FNV-1a hash of the sound and the last state.
+/// Run it under `perf stat -e instructions:u` with two counts and take the difference.
+#[test]
+#[ignore = "measurement probe; run explicitly"]
+fn epsm_cost_probe() {
+    let var = |name| std::env::var(name).ok();
+    let frames: u32 = var("RUSTYNES_EPSM_PROBE").map_or(600, |n| n.parse().unwrap());
+    let save = var("RUSTYNES_EPSM_PROBE_SAVE").is_some();
+    let rom = var("RUSTYNES_EPSM_PROBE_ROM").map_or_else(
+        || NOTES.to_vec(),
+        |path| std::fs::read(path).expect("the named ROM"),
+    );
+    let mut nes = Nes::from_rom(&rom).expect("loads");
+    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    let mut take = |bytes: &[u8]| {
+        for &b in bytes {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+        }
+    };
+    let mut state = Vec::new();
+    for _ in 0..frames {
+        nes.run_frame();
+        for sample in nes.drain_audio() {
+            take(&sample.to_le_bytes());
+        }
+        if save {
+            nes.snapshot_core_into(&mut state);
+        }
+    }
+    take(&nes.snapshot());
+    println!("{frames} frames: {hash:016x}");
+}
