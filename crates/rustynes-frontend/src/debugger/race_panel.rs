@@ -442,7 +442,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
                         ui.label(text).on_hover_text("From another start or goal");
                     }
                     if row.retired {
-                        ui.weak("no longer plays back here");
+                        ui.weak("cannot be raced here");
                     } else {
                         button(
                             ui,

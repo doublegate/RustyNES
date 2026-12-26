@@ -2,6 +2,7 @@
 //! What ghost racing keeps in the data directory (`T-GHOST-RACE`).
 //!
 //! ```text
+//! <data>/races/.lock                    empty: one copy of the program at a time
 //! <data>/races/<rom sha-256>/
 //!     pb-<start>-<goal>-e<epoch>-<frames>.rnm   the best runs of a start and goal
 //!     run-<start>-e<epoch>-<sequence>.rnm       runs kept with no goal to time
@@ -29,6 +30,7 @@
 //! one without its record stays. A run is never deleted because it is from an older
 //! version. Any other file, in this folder or elsewhere, is the player's own.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -166,6 +168,17 @@ impl KeptRun {
     pub fn load(&self) -> Result<GhostRun, String> {
         load_run(&self.path)
     }
+
+    /// [`Self::load`], for a race: also refused if the recording is not all it takes to
+    /// play the run again ([`super::replayable`]).
+    ///
+    /// # Errors
+    ///
+    /// The reason it cannot be raced. Its time stays on record.
+    pub fn load_to_race(&self) -> Result<GhostRun, String> {
+        let run = self.load()?;
+        super::replayable(&run.movie).map(|()| run)
+    }
 }
 
 /// `n` lower-case hex digits, as this module writes them.
@@ -200,6 +213,11 @@ impl RaceStore {
         self.root.join("races").join(hex::encode(rom_sha256))
     }
 
+    /// The runs and challenges to this copy of the program alone ([`have_alone`]).
+    fn alone(&self) -> Result<Option<std::fs::File>, String> {
+        have_alone(&self.root.join("races"))
+    }
+
     /// Our run files for one ROM.
     fn names(dir: &Path) -> Result<Vec<RunName>, String> {
         let names = names(dir)?;
@@ -228,6 +246,7 @@ impl RaceStore {
         let bytes = result.movie.serialize();
         let record = run_text(result, &bytes)?;
         let dir = self.rom_dir(&result.movie.rom_sha256);
+        let _alone = self.alone()?;
         let group = group_of(&result.movie, goal);
         let epoch = result.movie.epoch;
         let all = Self::names(&dir)?;
@@ -382,6 +401,7 @@ impl RaceStore {
         let path = dir.join(format!("challenge-{id}-{goal}.toml"));
         // The day's id and the goal name the file; the limit can change under them.
         let file = challenge.to_file()?;
+        let _alone = self.alone()?;
         let before = challenge_files(&dir)?;
         let marked = marked(&path, &file, MAX_CHALLENGE_BYTES)?;
         // Whoever wrote it, the same challenge needs no writing.
@@ -559,8 +579,53 @@ fn shown<T>(listed: Result<Vec<T>, String>) -> Vec<T> {
     })
 }
 
+/// The file two copies of the program keep each other out with. Empty, so that it is
+/// nobody's run ([`names`]).
+const LOCK: &str = ".lock";
+
+/// How long another copy's keeping is waited for. It takes a few writes.
+const LOCK_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Have the runs and challenges under `dir` to ourselves until what is returned is
+/// dropped. Keeping a run lists what is there, chooses a name, writes two files and
+/// drops the surplus; a second copy of the program at the same time could choose the
+/// same name, and take the file the first has just claimed for one left by a crash.
+///
+/// The system lets go of the lock when a program ends, however it ends. Where it has
+/// no locks (some network folders) there is none, as before v3.8.2.
+///
+/// # Errors
+///
+/// `dir` cannot be written to, or another copy has been at it for too long.
+fn have_alone(dir: &Path) -> Result<Option<std::fs::File>, String> {
+    let say = |e: std::io::Error| format!("cannot write to {}: {e}", dir.display());
+    std::fs::create_dir_all(dir).map_err(say)?;
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let file = open.open(dir.join(LOCK)).map_err(say)?;
+    let asked = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::Error(e)) => {
+                eprintln!("rustynes: no lock on {}: {e}", dir.display());
+                return Ok(None);
+            }
+            Err(std::fs::TryLockError::WouldBlock) if asked.elapsed() < LOCK_PATIENCE => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err("another RustyNES is keeping a run of this game; try again".into());
+            }
+        }
+    }
+}
+
 /// Create `path` empty, for a run about to be written to it. Whatever the list
-/// said, a run that is there is never written over.
+/// said, a run that is there is never written over. An empty file is one left by a
+/// crash, for whoever calls this has the store to itself ([`have_alone`]).
 pub(super) fn claim(path: &Path) -> Result<(), String> {
     let say = |e: std::io::Error| format!("cannot keep the run in {}: {e}", path.display());
     if let Some(dir) = path.parent() {
@@ -793,26 +858,53 @@ pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
     write_pair(path, &bytes, &record)
 }
 
-/// Write a recording and the record beside it: both, or neither. If the second
-/// write fails, what was at `path` before is put back.
+/// Write a recording and the record beside it: both, or neither. If either write
+/// fails, what was at both places before is put back.
+///
+/// The last step of a write, after the file is in its place, can fail alone
+/// ([`crate::atomic_write::write_atomic`]). Then the pair is whole all the same, and
+/// the error says that it is saved.
 pub(super) fn write_pair(path: &Path, movie: &[u8], record: &str) -> Result<(), String> {
+    use crate::atomic_write::write_atomic;
     let say = |e: std::io::Error| format!("cannot save the run: {e}");
-    let old = match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+    let beside = record_path(path);
+    let there = |path: &Path| match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         // One that cannot be read could not be put back.
-        _ => Some(crate::bounded_read::read(path).map_err(say)?),
+        _ => crate::bounded_read::read(path).map(Some),
     };
-    crate::atomic_write::write_atomic(path, movie).map_err(say)?;
-    crate::atomic_write::write_atomic(&record_path(path), record.as_bytes()).map_err(|e| {
-        let back = old.as_ref().map_or_else(
-            || std::fs::remove_file(path),
-            |old| crate::atomic_write::write_atomic(path, old),
-        );
-        let kept = back.map_or_else(
-            |b| format!("; and {} could not be put back: {b}", path.display()),
-            |()| String::new(),
-        );
-        say(e) + &kept
+    let new = [(path, movie), (beside.as_path(), record.as_bytes())];
+    let old = [there(path).map_err(say)?, there(&beside).map_err(say)?];
+    let is = |path: &Path, bytes: &[u8]| matches!(there(path), Ok(Some(b)) if b == bytes);
+    let mut unsure = None;
+    for (path, bytes) in new {
+        let Err(e) = write_atomic(path, bytes) else {
+            continue;
+        };
+        if is(path, bytes) {
+            unsure = Some(e);
+            continue;
+        }
+        let mut said = say(e);
+        for ((path, _), old) in new.iter().zip(&old) {
+            let back = match old {
+                Some(old) if is(path, old) => Ok(()),
+                Some(old) => write_atomic(path, old),
+                None => match std::fs::remove_file(path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                },
+            };
+            if let Err(b) = back {
+                let _ = write!(said, "; and {} could not be put back: {b}", path.display());
+            }
+        }
+        return Err(said);
+    }
+    unsure.map_or(Ok(()), |e| {
+        Err(format!(
+            "The run is saved, but the system would not confirm that it is on the disk: {e}"
+        ))
     })
 }
 
@@ -1035,6 +1127,43 @@ mod tests {
             with();
         }
         set(old);
+    }
+
+    /// The two files of a run go together also when the system will not confirm the first
+    /// of them, which left the new recording beside the old one's record.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_and_its_record_are_never_of_two_runs() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("run.rnm");
+        write_pair(&path, b"old run", "old record").expect("saves");
+        under_mode(dir.path(), 0o300, || {
+            let said = write_pair(&path, b"new run", "new record").expect_err("unsure");
+            assert!(said.contains("is saved"), "{said}");
+            assert_eq!(std::fs::read(&path).expect("there"), b"new run");
+            let beside = std::fs::read(record_path(&path)).expect("there");
+            assert_eq!(beside, b"new record");
+        });
+    }
+
+    /// While one copy of the program keeps a run, another waits, and gives up in words
+    /// rather than write into it. What a crash leaves behind stops nobody.
+    #[test]
+    fn two_copies_never_keep_runs_at_the_same_time() {
+        let dir = tempfile::tempdir().expect("a folder");
+        std::fs::write(dir.path().join(LOCK), b"").expect("left by a crash");
+        let first = have_alone(dir.path()).expect("free");
+        if first.is_none() {
+            return; // no locks here
+        }
+        let said = have_alone(dir.path()).expect_err("taken");
+        assert!(said.contains("another RustyNES"), "{said}");
+        let folder = dir.path().to_path_buf();
+        let second = std::thread::spawn(move || have_alone(&folder).map(drop));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(first);
+        assert_eq!(second.join().expect("ran"), Ok(()), "it was waited for");
+        assert_eq!(names(dir.path()), Ok(Vec::new()), "the lock is no run");
     }
 
     /// A folder that can be written and not read lets the file into its place and then

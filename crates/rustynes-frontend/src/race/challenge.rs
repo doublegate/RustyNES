@@ -39,7 +39,7 @@ use rustynes_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::map::{check_goal, check_limit, parse_sha256};
+use super::map::{check_goal, check_goal_reads, check_limit, parse_sha256};
 use super::record::state_hash;
 
 /// The longest run when a challenge does not say: ten minutes at 60 Hz.
@@ -430,7 +430,7 @@ pub(super) struct GoalClock(Trigger);
 
 impl GoalClock {
     pub(super) fn new(goal: &str) -> Result<Self, String> {
-        check_goal(goal)?;
+        check_goal_reads(goal)?;
         Trigger::parse(goal).map(Self).map_err(|e| e.to_string())
     }
 

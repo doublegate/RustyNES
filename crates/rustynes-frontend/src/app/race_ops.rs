@@ -19,7 +19,7 @@ use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
 use crate::debugger::race_panel::{KeptRow, RaceRequest, RaceView, fmt_time};
 use crate::emu::EmuCore;
 use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, parse_hex64};
-use crate::race::map::{GhostMap, clean_goal};
+use crate::race::map::{GhostMap, typed_goal};
 use crate::race::store::{self, Kept, KeptRun, RaceStore};
 use crate::race::{GhostRun, RaceEnd, RaceResult, RaceSetup};
 use crate::ui_shell::StatusMessage;
@@ -681,10 +681,12 @@ impl App {
                 let Some(setup) = self.race_from_power_on() else {
                     return;
                 };
-                let best = self.race_best_of(&setup);
-                match best {
-                    Some(run) => self.race_kept(run),
-                    None => self.race_say("No personal best is kept for this start and goal yet"),
+                let runs = self.race_store().map_or_else(Vec::new, |store| {
+                    store.runs_of(&setup.start, setup.goal.as_deref())
+                });
+                match first_to_race(runs, &mut self.race_ui.retired) {
+                    Ok((file, run)) => self.race_against(run, Some(file)),
+                    Err(why) => self.race_say(why),
                 }
             }
             RaceRequest::RaceKept(file) => {
@@ -841,22 +843,12 @@ impl App {
         self.race_map().limit_frames.unwrap_or(DEFAULT_LIMIT_FRAMES)
     }
 
-    /// The best kept run `setup` could race that has not diverged here.
-    fn race_best_of(&self, setup: &RaceSetup) -> Option<KeptRun> {
-        self.race_store()?
-            .runs_of(&setup.start, setup.goal.as_deref())
-            .into_iter()
-            .find(|r| !self.race_ui.retired.contains(&r.file))
-    }
-
     fn race_kept(&mut self, kept: KeptRun) {
-        match kept.load() {
+        match kept.load_to_race() {
             Ok(run) => self.race_against(run, Some(kept.file)),
             Err(e) => {
                 self.race_ui.retired.insert(kept.file);
-                self.race_say(format!(
-                    "That run cannot be raced on this version ({e}). Its time stays on record."
-                ));
+                self.race_say(not_raced(&e));
             }
         }
     }
@@ -1010,7 +1002,7 @@ impl App {
         match req {
             OnlineRequest::Enable(_) | OnlineRequest::Name(_) => {}
             OnlineRequest::Daily { goal } => {
-                let goal = match clean_goal(&goal) {
+                let goal = match typed_goal(&goal) {
                     Ok(goal) => goal,
                     Err(e) => return self.race_say(e),
                 };
@@ -1019,7 +1011,7 @@ impl App {
                 });
             }
             OnlineRequest::Create { goal } => {
-                let goal = match clean_goal(&goal) {
+                let goal = match typed_goal(&goal) {
                     Ok(goal) => goal,
                     Err(e) => return self.race_say(e),
                 };
@@ -1085,6 +1077,37 @@ fn until_off<T>(
     if allowed() { done } else { off() }
 }
 
+/// What is said of a kept run that `why` keeps from being raced.
+fn not_raced(why: &str) -> String {
+    format!("That run cannot be raced here ({why}). Its time stays on record.")
+}
+
+/// The first of `runs`, best first, that can be raced, with its file name. One that
+/// cannot joins `retired`, so that it does not stand in the way of the next.
+///
+/// # Errors
+///
+/// What to say if there is none.
+fn first_to_race(
+    runs: Vec<KeptRun>,
+    retired: &mut HashSet<String>,
+) -> Result<(String, GhostRun), String> {
+    let mut why = None;
+    for kept in runs {
+        if retired.contains(&kept.file) {
+            continue;
+        }
+        match kept.load_to_race() {
+            Ok(run) => return Ok((kept.file, run)),
+            Err(e) => {
+                why.get_or_insert_with(|| not_raced(&e));
+                retired.insert(kept.file);
+            }
+        }
+    }
+    Err(why.unwrap_or_else(|| "No personal best is kept for this start and goal yet".to_string()))
+}
+
 /// Whether a ghost with no map shows its whole screen: that of the race under way,
 /// which keeps the map it began with (`running`), or else of the next one. A race that
 /// began with a map the player has taken back since says nothing about it.
@@ -1097,7 +1120,7 @@ fn parse_goal(goal: &str) -> Result<Option<String>, String> {
     if goal.is_empty() {
         return Ok(None);
     }
-    clean_goal(goal).map(Some)
+    typed_goal(goal).map(Some)
 }
 
 /// A challenge, as a line.
@@ -1132,6 +1155,38 @@ mod tests {
         assert_eq!(parse_goal(""), Ok(None));
         assert_eq!(parse_goal("0xH0000=1"), Ok(Some("0xH0000=1".into())));
         assert!(parse_goal("junk").is_err());
+        assert!(parse_goal("0xH10000=0").is_err(), "met on the first frame");
+    }
+
+    /// The best run may play a tape, or be one this version cannot read. It keeps its
+    /// time, and the next best is raced.
+    #[test]
+    fn a_best_that_cannot_be_raced_does_not_block_the_next() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let (taped, plain) = crate::race::a_taped_and_a_plain_run();
+        for r in [&taped, &plain] {
+            store.keep(r).expect("kept");
+        }
+        let start = &plain.setup.start;
+        let runs = || store.runs_of(start, plain.setup.goal.as_deref());
+        assert_eq!(runs().len(), 2);
+        assert!(runs()[0].frames < runs()[1].frames, "the taped one is best");
+        let mut retired = HashSet::new();
+        let (file, run) = first_to_race(runs(), &mut retired).expect("the other one");
+        assert_eq!((&file, &run.movie), (&runs()[1].file, &plain.movie));
+        assert!(retired.contains(&runs()[0].file), "and is not tried again");
+        retired.insert(file);
+        let why = first_to_race(runs(), &mut retired).expect_err("none left");
+        assert!(why.contains("No personal best"), "{why}");
+        let mut only = runs();
+        only.truncate(1);
+        let why = first_to_race(only, &mut HashSet::new()).expect_err("the taped one");
+        assert!(
+            why.contains("tape") && why.contains("stays on record"),
+            "{why}"
+        );
+        assert_eq!(runs().len(), 2, "both times are still listed");
     }
 
     #[test]

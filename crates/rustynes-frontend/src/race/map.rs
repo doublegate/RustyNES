@@ -24,7 +24,7 @@
 //! it did. A version that knows only format 1 refuses a map of format 2, and says why.
 
 use rustynes_core::Nes;
-use rustynes_core::speedrun::Trigger;
+use rustynes_core::speedrun::{Trigger, ra_flat_to_cpu};
 use serde::Deserialize;
 
 use super::player::{self, MAX_PARTS, Part};
@@ -165,6 +165,44 @@ pub fn check_goal(goal: &str) -> Result<(), String> {
     Trigger::parse(goal)
         .map(|_| ())
         .map_err(|e| format!("the goal does not parse: {e}"))
+}
+
+/// Check that `goal` reads only what the console has.
+///
+/// The grammar takes any address of `RetroAchievements`' flat map, and the console
+/// answers up to `0xFFFF`. What is above reads as 0, so a goal that compares it with 0
+/// was reached on the first frame. Apart from [`check_goal`], because a file made
+/// before v3.8.2 may hold such a goal and still loads: the race is what is refused.
+///
+/// # Errors
+///
+/// The address, or that the goal does not parse.
+pub fn check_goal_reads(goal: &str) -> Result<(), String> {
+    check_goal(goal)?;
+    let mut trigger = Trigger::parse(goal).map_err(|e| e.to_string())?;
+    let mut outside = None;
+    // Every operand is read at every evaluation, whatever the others came to.
+    trigger.evaluate(true, &mut |at| {
+        if ra_flat_to_cpu(at).is_none() {
+            outside.get_or_insert(at);
+        }
+        0
+    });
+    outside.map_or(Ok(()), |at| {
+        Err(format!(
+            "the goal reads address {at:#x}, and the console has none above 0xffff"
+        ))
+    })
+}
+
+/// A goal the player has typed: [`clean_goal`] and [`check_goal_reads`].
+///
+/// # Errors
+///
+/// The reason it cannot be used.
+pub fn typed_goal(goal: &str) -> Result<String, String> {
+    let goal = clean_goal(goal)?;
+    check_goal_reads(&goal).map(|()| goal)
 }
 
 /// A goal as a player writes it, checked.
@@ -579,6 +617,33 @@ mod tests {
         let m = map("[sprites]\nslots = [4]\n[run]\ngoal = \"0x 0015=1_d0x 0015!=1\"\n")
             .expect("valid");
         assert_eq!(m.goal.as_deref(), Some("0x0015=1_d0x0015!=1"));
+    }
+
+    /// Every operand is looked at, on both sides, in every group and to its last byte.
+    #[test]
+    fn a_goal_may_read_only_what_the_console_has() {
+        for good in [
+            "0xH0015=1",
+            "0xHffff=0",
+            "0xfffe=0",
+            "5=5",
+            "d0xH0010=3S0xH07ff=1",
+        ] {
+            assert_eq!(check_goal_reads(good), Ok(()), "{good}");
+        }
+        for (bad, at) in [
+            ("0xH10000=0", "0x10000"),
+            ("0=0xH10000", "0x10000"),
+            ("0xH0015=1_0xH20000=0", "0x20000"),
+            ("0xH0015=1S0xH0016=1Sp0xH30000=0", "0x30000"),
+            ("0xffff=0", "0x10000"),
+        ] {
+            assert_eq!(check_goal(bad), Ok(()), "{bad}: an old file with it loads");
+            let why = check_goal_reads(bad).expect_err(bad);
+            assert!(why.contains(at), "{bad}: {why}");
+            assert!(typed_goal(bad).is_err());
+        }
+        assert!(check_goal_reads("junk").is_err());
     }
 
     #[test]

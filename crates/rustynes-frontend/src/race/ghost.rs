@@ -64,10 +64,13 @@ use super::record::{RunRecord, interval, state_hash};
 const WIDTH: i32 = 256;
 const HEIGHT: i32 = 240;
 
-/// The player's pixels of one ghost frame, at the ghost's screen positions.
+/// The player's pixels of one ghost frame, at the ghost's screen positions. The colour
+/// is the PPU's number for it, which becomes one of the player's own palette when it is
+/// drawn: the ghost's console has never heard of their settings, which can change while
+/// the race runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Overlay {
-    pixels: Vec<(u8, u8, [u8; 3])>,
+    pixels: Vec<(u8, u8, u16)>,
 }
 
 impl Overlay {
@@ -99,24 +102,26 @@ impl Overlay {
             p.x.checked_sub(left).is_some_and(|x| x < 8)
                 && (top..top + height).contains(&u16::from(p.y))
         };
-        self.pixels
-            .extend(frame.pixels().iter().filter(mine).map(|p| {
-                let [r, g, b, _] = nes.index_to_rgba(p.index);
-                (p.x, p.y, [r, g, b])
-            }));
+        self.pixels.extend(
+            frame
+                .pixels()
+                .iter()
+                .filter(mine)
+                .map(|p| (p.x, p.y, p.index)),
+        );
     }
 
     /// Blend the pixels into `frame` (256x240 RGBA) at half strength, moved by
-    /// `shift`.
-    fn blend(&self, frame: &mut [u8], shift: (i32, i32)) {
-        for &(x, y, rgb) in &self.pixels {
+    /// `shift`, in the colours `palette` gives them.
+    fn blend(&self, frame: &mut [u8], shift: (i32, i32), palette: impl Fn(u16) -> [u8; 4]) {
+        for &(x, y, index) in &self.pixels {
             let (x, y) = (i32::from(x) + shift.0, i32::from(y) + shift.1);
             if !(0..WIDTH).contains(&x) || !(0..HEIGHT).contains(&y) {
                 continue;
             }
             let i = ((y * WIDTH + x) * 4) as usize;
             if let Some(dst) = frame.get_mut(i..i + 3) {
-                for (d, s) in dst.iter_mut().zip(rgb) {
+                for (d, s) in dst.iter_mut().zip(palette(index)) {
                     *d = d.midpoint(s);
                 }
             }
@@ -566,12 +571,14 @@ impl Ghost {
     /// Draw the ghost into the player's picture, where the player's camera would see
     /// it. Nothing is drawn while the two are in different scenes, nor, for a map
     /// whose camera is found by looking (`view` is what the player's console
-    /// showed), when nothing says that they are in one place.
+    /// showed), when nothing says that they are in one place. `nes` is the player's
+    /// console, for its palette.
     pub(super) fn draw(
         &self,
         map: &GhostMap,
         player: &RamSample,
         view: Option<&View>,
+        nes: &Nes,
         frame: &mut [u8],
     ) {
         let Some(ghost) = &self.now else { return };
@@ -583,7 +590,9 @@ impl Ghost {
             }
         });
         if let Some(shift) = shift {
-            ghost.overlay.blend(frame, shift);
+            ghost
+                .overlay
+                .blend(frame, shift, |index| nes.index_to_rgba(index));
         }
     }
 }
@@ -673,7 +682,7 @@ mod tests {
 
     /// A one-pixel frame that says which it is.
     fn marked(n: u8) -> Frame {
-        let pixels = vec![(n, 0, [n; 3])];
+        let pixels = vec![(n, 0, u16::from(n))];
         Frame {
             overlay: Overlay { pixels },
             ..Frame::default()
@@ -858,18 +867,19 @@ mod tests {
     #[test]
     fn blending_is_half_strength_and_clips_at_the_edges() {
         let overlay = Overlay {
-            pixels: vec![(0, 0, [200, 100, 0]), (255, 239, [10, 10, 10])],
+            pixels: vec![(0, 0, 1), (255, 239, 2)],
         };
+        let palette = |i| [[0; 4], [200, 100, 0, 0], [10, 10, 10, 0]][usize::from(i)];
         let mut frame = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut frame, (0, 0));
+        overlay.blend(&mut frame, (0, 0), palette);
         assert_eq!(frame[..4], [150, 100, 50, 100], "alpha is left alone");
         assert_eq!(frame[(256 * 240 - 1) * 4], 55);
         let mut moved = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut moved, (-1, 0));
+        overlay.blend(&mut moved, (-1, 0), palette);
         assert_eq!(moved[..4], [100; 4], "off the left edge, not wrapped");
         assert_eq!(moved[(256 * 240 - 2) * 4], 55);
         let mut below = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut below, (0, 240));
+        overlay.blend(&mut below, (0, 240), palette);
         assert!(below.iter().all(|&b| b == 100));
     }
 
@@ -975,9 +985,9 @@ mod tests {
         o.cut(&nes, &before, false, 1 << 4);
         assert_eq!(o.pixels.len(), 8 * 5);
         let fb = nes.framebuffer();
-        for (x, y, rgb) in cut(u64::MAX) {
+        for (x, y, index) in cut(u64::MAX) {
             let i = (usize::from(y) * 256 + usize::from(x)) * 4;
-            assert_eq!(fb[i..i + 3], rgb);
+            assert_eq!(fb[i..i + 3], nes.index_to_rgba(index)[..3]);
         }
     }
 }

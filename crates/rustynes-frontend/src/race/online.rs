@@ -145,6 +145,9 @@ pub type Row = (Entry, Option<Result<GhostRun, String>>);
 #[derive(Clone, Debug)]
 pub struct Results {
     of: Board,
+    /// Which start the runs were checked from. The service's key leaves it out, for it
+    /// has one seed for an id; a challenge file that was changed has another.
+    seed: u64,
     rows: Vec<Row>,
 }
 
@@ -152,11 +155,11 @@ impl Results {
     /// The lines, or none if `c` is of another board.
     #[must_use]
     pub fn rows(&self, c: Option<&Challenge>) -> &[Row] {
-        if c.and_then(|c| board_of(c).ok()).as_ref() == Some(&self.of) {
-            &self.rows
-        } else {
-            &[]
-        }
+        let same = |c: &Challenge| {
+            c.start == ChallengeStart::Seed(self.seed)
+                && board_of(c).is_ok_and(|board| board == self.of)
+        };
+        if c.is_some_and(same) { &self.rows } else { &[] }
     }
 
     /// Note what came of checking line `row` for `c`; ignored if `c` is of
@@ -177,9 +180,13 @@ impl Results {
 /// The reason, in words.
 pub fn board(base: &str, c: &Challenge) -> Result<Results, String> {
     let of = board_of(c)?;
+    let ChallengeStart::Seed(seed) = c.start else {
+        return Err("this challenge has no seed, so it has no board".to_string());
+    };
     let list = service::fetch_board(base, &of, TIMEOUT).map_err(|e| e.to_string())?;
     Ok(Results {
         of,
+        seed,
         rows: list.into_iter().map(|e| (e, None)).collect(),
     })
 }
@@ -528,7 +535,8 @@ mod tests {
     }
 
     /// The daily challenges of one day share an id and a seed, whatever the goal
-    /// and the limit, so a board is known by all five parts of its key.
+    /// and the limit, so a board is known by all five parts of its key; and what was checked,
+    /// by the seed too.
     #[test]
     fn a_board_is_shown_only_for_its_own_challenge() {
         let r = challenge_run();
@@ -553,6 +561,7 @@ mod tests {
             ("epoch", with(|c| c.epoch += 1)),
             ("goal", with(|c| c.goal = Some("0xH0000=1".into()))),
             ("limit", with(|c| c.limit_frames += 1)),
+            ("seed", with(|c| c.start = ChallengeStart::Seed(43))),
         ] {
             assert_eq!(got.rows(Some(&other)).len(), 0, "{part}");
             got.checked(&other, 0, Ok(r.as_ghost()));

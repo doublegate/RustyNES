@@ -48,7 +48,7 @@ reached and its time is its length. Without one, you end it yourself. A kept run
 is raced to the goal it was made with, or to none if it had none; only a bare
 `.rnm` takes the map's.
 
-Recording a video during a race records the ghost too. The composite NTSC filters
+The ghost has the colours of the palette you have chosen. Recording a video during a race records it too. The composite NTSC filters
 and HD packs draw from the console's own picture data, so the ghost does not
 appear under them.
 
@@ -74,6 +74,10 @@ you press **Keep last run** (the five newest). They are in
   a digest of the file's name and contents. A file you saved, copied, linked or changed
   is yours, whatever you call it. If yours is where one has to go, the new one is not
   kept, and the message names the file in the way.
+- Two copies of RustyNES open at once keep their runs one after the other (since
+  v3.8.2; a file `.lock` in `races/` sees to it). The second waits up to two seconds.
+- **Race Personal Best** passes over a run that cannot be raced here, such as one that
+  plays a tape, and takes the next best. The time of the first stays listed.
 
 ### After an update
 
@@ -243,7 +247,7 @@ limit_frames = 3600
 | `camera.x`, `camera.y` | Optional. The camera position in RAM: `[low]` or `[low, high]`. The ghost is moved by the difference between the two runs' cameras |
 | `scene` | Optional. Up to 8 RAM bytes (a room, a level). The ghost is drawn only while all of them are equal in both runs |
 | `ram_delay` | 0 (default) or 1. Use 1 if the ghost lags or leads by a frame while scrolling: the game finishes its logic inside vertical blank, so its RAM already describes the next frame |
-| `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists) |
+| `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists). It may read `0x0000` to `0xffff`; with any other address in it, no race starts |
 | `run.limit_frames` | Optional. The longest run, 1 to 216,000 frames |
 
 #### A map that says what the player looks like (format 2)

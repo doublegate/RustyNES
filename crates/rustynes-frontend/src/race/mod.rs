@@ -317,6 +317,10 @@ impl RaceSetup {
         challenge: Arc<Challenge>,
         map: Arc<GhostMap>,
     ) -> Result<Self, String> {
+        // First, for the start can take minutes to rebuild.
+        if let Some(goal) = &challenge.goal {
+            map::check_goal_reads(goal)?;
+        }
         Ok(Self {
             start: Arc::new(challenge.start_movie(&rom)?),
             rom,
@@ -804,7 +808,7 @@ impl RaceHost {
                 Step::Late => {}
                 Step::Shown => {
                     if let Some(player) = s.ram.shown(&s.setup.map) {
-                        ghost.draw(&s.setup.map, player, view.as_ref(), picture);
+                        ghost.draw(&s.setup.map, player, view.as_ref(), nes, picture);
                     }
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
@@ -902,7 +906,7 @@ impl RaceHost {
 }
 
 #[cfg(test)]
-pub use tests::waiting;
+pub use tests::{a_taped_and_a_plain_run, waiting};
 
 #[cfg(test)]
 mod tests {
@@ -1163,6 +1167,18 @@ mod tests {
         let setup = RaceSetup::against(rom(), first_run(0).as_ghost(), demo_map());
         core.start_race(setup).expect("starts");
         core
+    }
+
+    /// Two runs of one start and goal, the faster of which plays a tape.
+    pub fn a_taped_and_a_plain_run() -> (RaceResult, RaceResult) {
+        let plain = first_run(0);
+        let mut taped = lasting(&plain, plain.movie.len() - 1);
+        let mut m = (*taped.movie).clone();
+        let mut extra = m.frames[9].extra.expect("recorded");
+        extra.tape = Some(rustynes_core::data_recorder::TapeMode::Playing);
+        m.frames[9].extra = Some(extra);
+        pad(&mut taped, m);
+        (taped, plain)
     }
 
     /// A first run with no ghost, from power-on, about 14 frames long. Each is
@@ -1506,6 +1522,42 @@ mod tests {
         assert!(seen(&mut core, 0));
         assert!(!seen(&mut core, 1));
         assert!(seen(&mut core, 0));
+    }
+
+    /// The ghost wears the player's colours, also when they choose others while the race
+    /// runs. Here every colour is made the same one, so that nothing is left to see of a
+    /// ghost that is there.
+    #[test]
+    fn the_ghost_is_drawn_in_the_players_palette() {
+        let mut core = core();
+        let setup = RaceSetup::against(rom(), first_run(0).as_ghost(), demo_map());
+        start(&mut core, setup).expect("starts");
+        for _ in 0..9 {
+            frame(&mut core, Buttons::empty());
+        }
+        assert_ne!(drawn(&core).len(), 0, "the ghost is ahead");
+        let palette = |core: &mut EmuCore, p| core.nes.as_mut().unwrap().set_custom_palette(p);
+        palette(&mut core, Some([[200, 60, 10]; 64]));
+        frame(&mut core, Buttons::empty());
+        assert_eq!(drawn(&core), []);
+        palette(&mut core, None);
+        frame(&mut core, Buttons::empty());
+        assert_ne!(drawn(&core).len(), 0);
+    }
+
+    /// A goal outside the console's memory was met on the first frame, and the run kept
+    /// as the best there can be.
+    #[test]
+    fn a_goal_outside_memory_starts_no_race() {
+        let bad = Some("0xH10000=0".to_string());
+        let mut core = core();
+        let mut setup = plain_setup(&core);
+        setup.goal.clone_from(&bad);
+        let why = start(&mut core, setup).expect_err("refused");
+        assert!(why.contains("0x10000"), "{why}");
+        assert!(!core.race.is_active() && !core.movie.is_recording());
+        let c = Arc::new(Challenge::from_seed(sha(), 7, bad, 60));
+        assert!(RaceSetup::for_challenge(rom(), c, demo_map()).is_err());
     }
 
     /// The player's console is watched only while a race needs it, whatever ends it.
