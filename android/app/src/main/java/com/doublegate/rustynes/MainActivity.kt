@@ -94,7 +94,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -802,28 +804,19 @@ internal object FdsSaves {
     private fun file(context: Context, sha: String) =
         java.io.File(java.io.File(context.filesDir, "fds-saves"), "$sha.fds.sav")
 
-    /** Boot the saved copy if there is one; on any failure keep the pristine disk. */
+    /** Boot the saved copy if there is one; on any failure keep the pristine disk and say so. */
     fun bootIfSaved(context: Context, ctrl: NesController, sha: String): String? {
-        val saved = readSavedDisk(file(context, sha), MAX_BYTES)
-        if (saved is SavedBattery.Unusable) unread.add(sha) else unread.remove(sha)
-        when (saved) {
-            SavedBattery.None -> Unit
-            is SavedBattery.Found ->
-                runCatching { ctrl.bootSavedDisk(saved.bytes) }
-                    .onFailure { android.util.Log.w("RustyNES", "saved FDS disk not used", it) }
-            is SavedBattery.Unusable -> {
-                android.util.Log.w("RustyNES", saved.reason)
-                return saved.reason
-            }
-        }
-        return null
+        val restored = restoreSavedDisk(file(context, sha), MAX_BYTES) { ctrl.bootSavedDisk(it) }
+        if (restored.mayWrite) keepOut.remove(sha) else keepOut.add(sha)
+        restored.notice?.let { android.util.Log.w("RustyNES", it, restored.why) }
+        return restored.notice
     }
 
     /**
-     * v3.8.2: disks whose save is there and could not be read. Nothing writes those
-     * files until a load reads them, or finds them gone.
+     * v3.8.2: disks whose save is there and could not be read, or is damaged and could
+     * not be copied. Nothing writes those files until a load says otherwise.
      */
-    private val unread: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val keepOut: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * Disks whose last write failed: flushed again even though now clean. A
@@ -841,7 +834,8 @@ internal object FdsSaves {
      * write unretried until the next lifecycle flush, because [flushIfDirty]
      * clears the flag before writing (CodeRabbit on #604).
      */
-    fun needsFlush(ctrl: NesController, sha: String): Boolean = ctrl.diskIsDirty() || sha in retry
+    fun needsFlush(ctrl: NesController, sha: String): Boolean =
+        sha !in keepOut && (ctrl.diskIsDirty() || sha in retry)
 
     /**
      * A ROM switch, or the first load: the incoming controller owns its key
@@ -859,13 +853,31 @@ internal object FdsSaves {
      * key: the disk on file is then newer than this one.
      */
     fun finalFlush(context: Context, ctrl: NesController, sha: String) {
-        owners.write(sha, ctrl) { writeIfDirty(context, ctrl, sha) }
+        owners.write(sha, ctrl) {
+            logRefusal(ctrl, closing = true)
+            writeIfDirty(context, ctrl, sha)
+        }
         owners.finish(sha, ctrl)
     }
 
     /** Closing a ROM: one last write, then nothing writes [sha] until the next load. */
     fun close(context: Context, ctrl: NesController, sha: String) =
-        owners.close(sha, ctrl) { writeIfDirty(context, ctrl, sha) }
+        owners.close(sha, ctrl) {
+            logRefusal(ctrl, closing = true)
+            writeIfDirty(context, ctrl, sha)
+        }
+
+    /**
+     * v3.8.2 (`T-FDS-REFUSAL-REPORT`): log a disk write of the game's that is
+     * not in the saved image, as the desktop and libretro builds do. The bridge
+     * tells each one once. [closing] when the game goes with this call: a write
+     * it leaves half done is then lost too.
+     */
+    fun logRefusal(ctrl: NesController, closing: Boolean) {
+        ctrl.diskSaveRefusal(closing)?.let {
+            android.util.Log.w("RustyNES", "the last FDS disk write was not saved: $it")
+        }
+    }
 
     /**
      * Write the disk if the game changed it and [ctrl] may write [sha]. A
@@ -888,7 +900,7 @@ internal object FdsSaves {
      * failed file write is remembered in [retry] and flushed again.
      */
     private fun writeIfDirty(context: Context, ctrl: NesController, sha: String) {
-        if (sha in unread || (!ctrl.diskIsDirty() && sha !in retry)) return
+        if (sha in keepOut || (!ctrl.diskIsDirty() && sha !in retry)) return
         ctrl.clearDiskDirty()
         val bytes = ctrl.diskImageBytes()
         runCatching {
@@ -943,6 +955,9 @@ private fun prepareRom(
     // disk's identity (so `sha` above keys everything, the save file included).
     // Before the battery and the auto-resume state below, which are newer.
     val diskNotice = FdsSaves.bootIfSaved(context, ctrl, sha)
+    // v3.8.2: the player's four screens for this game, before its first frame and
+    // before a state is loaded. The bridge ignores it on a board that takes none.
+    if (GameConfig.fourScreens(context, sha)) runCatching { ctrl.setFourScreens(true) }
     // Load the cartridge's `.sav` before its first frame, and before the auto-resume
     // state below (a save state is newer and restores cartridge RAM too).
     val (battery, batteryNotice) = attachBattery(context, ctrl, sha)
@@ -1627,6 +1642,8 @@ private fun EmulatorScreen(
                     // the same game reads it back with at most the frames run
                     // during this preparation missing, not up to a second's worth.
                     emulator.flushBattery(context)
+                    // And let a setting still in the queue arrive in the file.
+                    withContext(GameConfig.storing) {}
                     prepareRom(context, read(), uri, name(), settings.raEnabled, settings.raHardcore)
                 }
                 status = publishRom(context, scope, emulator, prepared, settings)
@@ -2974,6 +2991,26 @@ private fun EmulatorScreen(
                 emulator.controller?.let { c -> runCatching { c.setGameCorrectionsEnabled(on) } }
             },
             gameCorrectionListed = runCatching { emulator.controller?.gameCorrectionListed() }.getOrNull() == true,
+            // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): this game's own switch.
+            fourScreens = runCatching {
+                emulator.controller?.takeIf { it.fourScreensAvailable() }?.fourScreens()
+            }.getOrNull(),
+            onFourScreensChange = { on ->
+                val applied = emulator.controller?.let { c -> runCatching { c.setFourScreens(on) }.getOrNull() } == true
+                emulator.romSha?.takeIf { applied && it.isNotEmpty() }?.let { sha ->
+                    // In the order of the taps, and to the end though the screen closes.
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        val kept = withContext(NonCancellable + GameConfig.storing) {
+                            GameConfig.setFourScreens(context, sha, on)
+                        }
+                        if (!kept) {
+                            val text = R.string.settings_four_screens_not_kept
+                            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                applied
+            },
             onOpenCheats = {
                 showSettings = false
                 showCheats = true
@@ -3236,6 +3273,7 @@ private fun EmulatorScreen(
                     val fdsSha = emulator.romSha
                     if (fdsSha != null && ++fdsFrame >= 60) {
                         fdsFrame = 0
+                        FdsSaves.logRefusal(ctrl, closing = false)
                         if (FdsSaves.needsFlush(ctrl, fdsSha)) {
                             launch(Dispatchers.IO) { FdsSaves.flushIfDirty(context, ctrl, fdsSha) }
                         }

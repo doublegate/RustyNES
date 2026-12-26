@@ -212,6 +212,10 @@ const CHROME_HEIGHT: f64 = 56.0;
 /// The required size of the Famicom Disk System BIOS (`disksys.rom`): 8 KiB.
 const FDS_BIOS_SIZE: usize = 8192;
 
+/// v3.8.2 — a power cycle after a movie or another session brought the game's
+/// save back (`EmuCore::power_cycle_console`).
+const SAVE_IS_BACK: &str = "Power cycled: your own save is back";
+
 /// Detect whether `bytes` is a Famicom Disk System `.fds` disk image.
 ///
 /// Recognizes both container forms the core parser accepts (see
@@ -8791,12 +8795,23 @@ impl App {
     fn do_power_cycle(&mut self) {
         // Resolved before the lock: it may read a `.pal` file.
         let palette = palette_for_config(&self.config);
+        let netplay = self.netplay_is_active();
+        // v3.8.2 — once a movie or another session has ended, this gives the
+        // game its own save back (`EmuCore::power_cycle_console`).
+        let save_back;
         {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
             emu.leave_split_frame();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                save_back = emu.power_cycle_console(netplay);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                save_back = emu.web_power_cycle_console(netplay);
+            }
             if let Some(nes) = emu.nes.as_mut() {
-                nes.power_cycle();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
                 // to the freshly cold-booted core (disjoint borrow: `emu.nes` +
                 // the `debugger` field) so cheats keep working across a Power-
@@ -8864,6 +8879,14 @@ impl App {
         // and a paused user likely wants to stay paused across a reset.)
         if self.ui.paused {
             self.set_paused(false);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if save_back {
+            self.ui.set_status(StatusMessage::info(SAVE_IS_BACK));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(sha) = save_back {
+            self.spawn_web_battery_restore(sha, Some(SAVE_IS_BACK));
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         self.reset_ra();
@@ -8936,8 +8959,10 @@ impl App {
         // never applies under netplay.
         crate::emu::force_stock_timing(nes);
         let tick = self.netplay.tick(nes, local);
-        if connecting && self.netplay.phase() == crate::netplay_ui::NetplayPhase::InGame {
-            emu.release_battery_for_session();
+        // v3.8.2: the game as it was just before that power-on, taken there and not
+        // before every tick: on a disk it is a snapshot of the whole console.
+        if let Some(before) = self.netplay.take_before_session() {
+            emu.release_battery_for_session(before);
         }
         let Some(nes) = emu.nes.as_mut() else {
             return;
@@ -9053,7 +9078,7 @@ impl App {
         // before the RAM was cleared leaves the player's save alone, and saving
         // has to go on.
         if driver.has_cleared_ram() && !had_cleared_ram {
-            emu.release_battery_for_session();
+            emu.release_battery_for_session(crate::emu::BeforeSession::default());
             // Not "was a save bound": after a movie, or a session before this one
             // on the same console, none is, and the player's is as far away.
             self.netplay_holds_save |= emu
@@ -11337,19 +11362,29 @@ impl App {
             ));
         }
         if let Some(sha) = restore {
-            let emu = self.emu.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let stored = crate::wasm_idb::get_battery(sha).await;
-                let notice = emu.lock().restore_web_battery(sha, stored);
-                if let Some(notice) = notice {
-                    crate::wasm_io::log(&notice);
-                    crate::wasm_idb::push_battery_notice(notice);
-                } else if after_netplay && emu.lock().web_battery.is_armed() {
-                    let text = "Netplay ended: your own save is back";
-                    crate::wasm_idb::push_state_notice(true, text.into());
-                }
-            });
+            let said = after_netplay.then_some("Netplay ended: your own save is back");
+            self.spawn_web_battery_restore(sha, said);
         }
+    }
+
+    /// Read `sha`'s record from the browser and hand it to the game, which waits
+    /// for it (`EmuCore::restore_web_battery`). `said` is shown once the save is
+    /// bound.
+    #[cfg(target_arch = "wasm32")]
+    fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
+        let emu = self.emu.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let stored = crate::wasm_idb::get_battery(sha).await;
+            let notice = emu.lock().restore_web_battery(sha, stored);
+            if let Some(notice) = notice {
+                crate::wasm_io::log(&notice);
+                crate::wasm_idb::push_battery_notice(notice);
+            } else if let Some(text) = said
+                && emu.lock().web_battery.is_armed()
+            {
+                crate::wasm_idb::push_state_notice(true, text.into());
+            }
+        });
     }
 
     /// v2.9.7 "Tandem" — the browser's per-tick battery work, the counterpart
@@ -15481,12 +15516,12 @@ mod tests {
             (
                 "produce_one_frame_netplay",
                 "if !emu.flush_battery_now() {",
-                "emu.release_battery_for_session()",
+                "if let Some(before) = self.netplay.take_before_session() {",
             ),
             (
                 "produce_one_frame_browser_netplay",
                 "SaveGate::GiveUp => {",
-                "emu.release_battery_for_session()",
+                "emu.release_battery_for_session(",
             ),
         ] {
             let body = production.split(&format!("fn {tick}(")).nth(1).expect(tick);
@@ -15790,7 +15825,9 @@ mod tests {
         // And the Power Cycle re-applies the whole configuration under its own
         // lock, straight after the cycle.
         let cycle = production_fn_body("do_power_cycle");
-        let cycled = cycle.find("nes.power_cycle();").expect("the cycle");
+        let cycled = cycle
+            .find("power_cycle_console(netplay);")
+            .expect("the cycle");
         let configured = cycle
             .find("configure_console_with_palette(&self.config, palette, nes)")
             .expect("do_power_cycle: no `configure_console` call");
@@ -16004,7 +16041,7 @@ mod tests {
                 "netplay_save_wait.tick(stored, ",
                 "driver.tick(nes, local)",
                 "if driver.has_cleared_ram() && !had_cleared_ram {",
-                "emu.release_battery_for_session()",
+                "emu.release_battery_for_session(",
                 "self.netplay_holds_save |= ",
             ],
         );
@@ -16022,8 +16059,24 @@ mod tests {
                 "self.leave_browser_netplay()",
                 "take(&mut self.netplay_holds_save)",
                 "emu.set_nes(nes)",
-                "web_battery.is_armed()",
                 "your own save is back",
+                "spawn_web_battery_restore(",
+            ],
+        );
+        ordered(
+            "do_power_cycle",
+            &[
+                "emu.web_power_cycle_console(netplay)",
+                "spawn_web_battery_restore(",
+            ],
+        );
+        // Said when the record is bound, and not before.
+        ordered(
+            "spawn_web_battery_restore",
+            &[
+                "restore_web_battery(sha, stored)",
+                "web_battery.is_armed()",
+                "push_state_notice(",
             ],
         );
         ordered(

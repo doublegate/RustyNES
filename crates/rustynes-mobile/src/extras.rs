@@ -59,6 +59,7 @@
 //! ([`sync_idle_corrections`], run at the top of every single-player frame).
 
 use crate::{Inner, NesController, for_each_console, movie_owns_timeline, netplay_owns_timeline};
+use rustynes_core::rustynes_mappers::Mirroring;
 
 /// One entry of the Game Genie code database, marshalled across the FFI
 /// (v3.7.0). A flat projection of the desktop's `GenieDbCode` without its
@@ -328,6 +329,68 @@ impl NesController {
     pub fn game_correction_active(&self) -> bool {
         self.lock().nes.coherent_midline_copy()
     }
+
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`) — whether the player may give the
+    /// loaded game four screens: a cartridge in a single console whose header does
+    /// not claim them and whose board has no nametables of its own. For the host to
+    /// show the switch or not.
+    pub fn four_screens_available(&self) -> bool {
+        four_screens_available(&self.lock())
+    }
+
+    /// Whether the player has given the loaded game four screens.
+    pub fn four_screens(&self) -> bool {
+        four_screens(&self.lock())
+    }
+
+    /// v3.8.2 — give the loaded cartridge four screens, or take them back. For a
+    /// game that has the memory while its copy's header does not say so; any
+    /// other game looks wrong with it, so this is one game's setting, which the
+    /// host keeps under [`Self::rom_identity`] and sets after each load. The rule
+    /// is the one every host shares (`rustynes_gamedb::set_player_mirroring`,
+    /// ADR 0031).
+    ///
+    /// Returns whether the console now runs as asked. `false` changes nothing: the
+    /// board does not take it, or a movie or a netplay session holds the console's
+    /// options, which both record this one.
+    pub fn set_four_screens(&self, on: bool) -> bool {
+        let mut g = self.lock();
+        // First, and also for what the console does already: the host stores what is
+        // applied, and the console's own setting is not in it now.
+        if movie_owns_timeline(&g) || netplay_owns_timeline(&g) || !four_screens_available(&g) {
+            return false;
+        }
+        if four_screens(&g) == on {
+            return true;
+        }
+        if on {
+            let four = Some(Mirroring::FourScreen);
+            return rustynes_gamedb::set_player_mirroring(&mut g.nes, four).is_ok();
+        }
+        let at_load = g.mirroring_at_load;
+        g.nes.set_mirroring_override(at_load);
+        true
+    }
+}
+
+/// Whether the console runs with four screens that the game did not come with.
+/// Read off the console and not remembered (review on #838): a save state has the
+/// setting it was made with, and brings it.
+fn four_screens(g: &Inner) -> bool {
+    let four = Some(Mirroring::FourScreen);
+    g.nes.mirroring_override() == four && g.mirroring_at_load != four
+}
+
+/// The mirroring the game came with, not the console's now: giving it four screens
+/// leaves the switch in place, to take them back. It came with them if the
+/// cartridge says so, or whatever set the console up at load; the database gives
+/// no board four screens (`rustynes_gamedb::database_mirroring`), but should that
+/// change, [`four_screens`] reads off there and a switch would spring back.
+fn four_screens_available(g: &Inner) -> bool {
+    g.dual.is_none()
+        && rustynes_gamedb::takes_four_screens(&g.nes)
+        && g.mirroring_at_load != Some(Mirroring::FourScreen)
+        && rustynes_core::BoardDescription::capture(&g.nes).mirroring != Mirroring::FourScreen
 }
 
 impl NesController {
@@ -580,8 +643,96 @@ mod tests {
         assert_eq!(cheat_database_lookup("not a code".into()), None);
     }
 
+    /// v3.8.2 (review on #838): a game that comes with four screens is offered no
+    /// switch for them, or it would read off while they run, and spring back.
+    #[test]
+    fn a_game_that_comes_with_four_screens_has_no_switch_for_them() {
+        let ctrl = NesController::new(tone_nrom(), 48_000).expect("load");
+        let four = Some(Mirroring::FourScreen);
+        ctrl.lock().nes.set_mirroring_override(four);
+        ctrl.lock().mirroring_at_load = four;
+        assert!(!ctrl.four_screens_available());
+        assert!(
+            !ctrl.set_four_screens(true),
+            "nothing for the host to store"
+        );
+
+        // The database does not bring that about: it lists games with four
+        // screens, but gives them to no board (`rustynes_gamedb::correct_console`),
+        // so such a game has the switch, and the switch works.
+        let mut header = [0u8; 16];
+        header[..4].copy_from_slice(b"NES\x1A");
+        header[4] = 2;
+        header[5] = 1;
+        header[6] = 1;
+        header[7] = 0x08;
+        let rom = rustynes_gamedb::test_support::image_with_crc(header, 0x3881_0A91);
+        assert_eq!(rustynes_gamedb::mirroring_for_crc(0x3881_0A91), four);
+        let ctrl = NesController::new(rom, 48_000).expect("load");
+        assert_eq!(ctrl.lock().mirroring_at_load, None);
+        assert!(ctrl.four_screens_available() && !ctrl.four_screens());
+        assert!(ctrl.set_four_screens(true) && ctrl.four_screens());
+    }
+
     /// The switch is the player's: it defaults on, persists across a load,
     /// and on an unlisted ROM leaves the correction off either way.
+    /// v3.8.2: four screens reach the console and leave it again, for the game
+    /// they were set for only, and never under a movie.
+    #[test]
+    fn four_screens_are_given_and_taken_back() {
+        let ctrl = NesController::new(tone_nrom(), 48_000).expect("load");
+        let live = || ctrl.lock().nes.mirroring_override();
+        assert!(ctrl.four_screens_available() && !ctrl.four_screens());
+        let before = Some(Mirroring::Vertical); // as the database would
+        ctrl.lock().nes.set_mirroring_override(before);
+        ctrl.lock().mirroring_at_load = before;
+        let off = ctrl.save_state();
+        assert!(ctrl.set_four_screens(true) && ctrl.set_four_screens(true));
+        assert!(ctrl.four_screens() && ctrl.four_screens_available());
+        assert_eq!(live(), Some(Mirroring::FourScreen));
+        ctrl.movie_record_from_power_on();
+        assert!(!ctrl.set_four_screens(false), "the movie records them");
+        assert_eq!(live(), Some(Mirroring::FourScreen));
+        let _ = ctrl.movie_stop_recording();
+        assert!(ctrl.set_four_screens(false) && !ctrl.four_screens());
+        assert_eq!(live(), before, "the database's correction again");
+        // Nor when it asks for what the movie has: the host would store it.
+        ctrl.movie_record_from_power_on();
+        assert!(!ctrl.set_four_screens(false), "off, but the movie's");
+        let _ = ctrl.movie_stop_recording();
+
+        // A state brings its own setting, and the switch follows it, both ways.
+        assert!(ctrl.set_four_screens(true));
+        let on = ctrl.save_state();
+        ctrl.load_state(off).expect("load");
+        assert!(!ctrl.four_screens(), "off in that state");
+        assert!(ctrl.set_four_screens(true));
+        assert_eq!(live(), Some(Mirroring::FourScreen), "given, not only said");
+        assert!(ctrl.set_four_screens(false));
+        ctrl.load_state(on).expect("load");
+        assert!(ctrl.four_screens(), "on in this one");
+        assert!(ctrl.set_four_screens(false));
+        assert_eq!(live(), before, "taken back");
+
+        assert!(ctrl.set_four_screens(true));
+        ctrl.load_rom(tone_nrom(), 48_000).expect("load");
+        assert!(!ctrl.four_screens(), "one game's setting");
+        assert_eq!(live(), None);
+
+        // A header that says so, an MMC5 and a Vs. System have nothing to set.
+        for (at, bits) in [(6, 0x08), (6, 0x50), (7, 0x01)] {
+            let mut rom = tone_nrom();
+            rom[at] |= bits;
+            let ctrl = NesController::new(rom, 48_000).expect("load");
+            let before = ctrl.lock().nes.mirroring_override();
+            assert!(!ctrl.four_screens_available(), "{at} {bits:#x}");
+            assert!(!ctrl.set_four_screens(true), "{at} {bits:#x}");
+            assert!(!ctrl.set_four_screens(false), "{at} {bits:#x}");
+            assert!(!ctrl.four_screens());
+            assert_eq!(ctrl.lock().nes.mirroring_override(), before);
+        }
+    }
+
     #[test]
     fn the_correction_switch_defaults_on_and_persists() {
         let ctrl = NesController::new(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();

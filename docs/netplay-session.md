@@ -573,7 +573,7 @@ connecting session that later finds the save unwritten leaves before it clears
 the save RAM (`leave_netplay_for_unwritten_save`). The browser build writes the
 save before it connects in the same way. While a session holds the console,
 the status bar keeps "Saving is off: load the game again" up until the game is
-loaded again.
+loaded again. From v3.8.2 a Power Cycle after the session does it too.
 
 This is frontend behaviour: it changes no frame, sample or bus cycle, and the
 protocol is unchanged. Gates (`crates/rustynes-frontend/src/emu_thread.rs`):

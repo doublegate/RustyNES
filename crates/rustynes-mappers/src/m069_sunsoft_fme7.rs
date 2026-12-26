@@ -830,21 +830,6 @@ impl Mapper for Fme7 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let total_1k = (self.chr_rom.len() / CHR_BANK_1K).max(1);
-                let slot = addr as usize / CHR_BANK_1K;
-                let bank = (self.chr[slot] as usize) % total_1k;
-                let off = bank * CHR_BANK_1K + (addr as usize & (CHR_BANK_1K - 1));
-                self.chr_rom[off % self.chr_rom.len()]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring) % self.vram.len()],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {

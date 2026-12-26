@@ -22,9 +22,8 @@
 > it said 172 or "101+" and 141/141. The v3.8.0 core changes reach the app with
 > no app change: the VRC7's FM sound, and four-screen cartridges whose header
 > says so. Not on the app: the desktop's two v3.8.0 emulation switches (the late
-> 2A03's repeated sample fetch, the MMC5A), and a hand-set `FourScreen` for a
-> cartridge whose header lacks the mark (`T-MIRRORING-SETTING-HOSTS`); the app
-> runs the stock behaviour. Ghost racing is desktop-only.
+> 2A03's repeated sample fetch, the MMC5A); the app runs the stock behaviour. A
+> hand-set `FourScreen` came to the app in v3.8.2 (below). Ghost racing is desktop-only.
 >
 > **History, the release replan (maintainer, 2026-06-23; retired, see the first paragraph): the Google Play *production* launch is
 > deferred to v2.1.0.** The v1.8.x line keeps shipping as **GitHub-sideload** builds,
@@ -130,6 +129,13 @@ and rendering decisions (UniFFI bridge plus the hybrid wgpu/Compose host).
   during a movie (`np_*` return `Netplay`). Existing error variants, so the
   generated bindings are unchanged; the hosts should grey the controls to match.
   The desktop's rule (`docs/frontend.md`, "Session lockout"). Shared with iOS.
+- **A session never reaches the player's save (v2.9.0; disks from v3.8.2).** While
+  a movie or netplay session has the console, and after it, `battery_ram` reports
+  the save RAM from before it, and since v3.8.2 `disk_image_bytes`,
+  `disk_is_dirty` and `clear_disk_dirty` answer for the disk from before it too;
+  until then a movie played on a disk game had its disk stored over the
+  player's. The game gets its own save back, and saving goes on, at the next load
+  or (v3.8.2) at a `power_cycle` once the session has ended. Shared with iOS.
   **v3.5.0:** an FDS disk swap (`set_disk_side`) and a Vs. coin (`insert_coin`)
   are refused too, during a netplay session (`Netplay`) and during playback
   (`Movie`), and allowed during a recording, which records them (`.rnm` format
@@ -486,7 +492,11 @@ when the same disk is reopened (`SaveOwnersTest`). The next load builds from the
 calls `bootSavedDisk`, which boots the saved copy under the PRISTINE disk's
 identity, so the save, the states, RA progress and overrides keep one key (loading
 the saved file as the ROM would change it at the first disk write). A bad or
-foreign file is logged and the pristine disk plays. Before v3.2.0 the disk image
+foreign file leaves the pristine disk in the drive and says so; from v3.8.2 it is
+copied beside itself first (`<identity>.fds.sav.corrupt.bak`, then
+`.corrupt.2.bak` and on), because the game's next disk write replaces it, and
+when no copy can be made nothing is written for that session
+(`restoreSavedDisk`). Before v3.2.0 the disk image
 was not written back and a disk game's save was lost on close. Settings
 gains **Cancel opposite directions** (neutral SOCD), default on, the desktop's
 `[input] allow_opposing_directions = false`; off, `socdNeutral(mask, enabled =
@@ -547,7 +557,14 @@ The app targets API 37. Three behaviours follow:
 (Compose login UI over rcheevos) and Lua scripting, both in v1.8.6. The egui
 debugger stays an optional sideload power-user overlay.
 
-**Known limit (v3.8.0, `T-MIRRORING-SETTING-HOSTS`).** A cartridge whose header
-lacks the four-screen mark cannot be given four screens by hand on the phone
-apps (or in RetroArch); the desktop's ROM Database editor can. A header that
-carries the mark works everywhere.
+**Four screens by hand (v3.8.2, `T-MIRRORING-SETTING-HOSTS`).** A cartridge whose
+header lacks the four-screen mark can be given four screens: Settings shows
+"Four screens (this game)" while a game that could take them is loaded. The bridge
+holds the rule (`NesController::set_four_screens`, `four_screens_available`; ADR
+0031): not on a board with nametables of its own, a Vs. System, a disk or an NSF,
+and not while a movie or netplay has the console. The app remembers it per game
+(`game_config.json`, changed by one thread at a time and in the order of the taps;
+the player is told when it cannot be written; one that is no JSON is copied to
+`game_config.json.corrupt.bak` first) and sets it at the load, before the first frame. A save state
+brings the setting it was made with, and the switch then shows that one. Shared with
+iOS, which keeps a list of ROM identities in its defaults.

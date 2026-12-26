@@ -85,6 +85,7 @@ use rust_libretro::{
     sys::*,
     types::*,
 };
+use rustynes_core::rustynes_mappers::Mirroring;
 use rustynes_core::{Emu, Nes, Region, VsDualSystem};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
@@ -499,6 +500,10 @@ pub struct RustyNesLibretro {
     /// `false` for a cabinet), which `rustynes_game_corrections` can turn off
     /// and back on ([`apply_console_options`]).
     correction_base: bool,
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the mirroring correction the
+    /// database gave the single console at load, if any, which it goes back to
+    /// when `rustynes_mirroring` is taken off again.
+    mirroring_base: Option<Mirroring>,
 
     /// Whether the input descriptors currently name the Vs. panel, so
     /// unloading (or loading a non-Vs. game) sends the standard table back.
@@ -543,6 +548,7 @@ impl Default for RustyNesLibretro {
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
             correction_base: false,
+            mirroring_base: None,
             vs_descriptors: false,
             genie_cheats: BTreeMap::new(),
         }
@@ -1046,11 +1052,19 @@ fn sample_to_i16(sample: f32) -> i16 {
 /// `correction_base` is whether the console got the per-game coherent
 /// mid-line copy correction at load (v3.6.2); `rustynes_game_corrections =
 /// disabled` turns it off, and back to `enabled` restores it.
+///
+/// `mirroring_base` is the database's mirroring correction from load (v3.8.2).
+/// `rustynes_mirroring = four_screens` replaces it with four screens on any
+/// board that takes them, by the rule every host shares
+/// (`rustynes_gamedb::takes_four_screens`, ADR 0031), and back to `cartridge`
+/// restores it. A Vs. System cabinet has four screens already, and a board with
+/// nametables of its own has nothing to give: both are left alone.
 fn apply_console_options(
     nes: &mut Nes,
     options: options::OptionValues,
     dip_base: u8,
     correction_base: bool,
+    mirroring_base: Option<Mirroring>,
 ) {
     if nes.cpu_overclock() != options.cpu_overclock {
         nes.set_cpu_overclock(options.cpu_overclock);
@@ -1072,6 +1086,16 @@ fn apply_console_options(
     if nes.mmc5_revision() != options.mmc5_revision() {
         nes.set_mmc5_revision(options.mmc5_revision());
     }
+    // On a board that takes none the wish is not one: compared with every frame, it
+    // would never be met (review on #838).
+    let wanted = if options.four_screens && rustynes_gamedb::takes_four_screens(nes) {
+        Some(Mirroring::FourScreen)
+    } else {
+        mirroring_base
+    };
+    if nes.mirroring_override() != wanted {
+        nes.set_mirroring_override(wanted);
+    }
     if nes.is_vs_system() {
         let dip = options.dip_for(dip_base);
         if nes.vs_dip() != dip {
@@ -1088,8 +1112,8 @@ fn apply_cabinet_options(
     options: options::OptionValues,
     dip_base: [u8; 2],
 ) {
-    apply_console_options(dual.main_mut(), options, dip_base[0], false);
-    apply_console_options(dual.sub_mut(), options, dip_base[1], false);
+    apply_console_options(dual.main_mut(), options, dip_base[0], false, None);
+    apply_console_options(dual.sub_mut(), options, dip_base[1], false, None);
 }
 
 /// Restore `state` into `nes` under the CPU overclock `overclock`, the
@@ -1360,7 +1384,7 @@ impl RustyNesLibretro {
         // libretro.h requires `retro_unload_game` between two loads, which
         // already wrote the previous disk; a frontend that skips it still
         // keeps the previous game's disk saves.
-        self.persist_fds_disk();
+        self.persist_last_fds_disk();
         self.fds_save_path = None;
         // We use `GET_GAME_INFO_EXT` directly via the raw environment callback.
         //
@@ -1493,6 +1517,7 @@ impl RustyNesLibretro {
                 // frame (`run_single`), before the console runs at all.
                 self.vs_dip_base = [nes.vs_dip(), 0];
                 self.correction_base = nes.coherent_midline_copy();
+                self.mirroring_base = nes.mirroring_override();
                 self.nes = Some(nes);
                 self.dual = None;
                 self.log(
@@ -1506,7 +1531,7 @@ impl RustyNesLibretro {
                 apply_vs_database(dual.main_mut());
                 apply_vs_database(dual.sub_mut());
                 self.vs_dip_base = [dual.main().vs_dip(), dual.sub().vs_dip()];
-                self.correction_base = false;
+                (self.correction_base, self.mirroring_base) = (false, None);
                 self.dual = Some(dual);
                 self.nes = None;
                 self.log(
@@ -1723,9 +1748,18 @@ impl RustyNesLibretro {
     /// `abi_tests::no_serialize_reallocates_the_buffer_sized_at_load`.
     fn size_serialize_buffer(&mut self) {
         use rustynes_core::SAVE_STATE_DEVICE_HEADROOM as HEADROOM;
-        if let Some(nes) = self.nes.as_ref() {
+        if let Some(nes) = self.nes.as_mut() {
             self.serialize_buffer.clear();
+            // v3.8.2: with the memory of four screens in it, which a state has
+            // once `rustynes_mirroring` gives the game that.
+            let base = nes.mirroring_override();
+            if rustynes_gamedb::takes_four_screens(nes) {
+                nes.set_mirroring_override(Some(Mirroring::FourScreen));
+            }
             nes.snapshot_core_into_slim(&mut self.serialize_buffer);
+            if nes.mirroring_override() != base {
+                nes.set_mirroring_override(base);
+            }
             self.serialize_size = self.serialize_buffer.len() + HEADROOM + STATE_TRAILER_LEN;
             self.serialize_buffer.reserve(HEADROOM);
         } else if let Some(dual) = self.dual.as_mut() {
@@ -1832,14 +1866,16 @@ impl RustyNesLibretro {
     /// The saved image is the whole writable disk as the game last left it
     /// (`Nes::disk_image_bytes`), so booting from it carries every in-game
     /// save forward. A file that no longer parses is reported and ignored:
-    /// the pristine disk boots, and the next flush replaces the bad file.
+    /// the pristine disk boots, and the next flush replaces the bad file, which
+    /// is copied beside it first ([`set_aside`], v3.8.2).
     /// Building from it before the first `retro_run` means nothing has
     /// pointed into the console yet, unlike a `SAVE_RAM` buffer the
     /// frontend would fill after `retro_load_game`.
     ///
     /// The flag says whether the file may be written. Not one that is there and
     /// could not be read (v3.8.2): no save and a save out of reach are different
-    /// things, and the first flush would have replaced the player's.
+    /// things, and the first flush would have replaced the player's. Nor a
+    /// damaged one of which no copy could be made.
     fn restore_fds_disk(
         &self,
         pristine: Nes,
@@ -1854,7 +1890,7 @@ impl RustyNesLibretro {
             );
             return (pristine, false);
         };
-        let saved = match std::fs::read(path) {
+        let saved = match read_disk_save(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (pristine, true),
             Err(e) => {
@@ -1878,14 +1914,22 @@ impl RustyNesLibretro {
                 (nes, true)
             }
             Err(e) => {
+                let copy = set_aside(path, &saved);
+                let then = match &copy {
+                    Ok(copy) => format!("A copy is kept as {}", copy.display()),
+                    Err(e) => format!(
+                        "No copy could be kept ({e}), so it is left as it is, and this \
+                         session's disk saves will not be kept"
+                    ),
+                };
                 self.log(
                     retro_log_level::RETRO_LOG_ERROR,
                     &format!(
-                        "the disk save {} is unreadable ({e:?}); booting the original disk",
+                        "the disk save {} is damaged ({e:?}); booting the original disk. {then}",
                         path.display()
                     ),
                 );
-                (pristine, true)
+                (pristine, copy.is_ok())
             }
         }
     }
@@ -1930,6 +1974,35 @@ impl RustyNesLibretro {
         }
     }
 
+    /// [`Self::persist_fds_disk`] for a game that goes: a write it left half done
+    /// is said to be lost (v3.8.2), which the drive says only when it stops.
+    fn persist_last_fds_disk(&mut self) {
+        if self.fds_save_path.is_some() {
+            // Guarded as the read in `persist_fds_disk` is, for the same callers.
+            let nes = self.nes.as_mut();
+            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                nes.and_then(Nes::take_last_disk_save_refusal)
+            }));
+            if refusal.is_err() {
+                self.log(
+                    retro_log_level::RETRO_LOG_ERROR,
+                    "could not ask whether the game's last disk write was saved",
+                );
+            }
+            self.log_disk_refusal(refusal.ok().flatten());
+        }
+        self.persist_fds_disk();
+    }
+
+    fn log_disk_refusal(&self, refusal: Option<&'static str>) {
+        if let Some(why) = refusal {
+            self.log(
+                retro_log_level::RETRO_LOG_WARN,
+                &format!("the last disk write was not saved: {why}"),
+            );
+        }
+    }
+
     /// Once a frame: write the FDS disk [`FDS_FLUSH_FRAMES`] frames after
     /// the game first dirties it, so a save survives a crash or a frontend
     /// that never unloads, without writing the file on every frame of a
@@ -1939,12 +2012,7 @@ impl RustyNesLibretro {
             return;
         }
         let refusal = self.nes.as_mut().and_then(Nes::take_disk_save_refusal);
-        if let Some(why) = refusal {
-            self.log(
-                retro_log_level::RETRO_LOG_WARN,
-                &format!("the last disk write was not saved: {why}"),
-            );
-        }
+        self.log_disk_refusal(refusal);
         let dirty = self.nes.as_ref().is_some_and(Nes::disk_is_dirty);
         if !dirty {
             self.fds_flush_countdown = 0;
@@ -2102,6 +2170,7 @@ impl RustyNesLibretro {
         let options = self.options;
         let dip_base = self.vs_dip_base[0];
         let correction_base = self.correction_base;
+        let mirroring_base = self.mirroring_base;
         let b34 = four_score.then(|| (joypad_to_buttons(ctx, 2), joypad_to_buttons(ctx, 3)));
         // Which ports the frontend has set to a lightgun, captured before the
         // mutable borrow of `self.nes` below.
@@ -2119,7 +2188,7 @@ impl RustyNesLibretro {
             let Some(nes) = self.nes.as_mut() else {
                 return;
             };
-            apply_console_options(nes, options, dip_base, correction_base);
+            apply_console_options(nes, options, dip_base, correction_base, mirroring_base);
             if let Some(frame) = vs {
                 VsPanel::apply_single(frame, nes);
             }
@@ -2345,6 +2414,77 @@ fn write_file_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
         }
     }
     Ok(())
+}
+
+/// The largest disk save read: the phones' bound, and far above any disk
+/// (a side is 65,500 bytes).
+const MAX_DISK_SAVE: u64 = 16 * 1024 * 1024;
+
+/// Read a disk save, refusing what is no regular file (opening a FIFO waits for
+/// a writer, for ever) and more than [`MAX_DISK_SAVE`] bytes, whatever the
+/// metadata said (v3.8.2). Either is an error like any other here: the save is
+/// left alone.
+fn read_disk_save(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_DISK_SAVE + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_DISK_SAVE {
+        return Err(std::io::Error::other("too large for a disk"));
+    }
+    Ok(bytes)
+}
+
+/// The copies [`set_aside`] keeps of one save.
+const SET_ASIDE_COPIES: u32 = 9;
+
+/// Keep `bytes`, the content of a save that did not parse, beside `path`
+/// before the save is written over (v3.8.2). Returns the copy.
+///
+/// `<path>.corrupt.bak`, the desktop's name for it, then `.corrupt.2.bak` and
+/// on: a later damaged save must not cost an earlier copy, which may be the one
+/// worth repairing. The same bytes are kept once, so opening the game again
+/// adds nothing. In the directory of the save itself, the only one the core
+/// writes in.
+///
+/// # Errors
+///
+/// The copy could not be written, or every name is taken; the file at `path`
+/// must then not be written.
+fn set_aside(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    let mut free = None;
+    for n in 1..=SET_ASIDE_COPIES {
+        let mut copy = path.as_os_str().to_owned();
+        copy.push(match n {
+            1 => ".corrupt.bak".to_owned(),
+            n => format!(".corrupt.{n}.bak"),
+        });
+        let copy = std::path::PathBuf::from(copy);
+        match std::fs::symlink_metadata(&copy) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                free.get_or_insert(copy);
+            }
+            Err(e) => return Err(e),
+            // A link to the save itself would go with it: not a copy.
+            Ok(meta)
+                if meta.is_file()
+                    && meta.len() == bytes.len() as u64
+                    && std::fs::read(&copy).is_ok_and(|kept| kept == bytes) =>
+            {
+                return Ok(copy);
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Some(copy) = free {
+        write_file_atomically(&copy, bytes)?;
+        return Ok(copy);
+    }
+    Err(std::io::Error::other("every name for a copy is taken"))
 }
 
 /// Hand the frontend the disk-control interface: the extended one (with
@@ -3119,7 +3259,7 @@ impl Core for RustyNesLibretro {
         self.withdraw_memory_maps(cb);
         // A frontend that skips `retro_unload_game` still keeps the disk's
         // saves.
-        self.persist_fds_disk();
+        self.persist_last_fds_disk();
         self.fds_save_path = None;
         self.nes = None;
         self.dual = None;
@@ -3173,7 +3313,7 @@ impl Core for RustyNesLibretro {
         // Write the FDS disk's in-game saves before the console goes
         // (libretro re-audit NL-03). Before v2.9.0 nothing did, and a disk
         // save was lost when the game closed.
-        self.persist_fds_disk();
+        self.persist_last_fds_disk();
         self.fds_save_path = None;
         self.nes = None;
         self.dual = None;
@@ -3466,6 +3606,7 @@ retro_core!(RustyNesLibretro {
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],
     correction_base: false,
+    mirroring_base: None,
     vs_descriptors: false,
     genie_cheats: BTreeMap::new(),
 });
@@ -4137,12 +4278,48 @@ mod tests {
             mmc5a: true,
             ..options::OptionValues::STOCK
         };
-        apply_console_options(&mut nes, on, 0, false);
+        apply_console_options(&mut nes, on, 0, false, None);
         assert!(nes.dmc_unexpected_reload());
         assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5A);
-        apply_console_options(&mut nes, options::OptionValues::STOCK, 0, false);
+        apply_console_options(&mut nes, options::OptionValues::STOCK, 0, false, None);
         assert!(!nes.dmc_unexpected_reload());
         assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5);
+    }
+
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`) — the four-screen option reaches a
+    /// board that takes it, whatever its header says, and gives back the
+    /// database's correction (or none) when it is taken off.
+    #[test]
+    fn the_four_screen_option_is_applied_and_taken_back() {
+        let four = options::OptionValues {
+            four_screens: true,
+            ..options::OptionValues::STOCK
+        };
+        let stock = options::OptionValues::STOCK;
+        let nestest = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+        let mut nes = Nes::from_rom(nestest).expect("parses");
+        for base in [None, Some(Mirroring::Vertical)] {
+            nes.set_mirroring_override(base);
+            apply_console_options(&mut nes, stock, 0, false, base);
+            assert_eq!(nes.mirroring_override(), base, "off: as at load");
+            for _ in 0..2 {
+                apply_console_options(&mut nes, four, 0, false, base);
+                assert_eq!(nes.mirroring_override(), Some(Mirroring::FourScreen));
+            }
+            apply_console_options(&mut nes, stock, 0, false, base);
+            assert_eq!(nes.mirroring_override(), base, "off again");
+        }
+        // The MMC5 has nametables of its own and a Vs. console has four screens
+        // whatever the cartridge says: neither gets the override.
+        let mut mmc5 = nestest.to_vec();
+        mmc5[6] = (mmc5[6] & 0x0F) | 0x50;
+        let mut vs = nestest.to_vec();
+        vs[7] |= 0x01;
+        for (rom, what) in [(mmc5, "MMC5"), (vs, "Vs.")] {
+            let mut nes = Nes::from_rom(&rom).expect("parses");
+            apply_console_options(&mut nes, four, 0, false, None);
+            assert_eq!(nes.mirroring_override(), None, "{what}");
+        }
     }
 
     /// The cabinet half: both consoles take the state's multiplier before

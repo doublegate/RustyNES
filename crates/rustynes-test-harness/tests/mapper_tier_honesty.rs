@@ -134,6 +134,13 @@ fn oracle_corpus_uses_no_best_effort_mapper() {
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            // `pending/` holds dumps for boards that are not implemented yet. No
+            // oracle reads it (they look one folder deep, and it has only
+            // folders), so it is no part of the corpus this test speaks for. A
+            // dump moves to its `mapper-NNN-` folder with its board.
+            if path == root.join("pending") {
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|e| e == "nes") {

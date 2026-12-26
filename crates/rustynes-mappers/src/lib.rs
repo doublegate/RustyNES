@@ -366,8 +366,8 @@ pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
 pub use m682_rainbow::Rainbow;
 pub use mapper::{
-    BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
-    load_save_data_exact, mirroring_name,
+    BgSplitState, DiskRefusal, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError,
+    MapperFrameEvents, load_save_data_exact, mirroring_name,
 };
 pub use mmc3_boards::{Board as Mmc3BoardKind, Mmc3Board};
 pub use mmc3_boards_ext::{ExtBoard as Mmc3ExtBoardKind, Mmc3BoardExt};

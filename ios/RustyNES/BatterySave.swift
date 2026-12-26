@@ -117,7 +117,7 @@ final class BatterySaver: @unchecked Sendable {
             try DurableWrite.write(current, to: url)
             last = current
         } catch {
-            NSLog("RustyNES: battery save failed: \(error)")
+            NSLog("%@", "RustyNES: battery save failed: \(error)")
         }
     }
 }

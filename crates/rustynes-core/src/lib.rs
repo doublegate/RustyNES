@@ -138,7 +138,7 @@ pub use nes::{
 pub use rewind::{
     REWIND_DEFAULT_KEYFRAME_PERIOD, REWIND_DEFAULT_MAX_BYTES, RewindError, RewindRing,
 };
-pub use rustynes_mappers::{Barcode, BarcodeError};
+pub use rustynes_mappers::{Barcode, BarcodeError, DiskRefusal};
 pub use rustynes_ppu::{
     OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES,
     OPEN_BUS_DECAY_MAX_NTSC_CYCLES, OPEN_BUS_DECAY_MIN_NTSC_CYCLES, PaletteInit, PpuRevision,

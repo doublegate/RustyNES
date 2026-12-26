@@ -395,6 +395,7 @@ final class AppModel: ObservableObject {
             applyAudioDepth()
             // v3.7.0: the player's correction setting on the new core.
             core.setGameCorrectionsEnabled(gameCorrections)
+            loadFourScreens(core, sha: entry.sha)
             // v3.7.0 (D24 rows 1-2): the widget's last-played game, and the
             // external display's frame source.
             ResumeWidgetStore.publish(name: entry.name, sha: entry.sha)
@@ -442,7 +443,7 @@ final class AppModel: ObservableObject {
         }.value
         let overridesDone = overrides.rekey(from: legacy, to: identity)
         guard files.isComplete, overridesDone else {
-            NSLog("RustyNES: key migration of \(identity) left \(files.pending) file(s) pending; retried on next open")
+            NSLog("%@", "RustyNES: key migration of \(identity) left \(files.pending) file(s) pending; retried on next open")
             return current
         }
         return library.finishMigration(of: identity, from: legacy) ?? current
@@ -499,6 +500,7 @@ final class AppModel: ObservableObject {
         emulator?.shutdown()
         emulator = nil
         currentEntry = nil
+        fourScreens = nil
         ExternalDisplayHub.shared.frameSource = nil
         movieRecording = false
         moviePlaying = false
@@ -939,6 +941,8 @@ final class AppModel: ObservableObject {
               let data = saveStates.read(sha: sha, slot: slot) else { return }
         do {
             try emulator.loadState(data)
+            // A state has the setting it was made with (v3.8.2).
+            showFourScreens(emulator)
         } catch {
             errorMessage = "Load state failed: \(error.localizedDescription)"
         }
@@ -989,14 +993,15 @@ final class AppModel: ObservableObject {
     }
 
     /// Boot the saved disk copy for `sha`, if there is one; keep the pristine
-    /// disk on any failure (logged).
+    /// disk on any failure, and return words for the player.
     ///
     /// v3.8.2: a save that is there and cannot be read is not the same as none.
     /// The game's first disk write would replace it, so it is never written, and
-    /// the returned text says so.
+    /// the returned text says so. A damaged one is copied first, since the game's
+    /// next write replaces it; when no copy can be made it is not written either.
     private func bootSavedDiskIfAny(_ core: EmulatorCore, sha: String) -> String? {
         let url = AppModel.fdsSaveUrl(forSha: sha)
-        fdsSaver.setUnread(sha, false)
+        fdsSaver.setKeepOut(sha, false)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let saved: Data
         do {
@@ -1005,16 +1010,58 @@ final class AppModel: ObservableObject {
             guard size <= 16 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
             saved = try Data(contentsOf: url)
         } catch {
-            NSLog("RustyNES: the disk save cannot be read, and will not be written: \(error)")
-            fdsSaver.setUnread(sha, true)
+            NSLog("%@", "RustyNES: the disk save cannot be read, and will not be written: \(error)")
+            fdsSaver.setKeepOut(sha, true)
             return "The disk save could not be read. It was left untouched and this session will not be saved."
         }
         do {
             try core.bootSavedDisk(saved)
         } catch {
-            NSLog("RustyNES: saved FDS disk not used: \(error)")
+            NSLog("%@", "RustyNES: saved FDS disk not used: \(error)")
+            let start = "The disk save is damaged; the game starts from the original disk"
+            do {
+                try FdsDiskSaver.setAside(saved, of: url)
+                return "\(start) (a copy is kept beside it)."
+            } catch {
+                NSLog("%@", "RustyNES: no copy of the damaged disk save: \(error)")
+                fdsSaver.setKeepOut(sha, true)
+                return "\(start). No copy could be kept, so it was left untouched and this session will not be saved."
+            }
         }
         return nil
+    }
+
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the loaded game's four-screen switch,
+    /// nil when the game takes none. A game's own setting, kept as a list of ROM
+    /// identities: `GameOverrides` holds display settings only, and this changes
+    /// what the console does.
+    @Published private(set) var fourScreens: Bool?
+    private static let fourScreenGamesKey = "fourScreenGames"
+
+    private func loadFourScreens(_ core: EmulatorCore, sha: String) {
+        let games = UserDefaults.standard.stringArray(forKey: Self.fourScreenGamesKey) ?? []
+        if games.contains(sha) { _ = core.setFourScreens(true) }
+        showFourScreens(core)
+    }
+
+    private func showFourScreens(_ core: EmulatorCore) {
+        fourScreens = core.fourScreensAvailable ? core.fourScreens : nil
+    }
+
+    /// Read the switch off the console again, as the settings open: a movie's start
+    /// brings the setting it was made with, as a save state does.
+    func refreshFourScreens() {
+        if let core = emulator { showFourScreens(core) }
+    }
+
+    /// Refused, and nothing changes, while a movie or netplay has the console.
+    func setFourScreens(_ on: Bool) {
+        guard let core = emulator, let sha = currentEntry?.sha, core.setFourScreens(on) else { return }
+        var games = UserDefaults.standard.stringArray(forKey: Self.fourScreenGamesKey) ?? []
+        games.removeAll { $0 == sha }
+        if on { games.append(sha) }
+        UserDefaults.standard.set(games, forKey: Self.fourScreenGamesKey)
+        showFourScreens(core)
     }
 
     /// v3.6.0 (`T-IOS-FDS-PERIODIC`): the FDS disk writer (off the main actor,
@@ -1031,8 +1078,15 @@ final class AppModel: ObservableObject {
     /// clearing after the write discarded a disk write that landed in between
     /// (Cursor on #605, for Android; the same shape here). A write after the
     /// clear sets the flag again; a failed file write is retried (`FdsDiskSaver`).
-    private func flushFdsDiskIfDirty(wait: Bool = true) {
+    ///
+    /// v3.8.2 (`T-FDS-REFUSAL-REPORT`): a write of the game's that is not in the
+    /// image is logged, as the other platforms do; `closing` when the game goes
+    /// with this call, so that one it leaves half done counts as lost too.
+    private func flushFdsDiskIfDirty(wait: Bool = true, closing: Bool = false) {
         guard let core = emulator, let sha = currentEntry?.sha else { return }
+        if let why = core.diskSaveRefusal(closing: closing) {
+            NSLog("%@", "RustyNES: the last FDS disk write was not saved: \(why)")
+        }
         fdsSaver.flush(core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait)
     }
 
@@ -1087,9 +1141,11 @@ final class AppModel: ObservableObject {
         return notice
     }
 
-    /// Write the running game's battery save now, and wait for it.
+    /// Write the running game's saves now, and wait for them, because the game goes
+    /// away with this call: a disk write it leaves half done counts as lost. While
+    /// it goes on (the app in the background), `flushBatteryInBackground`.
     private func flushBatteryNow() {
-        flushFdsDiskIfDirty()
+        flushFdsDiskIfDirty(closing: true)
         guard let saver = battery, let core = emulator else { return }
         saver.flushNow(core.batteryRam())
     }

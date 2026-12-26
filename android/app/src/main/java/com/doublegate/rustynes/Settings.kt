@@ -440,6 +440,10 @@ fun SettingsSheet(
     onEqChange: (FloatArray) -> Unit = {},
     onGameCorrectionsChange: (Boolean) -> Unit = {},
     gameCorrectionListed: Boolean = false,
+    // v3.8.2: the loaded game's four-screen switch, or null when it takes none. The
+    // change returns whether the console took it.
+    fourScreens: Boolean? = null,
+    onFourScreensChange: (Boolean) -> Boolean = { false },
     onOpenCheats: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -590,6 +594,17 @@ fun SettingsSheet(
                 ),
                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
             )
+            // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`, ADR 0031): this game only.
+            fourScreens?.let { initial ->
+                var on by remember(initial) { mutableStateOf(initial) }
+                ToggleRow(stringResource(R.string.settings_four_screens), on) {
+                    if (onFourScreensChange(it)) on = it
+                }
+                Text(
+                    stringResource(R.string.settings_four_screens_hint),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
 
             // v3.7.0 (D24 row 3) — the Game Genie code database (the desktop's
             // catalog, through the bridge) and typed codes.

@@ -1,5 +1,9 @@
 package com.doublegate.rustynes
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,5 +175,124 @@ class PersistenceTest {
         assertTrue(readSavedDisk(f, 2) is SavedBattery.Unusable)
         assertTrue(f.delete() && f.mkdirs())
         assertTrue(readSavedDisk(f, 1L shl 24) is SavedBattery.Unusable)
+    }
+
+    @Test
+    fun two_settings_stored_at_once_are_both_kept() {
+        val f = tmp.root.resolve("game_config.json")
+        val games = (0 until 8).map { "game$it" }
+        val threads = games.map { sha ->
+            Thread { repeat(25) { n -> GameConfig.update(f, sha) { it.put("filter", n) } } }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        val all = org.json.JSONObject(f.readText())
+        games.forEach { assertEquals(it, 24, all.optJSONObject(it)?.optInt("filter")) }
+    }
+
+    @Test
+    fun a_setting_that_cannot_be_stored_says_so() {
+        val f = tmp.root.resolve("game_config.json")
+        assertTrue(GameConfig.update(f, "a") { it.put("fourScreens", true) })
+        assertTrue(f.delete() && f.mkdirs())
+        assertFalse(GameConfig.update(f, "a") { it.remove("fourScreens") })
+    }
+
+    @Test
+    fun settings_are_stored_in_the_order_they_were_made() {
+        val f = tmp.root.resolve("game_config.json")
+        runBlocking {
+            repeat(200) { n ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(GameConfig.storing) { GameConfig.update(f, "a") { it.put("filter", n) } }
+                }
+            }
+        }
+        assertEquals(199, org.json.JSONObject(f.readText()).getJSONObject("a").getInt("filter"))
+    }
+
+    @Test
+    fun a_damaged_settings_file_is_copied_before_it_is_replaced() {
+        val f = tmp.root.resolve("game_config.json")
+        val copy = f.resolveSibling("game_config.json.corrupt.bak")
+        f.writeText("{\"b\":{\"filter\":3}")
+        assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertEquals("{\"b\":{\"filter\":3}", copy.readText())
+        assertTrue(org.json.JSONObject(f.readText()).has("a"))
+
+        // An empty file holds nothing to copy.
+        f.writeText("")
+        assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertFalse(f.resolveSibling("game_config.json.corrupt.2.bak").exists())
+
+        // The copy is the file's bytes, also where they are no text.
+        val torn = byteArrayOf(0x7B, 0xFF.toByte(), 0xC3.toByte(), 0x28)
+        f.writeBytes(torn)
+        assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertArrayEquals(torn, f.resolveSibling("game_config.json.corrupt.2.bak").readBytes())
+        assertTrue(f.resolveSibling("game_config.json.corrupt.2.bak").delete())
+
+        // Nowhere to put a copy: the file stays, and the setting is not stored.
+        assertTrue(copy.delete() && copy.mkdirs())
+        (2..9).forEach { assertTrue(f.resolveSibling("game_config.json.corrupt.$it.bak").mkdirs()) }
+        f.writeText("no JSON")
+        assertFalse(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertEquals("no JSON", f.readText())
+    }
+
+    @Test
+    fun a_damaged_disk_save_is_copied_before_it_may_be_replaced() {
+        val f = tmp.root.resolve("fds-saves/abc.fds.sav")
+        fun restore() = restoreSavedDisk(f, 1L shl 24) { require(it.size > 7) { "not a disk" } }
+        assertEquals(RestoredDisk(null, mayWrite = true), restore())
+
+        // The same bytes are kept once, however often the game is opened.
+        writeAtomic(f, byteArrayOf(1))
+        repeat(2) {
+            val r = restore()
+            assertTrue(r.mayWrite)
+            assertTrue(r.notice!!.contains("a copy is kept"))
+            assertEquals("not a disk", r.why?.message)
+        }
+        val first = f.resolveSibling("abc.fds.sav.corrupt.bak")
+        val second = f.resolveSibling("abc.fds.sav.corrupt.2.bak")
+        assertArrayEquals(byteArrayOf(1), first.readBytes())
+        assertArrayEquals(byteArrayOf(1), f.readBytes())
+        assertFalse(second.exists())
+
+        // Another damaged save does not cost the first copy.
+        writeAtomic(f, byteArrayOf(2))
+        assertTrue(restore().mayWrite)
+        assertArrayEquals(byteArrayOf(1), first.readBytes())
+        assertArrayEquals(byteArrayOf(2), second.readBytes())
+
+        // Kept under a later name already: the first being free makes no second copy.
+        assertTrue(first.delete())
+        assertTrue(restore().mayWrite)
+        assertFalse(first.exists())
+        // A link to the save under a copy's name would go with it.
+        java.nio.file.Files.createSymbolicLink(first.toPath(), f.toPath())
+        assertTrue(second.delete())
+        assertTrue(restore().mayWrite)
+        assertArrayEquals(byteArrayOf(2), second.readBytes())
+        // A link to nothing is taken too, and not replaced.
+        assertTrue(first.delete() && second.delete())
+        java.nio.file.Files.createSymbolicLink(first.toPath(), tmp.root.resolve("gone").toPath())
+        assertTrue(restore().mayWrite)
+        assertTrue(java.nio.file.Files.isSymbolicLink(first.toPath()))
+        assertArrayEquals(byteArrayOf(2), second.readBytes())
+        assertTrue(first.delete() && first.mkdirs())
+
+        // Nowhere to put a copy: the file must not be written.
+        (3..9).forEach { assertTrue(f.resolveSibling("abc.fds.sav.corrupt.$it.bak").mkdirs()) }
+        writeAtomic(f, byteArrayOf(3))
+        val refused = restore()
+        assertFalse(refused.mayWrite)
+        assertTrue(refused.notice!!.contains("will not be saved"))
+        assertArrayEquals(byteArrayOf(3), f.readBytes())
+
+        // A good save boots and says nothing.
+        writeAtomic(f, ByteArray(8))
+        assertEquals(RestoredDisk(null, mayWrite = true), restore())
     }
 }

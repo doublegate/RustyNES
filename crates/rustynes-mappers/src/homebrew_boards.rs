@@ -182,15 +182,6 @@ impl Mapper for Inl31 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[addr as usize],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -375,15 +366,6 @@ impl Mapper for MagicFloor218 {
 
     fn cpu_write(&mut self, _addr: u16, _value: u8) {}
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.ciram[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.ciram[self.nt_offset(addr)],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -537,15 +519,6 @@ impl Mapper for Cufrom29 {
         if (0x8000..=0xFFFF).contains(&addr) {
             self.chr_bank = value & 0x03;
             self.prg_bank = (value >> 2) & 0x07;
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
         }
     }
 
@@ -775,15 +748,6 @@ impl Mapper for Gtrom111 {
             if self.chip.write(&mut self.flash, a, value) {
                 self.dirty = true;
             }
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.nt_ram[self.nt_offset(addr)],
-            _ => 0,
         }
     }
 
@@ -1101,15 +1065,6 @@ impl Mapper for Action53M28 {
                 _ => self.outer_prg = value,
             },
             _ => {}
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.current_mirroring())],
-            _ => 0,
         }
     }
 
@@ -1550,15 +1505,6 @@ impl Mapper for Unrom512M30 {
             // Submapper 0 w/o battery or submapper 2: the latch responds to the
             // whole $8000-$FFFF range, with bus conflicts.
             self.write_latch(addr, value);
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.current_mirroring())],
-            _ => 0,
         }
     }
 

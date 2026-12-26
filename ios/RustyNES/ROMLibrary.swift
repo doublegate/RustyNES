@@ -254,7 +254,7 @@ final class ROMLibrary: ObservableObject {
         do {
             try fileManager.removeItem(at: url)
         } catch {
-            NSLog("RustyNES: could not remove the pre-v2.9.9 ROM copy \(legacy): \(error)")
+            NSLog("%@", "RustyNES: could not remove the pre-v2.9.9 ROM copy \(legacy): \(error)")
         }
     }
 
@@ -300,7 +300,7 @@ final class ROMLibrary: ObservableObject {
             try DurableWrite.write(data, to: indexURL)
             return true
         } catch {
-            NSLog("RustyNES: library index not saved: \(error)")
+            NSLog("%@", "RustyNES: library index not saved: \(error)")
             return false
         }
     }

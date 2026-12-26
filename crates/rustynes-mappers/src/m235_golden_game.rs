@@ -165,15 +165,6 @@ impl Mapper for GoldenGame235 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[usize::from(addr)],
-            0x2000..=0x3EFF => self.vram[self.nt_offset(addr)],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
