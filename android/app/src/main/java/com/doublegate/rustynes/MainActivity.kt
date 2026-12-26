@@ -1642,6 +1642,8 @@ private fun EmulatorScreen(
                     // the same game reads it back with at most the frames run
                     // during this preparation missing, not up to a second's worth.
                     emulator.flushBattery(context)
+                    // And let a setting still in the queue arrive in the file.
+                    withContext(GameConfig.storing) {}
                     prepareRom(context, read(), uri, name(), settings.raEnabled, settings.raHardcore)
                 }
                 status = publishRom(context, scope, emulator, prepared, settings)

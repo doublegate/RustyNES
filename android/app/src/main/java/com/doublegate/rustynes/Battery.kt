@@ -101,8 +101,9 @@ internal fun setAside(file: File, bytes: ByteArray) {
             runCatching { copy.readBytes() }.getOrNull()?.contentEquals(bytes) == true
     }
     if (names.any(kept)) return
-    // A link is a name taken, wherever it leads.
-    val free = names.firstOrNull { !Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+    // A link is a name taken, wherever it leads. `notExists`, which is false when it
+    // cannot be told: something may be there, and the copy would replace it.
+    val free = names.firstOrNull { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
         ?: throw java.io.IOException("every name for a copy is taken")
     writeAtomic(free, bytes)
 }

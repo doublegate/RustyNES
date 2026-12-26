@@ -355,11 +355,13 @@ impl NesController {
     /// options, which both record this one.
     pub fn set_four_screens(&self, on: bool) -> bool {
         let mut g = self.lock();
-        if four_screens(&g) == on {
-            return true;
-        }
+        // First, and also for what the console does already: the host stores what is
+        // applied, and the console's own setting is not in it now.
         if movie_owns_timeline(&g) || netplay_owns_timeline(&g) || !four_screens_available(&g) {
             return false;
+        }
+        if four_screens(&g) == on {
+            return true;
         }
         if on {
             let four = Some(Mirroring::FourScreen);
@@ -694,6 +696,10 @@ mod tests {
         let _ = ctrl.movie_stop_recording();
         assert!(ctrl.set_four_screens(false) && !ctrl.four_screens());
         assert_eq!(live(), before, "the database's correction again");
+        // Nor when it asks for what the movie has: the host would store it.
+        ctrl.movie_record_from_power_on();
+        assert!(!ctrl.set_four_screens(false), "off, but the movie's");
+        let _ = ctrl.movie_stop_recording();
 
         // A state brings its own setting, and the switch follows it, both ways.
         assert!(ctrl.set_four_screens(true));
@@ -721,6 +727,7 @@ mod tests {
             let before = ctrl.lock().nes.mirroring_override();
             assert!(!ctrl.four_screens_available(), "{at} {bits:#x}");
             assert!(!ctrl.set_four_screens(true), "{at} {bits:#x}");
+            assert!(!ctrl.set_four_screens(false), "{at} {bits:#x}");
             assert!(!ctrl.four_screens());
             assert_eq!(ctrl.lock().nes.mirroring_override(), before);
         }

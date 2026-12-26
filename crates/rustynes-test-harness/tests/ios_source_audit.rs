@@ -318,7 +318,12 @@ fn a_damaged_fds_save_is_copied_or_left_alone() {
         aside.contains("== .typeRegular"),
         "a link is no copy: {aside}"
     );
-    let free = at(aside, "names.first(where: {", "setAside");
+    let free = at(aside, "names.first(where: isFree)", "setAside");
+    // A name is free only when the system says that nothing is there.
+    let is_free = body(&saver, "func isFree(_ url: URL) -> Bool {", "\n    }\n");
+    let missing = "return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile";
+    at(is_free, missing, "isFree");
+    assert_eq!(is_free.matches("return false").count(), 2, "{is_free}");
     let give_up = at(aside, "throw NoNameLeft()", "setAside");
     let write = at(aside, "try DurableWrite.write(data, to: free)", "setAside");
     assert!(kept < free && free < give_up && give_up < write, "{aside}");

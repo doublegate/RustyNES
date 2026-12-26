@@ -76,12 +76,23 @@ final class FdsDiskSaver: @unchecked Sendable {
         }
         if kept { return }
         // A link is a name taken, wherever it leads: `fileExists` would follow it.
-        guard let free = names.first(where: {
-            (try? FileManager.default.attributesOfItem(atPath: $0.path)) == nil
-        }) else {
+        guard let free = names.first(where: isFree) else {
             throw NoNameLeft()
         }
         try DurableWrite.write(data, to: free)
+    }
+
+    /// Whether nothing has the name `url`. Only "no such file" says so: after any
+    /// other error something may be there, and the copy would replace it.
+    private static func isFree(_ url: URL) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as CocoaError {
+            return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile
+        } catch {
+            return false
+        }
     }
 
     /// Whether any disk still needs a write that failed.
