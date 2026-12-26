@@ -1,3 +1,10 @@
+// SPDX-FileCopyrightText: 2025-2026 DoubleGate
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The web version's own service worker as it was published up to v3.7.6
+// (crates/rustynes-frontend/web/sw.js at 5109ce5e), for the tests of what a
+// visitor who still has it gets. Not to be brought up to date.
+//
 // v1.7.0 "Forge" beta.5 Workstream H6 — RustyNES PWA service worker.
 //
 // Makes the wasm demo installable + offline-capable. Trunk hashes the
