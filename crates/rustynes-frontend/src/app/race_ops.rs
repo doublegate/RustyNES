@@ -23,7 +23,7 @@ use crate::race::challenge::NOT_WANTED;
 use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, Here, parse_hex64};
 use crate::race::map::{GhostMap, typed_goal};
 use crate::race::store::{self, Kept, KeptRun, RaceStore};
-use crate::race::{GhostRun, GhostState, RaceEnd, RaceResult, RaceSetup};
+use crate::race::{GhostRun, GhostState, Prepared, RaceEnd, RaceResult, RaceSetup};
 use crate::ui_shell::StatusMessage;
 
 /// What a worker thread hands back.
@@ -476,10 +476,19 @@ impl App {
         // A run that has just ended is kept before another takes its place.
         self.race_collect_result();
         let challenge = setup.challenge.is_some();
-        let mut guard = self.emu.lock();
-        let refused = guard.start_race(setup).err();
-        guard.next_frame_time = Some(Instant::now());
-        drop(guard);
+        // What takes long comes before the lock: the consoles, and the game's save, which
+        // `begin_race` then finds written.
+        let refused = match Prepared::new(Arc::new(setup)) {
+            Err(why) => Some(why),
+            Ok(race) => {
+                self.write_battery(true);
+                let mut guard = self.emu.lock();
+                let refused = guard.begin_race(race).err();
+                guard.next_frame_time = Some(Instant::now());
+                drop(guard);
+                refused
+            }
+        };
         if refused.is_none() {
             // As after every other jump of the console: the achievement runtime
             // compares each frame with the one before.

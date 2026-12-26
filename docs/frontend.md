@@ -2374,7 +2374,12 @@ called at four points of `produce_one_frame`. The player's run is an ordinary
 disables run-ahead and rewind. `app/race_ops.rs` acts on the Ghost Race window
 (`debugger/race_panel.rs`) and runs the slow parts (rebuilding a challenge's
 start, the network, replaying a result) on one worker thread. The online half is
-the `race-online` feature. User documentation, the ghost-map format and the
+the `race-online` feature. Whatever takes a console or grows with a recording is done
+before or after the emulator lock, not under it (v3.8.2): `race::Prepared` makes every
+check and builds the ghost, `App::write_battery` writes the save, and only then does
+`EmuCore::begin_race` put the player's console at the start; a run that ends is hashed
+when it is written. While the race waits for its ghost, each turn gives the audio queue a
+frame of silence, so that it does not run dry. User documentation, the ghost-map format and the
 platform table: [`ghost-racing.md`](ghost-racing.md).
 
 **Find my character** (v3.8.2, [ADR 0058](adr/0058-the-player-says-which-character-is-theirs.md)).

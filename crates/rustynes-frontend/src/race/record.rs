@@ -102,8 +102,10 @@ pub struct RunRecord {
     pub epoch: u32,
     /// The `RustyNES` version it was made with.
     pub version: String,
-    /// SHA-256 of the `.rnm` it describes.
-    movie_sha256: [u8; 32],
+    /// SHA-256 of the `.rnm` it describes. `None` for a run that has just ended and is in
+    /// no file yet: it is with its recording, and hashing that, which can be an hour
+    /// long, is not for the frame the race ends in ([`Self::of_file`]).
+    movie_sha256: Option<[u8; 32]>,
     /// The state hash after frames `INTERVAL`, `2 * INTERVAL`, ... and after
     /// the last frame.
     checkpoints: Vec<u64>,
@@ -169,7 +171,7 @@ impl Checkpoints {
             goal,
             epoch: EMULATION_EPOCH,
             version: env!("CARGO_PKG_VERSION").to_string(),
-            movie_sha256: Sha256::digest(movie.serialize()).into(),
+            movie_sha256: None,
             checkpoints: self.0,
             challenge: None,
         }
@@ -177,10 +179,18 @@ impl Checkpoints {
 }
 
 impl RunRecord {
+    /// This record as that of the `.rnm` file `bytes`, which its run is written to.
+    pub(super) fn of_file(&self, bytes: &[u8]) -> Self {
+        Self {
+            movie_sha256: Some(Sha256::digest(bytes).into()),
+            ..self.clone()
+        }
+    }
+
     /// Whether this record describes the `.rnm` file `bytes`.
     #[must_use]
     pub fn describes(&self, bytes: &[u8]) -> bool {
-        self.movie_sha256 == <[u8; 32]>::from(Sha256::digest(bytes))
+        self.movie_sha256 == Some(Sha256::digest(bytes).into())
     }
 
     /// The expected hash after frame `frames`, if there is a checkpoint there.
@@ -233,7 +243,7 @@ impl RunRecord {
             goal: raw.goal,
             epoch: raw.epoch,
             version: raw.version,
-            movie_sha256,
+            movie_sha256: Some(movie_sha256),
             checkpoints: raw
                 .checkpoints
                 .iter()
@@ -255,19 +265,20 @@ impl RunRecord {
     ///
     /// Why it would not read back.
     pub(super) fn to_file(&self, movie: &Movie, bytes: &[u8]) -> Result<String, String> {
-        let text = self.to_toml();
+        let whole = self.of_file(bytes);
+        let text = whole.to_toml();
         if text.len() as u64 > MAX_RECORD_BYTES {
             return Err("the run is too long for its checkpoints".to_string());
         }
         let back = Self::from_toml(&text)?;
-        if back == *self && back.is_of(movie, bytes) {
+        if back == whole && back.is_of(movie, bytes) {
             Ok(text)
         } else {
             Err("its checkpoints are of another run".to_string())
         }
     }
 
-    /// The record as a file.
+    /// The record as a file. One in no file yet ([`Self::of_file`]) is of no recording.
     ///
     /// # Panics
     ///
@@ -280,7 +291,7 @@ impl RunRecord {
             goal: self.goal.clone(),
             epoch: self.epoch,
             version: self.version.clone(),
-            movie_sha256: hex::encode(self.movie_sha256),
+            movie_sha256: hex::encode(self.movie_sha256.unwrap_or_default()),
             interval: interval(),
             checkpoints: self
                 .checkpoints
@@ -302,7 +313,7 @@ impl RunRecord {
             goal: None,
             epoch: movie.epoch,
             version: "3.7.5".to_string(),
-            movie_sha256: Sha256::digest(movie.serialize()).into(),
+            movie_sha256: Some(Sha256::digest(movie.serialize()).into()),
             checkpoints: vec![7; movie.len().div_ceil(interval())],
             challenge: None,
         }
@@ -331,7 +342,7 @@ impl RunRecord {
     pub(super) fn of_epoch(mut self, epoch: u32, movie: &Movie) -> Self {
         self.epoch = epoch;
         self.version = "3.7.5".to_string();
-        self.movie_sha256 = Sha256::digest(movie.serialize()).into();
+        self.movie_sha256 = Some(Sha256::digest(movie.serialize()).into());
         self
     }
 
@@ -353,7 +364,7 @@ mod tests {
             goal: Some("0xH0015=1".into()),
             epoch: 12,
             version: "3.7.5".into(),
-            movie_sha256: [7; 32],
+            movie_sha256: Some([7; 32]),
             checkpoints: (0..u64::from(frames.div_ceil(30))).collect(),
             challenge: None,
         }

@@ -56,6 +56,7 @@ use std::time::Duration;
 use rustynes_core::rustynes_ppu::SpriteOwnerPixel;
 use rustynes_core::{Movie, Nes};
 
+use super::Machine;
 use super::camera::{self, Eye, View};
 use super::map::{GhostMap, RamSample, RamSampler};
 use super::player::{Follower, Sprite};
@@ -401,12 +402,12 @@ pub(super) struct Ghost {
 }
 
 impl Ghost {
-    /// Build a console from `rom`, put it at `movie`'s start and set it going.
-    /// `board` is asked about it first.
+    /// Build a console from `rom`, put it at `movie`'s start and set it going. Returns
+    /// what it is a console of too.
     ///
     /// # Errors
     ///
-    /// The image does not load, `board` refuses, whatever `Movie::seek_to_start`
+    /// The image does not load, whatever `Movie::seek_to_start`
     /// refuses other than the epoch (another ROM, region or board, or a start
     /// state this version cannot load), or there is no thread to be had.
     pub(super) fn new(
@@ -414,10 +415,9 @@ impl Ghost {
         movie: Arc<Movie>,
         record: Option<Arc<RunRecord>>,
         map: Arc<GhostMap>,
-        board: impl FnOnce(&Nes) -> Result<(), String>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Machine, Self), String> {
         let console = Console::new(rom, movie, record, map)?;
-        board(&console.nes)?;
+        let machine = Machine::of(&console.nes);
         let (send, blocks) = sync_channel(BLOCKS_AHEAD);
         let (spares, used) = channel();
         #[cfg(test)]
@@ -434,7 +434,7 @@ impl Ghost {
                 console.work(&send, &used, real_time);
             })
             .map_err(|e| format!("the ghost could not be started: {e}"))?;
-        Ok(Self::over(blocks, spares, gone))
+        Ok((machine, Self::over(blocks, spares, gone)))
     }
 
     /// The race's end of a queue.
@@ -673,7 +673,7 @@ mod tests {
             rustynes_core::MovieRecorder::power_on(&Nes::from_rom(&rom).expect("loads")).finish();
         movie.frames = vec![rustynes_core::FrameInput::default(); 60];
         let map = Arc::new(GhostMap::fallback());
-        let mut ghost = Ghost::new(&rom, Arc::new(movie), None, map, |_| Ok(())).expect("stands");
+        let (_, mut ghost) = Ghost::new(&rom, Arc::new(movie), None, map).expect("stands");
         for n in 0..good {
             assert_eq!(ghost.step(), Step::Shown, "{n} of {good}");
         }
@@ -783,7 +783,7 @@ mod tests {
         let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
         movie.frames = vec![rustynes_core::FrameInput::default(); 100 * interval()];
         let map = Arc::new(GhostMap::fallback());
-        let ghost = Ghost::new(&rom, Arc::new(movie), None, map, |_| Ok(())).expect("starts");
+        let (_, ghost) = Ghost::new(&rom, Arc::new(movie), None, map).expect("starts");
         let ended = ghost.worker_has_ended();
         assert!(!ended(), "it waits for room in its queue");
         drop(ghost);
@@ -854,8 +854,8 @@ mod tests {
             };
             assert_eq!((want.len(), end), (movie.len(), End::Over));
             assert!(want.iter().filter(|f| !f.overlay.pixels.is_empty()).count() > 100);
-            let mut ghost =
-                Ghost::new(&rom, movie.clone(), record, map.clone(), |_| Ok(())).expect("stands");
+            let (_, mut ghost) =
+                Ghost::new(&rom, movie.clone(), record, map.clone()).expect("stands");
             for (n, want) in want.iter().enumerate() {
                 assert_eq!(ghost.step(), Step::Shown);
                 assert!(ghost.now.as_ref() == Some(want), "frame {n}");

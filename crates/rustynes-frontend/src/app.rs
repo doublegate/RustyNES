@@ -3397,7 +3397,13 @@ impl App {
     /// long as the disk took (review on #551).
     #[cfg(not(target_arch = "wasm32"))]
     fn flush_battery(&mut self) {
-        let Some(write) = self.emu.lock().battery_due_write() else {
+        self.write_battery(false);
+    }
+
+    /// The write that is due, or with `now` any there is.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_battery(&mut self, now: bool) {
+        let Some(write) = self.emu.lock().battery_due_write(now) else {
             return;
         };
         let result = write.write();

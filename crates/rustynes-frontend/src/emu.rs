@@ -2339,6 +2339,18 @@ impl EmuCore {
         self.set_hd_capture(true);
     }
 
+    /// The samples of one frame, all of them silent, for a turn that runs none.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn push_silent_frame(&mut self, audio: &mut dyn crate::audio::AudioSink) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few thousand
+        let samples =
+            (f64::from(audio.sample_rate()) * self.frame_duration.as_secs_f64()).round() as usize;
+        self.audio_buf
+            .resize(self.audio_buf.len().max(samples), 0.0);
+        self.audio_buf[..samples].fill(0.0);
+        audio.push_samples(&self.audio_buf[..samples]);
+    }
+
     /// v3.8.0 — for a frame advance, which is one frame of the game: a ghost's
     /// head start is run first, all of it, rather than a step of it in its place.
     #[cfg_attr(
@@ -2478,6 +2490,11 @@ impl EmuCore {
         {
             self.race_held_frame = self.race.get_ready(&mut self.present_fb);
             if self.race_held_frame {
+                // v3.8.2 — a frame of silence in its place, or the queue runs dry before
+                // the race begins: it holds about 60 ms, and the ghost takes 160.
+                if let Some(audio) = sinks.audio.as_mut() {
+                    self.push_silent_frame(&mut **audio);
+                }
                 return fx;
             }
         }
@@ -3416,12 +3433,12 @@ impl EmuCore {
 
     /// v2.7.3 (FE-01) — the periodic battery write that is due, if any, as a
     /// copy that can be written with the emulator lock released. Compares only
-    /// every [`crate::battery_save::CHECK_PERIOD_FRAMES`] calls. Report the
-    /// outcome with [`Self::battery_written`].
+    /// every [`crate::battery_save::CHECK_PERIOD_FRAMES`] calls, or, with `now`, at this
+    /// one. Report the outcome with [`Self::battery_written`].
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn battery_due_write(&mut self) -> Option<crate::battery_save::BatteryWrite> {
+    pub fn battery_due_write(&mut self, now: bool) -> Option<crate::battery_save::BatteryWrite> {
         let (save, nes) = (self.battery.as_mut()?, self.nes.as_mut()?);
-        save.due_write(nes, false)
+        save.due_write(nes, now)
     }
 
     /// v2.7.3 (FE-01) — record a write taken by [`Self::battery_due_write`].
@@ -3581,13 +3598,25 @@ impl EmuCore {
         if let Some(why) = self.race_start_refusal() {
             return Err(why.to_string());
         }
+        self.begin_race(crate::race::Prepared::new(std::sync::Arc::new(setup))?)
+    }
+
+    /// v3.8.2 — [`Self::start_race`] for one that is ready. The app gets it ready before
+    /// it takes the emulator lock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_race`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn begin_race(&mut self, race: crate::race::Prepared) -> Result<(), String> {
+        if let Some(why) = self.race_start_refusal() {
+            return Err(why.to_string());
+        }
         let mut result = Err(SAVE_UNWRITTEN.to_string());
         let began = self.start_sandboxed_session(|emu| {
             emu.sync_idle_player_options();
             result = match emu.nes.as_mut() {
-                Some(nes) => emu
-                    .race
-                    .start(nes, &mut emu.movie, std::sync::Arc::new(setup)),
+                Some(nes) => emu.race.begin(nes, &mut emu.movie, race),
                 None => Err("no cartridge game is loaded".to_string()),
             };
             result.is_ok()
@@ -6119,7 +6148,7 @@ pub(crate) mod tests {
         );
         for _ in 0..crate::battery_save::CHECK_PERIOD_FRAMES * 2 {
             assert!(
-                core.battery_due_write().is_none(),
+                core.battery_due_write(false).is_none(),
                 "nothing may reach the .sav"
             );
         }
@@ -6203,7 +6232,7 @@ pub(crate) mod tests {
         core.tas_session_active = true;
         assert!(!core.power_cycle_console(false), "TAStudio has it");
         core.tas_session_active = false;
-        assert!(core.saving_is_off() && core.battery_due_write().is_none());
+        assert!(core.saving_is_off() && core.battery_due_write(false).is_none());
         assert_eq!(live(&core), 0x11, "a cycle keeps the RAM it finds");
         assert_ne!(core.nes.as_ref().unwrap().rewind_len(), 0, "fixture");
 

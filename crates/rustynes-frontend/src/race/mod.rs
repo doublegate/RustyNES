@@ -73,7 +73,7 @@
 //! | Event while racing | Outcome | Where |
 //! |---|---|---|
 //! | Movie played or imported, branch, netplay, `TAStudio` | Refused; the race goes on | `EmuCore::session_refusal`, `EmuCore::recording_refusal` |
-//! | Another race that cannot start, or a save that cannot be written | Refused; the race goes on | [`RaceHost::start`], `EmuCore::start_race` |
+//! | Another race that cannot start, or a save that cannot be written | Refused; the race goes on | [`Prepared::new`], [`RaceHost::begin`], `EmuCore::start_race` |
 //! | Another race that starts (Restart included) | Replaced: the unfinished run is dropped, as asked | [`RaceHost::start`] |
 //! | End run, the goal, the limit, hardcore mode | Kept as the last run | [`RaceHost::stop`], [`RaceHost::cut_short`] |
 //! | Reset, power cycle, loaded state, breakpoint in a frame | Kept up to the last checkpoint | `RaceHost::leave` |
@@ -122,8 +122,6 @@ use ghost::{Ghost, Ready, Step};
 use map::{GhostMap, RamSampler};
 use record::{Checkpoints, RunRecord, interval};
 
-/// Throw away the samples `nes` has buffered, reusing `sink`.
-/// (`drain_audio_into` keeps what does not fit, hence the loop.)
 /// Ask for a priority just below the emulation thread's for the calling thread. The
 /// ghost has to be made as reliably as the game it is raced against; without this a
 /// busy machine starves it first. It works without a pause until its queue is full,
@@ -139,6 +137,8 @@ fn raise_priority() -> bool {
     false
 }
 
+/// Throw away the samples `nes` has buffered, reusing `sink`.
+/// (`drain_audio_into` keeps what does not fit, hence the loop.)
 fn discard_audio(nes: &mut Nes, sink: &mut Vec<f32>) {
     sink.resize(4096, 0.0);
     while nes.drain_audio_into(sink) == sink.len() {}
@@ -207,24 +207,41 @@ fn starts_at(movie: &Movie, start: &Movie) -> bool {
     own == *start
 }
 
-/// Whether two consoles were built as the same machine. Both are built from the
-/// image as the app loaded it, header corrections included, so this holds unless
-/// some way of loading a game forgets that; then the race is refused rather than
-/// run on two different boards.
-fn same_board(player: &Nes, other: &Nes) -> Result<(), String> {
-    let board = |n| BoardDescription::capture(n);
-    let differs = if player.rom_sha256() != other.rom_sha256() {
-        Some("another ROM")
-    } else if player.region() != other.region() {
-        Some("region")
-    } else {
-        board(player).first_difference(&board(other))
-    };
-    differs.map_or(Ok(()), |what| {
-        Err(format!(
-            "the ghost's console would not be the same machine as yours ({what})"
-        ))
-    })
+/// What a console was built as.
+#[derive(Clone, Copy, Debug)]
+struct Machine {
+    rom_sha256: [u8; 32],
+    region: rustynes_core::Region,
+    board: BoardDescription,
+}
+
+impl Machine {
+    fn of(nes: &Nes) -> Self {
+        Self {
+            rom_sha256: *nes.rom_sha256(),
+            region: nes.region(),
+            board: BoardDescription::capture(nes),
+        }
+    }
+
+    /// Whether the player's console was built as this one. Both are built from the
+    /// image as the app loaded it, header corrections included, so this holds unless
+    /// some way of loading a game forgets that; then the race is refused rather than
+    /// run on two different boards.
+    fn same_as(&self, player: &Self) -> Result<(), String> {
+        let differs = if player.rom_sha256 != self.rom_sha256 {
+            Some("another ROM")
+        } else if player.region != self.region {
+            Some("region")
+        } else {
+            player.board.first_difference(&self.board)
+        };
+        differs.map_or(Ok(()), |what| {
+            Err(format!(
+                "the ghost's console would not be the same machine as yours ({what})"
+            ))
+        })
+    }
 }
 
 /// Everything needed to start a race, kept so it can be started again.
@@ -400,6 +417,73 @@ impl RaceSetup {
         // What the player accepted was the last one.
         self.accept_unchecked = false;
         Ok(self)
+    }
+}
+
+/// A race that can begin: everything about it is checked, and its ghost is at work.
+///
+/// All that takes a console or a replay happens here, before anybody holds
+/// the emulator, because the game, its sound and the window wait for whoever does.
+pub struct Prepared {
+    setup: Arc<RaceSetup>,
+    goal: Option<GoalClock>,
+    ghost: Option<Ghost>,
+    ghost_state: GhostState,
+    /// What the ghost's console is, or one that tried the start for a race without.
+    machine: Machine,
+}
+
+impl Prepared {
+    /// Make every check the player's console would, on another, so that a refusal
+    /// leaves the player's game running.
+    ///
+    /// # Errors
+    ///
+    /// The reason the race cannot start.
+    pub fn new(setup: Arc<RaceSetup>) -> Result<Self, String> {
+        // A recording always runs at stock timing, so it could not keep step
+        // with a movie that does not.
+        if setup.start.options.extra_scanlines != 0 {
+            return Err("that run was made with extra scanlines, so it cannot be raced".into());
+        }
+        let goal = setup.goal.as_deref().map(GoalClock::new).transpose()?;
+        let (machine, ghost, ghost_state) = match &setup.ghost {
+            None => {
+                let mut other = crate::hdpack_off::console(Nes::from_rom(&setup.rom))
+                    .map_err(|e| e.to_string())?;
+                setup
+                    .start
+                    .seek_to_start(&mut other)
+                    .map_err(|e| e.to_string())?;
+                (Machine::of(&other), None, GhostState::Off)
+            }
+            Some(g) if !starts_at(&g.movie, &setup.start) => {
+                return Err("that run starts somewhere else".to_string());
+            }
+            Some(g) if g.movie.is_empty() => return Err("that run has no frames".to_string()),
+            Some(g) if g.is_uncheckable() && !setup.accept_unchecked => {
+                return Err(UNCHECKED_NOTICE.to_string());
+            }
+            Some(g) => {
+                let (movie, record) = (Arc::clone(&g.movie), g.record.clone());
+                let state = if g.is_uncheckable() {
+                    GhostState::Unchecked
+                } else {
+                    GhostState::Racing
+                };
+                replayable(&movie)?;
+                let map = Arc::clone(&setup.map);
+                let (machine, ghost) = Ghost::new(&setup.rom, movie, record, map)?;
+                (machine, Some(ghost), state)
+            }
+        };
+        Ok(Self {
+            setup,
+            goal,
+            ghost,
+            ghost_state,
+            machine,
+        })
     }
 }
 
@@ -611,6 +695,9 @@ impl RaceHost {
     /// Start a race: put the player's console at the start, begin recording,
     /// and stand the ghost beside it. A race already running is abandoned.
     ///
+    /// [`Prepared::new`] and [`Self::begin`] in one, for a caller that keeps nobody
+    /// waiting.
+    ///
     /// # Errors
     ///
     /// The reason it cannot start. The console, any movie and a race already
@@ -621,50 +708,31 @@ impl RaceHost {
         movie: &mut MovieUi,
         setup: Arc<RaceSetup>,
     ) -> Result<(), String> {
+        self.begin(nes, movie, Prepared::new(setup)?)
+    }
+
+    /// Start the race that is ready.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    pub fn begin(
+        &mut self,
+        nes: &mut Nes,
+        movie: &mut MovieUi,
+        race: Prepared,
+    ) -> Result<(), String> {
         if movie.mode() != MovieMode::Idle && !self.is_active() {
             return Err("stop the movie first".to_string());
         }
-        // A recording always runs at stock timing, so it could not keep step
-        // with a movie that does not.
-        if setup.start.options.extra_scanlines != 0 {
-            return Err("that run was made with extra scanlines, so it cannot be raced".into());
-        }
-        let goal = setup.goal.as_deref().map(GoalClock::new).transpose()?;
-        // The ghost first: it makes every check the player's console would, so
-        // a refusal leaves the player's game running.
-        let (ghost, ghost_state) = match &setup.ghost {
-            None => (None, GhostState::Off),
-            Some(g) if !starts_at(&g.movie, &setup.start) => {
-                return Err("that run starts somewhere else".to_string());
-            }
-            Some(g) if g.movie.is_empty() => return Err("that run has no frames".to_string()),
-            Some(g) if g.is_uncheckable() && !setup.accept_unchecked => {
-                return Err(UNCHECKED_NOTICE.to_string());
-            }
-            Some(g) => {
-                let (movie, record) = (Arc::clone(&g.movie), g.record.clone());
-                let state = if g.is_uncheckable() {
-                    GhostState::Unchecked
-                } else {
-                    GhostState::Racing
-                };
-                replayable(&movie)?;
-                let map = Arc::clone(&setup.map);
-                let ghost = Ghost::new(&setup.rom, movie, record, map, |g| same_board(nes, g))?;
-                (Some(ghost), state)
-            }
-        };
-        if ghost.is_none() && self.is_active() {
-            // With no ghost to have tried the start, a console made for it does,
-            // so that a race already running is not ended for nothing.
-            let mut other =
-                crate::hdpack_off::console(Nes::from_rom(&setup.rom)).map_err(|e| e.to_string())?;
-            same_board(nes, &other)?;
-            setup
-                .start
-                .seek_to_start(&mut other)
-                .map_err(|e| e.to_string())?;
-        }
+        race.machine.same_as(&Machine::of(nes))?;
+        let Prepared {
+            setup,
+            goal,
+            ghost,
+            ghost_state,
+            ..
+        } = race;
         self.abandon(Some(nes), movie, "");
         let player_options = HardwareOptions::capture(nes);
         setup.start.seek_to_start(nes).map_err(|e| e.to_string())?;
@@ -1155,6 +1223,84 @@ mod tests {
         assert_eq!(core.race.status().frames, 1);
     }
 
+    /// "Get ready" does not starve the speakers: the sound device goes on taking its 735
+    /// samples a frame out of a queue that holds four frames, and never finds it short.
+    /// Until v3.8.2 the held turns gave it nothing.
+    #[test]
+    fn getting_ready_does_not_run_the_sound_dry() {
+        struct Device(crate::audio::SampleQueue);
+        impl crate::audio::AudioSink for Device {
+            fn push_samples(&mut self, samples: &[f32]) {
+                self.0.push(samples);
+            }
+            fn sample_rate(&self) -> u32 {
+                44_100
+            }
+        }
+        let mut core = waiting();
+        // A ghost that takes as long as it may.
+        let ghost = core.race.session.as_mut().unwrap().ghost.as_mut().unwrap();
+        ghost.stall();
+        let queue = crate::audio::SampleQueue::new();
+        queue.push(&[0.1; 4 * 735]);
+        let mut device = Device(queue.clone());
+        let mut out = [0.0; 735];
+        let idle = inputs(Buttons::empty());
+        let (mut held, mut most) = (0, 0);
+        for _ in 0..130 {
+            core.latch(&idle);
+            core.produce_one_frame(
+                &idle,
+                &mut FrameSinks {
+                    audio: Some(&mut device),
+                    #[cfg(feature = "retroachievements")]
+                    ra: None,
+                },
+            );
+            held += usize::from(core.race_held_frame);
+            queue.pop_or_silence(&mut out);
+            most = most.max(queue.len());
+        }
+        assert!(held > 100, "{held}");
+        assert_eq!(queue.underruns(), 0);
+        assert!(most < 6 * 735, "nor does it fill up: {most}");
+    }
+
+    /// Whoever begins or ends a race holds the emulator, and does nothing there that
+    /// grows with the recording or builds a console.
+    #[test]
+    fn no_console_is_built_and_no_recording_hashed_under_the_lock() {
+        let mut core = core();
+        let setup = plain_setup(&core)
+            .with_ghost(first_run(0).as_ghost())
+            .unwrap();
+        let race = Prepared::new(Arc::new(setup)).expect("ready");
+        let built = crate::hdpack_off::built();
+        core.begin_race(race).expect("starts");
+        core.finish_getting_ready();
+        let run = run_to_goal(&mut core, 0);
+        assert_eq!(crate::hdpack_off::built(), built, "no console");
+        assert!(
+            !run.record.describes(&run.movie.serialize()),
+            "not hashed yet"
+        );
+        let bytes = run.movie.serialize();
+        let text = run.record.to_file(&run.movie, &bytes).expect("written");
+        assert!(
+            RunRecord::from_toml(&text)
+                .expect("reads")
+                .describes(&bytes)
+        );
+        // The app does it in this order.
+        let src = include_str!("../app/race_ops.rs");
+        let start = src.split("fn start_race(").nth(1).expect("there");
+        let start = start.split("\n    }\n").next().expect("one function");
+        let at = |what: &str| start.find(what).expect(what);
+        assert!(at("Prepared::new(") < at("write_battery(true)"));
+        assert!(at("write_battery(true)") < at("begin_race("));
+        assert!(at("write_battery(true)") < at("let mut guard = self.emu.lock()"));
+    }
+
     /// A ghost the machine cannot keep up with costs the race nothing: the run
     /// recorded is the one made with no ghost, and the panel is told.
     #[test]
@@ -1256,6 +1402,14 @@ mod tests {
             "three checkpoints and an end of its own"
         );
         played.clone()
+    }
+
+    /// `r` as it is read back from its files.
+    fn filed(r: &RaceResult) -> GhostRun {
+        GhostRun {
+            movie: Arc::clone(&r.movie),
+            record: Some(Arc::new(r.record.of_file(&r.movie.serialize()))),
+        }
     }
 
     /// `r` as if it had taken `frames` frames, for tests that never play it.
@@ -2242,7 +2396,9 @@ mod tests {
         let away = dir.path().join("away");
         std::fs::rename(&data, &away).expect("moved");
         std::fs::write(&data, b"in the way").expect("write");
-        let why = core.start_race(plain_setup(&core)).expect_err("refused");
+        let mut setup = plain_setup(&core);
+        setup.rom = rom.clone().into();
+        let why = core.start_race(setup.clone()).expect_err("refused");
         assert_eq!(why, crate::emu::SAVE_UNWRITTEN);
         assert!(core.save_is_unwritten());
         assert!(!core.start_sandboxed_session(|_| panic!("nothing starts")));
@@ -2252,7 +2408,7 @@ mod tests {
         std::fs::remove_file(&data).expect("removed");
         std::fs::rename(&away, &data).expect("back");
         assert!(!core.saving_is_off());
-        core.start_race(plain_setup(&core)).expect("starts");
+        core.start_race(setup).expect("starts");
         assert_eq!(std::fs::read(&save).expect("written")[0], 0x5A);
         // The RAM is the race's from here on, after its end too, until the game
         // is loaded again and has its own save back.
@@ -2810,7 +2966,7 @@ mod tests {
             }
         };
         store::drop_run(&path, refuse);
-        assert_eq!(load_run(&path), Ok(first_run(0).as_ghost()));
+        assert_eq!(load_run(&path), Ok(filed(&first_run(0))));
         store::drop_run(&path, |p| std::fs::remove_file(p));
         let left = std::fs::read_dir(path.parent().expect("a folder")).expect("there");
         assert_eq!(left.count(), 0);
@@ -3876,7 +4032,7 @@ mod tests {
         assert_eq!(runs[0].frames, Some(fast.movie.len() as u32));
         assert_eq!(runs[0].version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
         let best = runs[0].load().expect("reads");
-        assert_eq!(best, fast.as_ghost());
+        assert_eq!(best, filed(&fast));
         // Another start and another goal have bests of their own.
         let mut elsewhere = begin.clone();
         elsewhere.options.power_on_ram = PowerOnRam::Seeded(5);
@@ -4199,7 +4355,7 @@ mod tests {
             let run = run_challenge(Arc::new(c.clone()), 0);
             store.keep(&run).expect("kept");
             let kept = store.runs(&sha())[0].load().expect("reads");
-            assert_eq!(kept, run.as_ghost());
+            assert_eq!(kept, filed(&run));
             let setup = RaceSetup::against(rom(), kept, map.clone());
             assert_eq!(setup.limit_frames, Some(c.limit_frames));
             assert_eq!(setup.challenge.as_deref(), Some(&c));
@@ -4259,7 +4415,7 @@ mod tests {
             let path = dir.path().join(format!("{i}.rnm"));
             save_run(&path, &run).expect("saves");
             let ghost = load_run(&path).expect("loads");
-            assert_eq!(ghost, run.as_ghost());
+            assert_eq!(ghost, filed(&run));
             assert_eq!(ghost.movie.options, setup.start.options);
 
             // A challenge from where this game is, sent to someone with neither.
@@ -4444,7 +4600,7 @@ mod tests {
         let path = dir.path().join("for a friend.rnm");
         let r = first_run(0);
         save_run(&path, &r).expect("saves");
-        assert_eq!(load_run(&path), Ok(r.as_ghost()));
+        assert_eq!(load_run(&path), Ok(filed(&r)));
         save_run(&path, &r).expect("replaces its own");
         // A record copied beside another recording is not believed.
         let mut other = (*r.movie).clone();
