@@ -225,6 +225,13 @@ class PersistenceTest {
         assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
         assertFalse(f.resolveSibling("game_config.json.corrupt.2.bak").exists())
 
+        // The copy is the file's bytes, also where they are no text.
+        val torn = byteArrayOf(0x7B, 0xFF.toByte(), 0xC3.toByte(), 0x28)
+        f.writeBytes(torn)
+        assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertArrayEquals(torn, f.resolveSibling("game_config.json.corrupt.2.bak").readBytes())
+        assertTrue(f.resolveSibling("game_config.json.corrupt.2.bak").delete())
+
         // Nowhere to put a copy: the file stays, and the setting is not stored.
         assertTrue(copy.delete() && copy.mkdirs())
         (2..9).forEach { assertTrue(f.resolveSibling("game_config.json.corrupt.$it.bak").mkdirs()) }

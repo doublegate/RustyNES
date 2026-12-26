@@ -122,7 +122,7 @@ final class FdsDiskSaver: @unchecked Sendable {
             ok = true
         } catch {
             ok = false
-            NSLog("RustyNES: FDS disk save failed: \(error)")
+            NSLog("%@", "RustyNES: FDS disk save failed: \(error)")
         }
         lock.lock()
         if ok { retry.remove(sha) } else { retry.insert(sha) }

@@ -118,6 +118,33 @@ fn no_swift_file_writes_a_file_except_through_durable_write() {
     );
 }
 
+/// `NSLog` reads its first argument as a `printf` format. An error's text holds file
+/// URLs, and the `%20` of "Application Support" in one is a conversion without an
+/// argument: undefined behaviour, a crash at worst (review on #838). So the format is
+/// always `"%@"`, and the message its argument.
+#[test]
+fn no_log_message_is_a_format_string() {
+    let mut calls = 0;
+    let mut found = Vec::new();
+    for f in &swift_files(&ios_dir()) {
+        let text = fs::read_to_string(f).expect("read swift");
+        for (n, line) in text.lines().enumerate() {
+            for (at, _) in code(line).match_indices("NSLog(") {
+                calls += 1;
+                if !line[at..].starts_with("NSLog(\"%@\", ") {
+                    found.push(format!("{}:{}: {}", f.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(calls > 20, "only {calls} NSLog calls found");
+    assert!(
+        found.is_empty(),
+        "log messages used as a format:\n{}",
+        found.join("\n")
+    );
+}
+
 #[test]
 fn durable_write_keeps_the_sequence_in_order() {
     let src = swift("DurableWrite.swift");

@@ -62,11 +62,13 @@ object GameConfig {
     internal fun update(file: File, sha: String, change: (JSONObject) -> Unit): Boolean =
         synchronized(this) {
             runCatching {
-                val text = if (file.exists()) file.readText() else "{}"
+                // The bytes, for the copy: text that is no UTF-8 would not come back as it was.
+                val bytes = if (file.exists()) file.readBytes() else "{}".toByteArray()
+                val text = bytes.decodeToString()
                 val all = runCatching { JSONObject(text) }.getOrElse {
                     if (text.isNotBlank()) {
                         Log.w("RustyNES", "$file is damaged; the settings start anew beside a copy of it", it)
-                        setAside(file, text.toByteArray())
+                        setAside(file, bytes)
                     }
                     JSONObject()
                 }

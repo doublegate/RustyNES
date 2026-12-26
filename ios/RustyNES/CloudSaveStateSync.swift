@@ -238,14 +238,14 @@ final class CloudSaveStateSync: ObservableObject {
                 return savedAt
             case .failure(let error)?:
                 // Typically `serverRecordChanged`: another device wrote first.
-                NSLog("RustyNES: iCloud slot \(slot) not uploaded: \(error)")
+                NSLog("%@", "RustyNES: iCloud slot \(slot) not uploaded: \(error)")
                 return nil
             case nil:
-                NSLog("RustyNES: iCloud slot \(slot) upload returned no result")
+                NSLog("%@", "RustyNES: iCloud slot \(slot) upload returned no result")
                 return nil
             }
         } catch {
-            NSLog("RustyNES: iCloud slot \(slot) upload failed: \(error)")
+            NSLog("%@", "RustyNES: iCloud slot \(slot) upload failed: \(error)")
             return nil
         }
     }
@@ -271,10 +271,10 @@ final class CloudSaveStateSync: ObservableObject {
                 )
                 if case .failure(let error) = deleted[id],
                    (error as? CKError)?.code != .unknownItem {
-                    NSLog("RustyNES: iCloud slot \(slot) not deleted: \(error)")
+                    NSLog("%@", "RustyNES: iCloud slot \(slot) not deleted: \(error)")
                 }
             } catch {
-                NSLog("RustyNES: iCloud slot \(slot) delete failed: \(error)")
+                NSLog("%@", "RustyNES: iCloud slot \(slot) delete failed: \(error)")
             }
         }
     }
@@ -298,7 +298,7 @@ final class CloudSaveStateSync: ObservableObject {
         } catch {
             // Offline / transient: keep the local-derived states, don't churn the
             // UI. Logged, not shown: a fetch failure changes nothing on screen.
-            NSLog("RustyNES: iCloud reconcile fetch failed: \(error)")
+            NSLog("%@", "RustyNES: iCloud reconcile fetch failed: \(error)")
             return
         }
 

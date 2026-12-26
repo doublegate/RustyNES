@@ -449,13 +449,13 @@ final class EmulatorCore {
         }
         guard let sink = rustynes_ios_audio_new() else {
             audioLost = true
-            NSLog("RustyNES: audio sink rebuild failed; retrying")
+            NSLog("%@", "RustyNES: audio sink rebuild failed; retrying")
             return
         }
         audioLost = false
         let rate = rustynes_ios_audio_sample_rate(sink)
         if rate != sampleRate {
-            NSLog("RustyNES: audio came back at \(rate) Hz, the core runs at \(sampleRate) Hz; reopen the game to match")
+            NSLog("%@", "RustyNES: audio came back at \(rate) Hz, the core runs at \(sampleRate) Hz; reopen the game to match")
         }
         audio = sink
         if let depth = lastAudioDepth { setAudioDepth(depth) }
