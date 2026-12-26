@@ -702,6 +702,7 @@ impl NetMessage {
     /// ignore.
     ///
     /// The key share is zero: with it no handshake can complete on this datagram.
+    #[cfg(not(target_arch = "wasm32"))] // its callers speak UDP
     pub(crate) fn refusal(magic: u32, identity: SessionIdentity) -> Vec<u8> {
         let (magic, share) = match magic {
             Self::PROTOCOL_6_SYNC_MAGIC

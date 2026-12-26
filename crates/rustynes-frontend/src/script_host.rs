@@ -1040,9 +1040,9 @@ impl WsLink {
         std::thread::Builder::new()
             .name("script-ws".to_string())
             .spawn(move || {
-                // Counted while the thread lives, however it ends.
-                let _live = live;
                 ws_thread(id, &url, &allow, &out_rx, &result_tx, &cancel, &pending);
+                // Counted until here, or until the closure unwinds.
+                drop(live);
             })
             .ok()
             .map(|_detached| Self {
