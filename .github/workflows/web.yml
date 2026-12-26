@@ -15,10 +15,11 @@ name: Deploy Pages (demo + docs)
 # together (the Pages source must be "GitHub Actions", build_type: workflow —
 # NOT a branch). This replaces the legacy gh-pages-branch docs deploy.
 #
-# Two jobs: `build` produces + size-gates the demo, builds the rustdoc + the
+# Three jobs: `build` produces + size-gates the demo, builds the rustdoc + the
 # handbook, assembles the combined `_site/`, and uploads it as a Pages
-# artifact; `deploy` publishes it. The build also runs on pull requests (deploy
-# does NOT) so the size budget gates PRs without publishing a preview.
+# artifact; `browser` tests the demo in Chromium and Firefox; `deploy` publishes
+# it. The first two also run on pull requests (deploy does NOT), so the size
+# budget and the browser tests gate PRs without publishing a preview.
 #
 # trunk auto-downloads the wasm-bindgen CLI + wasm-opt versions pinned in
 # crates/rustynes-frontend/web/Trunk.toml. (Until v3.0.1 only wasm-bindgen was
@@ -35,6 +36,8 @@ on:
       - ".cargo/config.toml"
       - "rust-toolchain.toml"
       - "scripts/wasm_size_budget.sh"
+      # The browser tests of the page, its service worker and the figure viewer.
+      - "tests/web/**"
       - ".github/workflows/web.yml"
       - "docs/**"
       - "mkdocs.yml"
@@ -67,6 +70,8 @@ on:
       - ".cargo/config.toml"
       - "rust-toolchain.toml"
       - "scripts/wasm_size_budget.sh"
+      # The browser tests of the page, its service worker and the figure viewer.
+      - "tests/web/**"
       - ".github/workflows/web.yml"
       - "docs/**"
       - "mkdocs.yml"
@@ -200,6 +205,14 @@ jobs:
             test -f "${name}" || { echo "::error::index.html names ${name}, which is not in dist/"; exit 1; }
           done <<< "${names}"
 
+      # The `browser` job tests this very build.
+      - name: Keep the demo for the browser tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-demo
+          path: crates/rustynes-frontend/web/dist
+          retention-days: 3
+
       # The API documentation wears the handbook's colours, fonts and logo
       # (T-DOCS-API-THEME, v3.8.1; assets/rustdoc/). Its stylesheet names
       # rustdoc's CSS variables and selectors, which are not a stable
@@ -324,13 +337,77 @@ jobs:
         with:
           path: _site
 
+  # The page in two real browsers (v3.8.2, T-TOOLS-PUBLIC-HARNESSES; tests/web/):
+  # what its service worker serves after a deploy, offline and behind a faulty
+  # server, that a battery save is kept and a netplay session leaves it alone, and
+  # the handbook's figure viewer. A mocked cache would not do: the fault that
+  # mattered most in #795 came from a browser's own memory cache.
+  browser:
+    name: browser tests (${{ matrix.browser }})
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    env:
+      RUSTYNES_WEB_BROWSER: ${{ matrix.browser }}
+      RUSTYNES_WEB_DIST: ${{ github.workspace }}/web-demo
+      RUSTYNES_SIGNALING: ${{ github.workspace }}/target/debug/examples/signaling_server
+      RUSTYNES_WEB_SHOTS: ${{ github.workspace }}/web-shots
+      RUSTYNES_WEB_ALL: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-demo
+          path: web-demo
+      - uses: ./.github/actions/rust-setup
+        with:
+          apt: "false"
+          cache-key: web-browser
+      - name: Build the signalling server the netplay test meets at
+        run: cargo build -p rustynes-netplay --features signaling-server --example signaling_server
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: tests/web/requirements.txt
+      - name: The test server serves its build and nothing else
+        run: python3 -B tests/web/test_harness.py
+      # Playwright and, with it, the browser builds are pinned (by hash).
+      - name: Install the pinned browser
+        run: |
+          python3 -m pip install --require-hashes -r tests/web/requirements.txt
+          python3 -m playwright install --with-deps \
+            ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || 'firefox' }}
+      - name: The service worker
+        run: python3 -B tests/web/test_service_worker.py
+      - name: Battery saves
+        if: ${{ !cancelled() }}
+        run: python3 -B tests/web/test_saves.py
+      - name: The handbook's figure viewer
+        if: ${{ !cancelled() }}
+        run: python3 -B tests/web/test_figure_viewer.py
+      - name: Keep the screenshots of a failed test
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-shots-${{ matrix.browser }}
+          path: web-shots
+          if-no-files-found: ignore
+          retention-days: 7
+
   deploy:
     name: deploy to GitHub Pages
     timeout-minutes: 15
     # Only publish from main / manual dispatch — PRs build + size-gate
     # but never deploy.
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: [build, browser]
     runs-on: ubuntu-26.04
     permissions:
       pages: write

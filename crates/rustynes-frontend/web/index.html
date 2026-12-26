@@ -156,7 +156,7 @@
         #brand { display: flex; align-items: center; gap: 12px; text-align: left; }
         #brand img { width: 56px; height: 56px; border-radius: 12px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
         h1 { font-size: 22px; margin: 0; line-height: 1.2; }
-        #brand .tagline { display: block; font-size: 13px; font-weight: normal; opacity: 0.85; }
+        #brand .tagline { margin: 0; font-size: 13px; line-height: 1.2; opacity: 0.85; }
         #doc-links { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 17px; font-weight: bold; }
         #doc-links a { color: #fff; text-decoration: none; border-bottom: 2px solid transparent; }
         #doc-links a:hover, #doc-links a:focus-visible { border-bottom-color: var(--brand); }
@@ -310,9 +310,10 @@
     <header id="site-header">
         <div id="brand">
             <img src="android-chrome-192x192.png" alt="RustyNES icon" width="56" height="56" />
-            <h1>RustyNES in Your Browser
-                <span class="tagline">The cycle-accurate NES emulator, compiled to WebAssembly (wgpu + egui)</span>
-            </h1>
+            <div>
+                <h1>RustyNES in Your Browser</h1>
+                <p class="tagline">The cycle-accurate NES emulator, compiled to WebAssembly (wgpu + egui)</p>
+            </div>
         </div>
         <nav id="doc-links" aria-label="Documentation">
             <a href="docs/">Documentation</a>

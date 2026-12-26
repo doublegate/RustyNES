@@ -1,0 +1,255 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A cartridge's battery save in the web version, in a real browser: written, kept, left alone.
+
+The fault behind the netplay test: until v3.8.0 a browser netplay session wrote the session's save
+memory over each player's own save. The record is read back from IndexedDB, whole.
+
+    python3 -B tests/web/test_saves.py
+
+Beside `harness.py`'s settings:
+  RUSTYNES_SIGNALING  the signalling server (`cargo build -p rustynes-netplay --features
+                      signaling-server --example signaling_server`); without it the netplay test
+                      is skipped, unless RUSTYNES_WEB_ALL is set (CI), when it fails
+  RUSTYNES_WEB_SHOTS  a folder for a screenshot of each page of a failed test
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import socket
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import harness
+from playwright.sync_api import sync_playwright
+
+# Where things are drawn, in px from the canvas's corner, in a window of 1280 x 1000. The window is
+# egui's, drawn into the canvas, so there is no element to ask for. When a menu or this window
+# changes, run with RUSTYNES_WEB_SHOTS set and read the new places off the screenshot.
+TOOLS_MENU = (222, 13)
+NETPLAY_ITEM = (281, 194)
+URL_FIELD = (520, 215)
+ROOM_FIELD = (490, 239)
+JOIN_ROLE = (520, 263)
+CONNECT = (408, 311)
+LEAVE = (400, 345)
+LEAVE_LOWER = (400, 364)  # the same button once the status says that the other player left
+# The close button of the first visit's welcome window, and only the game's picture once that is
+# gone. So it is clicked before every press: a click too early on a slow machine is made good.
+CLOSE_WELCOME = (584, 52)
+
+SAVES = """async () => {
+  if (!(await indexedDB.databases()).some((d) => d.name === "rustynes")) return [];
+  const wait = (q) => new Promise((r, j) => { q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+  const db = await wait(indexedDB.open("rustynes"));
+  try {
+    if (!db.objectStoreNames.contains("save-states")) return [];
+    const store = db.transaction("save-states").objectStore("save-states");
+    const keys = await wait(store.getAllKeys()), all = await wait(store.getAll());
+    return keys.flatMap((k, i) => String(k).endsWith(":battery") ? [Array.from(all[i])] : []);
+  } finally { db.close(); }
+}"""
+
+
+class Player:
+    """One visitor: a browser context of its own, with the game loaded or not."""
+
+    def __init__(self, test: Saves, name: str) -> None:
+        self.test, self.name, self.log = test, name, []
+        self.context = test.browser.new_context(viewport={"width": 1280, "height": 1000})
+        self.page = self.context.new_page()
+        # WebGL2, which the software renderers of both browsers can show in a screenshot.
+        self.page.add_init_script("delete Navigator.prototype.gpu")
+        self.page.on("console", lambda m: self.log.append(m.text))
+        self.open()
+
+    def open(self) -> None:
+        self.page.goto(self.test.site.url)
+        self.page.wait_for_function("() => !!window.wasmBindings", timeout=60000)
+        self.page.wait_for_timeout(1500)
+
+    def load(self, rom: Path) -> None:
+        self.page.set_input_files("#rom-input", rom)
+        self.until(lambda: any("ROM selected" in line for line in self.log), "the ROM to load")
+        self.page.wait_for_timeout(1500)
+        self.click(CLOSE_WELCOME)
+
+    def until(self, met, what: str, seconds: int = 60) -> None:
+        for _ in range(seconds * 4):
+            if met():
+                return
+            self.page.wait_for_timeout(250)
+        self.test.fail(f"{self.name}: waited {seconds} s for {what}; console: {self.log[-12:]}")
+
+    def click(self, at: tuple[int, int]) -> None:
+        box = self.page.locator("canvas").first.bounding_box()
+        self.page.mouse.move(box["x"] + at[0], box["y"] + at[1])
+        self.page.wait_for_timeout(120)
+        self.page.mouse.down()
+        self.page.wait_for_timeout(120)  # egui reads the pointer once a frame
+        self.page.mouse.up()
+        self.page.wait_for_timeout(400)
+
+    def type(self, at: tuple[int, int], text: str) -> None:
+        self.click(at)
+        self.page.keyboard.press("Control+A")  # over what an earlier try left
+        self.page.wait_for_timeout(200)
+        self.page.keyboard.type(text, delay=40)
+
+    def press_a(self, times: int) -> None:
+        self.click(CLOSE_WELCOME)
+        for _ in range(times):
+            self.page.keyboard.down("z")
+            self.page.wait_for_timeout(300)
+            self.page.keyboard.up("z")
+            self.page.wait_for_timeout(300)
+
+    def save(self) -> list[int] | None:
+        saves = self.page.evaluate(SAVES)
+        self.test.assertLessEqual(len(saves), 1, f"{self.name} has the saves of several games")
+        return saves[0] if saves else None
+
+    def count(self) -> int | None:
+        save = self.save()
+        return save[1] if save else None
+
+    def play_until(self, count: int) -> None:
+        """Press A until the save on disk counts it. The game waits a moment before it saves, and a
+        press can fall between two slow frames, so each one is waited for before the next."""
+        for _ in range(count * 3):
+            have = self.count() or 0
+            if have >= count:
+                break
+            self.press_a(1)
+            for _ in range(24):
+                if (self.count() or 0) > have:
+                    break
+                self.page.wait_for_timeout(250)
+        self.test.assertEqual(self.count(), count, f"{self.name}; console: {self.log[-12:]}")
+
+    def lobby(self, url: str, room: str, join: bool) -> None:
+        self.click(TOOLS_MENU)
+        self.click(NETPLAY_ITEM)
+        self.type(URL_FIELD, url)
+        self.type(ROOM_FIELD, room)
+        if join:
+            self.click(JOIN_ROLE)
+        self.click(CONNECT)
+
+    def in_session(self) -> bool:
+        return any("session started" in line for line in self.log)
+
+
+def photographed(test):
+    """Leaves a screenshot of every page when the test fails, if RUSTYNES_WEB_SHOTS names a folder."""
+
+    @functools.wraps(test)
+    def run(self: Saves) -> None:
+        try:
+            test(self)
+        except AssertionError:
+            if shots := os.environ.get("RUSTYNES_WEB_SHOTS"):
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                for p in self.players:
+                    p.page.screenshot(path=f"{shots}/{test.__name__}-{p.name}.png")
+            raise
+
+    return run
+
+
+class Saves(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
+        cls.rom = Path(cls.tmp.name) / "game.nes"
+        cls.rom.write_bytes(harness.battery_rom())
+        cls.site = harness.Site(harness.read_build(harness.DIST))
+        cls.playwright = sync_playwright().start()
+        cls.browser = harness.launch(cls.playwright)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.playwright.stop()
+        cls.site.close()
+        cls.tmp.cleanup()
+
+    def setUp(self) -> None:
+        self.players: list[Player] = []
+
+    def tearDown(self) -> None:
+        for p in self.players:
+            p.context.close()
+
+    def player(self, name: str) -> Player:
+        p = Player(self, name)
+        self.players.append(p)
+        return p
+
+    @photographed
+    def test_a_save_is_written_and_is_there_after_a_reload(self) -> None:
+        p = self.player("solo")
+        p.load(self.rom)
+        p.play_until(3)
+        self.assertEqual(p.save()[:2], [0x5A, 3])
+        self.assertEqual(len(p.save()), 8192)
+        p.open()
+        p.load(self.rom)
+        p.play_until(4)  # 1 if the game had not found its save
+
+    def meet(self, host: Player, guest: Player, url: str) -> None:
+        """Bring both into one session. A machine busy enough to draw two pictures a second can
+        lose a click or a letter, so there are three tries, each in a room of its own."""
+        for room in ("r1", "r2", "r3"):
+            for p in (host, guest):
+                p.lobby(url, room, join=p is guest)
+            for _ in range(180):
+                if host.in_session() and guest.in_session():
+                    return
+                host.page.wait_for_timeout(250)
+            for p in (host, guest):
+                p.click(LEAVE)
+                p.click(LEAVE_LOWER)
+        self.fail(f"no session; consoles: {host.log[-12:]} {guest.log[-12:]}")
+
+    @photographed
+    def test_a_netplay_session_leaves_both_saves_alone(self) -> None:
+        server = os.environ.get("RUSTYNES_SIGNALING")
+        if not server:
+            if os.environ.get("RUSTYNES_WEB_ALL"):
+                self.fail("RUSTYNES_SIGNALING is not set")
+            self.skipTest("RUSTYNES_SIGNALING is not set")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            address = f"127.0.0.1:{s.getsockname()[1]}"
+        signalling = subprocess.Popen([server, address], stdout=subprocess.DEVNULL)
+        try:
+            host, guest = self.player("host"), self.player("guest")
+            for p, count in ((host, 5), (guest, 3)):
+                p.load(self.rom)
+                p.play_until(count)
+            before = [host.save(), guest.save()]
+            self.meet(host, guest, f"ws://{address}/")
+            host.press_a(3)
+            guest.press_a(1)
+            host.page.wait_for_timeout(4000)  # longer than the game waits before it saves
+            self.assertEqual([host.save(), guest.save()], before, "during the session")
+            host.click(LEAVE)
+            guest.click(LEAVE)
+            guest.click(LEAVE_LOWER)  # the host's leaving may have reached it first
+            host.page.wait_for_timeout(4000)
+            self.assertEqual([host.save(), guest.save()], before, "after leaving it")
+            # Each player is back in their own game, and saving goes on from there.
+            host.play_until(6)
+            guest.play_until(4)
+        finally:
+            signalling.kill()
+            signalling.wait()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

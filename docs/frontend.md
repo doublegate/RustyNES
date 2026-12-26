@@ -796,7 +796,9 @@ v3.6.2).
   still answers the first visit after it is replaced. ROMs are loaded from local
   disk and never fetched, so nothing proprietary is ever cached. A file that is not
   of the type its name says (a Wi-Fi network's sign-in page in place of the wasm) is
-  not cached either. The manifest + icons + `sw.js` are
+  not cached either, and since v3.8.2 neither is any answer but a plain 200 (an
+  empty 204 would have stayed under the file's name for good). A host that sends the
+  bare address on to `index.html` has offline play too, since v3.8.2. The manifest + icons + `sw.js` are
   copied into `dist/` by the Trunk asset pipeline; the bundle stays well within
   the 5 MiB gzip size budget.
 - **`?settings=` share-links** (`wasm_share.rs`, ADR 0022). A curated subset of

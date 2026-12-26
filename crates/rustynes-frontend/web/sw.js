@@ -55,10 +55,11 @@ function isShell(html) {
 
 // Whether a response is the hashed file it was asked for as. The sign-in page of a
 // Wi-Fi network comes with "200 OK" too, and cached under such a name it would stay.
+// So would an empty 204 or a partial 206, which are `ok` as well.
 function belongs(url, resp) {
     const type = resp.headers.get("content-type") || "";
     const wanted = url.endsWith(".wasm") ? /^application\/wasm\b/i : /^\w+\/(x-)?javascript\b/i;
-    return resp.ok && resp.type === "basic" && !resp.redirected && wanted.test(type);
+    return resp.status === 200 && resp.type === "basic" && !resp.redirected && wanted.test(type);
 }
 
 // A hashed file from a cache. One that does not belong there counts as missing.
@@ -203,7 +204,26 @@ function tidyAndFindShell() {
 // A redirect is for the browser to follow (`visit`).
 async function fetchShell() {
     const resp = await fetch(SHELL, { cache: "no-cache", redirect: "manual" });
-    return { resp, html: resp.ok ? await resp.clone().text() : null };
+    return { resp, html: resp.status === 200 ? await resp.clone().text() : null };
+}
+
+// The shell of a host that sends the bare address to index.html. A redirect to
+// anywhere else leads to a page that is not ours to keep. The answer to a redirected
+// request may not start a visit, so the page goes into a response of its own.
+async function fetchRedirectedShell() {
+    const resp = await fetch(SHELL, { cache: "no-cache" });
+    if (resp.status !== 200 || resp.url !== SHELL + "index.html") {
+        return { resp, html: null };
+    }
+    const html = await resp.text();
+    const type = resp.headers.get("content-type") || "text/html";
+    return { resp: new Response(html, { headers: { "content-type": type } }), html };
+}
+
+// The version a fetched shell stands for, made ready for offline use.
+async function prepareFrom(fromNetwork) {
+    const got = await fromNetwork;
+    await prepare(got.resp.type === "opaqueredirect" ? await fetchRedirectedShell() : got);
 }
 
 async function visit(event) {
@@ -224,7 +244,13 @@ async function visit(event) {
     if (got !== null && got.resp.type === "opaqueredirect") {
         // As asked: a host may redirect the bare address to /index.html, and that
         // visit must not be sent there again.
-        return fetch(event.request);
+        event.waitUntil(quietly(prepareFrom(fromNetwork)));
+        try {
+            return await fetch(event.request);
+        } catch (err) {
+            // The connection went between the two requests.
+            return cached === null ? Response.error() : cached;
+        }
     }
     if (got !== null && got.html !== null) {
         const copy = { resp: got.resp.clone(), html: got.html };
@@ -234,7 +260,7 @@ async function visit(event) {
     if (cached !== null) {
         // Too slow, offline, or an error from the server. If the page still
         // arrives, get that version ready for the next visit.
-        event.waitUntil(quietly(fromNetwork.then(prepare)));
+        event.waitUntil(quietly(prepareFrom(fromNetwork)));
         return cached;
     }
     return got === null ? Response.error() : got.resp;
@@ -245,7 +271,7 @@ async function visit(event) {
 // cache it goes on using until the next visit completes a version.
 self.addEventListener("install", (event) => {
     self.skipWaiting();
-    event.waitUntil(quietly(fetchShell().then(prepare)));
+    event.waitUntil(quietly(prepareFrom(fetchShell())));
 });
 
 self.addEventListener("activate", (event) => {

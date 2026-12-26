@@ -279,6 +279,24 @@ fails if any job it aggregates failed):
   every tracked Markdown file with the pre-commit hook's pin (read from
   `.pre-commit-config.yaml`) and `.markdownlint.json`, honouring
   `.markdownlintignore`; it runs on docs-only changes too. Before v3.8.1 only the local hook ran it.
+- **Browser tests (v3.8.2, `T-TOOLS-PUBLIC-HARNESSES`):** `web.yml` runs `tests/web/`
+  against the demo it has just built, in Chromium and in Firefox, on every pull
+  request that reaches the web version, and publishes only when they pass. The
+  service worker (19 scenarios: a deploy, offline, a slow or failing server, wrong
+  answers, redirects, the worker before v3.8.0), battery saves (kept over a reload,
+  and left alone by a netplay session between two pages), and the handbook's figure
+  viewer. Locally, after `trunk build --release` in `crates/rustynes-frontend/web/`:
+
+  ```bash
+  python3 -m pip install --require-hashes -r tests/web/requirements.txt
+  python3 -m playwright install chromium-headless-shell firefox
+  python3 -B tests/web/test_service_worker.py    # RUSTYNES_WEB_BROWSER=firefox for the other
+  ```
+
+  `tests/web/harness.py` lists the settings. The save tests click egui's menus at
+  fixed places, which stand in one table in `test_saves.py`: moving a menu entry or
+  the netplay window means measuring them again (`RUSTYNES_WEB_SHOTS` keeps a
+  screenshot of a failed test).
 - **Outside the required check:** `security.yml` (cargo-audit and cargo-deny),
   and `toolchain-canary.yml` (weekly; stable and beta, never blocking).
 
