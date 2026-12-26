@@ -367,10 +367,10 @@ pub fn push_samples(samples: &[f32]) {
 
 /// v3.8.2 — play what is pushed from now on at `gain`, 0 to 1.
 ///
-/// `AudioConfig` makes silence of a volume that is no number. What is waiting in the ring
+/// No number is silence. What is waiting in the ring
 /// keeps its volume, so a change is heard after about 80 ms.
 pub fn set_gain(gain: f32) {
-    STATE.with(|s| s.borrow_mut().gain = gain.clamp(0.0, 1.0));
+    STATE.with(|s| s.borrow_mut().gain = crate::config::bounded_gain(gain));
 }
 
 fn apply_gain(samples: &mut [f32], gain: f32) {

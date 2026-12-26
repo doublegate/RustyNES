@@ -3163,8 +3163,14 @@ mod tests {
         let mut pack = pack_with_condition(ConditionKind::HMirror);
         pack.scale = 2;
         pack.overscan = [8, 16, 8, 16];
-        let comp = HdCompositor::new(pack);
-        assert_eq!(comp.dimensions(), ((256 - 32) * 2, (240 - 16) * 2));
+        let mut comp = HdCompositor::new(pack);
+        // The size is the pack's, for good: before the first picture and after it.
+        for _ in 0..2 {
+            assert_eq!(comp.dimensions(), ((256 - 32) * 2, (240 - 16) * 2));
+            assert_eq!(comp.frame().len(), (256 - 32) * 2 * (240 - 16) * 2 * 4);
+            let (fb, ts) = full_screen();
+            comp.composite(&fb, &ts, &WatchedMemory::new(), |_| 0);
+        }
     }
 
     /// v2.9.0 re-audit NF-06 — an `<overscan>` whose margins leave no frame

@@ -562,8 +562,9 @@ check, and why. In a browser with a "Save as" dialog it says so once the file is
 and says when it was not.
 
 The canvas-only browser build (`wasm-canvas`, not the one published) does neither. It has
-no status line, and its frame loop folds no frames, so what it records has no attestation
-at all, loaded state or not.
+no status line, and its frame loop folds no frames. The attestation it writes covers none,
+so `Movie::deserialize` drops it from every recording that has a frame, loaded state or not;
+only an empty one keeps it, where it is true.
 
 Two other paths deliberately produce no attestation: a **history-viewer export**
 (the rewind ring stores state, not the per-frame video an attestation hashes) and

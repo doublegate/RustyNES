@@ -2983,11 +2983,16 @@ impl App {
             return None;
         }
         let Some(comp) = comp else {
-            shown.drawn = None;
+            // The builder's frame: captured, and nothing to draw. Left `new`, it would be
+            // copied again at every redraw.
+            (shown.new, shown.drawn) = (false, None);
             return None;
         };
         // v3.8.2 (S3.9) — a redraw that shows what the last one did keeps its picture:
-        // every second one at 120 Hz, and all of them while the game is paused.
+        // every second one at 120 Hz, and all of them while the game is paused. Its size
+        // cannot have changed: that is the pack's scale and `<overscan>`, fixed in
+        // `HdCompositor::new`, and another pack forgets what was shown. The player's own
+        // overscan is applied by `Gfx`, at every present.
         if !shown.new && shown.drawn.is_some() {
             return Some(comp.dimensions());
         }
@@ -4341,7 +4346,7 @@ impl App {
             self.ui.set_status(outcome);
         }
         #[cfg(target_arch = "wasm32")]
-        save_movie_wasm(movie);
+        save_movie_wasm(&movie);
     }
 
     /// Serialize + write `movie` to a `.rnm` file chosen via the rfd save
@@ -5375,7 +5380,7 @@ impl App {
                 return;
             };
             drop(guard);
-            save_movie_wasm(movie);
+            save_movie_wasm(&movie);
         } else {
             // v2.9.9 (NF-11) — see the native record path. `netplay_is_active`
             // reads `browser_netplay`, not the emu lock held here.
@@ -14621,24 +14626,27 @@ fn movie_saved_status(movie: &rustynes_core::Movie) -> StatusMessage {
 /// ended when it has ended (v3.8.2: it said "saved" as the dialog opened, also for one
 /// then cancelled).
 #[cfg(target_arch = "wasm32")]
-fn save_movie_wasm(movie: rustynes_core::Movie) {
+fn save_movie_wasm(movie: &rustynes_core::Movie) {
+    use crate::wasm_io::SaveOutcome;
     let bytes = movie.serialize();
     crate::wasm_io::log(&format!(
         "movie finished ({} frames, {} bytes) — save triggered",
         movie.len(),
         bytes.len(),
     ));
+    // Not kept while the dialog is open: the movie holds a state and all its input.
+    let saved = movie_saved_status(movie);
     crate::wasm_io::save_file_with_fallback(
         "rustynes-movie.rnm",
         "RustyNES TAS movie",
         ".rnm",
         "application/octet-stream",
         bytes,
-        move |saved| {
-            crate::wasm_idb::push_status(if saved {
-                movie_saved_status(&movie)
-            } else {
-                StatusMessage::info(crate::t!(MovieNotSaved))
+        |outcome| {
+            crate::wasm_idb::push_status(match outcome {
+                SaveOutcome::Saved => saved,
+                SaveOutcome::Cancelled => StatusMessage::info(crate::t!(MovieNotSaved)),
+                SaveOutcome::Failed => StatusMessage::error(crate::t!(MovieNotWritten)),
             });
         },
     );
@@ -15363,6 +15371,78 @@ mod tests {
             app.present_bg_scroll,
             &mut app.hd_shown,
         )
+    }
+
+    /// v3.8.2 — a loaded state, a Reset, a Power Cycle and a seek leave the last picture on
+    /// the screen until a frame runs, and so the HD pack's: its tiles, conditions and frame
+    /// number are kept with it. The next frame shown brings its own.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_paused_hd_picture_outlasts_a_loaded_state() {
+        type Change = fn(&mut super::App, &[u8]);
+        let changes: [(&str, Change); 4] = [
+            ("state", |app, state| {
+                app.emu.lock().restore_state_blob(state).expect("loads");
+            }),
+            ("reset", |app, _| {
+                app.emu.lock().nes.as_mut().expect("a game").reset();
+            }),
+            ("power cycle", |app, _| app.do_power_cycle()),
+            // What a TAStudio or movie seek does: frames run that are not shown.
+            ("seek", |app, state| {
+                let mut core = app.emu.lock();
+                let nes = core.nes.as_mut().expect("a game");
+                nes.restore(state).expect("loads");
+                nes.run_frame();
+            }),
+        ];
+        for (name, change) in changes {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let mut app = app_with_hd_pack(dir.path());
+            app.produce_one_frame();
+            let (_, state) = app.emu.lock().save_state_blob().expect("a state");
+            for _ in 0..20 {
+                app.produce_one_frame();
+            }
+            let seen = |app: &mut super::App| {
+                hd_redraw(app);
+                let hd = app.hd_compositor.as_ref().expect("loaded").frame().to_vec();
+                let core = app.emu.lock();
+                (
+                    hd,
+                    core.present_fb.clone(),
+                    app.hd_shown.pictures,
+                    app.hd_shown.drawn,
+                )
+            };
+            let before = seen(&mut app);
+            change(&mut app, &state);
+            assert!(seen(&mut app) == before, "{name}: the same picture");
+            app.produce_one_frame();
+            let (_, _, pictures, drawn) = seen(&mut app);
+            assert_eq!(pictures, before.2 + 1, "{name}");
+            assert_eq!(drawn, Some(app.emu.lock().hd_seen.frame), "{name}");
+        }
+    }
+
+    /// v3.8.2 — the HD-Pack Builder without a pack reads a frame once, too, and not again
+    /// at each redraw.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_hd_pack_builder_reads_a_frame_once() {
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        app.hd_pack_builder_start();
+        app.produce_one_frame();
+        assert_eq!(hd_redraw(&mut app), None, "no pack");
+        assert_eq!(app.present_hd_tiles.len(), 256 * 240);
+        app.present_chr_snapshot[0] ^= 0xFF;
+        let marked = app.present_chr_snapshot.clone();
+        hd_redraw(&mut app);
+        assert!(app.present_chr_snapshot == marked, "not read again");
+        app.produce_one_frame();
+        hd_redraw(&mut app);
+        assert!(app.present_chr_snapshot != marked, "the next frame is");
     }
 
     /// What a redraw costs under the emulator lock with a pack loaded:

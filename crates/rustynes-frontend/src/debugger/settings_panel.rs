@@ -368,14 +368,20 @@ pub fn tab_section(
         SettingsTab::Video => {
             video_section(ui, state, config);
             #[cfg(all(feature = "av-record", not(target_arch = "wasm32")))]
-            recording_section(ui, config);
+            {
+                ui.add_space(8.0);
+                recording_section(ui, config);
+            }
         }
         SettingsTab::Shaders => shader_stack_section(ui, state, config),
         SettingsTab::Audio => audio_section(ui, state, config),
         SettingsTab::Emulation => {
             advanced_section(ui, state, config);
             #[cfg(not(target_arch = "wasm32"))]
-            fds_section(ui, state, config);
+            {
+                ui.add_space(8.0);
+                fds_section(ui, state, config);
+            }
         }
         SettingsTab::Input => {}
     }

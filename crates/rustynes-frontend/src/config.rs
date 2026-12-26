@@ -1950,11 +1950,10 @@ impl AudioConfig {
     /// (volume 1.0, not muted) returns 1.0 = today's sound exactly.
     #[must_use]
     pub const fn effective_gain(&self) -> f32 {
-        // `nan` is a number to TOML, and stays one through `clamp`.
-        if self.muted || self.volume.is_nan() {
+        if self.muted {
             0.0
         } else {
-            self.volume.clamp(0.0, 1.0)
+            bounded_gain(self.volume)
         }
     }
 
@@ -1970,9 +1969,18 @@ impl AudioConfig {
         } else {
             self.volume_menu
         };
-        let gain =
-            self.effective_gain() * self.master_volume.clamp(0.0, 1.0) * context.clamp(0.0, 1.0);
-        if gain.is_nan() { 0.0 } else { gain }
+        self.effective_gain() * bounded_gain(self.master_volume) * bounded_gain(context)
+    }
+}
+
+/// `gain` as a factor from 0 to 1. `nan` is a number to TOML, and stays one through
+/// `clamp`: here it is silence.
+#[must_use]
+pub const fn bounded_gain(gain: f32) -> f32 {
+    if gain.is_nan() {
+        0.0
+    } else {
+        gain.clamp(0.0, 1.0)
     }
 }
 

@@ -354,7 +354,21 @@ mod tests {
             ed.seek(&mut nes, 20);
             assert_eq!(said(&mut ed), [""; 0], "built again");
         }
+        // Every other way to change the timeline tells it too.
+        let last = ed.len() - 1;
+        ed.insert_frame(8);
+        assert_eq!(said(&mut ed), ["stale 8"], "inserted");
+        ed.seek(&mut nes, 20);
+        ed.delete_frame(6);
+        assert_eq!(said(&mut ed), ["stale 6"], "deleted");
+        ed.seek(&mut nes, 20);
         ed.create_branch(&mut nes);
+        ed.set_input(4, FrameInput::new(Buttons::START, Buttons::empty()));
+        ed.seek(&mut nes, 20);
+        said(&mut ed);
+        assert_eq!(ed.merge_timelines(Some(0), None, 0..=last), Some(1));
+        assert_eq!(said(&mut ed), ["stale 5"], "merged");
+        ed.seek(&mut nes, 20);
         ed.set_input(3, b);
         ed.seek(&mut nes, 20);
         assert!(ed.load_branch(0, &mut nes));

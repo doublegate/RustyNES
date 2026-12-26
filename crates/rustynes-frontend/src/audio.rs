@@ -338,13 +338,15 @@ impl SampleQueue {
             .store(samples.min(cap / 2), Ordering::Relaxed);
     }
 
-    /// v1.0.0 — set the master output gain (clamped to `0.0..=1.0`). Applied
+    /// v1.0.0 — set the master output gain (clamped to `0.0..=1.0`, silence if it is
+    /// no number). Applied
     /// once per cpal callback in [`Self::pop_or_silence`]. Lock-free and live:
     /// the Settings slider calls this from the winit thread.
     pub fn set_gain(&self, gain: f32) {
-        self.inner
-            .gain
-            .store(u64::from(gain.clamp(0.0, 1.0).to_bits()), Ordering::Relaxed);
+        self.inner.gain.store(
+            u64::from(crate::config::bounded_gain(gain).to_bits()),
+            Ordering::Relaxed,
+        );
     }
 
     /// v1.0.0 — the current master output gain.
@@ -1627,6 +1629,8 @@ mod tests {
         q.push(&[0.5, -0.25, 1.0]);
         assert_eq!(q.pop_or_silence(&mut out), 3);
         assert_eq!(out, [0.0, 0.0, 0.0]);
+        q.set_gain(f32::NAN);
+        assert_eq!(q.gain(), 0.0, "no number is silence");
         q.set_gain(5.0);
         assert_eq!(q.gain(), 1.0);
         q.set_gain(-3.0);

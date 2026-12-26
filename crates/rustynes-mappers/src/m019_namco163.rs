@@ -169,7 +169,10 @@ pub(crate) struct Namco163Audio {
     /// channel and reset.
     prescaler: u8,
     /// v3.8.2 — what [`Self::mix`] last worked out, until the sound RAM it is
-    /// made of changes: by a write, a channel's step or a load. Not state.
+    /// made of changes: by a write, a channel's step or a load. Not state. The
+    /// attribute only repeats the struct's: the build without sound has a struct of
+    /// its own, below, without this field.
+    #[cfg(feature = "mapper-audio")]
     mixed: Option<i16>,
 }
 

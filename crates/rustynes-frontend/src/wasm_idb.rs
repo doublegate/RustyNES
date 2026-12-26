@@ -468,8 +468,10 @@ pub fn push_state_notice(ok: bool, text: String) {
     });
 }
 
-/// v3.8.2 — queue any other outcome for the status line.
+/// v3.8.2 — queue any other outcome for the status line. Its time starts now, however long
+/// ago the message was made.
 pub fn push_status(message: StatusMessage) {
+    let message = StatusMessage::new(message.text, message.color, message.duration);
     STATE_NOTICES.with(|q| q.borrow_mut().push(message));
 }
 

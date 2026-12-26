@@ -1004,7 +1004,7 @@ impl TasEditor {
         self.greenzone.invalidate_after(frame);
         let noted = &mut self.events.invalidated;
         if self.greenzone.len() < cached || noted.is_some() {
-            let first = frame + 1;
+            let first = frame.saturating_add(1);
             *noted = Some(noted.map_or(first, |known| known.min(first)));
         }
     }

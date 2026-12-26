@@ -422,7 +422,11 @@ impl UiShell {
     pub fn add_status(&mut self, message: StatusMessage) {
         self.status_message = Some(match self.status_message.take() {
             Some(old) if old.is_error() && !old.is_expired() => StatusMessage::new(
-                format!("{}. {}", old.text.trim_end_matches('.'), message.text),
+                if old.text.ends_with(['.', '!', '?']) {
+                    format!("{} {}", old.text, message.text)
+                } else {
+                    format!("{}. {}", old.text, message.text)
+                },
                 old.color,
                 old.duration + message.duration,
             ),
@@ -3136,6 +3140,10 @@ mod tests {
         shell.add_status(StatusMessage::info("no drums"));
         let shown = shell.status_message.clone().expect("said");
         assert_eq!(shown.text, "A sentence. no drums");
+        shell.set_status(StatusMessage::error("Not found!"));
+        shell.add_status(StatusMessage::info("no drums"));
+        let shown = shell.status_message.clone().expect("said");
+        assert_eq!(shown.text, "Not found! no drums");
         shell.set_status(StatusMessage::info("something else"));
         shell.add_status(StatusMessage::info("no drums"));
         assert_eq!(shell.status_message.expect("said").text, "no drums");
