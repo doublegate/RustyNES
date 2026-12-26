@@ -12,6 +12,8 @@
 
 use std::sync::Arc;
 
+use super::mark_view;
+pub use super::mark_view::{MarkRequest, MarkView};
 use crate::race::find::Picture;
 
 /// What the player asked for.
@@ -27,14 +29,18 @@ pub enum FindRequest {
     Cancel,
     /// The ghost of a confirmed answer is somebody else after all.
     NotMe,
+    /// Something for "Mark my character".
+    Mark(MarkRequest),
 }
 
 /// Where the search is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum FindView {
-    /// It is not offered: the player has a ghost map of their own for this game.
+    /// There is nothing to say.
     #[default]
     Hidden,
+    /// It is not offered: the player has a ghost map of their own for this game.
+    OwnMap,
     /// It can be started.
     Offer {
         /// Why not just now.
@@ -44,6 +50,11 @@ pub enum FindView {
     },
     /// It is going on, and this much is done, 0 to 1.
     Searching(f32),
+    /// The recording is being played for the player to mark themselves in, and this much
+    /// is done; or, with `None`, what they marked is being worked out.
+    Preparing(Option<f32>),
+    /// The player is asked where they are in a frame.
+    Marking(MarkView),
     /// The player is asked about one.
     Asking {
         /// Frames of the recording.
@@ -52,18 +63,32 @@ pub enum FindView {
         more: bool,
         /// Something has been confirmed already.
         saved: bool,
+        /// It comes of the player's own clicks.
+        marked: Option<Marked>,
     },
+}
+
+/// What is said of an answer that the player's clicks led to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marked {
+    /// In how much of the recording there would be a ghost, in percent.
+    pub shown: u8,
+    /// It takes the place of the answer the game has.
+    pub replaces: bool,
 }
 
 impl FindView {
     /// A search or a question is on, and not only offered.
     pub(super) const fn is_open(&self) -> bool {
-        matches!(self, Self::Searching(_) | Self::Asking { .. })
+        matches!(
+            self,
+            Self::Searching(_) | Self::Preparing(_) | Self::Marking(_) | Self::Asking { .. }
+        )
     }
 
     /// The window has to look again without anything else happening.
     pub(super) const fn is_moving(&self) -> bool {
-        matches!(self, Self::Searching(_))
+        matches!(self, Self::Searching(_) | Self::Preparing(_))
     }
 }
 
@@ -77,6 +102,7 @@ pub(crate) struct FindPanel {
     /// candidates are mostly seen in the same frames, and only the view knows which of
     /// them the player is asked about.
     shown: Vec<(Arc<[u8]>, egui::TextureHandle)>,
+    cross: mark_view::Cross,
 }
 
 impl std::fmt::Debug for FindPanel {
@@ -92,7 +118,7 @@ const SHOWN: egui::TextureOptions = egui::TextureOptions {
     ..egui::TextureOptions::NEAREST
 };
 /// The light line of the outline.
-const LIGHT: egui::Color32 = egui::Color32::from_rgb(255, 230, 0);
+pub(super) const LIGHT: egui::Color32 = egui::Color32::from_rgb(255, 230, 0);
 /// Left free at the right-hand edge, for the frames and the scroll bar.
 const EDGE: f32 = 22.0;
 /// Less room across than this shows one picture in a row and not two.
@@ -127,6 +153,9 @@ impl FindPanel {
         let mut ask = None;
         match view {
             FindView::Hidden => {}
+            FindView::OwnMap => {
+                ui.weak(crate::t!(MarkOwnMap));
+            }
             FindView::Offer { blocked, more } => {
                 ui.horizontal_wrapped(|ui| {
                     let text = if *more {
@@ -144,6 +173,12 @@ impl FindPanel {
                     if start.clicked() {
                         ask = Some(FindRequest::Start);
                     }
+                    let mark = ui
+                        .add_enabled(blocked.is_none(), egui::Button::new(crate::t!(MarkStart)))
+                        .on_hover_text(crate::t!(MarkStartHint));
+                    if mark.clicked() {
+                        ask = Some(FindRequest::Mark(MarkRequest::Start));
+                    }
                     if let Some(why) = blocked {
                         ui.weak(*why);
                     }
@@ -156,40 +191,72 @@ impl FindPanel {
                     ask = Some(FindRequest::Cancel);
                 }
             }
+            FindView::Preparing(done) => {
+                match done {
+                    Some(done) => {
+                        ui.label(crate::t!(MarkPreparing));
+                        ui.add(egui::ProgressBar::new(*done).show_percentage());
+                    }
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(crate::t!(MarkSolving));
+                        });
+                    }
+                }
+                if ui.button(crate::t!(ButtonCancel)).clicked() {
+                    ask = Some(FindRequest::Cancel);
+                }
+            }
+            FindView::Marking(mark) => {
+                let whole = mark.picture.rgb.len() == SIZE[0] * SIZE[1] * 3;
+                let pictures = whole.then_some(&mark.picture);
+                self.follow(ui.ctx(), pictures.as_slice());
+                let shown = self.shown.first().map(|(_, t)| t.id());
+                ui.group(|ui| {
+                    ui.set_max_width(room(ui));
+                    ask = mark_view::show(ui, mark, shown, &mut self.cross, hz);
+                });
+            }
             FindView::Asking {
                 pictures,
                 more,
                 saved,
+                marked,
             } => {
                 let whole = |p: &&Picture| p.rgb.len() == SIZE[0] * SIZE[1] * 3;
                 let pictures: Vec<&Picture> = pictures.iter().filter(whole).collect();
                 self.follow(ui.ctx(), &pictures);
                 ui.group(|ui| {
-                    // A window popped out scrolls sideways and does not grow narrower by
-                    // itself: the question keeps to what is on show.
-                    let edge = ui.ctx().content_rect().right() - EDGE;
-                    let room = (edge - ui.max_rect().left()).max(100.0);
-                    ui.set_max_width(room.min(ui.available_width()));
+                    ui.set_max_width(room(ui));
                     ui.strong(if *saved {
                         "Saved. Is this you too?"
                     } else {
                         "Is this you?"
                     });
                     ui.label("The ghost would show what is outlined in these frames.");
+                    if let Some(marked) = marked {
+                        ui.label(crate::tf!(MarkShown, marked.shown));
+                        if marked.replaces {
+                            let color = ui.visuals().warn_fg_color;
+                            ui.colored_label(color, crate::t!(MarkReplaces));
+                        }
+                    }
+                    let words = Words::of(*more, *saved, marked.is_some());
                     // Under the pictures, except where they are a tall column that would
                     // push the answers out of sight.
                     let is_narrow = ui.available_width() < NARROW;
                     if is_narrow {
-                        ask = answers(ui, *more, *saved);
+                        ask = answers(ui, &words);
                     }
                     self.pictures(ui, &pictures, hz);
                     if !is_narrow {
-                        ask = answers(ui, *more, *saved);
+                        ask = answers(ui, &words);
                     }
                 });
             }
         }
-        if !matches!(view, FindView::Asking { .. }) {
+        if !matches!(view, FindView::Asking { .. } | FindView::Marking(_)) {
             // With them goes the window's hold on the context they were made in.
             self.shown.clear();
             self.home = None;
@@ -222,13 +289,45 @@ impl FindPanel {
     }
 }
 
+/// How much room there is across. A window popped out scrolls sideways and does not grow
+/// narrower by itself: a question keeps to what is on show.
+fn room(ui: &egui::Ui) -> f32 {
+    let edge = ui.ctx().content_rect().right() - EDGE;
+    let room = (edge - ui.max_rect().left()).max(100.0);
+    room.min(ui.available_width())
+}
+
+/// What the three answers are called.
+struct Words {
+    yes: &'static str,
+    no: &'static str,
+    leave: &'static str,
+}
+
+const ANOTHER: &str = "No, show another";
+
+impl Words {
+    fn of(more: bool, saved: bool, marked: bool) -> Self {
+        if marked {
+            return Self {
+                yes: crate::t!(RaceMapInstall),
+                no: crate::t!(MarkAnother),
+                leave: crate::t!(ButtonCancel),
+            };
+        }
+        Self {
+            yes: "Yes, that's me",
+            no: if more { ANOTHER } else { "No" },
+            leave: if saved { "Done" } else { "Cancel" },
+        }
+    }
+}
+
 /// The three things to say to the question.
 ///
 /// They stay where they are from one question to the next, whatever they say: "Cancel"
 /// must not come under the pointer of somebody who has just said no.
-fn answers(ui: &mut egui::Ui, more: bool, saved: bool) -> Option<FindRequest> {
-    const ANOTHER: &str = "No, show another";
-    let no = if more { ANOTHER } else { "No" };
+fn answers(ui: &mut egui::Ui, words: &Words) -> Option<FindRequest> {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let widest = ui
         .painter()
@@ -236,13 +335,12 @@ fn answers(ui: &mut egui::Ui, more: bool, saved: bool) -> Option<FindRequest> {
         .size()
         .x
         + 2.0 * ui.spacing().button_padding.x;
-    let leave = if saved { "Done" } else { "Cancel" };
     let mut ask = None;
     ui.horizontal_wrapped(|ui| {
         for (text, request) in [
-            ("Yes, that's me", FindRequest::Yes),
-            (no, FindRequest::No),
-            (leave, FindRequest::Cancel),
+            (words.yes, FindRequest::Yes),
+            (words.no, FindRequest::No),
+            (words.leave, FindRequest::Cancel),
         ] {
             let button = if request == FindRequest::No {
                 egui::Button::new(text).min_size(egui::vec2(widest, 0.0))
@@ -368,6 +466,7 @@ mod tests {
             pictures: [60, 660, 1260, 3630].map(picture).into(),
             more,
             saved,
+            marked: None,
         }
     }
 
@@ -440,6 +539,29 @@ mod tests {
         let t = text(&asking(false, true));
         assert!(t.contains("Saved. Is this you too?") && t.contains("Done"));
         assert!(!t.contains("show another"));
+        // What the player's own clicks led to, and that they have a map of their own.
+        let mut view = asking(true, false);
+        let FindView::Asking { marked, .. } = &mut view else {
+            unreachable!()
+        };
+        *marked = Some(Marked {
+            shown: 41,
+            replaces: true,
+        });
+        let t = text(&view);
+        for want in [
+            "in 41% of this recording",
+            crate::t!(RaceMapInstall),
+            crate::t!(MarkAnother),
+            crate::t!(MarkReplaces),
+        ] {
+            assert!(t.contains(want), "{want:?} not in {t}");
+        }
+        let t = text(&FindView::OwnMap);
+        assert!(t.contains(crate::t!(RaceMapRemove)), "{t}");
+        assert!(text(&offer(None, false)).contains(crate::t!(MarkStart)));
+        assert!(text(&FindView::Preparing(Some(0.5))).contains("50%"));
+        assert!(text(&FindView::Preparing(None)).contains("Working out"));
     }
 
     /// Every answer can be given with the keyboard alone, in the order it is read in;
@@ -569,6 +691,7 @@ mod tests {
                 pictures: frames.iter().enumerate().map(picture).collect(),
                 more: true,
                 saved,
+                marked: None,
             }
         };
         let mut window = headless::Window::default();

@@ -4,6 +4,7 @@
 //! ```text
 //! finder_lab record <rom> <out.rec> [<run.rnm> | <seed>]   play a game once, buttons tried
 //! finder_lab find <in.rec> <out>                           search it: <out>.toml, <out>.png
+//! finder_lab clicks <in.rec> <out>                         mark whom the search finds by clicks
 //! finder_lab apply <map.toml> <in.rec> <out>               a rule learnt elsewhere, on it
 //! finder_lab race <rom> <map.toml> <out> [<seed> <seed>]   a real race with that map
 //! ```
@@ -50,10 +51,11 @@ mod lab {
 
     use rustynes_core::{Buttons, FrameInput, Movie, MovieRecorder, Nes};
     use rustynes_frontend::movie_ui::MovieUi;
+    use rustynes_frontend::race::clicks::{Answer, Marking, Outcome, somebody};
     use rustynes_frontend::race::find::{Candidate, Picture, Played};
     use rustynes_frontend::race::map::GhostMap;
     use rustynes_frontend::race::player::{self, Sprite};
-    use rustynes_frontend::race::search::{Play, RAM, Shot, Test, agree, marks};
+    use rustynes_frontend::race::search::{Play, RAM, Shot, Test, agree, marks, outline};
     use rustynes_frontend::race::{GhostRun, RaceHost, RaceSetup, store};
 
     type Done<T> = Result<T, String>;
@@ -67,10 +69,13 @@ mod lab {
             ["record", rom, out] => record(rom, out, "1"),
             ["record", rom, out, how] => record(rom, out, how),
             ["find", rec, out] => find(rec, out),
+            ["clicks", rec, out] => clicks(rec, out),
             ["apply", map, rec, out] => apply(map, rec, out),
             ["race", rom, map, out] => race(rom, map, out, 1, 7),
             ["race", rom, map, out, a, b] => race(rom, map, out, seed(a)?, seed(b)?),
-            _ => Err("record | find | apply | race; see the head of the source".to_string()),
+            _ => {
+                Err("record | find | clicks | apply | race; see the head of the source".to_string())
+            }
         }
     }
 
@@ -196,6 +201,52 @@ mod lab {
 
     fn percent<T>(of: &[T], is: impl Fn(&T) -> bool) -> usize {
         of.iter().filter(|t| is(t)).count() * 100 / of.len().max(1)
+    }
+
+    /// "Mark my character" by somebody who clicks whom the search finds, a few pixels off,
+    /// and skips a frame in which it shows nobody. The search is no judge of who the player
+    /// is; what this measures is whether clicks lead to the same rule.
+    fn clicks(rec: &str, out: &str) -> Done<String> {
+        let (played, rom) = unpack(&read(rec)?)?;
+        let found = played.candidates(&[], &[], &|| false).unwrap_or_default();
+        let Some(map) = map_of(&found, rom)? else {
+            return Ok("nobody to click".to_string());
+        };
+        let want = marks(&played.play, map.parts());
+        let played = Arc::new(played);
+        let mut marking = Marking::new(Arc::clone(&played)).ok_or("no frame to ask about")?;
+        let mut dice = 1u32;
+        let mut off = move || {
+            dice = dice.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (dice >> 16) as i32 % 11 - 5
+        };
+        let say = |f: usize| {
+            let tall = if played.tall[f] { 16 } else { 8 };
+            let at = outline(&played.play.shots[f].sprites, want[f], tall);
+            at.map_or(Answer::Skipped, |b| {
+                let x = b[0].midpoint(b[2]) + off();
+                let y = b[1].midpoint(b[3]) + off();
+                Answer::Here(x.clamp(0, 255) as u8, y.clamp(0, 239) as u8)
+            })
+        };
+        let ended = somebody::answers(&mut marking, &[], say);
+        let [here, _, skipped] = ended.said;
+        let said = format!(
+            "{here} clicks, {skipped} skipped, {} asked again",
+            ended.more
+        );
+        let Some(Outcome::Found(solution)) = ended.outcome else {
+            return Ok(format!("nothing fits; {said}"));
+        };
+        let mine = marks(&played.play, &[solution.part]);
+        write(format!("{out}.png"), &sheet(&[&solution.pictures])?)?;
+        let (both, same) = agree(&played.play, &want, &mine);
+        Ok(format!(
+            "shown {}%, by the search {}%; elsewhere than the search in {} of {both} frames; {said}",
+            solution.shown,
+            percent(&want, |m| *m != 0),
+            both - same,
+        ))
     }
 
     /// How a rule learnt on another recording compares with what this one says itself.
@@ -432,6 +483,8 @@ mod lab {
             p.pictures.push((f, rgb.into()));
         }
         p.play = play;
+        // Not in the file, and only the clicks ask.
+        p.seen = vec![u64::MAX; p.tall.len()];
         let frames = p.play.shots.len();
         if p.pictures.iter().any(|(f, _)| *f >= frames) {
             Err("a picture is of a frame that is not there".to_string())
@@ -478,6 +531,7 @@ mod lab {
                 },
                 from: 880,
                 tall: vec![true, false, true, false, false, true],
+                seen: vec![u64::MAX; 6],
                 pictures: vec![(1, vec![5; PICTURE.0 * PICTURE.1 * 3].into())],
             }
         }

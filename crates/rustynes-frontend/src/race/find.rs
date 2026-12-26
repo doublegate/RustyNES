@@ -62,10 +62,16 @@ const HOLD: usize = 16;
 const LEAD: usize = 20;
 /// Pictures kept of the stretch, to choose from.
 const KEEP: usize = 37;
+/// The same for the player to point at themselves in: two a second of the longest stretch,
+/// 22 MB.
+const KEEP_TO_MARK: usize = 120;
 /// Pictures shown with each answer.
 pub const PICTURES: usize = 4;
 /// An answer that would show less than this is not worth asking about.
 const FEWEST: (usize, usize) = (60, 3);
+
+const TOO_SHORT: &str =
+    "The recording is too short to search: play for at least five seconds, better a minute";
 
 /// What a test holds, in the order of [`Test::ends`].
 const HELD: [Buttons; 6] = [
@@ -144,7 +150,10 @@ struct Plan {
     first: usize,
     /// Just after the last.
     end: usize,
+    /// Frames between two button tests; 0 for none.
     every: usize,
+    /// Pictures kept, to choose from.
+    pictures: usize,
 }
 
 impl Plan {
@@ -161,16 +170,31 @@ impl Plan {
             first,
             end,
             every: ((end - first) / TESTS).clamp(EVERY.0, EVERY.1),
+            pictures: KEEP,
+        })
+    }
+
+    /// The same stretch with no button tried and more pictures: for the player to point at
+    /// themselves in ([`super::clicks`]).
+    fn to_mark(movie: &Movie) -> Option<Self> {
+        Self::new(movie).map(|plan| Self {
+            every: 0,
+            pictures: KEEP_TO_MARK,
+            ..plan
         })
     }
 
     const fn is_test(&self, frame: usize) -> bool {
-        frame >= self.first && (frame - self.first).is_multiple_of(self.every)
+        self.every > 0 && frame >= self.first && (frame - self.first).is_multiple_of(self.every)
     }
 
     /// Frames both consoles run.
     const fn work(&self) -> usize {
-        self.end + (self.end - self.first).div_ceil(self.every) * HELD.len() * HOLD
+        let tests = match self.every {
+            0 => 0,
+            every => (self.end - self.first).div_ceil(every),
+        };
+        self.end + tests * HELD.len() * HOLD
     }
 }
 
@@ -198,6 +222,12 @@ fn run_one(nes: &mut Nes, input: &FrameInput, audio: &mut Vec<f32>) -> Option<Sh
     })
 }
 
+/// The slots that drew a pixel of the frame that just ran.
+fn seen(nes: &Nes) -> u64 {
+    let pixels = nes.sprite_owner_frame().map_or(&[][..], |f| f.pixels());
+    pixels.iter().fold(0, |all, p| all | 1 << (p.owner & 63))
+}
+
 /// A stretch of a recording as it was played for the search, with the buttons tried.
 /// `examples/finder_lab.rs` keeps these to search again and again.
 #[derive(Clone, Debug, Default)]
@@ -208,6 +238,9 @@ pub struct Played {
     pub from: usize,
     /// Whether its sprites were 16 lines tall, for each frame of `play`.
     pub tall: Vec<bool>,
+    /// The slots with a pixel in the picture, for each frame of `play`, as a bit each.
+    /// Games park sprites with a blank pattern where nobody is.
+    pub seen: Vec<u64>,
     /// Frames of `play` and their pictures ([`Picture::rgb`]).
     pub pictures: Vec<(usize, Arc<[u8]>)>,
 }
@@ -355,10 +388,15 @@ fn try_buttons(
 /// Play `run` and try the buttons on the way, with `helpers` helpers.
 fn play(rom: &[u8], run: &GhostRun, job: &Job, helpers: usize) -> Result<Played, Stop> {
     super::replayable(&run.movie)?;
-    let plan = Plan::new(&run.movie).ok_or(
-        "The recording is too short to search: play for at least five seconds, better a minute",
-    )?;
+    let plan = Plan::new(&run.movie).ok_or(TOO_SHORT)?;
     play_by(plan, rom, run, job, helpers)
+}
+
+/// Play `run` for the player to point at themselves in.
+fn play_to_mark(rom: &[u8], run: &GhostRun, job: &Job) -> Result<Played, Stop> {
+    super::replayable(&run.movie)?;
+    let plan = Plan::to_mark(&run.movie).ok_or(TOO_SHORT)?;
+    play_by(plan, rom, run, job, 0)
 }
 
 /// [`play`] the part of `run` that `plan` says.
@@ -411,7 +449,7 @@ fn play_through(
     moments: &SyncSender<Moment>,
 ) -> Result<Played, Stop> {
     let from = plan.first.saturating_sub(LEAD);
-    let picture_every = ((plan.end - plan.first) / KEEP).max(1);
+    let picture_every = ((plan.end - plan.first) / plan.pictures).max(1);
     let mut p = Played {
         play: Play {
             first: plan.first - from,
@@ -419,6 +457,7 @@ fn play_through(
         },
         from,
         tall: Vec::new(),
+        seen: Vec::new(),
         pictures: Vec::new(),
     };
     let mut audio = Vec::new();
@@ -448,6 +487,7 @@ fn play_through(
         if f >= from {
             p.play.shots.push(shot);
             p.tall.push(tall);
+            p.seen.push(seen(&nes));
         }
         if f >= plan.first && (f - plan.first).is_multiple_of(picture_every) {
             let rgb = nes.framebuffer().as_chunks::<4>().0.iter();
@@ -476,6 +516,7 @@ fn play_through(
     let len = good - from;
     p.play.shots.truncate(len);
     p.tall.truncate(len);
+    p.seen.truncate(len);
     p.pictures.retain(|(f, _)| *f < len);
     Ok(p)
 }
@@ -496,12 +537,15 @@ fn find(
         .ok_or(Stop::Cancelled)
 }
 
-/// A search under way.
+/// Work on a recording, on a thread of its own. Dropping it stops the work.
 #[derive(Debug)]
-pub struct Finder {
+pub struct Task<T> {
     job: Arc<Job>,
-    answer: Receiver<Result<Vec<Candidate>, String>>,
+    answer: Receiver<Result<T, String>>,
 }
+
+/// A search under way.
+pub type Finder = Task<Vec<Candidate>>;
 
 impl Finder {
     /// Search `run`, a recording of the game `rom`, and call `wake` when there is an
@@ -518,6 +562,47 @@ impl Finder {
         refused: Vec<Part>,
         wake: impl FnOnce() + Send + 'static,
     ) -> Result<Self, String> {
+        Self::run(move |job| find(&rom, &run, &known, &refused, job), wake)
+    }
+}
+
+impl Task<Played> {
+    /// Play `run`, a recording of the game `rom`, for the player to point at themselves
+    /// in, and call `wake` when that is done.
+    ///
+    /// # Errors
+    ///
+    /// There is no thread to be had.
+    pub fn to_mark(
+        rom: Arc<[u8]>,
+        run: GhostRun,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::run(move |job| play_to_mark(&rom, &run, job), wake)
+    }
+}
+
+impl<T: Send + 'static> Task<T> {
+    /// Do `work`, which asks whether anybody still wants it, and call `wake` when there is
+    /// an answer. `None` is for one that was asked to stop.
+    ///
+    /// # Errors
+    ///
+    /// There is no thread to be had.
+    pub fn of(
+        work: impl FnOnce(&dyn Fn() -> bool) -> Option<T> + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::run(
+            |job| work(&|| job.go_on().is_err()).ok_or(Stop::Cancelled),
+            wake,
+        )
+    }
+
+    fn run(
+        work: impl FnOnce(&Job) -> Result<T, Stop> + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, String> {
         let job = Arc::new(Job::default());
         let (send, answer) = channel();
         let shared = Arc::clone(&job);
@@ -529,7 +614,7 @@ impl Finder {
             .spawn(move || {
                 #[cfg(test)]
                 super::record::set_interval(every);
-                let answer = match find(&rom, &run, &known, &refused, &shared) {
+                let answer = match work(&shared) {
                     Ok(found) => Ok(found),
                     Err(Stop::Why(why)) => Err(why),
                     Err(Stop::Cancelled) => return,
@@ -542,7 +627,9 @@ impl Finder {
             .map_err(|e| format!("The search could not be started: {e}"))?;
         Ok(Self { job, answer })
     }
+}
 
+impl<T> Task<T> {
     /// How much of the work is done, 0 to 1.
     #[must_use]
     pub fn progress(&self) -> f32 {
@@ -552,9 +639,9 @@ impl Finder {
         (part.min(1.0) * 0.95) as f32
     }
 
-    /// The candidates in the order to offer them, or why there are none, once the
-    /// search is over.
-    pub fn collect(&self) -> Option<Result<Vec<Candidate>, String>> {
+    /// The answer, or why there is none, once the work is over. The candidates of a
+    /// [`Finder`] are in the order to offer them.
+    pub fn collect(&self) -> Option<Result<T, String>> {
         match self.answer.try_recv() {
             Ok(answer) => Some(answer),
             Err(TryRecvError::Empty) => None,
@@ -563,7 +650,7 @@ impl Finder {
     }
 }
 
-impl Drop for Finder {
+impl<T> Drop for Task<T> {
     fn drop(&mut self) {
         self.job.cancelled.store(true, Ordering::Relaxed);
     }
@@ -624,6 +711,7 @@ mod tests {
             first: 200,
             end: 500,
             every: 100,
+            pictures: KEEP,
         };
         let Ok(played) = play_by(plan, &rom, &run, &Job::default(), 2) else {
             panic!("it plays");

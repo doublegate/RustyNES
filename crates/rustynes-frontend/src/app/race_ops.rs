@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 use super::{App, AppEvent, HardcoreFeature, is_fds_image, is_nsf_image};
-use crate::debugger::find_view::FindRequest;
+use crate::debugger::find_view::{FindRequest, MarkRequest};
 #[cfg(feature = "race-online")]
 use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
 use crate::debugger::race_panel::{HiddenBy, KeptRow, RaceOsd, RaceRequest, RaceView, fmt_time};
@@ -344,7 +344,12 @@ impl Busy {
     const fn refuses(self, req: &RaceRequest) -> Option<&'static str> {
         // It plays a recording and reads the game's memory, for a ghost that hardcore
         // does not allow. The answers only keep or drop a file.
-        if self.hardcore && matches!(req, RaceRequest::Find(FindRequest::Start)) {
+        if self.hardcore
+            && matches!(
+                req,
+                RaceRequest::Find(FindRequest::Start | FindRequest::Mark(MarkRequest::Start))
+            )
+        {
             return Some(NO_HARDCORE);
         }
         if !req.leads_to_a_race() {
@@ -1852,7 +1857,7 @@ mod tests {
         };
         assert_eq!(
             ui.find_view(true),
-            crate::debugger::find_view::FindView::Hidden
+            crate::debugger::find_view::FindView::OwnMap
         );
         let dir = tempfile::tempdir().expect("a folder");
         let store = RaceStore::new(dir.path().to_path_buf());

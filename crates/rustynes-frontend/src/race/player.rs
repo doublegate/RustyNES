@@ -440,9 +440,6 @@ pub(super) fn parse(raw: &[RawPart]) -> Result<Vec<Part>, String> {
     raw.iter()
         .map(|p| {
             let (x, y) = (axis(&p.x, "x")?, axis(&p.y, "y")?);
-            if x.source == Source::Fixed && y.source == Source::Fixed {
-                return Err("player: x or y needs `ram`".to_string());
-            }
             if p.certain.is_empty() {
                 return Err("player.certain is empty, so nothing would be drawn".to_string());
             }

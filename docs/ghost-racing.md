@@ -160,7 +160,8 @@ the ghost was late ([the columns](performance.md#v382-s11-the-race-in-the-perfor
 ## Ghost maps
 
 Nothing in the console says which sprites are the player. A **ghost map** does: one
-RustyNES makes with you ([Find my character](#find-my-character)), or one written by hand
+RustyNES makes with you ([Find my character](#find-my-character),
+[Mark my character](#mark-my-character)), or one written by hand
 ([the format](#writing-a-map)).
 Without one the ghost is not drawn ([ADR 0057](adr/0057-an-unknown-player-is-not-drawn.md));
 the race, its clock and its result are the same. **Show its whole screen** draws
@@ -203,6 +204,8 @@ line says that RustyNES keeps it. A map you put there yourself is never written 
 removed, and with one, or with one loaded with **Load map...**, nothing is searched. If
 you change RustyNES's file it is yours from then on.
 
+If nobody is found, or only others, [mark your character yourself](#mark-my-character).
+
 #### What it can and cannot find
 
 **It only suggests, because it is not good enough to decide.** The detector was frozen and
@@ -233,6 +236,78 @@ most (after the first 15 seconds of a long one, which are menus) and needs five
 seconds at least.
 
 To measure it on your own games: [`scripts/race/README.md`](https://github.com/doublegate/RustyNES/blob/main/scripts/race/README.md).
+
+### Mark my character
+
+Added in v3.8.2 ([ADR 0059](adr/0059-the-player-points-at-their-character.md)). For a game in
+which **Find my character** finds nobody, or somebody else: you point at yourself.
+
+1. Record a run and end it, or keep one. It should be of play and not of menus: go in
+   all directions, and through more than one screen.
+2. Press **Mark my character** in the Ghost Race window, or under **Tools, Ghost Race**. The
+   recording is played in the background, which takes some seconds; you can go on playing.
+3. A frame of it is shown. **Click the middle of your character.** Then the next frame is
+   shown, in which it is somewhere else. Four clicks are asked for. A few pixels beside do
+   not matter. A larger window shows a larger frame.
+   - **I am not on this frame**: a menu, or your character is hidden. No ghost will be drawn
+     in a frame like it.
+   - **Skip this frame**: you cannot tell. Another one is shown.
+   - **Back** takes your last answer back.
+   - **Cancel** leaves everything as it was, at any step.
+4. RustyNES works out what in the game's memory goes with all your answers. It may ask
+   about one more frame, if they fit more than one thing, or about a frame again whose click
+   does not go with the others.
+5. Four frames are shown with what the ghost would show outlined, and in how much of the
+   recording it would be there. **Keep for this game** saves it; **No, mark another
+   frame** goes on with one more click. Then start a race.
+
+With the keyboard: Tab to the frame, move the cross with the arrow keys (with Shift by one
+pixel), and press Enter or the space bar.
+
+What is kept is the same kind of answer as that of **Find my character**, so **That's not me** takes
+it back. If you had given an answer for the game before and the new one contradicts it, the
+new one takes its place; the window says so before you keep it. If you have a map of your own
+for the game, nobody is marked: press **Remove map** first, which keeps the file under
+another name.
+
+#### What marking can and cannot do
+
+- **Your character has to be made of sprites.** If you click where there is none, you are
+  told so.
+- **"Nothing in this game goes with all your clicks"** means that no byte of the console's
+  own 2 KB of RAM holds its place in a form RustyNES reads, that you marked two different things
+  (yourself and your vehicle), or that a click was on somebody else. Nothing is kept then.
+- **It does not know about scenes.** From a few frames nothing can tell which byte says
+  "this is a cutscene" or "the player is hidden", so no such byte is looked for. The ghost is
+  hidden where your character's sprites are not at the place the memory says, and where the
+  two runs' backgrounds do not agree. But if a cutscene or a menu shows the character's sprites at
+  that place, the ghost shows them too; and a second player who takes the first
+  one's place in memory can be taken for you. A map written by hand can say
+  more (`scene`, `hidden_when`).
+- **Mark one character.** For another part of the game, a vehicle or a map screen, mark
+  again after keeping the first: it is added.
+
+How it did, on recordings of games made by a program that presses buttons at random:
+
+| Tried on | Found | Nothing fits | Somebody else |
+| --- | --- | --- | --- |
+| 35 recordings the program was made with | 99 of 105 | 6 | 0 |
+| 27 recordings it was not made with | 75 of 81 | 6 | 0 |
+| 36 recordings of other play in the first games | 105 of 108 | 3 | 0 |
+| 8 games, clicked by eye | 6 | 2 | 0 |
+| 5 other games, clicked by eye | 2 | 3 | 0 |
+
+In the first three rows the clicks were made by a program, a few pixels beside the character
+that **Find my character** marks, three times for each recording. In 5 of the 279 that were found
+the rule draws less of the character than the search does, or is there in more frames. They say whether clicks lead to
+the right rule, and nothing about people. The last two rows are games in which **Find my
+character** found nobody and a character can be seen; there the clicks were made by eye, by the AI
+that wrote this, from pictures of the recording. In the 8 games that were
+found, 197 frames with the character in them were looked at, and the outline was on it in all
+of them; in one frame without it, it was on the second player. After the eight games had been tried
+once (five found, one of them in few frames), the program was changed for what was seen in two of them, so
+that row is no test; the five games below it were not used for any change. No
+person has tried it on these games.
 
 ### Writing a map
 
@@ -293,7 +368,8 @@ did; a map of format 1 that has one is refused:
 
 Many games move their sprites around the table from frame to frame, so no slots can be
 named. A map of format 2 (v3.8.2) can say instead where RAM holds the player's place and
-which sprites are the player's. It is what **Find my character** writes:
+which sprites are the player's. It is what **Find my character** and **Mark my
+character** write:
 
 ```toml
 format = 2
@@ -312,7 +388,7 @@ one of them sees.
 | Key | Meaning |
 | --- | --- |
 | `x`, `y` | The two coordinates of the player's place |
-| `ram` | `[address]`, or `[low, high]` with a `shift` for eight bits of a 16-bit position, from bit `shift` (1 to 8) up. Left out for a coordinate that never changes |
+| `ram` | `[address]`, or `[low, high]` with a `shift` for eight bits of a 16-bit position, from bit `shift` (1 to 8) up. Left out for a coordinate that never changes: for both, if the character is always at one place of the screen |
 | `world` | `true`: a place in the world, from which the camera is taken off: the one `[camera]` names, or without that the one RustyNES finds. Otherwise a place on the screen |
 | `offset` | 0 to 255, added to get to the player's sprites. They are looked for within 22 pixels across and 34 down of it |
 | `certain` | The player's kinds of sprite, as `[tile, palette]`. At least one. Only these can begin a ghost |

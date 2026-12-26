@@ -5,6 +5,7 @@
 #
 #   finder-lab.sh record <list> <recordings> [seed]     play each game of a list once
 #   finder-lab.sh find   <recordings> <out>             search every recording
+#   finder-lab.sh clicks <recordings> <out>             mark whom that finds, by clicks
 #   finder-lab.sh apply  <found> <recordings> <out>     rules of one set on another
 #   finder-lab.sh race   <list> <found> <out>           a real race with each rule
 #
@@ -23,7 +24,7 @@ if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 403)); then
 fi
 
 usage() {
-  sed -n '3,17p' "$0" | cut -c3-
+  sed -n '3,18p' "$0" | cut -c3-
   exit 2
 }
 
@@ -36,7 +37,7 @@ jobs_at_once=${LAB_JOBS:-2}
 }
 # Before anything is built.
 case ${1:-}:$# in
-  record:3 | record:4 | find:3 | apply:4 | race:4) ;;
+  record:3 | record:4 | find:3 | clicks:3 | apply:4 | race:4) ;;
   *) usage ;;
 esac
 command=$1
@@ -117,12 +118,12 @@ case $command in
     done <"$list"
     results "$out"
     ;;
-  find)
+  find | clicks)
     out=$2
     mkdir -p "$out"
     for rec in "$1"/*.rec; do
       n=$(basename "$rec" .rec)
-      start "$n" "$out" find "$rec" "$out/$n"
+      start "$n" "$out" "$command" "$rec" "$out/$n"
     done
     results "$out"
     ;;

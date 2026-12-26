@@ -1085,6 +1085,7 @@ mod tests {
         view.not_me = true;
         view.status.active = true;
         view.find = FindView::Asking {
+            marked: None,
             pictures: Vec::new(),
             more: true,
             saved: true,

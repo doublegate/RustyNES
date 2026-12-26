@@ -1533,7 +1533,9 @@ impl UiShell {
                     // v3.8.0 (`T-GHOST-RACE`) — ghost racing.
                     #[cfg(not(target_arch = "wasm32"))]
                     ui.add_enabled_ui(rom, |ui| {
-                        use crate::debugger::find_view::FindRequest as Find;
+                        use crate::debugger::find_view::{
+                            FindRequest as Find, MarkRequest as Mark,
+                        };
                         use crate::debugger::race_panel::RaceRequest as Race;
                         ui.menu_button(ic(glyph::VIDEO, "Ghost Race"), |ui| {
                             for (label, request) in [
@@ -1543,6 +1545,7 @@ impl UiShell {
                                 ("Restart Race", Race::Restart),
                                 ("Turn Ghost Off", Race::GhostOff),
                                 ("Find My Character", Race::Find(Find::Start)),
+                                (crate::t!(MarkStart), Race::Find(Find::Mark(Mark::Start))),
                                 ("That's Not Me", Race::Find(Find::NotMe)),
                                 ("End Run", Race::End),
                                 ("Ghost Race Window", Race::Open),

@@ -2424,6 +2424,14 @@ pass, without the emulator lock and before the game changes, and an answer about
 that no longer runs is thrown away. Native only, as all of `race` is: the browser build has no
 ghost racing and does not offer it.
 
+**Mark my character** (v3.8.2, [ADR 0059](adr/0059-the-player-points-at-their-character.md))
+comes to the same kind of map from the player's clicks. Its two pieces of work run as
+`race::find::Task`s, on the same kind of thread and as easily dropped: playing the recording
+(no button is tried, 120 pictures are kept, about 22 MB), and `race::clicks::solve`, which
+works out the rule from a copy of the answers. `race::clicks::Marking` chooses the frames and
+holds the answers; `debugger/mark_view.rs` draws the frame and turns a click into a pixel of it.
+The picture is the replaying console's own framebuffer, so no display setting takes part.
+
 While a race runs on a map of format 2 that names no camera, the sprite-owner capture is
 armed on
 the player's console for the scroll of its lines (`race::camera`), and disarmed when the
