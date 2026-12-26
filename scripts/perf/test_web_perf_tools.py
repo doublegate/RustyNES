@@ -9,9 +9,13 @@ No browser and no Playwright needed: run ``python3 -B scripts/perf/test_web_perf
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import importlib.util
+import io
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -108,6 +112,79 @@ class BenchMath(unittest.TestCase):
         # Renderer 2 exited inside the window; renderer 4 started in it.
         after = {("renderer", 1): 12.5, ("renderer", 4): 0.7, ("gpu", 3): 1.5}
         self.assertEqual(bench.cpu_deltas(before, after), {"cpu_renderer_s": 2.5, "cpu_gpu_s": 0.5})
+
+    def test_the_pages_renderer_is_the_one_at_work(self):
+        # The page's process has burnt the most by the end of the warm-up; a spare one idles.
+        before = {("renderer", 1): 10.0, ("renderer", 2): 0.2, ("gpu", 3): 50.0}
+        after = {("renderer", 1): 12.5, ("renderer", 2): 0.3, ("gpu", 3): 51.0}
+        self.assertEqual(bench.page_renderer_s(before, after), 2.5)
+        # It crashed and another took its place: unknown, not the spare one's 0.1.
+        gone = {("renderer", 2): 0.3, ("renderer", 9): 1.0}
+        self.assertIsNone(bench.page_renderer_s(before, gone))
+        self.assertIsNone(bench.page_renderer_s({}, after))
+
+    def test_what_makes_a_run_no_measurement(self):
+        ok = {"graphics": "webgpu", "worklet": True, "present_n": 5, "produced_n": 5}
+        self.assertEqual(bench.run_problems(ok), [])
+        self.assertEqual(bench.run_problems({**ok, "graphics": "webgl2"}), [])
+        for change, word in (
+            ({"graphics": None}, "graphics"),
+            ({"worklet": False, "produced_n": 0}, "AudioWorklet"),
+            ({"produced_n": 0}, "no emulated frame"),
+        ):
+            problems = bench.run_problems({**ok, **change})
+            self.assertEqual(len(problems), 1, change)
+            self.assertIn(word, problems[0])
+
+    def test_profiles_of_two_invocations_have_two_names(self):
+        a = bench.profile_name("base", 0, "20261226T170000-1")
+        self.assertEqual(a, "base-r0-20261226T170000-1.cpuprofile")
+        self.assertNotEqual(a, bench.profile_name("base", 0, "20261226T170000-2"))
+
+    def test_a_window_under_a_millisecond_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            rom = os.path.join(d, "r.nes")
+            Path(rom).write_bytes(b"x")
+            args = ["--variants", "a=/nowhere", "--rom", rom, "--out", os.path.join(d, "o")]
+            done = subprocess.run(
+                [sys.executable, "-B", str(HERE / "web_demo_bench.py"), *args, "--seconds", "0.0004"],
+                capture_output=True, text=True, check=False,
+            )  # fmt: skip
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("--seconds", done.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_probes_count_a_webgl_picture_once(self):
+        # The WebGL2 path has no call that means "present": a picture is one script task that draws
+        # to the canvas's own framebuffer. Run with stand-ins for the browser's classes.
+        code = (
+            """
+          let clock = 0; const raf = [];
+          globalThis.window = globalThis; globalThis.performance = { now: () => clock };
+          globalThis.requestAnimationFrame = (f) => raf.push(f);
+          globalThis.HTMLCanvasElement = class { getContext(k) { return k === 'webgl2' && !this.no ? new WebGL2RenderingContext() : null; } };
+          globalThis.WebGL2RenderingContext = class {
+            bindFramebuffer() {} drawArrays() {} drawElements() {} blitFramebuffer() {} };
+          Object.assign(WebGL2RenderingContext.prototype, { FRAMEBUFFER: 36160, DRAW_FRAMEBUFFER: 36009, READ_FRAMEBUFFER: 36008 });
+          globalThis.MessagePort = class { postMessage() {} };
+          globalThis.PerformanceObserver = class { observe() { throw new Error('called'); } };
+          PerformanceObserver.supportedEntryTypes = [];
+          %s
+          const gl = new HTMLCanvasElement().getContext('webgl2');
+          const task = (at, f) => new Promise((r) => setTimeout(() => { clock = at; f(); r(); }));
+          (async () => {
+            await task(10, () => { gl.bindFramebuffer(36160, {}); gl.drawArrays(); });  // off screen
+            await task(20, () => { gl.bindFramebuffer(36160, null); gl.drawArrays(); gl.drawElements(); });
+            await task(30, () => { gl.bindFramebuffer(36008, {}); gl.blitFramebuffer(); });  // reads change nothing
+            await task(40, () => { gl.bindFramebuffer(36009, {}); gl.drawArrays(); });
+            const no = new HTMLCanvasElement(); no.no = true; no.getContext('webgl2');
+            console.log(JSON.stringify([__bench.presents, __bench.gl.length]));
+          })();
+        """
+            % bench.INIT_JS
+        )
+        done = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=False)
+        self.assertEqual(done.stdout.strip(), "[[20,30],1]", done.stderr)
 
 
 def _profile(samples, deltas=None):
@@ -276,7 +353,32 @@ class SelfBenchHelpers(unittest.TestCase):
                     with self_bench.work_lock(d):
                         pass
                 self.assertTrue(os.path.exists(lock))  # the refused run left it alone
-            self.assertFalse(os.path.exists(lock))
+            with self_bench.work_lock(d):  # free again
+                pass
+
+    def test_a_killed_runs_lock_does_not_stay(self):
+        # An O_EXCL lock file outlived a SIGKILL and had to be removed by hand.
+        code = (
+            "import importlib.util, sys, time\n"
+            "s = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+            "m = importlib.util.module_from_spec(s); s.loader.exec_module(m)\n"
+            "with m.work_lock(sys.argv[2]):\n"
+            "    print('held', flush=True); time.sleep(60)\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            held = subprocess.Popen(
+                [sys.executable, "-B", "-c", code, str(HERE / "web_demo_selfbench.py"), d],
+                stdout=subprocess.PIPE, text=True,
+            )  # fmt: skip
+            self.assertEqual(held.stdout.readline().strip(), "held")
+            with self.assertRaises(SystemExit):
+                with self_bench.work_lock(d):
+                    pass
+            held.kill()
+            held.wait()
+            held.stdout.close()
+            with self_bench.work_lock(d):
+                pass
 
     def test_profile_outcome(self):
         self.assertIsNone(self_bench.profile_outcome({}, None))
@@ -293,6 +395,8 @@ class SelfBenchHelpers(unittest.TestCase):
             with open(path, "w") as f:
                 f.write("")
             self.assertFalse(self_bench.profile_outcome(env, before))  # empty
+            # A folder given by mistake: it exists and it changes, but it is no profile.
+            self.assertFalse(self_bench.profile_outcome({"MOZ_PROFILER_SHUTDOWN": d}, None))
 
     def test_init_js_is_the_benchs_own(self):
         self.assertEqual(self_bench.load_init_js(), bench.INIT_JS)
@@ -348,6 +452,17 @@ class SelfBenchHelpers(unittest.TestCase):
             self.assertTrue(os.stat(f).st_mode & 0o200)
             self.assertTrue(os.stat(sub).st_mode & 0o200)
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads every folder")
+    def test_make_writable_reaches_into_closed_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "root")
+            os.makedirs(os.path.join(root, "a", "b"))
+            Path(root, "a", "b", "f").write_text("x")
+            for closed in (os.path.join(root, "a", "b"), os.path.join(root, "a"), root):
+                os.chmod(closed, 0)
+            self_bench.remove_tree(root)
+            self.assertFalse(os.path.exists(root))
+
     def test_wait_for_waits_out_a_launcher_whose_child_runs_on(self):
         done = threading.Event()
         proc = subprocess.Popen(["sh", "-c", "sleep 0.6 & exit 0"], start_new_session=True)
@@ -363,6 +478,37 @@ class SelfBenchHelpers(unittest.TestCase):
         proc = subprocess.Popen(["sh", "-c", "sleep 3 & exit 0"], start_new_session=True)
         self.assertFalse(self_bench.wait_group(proc, 0.5))
         self_bench.stop(proc, grace=1)
+
+    def test_a_launchers_status_is_not_the_browsers(self):
+        def exit_of(script):
+            proc = subprocess.Popen(["sh", "-c", script], start_new_session=True)
+            try:
+                return self_bench.browser_exit(proc, 30, settle=0.2)
+            finally:
+                self_bench.stop(proc, grace=1)
+
+        self.assertIs(exit_of("exit 0"), True)
+        self.assertIs(exit_of("exit 3"), False)
+        # It left the browser running and exited 0: how the browser ended, nobody saw.
+        self.assertIsNone(exit_of("sleep 1.5 & exit 0"))
+        proc = subprocess.Popen(["sleep", "20"], start_new_session=True)
+        self.assertIs(self_bench.browser_exit(proc, 0.3, settle=0.1), False)
+        self_bench.stop(proc, grace=1)
+
+    def test_a_browser_behind_a_launcher_gets_the_whole_grace(self):
+        # The child needs 6 s to finish after SIGTERM: more than the 5 s it used to get.
+        with tempfile.TemporaryDirectory() as d:
+            done = os.path.join(d, "done")
+            child = f"trap 'sleep 6; : > {done}; exit 0' TERM; echo up; while :; do sleep 0.1; done"
+            proc = subprocess.Popen(
+                ["sh", "-c", 'sh -c "$0" & exit 0', child],
+                start_new_session=True, stdout=subprocess.PIPE,
+            )  # fmt: skip
+            proc.stdout.readline()
+            proc.wait()
+            self_bench.stop(proc, grace=30)
+            proc.stdout.close()
+            self.assertTrue(os.path.exists(done))
 
     def test_huge_integers_and_posted_rates_are_not_counts(self):
         self.assertFalse(self_bench.is_number(10**400))
@@ -418,6 +564,18 @@ class SelfBenchEndpoint(unittest.TestCase):
             self.assertEqual((r.status, r.read()), (200, b"ROM"))
         finally:
             conn.close()
+
+    def test_a_stalled_client_does_not_hold_up_the_shutdown(self):
+        with socket.create_connection(("127.0.0.1", self.port)) as c:
+            c.sendall(
+                b"POST /__result?token=tok HTTP/1.1\r\nHost: x\r\n"
+                b"Content-Type: application/json\r\nContent-Length: 50\r\n\r\n{"
+            )
+            time.sleep(0.3)  # the server's thread now waits for the other 49 bytes
+            closing = threading.Thread(target=self.httpd.server_close, daemon=True)
+            closing.start()
+            closing.join(5)
+            self.assertFalse(closing.is_alive(), "server_close() waits for the client")
 
     def test_one_object_with_the_token_is_taken_once(self):
         self.assertEqual(self.post("/__result?token=tok", b'{"produced_n": 5}'), 204)
@@ -504,6 +662,61 @@ class ProfileMath(unittest.TestCase):
     def test_malformed_time_deltas_raise(self):
         with self.assertRaises(ValueError):
             prof.breakdown(_profile([3, 3, 4], deltas=[0, 10]))
+
+    def test_empty_time_deltas_are_not_missing_ones(self):
+        with self.assertRaises(ValueError):
+            prof.breakdown(_profile([3, 3, 4], deltas=[]))
+
+    def test_a_gap_that_ran_backwards_weighs_nothing(self):
+        self.assertEqual(prof.breakdown(_profile([3, 3, 3], deltas=[0, -5, 30]))["busy"], 30)
+
+    def test_a_broken_tree_raises(self):
+        with self.assertRaisesRegex(ValueError, "unknown node 9"):
+            prof.breakdown(_profile([9]))
+        p = _profile([3])
+        p["nodes"][2]["children"] = [2]  # its own parent
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            prof.breakdown(p)
+
+    def test_recursion_counts_once(self):
+        name = {"functionName": "f", "url": ""}
+        p = {
+            "nodes": [
+                {"id": 1, "callFrame": name, "children": [2]},
+                {"id": 2, "callFrame": name},
+            ],
+            "samples": [2, 2, 1],
+        }
+        b = prof.breakdown(p)
+        self.assertEqual((b["inclusive"]["f"], b["self"]["f"]), (3, 3))
+
+    def test_a_word_inside_a_name_is_not_a_crate(self):
+        for name in (
+            "<rustynes_core::nes::Nes>::hue_color",
+            "<rustynes_frontend::ui::Bezel>::remathed",
+            "<rustynes_frontend::app::App>::draw_egui_window",
+        ):
+            self.assertNotIn(prof.category(name), ("egui", "wgpu"), name)
+        self.assertEqual(prof.category("telemathics_total"), "other-js/wasm")
+        self.assertEqual(prof.category("<egui::context::Context>::run_pass"), "egui")
+        self.assertEqual(prof.category("egui_wgpu[1f2e]::Renderer::render"), "egui")
+        self.assertEqual(prof.category("<wgpu_core::Global>::queue_submit"), "wgpu")
+        self.assertEqual(prof.category("naga::back::wgsl::Writer"), "wgpu")
+
+    def test_bad_files_end_in_a_message(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (
+                ("a", "{"),
+                ("b", "[]"),
+                ("c", '{"samples": [7]}'),
+                ("d", '{"nodes": [{}]}'),
+            ):
+                Path(d, name).write_text(text)
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(prof.main(["x", str(Path(d, name))]), 1, text)
+                self.assertIn(name, err.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(prof.main(["x", str(Path(d, "missing"))]), 1)
 
     def test_anonymous_frames_are_named_by_url(self):
         p = {

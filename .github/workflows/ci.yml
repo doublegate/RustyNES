@@ -514,7 +514,8 @@ jobs:
       # gate in a scratch repository with a stub for `cargo bench`: a planted
       # slowdown fails after one rerun, one slow first run passes and is
       # reported, a clean run does not rerun, BENCH_RETRY=0 fails on the first,
-      # and one binary for both commits is refused (v3.8.2, S3.3).
+      # one binary for both commits is refused (v3.8.2, S3.3), and two commits with
+      # the same code for a build are not timed against each other.
       # ~2 s; no network, no benchmark.
       - name: relative frame-time gate selftest
         run: bash scripts/bench_relative_check-selftest.sh
@@ -527,6 +528,11 @@ jobs:
       # gives when. ~1 s; no build, no window.
       - name: race_bench rules
         run: python3 -B scripts/perf/test_race_bench.py
+      # v3.8.2 (`T-WEB-BENCH-FOLLOWUPS`): the arithmetic, the probes and the result
+      # endpoint of the web benchmarks. Nothing ran these tests before. ~15 s; no
+      # browser.
+      - name: web benchmark tools
+        run: python3 -B scripts/perf/test_web_perf_tools.py
       # v3.8.0 (`T-HOMEBREW-HAZARDS`): the homebrew CI action's script, against
       # a stand-in for the emulator: which inputs it refuses, that a value
       # reaches the program as one argument and is never run, and what it

@@ -30,22 +30,33 @@ import sys
 
 IDLE = "(idle)"
 
+
+def _crate(names: str) -> str:
+    """A pattern for a path that starts with one of these crates or a companion (`egui_wgpu`),
+    with or without the compiler's hash: `egui::`, `wgpu_core[1f2e]::`."""
+    return rf"(?<![A-Za-z0-9_])(?:{names})(?:_[a-z0-9_]+)?(?:\[[0-9a-f]+\])?::"
+
+
 # The category is the pattern that matches EARLIEST in the symbol (ties go to
 # the earlier entry), so `<rustynes_frontend::X as Trait<rustynes_core::Y>>`
 # is the frontend's however many core types its generics name.
 CATS = [
-    ("egui", r"egui|epaint|emath|ecolor"),
-    ("wgpu", r"wgpu|naga"),
-    ("core.cpu", r"rustynes_cpu"),
-    ("core.ppu", r"rustynes_ppu"),
-    ("core.apu", r"rustynes_apu"),
-    ("core.mappers", r"rustynes_mappers"),
-    ("core.other", r"rustynes_core"),
-    ("frontend", r"rustynes_frontend"),
-    ("alloc/mem", r"dlmalloc|memcpy|memmove|memset|__rust_alloc|__rust_dealloc|realloc"),
-    (IDLE, r"^\(idle\)$"),
-    ("(program)", r"^\(program\)$"),
-    ("(gc)", r"^\(garbage collector\)$"),
+    (cat, re.compile(rx))
+    for cat, rx in (
+        # A crate's name, and nothing longer that holds one: `hue_color` is not `ecolor`.
+        ("egui", _crate("egui|epaint|emath|ecolor")),
+        ("wgpu", _crate("wgpu|naga")),
+        ("core.cpu", r"rustynes_cpu"),
+        ("core.ppu", r"rustynes_ppu"),
+        ("core.apu", r"rustynes_apu"),
+        ("core.mappers", r"rustynes_mappers"),
+        ("core.other", r"rustynes_core"),
+        ("frontend", r"rustynes_frontend"),
+        ("alloc/mem", r"dlmalloc|memcpy|memmove|memset|__rust_alloc|__rust_dealloc|realloc"),
+        (IDLE, r"^\(idle\)\Z"),
+        ("(program)", r"^\(program\)\Z"),
+        ("(gc)", r"^\(garbage collector\)\Z"),
+    )
 ]
 
 ENTRY_POINTS = re.compile(
@@ -62,7 +73,7 @@ def category(name: str) -> str:
     snapshot code gets its own bucket."""
     best = None
     for order, (cat, rx) in enumerate(CATS):
-        m = re.search(rx, name)
+        m = rx.search(name)
         if m and (best is None or (m.start(), order) < best[0]):
             best = ((m.start(), order), cat)
     if best is None:
@@ -82,8 +93,8 @@ def breakdown(profile: dict) -> dict:
     nodes = {n["id"]: n for n in profile.get("nodes", [])}
     parent = {c: n["id"] for n in profile.get("nodes", []) for c in n.get("children", [])}
     samples = profile.get("samples") or []
-    deltas = profile.get("timeDeltas") or []
-    if deltas and len(deltas) != len(samples):
+    deltas = profile.get("timeDeltas")  # None: the profile has none; an empty list is malformed
+    if deltas is not None and len(deltas) != len(samples):
         raise ValueError(f"malformed profile: {len(deltas)} timeDeltas for {len(samples)} samples")
     weights: collections.Counter = collections.Counter()
     for i, nid in enumerate(samples):
@@ -150,8 +161,12 @@ def main(argv: list[str]) -> int:
     if top < 1:
         print(f"top-N must be a positive integer\n{usage}", file=sys.stderr)
         return 2
-    with open(argv[1]) as f:
-        b = breakdown(json.load(f))
+    try:
+        with open(argv[1], encoding="utf-8") as f:
+            b = breakdown(json.load(f))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"{argv[1]}: not a readable .cpuprofile: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
     total, busy = b["total"], b["busy"]
     print(f"weight {total}, busy {busy} ({share(busy, total).strip()})")
     if not busy:
