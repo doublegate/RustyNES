@@ -510,6 +510,12 @@ impl Engine {
         &self.user
     }
 
+    /// Whether a user breakpoint is armed at the current PC.
+    #[cfg(feature = "lua")]
+    pub(crate) fn on_breakpoint(&self) -> bool {
+        self.user.contains(&self.pc())
+    }
+
     const fn pc(&self) -> u16 {
         self.nes.cpu().pc
     }

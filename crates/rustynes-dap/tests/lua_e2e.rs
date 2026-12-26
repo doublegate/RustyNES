@@ -869,6 +869,56 @@ end)                                     -- 7
     c.finish();
 }
 
+/// `T-DAP-DEFERRED-BP-RACE`: a 6502 breakpoint removed at a Lua stop does not stop
+/// the machine any more, not even where the frame the callback ran after ended. The
+/// script parks the machine in a loop in RAM, and moves it onto the breakpoint while
+/// a step runs an instruction at a time. The control keeps the breakpoint.
+#[test]
+fn a_breakpoint_removed_at_a_lua_stop_stops_nothing() {
+    let script = "\
+local n = 0                              -- 1
+emu.onFrame(function()                   -- 2
+  n = n + 1                              -- 3
+  if n == 60 then                        -- 4
+    for i, b in ipairs({0x4C, 0x00, 0x07}) do emu.write(0x06FF + i, b) end
+    for i, b in ipairs({0x4C, 0x10, 0x07}) do emu.write(0x070F + i, b) end
+    emu:setState({ pc = 0x0700 })        -- 7
+  elseif n == 63 then                    -- 8
+    emu:setState({ pc = 0x0710 })        -- 9
+  end                                    -- 10
+end)                                     -- 11
+";
+    for remove in [false, true] {
+        let mut c = Client::launch_script("removed.lua", script, &[9], true);
+        assert_eq!(c.stopped(), ("entry".to_owned(), 1));
+        let both = json!({"breakpoints": [
+            {"instructionReference": "0x0700"}, {"instructionReference": "0x0710"}]});
+        c.ok("setInstructionBreakpoints", both);
+        c.ok("continue", json!({"threadId": 1}));
+        assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+        c.ok(
+            "setInstructionBreakpoints",
+            json!({"breakpoints": [{"instructionReference": "0x0710"}]}),
+        );
+        c.ok("next", json!({"threadId": 1}));
+        assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+        if remove {
+            let gone = c.send("setInstructionBreakpoints", &json!({"breakpoints": []}));
+            c.ok("continue", json!({"threadId": 2}));
+            assert_eq!(c.response(gone)["success"], true);
+            std::thread::sleep(Duration::from_millis(50));
+            c.ok("pause", json!({"threadId": 1}));
+            assert_eq!(c.stopped(), ("pause".to_owned(), 1));
+        } else {
+            c.ok("continue", json!({"threadId": 2}));
+            assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+        }
+        let pc = c.ok("evaluate", json!({"expression": "PC"}));
+        assert_eq!(pc["result"], "$0710");
+        c.finish();
+    }
+}
+
 /// A `pause` of the 6502 during a step is answered first and stops once, like
 /// one sent while the machine runs freely.
 #[test]

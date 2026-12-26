@@ -152,7 +152,8 @@ or a step, resumes every thread, so a step the 6502 was in the middle of ends
 there without a stop of its own (v3.7.6; before, it went on and stopped later).
 Stepping the `Lua` thread while the machine is stopped at
 a 6502 breakpoint arms a step and runs the machine until the script's next
-line (reported with reason `step`). A `disconnect` at a Lua stop ends the session there: requests queued at
+line (reported with reason `step`). A 6502 breakpoint removed at a Lua stop is gone from then on, also when the machine
+already stands on its address (v3.8.2). A `disconnect` at a Lua stop ends the session there: requests queued at
 that stop are dropped, and nothing is sent after `terminated`. Output goes
 through a bounded queue (1,024 messages): a client that stops reading holds
 the adapter back rather than letting script output pile up in memory.
