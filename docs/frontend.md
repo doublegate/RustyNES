@@ -1541,8 +1541,8 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`,
   decay is, through `SettingsApply::chip_revisions`
   (`App::apply_chip_revisions`). Beside it, **MMC5A (mapper 5)** — `[emulation]
   mmc5a` (default `false`) — selects `Mmc5Revision::Mmc5A` the same way. The
-  libretro core offers both as core options; the mobile apps do not yet
-  (`T-MOBILE-CHIP-REVISIONS`).
+  libretro core offers both as core options, and since v3.8.2 the Android and iOS
+  settings do too (`T-MOBILE-CHIP-REVISIONS`).
 - **Input** — the rebind grids + Port-2 device selector, now with contextual
   **device config** (v1.5.0 D4): SNES-mouse reported sensitivity + pointer-speed
   multiplier, Arkanoid Vaus pointer-speed, and the Power Pad / Family Trainer mat

@@ -177,6 +177,20 @@ class AppSettings(context: Context) {
         get() = _gameCorrections.value
         set(v) { _gameCorrections.value = v; prefs.edit().putBoolean("gameCorrections", v).apply() }
 
+    /** v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — the late 2A03's repeated sample fetch and
+     *  the MMC5A, both off by default as on the desktop (`[emulation]
+     *  dmc_unexpected_reload`, `mmc5a`). Hardware options: movies record them and
+     *  netplay peers must share them, so a change waits until either ends (the bridge
+     *  holds it). */
+    private val _late2a03 = mutableStateOf(prefs.getBoolean("late2a03", false))
+    var late2a03: Boolean
+        get() = _late2a03.value
+        set(v) { _late2a03.value = v; prefs.edit().putBoolean("late2a03", v).apply() }
+    private val _mmc5a = mutableStateOf(prefs.getBoolean("mmc5a", false))
+    var mmc5a: Boolean
+        get() = _mmc5a.value
+        set(v) { _mmc5a.value = v; prefs.edit().putBoolean("mmc5a", v).apply() }
+
     /** v3.7.0 (D24 row 3) — the 20-band graphic EQ's gains in dB (the desktop's EQ,
      *  run by the bridge on the drained audio). All zeros (the default) is off and
      *  leaves the audio bit-identical. Stored by [EqPrefs]. */
@@ -440,6 +454,8 @@ fun SettingsSheet(
     onEqChange: (FloatArray) -> Unit = {},
     onGameCorrectionsChange: (Boolean) -> Unit = {},
     gameCorrectionListed: Boolean = false,
+    // v3.8.2 (`T-MOBILE-CHIP-REVISIONS`): push the two chip revisions.
+    onChipRevisionsChange: () -> Unit = {},
     // v3.8.2: the loaded game's four-screen switch, or null when it takes none. The
     // change returns whether the console took it.
     fourScreens: Boolean? = null,
@@ -592,6 +608,23 @@ fun SettingsSheet(
                     if (gameCorrectionListed) R.string.settings_game_corrections_hint_listed
                     else R.string.settings_game_corrections_hint,
                 ),
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+            )
+            // v3.8.2 (`T-MOBILE-CHIP-REVISIONS`): the desktop's two chip revisions.
+            ToggleRow(stringResource(R.string.settings_late_2a03), settings.late2a03) {
+                settings.late2a03 = it
+                onChipRevisionsChange()
+            }
+            Text(
+                stringResource(R.string.settings_late_2a03_hint),
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+            )
+            ToggleRow(stringResource(R.string.settings_mmc5a), settings.mmc5a) {
+                settings.mmc5a = it
+                onChipRevisionsChange()
+            }
+            Text(
+                stringResource(R.string.settings_mmc5a_hint),
                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
             )
             // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`, ADR 0031): this game only.

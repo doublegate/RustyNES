@@ -216,6 +216,10 @@
     <string name="settings_game_corrections">Per-game picture corrections</string>
     <string name="settings_game_corrections_hint">On hides a listed game\'s authentic hardware glitch (Rad Racer\'s dash right of the road). Off draws the hardware\'s own picture. A movie or netplay session keeps its recorded choice.</string>
     <string name="settings_game_corrections_hint_listed">This game has a correction. Off draws the hardware\'s own picture.</string>
+    <string name="settings_late_2a03">Late 2A03: repeated sample fetch</string>
+    <string name="settings_late_2a03_hint">A bug of later sound chips (from 1990 on): a very short sample can be fetched and played twice. NTSC games only. A movie or netplay session keeps its own choice.</string>
+    <string name="settings_mmc5a">MMC5A (mapper 5)</string>
+    <string name="settings_mmc5a_hint">The later MMC5 chip with a hardware timer. No released game needs it; it is for homebrew. A movie or netplay session keeps its own choice.</string>
     <string name="settings_four_screens">Four screens (this game)</string>
     <string name="settings_four_screens_hint">For a cartridge with memory for four screens whose file does not say so: its walls or scenery come out wrong. Restart the game after a change. Any other game looks wrong with it. Not during a movie or netplay.</string>
     <string name="settings_four_screens_not_kept">This game\'s screen setting could not be saved. It lasts until the game is closed.</string>

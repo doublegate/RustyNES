@@ -1227,6 +1227,10 @@ struct Inner {
     /// v3.7.0 — the player's "show the hardware's picture" setting (the
     /// desktop's `disable_game_corrections`). Kept across `load_rom`.
     corrections_disabled: bool,
+    /// v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — the player's chip revisions, kept
+    /// across `load_rom`: the late 2A03's repeated sample fetch, and the MMC5A.
+    late_2a03: bool,
+    mmc5a: bool,
 }
 
 /// The handle the mobile shells drive the emulator through.
@@ -1409,6 +1413,7 @@ impl NesController {
         // v3.7.0 — the player's correction setting, unless a movie or netplay
         // holds the options (a setting changed during one lands here after).
         extras::sync_idle_corrections(g);
+        extras::sync_idle_chips(g);
         settle_codes(g); // the same for the player's Game Genie codes
         if g.dual.is_some() {
             run_cabinet_frame(&self.masks, g);
@@ -1532,6 +1537,8 @@ impl NesController {
                 rom_crcs,
                 correction_listed,
                 corrections_disabled: false,
+                late_2a03: false,
+                mmc5a: false,
             }),
         }))
     }
@@ -1595,6 +1602,7 @@ impl NesController {
         // cleared), and the player's correction setting on the new console.
         g.eq.revoice(sample_rate);
         extras::sync_idle_corrections(&mut g);
+        extras::sync_idle_chips(&mut g);
         g.ra_game = None;
         g.codes_waiting = None;
         g.power_on = Some(moment(&g.nes));

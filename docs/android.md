@@ -396,6 +396,12 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   commercial-roms` drives a real dump (`tests/roms/external/mapper-001-MMC1/Rad
   Racer.nes`, never committed) through the bridge and matches every frame of
   1,101 against a bare core with the correction set by hand, both ways.
+- **The chip revisions (v3.8.2, `T-MOBILE-CHIP-REVISIONS`).** `set_dmc_unexpected_reload`
+  and `set_mmc5a` are the desktop's two `[emulation]` keys of those names: the late 2A03's
+  repeated sample fetch and mapper 5's MMC5A, both off by default. They are kept across
+  loads and applied like the picture corrections above: at once, or after the movie or
+  netplay session that holds the options. Netplay peers must have the same setting.
+  Gate: `extras::the_chip_revisions_are_the_players`.
 - **Settings:** "Per-game picture corrections" (on by default, with a hint
   when the open game is listed), "Equalizer (20-band)" (sliders labelled from
   `equalizerBandFrequencies()`, a Flat button), and "Game Genie codes", which

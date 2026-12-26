@@ -59,7 +59,7 @@
 //! ([`sync_idle_corrections`], run at the top of every single-player frame).
 
 use crate::{Inner, NesController, for_each_console, movie_owns_timeline, netplay_owns_timeline};
-use rustynes_core::rustynes_mappers::Mirroring;
+use rustynes_core::rustynes_mappers::{Mirroring, Mmc5Revision};
 
 /// One entry of the Game Genie code database, marshalled across the FFI
 /// (v3.7.0). A flat projection of the desktop's `GenieDbCode` without its
@@ -155,6 +155,28 @@ pub fn sync_idle_corrections(g: &mut Inner) {
     }
     let on = g.correction_listed && !g.corrections_disabled;
     for_each_console(g, |nes| nes.set_coherent_midline_copy(on));
+}
+
+/// The same for the player's chip revisions (v3.8.2): hardware options, which a movie
+/// records and netplay peers must share.
+pub fn sync_idle_chips(g: &mut Inner) {
+    if movie_owns_timeline(g) || netplay_owns_timeline(g) {
+        return;
+    }
+    let late = g.late_2a03;
+    let mmc5 = if g.mmc5a {
+        Mmc5Revision::Mmc5A
+    } else {
+        Mmc5Revision::Mmc5
+    };
+    for_each_console(g, |nes| {
+        nes.set_dmc_unexpected_reload(late);
+        // Compared first, as on the desktop: setting the letterless chip drops a
+        // running timer.
+        if nes.mmc5_revision() != mmc5 {
+            nes.set_mmc5_revision(mmc5);
+        }
+    });
 }
 
 /// The centre frequencies (Hz) of the 20-band equalizer, in band order: what
@@ -308,6 +330,27 @@ impl NesController {
         let mut g = self.lock();
         g.corrections_disabled = !enabled;
         sync_idle_corrections(&mut g);
+        drop(g);
+    }
+
+    /// v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — whether the console has a late 2A03, which
+    /// fetches a one-byte DPCM sample twice when it ends just as the buffer empties
+    /// (the desktop's `[emulation] dmc_unexpected_reload`). Off by default. The
+    /// player's setting, kept and applied like
+    /// [`Self::set_game_corrections_enabled`].
+    pub fn set_dmc_unexpected_reload(&self, on: bool) {
+        let mut g = self.lock();
+        g.late_2a03 = on;
+        sync_idle_chips(&mut g);
+        drop(g);
+    }
+
+    /// v3.8.2 — whether mapper 5 games run on the later MMC5A (the desktop's
+    /// `[emulation] mmc5a`). Off by default; kept and applied the same way.
+    pub fn set_mmc5a(&self, on: bool) {
+        let mut g = self.lock();
+        g.mmc5a = on;
+        sync_idle_chips(&mut g);
         drop(g);
     }
 
@@ -731,6 +774,44 @@ mod tests {
             assert!(!ctrl.four_screens());
             assert_eq!(ctrl.lock().nes.mirroring_override(), before);
         }
+    }
+
+    /// `T-MOBILE-CHIP-REVISIONS`: both are off by default, reach the console at once,
+    /// outlive a load, and leave a movie's own options alone.
+    #[test]
+    fn the_chip_revisions_are_the_players() {
+        let ctrl = NesController::new(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();
+        let live = || {
+            let g = ctrl.lock();
+            let late = g.nes.mmc5_revision() == Mmc5Revision::Mmc5A;
+            (g.nes.dmc_unexpected_reload(), late)
+        };
+        assert_eq!(live(), (false, false));
+        ctrl.set_dmc_unexpected_reload(true);
+        assert_eq!(live(), (true, false));
+        ctrl.set_mmc5a(true);
+        assert_eq!(live(), (true, true));
+        ctrl.load_rom(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();
+        assert_eq!(live(), (true, true), "a load keeps them");
+
+        ctrl.movie_record_from_power_on();
+        ctrl.set_dmc_unexpected_reload(false);
+        ctrl.set_mmc5a(false);
+        for _ in 0..4 {
+            let _ = ctrl.run_frame();
+        }
+        assert_eq!(live(), (true, true), "the movie records them");
+        let movie = ctrl.movie_stop_recording();
+        let _ = ctrl.run_frame();
+        assert_eq!(live(), (false, false), "and then the change applies");
+
+        // A movie made with them plays with them, whatever the player has set.
+        ctrl.movie_play(movie).unwrap();
+        let _ = ctrl.run_frame();
+        assert_eq!(live(), (true, true));
+        ctrl.movie_stop();
+        let _ = ctrl.run_frame();
+        assert_eq!(live(), (false, false));
     }
 
     #[test]
