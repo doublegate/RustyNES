@@ -2562,7 +2562,8 @@ seconds stayed in a buffer, and a program that was stopped lost them. Columns fo
 | `race_panel_presents` | how often the race window has been drawn as a window of its own, since the start |
 
 The costs are of the second before the line, by the clock (so a thread that was not
-running counts as slow), and are measured only while a log is written. Waits for the
+running counts as slow), and are measured only while a log is written, on the ghost's
+thread too. Waits for the
 emulator lock are in the older columns `wait_*` (emulation thread) and `rlock_*` (window).
 What rewind saves each frame has no column: the core takes it, inside `cost_*`, and the
 core has no clock. S3.8 below has its cost in instructions.

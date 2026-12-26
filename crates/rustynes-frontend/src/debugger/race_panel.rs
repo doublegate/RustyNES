@@ -378,6 +378,13 @@ impl RacePanelState {
         self.request.take()
     }
 
+    /// Whether the player asks for the work to be given up, once.
+    pub fn take_cancel(&mut self) -> bool {
+        self.request
+            .take_if(|r| matches!(r, RaceRequest::CancelWork))
+            .is_some()
+    }
+
     /// The pending request, once, if it answers whose the outlined character or the
     /// ghost is. Such an answer writes to the disk, and is about the game that runs.
     pub fn take_find_answer(&mut self) -> Option<FindRequest> {

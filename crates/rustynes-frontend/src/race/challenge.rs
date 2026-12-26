@@ -257,7 +257,8 @@ impl Challenge {
     ///
     /// `None` if the start does not come out as the run's: an edited record, or a
     /// service's challenge on a version whose stock console is another. Nor of a run whose
-    /// options no challenge may have, for its file would not be read again.
+    /// options no challenge may have, for its file would not be read again, or of a run
+    /// that names a service's challenge and no goal.
     #[must_use]
     pub fn from_run(rom: &[u8], movie: &Movie, goal: Option<String>, of: &RunOf) -> Option<Self> {
         let start = match &movie.start {
@@ -267,7 +268,8 @@ impl Challenge {
             },
             StartPoint::SaveState(state) => ChallengeStart::State(state.clone()),
         };
-        if not_for_a_challenge(&movie.options).is_some() {
+        // The service has none without a goal.
+        if not_for_a_challenge(&movie.options).is_some() || (of.id.is_some() && goal.is_none()) {
             return None;
         }
         let machine = of.id.is_none().then(|| {
@@ -499,18 +501,21 @@ impl Challenge {
 #[derive(Clone, Debug)]
 pub struct Here {
     recording: Option<Movie>,
+    /// The console has stayed on the recording, so that playing it leads here.
+    leads: bool,
     state: Vec<u8>,
     check: u64,
 }
 
 impl Here {
-    /// Where the game on `nes` is now. `recording` is the run that brought it here, if
-    /// one is being recorded and the console has stayed on it
+    /// Where the game on `nes` is now. `recording` is the one under way, if there is
+    /// one, and `leads` whether the console has stayed on it
     /// ([`MovieUi::recording_leads_to`](crate::movie_ui::MovieUi::recording_leads_to)).
     #[must_use]
-    pub fn of(nes: &mut Nes, recording: Option<Movie>) -> Self {
+    pub fn of(nes: &mut Nes, recording: Option<Movie>, leads: bool) -> Self {
         Self {
             recording,
+            leads,
             state: nes.snapshot(),
             check: start_hash(nes),
         }
@@ -533,14 +538,10 @@ impl Here {
     ) -> Result<(Challenge, Movie), String> {
         let nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
         let sha = *nes.rom_sha256();
-        let lead_in = self.recording.filter(|m| {
-            m.start == StartPoint::PowerOn
-                && (1..=MAX_LEAD_IN).contains(&m.len())
-                && super::replayable(m).is_ok()
-        });
-        // Not made into a state either: that would be of a game which had them, on a
-        // console which has not.
-        if let Some(what) = lead_in
+        // Before anything about it is a reason to take the state instead: that would be of
+        // a game which had them, on a console which has not.
+        if let Some(what) = self
+            .recording
             .as_ref()
             .and_then(|m| not_for_a_challenge(&m.options))
         {
@@ -549,6 +550,12 @@ impl Here {
                  turn that off, and start again"
             ));
         }
+        let lead_in = self.recording.filter(|m| {
+            self.leads
+                && m.start == StartPoint::PowerOn
+                && (1..=MAX_LEAD_IN).contains(&m.len())
+                && super::replayable(m).is_ok()
+        });
         let stock = HardwareOptions::capture(&nes);
         let mut challenge = Challenge::from_seed(sha, 0, goal, limit_frames);
         let options = if let Some(m) = lead_in {

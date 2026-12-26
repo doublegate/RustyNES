@@ -67,6 +67,12 @@ impl Cost {
         }
     }
 
+    /// How often it was measured.
+    #[must_use]
+    pub const fn times(&self) -> u32 {
+        self.times
+    }
+
     /// The mean and the longest, in milliseconds.
     #[must_use]
     pub fn ms(&self) -> (f32, f32) {
@@ -78,7 +84,7 @@ impl Cost {
 /// What a ghost race costs, and where: the performance log's race columns (v3.8.2,
 /// plan S1.1). A [`Cost`] is measured only while the log is written, and is of the
 /// second before its row.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RacePerf {
     /// `no`, `ready` (waiting for the ghost) or `racing`.
     pub race: &'static str,
@@ -101,6 +107,24 @@ pub struct RacePerf {
     pub ui: Cost,
     /// How often the race window has been drawn in a window of its own.
     pub panel_presents: u64,
+}
+
+impl Default for RacePerf {
+    fn default() -> Self {
+        let none = Cost::default();
+        Self {
+            race: "no",
+            frames: 0,
+            ghost: "none",
+            ghost_late: 0,
+            ghost_ahead: 0,
+            ghost_frame: none,
+            step: none,
+            history: none,
+            ui: none,
+            panel_presents: 0,
+        }
+    }
 }
 
 /// Summary statistics over one interval/sample ring, in milliseconds.

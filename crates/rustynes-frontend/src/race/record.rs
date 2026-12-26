@@ -278,20 +278,21 @@ impl RunRecord {
         }
     }
 
-    /// The record as a file. One in no file yet (`of_file`) is of no recording.
+    /// The record as text, for [`Self::to_file`], which has given it the hash of its
+    /// recording ([`Self::of_file`]).
     ///
     /// # Panics
     ///
-    /// Never: every field is a plain TOML value.
-    #[must_use]
-    pub fn to_toml(&self) -> String {
+    /// Without that hash: a record of nothing is not to be written.
+    fn to_toml(&self) -> String {
+        let movie_sha256 = self.movie_sha256.expect("the record of a file");
         toml::to_string(&RawRecord {
             format: RECORD_FORMAT,
             frames: self.frames,
             goal: self.goal.clone(),
             epoch: self.epoch,
             version: self.version.clone(),
-            movie_sha256: hex::encode(self.movie_sha256.unwrap_or_default()),
+            movie_sha256: hex::encode(movie_sha256),
             interval: interval(),
             checkpoints: self
                 .checkpoints

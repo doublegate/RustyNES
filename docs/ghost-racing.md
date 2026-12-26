@@ -41,7 +41,9 @@ them.
 Two keys do the same from the game (since v3.8.2, and yours to change in **Settings,
 Input**): `[` restarts the race and `]` turns the ghost off. `[` works while the race
 runs and right after it, until you reset the game or load something: from then on the
-game is yours again, and a key hit by mistake does not throw it away.
+game is yours again, and a key hit by mistake does not throw it away. If your settings
+already use one of the two for something else, it stays that, and the race has no key
+until you give it one.
 
 While a race runs, its time is shown at the top right, and **Get ready** before it. The
 window has a switch for it, and the strength (10 to 100 percent) and a tint for the
@@ -59,9 +61,10 @@ is raced to the goal it was made with, or to none if it had none; only a bare
 `.rnm` takes the map's. The run of a challenge is raced in that challenge again, to its
 limit, and the new run counts for it and can be sent (since v3.8.2, for runs made since).
 
-The ghost has the colours of the palette you have chosen. Recording a video during a race records it too. The Bisqwit NTSC filter,
-shaders that read the console's colour numbers, and HD packs draw from the console's own
-picture data, so the ghost does not appear under them. Since v3.8.2 the window, the
+The ghost has the colours of the palette you have chosen. Recording a video during a
+race records it too. The Bisqwit NTSC filter, shaders that read the console's colour
+numbers, and HD packs draw from the console's own picture data, so the ghost does not
+appear under them. Since v3.8.2 the window, the
 clock and the message at the start say so.
 
 A run, from recording to racing it:
@@ -87,7 +90,8 @@ you press **Keep last run** (the five newest). They are in
   is yours, whatever you call it. If yours is where one has to go, the new one is not
   kept, and the message names the file in the way.
 - Two copies of RustyNES open at once keep their runs one after the other (since
-  v3.8.2; a file `.lock` in `races/` sees to it). The second waits up to two seconds.
+  v3.8.2; a file `.lock` in `races/` sees to it). A finished run of the second is tried
+  again for two seconds; what you asked for by a button says that you should try again.
 - **Race Personal Best** passes over a run that cannot be raced here, such as one that
   plays a tape, and takes the next best. The time of the first stays listed.
 

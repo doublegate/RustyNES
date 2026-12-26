@@ -85,11 +85,16 @@ pub(super) struct RaceUi {
     pub(super) view_due: Option<Instant>,
     /// What is shown over the picture while a race runs.
     pub(super) osd: Option<RaceOsd>,
+    /// Finished runs another copy of the program kept from being kept, and since when.
+    unkept: Vec<(RaceResult, Instant)>,
     /// What this has cost the window's thread (the performance log).
     cost: crate::perf::Cost,
     #[cfg(feature = "race-online")]
     board: Option<crate::race::online::Results>,
 }
+
+/// How long a finished run waits for another copy of the program to be done.
+const KEEP_PATIENCE: Duration = Duration::from_secs(2);
 
 /// How often the window follows a running race.
 const VIEW_EVERY: Duration = Duration::from_millis(100);
@@ -128,7 +133,11 @@ impl RaceUi {
             }
             return crate::t!(RaceMapForgotten).to_string();
         }
-        match store.map(|s| s.set_map_aside(&rom)) {
+        let chosen = self.map.clone();
+        match store
+            .zip(chosen)
+            .map(|(store, map)| store.set_map_aside(&rom, &map))
+        {
             Some(Ok(Some(at))) => {
                 self.map = None;
                 crate::tf!(RaceMapSetAside, at.display())
@@ -230,8 +239,12 @@ impl<T: Send + 'static> Worker<T> {
 
     /// Ask the work to stop. Its outcome is still to be collected: what it did before
     /// it stopped, such as sending a run, it did.
-    fn cancel(&self) {
+    ///
+    /// Returns whether there was any. A job that has been collected a moment before
+    /// leaves nothing that would say that it has stopped.
+    fn cancel(&self) -> bool {
         self.cancelled.store(true, Ordering::Relaxed);
+        self.job.is_some()
     }
 
     fn is_cancelled(&self) -> bool {
@@ -315,8 +328,10 @@ impl App {
     pub(super) fn race_tick(&mut self) {
         let began = self.perf_logger.is_active().then(Instant::now);
         self.race_turn();
-        if let Some(began) = began {
-            self.race_ui.cost.add(began.elapsed());
+        match began {
+            Some(began) => self.race_ui.cost.add(began.elapsed()),
+            // What the last log left over is no part of the next one.
+            None => self.race_ui.cost = crate::perf::Cost::default(),
         }
     }
 
@@ -350,6 +365,12 @@ impl App {
         // An answer to a question about the last game is nothing to the next one.
         self.race_settle_answer();
         self.race_follow_rom(rom, install);
+        // Before the outcome is collected, which may be there by now and would start a race.
+        let cancel = (self.debugger.as_mut()).is_some_and(|d| d.race_ui.take_cancel());
+        if cancel {
+            self.handle_race_request(RaceRequest::CancelWork);
+        }
+        self.race_keep_waiting(false);
         self.race_collect_job();
         self.find_collect();
         let request = self
@@ -412,6 +433,8 @@ impl App {
             rom,
             install,
             worker,
+            // Of the last game, and still to be kept.
+            unkept: std::mem::take(&mut self.race_ui.unkept),
             ..RaceUi::default()
         };
         let (Some(rom), Some(store)) = (rom, self.race_store()) else {
@@ -458,18 +481,43 @@ impl App {
             (results, diverged)
         };
         self.race_ui.retired.extend(diverged);
-        for r in &results {
-            self.race_keep(r);
+        for r in results {
+            self.race_keep(r, Instant::now());
         }
     }
 
-    /// Keep a run that reached its goal, if it is fast enough.
-    fn race_keep(&mut self, r: &RaceResult) {
+    /// Try again to keep the runs another copy was in the way of. `now_or_never` as the
+    /// program ends: then a moment is waited for, for nothing else is.
+    pub(super) fn race_keep_waiting(&mut self, now_or_never: bool) {
+        let until = Instant::now() + KEEP_PATIENCE;
+        loop {
+            for (r, since) in std::mem::take(&mut self.race_ui.unkept) {
+                self.race_keep(r, since);
+            }
+            if !now_or_never || self.race_ui.unkept.is_empty() || Instant::now() > until {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !self.race_ui.unkept.is_empty()
+            && let Some(gfx) = self.gfx.as_ref()
+        {
+            gfx.window.request_redraw();
+        }
+    }
+
+    /// Keep a run that reached its goal, if it is fast enough. One that another copy is
+    /// in the way of waits its turn, from `since` on for [`KEEP_PATIENCE`].
+    fn race_keep(&mut self, r: RaceResult, since: Instant) {
         if r.end != RaceEnd::Finished {
             return;
         }
-        let time = fmt_time(r.record.frames, Self::race_hz(r));
-        let kept = self.race_store().map(|s| s.keep(r));
+        let kept = self.race_store().map(|s| s.keep(&r));
+        if still_waits(kept.as_ref(), since.elapsed()) {
+            self.race_ui.unkept.push((r, since));
+            return;
+        }
+        let time = fmt_time(r.record.frames, Self::race_hz(&r));
         self.race_say(match kept {
             Some(Ok(Kept::Best)) => format!("New personal best: {time}"),
             Some(Err(e)) => format!("Finished in {time}; {e}"),
@@ -693,11 +741,17 @@ impl App {
             return;
         };
         self.race_ui.message.clear();
-        match done {
-            // A race that was ready just before, or whatever kept it from being.
-            Err(_) | Ok(Done::Setup { .. }) if cancelled => {
-                self.race_say(crate::t!(RaceCancelled));
+        let done = if cancelled {
+            // First, for what was done all the same may have more to say.
+            self.race_say(crate::t!(RaceCancelled));
+            match after_cancel(done) {
+                Some(done) => Ok(done),
+                None => return,
             }
+        } else {
+            done
+        };
+        match done {
             Err(why) => self.race_say(why),
             Ok(Done::Setup { setup, keep }) => {
                 let unkept = match (&setup.challenge, self.race_store()) {
@@ -895,8 +949,9 @@ impl App {
                 }
             }
             RaceRequest::CancelWork => {
-                self.race_ui.worker.cancel();
-                self.race_ui.message = crate::t!(RaceCancelling).to_string();
+                if self.race_ui.worker.cancel() {
+                    self.race_ui.message = crate::t!(RaceCancelling).to_string();
+                }
             }
             RaceRequest::GhostOff => self.race_change_picture(EmuCore::race_ghost_off),
             RaceRequest::End => self.race_change_picture(EmuCore::race_end),
@@ -985,17 +1040,24 @@ impl App {
                         let mut emu = self.emu.lock();
                         let EmuCore { nes, movie, .. } = &mut *emu;
                         nes.as_mut().map(|nes| {
-                            let recording = movie
-                                .recording_leads_to(nes)
-                                .then(|| movie.recording_snapshot())
-                                .flatten();
-                            Here::of(nes, recording)
+                            let leads = movie.recording_leads_to(nes);
+                            Here::of(nes, movie.recording_snapshot(), leads)
                         })
                     };
                     let Some(here) = here else { return };
                     let (rom, map) = (Arc::from(self.rom_bytes.as_slice()), self.race_map());
                     match RaceSetup::from_here(rom, here, goal, limit, map) {
                         Ok(setup) => {
+                            // Whatever else would refuse the race, before the recording
+                            // under way is ended for it.
+                            self.write_battery(true);
+                            if !self.emu.lock().flush_battery_now() {
+                                self.race_say(format!(
+                                    "Race refused: {}",
+                                    crate::emu::SAVE_UNWRITTEN
+                                ));
+                                return;
+                            }
                             if self.race_busy().refuses_a_race(true).is_none() {
                                 self.end_recording_for_race();
                             }
@@ -1331,6 +1393,37 @@ fn shows_all(running: Option<&GhostMap>, setting: bool) -> bool {
     without.map_or(setting, GhostMap::draws)
 }
 
+/// Whether a run that was to be kept is to be tried again, after `waited`.
+fn still_waits(kept: Option<&Result<Kept, String>>, waited: Duration) -> bool {
+    matches!(kept, Some(Err(e)) if e == store::BUSY) && waited < KEEP_PATIENCE
+}
+
+/// What is left of a finished job whose player had given it up: no race starts of it, and
+/// what it has found out or sent, it has.
+#[cfg_attr(
+    not(feature = "race-online"),
+    allow(clippy::missing_const_for_fn, clippy::needless_pass_by_value)
+)]
+fn after_cancel(done: Result<Done, String>) -> Option<Done> {
+    match done {
+        Err(_) | Ok(Done::Setup { .. }) => None,
+        #[cfg(feature = "race-online")]
+        Ok(Done::Checked {
+            challenge,
+            row,
+            run,
+            ..
+        }) => Some(Done::Checked {
+            challenge,
+            row,
+            race: false,
+            run,
+        }),
+        #[cfg(feature = "race-online")]
+        Ok(done) => Some(done),
+    }
+}
+
 /// What a key comes to, or what to say instead.
 fn race_key(
     key: crate::input::SysAction,
@@ -1484,6 +1577,35 @@ mod tests {
         assert_eq!(name(&ui), None);
     }
 
+    /// The text of a loaded map goes with the map: while one is in use nobody can be found
+    /// or confirmed in its place.
+    #[test]
+    fn a_loaded_map_and_its_text_go_together() {
+        let text = format!(
+            "format = 1\nrom_sha256 = \"{}\"\n[sprites]\nslots = [4]\n",
+            hex::encode([7; 32])
+        );
+        let mut ui = RaceUi {
+            rom: Some([7; 32]),
+            map: Some(Arc::new(GhostMap::parse(&text).expect("valid"))),
+            loaded: Some(text),
+            ..RaceUi::default()
+        };
+        assert_eq!(
+            ui.find_view(true),
+            crate::debugger::find_view::FindView::Hidden
+        );
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        // An answer another window has saved meanwhile does not take its place either.
+        let found = GhostMap::of_player([7; 32], crate::race::a_part());
+        store.keep_found_map(&found, None).expect("saved");
+        ui.read_map(&store, &[7; 32]);
+        assert!(ui.loaded.is_some() && ui.found_map().is_none());
+        ui.remove_map(Some(&store));
+        assert!(ui.loaded.is_none() && ui.found_map().is_some());
+    }
+
     /// A key does what the button does, and does not throw away a game that is not the
     /// race's: `race::tests` has when that is.
     #[test]
@@ -1607,6 +1729,39 @@ mod tests {
         assert!(failed.is_err());
     }
 
+    /// Another copy of the program at the store costs a finished run nothing but a moment:
+    /// it is tried again, not lost and not waited for.
+    #[test]
+    fn a_run_waits_its_turn_to_be_kept() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let run = crate::race::a_taped_and_a_plain_run().1;
+        let races = dir.path().join("races");
+        std::fs::create_dir_all(&races).expect("made");
+        let other = std::fs::File::create(races.join(".lock")).expect("made");
+        if other.try_lock().is_err() {
+            return; // no locks here
+        }
+        let kept = Some(store.keep(&run));
+        assert!(still_waits(kept.as_ref(), Duration::ZERO), "{kept:?}");
+        assert!(
+            !still_waits(kept.as_ref(), KEEP_PATIENCE),
+            "and then it is said"
+        );
+        drop(other);
+        assert_eq!(store.keep(&run), Ok(Kept::Best));
+        for done in [None, Some(Ok(Kept::Best)), Some(Err("no room".into()))] {
+            assert!(!still_waits(done.as_ref(), Duration::ZERO));
+        }
+        // Cancel comes before what it cancels.
+        let src = include_str!("race_ops.rs");
+        let turn = src.split("fn race_turn(").nth(1).expect("there");
+        let at = |what: &str| turn.find(what).expect(what);
+        assert!(at("take_cancel()") < at("self.race_collect_job()"));
+        let mut panel = crate::debugger::race_panel::RacePanelState::default();
+        assert!(!panel.take_cancel());
+    }
+
     /// Work that is given up ends by itself, soon, and says what came of it. A job
     /// forgotten with its game is given up too.
     #[test]
@@ -1620,8 +1775,7 @@ mod tests {
         let mut w = Worker::default();
         w.start(until_stopped, || ()).expect("starts");
         assert!(!w.is_cancelled() && w.collect().is_none());
-        w.cancel();
-        assert!(w.is_cancelled());
+        assert!(w.cancel() && w.is_cancelled());
         let said = loop {
             if let Some(done) = w.collect() {
                 break done;
@@ -1630,6 +1784,7 @@ mod tests {
         };
         assert_eq!(said, Err(NOT_WANTED.to_string()));
         assert!(!w.is_cancelled(), "it is over");
+        assert!(!w.cancel(), "and there is nothing left to cancel");
         while w.is_busy() {
             std::thread::yield_now();
         }
@@ -1639,6 +1794,37 @@ mod tests {
         while w.is_busy() {
             std::thread::yield_now();
         }
+    }
+
+    /// A result that checks out in the moment its player gives up is checked, and no race
+    /// against it starts.
+    #[cfg(feature = "race-online")]
+    #[test]
+    fn a_job_that_ends_as_it_is_cancelled_starts_no_race() {
+        let run = crate::race::a_taped_and_a_plain_run().1;
+        let setup = Done::Setup {
+            setup: Box::new((*run.setup).clone()),
+            keep: false,
+        };
+        assert!(after_cancel(Ok(setup)).is_none());
+        assert!(after_cancel(Err("why".into())).is_none());
+        let checked = Done::Checked {
+            challenge: Arc::new(Challenge::from_seed([1; 32], 1, None, 60)),
+            row: 3,
+            race: true,
+            run: Ok(run.as_ghost()),
+        };
+        let Some(Done::Checked { row, race, run, .. }) = after_cancel(Ok(checked)) else {
+            panic!("the check counts");
+        };
+        assert!(row == 3 && !race && run.is_ok());
+        let sent = after_cancel(Ok(Done::Said("Run sent".into())));
+        assert!(matches!(sent, Some(Done::Said(_))), "it was");
+        // Both of these go through it.
+        let src = include_str!("race_ops.rs");
+        let collect = src.split("fn race_collect_job").nth(1).expect("there");
+        let at = |what: &str| collect.find(what).expect(what);
+        assert!(at("after_cancel(done)") < at("self.race_against_result"));
     }
 
     /// Every request, in every state of the rest of the program: what would end

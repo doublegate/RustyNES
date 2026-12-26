@@ -147,6 +147,22 @@ impl PerfLogger {
         }
     }
 
+    /// v3.8.2 — [`Self::sync`] and [`Self::row_due`] in one, at the start of a turn: the
+    /// one decision whether this turn writes a row. Whatever goes into it is collected
+    /// after this, and [`Self::record`] is called only if it said yes. Asked apart, a log
+    /// opened at the end of a turn got a row for which nothing had been collected, and so
+    /// did a second that was over between the two.
+    #[must_use]
+    pub fn turn<F: FnOnce() -> PerfLogContext>(
+        &mut self,
+        enabled: bool,
+        rom_label: &str,
+        ctx: F,
+    ) -> bool {
+        self.sync(enabled, rom_label, ctx);
+        self.row_due()
+    }
+
     /// v3.4.0 — whether [`Self::record`] would write a row now: the log is
     /// open and its row interval has elapsed (or no row is written yet). The
     /// caller builds the full [`PerfView`] only when this, or a panel that
@@ -177,8 +193,9 @@ impl PerfLogger {
         // v3.8.2 — and out of the buffer: a program that is stopped, or crashes, runs no
         // drop, and its last seconds are the ones that are wanted.
         let written = write_row(&mut a.w, elapsed, view).and_then(|()| a.w.flush());
-        if let Some(trace) = self.trace.as_mut() {
-            let _ = trace.flush();
+        if let Some(Err(e)) = self.trace.as_mut().map(std::io::Write::flush) {
+            self.error = Some(e.to_string());
+            self.trace = None;
         }
         if let Err(e) = written {
             self.error = Some(e.to_string());
@@ -861,6 +878,32 @@ mod tests {
             ui: cost(&[6]),
             panel_presents: 9,
         }
+    }
+
+    /// The turn a log is opened in is one that writes a row, and says so before anything
+    /// is collected for it; and no turn that said no writes one, however late it is by
+    /// then.
+    #[test]
+    fn a_turn_decides_once_whether_it_writes_a_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut log = PerfLogger::for_test(Duration::from_secs(3600), tmp.path().to_path_buf());
+        assert!(!log.turn(false, "", PerfLogContext::default));
+        assert!(log.turn(true, "", PerfLogContext::default), "just opened");
+        log.record(&view());
+        assert!(!log.turn(true, "", PerfLogContext::default));
+        log.interval = Some(Duration::ZERO);
+        assert!(log.turn(true, "", PerfLogContext::default));
+        // The program keeps to it: `turn`, then what it collects, then the row.
+        let src = include_str!("app.rs");
+        let turn = src.split("fn post_produce_housekeeping(").nth(1).unwrap();
+        let turn = turn.split("\n    }\n").next().unwrap();
+        let at = |what: &str| turn.find(what).expect(what);
+        assert!(at("let row = self.turn_perf_logger();") < at("self.perf_view_wanted()"));
+        assert!(at("self.perf_view_wanted()") < at("emu.race_perf_row(logging, row)"));
+        assert!(at("emu.race_perf_row(logging, row)") < at("self.perf_logger.record(&perf_view)"));
+        let record = &turn[..at("self.perf_logger.record(&perf_view)")];
+        assert!(record.trim_end().ends_with("if row {"), "only then");
+        assert_eq!(src.matches("perf_logger.record(").count(), 1);
     }
 
     /// A row is in the file as soon as it is written: whoever stops the program, or sees

@@ -183,10 +183,12 @@ impl MovieUi {
     }
 
     /// Whether playing the recording under way leads to where `nes` is now. A rewind
-    /// takes the console back and leaves every input in the recording.
+    /// takes the console back and leaves every input in the recording; and at a breakpoint
+    /// inside a frame the recording has that frame's input, and the console not all of the
+    /// frame.
     #[must_use]
     pub const fn recording_leads_to(&self, nes: &Nes) -> bool {
-        self.recorder.is_some() && self.began == nes.timeline_generation()
+        self.recorder.is_some() && self.began == nes.timeline_generation() && !nes.is_mid_frame()
     }
 
     /// Start recording from `nes`'s fresh power-on. Power-cycles `nes` and

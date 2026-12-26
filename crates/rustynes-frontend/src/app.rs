@@ -10156,13 +10156,11 @@ impl App {
     /// wall-clock pacer (`pace_frames`) and the display-sync redraw path:
     /// FDS save flush + audio-health refresh + perf/fps/movie pushes into
     /// the debugger + the raw-cheat pull.
-    /// v2.8.0 — reconcile the perf logger with the panel checkbox, append this
-    /// interval's row, and return the destination/error note for the panel.
-    ///
-    /// Extracted from `post_produce_housekeeping` only to keep that function
-    /// inside the line budget; the sequence is unchanged.
+    /// v2.8.0 — reconcile the perf logger with the panel checkbox. v3.8.2: returns
+    /// whether this turn writes a row (`PerfLogger::turn`), and is asked before anything
+    /// is collected for one.
     #[cfg(not(target_arch = "wasm32"))]
-    fn drive_perf_logger(&mut self, perf_view: Option<&crate::perf::PerfView>) -> Option<String> {
+    fn turn_perf_logger(&mut self) -> bool {
         let log_enabled = self
             .debugger
             .as_ref()
@@ -10172,11 +10170,7 @@ impl App {
             .wants_start(log_enabled, &self.rom_label)
             .then(|| self.perf_log_context());
         self.perf_logger
-            .sync(log_enabled, &self.rom_label, || log_ctx.unwrap_or_default());
-        if let Some(view) = perf_view {
-            self.perf_logger.record(view);
-        }
-        self.perf_logger.note()
+            .turn(log_enabled, &self.rom_label, || log_ctx.unwrap_or_default())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -10214,8 +10208,11 @@ impl App {
         // log keeps one view a second and a closed panel keeps none. The
         // run-ahead throttle reads one window's median and is fed every frame
         // either way; the fps readout uses an unsorted mean.
+        //
+        // v3.8.2 — the log first: whether this turn writes a row is decided once.
+        let row = self.turn_perf_logger();
+        let logging = self.perf_logger.is_active();
         let want_view = self.perf_view_wanted();
-        let (logging, row) = (self.perf_logger.is_active(), self.perf_logger.row_due());
         let (
             fps,
             movie_status,
@@ -10316,7 +10313,10 @@ impl App {
         // and reflect the destination/error back into the panel. The row is
         // offered only when the view was built (v3.4.0); `sync` still runs
         // every frame so the checkbox starts and stops the log at once.
-        let log_note = self.drive_perf_logger(want_view.then_some(&perf_view));
+        if row {
+            self.perf_logger.record(&perf_view);
+        }
+        let log_note = self.perf_logger.note();
         // v1.1.0 beta.1 (Workstream B) — push the held-button snapshot for the
         // input-display HUD (P1..P4; 4 players shown only with Four Score).
         let input_players = if self.config.input.four_score { 4 } else { 2 };
@@ -14374,6 +14374,8 @@ impl ApplicationHandler<AppEvent> for App {
             // v3.8.0 — a race finished since the last redraw is still kept.
             #[cfg(not(target_arch = "wasm32"))]
             self.race_collect_result();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.race_keep_waiting(true);
             // v2.7.3 (SEC-05) — let a finishing A/V recording complete.
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             self.poll_av_finalize(true);

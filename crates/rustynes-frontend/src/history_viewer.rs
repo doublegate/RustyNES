@@ -237,6 +237,15 @@ impl HistoryViewer {
         self.evict_to_budget();
     }
 
+    /// The console was tried on something and is as it was: a state that did not load, a
+    /// movie that was refused. The attempt moves `Nes::timeline_generation` too, from
+    /// `before` to `now`; the frames recorded so far lead on all the same.
+    pub const fn came_back(&mut self, before: u64, now: u64) {
+        if self.generation == before {
+            self.generation = now;
+        }
+    }
+
     /// Drop all recorded history (on ROM load / power-cycle). Header metadata
     /// is cleared too — it is recaptured on the next [`Self::record_frame`].
     ///

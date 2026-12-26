@@ -465,9 +465,8 @@ impl RaceStore {
     /// `before`, the answer the caller knows to be saved.
     ///
     /// The old file is replaced in one step, and only when the new one has been checked, so
-    /// after an error it is there byte for byte. Between looking whose file it is and
-    /// replacing it is a moment in which nothing locks the folder, as everywhere in this
-    /// store.
+    /// after an error it is there byte for byte. No other copy of the program is at the
+    /// store meanwhile (`have_alone`); another program could be.
     ///
     /// Returns a warning when the map is saved but the system would not confirm that it
     /// is on the disk yet.
@@ -488,11 +487,6 @@ impl RaceStore {
         };
         let path = self.map_path(rom);
         clear_way(&path, MAX_MAP_BYTES)?;
-        if self.map(rom)?.as_ref() != before {
-            return Err(
-                "the answer saved for this game has changed since; load the game again".to_string(),
-            );
-        }
         let marked = marked(&path, &text, MAX_MAP_BYTES)?;
         // It is asked for once, so what is written has to be read back, whatever limit a
         // map comes to have.
@@ -500,6 +494,14 @@ impl RaceStore {
             .map_err(|e| format!("the map would not load again: {e}"))?;
         if back.into_found() != *map {
             return Err("the map would load as another one".to_string());
+        }
+        // From the look at what is there to the writing: no other copy between them.
+        let _alone = self.alone()?;
+        clear_way(&path, MAX_MAP_BYTES)?;
+        if self.map(rom)?.as_ref() != before {
+            return Err(
+                "the answer saved for this game has changed since; load the game again".to_string(),
+            );
         }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
@@ -524,6 +526,11 @@ impl RaceStore {
     pub fn drop_found_map(&self, rom_sha256: &[u8; 32]) -> Result<(), String> {
         crate::after_ui::not_in_a_pass("a ghost map was removed");
         let path = self.map_path(rom_sha256);
+        if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        let _alone = self.alone()?;
         let say = |what, e: std::io::Error| format!("cannot {what} {}: {e}", path.display());
         match is_ours(&path, MAX_MAP_BYTES) {
             Ok(true) => std::fs::remove_file(&path).map_err(|e| say("remove", e)),
@@ -542,6 +549,7 @@ impl RaceStore {
     pub fn install_map(&self, text: &str, rom_sha256: &[u8; 32]) -> Result<(), String> {
         GhostMap::parse_for(text, rom_sha256)?;
         let path = self.map_path(rom_sha256);
+        let _alone = self.alone()?;
         if std::fs::symlink_metadata(&path).is_ok() {
             return Err(format!("{} is there already", path.display()));
         }
@@ -556,20 +564,36 @@ impl RaceStore {
     /// its place under another name, for it may be the only copy there is. Nothing is
     /// done about an answer of [`Self::keep_found_map`], nor where there is none.
     ///
+    /// `chosen` is the map the player wants gone: one that another window has put in its
+    /// place since is not.
+    ///
     /// # Errors
     ///
     /// It is still in use, with the reason.
-    pub fn set_map_aside(&self, rom_sha256: &[u8; 32]) -> Result<Option<PathBuf>, String> {
+    pub fn set_map_aside(
+        &self,
+        rom_sha256: &[u8; 32],
+        chosen: &GhostMap,
+    ) -> Result<Option<PathBuf>, String> {
         let path = self.map_path(rom_sha256);
+        // Between finding a free name and taking it, another copy could.
+        let _alone = self.alone()?;
         match is_ours(&path, MAX_MAP_BYTES) {
             Ok(false) => {}
             Ok(true) => return Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         }
+        if load_map(&path, rom_sha256)? != *chosen {
+            return Err("another map has been put there since; load the game again".to_string());
+        }
         let free = (1..=99)
             .map(|n| path.with_extension(format!("removed-{n}.toml")))
-            .find(|p| std::fs::symlink_metadata(p).is_err())
+            .find(|p| {
+                // A name that cannot be looked at is not a free one.
+                std::fs::symlink_metadata(p)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            })
             .ok_or("99 maps of this game have been removed before; delete some")?;
         std::fs::rename(&path, &free)
             .map_err(|e| format!("cannot rename {}: {e}", path.display()))?;
@@ -626,8 +650,9 @@ fn shown<T>(listed: Result<Vec<T>, String>) -> Vec<T> {
 /// nobody's run ([`names`]).
 const LOCK: &str = ".lock";
 
-/// How long another copy's keeping is waited for. It takes a few writes.
-const LOCK_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+/// What is said when another copy of the program is at the store. It takes a few writes,
+/// so a moment later it is not. Whoever asks is the window's thread, and does not wait.
+pub const BUSY: &str = "another RustyNES is writing to the race folder; try again";
 
 /// Have the runs and challenges under `dir` to ourselves until what is returned is
 /// dropped. Keeping a run lists what is there, chooses a name, writes two files and
@@ -639,7 +664,7 @@ const LOCK_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
 ///
 /// # Errors
 ///
-/// `dir` cannot be written to, or another copy has been at it for too long.
+/// `dir` cannot be written to, or [`BUSY`].
 fn have_alone(dir: &Path) -> Result<Option<std::fs::File>, String> {
     let say = |e: std::io::Error| format!("cannot write to {}: {e}", dir.display());
     std::fs::create_dir_all(dir).map_err(say)?;
@@ -648,21 +673,13 @@ fn have_alone(dir: &Path) -> Result<Option<std::fs::File>, String> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
     let file = open.open(dir.join(LOCK)).map_err(say)?;
-    let asked = std::time::Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
-            Err(std::fs::TryLockError::Error(e)) => {
-                eprintln!("rustynes: no lock on {}: {e}", dir.display());
-                return Ok(None);
-            }
-            Err(std::fs::TryLockError::WouldBlock) if asked.elapsed() < LOCK_PATIENCE => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err("another RustyNES is keeping a run of this game; try again".into());
-            }
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::Error(e)) => {
+            eprintln!("rustynes: no lock on {}: {e}", dir.display());
+            Ok(None)
         }
+        Err(std::fs::TryLockError::WouldBlock) => Err(BUSY.to_string()),
     }
 }
 
@@ -1161,7 +1178,8 @@ mod tests {
             hex::encode(ROM)
         );
         assert!(store.install_map(&text, &[8; 32]).is_err(), "another game");
-        assert_eq!(store.set_map_aside(&ROM), Ok(None), "there is none");
+        let mine = GhostMap::parse_for(&text, &ROM).expect("valid");
+        assert_eq!(store.set_map_aside(&ROM, &mine), Ok(None), "there is none");
         let mut aside = Vec::new();
         for _ in 0..2 {
             store.install_map(&text, &ROM).expect("installed");
@@ -1169,7 +1187,12 @@ mod tests {
             assert!(!read.is_found());
             let why = store.install_map(&text, &ROM).expect_err("not twice");
             assert!(why.contains("already"), "{why}");
-            let at = store.set_map_aside(&ROM).expect("moved").expect("one");
+            let why = store.set_map_aside(&ROM, &map(1, 1)).expect_err("another");
+            assert!(why.contains("since"), "{why}");
+            let at = store
+                .set_map_aside(&ROM, &mine)
+                .expect("moved")
+                .expect("one");
             assert_eq!(std::fs::read_to_string(&at).expect("there"), text);
             assert_eq!(store.map(&ROM), Ok(None));
             aside.push(at);
@@ -1177,7 +1200,7 @@ mod tests {
         assert_ne!(aside[0], aside[1]);
         keep(&store, &map(1, 1)).expect("an answer");
         assert!(store.install_map(&text, &ROM).is_err());
-        assert_eq!(store.set_map_aside(&ROM), Ok(None));
+        assert_eq!(store.set_map_aside(&ROM, &mine), Ok(None));
         assert!(store.map(&ROM).expect("readable").is_some(), "it stays");
     }
 
@@ -1230,8 +1253,8 @@ mod tests {
         });
     }
 
-    /// While one copy of the program keeps a run, another waits, and gives up in words
-    /// rather than write into it. What a crash leaves behind stops nobody.
+    /// While one copy of the program keeps a run, another is told so at once, and writes
+    /// nothing into it. What a crash leaves behind stops nobody.
     #[test]
     fn two_copies_never_keep_runs_at_the_same_time() {
         let dir = tempfile::tempdir().expect("a folder");
@@ -1241,12 +1264,9 @@ mod tests {
             return; // no locks here
         }
         let said = have_alone(dir.path()).expect_err("taken");
-        assert!(said.contains("another RustyNES"), "{said}");
-        let folder = dir.path().to_path_buf();
-        let second = std::thread::spawn(move || have_alone(&folder).map(drop));
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(said, BUSY);
         drop(first);
-        assert_eq!(second.join().expect("ran"), Ok(()), "it was waited for");
+        assert!(have_alone(dir.path()).is_ok_and(|lock| lock.is_some()));
         assert_eq!(names(dir.path()), Ok(Vec::new()), "the lock is no run");
     }
 

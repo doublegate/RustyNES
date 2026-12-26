@@ -1601,6 +1601,7 @@ impl EmuCore {
     /// The core's [`rustynes_core::SnapshotError`] for a malformed blob or one
     /// of the other kind; [`RestoreStateError::NoRom`] with nothing loaded.
     pub fn restore_state_blob(&mut self, blob: &[u8]) -> Result<(), RestoreStateError> {
+        let before = self.timeline();
         let restored = if let Some(nes) = self.nes.as_mut() {
             nes.restore(blob).map_err(RestoreStateError::Snapshot)
         } else {
@@ -1615,8 +1616,15 @@ impl EmuCore {
         if restored.is_ok() {
             self.history.clear();
             self.leave_split_frame();
+        } else {
+            self.history.came_back(before, self.timeline());
         }
         restored
+    }
+
+    /// v3.8.2 — `Nes::timeline_generation` of the one console, if there is one.
+    fn timeline(&self) -> u64 {
+        self.nes.as_ref().map_or(0, Nes::timeline_generation)
     }
 
     /// Insert FDS disk side `side`, or eject the disk with `None`.
@@ -2373,6 +2381,7 @@ impl EmuCore {
     /// the next. `on` says whether a log is written; `row` that this is its row.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn race_perf_row(&mut self, on: bool, row: bool) -> crate::perf::RacePerf {
+        self.race.measure(on);
         let mut perf = match (on, row) {
             (false, _) => {
                 self.race_perf = None;
@@ -3545,7 +3554,11 @@ impl EmuCore {
             return false;
         }
         let before = self.before_session();
+        let timeline = self.timeline();
         let began = start(self);
+        if !began {
+            self.history.came_back(timeline, self.timeline());
+        }
         if began {
             // v3.8.2 — an edit still waiting for its frame was made to the game before,
             // and is not kept until after the session either. One to the ROM stays, to

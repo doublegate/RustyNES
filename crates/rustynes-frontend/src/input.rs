@@ -58,7 +58,7 @@ use rustynes_core::Buttons;
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::config::{GamepadBindings, InputConfig, PadBindings};
+use crate::config::{GamepadBindings, InputConfig, PadBindings, SystemBindings};
 
 /// System-level user actions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -250,16 +250,6 @@ impl KeyBindings {
         try_bind(&mut system, &cfg.system.insert_coin, SysAction::InsertCoin);
         try_bind(
             &mut system,
-            &cfg.system.race_restart,
-            SysAction::RaceRestart,
-        );
-        try_bind(
-            &mut system,
-            &cfg.system.race_ghost_off,
-            SysAction::RaceGhostOff,
-        );
-        try_bind(
-            &mut system,
             &cfg.system.fullscreen,
             SysAction::ToggleFullscreen,
         );
@@ -282,13 +272,42 @@ impl KeyBindings {
         try_bind(&mut system, &cfg.system.speed_up, SysAction::SpeedUp);
         try_bind(&mut system, &cfg.system.speed_down, SysAction::SpeedDown);
         try_bind(&mut system, &cfg.system.speed_reset, SysAction::SpeedReset);
+        let devices = DeviceKeyMap::from_config(&cfg.device_keys);
+        // v3.8.2 — these came after people had chosen their keys. Where one of the two is
+        // in use for something already it stays that, and the race has the window's
+        // buttons, or the key it is given in the settings.
+        let ours = SystemBindings::default();
+        for (name, default, action) in [
+            (
+                &cfg.system.race_restart,
+                &ours.race_restart,
+                SysAction::RaceRestart,
+            ),
+            (
+                &cfg.system.race_ghost_off,
+                &ours.race_ghost_off,
+                SysAction::RaceGhostOff,
+            ),
+        ] {
+            let taken = parse_keycode(name).is_some_and(|key| {
+                [&player1, &player2, &player3, &player4]
+                    .iter()
+                    .any(|pad| pad.contains_key(&key))
+                    || system.contains_key(&key)
+                    || devices.power_pad.contains(&Some(key))
+                    || devices.microphone == Some(key)
+            });
+            if name != default || !taken {
+                try_bind(&mut system, name, action);
+            }
+        }
         Self {
             player1,
             player2,
             player3,
             player4,
             system,
-            devices: DeviceKeyMap::from_config(&cfg.device_keys),
+            devices,
         }
     }
 }
@@ -1743,6 +1762,34 @@ mod tests {
         assert_eq!(
             s.handle_key(down(KeyCode::F9).0, down(KeyCode::F9).1),
             Some(SysAction::DiskSwap)
+        );
+    }
+
+    /// The race's keys take none that somebody uses: an older file knows nothing of them,
+    /// and what it says goes on. A key chosen for the race is the player's word like any.
+    #[test]
+    fn the_race_keys_yield_to_what_is_bound_already() {
+        let bound = |cfg: &InputConfig, key| {
+            let keys = KeyBindings::from_config(cfg);
+            keys.system.get(&key).copied()
+        };
+        let (left, right) = (KeyCode::BracketLeft, KeyCode::BracketRight);
+        let cfg = InputConfig::default();
+        assert_eq!(bound(&cfg, left), Some(SysAction::RaceRestart));
+        assert_eq!(bound(&cfg, right), Some(SysAction::RaceGhostOff));
+        let mut cfg = InputConfig::default();
+        cfg.system.save_state = "BracketLeft".into();
+        cfg.player2.a = "BracketRight".into();
+        assert_eq!(bound(&cfg, left), Some(SysAction::SaveState));
+        assert_eq!(bound(&cfg, right), None, "a button, and nothing else");
+        let mut cfg = InputConfig::default();
+        cfg.device_keys.microphone = "BracketLeft".into();
+        cfg.device_keys.power_pad[3] = "BracketRight".into();
+        assert_eq!((bound(&cfg, left), bound(&cfg, right)), (None, None));
+        cfg.system.race_restart = "Semicolon".into();
+        assert_eq!(
+            bound(&cfg, KeyCode::Semicolon),
+            Some(SysAction::RaceRestart)
         );
     }
 

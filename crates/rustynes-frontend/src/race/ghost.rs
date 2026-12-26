@@ -262,36 +262,74 @@ pub(super) enum Ready {
     Waiting,
 }
 
-/// What the worker has done, for the performance log: read by whoever wants to know,
-/// and waited for by nobody.
+/// What the worker does, for the performance log: measured only while one is written, read
+/// by whoever writes it, and waited for by nobody. Without a log a frame costs one relaxed
+/// load.
 #[derive(Debug, Default)]
 struct Work {
-    /// Frames made.
-    frames: AtomicU32,
-    /// The time they took, in microseconds, and the longest of them. Both since the last
-    /// look, and so are the frames in them.
-    micros: AtomicU64,
-    timed: AtomicU32,
-    longest: AtomicU32,
+    on: AtomicBool,
+    /// How far the console is, told once a block, also without a log.
+    made: AtomicU32,
+    /// The frames since the last look, the microseconds they took and the longest of
+    /// them, in one number ([`Self::pack`]), so that no look ever has a part of a frame.
+    spent: AtomicU64,
 }
 
 impl Work {
-    fn frame(&self, took: Duration) {
-        let micros = u32::try_from(took.as_micros()).unwrap_or(u32::MAX);
-        self.frames.fetch_add(1, Ordering::Relaxed);
-        self.micros.fetch_add(micros.into(), Ordering::Relaxed);
-        self.timed.fetch_add(1, Ordering::Relaxed);
-        self.longest.fetch_max(micros, Ordering::Relaxed);
+    /// Bits of the count, a second's worth of frames many times over, and of the longest,
+    /// 16 seconds. The sum has the other 28, over four minutes. What does not fit stays
+    /// at the most there is.
+    const COUNT: u32 = 12;
+    const LONGEST: u32 = 24;
+
+    const fn unpack(spent: u64) -> (u64, u64, u64) {
+        let count = spent & ((1 << Self::COUNT) - 1);
+        let longest = spent >> Self::COUNT & ((1 << Self::LONGEST) - 1);
+        (count, longest, spent >> (Self::COUNT + Self::LONGEST))
+    }
+
+    fn pack(count: u64, longest: u64, sum: u64) -> u64 {
+        let most = |bits: u32| (1u64 << bits) - 1;
+        let sum = sum.min(most(64 - Self::COUNT - Self::LONGEST));
+        count.min(most(Self::COUNT))
+            | longest.min(most(Self::LONGEST)) << Self::COUNT
+            | sum << (Self::COUNT + Self::LONGEST)
+    }
+
+    /// When a frame begins: now, if anybody wants to know.
+    fn begin(&self) -> Option<Instant> {
+        self.on.load(Ordering::Relaxed).then(Instant::now)
+    }
+
+    /// It is made.
+    fn frame(&self, began: Instant) {
+        self.add(began.elapsed());
+    }
+
+    fn add(&self, took: Duration) {
+        let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        self.spent
+            .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                let (count, longest, sum) = Self::unpack(spent);
+                let sum = sum.saturating_add(took);
+                Self::pack(count + 1, longest.max(took), sum)
+            });
+    }
+
+    /// Measure from now on, or no more. What an earlier log left is dropped.
+    fn set(&self, on: bool) {
+        if self.on.swap(on, Ordering::Relaxed) != on {
+            self.cost();
+        }
     }
 
     /// The cost of a frame since this was last asked.
     fn cost(&self) -> Cost {
-        let sum = self.micros.swap(0, Ordering::Relaxed);
-        let longest = self.longest.swap(0, Ordering::Relaxed);
+        let (count, longest, sum) = Self::unpack(self.spent.swap(0, Ordering::Relaxed));
         Cost::of(
-            self.timed.swap(0, Ordering::Relaxed),
+            count as u32,
             Duration::from_micros(sum),
-            Duration::from_micros(longest.into()),
+            Duration::from_micros(longest),
         )
     }
 }
@@ -443,10 +481,12 @@ impl Console {
                 break End::Over;
             }
             let overlay = spare();
-            let began = Instant::now();
+            let began = self.work.begin();
             match self.run_one(overlay) {
                 Ok(frame) => {
-                    self.work.frame(began.elapsed());
+                    if let Some(began) = began {
+                        self.work.frame(began);
+                    }
                     frames.push(frame);
                 }
                 Err(end) => break end,
@@ -489,6 +529,8 @@ impl Console {
                 spares.try_recv().unwrap_or_default()
             });
             let last = block.end.is_some();
+            let made = u32::try_from(self.cursor).unwrap_or(u32::MAX);
+            self.work.made.store(made, Ordering::Relaxed);
             // Waits while the queue is full; an error means the race let go.
             if blocks.send(block).is_err() || last {
                 return;
@@ -691,10 +733,15 @@ impl Ghost {
         }
     }
 
+    /// Whether a performance log is written, which wants [`Self::cost`].
+    pub(super) fn measure(&self, on: bool) {
+        self.work.set(on);
+    }
+
     /// How many frames the worker is ahead of the race, and what one has cost it since
     /// this was last asked.
     pub(super) fn cost(&self) -> (u32, Cost) {
-        let made = self.work.frames.load(Ordering::Relaxed);
+        let made = self.work.made.load(Ordering::Relaxed);
         let due = u32::try_from(self.due).unwrap_or(u32::MAX);
         (made.saturating_sub(due), self.work.cost())
     }
@@ -934,6 +981,68 @@ mod tests {
             assert!(begun.elapsed().as_secs() < 60, "it never ends");
             std::thread::yield_now();
         }
+    }
+
+    /// The ghost's thread reads no clock unless a performance log is written; what was
+    /// measured for one log is no part of the next; and a look at it takes the frames and
+    /// their time together.
+    #[test]
+    fn the_ghost_measures_only_for_a_log() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 60];
+        let map = Arc::new(GhostMap::fallback());
+        let mut console = Console::new(&rom, Arc::new(movie), None, map).expect("stands");
+        let work = Arc::clone(&console.work);
+        assert_eq!(work.begin(), None);
+        console.block(Overlay::default);
+        assert_eq!(work.cost(), Cost::default(), "no log");
+        work.set(true);
+        console.block(Overlay::default);
+        work.set(true);
+        let cost = work.cost();
+        assert_eq!(cost.times(), UNCHECKED_BLOCK as u32, "still the same log");
+        assert!(cost.ms().0 > 0.0 && cost.ms().1 >= cost.ms().0);
+        console.block(Overlay::default);
+        work.set(false);
+        work.set(true);
+        assert_eq!(work.cost(), Cost::default(), "another log");
+        for ms in [3, 9, 6] {
+            work.add(Duration::from_millis(ms));
+        }
+        let cost = work.cost();
+        assert_eq!((cost.times(), cost.ms()), (3, (6.0, 9.0)));
+        // More than there is room for is the most there is, and spoils no neighbour.
+        for _ in 0..3 {
+            work.add(Duration::from_secs(1000));
+        }
+        let cost = work.cost();
+        assert_eq!(cost.times(), 3);
+        assert!(cost.ms().1 > 16_000.0 && cost.ms().1 < 17_000.0);
+    }
+
+    /// Every look has whole frames, whatever the ghost's thread is at: here each takes the
+    /// same, so the mean is the longest at every look that has any.
+    #[test]
+    fn a_look_never_has_a_part_of_a_frame() {
+        let work = Arc::new(Work::default());
+        let (theirs, done) = (Arc::clone(&work), Arc::new(AtomicBool::new(false)));
+        let told = Arc::clone(&done);
+        let writer = std::thread::spawn(move || {
+            for _ in 0..200_000 {
+                theirs.add(Duration::from_micros(8));
+            }
+            told.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            let cost = work.cost();
+            if cost.times() < 4000 {
+                let (mean, longest) = cost.ms();
+                assert!((mean - longest).abs() < 1e-6, "{mean} {longest}");
+            }
+        }
+        writer.join().expect("ran");
     }
 
     /// A race that is given up stops its worker within a frame, in the middle of a
