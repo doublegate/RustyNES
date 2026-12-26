@@ -46,7 +46,7 @@ git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false add -A
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m base
-echo change > "${repo}/file.txt"
+echo "// change" > "${repo}/crates/rustynes-core/lib.rs"
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
     -c commit.gpgsign=false add -A
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
@@ -269,6 +269,68 @@ else
     fail=$((fail + 1))
 fi
 
+# T-CI-BENCH-IDENTICAL-CODE (v3.8.2): two commits that compile the same files for a
+# set have the same code there, and a difference between their timings is the
+# machine's. source_case NAME WANT_RC WANT_RUNS WANT_TEXT PATH TEXT makes one commit
+# that writes TEXT to PATH, on a repository with a real dependency tree, and the
+# head's bench always reads 25 % slower.
+src="${scratch}/src"
+mkdir -p "${src}"/{scripts,docs,tests/roms} "${src}"/crates/{rustynes-core,chip,data,other}/src
+cp "${script}" "${src}/scripts/bench_relative_check.sh"
+printf '[workspace.dependencies]\nchip = { path = "crates/chip" }\nother = { path = "crates/other" }\n' > "${src}/Cargo.toml"
+printf '[dependencies]\nchip = { workspace = true }\n[target."cfg(unix)".dev-dependencies]\nd = { path = "../data", package = "data" }\n[[bench]]\nname = "full_frame"\n' \
+    > "${src}/crates/rustynes-core/Cargo.toml"
+for c in chip data other; do printf '[package]\nname = "%s"\n' "${c}" > "${src}/crates/${c}/Cargo.toml"; done
+echo 'const T: &str = include_str!("../../../docs/table.txt");' > "${src}/crates/chip/src/lib.rs"
+for f in docs/table.txt docs/guide.md tests/roms/a.nes crates/other/src/lib.rs crates/data/src/lib.rs; do echo x > "${src}/${f}"; done
+in_src() { git -C "${src}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+in_src init -q
+in_src add -A
+in_src commit -q -m base
+source_case() {
+    local name="$1" want_rc="$2" want_runs="$3" want_text="$4" path="$5" text="$6" rc runs
+    echo "${text}" >> "${src}/${path}"
+    in_src add -A
+    in_src commit -q -m "${name}"
+    [[ -z "${AFTER_COMMIT:-}" ]] || echo "// not committed" >> "${src}/${AFTER_COMMIT}"
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.runs"
+    set +e
+    env CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG="${scratch}/${name}.runs" \
+        STUB_HEAD_FIRST_NS=5000000 STUB_HEAD_RETRY_NS=5000000 \
+        bash "${src}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    runs="$(wc -l < "${scratch}/${name}.runs" | tr -d ' ')"
+    if [[ "${rc}" == "${want_rc}" && "${runs}" == "${want_runs}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out"; then
+        echo "ok   ${name} (exit ${rc}, ${runs} bench runs)"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), ${runs} bench runs (want ${want_runs}), text \"${want_text}\""
+        sed 's/^/     | /' "${scratch}/${name}.out"
+        fail=$((fail + 1))
+    fi
+}
+same="core: both commits compile the same files"
+slower="Relative frame-time gate FAILED"
+source_case only_a_guide_changed 0 0 "${same}" docs/guide.md "more"
+source_case only_an_unrelated_crate_changed 0 0 "${same}" crates/other/src/lib.rs "// more"
+source_case a_dependency_changed 1 4 "${slower}" crates/chip/src/lib.rs "// more"
+source_case a_dependency_of_one_target_changed 1 4 "${slower}" crates/data/src/lib.rs "// more"
+source_case an_included_file_changed 1 4 "${slower}" docs/table.txt "more"
+source_case the_benchs_rom_changed 1 4 "${slower}" tests/roms/a.nes "more"
+source_case the_profile_changed 1 4 "${slower}" Cargo.toml "[profile.release]"
+source_case the_lock_file_changed 1 4 "${slower}" Cargo.lock "version = 4"
+# What cannot be read is not called equal: a manifest with an error in it, unchanged
+# by the commit that is timed.
+echo "[broken" >> "${src}/crates/chip/Cargo.toml"
+in_src commit -qam "a manifest that does not parse"
+source_case an_unreadable_manifest_is_timed 1 4 "${slower}" docs/guide.md "more"
+# The caller's tree is what gets built: an edit not committed yet counts.
+in_src revert --no-edit HEAD~1 > /dev/null
+source_case a_mended_manifest_is_read_again 0 0 "${same}" docs/guide.md "more"
+AFTER_COMMIT=crates/chip/src/lib.rs source_case an_uncommitted_edit_is_timed 1 4 "${slower}" docs/guide.md "more"
+
 # Each side is built into a target directory of its own.
 if [[ -f "${repo}/tgt-rel/full_frame-stub--" ]] \
     && grep -qF "built from $(cd "${repo}" && pwd -P)/crates/" "${repo}/tgt-rel/full_frame-stub--"; then
@@ -284,7 +346,7 @@ fi
 echo 'name = "frame_turn"' >> "${repo}/crates/rustynes-frontend/Cargo.toml"
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
     -c core.hooksPath=/dev/null commit -qam "the frontend gets its bench"
-echo more >> "${repo}/file.txt"
+echo "// more" >> "${repo}/crates/rustynes-core/lib.rs"
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
     -c core.hooksPath=/dev/null commit -qam "a change on top"
 sets_case() {

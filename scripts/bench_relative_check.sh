@@ -80,6 +80,11 @@
 # FAILs. The absolute ceiling in `bench_regression_check.sh` applies either way,
 # so declining here never leaves the branch ungated.
 #
+# ## The same code is not timed (v3.8.2)
+#
+# A set whose files are the same in both commits is left out, and the log says so:
+# see `why_timed` below.
+#
 # Env knobs:
 #   BENCH_BASE_REF            base commit-ish (default HEAD~1)
 #   BENCH_MAX_REGRESSION_PCT  fail above this % slower (default 10)
@@ -227,6 +232,84 @@ read -r -a SETS <<<"${BENCH_SETS:-core shipped frontend}"
 (( ${#SETS[@]} )) || { echo "bench_relative_check: BENCH_SETS is empty" >&2; exit 2; }
 for bench_set in "${SETS[@]}"; do set_line "${bench_set}" >/dev/null || exit 2; done
 
+# ---- Do the two commits compile the same code for a set? -------------------
+# Then a difference between their timings says nothing about the change, and there
+# is nothing to time (v3.8.2, T-CI-BENCH-IDENTICAL-CODE). It is not a small one: the
+# gate failed #840 for core:nes_run_frame_flowing_palette_fast, 74 % slower and 59 %
+# on the rerun, both beyond their noise, on a branch that changed no file the core's
+# bench compiles (AMD EPYC 9V45; +0.11 % for the same code on a Xeon 8370C). The two
+# binaries still differ: each holds the path it was built at, which moves what
+# lies after it. Why that processor minds was not measured.
+#
+# Prints why the set has to be timed, or nothing when both commits have the same
+# files for it: the bench's package and every package of this repository it depends
+# on, the files outside them that their sources name by a relative path
+# (`include_str!`), the test ROMs the benches read, and what decides how all of it is
+# built. When any of that cannot be read, the answer is "time it".
+why_timed() {
+    python3 - "${work_dir}/base" "${repo_root}" "${base_sha}" "$1" <<'PY'
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+BUILD = ["Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml", "rust-toolchain", "tests/roms"]
+KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def compiled(root, package):
+    """The paths, relative to root, that the package's bench is built from."""
+    import tomllib
+
+    def read(path):
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+
+    workspace = read(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
+    shared = workspace.get("workspace", {}).get("dependencies", {})
+    # `[patch]` swaps a package for one of ours under vendor/.
+    patched = [p for t in workspace.get("patch", {}).values() for p in t.values() if "path" in p]
+    todo = [root / "crates" / package, *(root / p["path"] for p in patched)]
+    seen, named = set(), set()
+    while todo:
+        crate = todo.pop().resolve()
+        if crate in seen:
+            continue
+        seen.add(crate)
+        manifest = read(crate / "Cargo.toml")
+        tables = [manifest, *manifest.get("target", {}).values()]
+        for name, dep in ((n, d) for t in tables for k in KINDS for n, d in t.get(k, {}).items()):
+            if isinstance(dep, dict) and dep.get("workspace"):
+                dep, base = shared[name], root
+            else:
+                base = crate
+            if isinstance(dep, dict) and "path" in dep:
+                todo.append(base / dep["path"])
+        for source in crate.rglob("*.rs"):
+            text = source.read_text(encoding="utf-8", errors="replace")
+            for up in re.findall(r'"/?((?:\.\./)+[^"\\]+)"', text):
+                for start in (source.parent, crate):
+                    target = (start / up).resolve()
+                    if target.is_relative_to(root) and target != root and target.exists():
+                        named.add(target)
+    return {str(p.relative_to(root)) for p in seen | named}
+
+
+base, head, base_sha, package = sys.argv[1:]
+try:
+    paths = set(BUILD)
+    for tree in (base, head):
+        paths |= compiled(Path(tree).resolve(), package)
+    # Against the files as they are, which is what the head is built from.
+    diff = ["git", "-C", head, "diff", "--name-only", base_sha, "--", *sorted(paths)]
+    changed = subprocess.run(diff, check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
+except Exception as e:  # noqa: BLE001 - whatever it is, the set is timed
+    print(f"cannot tell what its bench is built from ({type(e).__name__}: {e})")
+else:
+    if changed:
+        print(f"{len(changed)} file(s) of its build differ, {changed[0]} the first")
+PY
+}
+
 # ---- Resolve the base commit, or skip -------------------------------------
 if ! base_sha="$(git rev-parse --verify --quiet "${BASE_REF}^{commit}")"; then
     echo "SKIP: cannot resolve base ref '${BASE_REF}' (shallow clone or root commit?)."
@@ -348,6 +431,7 @@ check_two_builds() {
 # bench existed has nothing to compare: that set is left out, and the log says so.
 RUN_SETS=()
 NOT_COMPARED=()
+SAME_CODE=()
 BASE_EXES=()
 HEAD_EXES=()
 BENCH_IDS=()
@@ -361,6 +445,15 @@ for bench_set in "${SETS[@]}"; do
         NOT_COMPARED+=("${bench_set}")
         continue
     fi
+    why="$(why_timed "${package}")"
+    if [[ -z "${why}" ]]; then
+        note="${bench_set}: both commits compile the same files, so there is nothing to time"
+        echo "NOTE: ${note}."
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
+        SAME_CODE+=("${bench_set}")
+        continue
+    fi
+    echo "    ${bench_set}: ${why}"
     echo "==> Building ${bench_set}: BASE (${base_sha:0:12})"
     base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"
     echo "==> Building ${bench_set}: HEAD (${head_sha:0:12})"
@@ -372,6 +465,10 @@ for bench_set in "${SETS[@]}"; do
     read -r -a ids <<<"$(set_ids "${bench_set}")"
     BENCH_IDS+=("${ids[@]}")
 done
+if (( ! ${#RUN_SETS[@]} && ${#SAME_CODE[@]} )); then
+    echo "==> Relative frame-time gate: nothing to time (${SAME_CODE[*]}: the same code in both commits)."
+    exit 0
+fi
 (( ${#RUN_SETS[@]} )) || { echo "SKIP: the base has none of the benches asked for."; exit 0; }
 
 # Bench both commits, set by set, base first, saving the baselines
@@ -637,8 +734,12 @@ if (( rc != 0 )); then
     cat <<EOF
 ==> Relative frame-time gate FAILED.
 
-A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
-not runner noise${detail}.
+A difference beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is not
+runner noise${detail}. It is the change, or
+it is where the change moved other code: one kind of processor has read that as
++59 % (see why_timed above). Before calling it one or the other, count the
+instructions of both builds (\`perf stat -e instructions:u\`): equal counts mean
+placement.
 Reproduce locally:
 
     scripts/bench_relative_check.sh ${BASE_REF}
@@ -679,6 +780,9 @@ EOF
 fi
 if (( ${#NOT_COMPARED[@]} )); then
     echo "==> PARTIAL: ${NOT_COMPARED[*]} not compared, the base has no such bench. The rest:"
+fi
+if (( ${#SAME_CODE[@]} )); then
+    echo "==> ${SAME_CODE[*]}: the same code in both commits, not timed. The rest:"
 fi
 echo "==> Relative frame-time gate passed (no bench regressed beyond ${MAX_REGRESSION_PCT}%,"
 echo "    on a host quiet enough for the comparison to mean something)."
