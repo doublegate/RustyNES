@@ -69,6 +69,346 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+## [3.8.2] - DATE-FILL - "CODENAME-FILL" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, EPOCH-FILL, and THEME-MISTER-FILL)
+
+**In brief.** A release about promises. It began with a report that ghost racing was
+slow and showed a wrong ghost, and went on to an audit of both projects by two
+outside tools. A ghost now runs on a thread of its own, and is drawn only when
+something says which sprites are the player. RetroAchievements hardcore no longer
+blocks save states, rewind and cheats for players who have no account. Breakpoints
+pause the game, the HD-Pack Builder captures, the web version's volume works, and a
+number of ways to lose a save or a setting are closed.
+
+### Added
+
+- **"Find my character"** (desktop, Ghost Race window;
+  [ADR 0058](docs/adr/0058-the-player-says-which-character-is-theirs.md)). For a game
+  with no ghost map, RustyNES searches a recording, shows four frames with a character
+  outlined and asks "Is this you?". Nothing is drawn or saved before a yes, and
+  **That's not me** takes the answer back at any time. It asks because it is not good
+  enough to decide: tried once on 40 games it had not been made with, it found the
+  player in 16 to 18 and marked something else in one, where 25 and none were
+  required. `docs/ghost-racing.md` says what it cannot find. (#836)
+- **Ghost race controls** (#840):
+  - `[` restarts the race and `]` turns the ghost off. Both can be changed, and a key
+    you already use for something else keeps its meaning.
+  - The time and "Get ready" are shown over the picture; this can be turned off.
+  - The ghost's strength and tint can be set.
+  - A message says when a filter, a shader or an HD pack does not show the ghost.
+  - Buttons copy a race's ID and the ROM's hash, and keep or remove a ghost map.
+  - Replaying another player's challenge, and checking a result, can be cancelled.
+- **Ghost maps, format 2** (#836, #840). A map can say where RAM holds the player's
+  place and which sprites are the player's, and can leave the camera to RustyNES. New
+  optional keys: a delay each for sprites, camera and scene, a camera that wraps,
+  screens of 240 lines, a playfield, a sprite count read from RAM, and "no player now".
+  Format 1 maps mean what they did. An older version refuses a format 2 map.
+- **Four screens by hand on every host** (`T-MIRRORING-SETTING-HOSTS`, #838). A
+  cartridge whose header lacks the mark can be given them on Android and iOS
+  (Settings, "Four screens (this game)") and in RetroArch (the core option
+  `rustynes_mirroring`), as on the desktop since v3.8.0.
+- **Lua:** `tastudio:ongreenzoneinvalidated` and `tastudio:onbranchload` are called.
+  They were documented and never were (`T-LUA-TAS-EVENTS`, #841).
+- **The performance log has columns for races**, the History Viewer and the race
+  window, and writes each line at once, so a run that is stopped no longer loses its
+  last seconds (#840).
+- **Pixel Provenance names the OAM entry** that drew a sprite pixel (#831).
+- **For developers:** `Nes::set_hd_tile_telemetry(false)` turns the HD-pack record of
+  every pixel off, and `Nes::set_sprite_owner_capture` (with `debug-hooks`) records
+  which OAM entry drew each sprite pixel and the scroll each line was drawn with.
+  `PixelProvenanceFrame::sprite_slot` reads 8 to 63 for the sprites past the eighth
+  that the sprite-limit option adds (#831, #834, #836).
+
+### Changed
+
+- **A ghost runs on its own thread, and a race never waits for it**
+  ([ADR 0056](docs/adr/0056-a-ghost-runs-on-its-own-thread.md), #829). It used to run
+  after your own console on the emulation thread, which doubled the cost of every
+  frame. A ghost frame that is not ready is left out, and the window says so; a late
+  one is never drawn. With 20 busy processes on the test machine, a race on v3.8.1
+  fell to 54 frames a second and still falling, with 18 gaps in the sound; with this
+  change it held 60 with none.
+- **A game with no ghost map shows no ghost**, instead of every sprite of the ghost's
+  screen, enemies included, in the wrong place
+  ([ADR 0057](docs/adr/0057-an-unknown-player-is-not-drawn.md), #830). The race, its
+  clock and its result are as before. **Show its whole screen** brings the old view
+  back.
+- **RetroAchievements hardcore counts only while you are logged in**, or while your
+  saved login is being tried (#839). Hardcore is on by default, so until now a player
+  with no account could not load a state, rewind, use cheats, open the debugger or
+  race a ghost.
+  - Logging in with a game running restarts the game in hardcore, with a message.
+    Battery and disk saves are kept.
+  - If you are recording, racing, in netplay or TAStudio, or have ROM edits you have
+    not saved, nothing is restarted, and hardcore begins at the next Power Cycle or
+    game.
+  - Logging out, or a login that fails, ends hardcore.
+- **The rewind setting is a memory limit**, 1 to 256 MiB, 32 by default (#834). It was
+  named in seconds and changed nothing from 3 seconds up. Over 31 cartridge games,
+  32 MiB held 6 to 24 minutes, typically 13. An existing settings file keeps the
+  memory it had until you change it.
+- **"Start from here" starts at once** instead of replaying the recording first. It is
+  refused while a recording made with Game Genie codes or a CPU overclock runs (#840).
+- **A challenge file says which machine it is for.** A copy of the game made for
+  another region or board is refused with the reason. v3.8.1 cannot open these files
+  (#840).
+- **The web version offers what it can do** (#841). Volume and Mute work. Run-Ahead
+  and the settings for display pacing, sample rate and audio latency, which had no
+  effect in a browser, are gone, and every Settings tab says that a page keeps no
+  settings.
+- **An HD pack's animations run at the game's speed** on fast displays, stop when the
+  game is paused, and match the frame on screen (#841).
+- **Closing a debugger window stops its recording** (#835). It went on costing time
+  for the rest of the session. A profile ends when the CPU window closes, and Pixel
+  and Audio Provenance have to be armed again.
+- **Breakpoints are off during netplay**, where one cut a frame short on one side
+  only (#834).
+- **Android resumes a game's last state** unless a RetroAchievements login is saved
+  and hardcore is on. RetroAchievements being switched on was enough to skip it (#839).
+- **Netplay no longer shows a "ping"**, on the desktop and on phones. The figure was
+  not a round trip (`T-NETPLAY-PING`, #841). The protocol is unchanged.
+- **RetroAchievements: rcheevos 12.5.0 with fixes on top** (#833). 13 of upstream's
+  44 later changes, those an NES client can reach, and four of our own, each a marked
+  patch in `crates/rustynes-cheevos/vendor/PATCHES.md`. A test undoes them and
+  compares every file with the release.
+
+### Fixed
+
+#### Saves
+
+- **After a movie, a race, TAStudio or netplay, Power Cycle brings your save back**
+  and turns saving on again. Until now only loading the game again did (#838).
+- **Phones: a movie played on a disk game stored its disk over yours** (#838).
+- **A damaged disk save is copied before the game replaces it** (`<file>.corrupt.bak`,
+  then `.corrupt.2.bak` to `.corrupt.9.bak`), on the desktop, on phones and in
+  RetroArch. A disk save that is there but cannot be read is never written over, and
+  RustyNES says so. The desktop copies a damaged cheat file in the same way (#834,
+  #838).
+- **A disk write that was refused or cut off is reported on every host**, also when the
+  game is closed in the middle of it (`T-FDS-REFUSAL-REPORT`, #838).
+- **The save-state window** shows a slot you have just saved, and its "Save mode" box
+  works (#834).
+
+#### Settings
+
+- **A mistake in one entry of `config.toml` no longer costs all the others.** An entry
+  that cannot be read is not used, is named in the log, and is written back as it was.
+  A missing key takes its default. A second damaged file no longer replaces the copy
+  of the first (#834).
+- **"Clear Per-Game DIP" no longer deletes a game's shader choice and notes**, and a
+  game's own shader no longer becomes the setting for every game (#834).
+- **A sample rate, audio latency or run-ahead depth changed by dragging is saved**
+  (#834).
+- **The ROM Database keeps lines it does not understand**, and an edit that cannot be
+  saved is not used (#834).
+- **The "Game" volume is used while a game runs.** Games played at the "Menu" volume
+  until a slider was moved, so they are quieter now if you had set "Game" low. A volume
+  that is not a number counts as silence (#841).
+- **The video recorder's options and the FDS BIOS picker can be reached**, on the
+  Video and Emulation tabs (#841).
+- **Importing a palette file that cannot be used says why** (#837).
+- **A game's start message no longer hides the warning about a damaged settings file**
+  (#841).
+- Android: per-game settings changed at the same time are all kept, and a damaged
+  file of them is copied before it is replaced (#838).
+
+#### Ghost races (#840)
+
+- The sound no longer breaks off at a race start, and a start holds the game up for
+  less time.
+- A kept challenge run, raced again, keeps its challenge and its time limit.
+- A map loaded during a race is no longer shown as in use before it is.
+- A goal outside the console's memory no longer finishes on the first frame.
+- A best run that plays a tape no longer blocks "Race personal best".
+- The "checked" mark no longer carries over to another seed.
+- Two open copies of RustyNES no longer write the same run file, and a run and its
+  record belong together.
+- The ghost uses your palette.
+- Debugger edits made just before a race or a movie no longer land in it, and a clip
+  from the History Viewer no longer joins two timelines.
+- Plain play keeps its run-ahead after a race or a movie (#829).
+
+#### HD packs
+
+- **Closing a game with an HD pack loaded could end the program**, and a pack's music
+  could play on into the next game (#834).
+- **The HD-Pack Builder captures** in the default build and with a tool window open,
+  its packs work for CHR-ROM games, and scrolled tiles are collected whole. A capture
+  survives a save that fails or is cancelled (#834).
+- A pack's replacement is chosen for the pixel shown, and not from another frame, bank
+  or sprite. The pixel inspector says when a replacement is cropped or transparent
+  (#834).
+
+#### Debugger, movies and TAStudio
+
+- **A breakpoint pauses the game** in the default build, and says where. The game ran
+  on until now. Run-ahead is off while one is armed (#834).
+- A breakpoint no longer adds an input to a recording, skips one in playback, or stops
+  a seek at the wrong place (#834).
+- **The game no longer stops while a file dialog is open** in the debugger or Settings,
+  or while settings, cheats and per-game files are written (#835).
+- **Recordings with standard settings carry their proof of authenticity again.** A
+  reset, a power cycle or a loaded state inside one removes it, and RustyNES says so
+  when you save (#841).
+- A video recording stays in step with its sound after rewind, fast-forward and a
+  breakpoint. Without an audio device, sound no longer piles up in memory (#834).
+- A running Lua script and the debugger's windows no longer switch off each other's
+  logs (#835, #837).
+- A game given on the command line gets its own shader and HD pack (#834).
+
+#### Netplay
+
+- **A Game Genie code changed during netplay changed the game on one side only.** The
+  change now waits until netplay, a movie or TAStudio ends, on the desktop and on
+  phones (#839).
+- Corrections are no longer added to the rewind history or heard twice (#835).
+- Watching through the relay is smooth, and jumping ahead no longer plays the sound of
+  what was skipped (#841).
+- Phones: a match ends with a message when the other player has gone (#841), and
+  editing RAM during a recording or netplay is refused (#839).
+- Netplay on a disk game no longer copies the whole console on every frame while it
+  waits (#838).
+
+#### RetroAchievements
+
+- **An empty answer from the server could crash RustyNES**, and so could closing a game
+  before its last unlock was confirmed. A damaged progress file is refused. Restoring
+  progress in casual mode can no longer award an achievement that was not earned
+  (#833).
+- **A login that is refused, expired or unanswered ends with an error**, where it
+  showed "Logging in..." for the rest of the session. A login also completes while the
+  game is paused, during netplay and with no game open, and can no longer fail because
+  an earlier one was answered late (#839).
+- Logging in again as the same player no longer loses progress in the running game
+  (hardcore). On phones, a login after a failed one, or with another account, brings the
+  game's achievements (#839).
+
+#### The web version (#841)
+
+- The last game's sound no longer plays into the next.
+- "Movie saved" appears once the file is written. If you close the dialog, or the file
+  cannot be written, RustyNES says which, and that the recording is gone.
+
+#### Phones (#838)
+
+- iOS: a log message holding a file address could crash the app.
+
+### Security
+
+- **The Trace Logger's export asks where to save.** It wrote a file of a fixed name in
+  the system's temporary directory, where another user of the computer could have
+  redirected it onto one of your files (#835).
+- **Old copies of a damaged `config.toml` are narrowed to their owner** at the next
+  save of the settings. Copies made by v2.7.0 to v3.1.x hold the RetroAchievements
+  token, and other users of the computer may have been able to read them. Later
+  versions already made theirs private (#834).
+- **Data from the RetroAchievements server is read within its bounds** where it could
+  be read or written past them: progress files, very large achievement definitions and
+  malformed answers (#833).
+
+### Performance
+
+Instructions counted, not times: the machine was busy.
+
+- **HD-pack bookkeeping runs only with a pack loaded or the Builder recording.** It ran
+  for every pixel of every frame, about 11% of a frame's time in a measurement before
+  the change (#831).
+- A picture of an HD pack takes 70% fewer instructions in a synthetic full-screen test,
+  and is drawn once for each frame of the game and not at every refresh of the display
+  (#841).
+- A frame of an EPSM game takes 18.6% fewer, one of a Namco 163 test ROM 2.5%, with the
+  same sound (#841).
+- An entry of the rewind history takes about half the instructions; a whole rewind step
+  gains 0.4 to 1.4%, because emulating the frame is nearly all of it (#835).
+
+### For contributors
+
+- **CI's relative frame-time check had compared the base commit with itself from v2.2.3
+  to v3.8.1**, so its verdicts in that time say nothing. It now builds both commits
+  apart, refuses to run when they are the same, and aligns their code as the Linux
+  release does (#835, #838).
+- That check and `scripts/perf/ab_check.sh` also measure the core as the apps build it,
+  run-ahead and a ghost race. The mapper and PPU benchmarks read ROM and draw a
+  picture, and fail when they reach nothing (#835).
+- `scripts/perf/race_bench.py` runs ghost races of two builds in the real program and
+  compares speed, time drops and gaps in the sound. It is a release gate from this
+  version on (#837).
+- 135 boards had two copies of one function that reads CHR. The trait now supplies the
+  second by default, 1,144 lines fewer (`T-MAPPER-PEEK-DEDUP`, #838).
+- The 42 local cartridge dumps that boot to a blank picture were each run. 25 are not
+  defects of the core, 5 are images altered for another board, and 12 stay open
+  (`docs/compatibility.md`, `T-KNOWN-BLANK`, #838).
+- `scripts/ci/pr-review-round.sh` lists everything a review round has left open, and
+  `pr-thread-answer.sh` answers one thread.
+- `run_gates.sh` also builds the fuzz targets (#841).
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+**No hardware has run any bitstream**; both files are release candidates checked in
+simulation (ADR 0043). The defects were found by reading the RTL and by its test bench,
+not by playing.
+
+- **Saves and resets no longer cut into each other.** A Reset pressed during a save
+  state, a load or a rewind waits for it, 195 ms at most. A game with a battery starts
+  once its save is in memory. A battery save that cannot be read, or stops half-way,
+  leaves an empty RAM and a message, and its file is never written over. A disk save
+  that meets a stalled drive no longer waits for ever.
+- **A new game starts with clean memory.** Work RAM is cleared at every load, and
+  cartridge RAM holds the game's own save or nothing. A battery game with no save file
+  used to start with the last game's bytes and store them. The Reset button keeps work
+  RAM, as a console does.
+- **The Reset button does what a console's does** to the CPU and the sound chip: all
+  eight of blargg's reset ROMs pass, five did before.
+- **A cartridge file that is cut short is refused**, where the previous game's program
+  could run.
+- **Older headers without a battery mark have their RAM at `$6000`** on mappers 0, 1, 4,
+  10, 19, 34, 69, 118 and 119.
+- **Messages about a refused NSF file are shown.** MMC5 tunes whose samples come from
+  work RAM are heard.
+- **The save-state keys** no longer load instead of save, or save instead of load, after
+  an Alt key was used in the menu.
+- **The KS-7058 board** (mapper 1, submapper 7) loads.
+- **SDRAM:** a read made on the clock of a write to the same address no longer returns
+  the old byte.
+- Bitstreams, ladders and timing: MISTER-PAIR-FILL.
+
+### Known issues
+
+- **The Datach base unit's memory is kept for each game**, where the hardware shares it
+  between them (`T-DATACH-SHARED-MAIN-UNIT`, a later release).
+- **"Find my character" often finds nobody or somebody else**; it asks for that reason.
+  Racing is on the desktop only, and the ghost is not drawn under the Bisqwit NTSC
+  filter, shaders that read the console's colour numbers, or HD packs.
+- **A netplay joiner from another epoch** ends at its time-out without the reason; only
+  the host names it. A challenge made from a save state may not open in a later version.
+- **An HD pack that names a tile by its contents** can miss it in a game that switches
+  CHR banks inside a frame (`T-HDPACK-CONTENT-AT-FETCH`), and after a loaded state up to
+  16 pixels of the top line are original for one picture (`T-HDPACK-RESTORE-PREFETCH`).
+- **Android:** changing a tick in the Cheats sheet while hardcore is on loses the saved
+  ticks (`T-RA-LOGIN-FOLLOWUPS`).
+- **Not tried by a person:** the phone apps on a device, and the web version's
+  movie-saving messages and Settings note in a browser.
+- **Carried:** NSF2's timer interrupt and non-returning INIT; the Disk System's faster
+  envelopes; the DAP debugger's deep-stack case (`T-DAP-STACK-DEPTH`); the EPSM items of
+  v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
+- **MiSTer:** KI-1 stays. A battery save in progress is cut short when a game is started
+  before MiSTer's "Saving..." message has gone.
+
+### Pull requests
+
+- #828 and #832 (the plan)
+- #829 (the ghost's own thread)
+- #830 (no ghost without a map)
+- #831 (which sprite drew a pixel; HD telemetry that can be off)
+- #833 (rcheevos safety fixes)
+- #834 (breakpoints, HD packs, settings, rewind memory: sprint S4)
+- #835 (benchmarks, recordings, file work: sprint S3)
+- #836 ("Find my character")
+- #837 (the race benchmark)
+- #838 (saves and boards: sprint S8.2)
+- #839 (hardcore needs a login)
+- #840 (race rules, starts and controls: sprints S1 and S2)
+- #841 (controls that do what they say; HD-pack and EPSM cost)
+
 ## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
 
 **In brief.** What v3.8.0's cut left open, closed: most of this release is fixes,
