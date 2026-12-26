@@ -79,6 +79,8 @@ pub(super) struct RaceUi {
     /// When the window is next brought up to date while a race runs
     /// ([`VIEW_EVERY`]).
     pub(super) view_due: Option<Instant>,
+    /// What this has cost the window's thread (the performance log).
+    cost: crate::perf::Cost,
     #[cfg(feature = "race-online")]
     board: Option<crate::race::online::Results>,
 }
@@ -249,9 +251,25 @@ impl Busy {
 }
 
 impl App {
-    /// Once a redraw: collect a finished run and a finished job, act on the
-    /// window, and refresh what it shows.
+    /// What the window's thread has spent on the race since this was last asked, and how
+    /// often the window has been drawn in one of its own.
+    pub(super) fn take_race_ui_cost(&mut self) -> (crate::perf::Cost, u64) {
+        let cost = std::mem::take(&mut self.race_ui.cost);
+        (cost, self.detached.race_presents())
+    }
+
+    /// Once a redraw: [`Self::race_turn`], timed while the performance log is written.
     pub(super) fn race_tick(&mut self) {
+        let began = self.perf_logger.is_active().then(Instant::now);
+        self.race_turn();
+        if let Some(began) = began {
+            self.race_ui.cost.add(began.elapsed());
+        }
+    }
+
+    /// Collect a finished run and a finished job, act on the window, and refresh what it
+    /// shows.
+    fn race_turn(&mut self) {
         // One look at the console for all of it, because this happens at every
         // redraw and the emulation thread wants the lock too.
         let (result, active, rom, install) = {

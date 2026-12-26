@@ -48,10 +48,10 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::mpsc::{channel, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustynes_core::rustynes_ppu::SpriteOwnerPixel;
 use rustynes_core::{Movie, Nes};
@@ -61,6 +61,7 @@ use super::camera::{self, Eye, View};
 use super::map::{GhostMap, RamSample, RamSampler};
 use super::player::{Follower, Sprite};
 use super::record::{RunRecord, interval, state_hash};
+use crate::perf::Cost;
 
 const WIDTH: i32 = 256;
 const HEIGHT: i32 = 240;
@@ -204,6 +205,40 @@ pub(super) enum Ready {
     Waiting,
 }
 
+/// What the worker has done, for the performance log: read by whoever wants to know,
+/// and waited for by nobody.
+#[derive(Debug, Default)]
+struct Work {
+    /// Frames made.
+    frames: AtomicU32,
+    /// The time they took, in microseconds, and the longest of them. Both since the last
+    /// look, and so are the frames in them.
+    micros: AtomicU64,
+    timed: AtomicU32,
+    longest: AtomicU32,
+}
+
+impl Work {
+    fn frame(&self, took: Duration) {
+        let micros = u32::try_from(took.as_micros()).unwrap_or(u32::MAX);
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        self.micros.fetch_add(micros.into(), Ordering::Relaxed);
+        self.timed.fetch_add(1, Ordering::Relaxed);
+        self.longest.fetch_max(micros, Ordering::Relaxed);
+    }
+
+    /// The cost of a frame since this was last asked.
+    fn cost(&self) -> Cost {
+        let sum = self.micros.swap(0, Ordering::Relaxed);
+        let longest = self.longest.swap(0, Ordering::Relaxed);
+        Cost::of(
+            self.timed.swap(0, Ordering::Relaxed),
+            Duration::from_micros(sum),
+            Duration::from_micros(longest.into()),
+        )
+    }
+}
+
 /// The console that replays the run. It is the worker's alone.
 struct Console {
     nes: Box<Nes>,
@@ -220,6 +255,7 @@ struct Console {
     audio: Vec<f32>,
     /// The race has let go ([`Ghost`]'s drop): make nothing more.
     gone: Arc<AtomicBool>,
+    work: Arc<Work>,
 }
 
 impl Console {
@@ -247,6 +283,7 @@ impl Console {
             eye: Eye::default(),
             audio: Vec::new(),
             gone: Arc::default(),
+            work: Arc::default(),
         })
     }
 
@@ -324,8 +361,13 @@ impl Console {
             if self.gone.load(Ordering::Relaxed) {
                 break End::Over;
             }
-            match self.run_one(spare()) {
-                Ok(frame) => frames.push(frame),
+            let overlay = spare();
+            let began = Instant::now();
+            match self.run_one(overlay) {
+                Ok(frame) => {
+                    self.work.frame(began.elapsed());
+                    frames.push(frame);
+                }
                 Err(end) => break end,
             }
             match self.confirmed(frames.len()) {
@@ -395,6 +437,7 @@ pub(super) struct Ghost {
     held: u32,
     /// Tells the worker to stop within a frame, rather than at the end of its block.
     gone: Arc<AtomicBool>,
+    work: Arc<Work>,
     /// Wait for the worker instead of going on without it, so that a test sees
     /// every frame whatever the machine is doing.
     #[cfg(test)]
@@ -423,6 +466,7 @@ impl Ghost {
         #[cfg(test)]
         let every = interval();
         let gone = Arc::clone(&console.gone);
+        let work = Arc::clone(&console.work);
         // Not joined, because the drop happens under the emulator lock. It ends
         // within a frame (`gone`), so ghosts started one after another do not pile up.
         std::thread::Builder::new()
@@ -434,11 +478,16 @@ impl Ghost {
                 console.work(&send, &used, real_time);
             })
             .map_err(|e| format!("the ghost could not be started: {e}"))?;
-        Ok((machine, Self::over(blocks, spares, gone)))
+        Ok((machine, Self::over(blocks, spares, gone, work)))
     }
 
     /// The race's end of a queue.
-    const fn over(blocks: Receiver<Block>, spares: Sender<Overlay>, gone: Arc<AtomicBool>) -> Self {
+    const fn over(
+        blocks: Receiver<Block>,
+        spares: Sender<Overlay>,
+        gone: Arc<AtomicBool>,
+        work: Arc<Work>,
+    ) -> Self {
         Self {
             blocks,
             spares,
@@ -450,6 +499,7 @@ impl Ghost {
             begun: false,
             held: 0,
             gone,
+            work,
             #[cfg(test)]
             patient: true,
         }
@@ -558,6 +608,14 @@ impl Ghost {
                 return Step::Late;
             }
         }
+    }
+
+    /// How many frames the worker is ahead of the race, and what one has cost it since
+    /// this was last asked.
+    pub(super) fn cost(&self) -> (u32, Cost) {
+        let made = self.work.frames.load(Ordering::Relaxed);
+        let due = u32::try_from(self.due).unwrap_or(u32::MAX);
+        (made.saturating_sub(due), self.work.cost())
     }
 
     /// Tells whether the worker has ended, also after this ghost has gone: the drop does
@@ -696,7 +754,7 @@ mod tests {
     fn by_hand() -> (SyncSender<Block>, Receiver<Overlay>, Ghost) {
         let (send, blocks) = sync_channel(BLOCKS_AHEAD);
         let (spares, used) = channel();
-        let mut ghost = Ghost::over(blocks, spares, Arc::default());
+        let mut ghost = Ghost::over(blocks, spares, Arc::default(), Arc::default());
         ghost.patient = false;
         (send, used, ghost)
     }

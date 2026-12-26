@@ -10209,6 +10209,7 @@ impl App {
         // run-ahead throttle reads one window's median and is fed every frame
         // either way; the fps readout uses an unsorted mean.
         let want_view = self.perf_view_wanted();
+        let (logging, row) = (self.perf_logger.is_active(), self.perf_logger.row_due());
         let (
             fps,
             movie_status,
@@ -10272,6 +10273,7 @@ impl App {
             // under the same lock as the perf view.
             view.run_ahead = self.config.input.run_ahead;
             Self::fill_throttle_perf(&mut view, emu);
+            view.race = emu.race_perf_row(logging, row);
             view.rewind_enabled = self.config.rewind.enabled;
             view.rewind_frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::rewind_len);
             let region = emu
@@ -10299,6 +10301,9 @@ impl App {
         let replay_info = self.build_replay_info(region);
         if want_view {
             self.fill_app_side_perf(&mut perf_view);
+        }
+        if row {
+            (perf_view.race.ui, perf_view.race.panel_presents) = self.take_race_ui_cost();
         }
         // v2.8.0 — opt-in perf logging (the Perf panel "Logging" checkbox):
         // reconcile the logger with the checkbox, append the interval row,

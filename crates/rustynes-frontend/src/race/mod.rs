@@ -562,6 +562,8 @@ struct RaceSession {
     ghost_state: GhostState,
     /// This frame's ghost was not ready ([`Step::Late`]).
     ghost_late: bool,
+    /// How many were not.
+    late_frames: u32,
     checkpoints: Checkpoints,
     goal: Option<GoalClock>,
     frames: u32,
@@ -669,6 +671,31 @@ impl RaceHost {
         move || ended.as_ref().is_none_or(|ended| ended())
     }
 
+    /// The race's own part of a row of the performance log.
+    pub fn fill_perf(&self, perf: &mut crate::perf::RacePerf) {
+        let Some(s) = self.session.as_ref() else {
+            (perf.race, perf.ghost) = ("no", "none");
+            return;
+        };
+        perf.race = if self.is_getting_ready() {
+            "ready"
+        } else {
+            "racing"
+        };
+        perf.frames = s.frames;
+        perf.ghost = match s.ghost_state {
+            GhostState::Off => "none",
+            GhostState::Racing => "racing",
+            GhostState::Unchecked => "unchecked",
+            GhostState::Done => "done",
+            GhostState::Diverged(_) => "diverged",
+        };
+        perf.ghost_late = s.late_frames;
+        if let Some(ghost) = &s.ghost {
+            (perf.ghost_ahead, perf.ghost_frame) = ghost.cost();
+        }
+    }
+
     /// What the panel shows.
     #[must_use]
     pub fn status(&self) -> RaceStatus {
@@ -744,6 +771,7 @@ impl RaceHost {
             ghost,
             ghost_state,
             ghost_late: false,
+            late_frames: 0,
             checkpoints: Checkpoints::default(),
             goal,
             frames: 0,
@@ -924,6 +952,7 @@ impl RaceHost {
         if let Some(ghost) = s.ghost.as_mut() {
             let step = ghost.step();
             s.ghost_late = step == Step::Late;
+            s.late_frames += u32::from(s.ghost_late);
             match step {
                 // Not drawn, and the race goes on.
                 Step::Late => {}
@@ -1299,6 +1328,45 @@ mod tests {
         assert!(at("Prepared::new(") < at("write_battery(true)"));
         assert!(at("write_battery(true)") < at("begin_race("));
         assert!(at("write_battery(true)") < at("let mut guard = self.emu.lock()"));
+    }
+
+    /// The performance log's race columns: measured only while a log is written, of the
+    /// time since the row before, and telling a late ghost from a slow race.
+    #[test]
+    fn the_log_says_what_a_race_costs() {
+        let mut core = core();
+        let setup = plain_setup(&core)
+            .with_ghost(first_run(0).as_ghost())
+            .unwrap();
+        frame(&mut core, Buttons::empty());
+        assert_eq!(core.race_perf, None, "no log, nothing measured");
+        assert_eq!(core.race_perf_row(true, true).race, "no");
+        core.start_race(setup).expect("starts");
+        frame(&mut core, Buttons::empty());
+        assert_eq!(core.race_perf_row(true, true).race, "ready");
+        core.finish_getting_ready();
+        for _ in 0..4 {
+            frame(&mut core, Buttons::empty());
+        }
+        core.race_perf_row(true, false);
+        let row = core.race_perf_row(true, true);
+        assert_eq!((row.race, row.frames), ("racing", 4));
+        assert_eq!((row.ghost, row.ghost_late), ("racing", 0));
+        for (what, cost) in [
+            ("ghost", row.ghost_frame),
+            ("step", row.step),
+            ("history", row.history),
+        ] {
+            assert!(cost.ms().0 > 0.0 && cost.ms().1 >= cost.ms().0, "{what}");
+        }
+        let again = core.race_perf_row(true, true);
+        assert_eq!(again.step, crate::perf::Cost::default(), "counted once");
+        let ghost = core.race.session.as_mut().unwrap().ghost.as_mut().unwrap();
+        ghost.stall();
+        frame(&mut core, Buttons::empty());
+        assert_eq!(core.race_perf_row(true, true).ghost_late, 1);
+        core.race_perf_row(false, false);
+        assert_eq!(core.race_perf, None, "the log was closed");
     }
 
     /// A ghost the machine cannot keep up with costs the race nothing: the run

@@ -947,6 +947,11 @@ pub struct EmuCore {
     /// console between a race's start and its end.
     #[cfg(not(target_arch = "wasm32"))]
     pub race: crate::race::RaceHost,
+    /// v3.8.2 — what the race and the History Viewer cost on this thread since the last
+    /// row of the performance log; `None` while no log is written, and then nothing is
+    /// measured.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub race_perf: Option<crate::perf::RacePerf>,
     /// v1.7.0 "Forge" Workstream A1 — one-shot debugger writeback edits, queued
     /// by the editing-capable debugger panels (tile/CHR, palette, nametable,
     /// OAM, hex). Drained in the SAME gated post-frame stage as `raw_cheats`,
@@ -1748,6 +1753,8 @@ impl EmuCore {
             speedrun: None,
             #[cfg(not(target_arch = "wasm32"))]
             race: crate::race::RaceHost::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            race_perf: None,
             debug_pokes: Vec::new(),
             rom_patch: None,
             rom_write_status: None,
@@ -2362,6 +2369,27 @@ impl EmuCore {
         self.race.finish_getting_ready();
     }
 
+    /// v3.8.2 — the race columns of a row of the performance log, and a fresh count for
+    /// the next. `on` says whether a log is written; `row` that this is its row.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn race_perf_row(&mut self, on: bool, row: bool) -> crate::perf::RacePerf {
+        let mut perf = match (on, row) {
+            (false, _) => {
+                self.race_perf = None;
+                crate::perf::RacePerf::default()
+            }
+            (true, true) => self
+                .race_perf
+                .replace(crate::perf::RacePerf::default())
+                .unwrap_or_default(),
+            (true, false) => *self.race_perf.get_or_insert_default(),
+        };
+        if on && row {
+            self.race.fill_perf(&mut perf);
+        }
+        perf
+    }
+
     /// v3.8.0 — turn the ghost off; the run goes on.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn race_ghost_off(&mut self) {
@@ -2719,14 +2747,24 @@ impl EmuCore {
             // `self.nes`). Output-only — it reads the latched input + copies the
             // pre-frame save-state, so it never perturbs emulation. Skipped on
             // rewind (this branch is the non-rewind path).
+            #[cfg(not(target_arch = "wasm32"))]
+            let began = self.race_perf.is_some().then(Instant::now);
             if resumed.is_none() {
                 self.history.record_frame(nes);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let (Some(perf), Some(began)) = (self.race_perf.as_mut(), began) {
+                perf.history.add(began.elapsed());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let began = (self.race_perf.is_some() && self.race.is_active()).then(Instant::now);
             // (No race is left to finish a split frame: a breakpoint ends it.)
             #[cfg(not(target_arch = "wasm32"))]
             if resumed.is_none() {
                 self.race.before_frame(nes);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let before = began.map(|began| began.elapsed());
             // v2.8.0 Phase 3 — run-ahead (native): run the persistent frame
             // + N hidden/visible frames, harvest the VISIBLE frame's
             // framebuffer + audio, then roll back to the persistent frame.
@@ -2882,12 +2920,20 @@ impl EmuCore {
             // frame's audio is out and its attestation folded, so the ghost
             // can change only what is shown.
             #[cfg(not(target_arch = "wasm32"))]
-            self.race.after_frame(
-                nes,
-                &mut self.movie,
-                &mut self.present_fb,
-                fx.break_stop().is_some(),
-            );
+            {
+                let began = before.is_some().then(Instant::now);
+                self.race.after_frame(
+                    nes,
+                    &mut self.movie,
+                    &mut self.present_fb,
+                    fx.break_stop().is_some(),
+                );
+                if let (Some(perf), Some(before), Some(began)) =
+                    (self.race_perf.as_mut(), before, began)
+                {
+                    perf.step.add(before + began.elapsed());
+                }
+            }
 
             // v1.7.0 — apply the enabled raw RAM cheats AFTER the frame,
             // caller-side. With run-ahead the pokes land on the PERSISTENT

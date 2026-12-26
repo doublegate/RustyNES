@@ -174,7 +174,13 @@ impl PerfLogger {
         }
         a.last_row = Some(now);
         let elapsed = now.duration_since(a.started).as_secs_f32();
-        if let Err(e) = write_row(&mut a.w, elapsed, view) {
+        // v3.8.2 — and out of the buffer: a program that is stopped, or crashes, runs no
+        // drop, and its last seconds are the ones that are wanted.
+        let written = write_row(&mut a.w, elapsed, view).and_then(|()| a.w.flush());
+        if let Some(trace) = self.trace.as_mut() {
+            let _ = trace.flush();
+        }
+        if let Err(e) = written {
             self.error = Some(e.to_string());
             self.active = None;
         }
@@ -690,7 +696,32 @@ fn columns(v: &PerfView) -> Vec<(&'static str, String)> {
     cols.push(("run_ahead_throttled", v.run_ahead_throttled.to_string()));
     cols.push(("rewind_enabled", v.rewind_enabled.to_string()));
     cols.push(("rewind_frames", v.rewind_frames.to_string()));
+    race_columns(&mut cols, &v.race);
     cols
+}
+
+/// v3.8.2 (plan S1.1) — a slow race has to be explained from the file alone: what the
+/// ghost costs on its own thread, what the race and the History Viewer cost on the
+/// emulation thread, and what the window costs. The waits for the emulator lock are in
+/// `wait_*` (the emulation thread's) and `rlock_*` (the window's). What a rewind step
+/// saves is inside `cost_*`: the core takes it, and the core has no clock.
+fn race_columns(cols: &mut Vec<(&'static str, String)>, r: &crate::perf::RacePerf) {
+    cols.push(("race", csv_text(r.race)));
+    cols.push(("race_frames", r.frames.to_string()));
+    cols.push(("ghost", csv_text(r.ghost)));
+    cols.push(("ghost_late_frames", r.ghost_late.to_string()));
+    cols.push(("ghost_ahead_frames", r.ghost_ahead.to_string()));
+    for (mean, longest, cost) in [
+        ("ghost_frame_mean_ms", "ghost_frame_max_ms", r.ghost_frame),
+        ("race_step_mean_ms", "race_step_max_ms", r.step),
+        ("history_mean_ms", "history_max_ms", r.history),
+        ("race_ui_mean_ms", "race_ui_max_ms", r.ui),
+    ] {
+        let ms = cost.ms();
+        cols.push((mean, format!("{:.3}", ms.0)));
+        cols.push((longest, format!("{:.3}", ms.1)));
+    }
+    cols.push(("race_panel_presents", r.panel_presents.to_string()));
 }
 
 /// One CSV data row from a [`PerfView`] snapshot, built from [`columns`] so it
@@ -808,6 +839,45 @@ mod tests {
             csv_text("display-sync, fell back\n"),
             "display-sync; fell back;"
         );
+    }
+
+    fn race_view() -> crate::perf::RacePerf {
+        let cost = |ms: &[u64]| {
+            let mut c = crate::perf::Cost::default();
+            for &ms in ms {
+                c.add(Duration::from_millis(ms));
+            }
+            c
+        };
+        crate::perf::RacePerf {
+            race: "racing",
+            frames: 77,
+            ghost: "unchecked",
+            ghost_late: 3,
+            ghost_ahead: 45,
+            ghost_frame: cost(&[1, 2, 3]),
+            step: cost(&[4]),
+            history: cost(&[5]),
+            ui: cost(&[6]),
+            panel_presents: 9,
+        }
+    }
+
+    /// A row is in the file as soon as it is written: whoever stops the program, or sees
+    /// it crash, has it up to the last second.
+    #[test]
+    fn a_row_is_on_the_disk_while_the_log_is_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut log = PerfLogger::for_test(Duration::ZERO, tmp.path().to_path_buf());
+        log.sync(true, "game", PerfLogContext::default);
+        let path = log.active.as_ref().unwrap().path.clone();
+        for rows in 1..4 {
+            log.record(&view());
+            let text = std::fs::read_to_string(&path).unwrap();
+            let there = text.lines().filter(|l| !l.starts_with(['#', 'e'])).count();
+            assert_eq!(there, rows);
+            assert!(text.ends_with('\n'), "whole");
+        }
     }
 
     fn view() -> PerfView {
@@ -962,6 +1032,7 @@ mod tests {
             thr_engage_cost_ms: 12.875,
             thr_release_cost_ms: 8.5,
             thr_release_pred_ms: 11.25,
+            race: race_view(),
             ..PerfView::default()
         };
         let emitted = columns(&with_value)
@@ -998,6 +1069,20 @@ mod tests {
             ("thr_engage_cost_ms", "12.875"),
             ("thr_release_cost_ms", "8.500"),
             ("thr_release_pred_ms", "11.250"),
+            ("race", "racing"),
+            ("race_frames", "77"),
+            ("ghost", "unchecked"),
+            ("ghost_late_frames", "3"),
+            ("ghost_ahead_frames", "45"),
+            ("ghost_frame_mean_ms", "2.000"),
+            ("ghost_frame_max_ms", "3.000"),
+            ("race_step_mean_ms", "4.000"),
+            ("race_step_max_ms", "4.000"),
+            ("history_mean_ms", "5.000"),
+            ("history_max_ms", "5.000"),
+            ("race_ui_mean_ms", "6.000"),
+            ("race_ui_max_ms", "6.000"),
+            ("race_panel_presents", "9"),
         ] {
             let got = columns(&with_value)
                 .into_iter()

@@ -41,6 +41,68 @@ pub const WINDOW: usize = 600;
 /// the Performance panel plots as a rolling line graph (~4 s of NTSC frames).
 pub const SPARK_WINDOW: usize = 240;
 
+/// What one thing cost since the last row of the performance log (v3.8.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cost {
+    times: u32,
+    sum: Duration,
+    longest: Duration,
+}
+
+impl Cost {
+    /// It took `time` once more.
+    pub fn add(&mut self, time: Duration) {
+        self.times += 1;
+        self.sum += time;
+        self.longest = self.longest.max(time);
+    }
+
+    /// `times` times, `sum` in all and `longest` at most.
+    #[must_use]
+    pub const fn of(times: u32, sum: Duration, longest: Duration) -> Self {
+        Self {
+            times,
+            sum,
+            longest,
+        }
+    }
+
+    /// The mean and the longest, in milliseconds.
+    #[must_use]
+    pub fn ms(&self) -> (f32, f32) {
+        let mean = self.sum.checked_div(self.times).unwrap_or_default();
+        (mean.as_secs_f32() * 1e3, self.longest.as_secs_f32() * 1e3)
+    }
+}
+
+/// What a ghost race costs, and where: the performance log's race columns (v3.8.2,
+/// plan S1.1). A [`Cost`] is measured only while the log is written, and is of the
+/// second before its row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RacePerf {
+    /// `no`, `ready` (waiting for the ghost) or `racing`.
+    pub race: &'static str,
+    /// Frames of the race so far.
+    pub frames: u32,
+    /// `none`, `racing`, `unchecked`, `done` or `diverged`.
+    pub ghost: &'static str,
+    /// Frames of the race so far on which the ghost was not there in time.
+    pub ghost_late: u32,
+    /// How many frames the ghost's console is ahead of the race.
+    pub ghost_ahead: u32,
+    /// One ghost frame, on the ghost's thread.
+    pub ghost_frame: Cost,
+    /// The race's part of a frame on the emulation thread, under the lock: the RAM a map
+    /// reads, the checkpoint, taking the ghost's frame, drawing it, the goal.
+    pub step: Cost,
+    /// The History Viewer's part of a frame, there too.
+    pub history: Cost,
+    /// One look at the race by the window's thread, its waits for the lock included.
+    pub ui: Cost,
+    /// How often the race window has been drawn in a window of its own.
+    pub panel_presents: u64,
+}
+
 /// Summary statistics over one interval/sample ring, in milliseconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct IntervalStats {
@@ -919,6 +981,8 @@ pub struct PerfView {
     pub presented_dups: u64,
     /// See [`PerfStats::produced_dropped`] — produced frames never presented.
     pub produced_dropped: u64,
+    /// v3.8.2 — the ghost race's part.
+    pub race: RacePerf,
     /// Audio-queue health.
     pub audio: AudioHealth,
     /// Effective present mode (e.g. "Mailbox", "Fifo"), from `Gfx`.

@@ -137,6 +137,10 @@ affected. **Turn ghost off** stops the second console.
 Before a race the screen dims for a moment (**Get ready**), until the ghost's first frames
 are made: about a sixth of a second, up to the first checkpoint, and two seconds at most.
 
+If a race is slow on your computer, **Logging** in the Performance window writes down why, a line
+a second: since v3.8.2 with what the ghost, the race and its window cost, and how often
+the ghost was late ([the columns](performance.md#v382-s11-the-race-in-the-performance-log)).
+
 ## Ghost maps
 
 Nothing in the console says which sprites are the player. A **ghost map** does: one
