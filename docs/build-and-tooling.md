@@ -279,7 +279,7 @@ is our own script and stylesheet, `docs/javascripts/figure-zoom.js` and
 served with the site; nothing is fetched from another host.
 
 - **Which images.** Images inside the page's article whose path lies under `images/`
-  (`docs/images/**`), unless inside a link or marked with the class `no-zoom`. The header logo,
+  (`docs/images/**`), unless inside a link, a button or a `<summary>`, or marked with the class `no-zoom`. The header logo,
   favicons, emoji icons and badges are outside that set.
 - **Light and dark.** Of a figure's two files the theme shows one (`#only-light` / `#only-dark`,
   `scripts/site_theme_images.py`); a hidden image can be neither clicked nor focused, and the
@@ -292,6 +292,8 @@ served with the site; nothing is fetched from another host.
   `aria-label` built from its alt text; Enter or Space opens it). The viewer is a modal
   `<dialog>`: focus stays inside, the page behind is inert, Esc closes it and focus returns to the
   figure. Binding moves nothing on the page.
+- **Tests.** `tests/web/test_figure_viewer.py` drives it in a browser (`docs/testing-strategy.md`,
+  layer 6).
 
 Why not a library (researched 2026-12-21 against Zensical 0.1.7):
 
