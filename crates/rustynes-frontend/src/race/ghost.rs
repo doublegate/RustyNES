@@ -58,6 +58,7 @@ use rustynes_core::{Movie, Nes};
 
 use super::Machine;
 use super::camera::{self, Eye, View};
+use super::challenge::GoalClock;
 use super::map::{GhostMap, RamSample, RamSampler};
 use super::player::{Follower, Sprite};
 use super::record::{RunRecord, interval, state_hash};
@@ -121,11 +122,13 @@ impl Overlay {
         frame: &mut [u8],
         shift: (i32, i32),
         look: Look,
+        field: Option<[u16; 4]>,
         palette: impl Fn(u16) -> [u8; 4],
     ) {
+        let [left, top, right, bottom] = field.map_or([0, 0, WIDTH, HEIGHT], |f| f.map(i32::from));
         for &(x, y, index) in &self.pixels {
             let (x, y) = (i32::from(x) + shift.0, i32::from(y) + shift.1);
-            if !(0..WIDTH).contains(&x) || !(0..HEIGHT).contains(&y) {
+            if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
                 continue;
             }
             let i = ((y * WIDTH + x) * 4) as usize;
@@ -293,6 +296,13 @@ impl Work {
     }
 }
 
+/// A map's `hidden_when`: whether the game has no player to show.
+struct Hidden {
+    when: GoalClock,
+    /// What it came to at the last frame.
+    last: bool,
+}
+
 /// The console that replays the run. It is the worker's alone.
 struct Console {
     nes: Box<Nes>,
@@ -310,6 +320,7 @@ struct Console {
     /// The race has let go ([`Ghost`]'s drop): make nothing more.
     gone: Arc<AtomicBool>,
     work: Arc<Work>,
+    hidden: Option<Hidden>,
 }
 
 impl Console {
@@ -326,7 +337,13 @@ impl Console {
             .seek_to_start_any_epoch(&mut nes)
             .map_err(|e| e.to_string())?;
         nes.set_sprite_owner_capture(true);
+        let hidden = map
+            .hidden_when
+            .as_deref()
+            .map(|when| GoalClock::new(when).map(|when| Hidden { when, last: false }))
+            .transpose()?;
         Ok(Self {
+            hidden,
             nes,
             movie,
             record,
@@ -351,6 +368,16 @@ impl Console {
             return Err(End::Over);
         };
         self.ram.sample(&self.map, &mut self.nes);
+        // Asked of the same RAM as where the sprites are.
+        let hidden = self.hidden.as_mut().is_some_and(|hidden| {
+            let now = hidden.when.reached(&mut self.nes);
+            let before = std::mem::replace(&mut hidden.last, now);
+            if RamSampler::sprites_lag(&self.map) {
+                before
+            } else {
+                now
+            }
+        });
         let oam = self.nes.oam();
         let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
@@ -367,8 +394,8 @@ impl Console {
         } else {
             None
         };
-        let ram = self.ram.shown(&self.map).copied();
-        let slots = ram.map_or(0, |ram| {
+        let ram = self.ram.shown(&self.map);
+        let slots = ram.filter(|_| !hidden).map_or(0, |ram| {
             // Where the camera was: by the map, or else as it was just seen.
             let camera = if self.map.has_seen_camera() {
                 view.as_ref().map(View::gone)
@@ -695,7 +722,7 @@ impl Ghost {
         frame: &mut [u8],
     ) {
         let Some(ghost) = &self.now else { return };
-        let shift = ghost.ram.shift_to(player).and_then(|named| {
+        let shift = ghost.ram.shift_to(player, map).and_then(|named| {
             if map.has_seen_camera() {
                 camera::shift(ghost.view.as_ref()?, view?)
             } else {
@@ -705,7 +732,9 @@ impl Ghost {
         if let Some(shift) = shift {
             ghost
                 .overlay
-                .blend(frame, shift, look, |index| nes.index_to_rgba(index));
+                .blend(frame, shift, look, map.playfield, |index| {
+                    nes.index_to_rgba(index)
+                });
         }
     }
 }
@@ -984,16 +1013,22 @@ mod tests {
         };
         let palette = |i| [[0; 4], [200, 100, 0, 0], [10, 10, 10, 0]][usize::from(i)];
         let mut frame = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut frame, (0, 0), Look::default(), palette);
+        overlay.blend(&mut frame, (0, 0), Look::default(), None, palette);
         assert_eq!(frame[..4], [150, 100, 50, 100], "alpha is left alone");
         assert_eq!(frame[(256 * 240 - 1) * 4], 55);
         let mut moved = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut moved, (-1, 0), Look::default(), palette);
+        overlay.blend(&mut moved, (-1, 0), Look::default(), None, palette);
         assert_eq!(moved[..4], [100; 4], "off the left edge, not wrapped");
         assert_eq!(moved[(256 * 240 - 2) * 4], 55);
         let mut below = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut below, (0, 240), Look::default(), palette);
+        overlay.blend(&mut below, (0, 240), Look::default(), None, palette);
         assert!(below.iter().all(|&b| b == 100));
+        // A map's playfield keeps the ghost out of the status bar.
+        let mut barred = vec![100u8; 256 * 240 * 4];
+        let field = Some([0, 1, 256, 240]);
+        overlay.blend(&mut barred, (0, 0), Look::default(), field, palette);
+        assert_eq!(barred[..4], [100; 4], "above it");
+        assert_eq!(barred[(256 * 240 - 1) * 4], 55);
     }
 
     /// The strength is the ghost's share of a pixel, the tint half of its colour, and at
@@ -1052,6 +1087,56 @@ mod tests {
         };
         assert_eq!(drawn("[camera]\nx = [0x12]\n"), 256);
         assert_eq!(drawn(""), 0, "by the scroll, which is 0");
+    }
+
+    /// `hidden_when`: no ghost while it holds in the ghost's game, looked at in the same
+    /// RAM as the sprites; and it comes back.
+    #[test]
+    fn a_player_who_is_not_there_is_not_drawn() {
+        let rom = super::super::tests::rom();
+        let nes = Nes::from_rom(&rom).expect("loads");
+        let mut movie = rustynes_core::MovieRecorder::power_on(&nes).finish();
+        let mut right = rustynes_core::FrameInput::default();
+        right.p1 = rustynes_core::Buttons::RIGHT;
+        movie.frames = vec![right; 30];
+        let movie = Arc::new(movie);
+        let drawn = |more: &str, delay: u8| -> Vec<bool> {
+            let text = format!(
+                "format = 2\nrom_sha256 = \"{}\"\nram_delay = {delay}\n{more}\n\
+                 [sprites]\nslots = [4, 5, 6, 7]\n[camera]\nx = [0x13, 0x14]\n",
+                hex::encode(nes.rom_sha256())
+            );
+            let map = Arc::new(GhostMap::parse(&text).expect("valid"));
+            let mut console = Console::new(&rom, movie.clone(), None, map).expect("stands");
+            let mut frames = Vec::new();
+            while frames.len() < 30 {
+                frames.extend(console.block(Overlay::default).frames);
+            }
+            frames
+                .iter()
+                .map(|f| !f.overlay.pixels.is_empty())
+                .collect()
+        };
+        // X, one step a frame from 24 on.
+        let when = "hidden_when = \"0xH0010>=30_0xH0010<34_0xH0012=120\"";
+        for delay in [0, 1] {
+            let (all, some) = (drawn("", delay), drawn(when, delay));
+            let gone: Vec<usize> = (0..30).filter(|&n| all[n] && !some[n]).collect();
+            assert!((2..=8).contains(&gone.len()), "{gone:?}");
+            assert_eq!(
+                gone.len(),
+                gone[gone.len() - 1] - gone[0] + 1,
+                "in one piece"
+            );
+            assert!(some[29], "and is back");
+            assert!((0..30).all(|n| all[n] || !some[n]));
+        }
+        let first = |delay| drawn(when, delay).iter().skip(10).position(|&d| !d);
+        assert_eq!(
+            first(1),
+            first(0).map(|n| n + 1),
+            "with the sprites it is about"
+        );
     }
 
     /// The scroll starts again every 480 pixels and a byte every 256. The player is not

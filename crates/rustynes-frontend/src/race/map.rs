@@ -60,18 +60,75 @@ enum SpriteRule {
         addr: u16,
         /// Whether that byte is an OAM byte offset (slot * 4).
         offset: bool,
-        /// How many slots.
+        /// How many slots; at most, where RAM says how many.
         count: u8,
+        /// The RAM byte that says how many.
+        count_at: Option<u16>,
     },
     /// The sprites that look like the player and are where RAM says it is.
     Player(Vec<Part>),
 }
 
-/// A 16-bit camera coordinate in RAM: low byte, and high byte if it has one.
+/// A camera coordinate in RAM: low byte, and high byte if it has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Coord {
     lo: u16,
     hi: Option<u16>,
+    /// What one of the high byte counts: 256, or 240 for a game that counts its world by
+    /// screens of 240 lines.
+    page: i32,
+    /// Where the coordinate starts again at 0, if it does.
+    wrap: Option<i32>,
+}
+
+impl Coord {
+    fn read(self, nes: &mut Nes) -> i32 {
+        let hi = self.hi.map_or(0, |a| nes.peek(a));
+        i32::from(hi) * self.page + i32::from(nes.peek(self.lo))
+    }
+
+    /// `a - b`; the shorter way round where the coordinate starts again.
+    fn between(coord: Option<Self>, a: i32, b: i32) -> i32 {
+        let far = a - b;
+        coord.and_then(|c| c.wrap).map_or(far, |wrap| {
+            let ahead = far.rem_euclid(wrap);
+            if ahead > wrap / 2 {
+                ahead - wrap
+            } else {
+                ahead
+            }
+        })
+    }
+}
+
+/// How many frames before the shown frame the RAM that describes it is read (0 or 1),
+/// for each of the three things it describes; see [`RamSampler`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Delay {
+    sprites: u8,
+    camera: u8,
+    scene: u8,
+}
+
+impl Delay {
+    /// `one` for all three, where `each` does not say otherwise.
+    fn parse(one: u8, each: Option<RawDelay>) -> Result<Self, String> {
+        let of = |each: Option<u8>| each.unwrap_or(one);
+        let (sprites, camera, scene) =
+            each.map_or((None, None, None), |d| (d.sprites, d.camera, d.scene));
+        let delay = Self {
+            sprites: of(sprites),
+            camera: of(camera),
+            scene: of(scene),
+        };
+        if [one, delay.sprites, delay.camera, delay.scene]
+            .iter()
+            .any(|&d| d > 1)
+        {
+            return Err("ram_delay, and each delay, is 0 or 1".to_string());
+        }
+        Ok(delay)
+    }
 }
 
 /// A validated ghost map.
@@ -89,9 +146,12 @@ pub struct GhostMap {
     /// `RustyNES` made this map from an answer of the player's, who can take it back.
     found: bool,
     scene: Vec<u16>,
-    /// How many frames before the shown frame the RAM that describes it is
-    /// read (0 or 1); see [`RamSampler`].
-    ram_delay: u8,
+    delay: Delay,
+    /// Where on the player's screen a ghost may be drawn: left, top, and the right and
+    /// bottom it does not reach. A status bar is outside.
+    pub(super) playfield: Option<[u16; 4]>,
+    /// While this holds in the ghost's game there is no player to draw.
+    pub(super) hidden_when: Option<String>,
     /// The finish condition, in the speedrun timer's grammar.
     pub goal: Option<String>,
     /// The longest run, in frames.
@@ -107,6 +167,9 @@ struct RawMap {
     name: String,
     #[serde(default)]
     ram_delay: u8,
+    delay: Option<RawDelay>,
+    playfield: Option<[u16; 4]>,
+    hidden_when: Option<String>,
     #[serde(default)]
     scene: Vec<u16>,
     sprites: Option<RawSprites>,
@@ -117,11 +180,20 @@ struct RawMap {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawDelay {
+    sprites: Option<u8>,
+    camera: Option<u8>,
+    scene: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawSprites {
     slots: Option<Vec<u8>>,
     first_slot: Option<u16>,
     first_offset: Option<u16>,
     count: Option<u8>,
+    count_at: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -129,6 +201,20 @@ struct RawSprites {
 struct RawCamera {
     x: Option<Vec<u16>>,
     y: Option<Vec<u16>>,
+    page_x: Option<u16>,
+    page_y: Option<u16>,
+    wrap_x: Option<u16>,
+    wrap_y: Option<u16>,
+}
+
+impl RawCamera {
+    /// Whether it says anything that format 1 has no word for.
+    const fn is_new(&self) -> bool {
+        self.page_x.is_some()
+            || self.page_y.is_some()
+            || self.wrap_x.is_some()
+            || self.wrap_y.is_some()
+    }
 }
 
 #[derive(Deserialize)]
@@ -244,19 +330,38 @@ pub(super) fn check_addr(addr: u16) -> Result<u16, String> {
     }
 }
 
-fn coord(raw: Option<Vec<u16>>, axis: &str) -> Result<Option<Coord>, String> {
-    let Some(v) = raw else { return Ok(None) };
-    match v.as_slice() {
-        [lo] => Ok(Some(Coord {
-            lo: check_addr(*lo)?,
-            hi: None,
-        })),
-        [lo, hi] => Ok(Some(Coord {
-            lo: check_addr(*lo)?,
-            hi: Some(check_addr(*hi)?),
-        })),
-        _ => Err(format!("camera.{axis} is [low] or [low, high]")),
+fn coord(
+    raw: Option<Vec<u16>>,
+    axis: &str,
+    page: Option<u16>,
+    wrap: Option<u16>,
+) -> Result<Option<Coord>, String> {
+    let Some(v) = raw else {
+        return if page.or(wrap).is_some() {
+            Err(format!(
+                "camera.page_{axis} and wrap_{axis} need camera.{axis}"
+            ))
+        } else {
+            Ok(None)
+        };
+    };
+    let (lo, hi) = match v.as_slice() {
+        [lo] => (check_addr(*lo)?, None),
+        [lo, hi] => (check_addr(*lo)?, Some(check_addr(*hi)?)),
+        _ => return Err(format!("camera.{axis} is [low] or [low, high]")),
+    };
+    if page.is_some_and(|p| !(1..=256).contains(&p) || hi.is_none()) {
+        return Err(format!("camera.page_{axis} is 1 to 256, with a high byte"));
     }
+    if wrap.is_some_and(|w| w < 2) {
+        return Err(format!("camera.wrap_{axis} is 2 or more"));
+    }
+    Ok(Some(Coord {
+        lo,
+        hi,
+        page: page.map_or(256, i32::from),
+        wrap: wrap.map(i32::from),
+    }))
 }
 
 impl GhostMap {
@@ -285,7 +390,13 @@ impl GhostMap {
             seen_camera: false,
             found: false,
             scene: Vec::new(),
-            ram_delay: 0,
+            delay: Delay {
+                sprites: 0,
+                camera: 0,
+                scene: 0,
+            },
+            playfield: None,
+            hidden_when: None,
             goal: None,
             limit_frames: None,
         }
@@ -315,9 +426,32 @@ impl GhostMap {
                 "name must be at most {MAX_NAME_CHARS} printable characters"
             ));
         }
-        if raw.ram_delay > 1 {
-            return Err("ram_delay is 0 or 1".to_string());
+        let new = raw.delay.is_some()
+            || raw.playfield.is_some()
+            || raw.hidden_when.is_some()
+            || raw.camera.as_ref().is_some_and(RawCamera::is_new)
+            || raw.sprites.as_ref().is_some_and(|s| s.count_at.is_some());
+        if new && raw.format == 1 {
+            return Err(
+                "delay, playfield, hidden_when, camera.page_*, camera.wrap_* and \
+                 sprites.count_at need format = 2"
+                    .to_string(),
+            );
         }
+        let delay = Delay::parse(raw.ram_delay, raw.delay)?;
+        if raw
+            .playfield
+            .is_some_and(|[l, t, r, b]| l >= r || t >= b || r > 256 || b > 240)
+        {
+            return Err("playfield is [left, top, right, bottom] within 256 by 240".to_string());
+        }
+        let hidden_when = raw
+            .hidden_when
+            .map(|when| {
+                typed_goal(&when)
+                    .map_err(|e| format!("hidden_when: {}", e.replace("goal", "condition")))
+            })
+            .transpose()?;
         if raw.scene.len() > MAX_SCENE {
             return Err(format!("scene lists at most {MAX_SCENE} addresses"));
         }
@@ -335,7 +469,10 @@ impl GhostMap {
         let seen_camera = raw.format > 1 && raw.camera.is_none();
         let (camera_x, camera_y) = match raw.camera {
             None => (None, None),
-            Some(c) => (coord(c.x, "x")?, coord(c.y, "y")?),
+            Some(c) => (
+                coord(c.x, "x", c.page_x, c.wrap_x)?,
+                coord(c.y, "y", c.page_y, c.wrap_y)?,
+            ),
         };
         let (goal, limit_frames) = match raw.run {
             None => (None, None),
@@ -356,7 +493,9 @@ impl GhostMap {
             seen_camera,
             found: false,
             scene: raw.scene,
-            ram_delay: raw.ram_delay,
+            delay,
+            playfield: raw.playfield,
+            hidden_when,
             goal,
             limit_frames,
         })
@@ -365,7 +504,7 @@ impl GhostMap {
     /// The rule of a `[sprites]` table.
     fn slot_rule(s: RawSprites) -> Result<SpriteRule, String> {
         Ok(match (s.slots, s.first_slot, s.first_offset, s.count) {
-            (Some(slots), None, None, None) => {
+            (Some(slots), None, None, None) if s.count_at.is_none() => {
                 if slots.is_empty() {
                     return Err("sprites.slots is empty".to_string());
                 }
@@ -386,6 +525,7 @@ impl GhostMap {
                     addr: check_addr(first.or(offset).unwrap_or_default())?,
                     offset: offset.is_some(),
                     count,
+                    count_at: s.count_at.map(check_addr).transpose()?,
                 }
             }
             _ => {
@@ -493,8 +633,14 @@ impl GhostMap {
             SpriteRule::Unknown | SpriteRule::Player(_) => 0,
             SpriteRule::All => u64::MAX,
             SpriteRule::Fixed(bits) => bits,
-            SpriteRule::Moving { offset, count, .. } => {
+            SpriteRule::Moving {
+                offset,
+                count,
+                count_at,
+                ..
+            } => {
                 let first = if offset { ram.first / 4 } else { ram.first };
+                let count = count_at.map_or(count, |_| ram.count.min(count));
                 (0..count).fold(0, |bits, i| bits | 1 << (first.wrapping_add(i) & 63))
             }
         }
@@ -505,6 +651,7 @@ impl GhostMap {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct RamSample {
     first: u8,
+    count: u8,
     pub(super) camera: (i32, i32),
     scene: [u8; MAX_SCENE],
     /// What each part of a player rule reads.
@@ -514,20 +661,17 @@ pub(super) struct RamSample {
 impl RamSample {
     /// Read `map`'s bytes from `nes`, without side effects.
     fn read(map: &GhostMap, nes: &mut Nes) -> Self {
-        let mut axis = |c: Option<Coord>| {
-            c.map_or(0, |c| {
-                let hi = c.hi.map_or(0, |a| nes.peek(a));
-                i32::from(u16::from_le_bytes([nes.peek(c.lo), hi]))
-            })
-        };
+        let mut axis = |c: Option<Coord>| c.map_or(0, |c| c.read(nes));
         let camera = (axis(map.camera_x), axis(map.camera_y));
         let mut scene = [0u8; MAX_SCENE];
         for (out, &a) in scene.iter_mut().zip(&map.scene) {
             *out = nes.peek(a);
         }
-        let first = match map.sprites {
-            SpriteRule::Moving { addr, .. } => nes.peek(addr),
-            _ => 0,
+        let (first, count) = match map.sprites {
+            SpriteRule::Moving { addr, count_at, .. } => {
+                (nes.peek(addr), count_at.map_or(0, |at| nes.peek(at)))
+            }
+            _ => (0, 0),
         };
         let mut player = [[0; 2]; MAX_PARTS];
         for (out, part) in player.iter_mut().zip(map.parts()) {
@@ -535,6 +679,7 @@ impl RamSample {
         }
         Self {
             first,
+            count,
             camera,
             scene,
             player,
@@ -542,12 +687,14 @@ impl RamSample {
     }
 
     /// How far to move a ghost sprite so it sits in `player`'s view of the
-    /// world, or `None` when the two are in different scenes.
-    pub(super) fn shift_to(&self, player: &Self) -> Option<(i32, i32)> {
-        (self.scene == player.scene).then_some((
-            self.camera.0 - player.camera.0,
-            self.camera.1 - player.camera.1,
-        ))
+    /// world `map` tells of, or `None` when the two are in different scenes.
+    pub(super) fn shift_to(&self, player: &Self, map: &GhostMap) -> Option<(i32, i32)> {
+        (self.scene == player.scene).then(|| {
+            (
+                Coord::between(map.camera_x, self.camera.0, player.camera.0),
+                Coord::between(map.camera_y, self.camera.1, player.camera.1),
+            )
+        })
     }
 }
 
@@ -560,7 +707,8 @@ impl RamSample {
 /// blank still holds those values at scanline 0 (`ram_delay = 0`); one that
 /// finishes its logic inside the blank has already moved on to the next
 /// frame's, and the matching values are those of one frame boundary earlier
-/// (`ram_delay = 1`).
+/// (`ram_delay = 1`). A game may do some of it before the blank and some in it, so since
+/// v3.8.2 the sprites, the camera and the scene can each have their own (`[delay]`).
 #[derive(Clone, Debug, Default)]
 pub(super) struct RamSampler {
     now: Option<RamSample>,
@@ -575,12 +723,19 @@ impl RamSampler {
     }
 
     /// The sample describing the frame that just ran, if there is one yet.
-    pub(super) const fn shown(&self, map: &GhostMap) -> Option<&RamSample> {
-        if map.ram_delay == 0 {
-            self.now.as_ref()
-        } else {
-            self.before.as_ref()
-        }
+    pub(super) fn shown(&self, map: &GhostMap) -> Option<RamSample> {
+        let of = |delay| if delay == 0 { self.now } else { self.before };
+        let sprites = of(map.delay.sprites)?;
+        Some(RamSample {
+            camera: of(map.delay.camera)?.camera,
+            scene: of(map.delay.scene)?.scene,
+            ..sprites
+        })
+    }
+
+    /// Whether the sprites of `map` are of the frame before the last one sampled.
+    pub(super) const fn sprites_lag(map: &GhostMap) -> bool {
+        map.delay.sprites != 0
     }
 }
 
@@ -644,6 +799,126 @@ mod tests {
             assert!(typed_goal(bad).is_err());
         }
         assert!(check_goal_reads("junk").is_err());
+    }
+
+    /// The keys of v3.8.2 are format 2's: in format 1 they are refused with that word,
+    /// since a version that knows only format 1 does not know them.
+    #[test]
+    fn the_new_keys_need_the_new_format() {
+        for (top, sprites, camera) in [
+            ("playfield = [0, 32, 256, 240]\n", "slots = [4]", ""),
+            ("hidden_when = \"0xH0010=0\"\n", "slots = [4]", ""),
+            ("delay = { camera = 1 }\n", "slots = [4]", ""),
+            ("", "first_slot = 1\ncount = 4\ncount_at = 2", ""),
+            ("", "slots = [4]", "page_y = 240\n"),
+            ("", "slots = [4]", "wrap_x = 512\n"),
+        ] {
+            let body =
+                format!("{top}[sprites]\n{sprites}\n[camera]\nx = [1]\ny = [2, 3]\n{camera}");
+            let e = map(&body).expect_err("format 1");
+            assert!(e.contains("format = 2"), "{e}");
+            map2(&body).expect("format 2");
+        }
+        for (bad, why) in [
+            (
+                "playfield = [0, 32, 257, 240]\n[sprites]\nslots = [4]\n",
+                "playfield",
+            ),
+            (
+                "playfield = [9, 0, 9, 240]\n[sprites]\nslots = [4]\n",
+                "playfield",
+            ),
+            ("delay = { scene = 2 }\n[sprites]\nslots = [4]\n", "0 or 1"),
+            (
+                "hidden_when = \"0xH10000=0\"\n[sprites]\nslots = [4]\n",
+                "0x10000",
+            ),
+            ("[sprites]\nslots = [4]\ncount_at = 3\n", "needs either"),
+            (
+                "[sprites]\nfirst_slot = 1\ncount = 4\ncount_at = 0x2002\n",
+                "not RAM",
+            ),
+            (
+                "[sprites]\nslots = [4]\n[camera]\nx = [1]\npage_x = 240\n",
+                "high byte",
+            ),
+            (
+                "[sprites]\nslots = [4]\n[camera]\nx = [1]\nwrap_x = 1\n",
+                "2 or more",
+            ),
+            (
+                "[sprites]\nslots = [4]\n[camera]\nx = [1]\nwrap_y = 256\n",
+                "need camera.y",
+            ),
+        ] {
+            let e = map2(bad).expect_err(bad);
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+    }
+
+    /// Two frames of RAM: which of them is read for what.
+    #[test]
+    fn sprites_camera_and_scene_have_their_own_delay() {
+        let mut nes = Nes::from_rom(&super::super::tests::rom()).expect("loads");
+        let body = "[sprites]\nfirst_slot = 0x700\ncount = 4\n[camera]\nx = [0x701]\n";
+        let sampled = |nes: &mut Nes, delay: &str| {
+            let map = map2(&format!("scene = [0x702]\n{delay}\n{body}")).expect("valid");
+            let mut ram = RamSampler::default();
+            for n in [10, 20] {
+                (0x700..0x703).for_each(|at| nes.poke_ram(at, n));
+                ram.sample(&map, nes);
+            }
+            let s = ram.shown(&map).expect("two frames");
+            (s.first, s.camera.0, s.scene[0])
+        };
+        assert_eq!(sampled(&mut nes, ""), (20, 20, 20));
+        assert_eq!(sampled(&mut nes, "ram_delay = 1"), (10, 10, 10));
+        assert_eq!(sampled(&mut nes, "delay = { camera = 1 }"), (20, 10, 20));
+        let mixed = "ram_delay = 1\ndelay = { sprites = 0 }";
+        assert_eq!(sampled(&mut nes, mixed), (20, 10, 10));
+        let mixed = "delay = { scene = 1 }";
+        assert_eq!(sampled(&mut nes, mixed), (20, 20, 10));
+    }
+
+    /// A camera that starts again at 512, and one counted by screens of 240 lines.
+    #[test]
+    fn a_camera_may_wrap_and_count_by_other_screens() {
+        let mut nes = Nes::from_rom(&super::super::tests::rom()).expect("loads");
+        let mut at = |map: &GhostMap, [xl, xh, yl, yh]: [u8; 4]| {
+            for (at, v) in (0x700..).zip([xl, xh, yl, yh]) {
+                nes.poke_ram(at, v);
+            }
+            RamSample::read(map, &mut nes)
+        };
+        let axes = "x = [0x700, 0x701]\ny = [0x702, 0x703]\n";
+        let plain = map2(&format!("[sprites]\nslots = [4]\n[camera]\n{axes}")).expect("valid");
+        let new = map2(&format!(
+            "[sprites]\nslots = [4]\n[camera]\n{axes}wrap_x = 512\npage_y = 240\n"
+        ))
+        .expect("valid");
+        // X 506 and 4: ten apart over the end. Y 239 of one screen and 2 of the next.
+        let (ghost, player) = ([4, 0, 2, 1], [250, 1, 239, 0]);
+        let shift = |ghost: RamSample, player: RamSample, map| ghost.shift_to(&player, map);
+        let old = shift(at(&plain, ghost), at(&plain, player), &plain);
+        assert_eq!(old, Some((-502, 19)), "as before");
+        let now = shift(at(&new, ghost), at(&new, player), &new);
+        assert_eq!(now, Some((10, 3)));
+        let back = shift(at(&new, player), at(&new, ghost), &new);
+        assert_eq!(back, Some((-10, -3)));
+    }
+
+    /// RAM says how many sprites there are, and the map how many there can be.
+    #[test]
+    fn the_number_of_sprites_may_be_in_ram() {
+        let mut nes = Nes::from_rom(&super::super::tests::rom()).expect("loads");
+        let map = map2("[sprites]\nfirst_slot = 0x700\ncount = 8\ncount_at = 0x701\n");
+        let map = map.expect("valid");
+        nes.poke_ram(0x700, 62);
+        for (n, want) in [(0, 0), (1, 1), (4, 4), (8, 8), (200, 8)] {
+            nes.poke_ram(0x701, n);
+            let ram = RamSample::read(&map, &mut nes);
+            assert_eq!(map.slots(&ram).count_ones(), want, "{n}");
+        }
     }
 
     #[test]

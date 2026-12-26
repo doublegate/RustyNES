@@ -268,6 +268,18 @@ limit_frames = 3600
 | `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists). It may read `0x0000` to `0xffff`; with any other address in it, no race starts |
 | `run.limit_frames` | Optional. The longest run, 1 to 216,000 frames |
 
+Format 2 has these as well (v3.8.2). Each may be left out, and then a map means what it
+did; a map of format 1 that has one is refused:
+
+| Key | Meaning |
+| --- | --- |
+| `delay` | `{ sprites = 0, camera = 1, scene = 0 }`: a `ram_delay` for each, for a game that moves its camera at another time than its sprites. What is left out has `ram_delay` |
+| `camera.wrap_x`, `camera.wrap_y` | Where the camera starts again at 0, such as 512. The ghost is then moved the shorter way round |
+| `camera.page_x`, `camera.page_y` | What one of the camera's high byte counts, 1 to 256 (default). 240 for a game that counts its world by screens of 240 lines |
+| `playfield` | `[left, top, right, bottom]` in pixels of the screen, up to 256 and 240: the ghost is drawn only inside, so not over a status bar |
+| `sprites.count_at` | With `first_slot` or `first_offset`: the RAM byte that says how many sprites the player has now. `count` is then the most there can be |
+| `hidden_when` | A condition in the goal's grammar. While it holds in the ghost's game there is nobody to draw: on a map, in a menu, between two lives |
+
 #### A map that says what the player looks like (format 2)
 
 Many games move their sprites around the table from frame to frame, so no slots can be

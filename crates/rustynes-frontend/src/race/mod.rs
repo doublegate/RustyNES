@@ -1000,7 +1000,14 @@ impl RaceHost {
                 Step::Late => {}
                 Step::Shown => {
                     if let Some(player) = s.ram.shown(&s.setup.map) {
-                        ghost.draw(&s.setup.map, player, view.as_ref(), nes, self.look, picture);
+                        ghost.draw(
+                            &s.setup.map,
+                            &player,
+                            view.as_ref(),
+                            nes,
+                            self.look,
+                            picture,
+                        );
                     }
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
