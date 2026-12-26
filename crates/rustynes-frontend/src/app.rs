@@ -4040,12 +4040,6 @@ impl App {
                     .set_status(StatusMessage::error(format!("Recording refused: {why}")));
                 return;
             }
-            // v2.3.2 "Lucid" — arm a replay attestation unless run-ahead is on.
-            // Run-ahead presents the frame N ahead of the persistent timeline
-            // while a verification replay re-derives persistent frames, so an
-            // attestation recorded under it could never verify. Refusing up
-            // front is clearer than emitting one that gets silently dropped.
-            let attest = self.config.input.run_ahead == 0;
             // v3.4.0 (`T-RA-HARDCORE`) — a recording captures the core's Game
             // Genie codes and holds them every frame. Hardcore runs every frame
             // without them (`EmuCore::produce_one_frame`), but a Reset or Power
@@ -4068,19 +4062,15 @@ impl App {
                 if hardcore {
                     nes.clear_genie_codes();
                 }
-                emu.movie.start_recording_power_on(nes, attest);
+                // v3.8.2 — attested whatever run-ahead is set to: while a movie
+                // records, no frame runs ahead (`MovieUi::after_frame`).
+                emu.movie.start_recording_power_on(nes, true);
                 true
             });
             if !began {
                 drop(guard);
                 self.refuse_for_unwritten_save();
                 return;
-            }
-            if !attest {
-                eprintln!(
-                    "rustynes: movie attestation skipped (run-ahead is enabled; \
-                     set it to 0 to record a verifiable movie)"
-                );
             }
             // Reset frame pacing so the power-cycle's first frame is due now.
             guard.next_frame_time = Some(Instant::now());
@@ -4221,8 +4211,6 @@ impl App {
             eprintln!("rustynes: movie branch: no ROM loaded");
             return;
         };
-        // v2.3.2 "Lucid": see the power-on path for the run-ahead caveat.
-        let attest = self.config.input.run_ahead == 0;
         // v3.4.0 — no Game Genie code in a hardcore recording (see the
         // power-on path).
         if crate::session_policy::hardcore::refuses(
@@ -4231,7 +4219,7 @@ impl App {
         ) {
             nes.clear_genie_codes();
         }
-        emu.movie.start_recording_branch(nes, attest);
+        emu.movie.start_recording_branch(nes, true);
         eprintln!("rustynes: movie branch — recording from current state");
     }
 
@@ -4348,7 +4336,7 @@ impl App {
                     bytes.len(),
                     path.display()
                 );
-                StatusMessage::success(format!("Movie saved ({} frames)", movie.len()))
+                movie_saved_status(movie)
             }
             Err(e) => {
                 eprintln!("rustynes: movie save failed {}: {e}", path.display());
@@ -5339,7 +5327,7 @@ impl App {
     /// browser download of the `.rnm` bytes (the `rfd` save dialog has no
     /// web equivalent). No-op if no ROM is loaded.
     #[cfg(target_arch = "wasm32")]
-    fn handle_movie_record_toggle_wasm(&self) {
+    fn handle_movie_record_toggle_wasm(&mut self) {
         let mut guard = self.emu.lock();
         let emu = &mut *guard;
         if emu.movie.is_recording() {
@@ -5363,6 +5351,8 @@ impl App {
                 "movie finished ({} frames, {byte_len} bytes) — save triggered",
                 movie.len(),
             ));
+            drop(guard);
+            self.ui.set_status(movie_saved_status(&movie));
         } else {
             // v2.9.9 (NF-11) — see the native record path. `netplay_is_active`
             // reads `browser_netplay`, not the emu lock held here.
@@ -5376,12 +5366,6 @@ impl App {
                 crate::wasm_io::log(&format!("movie record refused: {why}"));
                 return;
             }
-            // v2.3.2 "Lucid" — arm a replay attestation unless run-ahead is on.
-            // Run-ahead presents the frame N ahead of the persistent timeline
-            // while a verification replay re-derives persistent frames, so an
-            // attestation recorded under it could never verify. Refusing up
-            // front is clearer than emitting one that gets silently dropped.
-            let attest = self.config.input.run_ahead == 0;
             // v3.8.0 — the recording starts from cleared save RAM, which must
             // not reach the browser's record, as on the desktop.
             let began = emu.start_sandboxed_session(|emu| {
@@ -5391,18 +5375,14 @@ impl App {
                 let Some(nes) = emu.nes.as_mut() else {
                     return false;
                 };
-                emu.movie.start_recording_power_on(nes, attest);
+                // v3.8.2 — attested whatever run-ahead is set to: while a movie
+                // records, no frame runs ahead (`MovieUi::after_frame`).
+                emu.movie.start_recording_power_on(nes, true);
                 true
             });
             if !began {
                 crate::wasm_io::log("movie record: no ROM loaded");
                 return;
-            }
-            if !attest {
-                eprintln!(
-                    "rustynes: movie attestation skipped (run-ahead is enabled; \
-                     set it to 0 to record a verifiable movie)"
-                );
             }
             emu.next_frame_time = Some(Instant::now());
             crate::wasm_io::log("movie recording started (power-on)");
@@ -5461,9 +5441,7 @@ impl App {
             crate::wasm_io::log("movie branch: no ROM loaded");
             return;
         };
-        // v2.3.2 "Lucid": see the power-on path for the run-ahead caveat.
-        let attest = self.config.input.run_ahead == 0;
-        emu.movie.start_recording_branch(nes, attest);
+        emu.movie.start_recording_branch(nes, true);
         crate::wasm_io::log("movie branch — recording from current state");
     }
 
@@ -6876,6 +6854,8 @@ impl App {
             // v2.9.9 (NF-13) — and a fresh history timeline: a `.rnm` records
             // input only, so a clip spanning the Reset could not replay it.
             guard.history.clear();
+            // v3.8.2 — for the same reason a recording that spans it is unattested.
+            guard.movie.invalidate_attestation();
         }
         // v2.1.10 "Creator Tools" (B9) — notify any Lua `reset` event callbacks.
         // Output-only (no `Nes`), fired outside the emu lock; a callback raise is
@@ -9149,6 +9129,8 @@ impl App {
             }
             // v1.7.0 "Forge" D1 — a cold boot restarts the session timeline.
             emu.history.clear();
+            // v3.8.2 — a movie does not hold it either (`do_reset`).
+            emu.movie.invalidate_attestation();
             // v1.7.0 "Forge" H4 — a cold boot restarts the lag-frame tally.
             emu.reset_lag_frames();
         }
@@ -14489,6 +14471,20 @@ pub fn run_wasm() -> winit::event_loop::EventLoopProxy<AppEvent> {
     proxy
 }
 
+/// v3.8.2 (S4.14) — what the player reads when a recording has been written:
+/// also that it cannot be checked by a replay (`rustynes verify`), and why.
+fn movie_saved_status(movie: &rustynes_core::Movie) -> StatusMessage {
+    if movie.attestation.is_some() {
+        return StatusMessage::success(crate::tf!(MovieSaved, movie.len()));
+    }
+    let text = crate::tf!(MovieSavedUnattested, movie.len());
+    StatusMessage::new(
+        text,
+        egui::Color32::WHITE,
+        core::time::Duration::from_secs(8),
+    )
+}
+
 /// v3.8.0 — say on screen why a movie does not play during browser netplay,
 /// whether it was dropped on the page or asked for with the key.
 #[cfg(target_arch = "wasm32")]
@@ -15039,9 +15035,76 @@ mod tests {
         }
     }
 
+    /// v3.8.2 (S4.14) — a recording carries its attestation with the settings a
+    /// new player has, run-ahead 1 among them: while a movie records, no frame
+    /// runs ahead (`EmuCore::effective_run_ahead`). A Reset, a Power Cycle and a
+    /// loaded state are not in a movie, so a recording that spans one says so by
+    /// having none, instead of failing its own replay.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_recording_is_attested_with_run_ahead_on_and_not_across_a_reset() {
+        use rustynes_core::VerifyOutcome;
+        let bytes = one_tile_rom(true);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rom = dir.path().join("one.nes");
+        std::fs::write(&rom, &bytes).expect("written");
+        for branch in [false, true] {
+            for spanned in ["nothing", "reset", "power cycle", "state"] {
+                let name = format!("branch {branch}, across {spanned}");
+                let mut app = test_app(None);
+                app.load_rom_at(&rom, 0);
+                assert_eq!(app.config.input.run_ahead, 1, "the shipped default");
+                for _ in 0..4 {
+                    app.produce_one_frame();
+                }
+                let state = app.emu.lock().save_state_blob().expect("a game").1;
+                if branch {
+                    app.handle_movie_branch();
+                } else {
+                    app.handle_movie_record_toggle();
+                }
+                for _ in 0..6 {
+                    app.produce_one_frame();
+                }
+                match spanned {
+                    "reset" => app.do_reset(),
+                    "power cycle" => app.do_power_cycle(),
+                    "state" => {
+                        let mut emu = app.emu.lock();
+                        emu.restore_state_blob(&state).expect("its own state");
+                    }
+                    _ => {}
+                }
+                for _ in 0..6 {
+                    app.produce_one_frame();
+                }
+                let movie = app.emu.lock().finish_recording().expect("recorded");
+                assert_eq!(movie.len(), 12, "{name}");
+                assert_eq!(movie.attestation.is_some(), spanned == "nothing", "{name}");
+                assert_eq!(
+                    super::movie_saved_status(&movie).text,
+                    if spanned == "nothing" {
+                        crate::tf!(MovieSaved, 12)
+                    } else {
+                        crate::tf!(MovieSavedUnattested, 12)
+                    },
+                    "{name}"
+                );
+                if spanned == "nothing" {
+                    let mut nes = Nes::from_rom(&bytes).expect("rom");
+                    let outcome = movie.verify(&mut nes);
+                    assert!(
+                        matches!(outcome, Ok(VerifyOutcome::Match { frames: 12, .. })),
+                        "{name}: {outcome:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// A game that shows one tile (the bytes 16 down to 1) at column 5, row 5,
     /// scrolled three pixels, from CHR-ROM or from CHR-RAM it fills itself.
-    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn one_tile_rom(chr_rom: bool) -> Vec<u8> {
         #[rustfmt::skip]
         let code = [
@@ -15903,11 +15966,11 @@ mod tests {
         for (site, start) in [
             (
                 "handle_movie_record_toggle",
-                "emu.movie.start_recording_power_on(nes, attest);",
+                "emu.movie.start_recording_power_on(nes, true);",
             ),
             (
                 "handle_movie_branch",
-                "emu.movie.start_recording_branch(nes, attest);",
+                "emu.movie.start_recording_branch(nes, true);",
             ),
         ] {
             assert_before(site, "nes.clear_genie_codes();", start);

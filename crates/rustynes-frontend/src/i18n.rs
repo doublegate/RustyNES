@@ -762,6 +762,8 @@ catalog! {
     SetLatency => "Latency", Some("Latencia");
     SetRunAhead => "Run-ahead (frames)", Some("Run-ahead (fotogramas)");
     RunAheadNotInBrowser => "Run-ahead is not available in the browser: it runs each frame twice or more, which a page has no time for. The desktop app has it.", Some("Run-ahead no está disponible en el navegador: ejecuta cada fotograma dos veces o más, y una página no tiene tiempo para ello. La aplicación de escritorio lo tiene.");
+    MovieSaved => "Movie saved ({0} frames)", Some("Película guardada ({0} fotogramas)");
+    MovieSavedUnattested => "Movie saved ({0} frames), without a replay check: the game was rewound, reset or loaded from a state while it recorded", Some("Película guardada ({0} fotogramas), sin comprobación de reproducción: durante la grabación se rebobinó, se reinició o se cargó un estado del juego");
     SetRunAheadNote => "(removes the game's internal input lag; 1 fits most games)", Some("(elimina el retraso de entrada interno del juego; 1 sirve para la mayoría de los juegos)");
     SetRewind => "Rewind", Some("Rebobinado");
     SetEnabled => "Enabled", Some("Activado");

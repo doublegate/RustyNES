@@ -1609,6 +1609,9 @@ impl EmuCore {
         // viewer's input log continues from; start a fresh timeline.
         if restored.is_ok() {
             self.history.clear();
+            // v3.8.2 — nor what a recording's input leads to: it goes on, but
+            // makes no claim to replay.
+            self.movie.invalidate_attestation();
             self.leave_split_frame();
         }
         restored
