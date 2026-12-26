@@ -133,6 +133,8 @@ pub struct HistoryViewer {
     /// exported movie carries the correct header. `None` until armed.
     region: Option<Region>,
     rom_sha256: Option<[u8; 32]>,
+    /// v3.8.2 — `Nes::timeline_generation` of the recorded frames.
+    generation: u64,
 }
 
 impl Default for HistoryViewer {
@@ -168,6 +170,7 @@ impl HistoryViewer {
             spare: Vec::new(),
             region: None,
             rom_sha256: None,
+            generation: 0,
         }
     }
 
@@ -180,7 +183,16 @@ impl HistoryViewer {
     /// Rewind / movie-replay / run-ahead speculative frames must NOT be
     /// recorded here (the caller gates them out, exactly as it gates rewind
     /// capture), so the log stays a faithful forward timeline.
+    ///
+    /// v3.8.2: whoever moves the console somewhere else (a race, a movie played,
+    /// recorded or imported, a state, a reset) begins a new timeline here, whether they
+    /// call [`Self::clear`] or not. Each had to, and the movies and races did not, so a
+    /// clip over their start joined two games and did not replay.
     pub fn record_frame(&mut self, nes: &Nes) {
+        if self.generation != nes.timeline_generation() {
+            self.clear();
+            self.generation = nes.timeline_generation();
+        }
         // Capture header metadata once (cheap; the ROM can't change mid-session
         // without a reload, which clears us).
         if self.region.is_none() {

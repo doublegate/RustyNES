@@ -2908,7 +2908,11 @@ impl EmuCore {
                 crate::session_policy::hardcore::Feature::MemoryEditor,
                 hardcore_blocked,
             );
-            let open = !self.writes_locked && !hardcore_refuses;
+            // The movie is asked itself as well: `writes_locked` is what it was at the
+            // app's last look, and a race or a movie can have begun since (v3.8.2).
+            let open = !self.writes_locked
+                && self.movie.mode() == crate::movie_ui::MovieMode::Idle
+                && !hardcore_refuses;
             let rom_refusal = rom_write_refusal(
                 self.writes_locked,
                 self.movie.mode() == crate::movie_ui::MovieMode::Idle && !self.tas_session_active,
@@ -3480,6 +3484,11 @@ impl EmuCore {
         let before = self.before_session();
         let began = start(self);
         if began {
+            // v3.8.2 — an edit still waiting for its frame was made to the game before,
+            // and is not kept until after the session either. One to the ROM stays, to
+            // be refused with its reason.
+            self.debug_pokes
+                .retain(|p| matches!(p, DebugPoke::Rom { .. } | DebugPoke::RomReset));
             self.release_battery_for_session(before);
         }
         began

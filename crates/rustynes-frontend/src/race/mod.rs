@@ -1614,6 +1614,84 @@ mod tests {
         assert!(RaceSetup::for_challenge(rom(), c, demo_map()).is_err());
     }
 
+    /// A clip from the History Viewer is of one timeline: the race's own frames, or the
+    /// played movie's, and none from before.
+    #[test]
+    fn a_history_clip_does_not_join_two_timelines() {
+        type Jump = fn(&mut EmuCore);
+        let ways: [(&str, Jump); 3] = [
+            ("a race", |c| {
+                c.start_race(plain_setup(c)).expect("starts");
+            }),
+            ("a movie", |c| {
+                let movie = (*first_run(0).movie).clone();
+                assert!(c.start_sandboxed_session(|c| {
+                    let nes = c.nes.as_mut().expect("loaded");
+                    c.movie.start_playback(nes, movie).is_ok()
+                }));
+            }),
+            ("a recording", |c| {
+                assert!(c.start_sandboxed_session(|c| {
+                    c.prepare_power_on_recording();
+                    let nes = c.nes.as_mut().expect("loaded");
+                    c.movie.start_recording_power_on(nes, false);
+                    true
+                }));
+            }),
+        ];
+        for (what, jump) in ways {
+            let mut core = core();
+            for _ in 0..9 {
+                frame(&mut core, Buttons::LEFT);
+            }
+            jump(&mut core);
+            for _ in 0..7 {
+                frame(&mut core, Buttons::RIGHT);
+            }
+            assert_eq!(core.history.len(), 7, "{what}");
+            let clip = core
+                .history
+                .export_last_seconds(60.0, 60.0)
+                .expect("a clip");
+            let mut nes = Nes::from_rom(&rom()).expect("loads");
+            clip.seek_to_start(&mut nes).expect("seeks");
+            for input in &clip.frames {
+                input.apply_to(&mut nes);
+                nes.run_frame();
+            }
+            let now = core.nes.as_ref().expect("loaded");
+            assert_eq!(nes.wram(), now.wram(), "{what}: the clip replays");
+        }
+    }
+
+    /// An edit made in the debugger just before a race or a movie begins reaches neither,
+    /// nor the game after it, though the app has not yet said that writes are locked.
+    #[test]
+    fn a_debugger_write_in_the_queue_does_not_land_in_a_race() {
+        use crate::emu::DebugPoke;
+        const AT: u16 = 0x0700;
+        let poke = || DebugPoke::CpuRam {
+            addr: AT,
+            value: 0xA5,
+        };
+        let there = |core: &mut EmuCore| core.nes.as_mut().expect("loaded").peek(AT) == 0xA5;
+        let mut core = core();
+        core.debug_pokes.push(poke());
+        frame(&mut core, Buttons::empty());
+        assert!(there(&mut core), "it does land in plain play");
+        core.debug_pokes.push(poke());
+        core.start_race(plain_setup(&core)).expect("starts");
+        assert_eq!(core.debug_pokes.len(), 0);
+        // One queued while the race runs, before the app has published the lock.
+        core.debug_pokes.push(poke());
+        assert!(!core.writes_locked);
+        frame(&mut core, Buttons::empty());
+        assert!(core.race.is_active() && !there(&mut core));
+        stop(&mut core);
+        frame(&mut core, Buttons::empty());
+        assert!(!there(&mut core), "nor afterwards");
+    }
+
     /// The player's console is watched only while a race needs it, whatever ends it.
     #[test]
     fn the_players_console_is_not_watched_after_the_race() {
