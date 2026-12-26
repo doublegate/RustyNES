@@ -1441,6 +1441,10 @@ pub struct App {
     /// load / rewind / cheats / RAM-watch.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     ra: Option<rustynes_ra::RaSession>,
+    /// v3.8.2 — hardcore has ended and the player's Game Genie codes are still to be
+    /// given back ([`Self::give_back_genie_codes`]).
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    genie_codes_due: bool,
     /// v1.5.0 "Lens" Workstream G — EXPERIMENTAL casual-only browser
     /// `RetroAchievements` session (ADR 0015). wasm-only + behind the
     /// default-OFF `browser-cheevos` feature. Structurally casual-only (no
@@ -1760,6 +1764,8 @@ impl App {
             family_keyboard: [0; 9],
             #[cfg(feature = "retroachievements")]
             ra: Some(ra),
+            #[cfg(feature = "retroachievements")]
+            genie_codes_due: false,
         };
         if let Some(notice) = app.unread_config_notice() {
             app.ui.set_status(notice);
@@ -6241,8 +6247,10 @@ impl App {
         let Some(ra) = self.ra.as_mut() else { return };
         let logged_in = ra.take_just_logged_in();
         if ra.take_hardcore_lifted() {
-            self.end_ra_hardcore();
+            self.publish_ra_hardcore();
+            self.genie_codes_due = true;
         }
+        self.give_back_genie_codes();
         if logged_in {
             self.persist_ra_token_if_new();
             self.start_ra_hardcore_if_due(false);
@@ -6432,11 +6440,26 @@ impl App {
         self.publish_shared_input();
     }
 
-    /// Hardcore has ended: give back the player's Game Genie codes, which it
+    /// Once hardcore has ended, give back the player's Game Genie codes, which it
     /// removed from the core (`EmuCore::produce_one_frame`).
+    ///
+    /// Codes change the program. Under a movie or a `TAStudio` project they would
+    /// make it another one than was recorded, and a netplay peer would part from the
+    /// other. So they wait until nothing of the kind has the console.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn end_ra_hardcore(&mut self) {
-        self.publish_ra_hardcore();
+    fn give_back_genie_codes(&mut self) {
+        if !self.genie_codes_due || self.ra_hardcore_blocks() || self.netplay.is_active() {
+            return;
+        }
+        let (recording, playing) = self.movie_session();
+        let tas = self
+            .debugger
+            .as_ref()
+            .is_some_and(crate::debugger::DebuggerOverlay::tas_active);
+        if recording || playing || tas {
+            return;
+        }
+        self.genie_codes_due = false;
         let mut guard = self.emu.lock();
         if let (Some(debugger), Some(nes)) = (self.debugger.as_mut(), guard.nes.as_mut()) {
             debugger.reapply_genie_codes(nes);
@@ -15876,9 +15899,16 @@ mod tests {
             ),
             (
                 "settle_ra",
-                "if ra.take_hardcore_lifted() { self.end_ra_hardcore(); }",
+                "self.genie_codes_due = true; } self.give_back_genie_codes();",
             ),
-            ("end_ra_hardcore", "debugger.reapply_genie_codes(nes);"),
+            (
+                "give_back_genie_codes",
+                "is_some_and(crate::debugger::DebuggerOverlay::tas_active)",
+            ),
+            (
+                "give_back_genie_codes",
+                "debugger.reapply_genie_codes(nes);",
+            ),
             (
                 "pace_frames",
                 "if no_rom { #[cfg(all(not(target_arch = \"wasm32\"), feature = \"retroachievements\"))] self.poll_ra_login();",

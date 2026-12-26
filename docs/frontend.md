@@ -3998,7 +3998,9 @@ Whenever hardcore begins or ends, `App::publish_ra_hardcore` tells the windows a
 emulation thread before the console is changed on account of it. The thread may take
 its next turn as soon as the console is let go; on the old answer that would be a
 first hardcore frame with cheats, or one that clears the Game Genie codes just given
-back.
+back. While a movie, a `TAStudio` project or a netplay session has the console, the
+codes wait: they change the program, so the movie would not replay and the peer would
+part from the other. The bridge does the same.
 
 The restart would destroy a movie being recorded or played, a ghost race, a netplay
 session, a `TAStudio` project or unsaved ROM edits. Then it is not done: the game goes on as a

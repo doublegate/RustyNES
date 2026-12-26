@@ -563,6 +563,22 @@ fn the_emulation_thread_is_told_with_every_change() {
     }
 }
 
+/// The codes hardcore took away change the program, so a recording under way does not
+/// get them back in the middle. They come once it is over.
+#[test]
+fn codes_wait_for_the_end_of_a_recording() {
+    let mut app = app(&FakeServer::default(), "");
+    load(&mut app);
+    log_in(&mut app);
+    record(&mut app);
+    app.handle_cheevos_request(CheevosRequest::Logout);
+    app.produce_one_frame();
+    assert!(!session(&app).hardcore_blocks() && app.genie_codes_due);
+    app.emu.lock().finish_recording().unwrap();
+    app.produce_one_frame();
+    assert!(!app.genie_codes_due, "given back");
+}
+
 /// "Find my character" serves the ghost of a race, so hardcore refuses it as it
 /// refuses the race, and ends a search that is under way.
 #[test]

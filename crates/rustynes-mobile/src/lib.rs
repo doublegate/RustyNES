@@ -3888,7 +3888,9 @@ const fn moment(nes: &Nes) -> (u64, u64) {
 fn settle_ra(g: &mut Inner) {
     let Some(ra) = g.ra.as_mut() else { return };
     let logged_in = ra.take_just_logged_in();
-    if ra.take_hardcore_lifted() {
+    // Codes change the program, so not into a console that a movie or a netplay
+    // session has: the one would not replay, the other would part from its peer.
+    if !ra.hardcore_blocks() && !g.hardcore_codes.is_empty() && timeline_refusal(g).is_none() {
         for code in std::mem::take(&mut g.hardcore_codes) {
             // It was in the console before, so it is a valid code.
             let _ = g.nes.add_genie_code(&code);
@@ -4854,6 +4856,28 @@ mod tests {
             assert_eq!(ctrl.ra_hardcore(), accepted);
             assert_eq!(ctrl.lock().nes.peek(0x0300) != 0x5A, accepted, "restarted");
         }
+    }
+
+    /// v3.8.2 — codes change the program, so they do not come back into a console that
+    /// a recording has (nor a netplay peer's, by the same question): the movie would
+    /// not replay. They do once it is over.
+    #[test]
+    fn codes_wait_for_the_end_of_a_recording() {
+        let ctrl = logged_in();
+        ctrl.cheat_add_genie("SXIOPO".into()).expect("casual");
+        ctrl.ra_init(true);
+        assert!(ctrl.cheat_genie_codes().is_empty());
+        ctrl.movie_record_from_here();
+        ctrl.step_frame();
+        ctrl.ra_logout();
+        assert!(!ctrl.ra_hardcore());
+        for _ in 0..3 {
+            assert!(ctrl.cheat_genie_codes().is_empty(), "the movie has none");
+            ctrl.step_frame();
+        }
+        ctrl.movie_stop_recording();
+        ctrl.step_frame();
+        assert_eq!(ctrl.cheat_genie_codes().len(), 1);
     }
 
     /// v3.8.2 — a second account does not take over the first one's game: the game
