@@ -124,18 +124,17 @@ impl Unkept {
         std::mem::take(&mut self.runs)
     }
 
-    /// What the event loop, which would do `flow`, does so that they are tried in time:
-    /// that flow, and whether to redraw now. Nothing more often than [`KEEP_AGAIN`] comes
-    /// of it, for most of these redraws would find nothing to do.
-    fn wake(&self, flow: ControlFlow, now: Instant) -> (ControlFlow, bool) {
+    /// It is time to try them again.
+    fn is_due(&self, now: Instant) -> bool {
+        self.again.is_some_and(|again| again <= now)
+    }
+
+    /// What the event loop, which would do `flow`, does so that they are tried in time.
+    fn wake(&self, flow: ControlFlow) -> ControlFlow {
         match (self.again, flow) {
-            // The redraw tries them. Not to be waited for: a hidden window may get none.
-            (Some(again), _) if again <= now => (flow, true),
-            (Some(again), ControlFlow::Wait) => (ControlFlow::WaitUntil(again), false),
-            (Some(again), ControlFlow::WaitUntil(t)) => {
-                (ControlFlow::WaitUntil(t.min(again)), false)
-            }
-            (None, _) | (Some(_), ControlFlow::Poll) => (flow, false),
+            (Some(again), ControlFlow::Wait) => ControlFlow::WaitUntil(again),
+            (Some(again), ControlFlow::WaitUntil(t)) => ControlFlow::WaitUntil(t.min(again)),
+            (None, _) | (Some(_), ControlFlow::Poll) => flow,
         }
     }
 }
@@ -563,28 +562,50 @@ impl App {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        if now_or_never {
+            // Whatever is between two tries now has its last one, and says what came of it.
+            for (r, _) in std::mem::take(&mut self.race_ui.unkept.runs) {
+                self.race_keep_for(r, KEEP_PATIENCE);
+            }
+        }
     }
 
-    /// Before the event loop waits: see that a run that waits is tried again in time.
-    pub(super) fn race_wake(&self, event_loop: &ActiveEventLoop) {
-        let unkept = &self.race_ui.unkept;
-        let (flow, redraw) = unkept.wake(event_loop.control_flow(), Instant::now());
+    /// Before the event loop waits: try a run that waits again when it is time. Here and not
+    /// in the redraw, for a window that is covered or minimised may get none.
+    pub(super) fn race_wake(&mut self, event_loop: &ActiveEventLoop) {
+        let flow = self.race_try_waiting(event_loop.control_flow());
         event_loop.set_control_flow(flow);
-        if redraw && let Some(gfx) = self.gfx.as_ref() {
-            gfx.window.request_redraw();
+    }
+
+    /// [`Self::race_wake`] with what the event loop would do, and returns what it does.
+    fn race_try_waiting(&mut self, flow: ControlFlow) -> ControlFlow {
+        if self.race_ui.unkept.is_due(Instant::now()) {
+            self.race_keep_waiting(false);
+            // What came of it is to be seen.
+            if let Some(gfx) = self.gfx.as_ref() {
+                gfx.window.request_redraw();
+            }
         }
+        self.race_ui.unkept.wake(flow)
     }
 
     /// Keep a run that reached its goal, if it is fast enough. One that another copy is
     /// in the way of waits its turn, from `since` on for [`KEEP_PATIENCE`].
     fn race_keep(&mut self, r: RaceResult, since: Instant) {
+        if let Some(r) = self.race_keep_for(r, since.elapsed()) {
+            self.race_ui.unkept.push(r, since, Instant::now());
+        }
+    }
+
+    /// [`Self::race_keep`] for one that has waited for `waited`. Returns it if it is to be
+    /// tried again.
+    fn race_keep_for(&mut self, r: RaceResult, waited: Duration) -> Option<RaceResult> {
         if r.end != RaceEnd::Finished {
-            return;
+            return None;
         }
         let kept = self.race_store().map(|s| s.keep(&r));
-        if still_waits(kept.as_ref(), since.elapsed()) {
-            self.race_ui.unkept.push(r, since, Instant::now());
-            return;
+        if still_waits(kept.as_ref(), waited) {
+            return Some(r);
         }
         let time = fmt_time(r.record.frames, Self::race_hz(&r));
         self.race_say(match kept {
@@ -593,6 +614,7 @@ impl App {
             _ => format!("Finished in {time}"),
         });
         self.race_reload();
+        None
     }
 
     fn race_hz(r: &RaceResult) -> f64 {
@@ -1447,6 +1469,8 @@ fn first_to_race(
     let mut why = None;
     for kept in runs {
         if retired.contains(&kept.file) {
+            // They are there, and were found out before.
+            why.get_or_insert_with(|| crate::t!(RaceAllRetired).to_string());
             continue;
         }
         match kept.load_to_race() {
@@ -1584,7 +1608,9 @@ mod tests {
         assert!(retired.contains(&runs()[0].file), "and is not tried again");
         retired.insert(file);
         let why = first_to_race(runs(), &mut retired).expect_err("none left");
-        assert!(why.contains("No personal best"), "{why}");
+        assert_eq!(why, crate::t!(RaceAllRetired), "they are kept all the same");
+        let why = first_to_race(Vec::new(), &mut retired).expect_err("none at all");
+        assert!(why.contains("No personal best is kept"), "{why}");
         let mut only = runs();
         only.truncate(1);
         let why = first_to_race(only, &mut HashSet::new()).expect_err("the taped one");
@@ -1814,8 +1840,9 @@ mod tests {
             ControlFlow::WaitUntil(now),
         ];
         for flow in flows {
-            assert_eq!(unkept.wake(flow, now), (flow, false), "nothing waits");
+            assert_eq!(unkept.wake(flow), flow, "nothing waits");
         }
+        assert!(!unkept.is_due(now));
         unkept.push(run, now, now);
         let (soon, due) = (now + KEEP_AGAIN / 2, now + KEEP_AGAIN);
         assert!(unkept.take_due(soon).is_empty() && unkept.runs.len() == 1);
@@ -1827,18 +1854,68 @@ mod tests {
             (until(soon), until(soon)),
             (ControlFlow::Poll, ControlFlow::Poll),
         ] {
-            assert_eq!(unkept.wake(flow, soon), (then, false));
+            assert_eq!(unkept.wake(flow), then);
         }
-        // Then one redraw is asked for, and no time to wake at that has passed is set.
-        assert_eq!(
-            unkept.wake(ControlFlow::Wait, due),
-            (ControlFlow::Wait, true)
-        );
+        assert!(!unkept.is_due(soon) && unkept.is_due(due));
         assert_eq!(unkept.take_due(due).len(), 1);
-        assert_eq!(
-            unkept.wake(ControlFlow::Wait, due),
-            (ControlFlow::Wait, false)
-        );
+        assert!(!unkept.is_due(due));
+        assert_eq!(unkept.wake(ControlFlow::Wait), ControlFlow::Wait);
+    }
+
+    /// A finished run that waits, while `other` has the store. `None`: no locks here.
+    fn app_with_a_run_that_waits() -> Option<(tempfile::TempDir, App, std::fs::File)> {
+        let dir = tempfile::tempdir().expect("a folder");
+        let mut app = App::new_native(None, crate::config::Config::default(), None, None);
+        app.data_dir = Some(dir.path().to_path_buf());
+        std::fs::create_dir_all(dir.path().join("races")).expect("made");
+        let other = std::fs::File::create(dir.path().join("races/.lock")).expect("made");
+        other.try_lock().ok()?;
+        let run = crate::race::a_taped_and_a_plain_run().1;
+        app.race_keep(run, Instant::now());
+        assert_eq!(app.race_ui.unkept.runs.len(), 1);
+        Some((dir, app, other))
+    }
+
+    /// At quit a run that is between two tries has one more, however short before the end
+    /// the last one was, and is not dropped without a word.
+    #[test]
+    fn at_quit_a_waiting_run_has_a_last_try() {
+        for free in [false, true] {
+            let Some((_dir, mut app, other)) = app_with_a_run_that_waits() else {
+                return;
+            };
+            if free {
+                drop(other);
+            }
+            // The next one would be after the program has ended.
+            app.race_ui.unkept.again = Some(Instant::now() + Duration::from_secs(3600));
+            app.race_ui.message.clear();
+            app.race_keep_waiting(true);
+            assert!(app.race_ui.unkept.runs.is_empty());
+            let said = &app.race_ui.message;
+            let want = if free {
+                "New personal best"
+            } else {
+                store::BUSY
+            };
+            assert!(said.contains(want), "{said}");
+        }
+    }
+
+    /// A window that is covered gets no redraws: a run that waits is kept all the same.
+    #[test]
+    fn a_waiting_run_needs_no_redraw() {
+        let Some((_dir, mut app, other)) = app_with_a_run_that_waits() else {
+            return;
+        };
+        let due = app.race_ui.unkept.again.expect("it waits");
+        let flow = app.race_try_waiting(ControlFlow::Wait);
+        assert_eq!(flow, ControlFlow::WaitUntil(due));
+        drop(other);
+        app.race_ui.unkept.again = Some(Instant::now());
+        assert_eq!(app.race_try_waiting(ControlFlow::Wait), ControlFlow::Wait);
+        assert!(app.race_ui.unkept.runs.is_empty());
+        assert!(app.race_ui.message.contains("New personal best"));
     }
 
     /// The text of a loaded map goes with the map: while one is in use nobody can be found
@@ -1894,6 +1971,17 @@ mod tests {
             },
         ] {
             assert!(refusal.refuses(&RaceRequest::Restart).is_some());
+        }
+        // Marking makes a ghost, as finding does.
+        let hardcore = Busy {
+            hardcore: true,
+            ..Busy::default()
+        };
+        for find in [FindRequest::Start, FindRequest::Mark(MarkRequest::Start)] {
+            assert_eq!(
+                hardcore.refuses(&RaceRequest::Find(find)),
+                Some(NO_HARDCORE)
+            );
         }
         let src = include_str!("race_ops.rs");
         let key = src.split("fn race_key(&mut self").nth(1).expect("there");

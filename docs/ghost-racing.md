@@ -44,7 +44,7 @@ runs and right after it, until you reset the game or load something: from then o
 game is yours again, and a key hit by mistake does not throw it away. If your settings
 already use one of the two for something else, it stays that, and the race has no key
 until you give it one. That holds between the two as well: give one of them the other's key
-and the other has none.
+and the other has none. The settings say what has the key instead.
 
 While a race runs, its time is shown at the top right, and **Get ready** before it. The
 window has a switch for it, and the strength (10 to 100 percent) and a tint for the
@@ -301,7 +301,7 @@ In the first three rows the clicks were made by a program, a few pixels beside t
 that **Find my character** marks, three times for each recording. In 5 of the 279 that were found
 the rule draws less of the character than the search does, or is there in more frames. They say whether clicks lead to
 the right rule, and nothing about people. The last two rows are games in which **Find my
-character** found nobody and a character can be seen; there the clicks were made by eye, by the AI
+character** found nobody and a character is in more than a few of the frames; there the clicks were made by eye, by the AI
 that wrote this, from pictures of the recording. In the 8 games that were
 found, 197 frames with the character in them were looked at, and the outline was on it in all
 of them; in one frame without it, it was on the second player. After the eight games had been tried
@@ -454,7 +454,9 @@ machine state, byte for byte, whatever their settings.
   the start by replaying it. You start at once: your game is there already. Otherwise,
   after a longer recording too, or one in which you rewound, it holds a save state. A
   movie you were recording ends when the challenge starts, and is offered for saving
-  first. If the start is refused, the recording goes on.
+  first. Whatever refuses the start is asked for before that: then the recording goes on. If
+  something refuses it after you were asked where to save the recording, such as netplay
+  that began meanwhile, the recording has ended, and you had the offer to save it.
 - **Save challenge...** and **Open challenge...** exchange it as a file
   (`.rnchallenge`).
 

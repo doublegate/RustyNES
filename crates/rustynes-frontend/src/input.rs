@@ -58,7 +58,9 @@ use rustynes_core::Buttons;
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::config::{GamepadBindings, InputConfig, PadBindings, SystemBindings};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::config::SystemBindings;
+use crate::config::{GamepadBindings, InputConfig, PadBindings};
 
 /// System-level user actions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -211,6 +213,7 @@ impl Default for KeyBindings {
 /// Whether `name` is the key of a button or of a system action other than the race's two,
 /// which came later and yield. Those of the Family BASIC keyboard, which has most keys,
 /// do not count.
+#[cfg(not(target_arch = "wasm32"))]
 fn in_use(cfg: &InputConfig, name: &str) -> bool {
     let Some(key) = parse_keycode(name) else {
         return false;
@@ -285,6 +288,7 @@ fn in_use(cfg: &InputConfig, name: &str) -> bool {
 /// window's buttons or the key it is given in the settings. The other of the two counts as
 /// well if it was given that key. A key the player chose never yields: two such are bound
 /// as any two system keys are, and the later one gets it.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn race_keys(cfg: &InputConfig) -> [Option<&str>; 2] {
     let ours = SystemBindings::default();
@@ -364,10 +368,14 @@ impl KeyBindings {
         try_bind(&mut system, &cfg.system.speed_down, SysAction::SpeedDown);
         try_bind(&mut system, &cfg.system.speed_reset, SysAction::SpeedReset);
         let devices = DeviceKeyMap::from_config(&cfg.device_keys);
-        let race = [SysAction::RaceRestart, SysAction::RaceGhostOff];
-        for (key, action) in race_keys(cfg).into_iter().zip(race) {
-            if let Some(key) = key {
-                try_bind(&mut system, key, action);
+        // The browser has no races, and nothing there would answer.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let race = [SysAction::RaceRestart, SysAction::RaceGhostOff];
+            for (key, action) in race_keys(cfg).into_iter().zip(race) {
+                if let Some(key) = key {
+                    try_bind(&mut system, key, action);
+                }
             }
         }
         Self {

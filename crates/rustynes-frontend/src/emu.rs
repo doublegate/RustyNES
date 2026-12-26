@@ -3701,16 +3701,7 @@ impl EmuCore {
     /// Why it would not. Nothing has been ended.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn race_may_end_recording(&mut self, race: &crate::race::Prepared) -> Result<(), String> {
-        use crate::movie_ui::MovieMode;
-        let why = match self.race_start_refusal() {
-            // What it says of the recording is no reason, and hides what else there is.
-            Some(_) if self.movie.mode() == MovieMode::Recording && !self.tas_session_active => {
-                self.has_rom_edits()
-                    .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
-            }
-            why => why,
-        };
-        if let Some(why) = why {
+        if let Some(why) = self.why_no_race(true) {
             return Err(why.to_string());
         }
         let nes = self.nes.as_ref().ok_or("no cartridge game is loaded")?;
@@ -3728,6 +3719,13 @@ impl EmuCore {
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn race_start_refusal(&self) -> Option<&'static str> {
+        self.why_no_race(false)
+    }
+
+    /// [`Self::race_start_refusal`]; `over_recording`: a recording under way would be ended
+    /// for the race, and is no reason.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn why_no_race(&self, over_recording: bool) -> Option<&'static str> {
         use crate::movie_ui::MovieMode;
         if self.tas_session_active {
             // A project seeks, edits and loads branches on this console, from
@@ -3736,7 +3734,7 @@ impl EmuCore {
         }
         match self.movie.mode() {
             MovieMode::Playing => Some("stop the movie before racing"),
-            MovieMode::Recording if !self.race.is_active() => {
+            MovieMode::Recording if !self.race.is_active() && !over_recording => {
                 Some("stop the recording before racing")
             }
             MovieMode::Recording | MovieMode::Idle => self

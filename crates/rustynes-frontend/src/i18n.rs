@@ -479,6 +479,8 @@ catalog! {
     RebindMicrophoneKey => "Microphone (hold)", Some("Micrófono (mantener)");
     RebindMatButton => "Mat button {0}", Some("Botón del tapete {0}");
     RebindFamilyPosition => "Position {0} (row {1}, bit {2})", Some("Posición {0} (fila {1}, bit {2})");
+    RebindTaken => "{0} is {1}", Some("{0} es {1}");
+    RebindTakenDevice => "a key of another input device", Some("una tecla de otro dispositivo de entrada");
     RebindUnbound => "(none)", Some("(ninguna)");
     RebindClear => "clear", Some("borrar");
     RebindRowPlayer => "Player{0} {1}", Some("Jugador{0} {1}");
@@ -526,6 +528,7 @@ catalog! {
     RaceClock => "Show the time over the picture", Some("Mostrar el tiempo sobre la imagen");
     RaceCopyId => "Copy ID", Some("Copiar ID");
     RaceCopyIdHint => "Others join the race with this ID", Some("Otros se unen a la carrera con este ID");
+    RaceAllRetired => "None of the runs kept for this start and goal can be raced here. Their times stay on record.", Some("Ninguna de las partidas guardadas para este inicio y objetivo se puede correr aquí. Sus tiempos siguen registrados.");
     RaceKeyNoRestart => "This key restarts a race only while it runs and right after it. Use Tools, Ghost Race, Restart Race.", Some("Esta tecla reinicia una carrera solo mientras está en curso y justo después. Usa Herramientas, Ghost Race, Restart Race.");
     RaceKeyNoGhost => "There is no ghost to turn off", Some("No hay ningún fantasma que ocultar");
     RaceCancelling => "Cancelling...", Some("Cancelando...");

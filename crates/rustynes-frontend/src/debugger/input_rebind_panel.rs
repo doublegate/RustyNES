@@ -802,6 +802,14 @@ fn binding_grid(
                             off
                         };
                         ui.monospace(key.unwrap_or_else(|| crate::t!(RebindUnbound)));
+                        if key.is_none()
+                            && let Some(holder) = holder(config, slot)
+                        {
+                            // The file keeps only the key's name: one chosen again on
+                            // purpose looks like the default, and gives way like it.
+                            let key = read_slot(config, slot);
+                            ui.weak(crate::tf!(RebindTaken, key, holder));
+                        }
                     }
                     _ => _ = ui.monospace(read_slot(config, slot)),
                 }
@@ -812,6 +820,23 @@ fn binding_grid(
                 ui.end_row();
             }
         });
+}
+
+/// The label of what has the key of `slot`, when a race key has given way to it
+/// (`input::race_keys`).
+#[cfg(not(target_arch = "wasm32"))]
+fn holder(config: &Config, slot: Slot) -> Option<Cow<'static, str>> {
+    let of = |slot| crate::input::parse_keycode(&read_slot(config, slot));
+    let key = of(slot)?;
+    let has_it = |other: Slot| of(other).is_some_and(|k| k == key);
+    let is_it = |other: Slot| other != slot && has_it(other);
+    let row = KB_ROWS.iter().find(|(other, _)| is_it(*other));
+    row.map(|(_, label)| row_label(label)).or_else(|| {
+        let mut devices = std::iter::once(Slot::Microphone).chain((0..12).map(Slot::PowerPad));
+        devices
+            .any(is_it)
+            .then(|| Cow::Borrowed(crate::t!(RebindTakenDevice)))
+    })
 }
 
 fn slot_label(slot: Slot) -> &'static str {
@@ -1357,5 +1382,40 @@ mod tests {
         };
         assert!(s.is_capturing_keyboard());
         assert_eq!(slot_display(Slot::PowerPad(0)), "Mat button 1");
+    }
+
+    /// A race key that has given way says to what, also when the player has just chosen it
+    /// again: the settings file cannot tell that from the default.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_race_key_that_gave_way_names_what_has_the_key() {
+        let mut cfg = Config::default();
+        assert_eq!(holder(&cfg, Slot::RaceRestart), None);
+        apply_slot(&mut cfg, Slot::SaveState, "BracketLeft");
+        apply_slot(&mut cfg, Slot::RaceRestart, "BracketLeft");
+        assert_eq!(crate::input::race_keys(&cfg.input)[0], None);
+        let named = row_label(slot_label(Slot::SaveState));
+        assert_eq!(holder(&cfg, Slot::RaceRestart), Some(named.clone()));
+        apply_slot(&mut cfg, Slot::PowerPad(3), "BracketRight");
+        let device = Some(Cow::Borrowed(crate::t!(RebindTakenDevice)));
+        assert_eq!(holder(&cfg, Slot::RaceGhostOff), device);
+        // In the window.
+        let ctx = egui::Context::default();
+        let mut state = InputPanelState::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rows = [(Slot::RaceRestart, "Restart ghost race")];
+            binding_grid(ui, "t", "Key", &rows, &mut state, &cfg);
+        });
+        out.textures_delta.clear();
+        let mut stack: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
+        let mut text = String::new();
+        while let Some(shape) = stack.pop() {
+            match shape {
+                egui::Shape::Text(t) => text.push_str(t.galley.text()),
+                egui::Shape::Vec(v) => stack.extend(v),
+                _ => {}
+            }
+        }
+        assert!(text.contains(&format!("BracketLeft is {named}")), "{text}");
     }
 }

@@ -24,7 +24,7 @@
 //! # When the answers do not decide
 //!
 //! Rules that fit them all and draw different things are told apart by one more frame:
-//! the one in which most of them differ, and after [`MORE`] such frames by how much of the
+//! the one in which most of them differ, and after `MORE` such frames by how much of the
 //! character they draw. When none fits, but one does with a single click
 //! left out, that frame is asked about again. When that does not help either, the player
 //! is told so. There is no answer with a doubt in it: the player sees what the rule draws

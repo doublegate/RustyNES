@@ -4,7 +4,7 @@
 //!
 //! The picture is the recording's own, 256 by 240 pixels as the console made them. It is
 //! not a copy of the game's window: no crop, aspect correction, filter or HD pack is in
-//! it, so none can come between a click and the pixel it means ([`pixel`]).
+//! it, so none can come between a click and the pixel it means (`pixel`).
 //!
 //! It works with the keyboard alone. The picture takes the focus like a button; then the
 //! arrow keys move a cross over it (with Shift by one pixel), and Enter or the space bar
