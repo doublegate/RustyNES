@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::challenge::valid_id;
-use super::map::{check_goal, check_limit};
+use super::map::{check_goal, check_limit, later_format};
 
 /// Frames between checkpoints: half a second, which is also how far ahead a
 /// checked ghost runs.
@@ -72,7 +72,9 @@ pub(super) fn set_interval(frames: usize) {
 
 /// The largest record read. An hour-long run needs about 200 KiB.
 pub const MAX_RECORD_BYTES: u64 = 1024 * 1024;
-const RECORD_FORMAT: u32 = 1;
+/// The newest format read. A record that names a challenge is of format 2 (v3.8.2), and
+/// any other is written as format 1, which every version reads.
+const RECORD_FORMAT: u32 = 2;
 
 /// The challenge a run was made in, as far as its recording does not say: that has the
 /// start itself, and the record the goal.
@@ -215,8 +217,22 @@ impl RunRecord {
         if text.len() as u64 > MAX_RECORD_BYTES {
             return Err("the run record is too large".to_string());
         }
-        let raw: RawRecord = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        if raw.format != RECORD_FORMAT || raw.interval != interval() {
+        let later = |format: i64| {
+            format!(
+                "run record format {format} is not supported (this version reads 1 to \
+                 {RECORD_FORMAT})"
+            )
+        };
+        let raw: RawRecord = toml::from_str(text).map_err(|e| {
+            later_format(text, RECORD_FORMAT).map_or_else(|| e.message().to_string(), later)
+        })?;
+        if !(1..=RECORD_FORMAT).contains(&raw.format) {
+            return Err(later(raw.format.into()));
+        }
+        if raw.format == 1 && raw.challenge.is_some() {
+            return Err("[challenge] needs format = 2".to_string());
+        }
+        if raw.interval != interval() {
             return Err("this run record was written by another version".to_string());
         }
         if raw.version.len() > 32 || !raw.version.bytes().all(|b| b.is_ascii_graphic()) {
@@ -287,7 +303,7 @@ impl RunRecord {
     fn to_toml(&self) -> String {
         let movie_sha256 = self.movie_sha256.expect("the record of a file");
         toml::to_string(&RawRecord {
-            format: RECORD_FORMAT,
+            format: if self.challenge.is_some() { 2 } else { 1 },
             frames: self.frames,
             goal: self.goal.clone(),
             epoch: self.epoch,
@@ -390,14 +406,21 @@ mod tests {
         let text = r.to_toml();
         assert_eq!(RunRecord::from_toml(&text), Ok(r.clone()));
         assert!(!text.contains("challenge"), "as every version wrote it");
-        let mut of = r;
+        let mut of = r.clone();
         of.challenge = Some(RunOf {
             id: Some("r-ABCD2345".into()),
             epoch: 12,
             limit_frames: 900,
             closes_at: Some(u64::MAX >> 1),
         });
+        assert!(text.contains("format = 1\n"), "as every version reads it");
         let with = of.to_toml();
+        assert!(with.contains("format = 2\n"));
+        let old = with.replacen("format = 2", "format = 1", 1);
+        let e = RunRecord::from_toml(&old).expect_err("a key format 1 has not");
+        assert!(e.contains("needs format = 2"), "{e}");
+        let plain = text.replacen("format = 1", "format = 2", 1);
+        assert_eq!(RunRecord::from_toml(&plain), Ok(r), "it may do without");
         assert_eq!(RunRecord::from_toml(&with), Ok(of));
         for (from, to) in [
             ("r-ABCD2345", "../x"),
@@ -409,7 +432,13 @@ mod tests {
             );
         }
         for (from, to, why) in [
-            ("format = 1", "format = 2", "another version"),
+            ("format = 1", "format = 3", "format 3 is not supported"),
+            (
+                "format = 1",
+                "format = 3\nnew = 1",
+                "format 3 is not supported",
+            ),
+            ("format = 1", "format = 0", "format 0"),
             ("interval = 30", "interval = 1", "another version"),
             ("frames = 75", "frames = 0", "do not cover"),
             ("frames = 75", "frames = 4000000000", "do not cover"),

@@ -13350,6 +13350,8 @@ impl ApplicationHandler<AppEvent> for App {
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
+                            // Desktop only, like all of this closure.
+                            #[cfg(not(target_arch = "wasm32"))]
                             if let Some(osd) = &race_osd {
                                 osd.show(ctx);
                             }
@@ -13737,6 +13739,8 @@ impl ApplicationHandler<AppEvent> for App {
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
+                            // Desktop only, like all of this closure.
+                            #[cfg(not(target_arch = "wasm32"))]
                             if let Some(osd) = &race_osd {
                                 osd.show(ctx);
                             }

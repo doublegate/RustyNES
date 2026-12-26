@@ -1462,6 +1462,8 @@ mod tests {
         assert_eq!(core.race_perf, None, "no log, nothing measured");
         assert_eq!(core.race_perf_row(true, true).race, "no");
         core.start_race(setup).expect("starts");
+        let ghost = core.race.session.as_ref().unwrap().ghost.as_ref().unwrap();
+        assert!(ghost.measures(), "at once, for a log is written");
         frame(&mut core, Buttons::empty());
         assert_eq!(core.race_perf_row(true, true).race, "ready");
         core.finish_getting_ready();
@@ -1485,6 +1487,8 @@ mod tests {
         assert_eq!(core.race_perf_row(true, true).ghost_late, 1);
         core.race_perf_row(false, false);
         assert_eq!(core.race_perf, None, "the log was closed");
+        let ghost = core.race.session.as_ref().unwrap().ghost.as_ref().unwrap();
+        assert!(!ghost.measures());
     }
 
     /// A ghost the machine cannot keep up with costs the race nothing: the run
@@ -4221,6 +4225,15 @@ mod tests {
             Challenge::from_run(&rom(), &start, None, &online.of_run()),
             None
         );
+        // Or whose recording starts from a state, which the service has no challenge of.
+        let mut core = core();
+        frame(&mut core, Buttons::empty());
+        let state = challenge_here(&mut core, None, None).1;
+        let goal = demo_map().goal.clone();
+        let of = online.of_run();
+        assert_eq!(Challenge::from_run(&rom(), &state, goal.clone(), &of), None);
+        let local = record::RunOf { id: None, ..of };
+        assert!(Challenge::from_run(&rom(), &state, goal, &local).is_some());
     }
 
     /// Two copies of a game with the same hash and other headers are two machines. The

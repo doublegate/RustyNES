@@ -267,65 +267,92 @@ pub(super) enum Ready {
 /// load.
 #[derive(Debug, Default)]
 struct Work {
-    on: AtomicBool,
     /// How far the console is, told once a block, also without a log.
     made: AtomicU32,
-    /// The frames since the last look, the microseconds they took and the longest of
-    /// them, in one number ([`Self::pack`]), so that no look ever has a part of a frame.
+    /// Which log this is for, the frames since the last look, the longest of them and the
+    /// microseconds they took, in one number ([`Self::pack`]): so no look has a part of a
+    /// frame, and no log one that began before it. The log's number is odd while one is
+    /// written.
     spent: AtomicU64,
 }
 
 impl Work {
-    /// Bits of the count, a second's worth of frames many times over, and of the longest,
-    /// 16 seconds. The sum has the other 28, over four minutes. What does not fit stays
-    /// at the most there is.
-    const COUNT: u32 = 12;
+    /// Bits of the log's number; of the count, a second's worth of frames many times
+    /// over; and of the longest, 16 seconds. The sum has the other 26, over a minute.
+    /// What does not fit stays at the most there is.
+    const LOG: u32 = 4;
+    const COUNT: u32 = 10;
     const LONGEST: u32 = 24;
 
-    const fn unpack(spent: u64) -> (u64, u64, u64) {
-        let count = spent & ((1 << Self::COUNT) - 1);
-        let longest = spent >> Self::COUNT & ((1 << Self::LONGEST) - 1);
-        (count, longest, spent >> (Self::COUNT + Self::LONGEST))
+    const fn most(bits: u32) -> u64 {
+        (1 << bits) - 1
     }
 
-    fn pack(count: u64, longest: u64, sum: u64) -> u64 {
-        let most = |bits: u32| (1u64 << bits) - 1;
-        let sum = sum.min(most(64 - Self::COUNT - Self::LONGEST));
-        count.min(most(Self::COUNT))
-            | longest.min(most(Self::LONGEST)) << Self::COUNT
-            | sum << (Self::COUNT + Self::LONGEST)
+    /// The log, the count, the longest and the sum.
+    const fn unpack(spent: u64) -> [u64; 4] {
+        [
+            spent & Self::most(Self::LOG),
+            spent >> Self::LOG & Self::most(Self::COUNT),
+            spent >> (Self::LOG + Self::COUNT) & Self::most(Self::LONGEST),
+            spent >> (Self::LOG + Self::COUNT + Self::LONGEST),
+        ]
     }
 
-    /// When a frame begins: now, if anybody wants to know.
-    fn begin(&self) -> Option<Instant> {
-        self.on.load(Ordering::Relaxed).then(Instant::now)
+    fn pack([log, count, longest, sum]: [u64; 4]) -> u64 {
+        let rest = 64 - Self::LOG - Self::COUNT - Self::LONGEST;
+        log & Self::most(Self::LOG)
+            | count.min(Self::most(Self::COUNT)) << Self::LOG
+            | longest.min(Self::most(Self::LONGEST)) << (Self::LOG + Self::COUNT)
+            | sum.min(Self::most(rest)) << (Self::LOG + Self::COUNT + Self::LONGEST)
+    }
+
+    /// The log that is written, if one is.
+    fn log(&self) -> Option<u64> {
+        let [log, ..] = Self::unpack(self.spent.load(Ordering::Relaxed));
+        (log % 2 == 1).then_some(log)
+    }
+
+    /// When a frame begins: for which log and now, if anybody wants to know.
+    fn begin(&self) -> Option<(u64, Instant)> {
+        self.log().map(|log| (log, Instant::now()))
     }
 
     /// It is made.
-    fn frame(&self, began: Instant) {
-        self.add(began.elapsed());
+    fn frame(&self, (log, began): (u64, Instant)) {
+        self.add(log, began.elapsed());
     }
 
-    fn add(&self, took: Duration) {
+    /// Nothing, if `log` is not the one written now.
+    fn add(&self, log: u64, took: Duration) {
         let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
         self.spent
             .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
-                let (count, longest, sum) = Self::unpack(spent);
-                let sum = sum.saturating_add(took);
-                Self::pack(count + 1, longest.max(took), sum)
+                let [now, count, longest, sum] = Self::unpack(spent);
+                if now != log {
+                    return spent;
+                }
+                Self::pack([log, count + 1, longest.max(took), sum.saturating_add(took)])
             });
     }
 
-    /// Measure from now on, or no more. What an earlier log left is dropped.
+    /// Measure from now on, for a new log, or no more.
     fn set(&self, on: bool) {
-        if self.on.swap(on, Ordering::Relaxed) != on {
-            self.cost();
+        if self.log().is_some() != on {
+            self.spent
+                .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                    Self::pack([Self::unpack(spent)[0] + 1, 0, 0, 0])
+                });
         }
     }
 
     /// The cost of a frame since this was last asked.
     fn cost(&self) -> Cost {
-        let (count, longest, sum) = Self::unpack(self.spent.swap(0, Ordering::Relaxed));
+        let spent = self
+            .spent
+            .update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                Self::pack([Self::unpack(spent)[0], 0, 0, 0])
+            });
+        let [_, count, longest, sum] = Self::unpack(spent);
         Cost::of(
             count as u32,
             Duration::from_micros(sum),
@@ -794,6 +821,10 @@ impl Drop for Ghost {
 
 #[cfg(test)]
 impl Ghost {
+    pub(super) fn measures(&self) -> bool {
+        self.work.log().is_some()
+    }
+
     /// The worker has come to nothing and will not be waited for.
     pub(super) fn stall(&mut self) {
         self.patient = false;
@@ -1008,18 +1039,38 @@ mod tests {
         work.set(false);
         work.set(true);
         assert_eq!(work.cost(), Cost::default(), "another log");
+        let log = work.log().expect("one is written");
         for ms in [3, 9, 6] {
-            work.add(Duration::from_millis(ms));
+            work.add(log, Duration::from_millis(ms));
         }
         let cost = work.cost();
         assert_eq!((cost.times(), cost.ms()), (3, (6.0, 9.0)));
         // More than there is room for is the most there is, and spoils no neighbour.
         for _ in 0..3 {
-            work.add(Duration::from_secs(1000));
+            work.add(log, Duration::from_secs(1000));
         }
         let cost = work.cost();
         assert_eq!(cost.times(), 3);
         assert!(cost.ms().1 > 16_000.0 && cost.ms().1 < 17_000.0);
+    }
+
+    /// A frame that was begun for one log and ends under the next belongs to neither.
+    #[test]
+    fn a_frame_from_the_last_log_is_not_in_the_next() {
+        let work = Work::default();
+        for _ in 0..20 {
+            work.set(true);
+            let begun = work.begin().expect("measured");
+            work.set(false);
+            work.frame(begun);
+            assert_eq!(work.cost(), Cost::default(), "no log");
+            work.set(true);
+            work.frame(begun);
+            assert_eq!(work.cost(), Cost::default(), "another log");
+            work.frame(work.begin().expect("measured"));
+            assert_eq!(work.cost().times(), 1);
+            work.set(false);
+        }
     }
 
     /// Every look has whole frames, whatever the ghost's thread is at: here each takes the
@@ -1027,17 +1078,18 @@ mod tests {
     #[test]
     fn a_look_never_has_a_part_of_a_frame() {
         let work = Arc::new(Work::default());
+        work.set(true);
         let (theirs, done) = (Arc::clone(&work), Arc::new(AtomicBool::new(false)));
         let told = Arc::clone(&done);
         let writer = std::thread::spawn(move || {
             for _ in 0..200_000 {
-                theirs.add(Duration::from_micros(8));
+                theirs.add(1, Duration::from_micros(8));
             }
             told.store(true, Ordering::Release);
         });
         while !done.load(Ordering::Acquire) {
             let cost = work.cost();
-            if cost.times() < 4000 {
+            if cost.times() < 1000 {
                 let (mean, longest) = cost.ms();
                 assert!((mean - longest).abs() < 1e-6, "{mean} {longest}");
             }

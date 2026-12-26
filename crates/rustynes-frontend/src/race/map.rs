@@ -330,6 +330,15 @@ pub(super) fn check_addr(addr: u16) -> Result<u16, String> {
     }
 }
 
+/// The number of a file that did not read, if it is of a later format than `known`: a
+/// later one may have keys this version does not know, and its number says more than
+/// their names.
+pub(super) fn later_format(text: &str, known: u32) -> Option<i64> {
+    let table = text.parse::<toml::Table>().ok()?;
+    let format = table.get("format")?.as_integer()?;
+    (!(1..=i64::from(known)).contains(&format)).then_some(format)
+}
+
 fn coord(
     raw: Option<Vec<u16>>,
     axis: &str,
@@ -411,11 +420,8 @@ impl GhostMap {
         if text.len() as u64 > MAX_MAP_BYTES {
             return Err(format!("a ghost map is at most {MAX_MAP_BYTES} bytes"));
         }
-        // The format first: a later one may have keys this version does not know, and
-        // its number says more than their names.
-        let format = text.parse::<toml::Table>().ok();
-        let format = format.and_then(|t| t.get("format")?.as_integer());
-        if let Some(format) = format.filter(|f| !(1..=i64::from(MAP_FORMAT)).contains(f)) {
+        // The format first (`later_format` says why).
+        if let Some(format) = later_format(text, MAP_FORMAT) {
             return Err(format!(
                 "ghost map format {format} is not supported (this version reads 1 to {MAP_FORMAT})"
             ));

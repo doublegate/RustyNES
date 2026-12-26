@@ -791,7 +791,20 @@ fn binding_grid(
             ui.end_row();
             for &(slot, label) in rows {
                 ui.label(row_label(label));
-                ui.monospace(read_slot(config, slot));
+                match slot {
+                    // A default that somebody's own key has pushed aside does nothing.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Slot::RaceRestart | Slot::RaceGhostOff => {
+                        let [restart, off] = crate::input::race_keys(&config.input);
+                        let key = if slot == Slot::RaceRestart {
+                            restart
+                        } else {
+                            off
+                        };
+                        ui.monospace(key.unwrap_or_else(|| crate::t!(RebindUnbound)));
+                    }
+                    _ => _ = ui.monospace(read_slot(config, slot)),
+                }
                 if ui.button(crate::t!(RebindButton)).clicked() {
                     state.pending = Some(slot);
                     state.status.clear();

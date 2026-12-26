@@ -392,8 +392,9 @@ the header of your copy of the game gives, and the console's stock options. Some
 whose copy has another header is told so, with what differs, before anything starts: on
 another board the two of you would not be playing the same game. A challenge file from before v3.8.2, and one from the online
 service, does not say it, and runs as before; a run sent from another board is then
-refused by whoever checks it, with the reason. v3.8.1 and earlier do not open a
-challenge file that has it.
+refused by whoever checks it, with the reason. A file that says it is of `format = 2`,
+which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
+the run record of a challenge's run, which names the challenge.
 
 The machine in a file says which console the two of you play on, and cannot help anyone:
 one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any

@@ -241,12 +241,14 @@ impl RaceStore {
         if goal.is_some() && result.end != RaceEnd::Finished {
             return Err("only a run that reaches its goal has a time to keep".to_string());
         }
+        // First, for a run that has to wait asks again at every turn, and what follows
+        // grows with its length.
+        let _alone = self.alone()?;
         // Before anything is written or dropped: what would not read back must
         // not take a place.
         let bytes = result.movie.serialize();
         let record = run_text(result, &bytes)?;
         let dir = self.rom_dir(&result.movie.rom_sha256);
-        let _alone = self.alone()?;
         let group = group_of(&result.movie, goal);
         let epoch = result.movie.epoch;
         let all = Self::names(&dir)?;
@@ -542,6 +544,8 @@ impl RaceStore {
 
     /// Install `text`, a map the player has loaded, as the game's own: read from now on
     /// whenever the game is. It is the player's file, and nothing of ours writes over it.
+    /// Also if it was once an answer in the data folder of another computer, where it had
+    /// the same name and so has a mark that would hold here (`mark`).
     ///
     /// # Errors
     ///
@@ -557,7 +561,11 @@ impl RaceStore {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        write_new(&path, text)
+        let own = text
+            .split_once('\n')
+            .filter(|(first, body)| *first == mark(&path, body))
+            .map_or(text, |(_, body)| body);
+        write_new(&path, own)
     }
 
     /// Take the player's own map of a game out of use, and return where it is now: beside
@@ -668,11 +676,17 @@ pub const BUSY: &str = "another RustyNES is writing to the race folder; try agai
 fn have_alone(dir: &Path) -> Result<Option<std::fs::File>, String> {
     let say = |e: std::io::Error| format!("cannot write to {}: {e}", dir.display());
     std::fs::create_dir_all(dir).map_err(say)?;
+    let path = dir.join(LOCK);
+    // A link would have us make, or lock, a file somewhere else. Whoever put it there
+    // between this look and the opening has the folder anyway, and no byte is written.
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+        return Err(format!("{} is in the way", path.display()));
+    }
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let file = open.open(dir.join(LOCK)).map_err(say)?;
+    let file = open.open(&path).map_err(say)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::Error(e)) => {
@@ -934,10 +948,14 @@ pub(super) fn write_pair(path: &Path, movie: &[u8], record: &str) -> Result<(), 
         _ => crate::bounded_read::read(path).map(Some),
     };
     let new = [(path, movie), (beside.as_path(), record.as_bytes())];
-    let old = [there(path).map_err(say)?, there(&beside).map_err(say)?];
+    let all = [there(path).map_err(say)?, there(&beside).map_err(say)?];
     let is = |path: &Path, bytes: &[u8]| matches!(there(path), Ok(Some(b)) if b == bytes);
     let mut unsure = None;
-    for (path, bytes) in new {
+    for ((path, bytes), old) in new.iter().copied().zip(&all) {
+        // Nothing to do, and no failure of it to be read as a step that came after.
+        if old.as_deref() == Some(bytes) {
+            continue;
+        }
         let Err(e) = write_atomic(path, bytes) else {
             continue;
         };
@@ -946,7 +964,7 @@ pub(super) fn write_pair(path: &Path, movie: &[u8], record: &str) -> Result<(), 
             continue;
         }
         let mut said = say(e);
-        for ((path, _), old) in new.iter().zip(&old) {
+        for ((path, _), old) in new.iter().zip(&all) {
             let back = match old {
                 Some(old) if is(path, old) => Ok(()),
                 Some(old) => write_atomic(path, old),
@@ -1204,6 +1222,23 @@ mod tests {
         assert!(store.map(&ROM).expect("readable").is_some(), "it stays");
     }
 
+    /// An answer of "Find my character" from another computer, installed here, is a map the
+    /// player brought: it is not taken back, written over or dropped as one of ours.
+    #[test]
+    fn an_installed_answer_of_somebody_else_is_the_players() {
+        let (_theirs, other) = store();
+        keep(&other, &map(1, 3)).expect("their answer");
+        let text = std::fs::read_to_string(other.map_path(&ROM)).expect("there");
+        let (_dir, store) = store();
+        store.install_map(&text, &ROM).expect("installed");
+        let read = store.map(&ROM).expect("readable").expect("there");
+        assert!(!read.is_found());
+        assert_eq!(read.parts(), map(1, 3).parts());
+        store.drop_found_map(&ROM).expect("nothing of ours");
+        assert!(store.map(&ROM).expect("readable").is_some(), "it stays");
+        assert!(keep(&store, &map(2, 3)).is_err(), "nor is it written over");
+    }
+
     /// Two windows on one data folder: an answer taken back in one is not brought back by
     /// a yes in the other, nor is one given in one lost to the other.
     #[test]
@@ -1268,6 +1303,59 @@ mod tests {
         drop(first);
         assert!(have_alone(dir.path()).is_ok_and(|lock| lock.is_some()));
         assert_eq!(names(dir.path()), Ok(Vec::new()), "the lock is no run");
+    }
+
+    /// The lock is a file of the store's folder, and nothing that points out of it.
+    #[test]
+    fn the_lock_is_not_taken_through_a_link() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let lock = dir.path().join(LOCK);
+        std::fs::create_dir(&lock).expect("made");
+        let said = have_alone(dir.path()).expect_err("a folder");
+        assert!(said.contains("in the way"), "{said}");
+        std::fs::remove_dir(&lock).expect("removed");
+        #[cfg(unix)]
+        {
+            let away = dir.path().join("away");
+            std::os::unix::fs::symlink(&away, &lock).expect("linked");
+            let said = have_alone(dir.path()).expect_err("a link");
+            assert!(said.contains("in the way"), "{said}");
+            assert!(!away.exists(), "nothing was made of it");
+            std::fs::remove_file(&lock).expect("removed");
+        }
+        assert!(have_alone(dir.path()).is_ok(), "and then it can");
+    }
+
+    /// A pair that is there already is not written again, so a folder that takes nothing
+    /// is no reason to doubt it.
+    #[cfg(unix)]
+    #[test]
+    fn a_pair_that_is_there_is_not_called_unsure() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("run.rnm");
+        write_pair(&path, b"run", "record").expect("saves");
+        under_mode_unwritable(dir.path(), || {
+            assert_eq!(write_pair(&path, b"run", "record"), Ok(()));
+            let said = write_pair(&path, b"run", "another").expect_err("no room");
+            assert!(said.contains("cannot save"), "{said}");
+        });
+        assert_eq!(std::fs::read(record_path(&path)).expect("there"), b"record");
+    }
+
+    /// Runs `with` while nothing can be made in `dir`, unless modes mean nothing here.
+    #[cfg(unix)]
+    fn under_mode_unwritable(dir: &Path, with: impl FnOnce()) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let set = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(dir, mode).expect("allowed");
+        };
+        set(0o500);
+        let probe = dir.join("probe");
+        if std::fs::write(&probe, b"").is_err() {
+            with();
+        }
+        set(0o700);
     }
 
     /// A folder that can be written and not read lets the file into its place and then

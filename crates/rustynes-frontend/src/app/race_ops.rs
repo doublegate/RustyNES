@@ -1748,7 +1748,14 @@ mod tests {
             !still_waits(kept.as_ref(), KEEP_PATIENCE),
             "and then it is said"
         );
+        // Nothing is made of the run for that: one whose record is wrong is not found out.
+        let mut wrong = run.clone();
+        let mut longer = (*run.movie).clone();
+        longer.frames.push(longer.frames[0]);
+        wrong.movie = Arc::new(longer);
+        assert_eq!(store.keep(&wrong), Err(store::BUSY.to_string()));
         drop(other);
+        assert_ne!(store.keep(&wrong), Err(store::BUSY.to_string()));
         assert_eq!(store.keep(&run), Ok(Kept::Best));
         for done in [None, Some(Ok(Kept::Best)), Some(Err("no room".into()))] {
             assert!(!still_waits(done.as_ref(), Duration::ZERO));

@@ -3675,7 +3675,12 @@ impl EmuCore {
         let began = self.start_sandboxed_session(|emu| {
             emu.sync_idle_player_options();
             result = match emu.nes.as_mut() {
-                Some(nes) => emu.race.begin(nes, &mut emu.movie, race),
+                Some(nes) => {
+                    let begun = emu.race.begin(nes, &mut emu.movie, race);
+                    // From its first frame, not from the next turn that looks at the log.
+                    emu.race.measure(emu.race_perf.is_some());
+                    begun
+                }
                 None => Err("no cartridge game is loaded".to_string()),
             };
             result.is_ok()

@@ -208,6 +208,88 @@ impl Default for KeyBindings {
     }
 }
 
+/// Whether `name` is the key of a button or of a system action other than the race's two,
+/// which came later and yield. Those of the Family BASIC keyboard, which has most keys,
+/// do not count.
+fn in_use(cfg: &InputConfig, name: &str) -> bool {
+    let Some(key) = parse_keycode(name) else {
+        return false;
+    };
+    // Every field by its name: a new one has to be decided on.
+    let SystemBindings {
+        quit,
+        save_state,
+        load_state,
+        rewind,
+        reset,
+        power_cycle,
+        debug_overlay,
+        open_rom,
+        movie_record,
+        movie_play,
+        movie_branch,
+        disk_swap,
+        insert_coin,
+        race_restart: _,
+        race_ghost_off: _,
+        fullscreen,
+        toggle_menu_bar,
+        fast_forward,
+        frame_advance,
+        pause,
+        speed_up,
+        speed_down,
+        speed_reset,
+    } = &cfg.system;
+    let system = [
+        quit,
+        save_state,
+        load_state,
+        rewind,
+        reset,
+        power_cycle,
+        debug_overlay,
+        open_rom,
+        movie_record,
+        movie_play,
+        movie_branch,
+        disk_swap,
+        insert_coin,
+        fullscreen,
+        toggle_menu_bar,
+        fast_forward,
+        frame_advance,
+        pause,
+        speed_up,
+        speed_down,
+        speed_reset,
+    ];
+    let pads = [&cfg.player1, &cfg.player2, &cfg.player3, &cfg.player4];
+    let pads = pads.into_iter().flat_map(|p| {
+        [
+            &p.up, &p.down, &p.left, &p.right, &p.a, &p.b, &p.select, &p.start,
+        ]
+    });
+    let devices = &cfg.device_keys;
+    pads.chain(system)
+        .chain(&devices.power_pad)
+        .chain([&devices.microphone])
+        .any(|other| parse_keycode(other) == Some(key))
+}
+
+/// The keys that restart a race and turn its ghost off, as the windows show them: `None`
+/// for one that has yielded ([`KeyBindings::from_config`]).
+#[must_use]
+pub fn race_keys(cfg: &InputConfig) -> [Option<&str>; 2] {
+    let ours = SystemBindings::default();
+    let shown = |name: &'_ str, default: &str| name != default || !in_use(cfg, name);
+    let keys = &cfg.system;
+    [
+        Some(keys.race_restart.as_str()).filter(|k| shown(k, &ours.race_restart)),
+        Some(keys.race_ghost_off.as_str()).filter(|k| shown(k, &ours.race_ghost_off)),
+    ]
+}
+
 impl KeyBindings {
     /// Build from a parsed [`InputConfig`]. Bindings whose string doesn't
     /// match a known [`KeyCode`] are silently dropped (a `eprintln!` warns
@@ -277,27 +359,20 @@ impl KeyBindings {
         // in use for something already it stays that, and the race has the window's
         // buttons, or the key it is given in the settings.
         let ours = SystemBindings::default();
+        let keys = &cfg.system;
         for (name, default, action) in [
             (
-                &cfg.system.race_restart,
+                &keys.race_restart,
                 &ours.race_restart,
                 SysAction::RaceRestart,
             ),
             (
-                &cfg.system.race_ghost_off,
+                &keys.race_ghost_off,
                 &ours.race_ghost_off,
                 SysAction::RaceGhostOff,
             ),
         ] {
-            let taken = parse_keycode(name).is_some_and(|key| {
-                [&player1, &player2, &player3, &player4]
-                    .iter()
-                    .any(|pad| pad.contains_key(&key))
-                    || system.contains_key(&key)
-                    || devices.power_pad.contains(&Some(key))
-                    || devices.microphone == Some(key)
-            });
-            if name != default || !taken {
+            if name != default || !in_use(cfg, name) {
                 try_bind(&mut system, name, action);
             }
         }
@@ -1782,6 +1857,7 @@ mod tests {
         cfg.player2.a = "BracketRight".into();
         assert_eq!(bound(&cfg, left), Some(SysAction::SaveState));
         assert_eq!(bound(&cfg, right), None, "a button, and nothing else");
+        assert_eq!(race_keys(&cfg), [None, None], "and the windows say so");
         let mut cfg = InputConfig::default();
         cfg.device_keys.microphone = "BracketLeft".into();
         cfg.device_keys.power_pad[3] = "BracketRight".into();
@@ -1791,6 +1867,10 @@ mod tests {
             bound(&cfg, KeyCode::Semicolon),
             Some(SysAction::RaceRestart)
         );
+        assert_eq!(race_keys(&cfg), [Some("Semicolon"), None]);
+        let cfg = InputConfig::default();
+        let ours = [Some("BracketLeft"), Some("BracketRight")];
+        assert_eq!(race_keys(&cfg), ours);
     }
 
     #[test]

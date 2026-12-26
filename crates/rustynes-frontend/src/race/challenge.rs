@@ -80,7 +80,7 @@ use rustynes_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::map::{check_goal, check_goal_reads, check_limit, parse_sha256};
+use super::map::{check_goal, check_goal_reads, check_limit, later_format, parse_sha256};
 use super::record::{RunOf, state_hash};
 
 /// The longest run when a challenge does not say: ten minutes at 60 Hz.
@@ -88,7 +88,9 @@ pub const DEFAULT_LIMIT_FRAMES: u32 = 36_000;
 /// The largest challenge file read. A seed challenge is a few hundred bytes; a
 /// save state in hex is the bulk of the other kind.
 pub const MAX_CHALLENGE_BYTES: u64 = 16 * 1024 * 1024;
-const CHALLENGE_FORMAT: u32 = 1;
+/// The newest format read. A file that names its machine is of format 2 (v3.8.2), and any
+/// other is written as format 1, which every version reads.
+const CHALLENGE_FORMAT: u32 = 2;
 
 /// What a replay says that the player gave up.
 pub const NOT_WANTED: &str = "Cancelled";
@@ -268,8 +270,10 @@ impl Challenge {
             },
             StartPoint::SaveState(state) => ChallengeStart::State(state.clone()),
         };
-        // The service has none without a goal.
-        if not_for_a_challenge(&movie.options).is_some() || (of.id.is_some() && goal.is_none()) {
+        // The service has none without a goal, and none that starts from a state.
+        let not_the_services =
+            of.id.is_some() && (goal.is_none() || movie.start != StartPoint::PowerOn);
+        if not_for_a_challenge(&movie.options).is_some() || not_the_services {
             return None;
         }
         let machine = of.id.is_none().then(|| {
@@ -303,12 +307,22 @@ impl Challenge {
         if text.len() as u64 > MAX_CHALLENGE_BYTES {
             return Err("the challenge is too large".to_string());
         }
-        let raw: RawChallenge = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        if raw.format != CHALLENGE_FORMAT {
-            return Err(format!(
-                "challenge format {} is not supported (this version reads {CHALLENGE_FORMAT})",
-                raw.format
-            ));
+        let later = |format: i64| {
+            format!(
+                "challenge format {format} is not supported (this version reads 1 to \
+                 {CHALLENGE_FORMAT})"
+            )
+        };
+        // The number is looked for apart only in a file that does not read: a state makes
+        // the text millions of digits long.
+        let raw: RawChallenge = toml::from_str(text).map_err(|e| {
+            later_format(text, CHALLENGE_FORMAT).map_or_else(|| e.message().to_string(), later)
+        })?;
+        if !(1..=CHALLENGE_FORMAT).contains(&raw.format) {
+            return Err(later(raw.format.into()));
+        }
+        if raw.format == 1 && raw.machine.is_some() {
+            return Err("machine needs format = 2".to_string());
         }
         if let Some(id) = &raw.id
             && !valid_id(id)
@@ -412,7 +426,7 @@ impl Challenge {
             ChallengeStart::State(b) => state = Some(hex::encode(b)),
         }
         toml::to_string(&RawChallenge {
-            format: CHALLENGE_FORMAT,
+            format: if self.machine.is_some() { 2 } else { 1 },
             id: self.id.clone(),
             rom_sha256: hex::encode(self.rom_sha256),
             epoch: self.epoch,
@@ -862,7 +876,17 @@ mod tests {
     fn a_bad_challenge_file_is_refused_with_its_reason() {
         let good = seed_challenge().to_toml();
         for (from, to, why) in [
-            ("format = 1", "format = 9", "format 9"),
+            ("format = 1", "format = 3", "format 3 is not supported"),
+            (
+                "format = 1",
+                "format = 3\nnew = 1",
+                "format 3 is not supported",
+            ),
+            (
+                "format = 1",
+                "format = 1\nmachine = \"00\"",
+                "needs format = 2",
+            ),
             ("r-ABCD2345", "../../etc", "id is malformed"),
             ("0000000000001234", "1234", "16 hex"),
             ("0xH0015=1", "junk", "does not parse"),
@@ -873,7 +897,7 @@ mod tests {
             ("format = 1", "format = 1\nextra = 1", "unknown field"),
             (
                 "format = 1",
-                "format = 1\nmachine = \"00\"",
+                "format = 2\nmachine = \"00\"",
                 "stock machine",
             ),
         ] {
@@ -891,6 +915,19 @@ mod tests {
         let c = c.on_this_machine(&rom).expect("loads");
         assert_eq!(Challenge::from_toml(&c.to_toml()), Ok(c.clone()));
         (rom, c)
+    }
+
+    /// A file says format 2 when it has what format 1 has not, and only then.
+    #[test]
+    fn a_challenge_has_the_lowest_format_it_can() {
+        let (_, c) = on_a_machine();
+        assert!(c.to_toml().starts_with("format = 2\n"));
+        let mut plain = c;
+        plain.machine = None;
+        let text = plain.to_toml();
+        assert!(text.starts_with("format = 1\n"));
+        let newer = text.replacen("format = 1", "format = 2", 1);
+        assert_eq!(Challenge::from_toml(&newer), Ok(plain), "it may do without");
     }
 
     /// The service's challenges are run on the stock machine, and one that names another
