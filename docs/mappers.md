@@ -415,7 +415,8 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     save passes through states that are not whole. A game closed with the motor
     still on never comes to either, so a host asks
     `Nes::take_last_disk_save_refusal` then (v3.8.2), which counts a write left half
-    done. The report is no part of a save state, so a state that fails to load
+    done. A session that begins (a movie, netplay) asks the same way, for it cuts
+    such a write off. The report is no part of a save state, so a state that fails to load
     leaves it, and run-ahead carries it around the frames it takes back
     (`DiskRefusal`).
     A save file that is there and cannot be read (v3.8.2: no permission, an I/O

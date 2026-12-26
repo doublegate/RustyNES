@@ -230,6 +230,9 @@ pub struct NetplayUi {
     /// captured at connect for the handshake + session
     /// ([`SessionIdentity::of`]). The peer must announce an identical one.
     identity: SessionIdentity,
+    /// v3.8.2 — the game as the session that has just begun found it, until the
+    /// app takes it ([`Self::take_before_session`]).
+    before_session: Option<crate::emu::BeforeSession>,
     /// When the session last confirmed a new frame (v3.2.0 peer liveness):
     /// five seconds of stall past it ends the session with a reason.
     last_peer_activity: std::time::Instant,
@@ -273,6 +276,7 @@ impl Default for NetplayUi {
             state: NetplayState::Idle,
             is_host: false,
             identity: SessionIdentity::new([0u8; 32], [0u8; 32]),
+            before_session: None,
             last_peer_activity: std::time::Instant::now(),
             last_confirmed_tracker: 0,
             status: NetplayStatus::default(),
@@ -663,6 +667,15 @@ impl NetplayUi {
         }
     }
 
+    /// v3.8.2 — the game as it was when a session began inside the last
+    /// [`Self::tick`], once: from then on the console is the session's, and its
+    /// saves are not the player's (`EmuCore::release_battery_for_session`).
+    /// `None` after every other tick.
+    #[must_use = "the player's save is still bound to the session's console"]
+    pub const fn take_before_session(&mut self) -> Option<crate::emu::BeforeSession> {
+        self.before_session.take()
+    }
+
     /// Drive the handshake one tick. On `Synced` promote the connection into a
     /// [`RollbackSession`]; on `Disconnected` map the reason to an error.
     fn tick_connecting(&mut self, nes: &mut Nes) -> NetplayTick {
@@ -732,6 +745,7 @@ impl NetplayUi {
         // not the RAM, so the difference would surface only once the game read
         // its save (CodeRabbit on #561). The app keeps that cleared RAM off the
         // `.sav` (`EmuCore::release_battery_for_session`).
+        self.before_session = Some(crate::emu::BeforeSession::of(nes));
         rustynes_core::power_on_for_movie(nes);
         let mut session = RollbackSession::new(self.config, transport, self.identity);
         if self.desync_forensics {

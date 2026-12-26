@@ -8952,8 +8952,6 @@ impl App {
                 return;
             }
         }
-        // v3.8.2: the session may begin inside this tick.
-        let before = connecting.then(|| emu.before_session());
         let Some(nes) = emu.nes.as_mut() else {
             return;
         };
@@ -8961,9 +8959,9 @@ impl App {
         // never applies under netplay.
         crate::emu::force_stock_timing(nes);
         let tick = self.netplay.tick(nes, local);
-        if let Some(before) = before
-            && self.netplay.phase() == crate::netplay_ui::NetplayPhase::InGame
-        {
+        // v3.8.2: the game as it was just before that power-on, taken there and not
+        // before every tick: on a disk it is a snapshot of the whole console.
+        if let Some(before) = self.netplay.take_before_session() {
             emu.release_battery_for_session(before);
         }
         let Some(nes) = emu.nes.as_mut() else {
@@ -15518,7 +15516,7 @@ mod tests {
             (
                 "produce_one_frame_netplay",
                 "if !emu.flush_battery_now() {",
-                "emu.release_battery_for_session(",
+                "if let Some(before) = self.netplay.take_before_session() {",
             ),
             (
                 "produce_one_frame_browser_netplay",

@@ -1082,6 +1082,9 @@ struct DiskHeld {
     /// The console with the disk in it: the core has no way to put an image
     /// into a running console, but a snapshot carries it.
     console: Vec<u8>,
+    /// A write of the game's that the session cut off, until the host is told
+    /// ([`NesController::disk_save_refusal`]).
+    lost: Option<&'static str>,
 }
 
 /// Mutable state behind the controller's lock.
@@ -1241,14 +1244,21 @@ impl NesController {
 
     /// v3.8.2 — what [`Inner::disk_held`] should hold for the current game: its
     /// disk as it stands, or `None` for a game without one.
-    fn held_disk(g: &Inner) -> Option<DiskHeld> {
+    ///
+    /// Changes nothing: the session may yet be refused, and then a write under way
+    /// is not lost. So the refusal is asked for, and put back as if it had not been.
+    fn held_disk(g: &mut Inner) -> Option<DiskHeld> {
         (g.nes.disk_side_count() != 0).then(|| {
             let mut console = Vec::new();
             g.nes.snapshot_core_into_slim(&mut console);
+            let told = g.nes.disk_refusal();
+            let lost = g.nes.take_last_disk_save_refusal();
+            g.nes.set_disk_refusal(told);
             DiskHeld {
                 image: g.nes.disk_image_bytes(),
                 dirty: g.nes.disk_is_dirty(),
                 console,
+                lost,
             }
         })
     }
@@ -2015,7 +2025,8 @@ impl NesController {
     /// counts too; the drive says that by itself only once its motor stops.
     ///
     /// While a movie or netplay has the console its writes are not the player's
-    /// (`Inner::disk_held`), and nothing is told.
+    /// (`Inner::disk_held`), and nothing is told of them; only of one of the
+    /// player's that the session cut off as it began.
     pub fn disk_save_refusal(&self, closing: bool) -> Option<String> {
         let mut g = self.lock();
         let why = if closing {
@@ -2023,7 +2034,12 @@ impl NesController {
         } else {
             g.nes.take_disk_save_refusal()
         };
-        why.filter(|_| g.disk_held.is_none()).map(str::to_owned)
+        let why = match &mut g.disk_held {
+            Some(held) => held.lost.take(),
+            None => why,
+        };
+        drop(g);
+        why.map(str::to_owned)
     }
 
     /// v3.2.0 — boot the host's SAVED copy of the loaded FDS disk (the
@@ -2323,7 +2339,7 @@ impl NesController {
         // v2.9.0 — held only if the seek succeeds: a refused seek (another
         // ROM, a bad start state) leaves the console, and saving, unchanged.
         let before = g.battery_held.is_none().then(|| Self::held_battery(&g));
-        let disk_before = g.disk_held.is_none().then(|| Self::held_disk(&g));
+        let disk_before = g.disk_held.is_none().then(|| Self::held_disk(&mut g));
         // v2.9.8 — the player's options, kept to restore when playback ends
         // (an earlier movie's saved ones win: they are the player's).
         let player_options = g
@@ -4336,13 +4352,10 @@ mod tests {
         assert_eq!(ctrl.battery_ram()[0x10], 0x78, "what is saved now is kept");
     }
 
-    /// v3.8.2: the disk is an FDS game's save, and a movie's writes to it are
-    /// not the player's. Before, `disk_is_dirty` answered for the movie's disk
-    /// and the app stored it over the player's file.
-    #[test]
-    fn a_movie_does_not_reach_the_disk_save() {
-        // Disk I/O on, the drive in write mode with the motor on, then $AB to
-        // the write register for ever: every byte stored marks the disk dirty.
+    /// A disk game that writes for ever, and its BIOS: disk I/O on, the drive in
+    /// write mode with the motor on, then $AB to the write register again and
+    /// again. Every byte stored marks the disk dirty.
+    fn disk_writing_game() -> (Arc<NesController>, Vec<u8>) {
         let mut bios = synthetic_fds_bios();
         bios[..18].copy_from_slice(&[
             0xA9, 0x01, 0x8D, 0x23, 0x40, // LDA #$01; STA $4023
@@ -4356,26 +4369,92 @@ mod tests {
             DEFAULT_SAMPLE_RATE,
         )
         .expect("disk loads");
-        let write = || {
-            for _ in 0..600 {
-                if ctrl.lock().nes.disk_is_dirty() {
-                    return;
-                }
-                ctrl.step_frame();
+        (ctrl, bios)
+    }
+
+    /// A session's disk: one with another last byte, and written to.
+    fn put_other_disk_in(ctrl: &NesController, bios: &[u8]) {
+        let mut other = synthetic_fds_disk(1);
+        *other.last_mut().expect("disk") = 0x5A;
+        let mut theirs = Nes::from_disk(&other, bios).expect("disk");
+        theirs.set_rom_identity(*ctrl.lock().nes.rom_sha256());
+        ctrl.lock().nes.restore(&theirs.snapshot()).expect("state");
+        run_until_disk_dirty(ctrl);
+    }
+
+    fn run_until_disk_dirty(ctrl: &NesController) {
+        for _ in 0..600 {
+            if ctrl.lock().nes.disk_is_dirty() {
+                return;
             }
-            panic!("fixture: the BIOS never wrote");
-        };
+            ctrl.step_frame();
+        }
+        panic!("fixture: the BIOS never wrote");
+    }
+
+    /// v3.8.2 (review on #838): a disk write the host had not stored when a movie
+    /// began is stored from the player's disk during the movie, or is still due
+    /// after it. Neither way is it lost, and neither way is it stored twice.
+    #[test]
+    fn a_disk_write_not_yet_stored_survives_a_movie() {
+        for stored_during in [false, true] {
+            let (ctrl, bios) = disk_writing_game();
+            run_until_disk_dirty(&ctrl);
+            let players = ctrl.disk_image_bytes();
+            assert!(players != synthetic_fds_disk(1), "fixture: written to");
+
+            ctrl.movie_record_from_power_on();
+            put_other_disk_in(&ctrl, &bios); // the movie writes too
+            assert!(ctrl.lock().nes.disk_image_bytes() != players, "fixture");
+            assert!(ctrl.disk_is_dirty(), "still due");
+            if stored_during {
+                assert!(ctrl.disk_image_bytes() == players);
+                ctrl.clear_disk_dirty();
+                assert!(!ctrl.disk_is_dirty());
+            }
+            let _ = ctrl.movie_stop_recording();
+            ctrl.power_cycle();
+            assert_eq!(ctrl.disk_is_dirty(), !stored_during);
+            assert!(ctrl.lock().nes.disk_image_bytes() == players);
+        }
+    }
+
+    /// v3.8.2 (review on #838): a write of the game's that a movie cuts off is
+    /// told, once; the desktop logs it as the session begins.
+    #[test]
+    fn a_disk_write_cut_off_by_a_movie_is_told() {
+        // A refused movie cuts nothing off, and what is still to be told stays so.
+        let other = NesController::new(battery_nrom(true), DEFAULT_SAMPLE_RATE).expect("load");
+        other.movie_record_from_power_on();
+        let foreign = other.movie_stop_recording();
+        let (ctrl, _) = disk_writing_game();
+        run_until_disk_dirty(&ctrl);
+        assert!(ctrl.movie_play(foreign).is_err(), "a movie for another ROM");
+        assert_eq!(ctrl.disk_save_refusal(false), None, "the drive still turns");
+        assert!(
+            ctrl.disk_save_refusal(true).is_some(),
+            "were it closed here"
+        );
+
+        let (ctrl, _) = disk_writing_game();
+        run_until_disk_dirty(&ctrl);
+        ctrl.movie_record_from_power_on();
+        assert!(ctrl.disk_save_refusal(false).is_some());
+        assert_eq!(ctrl.disk_save_refusal(true), None, "told once");
+    }
+
+    /// v3.8.2: the disk is an FDS game's save, and a movie's writes to it are
+    /// not the player's. Before, `disk_is_dirty` answered for the movie's disk
+    /// and the app stored it over the player's file.
+    #[test]
+    fn a_movie_does_not_reach_the_disk_save() {
+        let (ctrl, bios) = disk_writing_game();
+        let write = || run_until_disk_dirty(&ctrl);
         let players = ctrl.disk_image_bytes();
         assert!(!ctrl.disk_is_dirty());
 
         ctrl.movie_record_from_power_on();
-        // The movie's disk: one with another last byte, and written to.
-        let mut other = synthetic_fds_disk(1);
-        *other.last_mut().expect("disk") = 0x5A;
-        let mut theirs = Nes::from_disk(&other, &bios).expect("disk");
-        theirs.set_rom_identity(*ctrl.lock().nes.rom_sha256());
-        ctrl.lock().nes.restore(&theirs.snapshot()).expect("state");
-        write();
+        put_other_disk_in(&ctrl, &bios);
         // Not `assert_eq!` on a disk: a failure would print all of it.
         assert!(ctrl.lock().nes.disk_image_bytes() != players, "fixture");
         assert!(!ctrl.disk_is_dirty(), "nothing of the player's to store");

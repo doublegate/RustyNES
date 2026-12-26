@@ -1246,6 +1246,30 @@ pub struct BeforeSession {
     lost: Option<&'static str>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl BeforeSession {
+    /// Taken of `nes` the moment before it becomes the session's. Changes nothing.
+    /// Costs a whole snapshot for a game on a disk, so once a session and not once
+    /// a frame.
+    pub(crate) fn of(nes: &mut Nes) -> Self {
+        if nes.disk_side_count() == 0 {
+            return Self::default();
+        }
+        // There is no way to put another disk image into a running console,
+        // but a snapshot carries it.
+        let mut disk = Vec::new();
+        nes.snapshot_core_into_slim(&mut disk);
+        // Asked, and put back as if it had not been.
+        let told = nes.disk_refusal();
+        let lost = nes.take_last_disk_save_refusal();
+        nes.set_disk_refusal(told);
+        Self {
+            disk: Some(disk),
+            lost,
+        }
+    }
+}
+
 /// v3.8.2 — the player's save while a session has the console: the bindings
 /// [`EmuCore::release_battery_for_session`] took off it, and what they held.
 /// The battery's bytes are its policy's baseline, since a session starts only
@@ -1771,7 +1795,6 @@ impl EmuCore {
             web_battery: crate::web_battery::WebBattery::new(),
             #[cfg(not(target_arch = "wasm32"))]
             save_let_go: None,
-            #[cfg(not(target_arch = "wasm32"))]
             #[cfg(feature = "scripting")]
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
@@ -3479,18 +3502,7 @@ impl EmuCore {
         if self.fds_save.is_some()
             && let Some(nes) = self.nes.as_mut()
         {
-            // There is no way to put another disk image into a running console,
-            // but a snapshot carries it.
-            let mut disk = Vec::new();
-            nes.snapshot_core_into_slim(&mut disk);
-            // Asked, and put back as if it had not been.
-            let told = nes.disk_refusal();
-            let lost = nes.take_last_disk_save_refusal();
-            nes.set_disk_refusal(told);
-            return BeforeSession {
-                disk: Some(disk),
-                lost,
-            };
+            return BeforeSession::of(nes);
         }
         BeforeSession::default()
     }
@@ -6330,6 +6342,75 @@ pub(crate) mod tests {
                 assert_eq!(last(&std::fs::read(&path).unwrap()), 3, "{attempt}");
             }
         }
+    }
+
+    /// v3.8.2 (review on #838): netplay powers the console on inside the tick that
+    /// completes the handshake, and hands over the game as it was right then: once,
+    /// and not on any connecting tick before it, for each would cost a snapshot.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_netplay_session_hands_over_the_game_it_begins_on() {
+        use crate::netplay_ui::{NetplayPhase, NetplayUi};
+        use rustynes_core::Buttons;
+        use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+
+        let boot = || Nes::from_disk(&synthetic_fds_disk(), &disk_writing_fds_bios()).unwrap();
+        // The game's progress `n`, written to its disk.
+        let progress = |live: &mut Nes, n: u8| {
+            let mut disk = synthetic_fds_disk();
+            *disk.last_mut().unwrap() = n;
+            let mut nes = Nes::from_disk(&disk, &disk_writing_fds_bios()).unwrap();
+            nes.set_rom_identity(*live.rom_sha256());
+            live.restore(&nes.snapshot()).unwrap();
+            run_until_disk_dirty(live);
+        };
+        let identity = rustynes_netplay::SessionIdentity::of(&boot());
+        let probe = UdpSocket::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let address = probe.local_addr().unwrap();
+        drop(probe);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = EmuCore::new();
+        let nes = boot();
+        let pristine = *nes.rom_sha256();
+        core.set_nes(nes);
+        core.bind_fds_save(Some(pristine), Some(dir.path()));
+        let mut host = NetplayUi::default();
+        host.start_host(address.port(), 2, identity);
+        for n in 1..=3 {
+            // More than the app allows: whatever changes while it waits counts.
+            progress(core.nes.as_mut().unwrap(), n);
+            assert!(core.flush_battery_now());
+            host.tick(core.nes.as_mut().unwrap(), Buttons::empty());
+            assert_eq!(host.phase(), NetplayPhase::Connecting);
+            assert!(host.take_before_session().is_none(), "no session yet");
+        }
+
+        let mut guest = NetplayUi::default();
+        guest.start_join(address, identity);
+        let mut theirs = boot();
+        let before = (0..500)
+            .find_map(|_| {
+                guest.tick(&mut theirs, Buttons::empty());
+                host.tick(core.nes.as_mut().unwrap(), Buttons::empty());
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                let before = host.take_before_session();
+                assert_eq!(before.is_some(), host.phase() == NetplayPhase::InGame);
+                before
+            })
+            .expect("the session began");
+        host.tick(core.nes.as_mut().unwrap(), Buttons::empty());
+        assert!(host.take_before_session().is_none(), "once");
+        assert!(before.lost.is_some(), "the write that the power-on cut off");
+        core.release_battery_for_session(before);
+
+        // The session's own writes, which the Power Cycle after it takes away.
+        progress(core.nes.as_mut().unwrap(), 9);
+        assert!(core.fds_due_write(true).is_none(), "not the player's");
+        host.leave();
+        core.power_cycle_console(false);
+        let disk = core.nes.as_ref().unwrap().disk_image_bytes();
+        assert_eq!(*disk.last().unwrap(), 3);
     }
 
     /// v3.8.2 (review on #838): a write under way when a session is refused is not
