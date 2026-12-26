@@ -2097,8 +2097,9 @@ impl HdCompositor {
                 // block. Transparent texels (alpha 0) leave the upscaled base.
                 let img_w = img.width as usize;
                 let img_h = img.height as usize;
-                let src_tx = rule.x as usize + usize::from(rec.offset_x) * scale;
-                let src_ty = rule.y as usize + usize::from(rec.offset_y) * scale;
+                let Some((src_tx, src_ty)) = texel_corner(rule, &rec, scale) else {
+                    continue;
+                };
                 for sub_y in 0..scale {
                     let sy = src_ty + sub_y;
                     let dy = (y - ov_top) * scale + sub_y;
@@ -2257,8 +2258,9 @@ impl HdCompositor {
                     };
                     let img_w = img.width as usize;
                     let img_h = img.height as usize;
-                    let src_tx = rule.x as usize + usize::from(rec.offset_x) * scale;
-                    let src_ty = rule.y as usize + usize::from(rec.offset_y) * scale;
+                    let Some((src_tx, src_ty)) = texel_corner(rule, &rec, scale) else {
+                        continue;
+                    };
                     let otx = tx as usize - ov_left;
                     let oty = ty as usize - ov_top;
                     for sub_y in 0..scale {
@@ -2425,8 +2427,9 @@ impl HdCompositor {
             return false;
         };
         let (width, height) = (img.width as usize, img.height as usize);
-        let left = rule.x as usize + usize::from(rec.offset_x) * scale;
-        let top = rule.y as usize + usize::from(rec.offset_y) * scale;
+        let Some((left, top)) = texel_corner(rule, rec, scale) else {
+            return false;
+        };
         (top..(top + scale).min(height)).any(|y| {
             (left..(left + scale).min(width)).any(|x| img.rgba[(y * width + x) * 4 + 3] != 0)
         })
@@ -2492,6 +2495,24 @@ impl HdCompositor {
             );
         }
     }
+}
+
+/// The texel of `rule`'s image that the pixel `rec` begins at, or `None` where the
+/// `scale` by `scale` block from there would pass the end of a `u32`: no image
+/// reaches there, and a 32-bit `usize` would wrap round to texels at its start.
+fn texel_corner(rule: &TileRule, rec: &HdTileSource, scale: usize) -> Option<(usize, usize)> {
+    texel_corner_at((rule.x, rule.y), rec, scale)
+}
+
+/// [`texel_corner`] for a rule placed at `(x, y)`.
+fn texel_corner_at((x, y): (u32, u32), rec: &HdTileSource, scale: usize) -> Option<(usize, usize)> {
+    let scale = u32::try_from(scale).ok()?;
+    let start = |at: u32, offset: u8| {
+        let start = at.checked_add(u32::from(offset).checked_mul(scale)?)?;
+        start.checked_add(scale)?;
+        usize::try_from(start).ok()
+    };
+    Some((start(x, rec.offset_x)?, start(y, rec.offset_y)?))
 }
 
 /// Alpha-blit one background region into `out`.
@@ -2745,6 +2766,25 @@ mod tests {
                 .unwrap();
         }
         out
+    }
+
+    /// A tile rule's place in its image comes from the pack's text and may be any
+    /// `u32`. One so far out that the block of texels ends past `u32::MAX` draws
+    /// nothing, on a 32-bit phone as on a 64-bit desktop.
+    #[test]
+    fn a_tile_placed_past_the_end_of_the_numbers_draws_nothing() {
+        let rec = HdTileSource {
+            offset_x: 7,
+            offset_y: 1,
+            ..Default::default()
+        };
+        let at = |x, y| texel_corner_at((x, y), &rec, 4);
+        assert_eq!(at(0, 0), Some((28, 4)));
+        let last = u32::MAX - 32;
+        assert_eq!(at(last, 0), Some((last as usize + 28, 4)));
+        assert_eq!(at(last + 1, 0), None);
+        assert_eq!(at(u32::MAX, 0), None);
+        assert_eq!(at(0, u32::MAX), None);
     }
 
     /// SEC-01: the decode buffer was sized from the header with no bound, so a

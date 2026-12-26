@@ -11525,7 +11525,7 @@ impl App {
                 self.emu.lock().bind_fds_save(Some(boot.pristine), dir);
                 self.finish_start_nes(boot.nes, sample_rate, event_loop);
                 if let Some(notice) = boot.notice {
-                    self.ui.set_status(StatusMessage::error(notice));
+                    self.ui.add_status(StatusMessage::error(notice));
                 }
                 return;
             }
@@ -11806,7 +11806,7 @@ impl App {
         configure_console(&self.config, &mut nes);
         if let Some(notice) = self.install_rhythm_rom(&mut nes) {
             self.ui
-                .set_status(crate::ui_shell::StatusMessage::info(notice));
+                .add_status(crate::ui_shell::StatusMessage::info(notice));
         }
         // A cabinet's consoles carry no cheats, as on the menu load path.
         #[cfg(not(target_arch = "wasm32"))]
@@ -11866,7 +11866,7 @@ impl App {
         self.install_nes_wasm(nes);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(notice) = battery_notice {
-            self.ui.set_status(StatusMessage::error(notice));
+            self.ui.add_status(StatusMessage::error(notice));
         }
         // v1.6.0 "Studio" A2 — a fresh ROM here invalidates any prior TAStudio
         // session (it anchored on the previous `Nes`).
@@ -14811,6 +14811,15 @@ mod tests {
             .and_then(|s| s.split("\n    }\n").next())
             .expect("there");
         assert!(ready.contains(".set_status(self.unread_config_notice().unwrap_or(hint));"));
+        // Nor what a game given on the command line says as it starts.
+        for start in ["\n    fn start_nes(", "\n    fn finish_start_nes("] {
+            let body = include_str!("app.rs")
+                .split(start)
+                .nth(1)
+                .and_then(|s| s.split("\n    }\n").next())
+                .expect("there");
+            assert!(body.contains(".add_status(") && !body.contains(".set_status("));
+        }
     }
 
     /// v3.8.2 (S4.1) — the window thread's half of a breakpoint: the emulation

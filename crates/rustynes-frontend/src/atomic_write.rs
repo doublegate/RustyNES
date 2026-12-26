@@ -582,7 +582,9 @@ pub fn set_aside(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
             }
             Err(e) => return Err(e),
             Ok(meta)
-                if meta.is_file() && std::fs::read(&aside).is_ok_and(|kept| kept == contents) =>
+                if meta.is_file()
+                    && meta.len() == contents.len() as u64
+                    && std::fs::read(&aside).is_ok_and(|kept| kept == contents) =>
             {
                 return Ok(aside);
             }
