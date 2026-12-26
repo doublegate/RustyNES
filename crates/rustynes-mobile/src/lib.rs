@@ -406,8 +406,10 @@ pub struct NpStatus {
     pub is_host: bool,
     /// Number of players in the session (2 for the direct-IP path).
     pub num_players: u8,
-    /// Smoothed round-trip ping in ms (`InGame`/`Connecting` once measured), or
-    /// `None` before the first RTT sample.
+    /// Always `None`: the protocol has nothing to measure a round trip with
+    /// (`T-NETPLAY-PING`), and the figure given while connecting until v3.8.1 was
+    /// not one. Kept so that the apps, which show it only when it is there, need no
+    /// change when it can be filled in.
     pub ping_ms: Option<u32>,
     /// The frame the session is producing next (`InGame` only; 0 otherwise).
     pub current_frame: u64,
@@ -3114,11 +3116,11 @@ impl NesController {
                 detail: nat_phase_detail(&nat.phase()),
                 relayed: false,
             },
-            Some(NetplaySession::Connecting(conn, is_host)) => NpStatus {
+            Some(NetplaySession::Connecting(_, is_host)) => NpStatus {
                 phase: NpPhase::Connecting,
                 is_host: *is_host,
                 num_players: 2,
-                ping_ms: conn.ping_ms(),
+                ping_ms: None,
                 current_frame: 0,
                 confirmed_frame: None,
                 stalled: g.netplay_last_stalled,
@@ -3808,8 +3810,7 @@ fn np_tick_negotiating(g: &mut Inner, mut nat: NatConnect, is_host: bool) -> NpT
 /// timeout / rom-mismatch records an error and leaves `netplay = None`. Called
 /// holding the lock, having `take()`n the session out.
 fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool) -> NpTick {
-    // No session yet, so our own frame advantage is 0.
-    match conn.pump(0) {
+    match conn.pump() {
         ConnectionState::Connecting => {
             g.netplay = Some(NetplaySession::Connecting(Box::new(conn), is_host));
             NpTick::STALLED

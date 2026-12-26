@@ -1,5 +1,5 @@
 //! Stage 2: a real UDP [`Transport`] plus the direct host/join connection
-//! layer (handshake, ping/RTT, frame-advantage estimation).
+//! layer (handshake, liveness).
 //!
 //! # What this adds over Stage 1
 //!
@@ -25,9 +25,10 @@
 //!   host's `IP:port` via [`connect`](NetplayConnection::connect); the host can
 //!   instead [`host`](NetplayConnection::host) WITHOUT a known remote and
 //!   **adopt** the joiner's address from the first valid `Sync`.
-//! - Ping / RTT + frame-advantage measurement (a lightweight `Quality`
-//!   ping/pong), so Stage 3 / the session can size the input delay and drive
-//!   time-sync.
+//! - A periodic `Quality` message as a sign of life. (Until v3.8.2 this layer also
+//!   gave a "ping" from it, the time from sending ours to the arrival of the peer's
+//!   next. Nothing answers a `Quality`, so that was not a round trip, and a match
+//!   began before the first was sent.)
 //!
 //! # Determinism boundary
 //!
@@ -581,7 +582,7 @@ pub enum PeerLink {
 }
 
 /// A direct host/join netplay connection: owns a [`UdpTransport`], performs the
-/// [`NetMessage::Sync`] handshake, and measures ping / frame advantage.
+/// [`NetMessage::Sync`] handshake, and watches that the peer is there.
 ///
 /// # Lifecycle
 ///
@@ -592,7 +593,7 @@ pub enum PeerLink {
 ///    connection starts [`ConnectionState::Connecting`].
 /// 2. The caller [`pump`](NetplayConnection::pump)s periodically (e.g. once
 ///    per frame). `pump` re-sends `Sync` until the peer's matching `Sync`
-///    arrives, and emits periodic `Quality` pings for RTT / frame-advantage.
+///    arrives, and emits periodic `Quality` keep-alives.
 /// 3. Once both sides confirm, the state becomes [`ConnectionState::Synced`].
 /// 4. The caller then takes the [`UdpTransport`] (via
 ///    [`into_transport`](NetplayConnection::into_transport)) and hands it to a
@@ -628,10 +629,6 @@ pub struct NetplayConnection {
     sync_resend_interval: Duration,
     last_ping_sent: Instant,
     ping_interval: Duration,
-    /// Outstanding ping send time, if a ping is in flight awaiting its pong.
-    ping_in_flight: Option<Instant>,
-    /// Exponentially-smoothed round-trip estimate, milliseconds.
-    smoothed_ping_ms: Option<f64>,
     /// When we last received *any* datagram from the peer. Drives the graded
     /// [`PeerLink`] liveness signal and the [`DisconnectReason::PeerTimeout`]
     /// terminal state once [`Synced`](ConnectionState::Synced).
@@ -641,9 +638,6 @@ pub struct NetplayConnection {
     /// Silence after which a synced peer is torn down with
     /// [`DisconnectReason::PeerTimeout`].
     peer_disconnect_timeout: Duration,
-    /// The peer's most recently reported frame advantage (its local frame
-    /// minus its last-confirmed remote frame).
-    remote_frame_advantage: i32,
 }
 
 impl NetplayConnection {
@@ -662,8 +656,6 @@ impl NetplayConnection {
     /// torn down with [`DisconnectReason::PeerTimeout`]. Matches the multi-second
     /// grace window GGPO/Parsec use.
     const DEFAULT_PEER_DISCONNECT: Duration = Duration::from_secs(5);
-    /// Smoothing factor for the RTT estimate (new sample weight).
-    const PING_SMOOTHING: f64 = 0.2;
 
     /// Bind `local`, fix `remote`, send the opening `Sync`, and return a
     /// connection in [`ConnectionState::Connecting`]. Drive it to
@@ -733,12 +725,9 @@ impl NetplayConnection {
             sync_resend_interval: Self::DEFAULT_SYNC_RESEND,
             last_ping_sent: now,
             ping_interval: Self::DEFAULT_PING_INTERVAL,
-            ping_in_flight: None,
-            smoothed_ping_ms: None,
             last_recv: now,
             peer_interrupt_timeout: Self::DEFAULT_PEER_INTERRUPT,
             peer_disconnect_timeout: Self::DEFAULT_PEER_DISCONNECT,
-            remote_frame_advantage: 0,
         }
     }
 
@@ -807,27 +796,6 @@ impl NetplayConnection {
     #[must_use]
     pub const fn is_synced(&self) -> bool {
         matches!(self.state, ConnectionState::Synced)
-    }
-
-    /// The smoothed round-trip ping in whole milliseconds, once at least one
-    /// ping/pong has completed. `None` before the first RTT sample.
-    #[must_use]
-    pub fn ping_ms(&self) -> Option<u32> {
-        self.smoothed_ping_ms.map(|p| {
-            // Clamped into `[0, u32::MAX]` first, so the cast neither truncates
-            // nor loses a sign.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let ms = p.round().clamp(0.0, f64::from(u32::MAX)) as u32;
-            ms
-        })
-    }
-
-    /// The peer's most recently reported frame advantage (how many frames ahead
-    /// of its last-confirmed remote frame it is running). Stage 3 / the session
-    /// can use the local-vs-remote difference to drive time-sync.
-    #[must_use]
-    pub const fn remote_frame_advantage(&self) -> i32 {
-        self.remote_frame_advantage
     }
 
     /// Borrow the underlying transport (e.g. to drive a session, or inspect
@@ -942,20 +910,14 @@ impl NetplayConnection {
             .is_some_and(|peer| !same_peer(peer, from))
     }
 
-    /// Drive the connection: poll the socket, advance the handshake, emit
-    /// periodic `Sync` resends and `Quality` pings, and update RTT /
-    /// frame-advantage estimates. Call periodically (e.g. once per frame) while
-    /// the state is [`ConnectionState::Connecting`], and optionally afterwards
-    /// to keep the ping fresh.
-    ///
-    /// `local_frame_advantage` is this peer's own frame advantage (e.g. from
-    /// [`RollbackSession`](crate::session::RollbackSession)); it is sent in the
-    /// outgoing `Quality` ping so the peer can time-sync against us. Pass `0`
-    /// before a session exists.
+    /// Drive the connection: poll the socket, advance the handshake, and emit
+    /// periodic `Sync` resends and `Quality` keep-alives. Call periodically (e.g.
+    /// once per frame) while the state is [`ConnectionState::Connecting`], and
+    /// optionally afterwards to keep the link alive.
     ///
     /// Returns the current [`ConnectionState`]. Idempotent once
     /// [`ConnectionState::Synced`] or [`ConnectionState::Disconnected`].
-    pub fn pump(&mut self, local_frame_advantage: i32) -> ConnectionState {
+    pub fn pump(&mut self) -> ConnectionState {
         if matches!(self.state, ConnectionState::Disconnected) {
             return self.state;
         }
@@ -1016,38 +978,15 @@ impl NetplayConnection {
                     }
                     self.accept_sync(key_share, from, remote_known);
                 }
-                NetMessage::Quality {
-                    ping_ms,
-                    frame_advantage,
-                } => {
-                    if !remote_known {
-                        // A listening host with no adopted peer ignores all
-                        // non-Sync traffic — only a valid Sync may bind a peer.
-                        continue;
-                    }
-                    // A Quality message doubles as the ping pong: the peer
-                    // echoes our most recent measured ping back, and reports
-                    // its own frame advantage. Record the advantage; resolve
-                    // any in-flight ping into an RTT sample.
-                    self.remote_frame_advantage = frame_advantage;
-                    let _ = ping_ms;
-                    if let Some(sent) = self.ping_in_flight.take() {
-                        let rtt_ms = now.saturating_duration_since(sent).as_secs_f64() * 1000.0;
-                        // Exponential moving average: prev*(1-a) + sample*a,
-                        // written via mul_add for accuracy.
-                        let smoothed = self.smoothed_ping_ms.map_or(rtt_ms, |prev| {
-                            prev.mul_add(1.0 - Self::PING_SMOOTHING, rtt_ms * Self::PING_SMOOTHING)
-                        });
-                        self.smoothed_ping_ms = Some(smoothed);
-                    }
-                }
                 // Input / InputAck / Checksum belong to the session, not the
                 // connection layer. A `Roster` belongs to the N-peer mesh
                 // handshake (`mesh_net`), not this 2-player connection. If pump()
                 // is the sole poller during the handshake these can only be
                 // early/stray and are safely ignored; once a session takes over
                 // polling it sees the session-bound ones.
-                NetMessage::Input { .. }
+                // A `Quality` has done its work by arriving (`last_recv`, above).
+                NetMessage::Quality { .. }
+                | NetMessage::Input { .. }
                 | NetMessage::InputAck { .. }
                 | NetMessage::Checksum { .. }
                 | NetMessage::Roster { .. }
@@ -1103,17 +1042,13 @@ impl NetplayConnection {
             }
         }
 
-        // 4. Emit a periodic Quality ping (carries our frame advantage + the
-        //    smoothed ping, and starts an RTT timer if none is in flight).
+        // 4. Emit the periodic keep-alive.
         if now.saturating_duration_since(self.last_ping_sent) >= self.ping_interval {
             self.transport.send(&NetMessage::Quality {
-                ping_ms: self.ping_ms().unwrap_or(0),
-                frame_advantage: local_frame_advantage,
+                ping_ms: 0,
+                frame_advantage: 0,
             });
             self.last_ping_sent = now;
-            if self.ping_in_flight.is_none() {
-                self.ping_in_flight = Some(now);
-            }
         }
 
         self.state
@@ -1220,8 +1155,8 @@ mod tests {
         // Pump both until synced or a bounded number of rounds elapse.
         let mut rounds = 0;
         while !(a.is_synced() && b.is_synced()) && rounds < 200 {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1245,8 +1180,8 @@ mod tests {
 
         let mut rounds = 0;
         while !(a.is_synced() && b.is_synced()) && rounds < 200 {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1259,7 +1194,7 @@ mod tests {
         let mut timed_out = false;
         for _ in 0..200 {
             std::thread::sleep(Duration::from_millis(5));
-            let state = a.pump(0);
+            let state = a.pump();
             if a.peer_link() == PeerLink::Interrupted {
                 saw_interrupted = true;
             }
@@ -1332,8 +1267,8 @@ mod tests {
             NetplayConnection::with_transport(UdpTransport::from_socket(v4, a_addr).unwrap(), hash)
                 .with_ping_interval(Duration::from_millis(20));
         for _ in 0..200 {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             if a.is_synced() && b.is_synced() {
                 break;
             }
@@ -1343,8 +1278,8 @@ mod tests {
         // Both keep talking for well past the 250 ms disconnect threshold.
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(800) {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(
@@ -1377,8 +1312,8 @@ mod tests {
 
         let mut rounds = 0;
         while !(host.is_synced() && join.is_synced()) && rounds < 200 {
-            host.pump(0);
-            join.pump(0);
+            host.pump();
+            join.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1417,7 +1352,7 @@ mod tests {
             .unwrap();
         // Pump so the host drains the stray traffic; it must adopt no one.
         for _ in 0..10 {
-            host.pump(0);
+            host.pump();
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
@@ -1429,8 +1364,8 @@ mod tests {
         let mut join = NetplayConnection::with_transport(bind_loopback(host_addr), hash);
         let mut rounds = 0;
         while !(host.is_synced() && join.is_synced()) && rounds < 200 {
-            host.pump(0);
-            join.pump(0);
+            host.pump();
+            join.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1456,8 +1391,8 @@ mod tests {
             (ConnectionState::Disconnected, _) | (_, ConnectionState::Disconnected)
         ) && rounds < 200
         {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1486,8 +1421,8 @@ mod tests {
             (ConnectionState::Disconnected, _) | (_, ConnectionState::Disconnected)
         ) && rounds < 200
         {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1523,8 +1458,8 @@ mod tests {
             (ConnectionState::Disconnected, _) | (_, ConnectionState::Disconnected)
         ) && rounds < 200
         {
-            a.pump(0);
-            b.pump(0);
+            a.pump();
+            b.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1546,7 +1481,7 @@ mod tests {
             .with_handshake_timeout(Duration::from_millis(50));
         let mut rounds = 0;
         while !matches!(c.state(), ConnectionState::Disconnected) && rounds < 200 {
-            c.pump(0);
+            c.pump();
             rounds += 1;
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1581,7 +1516,7 @@ mod tests {
             stranger.send_to(&refusal, me).unwrap();
             std::thread::sleep(Duration::from_millis(1));
             assert_ne!(
-                c.pump(0),
+                c.pump(),
                 ConnectionState::Disconnected,
                 "a stranger's refusal is ignored: {:?}",
                 c.disconnect_reason()
@@ -1590,7 +1525,7 @@ mod tests {
         for _ in 0..50 {
             peer.send_to(&refusal, me).unwrap();
             std::thread::sleep(Duration::from_millis(1));
-            if c.pump(0) == ConnectionState::Disconnected {
+            if c.pump() == ConnectionState::Disconnected {
                 break;
             }
         }

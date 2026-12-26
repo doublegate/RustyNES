@@ -85,7 +85,7 @@ fn handshake() -> (UdpTransport, HandPeer, SocketAddr) {
         if theirs.is_none() {
             socket.send_to(&sync, host_addr).unwrap();
         }
-        host.pump(0);
+        host.pump();
         if let Ok((n, _)) = socket.recv_from(&mut buf)
             && let Some(NetMessage::Sync { key_share, .. }) = NetMessage::from_bytes(&buf[..n])
             && key_share != [0; KEY_SHARE_LEN]
@@ -333,8 +333,8 @@ fn a_forged_checksum_cannot_end_a_session() {
     let host_addr = host.transport().local_addr().unwrap();
     let mut join = NetplayConnection::connect(loopback(), host_addr, id).unwrap();
     for _ in 0..400 {
-        host.pump(0);
-        join.pump(0);
+        host.pump();
+        join.pump();
         if host.is_synced() && join.is_synced() {
             break;
         }
@@ -402,7 +402,7 @@ fn a_protocol_8_peer_is_refused_with_a_reason() {
     sync.truncate(1 + 72);
     for _ in 0..100 {
         old.send_to(&sync, host_addr).unwrap();
-        if host.pump(0) == ConnectionState::Disconnected {
+        if host.pump() == ConnectionState::Disconnected {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));

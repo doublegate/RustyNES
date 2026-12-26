@@ -1887,11 +1887,8 @@ impl DebuggerOverlay {
             NetplayPhaseView::Connecting => Some("NET connecting".to_string()),
             NetplayPhaseView::Error => Some("NET error".to_string()),
             NetplayPhaseView::InGame => {
-                let ping = net
-                    .ping_ms
-                    .map_or_else(|| "-".to_string(), |ms| format!("{ms}ms"));
                 let mut s = format!(
-                    "NET {} {ping} f{}",
+                    "NET {} f{}",
                     if net.is_host { "P1" } else { "P2" },
                     net.current_frame
                 );

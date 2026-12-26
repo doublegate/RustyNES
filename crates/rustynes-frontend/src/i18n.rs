@@ -352,9 +352,8 @@ catalog! {
     NpWasmNativeOnly => "This UDP netplay panel is native-only (a browser cannot open a raw UDP socket). In the browser, use the separate \"Netplay (browser)\" panel, which runs the same rollback netcode over WebRTC via a signaling server (2-4 players).", Some("Este panel de juego en red UDP es solo nativo (un navegador no puede abrir un socket UDP directo). En el navegador, usa el panel separado \"Juego en red (navegador)\", que ejecuta el mismo código de red con rollback sobre WebRTC mediante un servidor de señalización (2-4 jugadores).");
     NpWasmTip => "Tip: keep BOTH browser windows visible side-by-side — a backgrounded tab is rAF-throttled by the browser and will desync the session.", Some("Consejo: mantén AMBAS ventanas del navegador visibles lado a lado; el navegador limita requestAnimationFrame en una pestaña en segundo plano y la sesión se desincronizará.");
     NpConnectingAs => "Connecting as {0}...", Some("Conectando como {0}...");
-    NpPingMs => "ping: {0} ms", Some("ping: {0} ms");
     NpInGameAs => "In game as {0}", Some("En partida como {0}");
-    NpInGameStats => "ping: {0}   frame: {1}   confirmed: {2}", Some("ping: {0}   fotograma: {1}   confirmado: {2}");
+    NpInGameStats => "frame: {0}   confirmed: {1}", Some("fotograma: {0}   confirmado: {1}");
     NpRollback => "rollback x{0}", Some("rollback x{0}");
     NpSpectateStats => "frame: {0}   confirmed: {1}   behind: {2}", Some("fotograma: {0}   confirmado: {1}   atrasado: {2}");
     NpSpectateNote => "You are watching the match's confirmed input stream. Your controls do nothing and you send no input.", Some("Estás viendo el flujo de entradas confirmadas de la partida. Tus controles no hacen nada y no envías ninguna entrada.");

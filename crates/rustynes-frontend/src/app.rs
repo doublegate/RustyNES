@@ -11946,7 +11946,6 @@ fn netplay_status_view(s: &crate::netplay_ui::NetplayStatus) -> crate::debugger:
     crate::debugger::NetplayStatusView {
         phase,
         is_host: s.is_host,
-        ping_ms: s.ping_ms,
         current_frame: s.current_frame,
         confirmed_frame: s.confirmed_frame,
         rolled_back: s.rolled_back,

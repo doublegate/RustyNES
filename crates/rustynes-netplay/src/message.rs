@@ -371,15 +371,16 @@ pub enum NetMessage {
         fb_hash: u64,
     },
 
-    /// Connection-quality / time-sync hint. `frame_advantage` is how many
-    /// frames ahead the sender believes it is relative to the receiver;
-    /// the receiver uses it to decide whether to stall a frame and keep the
-    /// two peers inside the rollback window.
+    /// A sign of life from [`crate::NetplayConnection`]: that it arrives is all a
+    /// receiver uses. Both numbers are sent as 0 since v3.8.2.
+    ///
+    /// They were meant for a ping and for time-sync, and no session ever read them. A
+    /// round trip cannot be had from this message in any case, because nothing answers
+    /// it (`T-NETPLAY-PING`). The layout stays, so protocol 10 is unchanged.
     Quality {
-        /// Round-trip estimate in milliseconds (0 for the in-memory
-        /// transport, which is instantaneous).
+        /// Unused (0).
         ping_ms: u32,
-        /// Sender's local frame minus its last-confirmed remote frame.
+        /// Unused (0).
         frame_advantage: i32,
     },
 

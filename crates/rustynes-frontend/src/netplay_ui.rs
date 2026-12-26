@@ -118,8 +118,6 @@ pub struct NetplayStatus {
     pub phase: NetplayPhase,
     /// `true` if this peer is the host (player 0 / P1).
     pub is_host: bool,
-    /// Smoothed round-trip ping in ms, once measured.
-    pub ping_ms: Option<u32>,
     /// The frame the session is producing next (`InGame` only).
     pub current_frame: u32,
     /// Newest frame confirmed by both peers (`InGame` only).
@@ -218,6 +216,20 @@ enum NetplayState {
 /// frame 0): four times real time, so it reaches the live match without
 /// stalling the window.
 const EDGE_CATCH_UP_PER_TICK: u32 = 4;
+
+/// v3.8.2 — how many frames a relay viewer that is `behind` runs this tick.
+///
+/// One, unless it is more than two batches behind. The relay sends eight frames at a
+/// time ([`rustynes_netplay::EdgePublisher::BATCH_FRAMES`]), so a viewer that is up to
+/// date falls eight behind and catches up again, all match long: at four a tick it
+/// showed every fourth frame twice, then stood still for six ticks.
+const fn edge_frames_per_tick(behind: u32) -> u32 {
+    if behind as usize > 2 * rustynes_netplay::EdgePublisher::BATCH_FRAMES {
+        EDGE_CATCH_UP_PER_TICK
+    } else {
+        1
+    }
+}
 
 /// Frontend netplay state machine. Owned by `App` (like `MovieUi`); driven
 /// once per frame from the produce path.
@@ -406,7 +418,7 @@ impl NetplayUi {
                 produced_frame: false,
             };
         }
-        let ran = viewer.catch_up(nes, EDGE_CATCH_UP_PER_TICK);
+        let ran = viewer.catch_up(nes, edge_frames_per_tick(viewer.behind()));
         self.status.phase = NetplayPhase::Spectating;
         self.status.current_frame = viewer.current_frame();
         self.status.spectator_pending = viewer.behind();
@@ -686,11 +698,9 @@ impl NetplayUi {
             unreachable!("tick_connecting only runs in the Connecting state");
         };
 
-        // No session yet, so our own frame advantage is 0.
-        let net_state = conn.pump(0);
+        let net_state = conn.pump();
         self.status.phase = NetplayPhase::Connecting;
         self.status.is_host = self.is_host;
-        self.status.ping_ms = conn.ping_ms();
 
         match net_state {
             ConnectionState::Connecting => self.state = NetplayState::Connecting(conn),
@@ -1215,6 +1225,27 @@ fn relay_note(why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.2 — a relay viewer that is up to date shows one new frame every tick,
+    /// though they arrive eight at a time, and one that joins late still catches up.
+    #[test]
+    fn a_relay_viewer_shows_a_new_frame_every_tick() {
+        let batch = u32::try_from(rustynes_netplay::EdgePublisher::BATCH_FRAMES).unwrap();
+        for joined_behind in [0, 600] {
+            let mut behind = joined_behind;
+            let mut shown = Vec::new();
+            for tick in 0..600 {
+                if tick % batch == 0 {
+                    behind += batch;
+                }
+                let ran = edge_frames_per_tick(behind).min(behind);
+                behind -= ran;
+                shown.push(ran);
+            }
+            assert!(shown[300..].iter().all(|&n| n == 1), "{shown:?}");
+            assert!(behind <= 2 * batch, "{behind} behind");
+        }
+    }
 
     /// v3.7.0 — a stopped spectate-relay publisher is reported in words, and
     /// the relay's two refusals are told apart from a dropped connection.
