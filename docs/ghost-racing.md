@@ -43,7 +43,8 @@ Input**): `[` restarts the race and `]` turns the ghost off. `[` works while the
 runs and right after it, until you reset the game or load something: from then on the
 game is yours again, and a key hit by mistake does not throw it away. If your settings
 already use one of the two for something else, it stays that, and the race has no key
-until you give it one.
+until you give it one. That holds between the two as well: give one of them the other's key
+and the other has none.
 
 While a race runs, its time is shown at the top right, and **Get ready** before it. The
 window has a switch for it, and the strength (10 to 100 percent) and a tint for the
@@ -91,7 +92,7 @@ you press **Keep last run** (the five newest). They are in
   kept, and the message names the file in the way.
 - Two copies of RustyNES open at once keep their runs one after the other (since
   v3.8.2; a file `.lock` in `races/` sees to it). A finished run of the second is tried
-  again for two seconds; what you asked for by a button says that you should try again.
+  again for two seconds, twenty times a second; what you asked for by a button says that you should try again.
 - **Race Personal Best** passes over a run that cannot be raced here, such as one that
   plays a tape, and takes the next best. The time of the first stays listed.
 
@@ -330,7 +331,9 @@ v3.8.2 refuses a map of format 2 and says which key it does not know.
 #### The camera of a map that names none
 
 In format 1 a map with no `[camera]` draws the ghost at its own place on the screen, as
-it always did. In format 2 the camera is taken from the picture: the scroll most of its
+it always did. So does a map of format 2 with an empty `[camera]` table, which is what to
+write for a game on one screen that needs a key of format 2. Without the table, in format 2
+the camera is taken from the picture: the scroll most of its
 lines were really drawn with, so a status bar does not count, on both consoles. The ghost
 is drawn only when both hold:
 
@@ -375,7 +378,7 @@ machine state, byte for byte, whatever their settings.
   the start by replaying it. You start at once: your game is there already. Otherwise,
   after a longer recording too, or one in which you rewound, it holds a save state. A
   movie you were recording ends when the challenge starts, and is offered for saving
-  first.
+  first. If the start is refused, the recording goes on.
 - **Save challenge...** and **Open challenge...** exchange it as a file
   (`.rnchallenge`).
 
@@ -394,7 +397,9 @@ another board the two of you would not be playing the same game. A challenge fil
 service, does not say it, and runs as before; a run sent from another board is then
 refused by whoever checks it, with the reason. A file that says it is of `format = 2`,
 which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
-the run record of a challenge's run, which names the challenge.
+the run record of a challenge's run, which names the challenge. An older version does not
+read such a record, and one of the same emulation epoch that keeps the very same run once
+more, input for input, writes its own in its place, without the challenge.
 
 The machine in a file says which console the two of you play on, and cannot help anyone:
 one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any

@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
+
 use super::{App, AppEvent, HardcoreFeature, is_fds_image, is_nsf_image};
 use crate::debugger::find_view::FindRequest;
 #[cfg(feature = "race-online")]
@@ -85,8 +87,8 @@ pub(super) struct RaceUi {
     pub(super) view_due: Option<Instant>,
     /// What is shown over the picture while a race runs.
     pub(super) osd: Option<RaceOsd>,
-    /// Finished runs another copy of the program kept from being kept, and since when.
-    unkept: Vec<(RaceResult, Instant)>,
+    /// Finished runs another copy of the program kept from being kept.
+    unkept: Unkept,
     /// What this has cost the window's thread (the performance log).
     cost: crate::perf::Cost,
     #[cfg(feature = "race-online")]
@@ -95,6 +97,48 @@ pub(super) struct RaceUi {
 
 /// How long a finished run waits for another copy of the program to be done.
 const KEEP_PATIENCE: Duration = Duration::from_secs(2);
+
+/// How often it asks meanwhile.
+const KEEP_AGAIN: Duration = Duration::from_millis(50);
+
+/// Finished runs that wait to be kept, each with the time it began to.
+#[derive(Default)]
+struct Unkept {
+    runs: Vec<(RaceResult, Instant)>,
+    /// When to ask again.
+    again: Option<Instant>,
+}
+
+impl Unkept {
+    fn push(&mut self, run: RaceResult, since: Instant, now: Instant) {
+        self.runs.push((run, since));
+        self.again = Some(now + KEEP_AGAIN);
+    }
+
+    /// The runs, if it is time to try them again.
+    fn take_due(&mut self, now: Instant) -> Vec<(RaceResult, Instant)> {
+        if self.again.is_some_and(|again| now < again) {
+            return Vec::new();
+        }
+        self.again = None;
+        std::mem::take(&mut self.runs)
+    }
+
+    /// What the event loop, which would do `flow`, does so that they are tried in time:
+    /// that flow, and whether to redraw now. Nothing more often than [`KEEP_AGAIN`] comes
+    /// of it, for most of these redraws would find nothing to do.
+    fn wake(&self, flow: ControlFlow, now: Instant) -> (ControlFlow, bool) {
+        match (self.again, flow) {
+            // The redraw tries them. Not to be waited for: a hidden window may get none.
+            (Some(again), _) if again <= now => (flow, true),
+            (Some(again), ControlFlow::Wait) => (ControlFlow::WaitUntil(again), false),
+            (Some(again), ControlFlow::WaitUntil(t)) => {
+                (ControlFlow::WaitUntil(t.min(again)), false)
+            }
+            (None, _) | (Some(_), ControlFlow::Poll) => (flow, false),
+        }
+    }
+}
 
 /// How often the window follows a running race.
 const VIEW_EVERY: Duration = Duration::from_millis(100);
@@ -106,12 +150,24 @@ impl RaceUi {
             return crate::t!(RaceMapNoFolder).to_string();
         };
         match store.install_map(text, &rom) {
-            Ok(()) => {
+            Ok(unsure) => {
                 self.loaded = None;
-                crate::t!(RaceMapInstalled).to_string()
+                unsure.map_or_else(
+                    || crate::t!(RaceMapInstalled).to_string(),
+                    |why| crate::tf!(RaceMapInstalledUnsure, why),
+                )
             }
             Err(e) => crate::tf!(RaceMapNotInstalled, e),
         }
+    }
+
+    /// The game was loaded again: the map is what is on the disk now, whatever it was,
+    /// except for one the player has loaded for the session.
+    fn reread_map(&mut self, store: &RaceStore, rom: &[u8; 32]) {
+        if self.loaded.is_none() {
+            self.map = None;
+        }
+        self.read_map(store, rom);
     }
 
     /// Stop using the map in use: one loaded for the session is forgotten, and the
@@ -130,6 +186,9 @@ impl RaceUi {
                     // What is installed was refused, with the reason.
                     return self.message.clone();
                 }
+            }
+            if self.map.is_some() {
+                return crate::t!(RaceMapBack).to_string();
             }
             return crate::t!(RaceMapForgotten).to_string();
         }
@@ -420,7 +479,7 @@ impl App {
                 self.race_ui.message.clear();
                 // And another window may have answered for this game meanwhile.
                 if let (Some(rom), Some(store)) = (rom, self.race_store()) {
-                    self.race_ui.read_map(&store, &rom);
+                    self.race_ui.reread_map(&store, &rom);
                 }
             }
             return;
@@ -491,17 +550,22 @@ impl App {
     pub(super) fn race_keep_waiting(&mut self, now_or_never: bool) {
         let until = Instant::now() + KEEP_PATIENCE;
         loop {
-            for (r, since) in std::mem::take(&mut self.race_ui.unkept) {
+            for (r, since) in self.race_ui.unkept.take_due(Instant::now()) {
                 self.race_keep(r, since);
             }
-            if !now_or_never || self.race_ui.unkept.is_empty() || Instant::now() > until {
+            if !now_or_never || self.race_ui.unkept.runs.is_empty() || Instant::now() > until {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if !self.race_ui.unkept.is_empty()
-            && let Some(gfx) = self.gfx.as_ref()
-        {
+    }
+
+    /// Before the event loop waits: see that a run that waits is tried again in time.
+    pub(super) fn race_wake(&self, event_loop: &ActiveEventLoop) {
+        let unkept = &self.race_ui.unkept;
+        let (flow, redraw) = unkept.wake(event_loop.control_flow(), Instant::now());
+        event_loop.set_control_flow(flow);
+        if redraw && let Some(gfx) = self.gfx.as_ref() {
             gfx.window.request_redraw();
         }
     }
@@ -514,7 +578,7 @@ impl App {
         }
         let kept = self.race_store().map(|s| s.keep(&r));
         if still_waits(kept.as_ref(), since.elapsed()) {
-            self.race_ui.unkept.push((r, since));
+            self.race_ui.unkept.push(r, since, Instant::now());
             return;
         }
         let time = fmt_time(r.record.frames, Self::race_hz(&r));
@@ -612,13 +676,19 @@ impl App {
     }
 
     /// Start `setup`. A race under way goes on if this one is refused.
-    fn start_race(&mut self, mut setup: RaceSetup) {
+    fn start_race(&mut self, setup: RaceSetup) {
+        self.start_race_over(setup, false);
+    }
+
+    /// [`Self::start_race`], with `over_recording` in place of an ordinary recording under
+    /// way, which is ended and offered for saving once nothing refuses the race any more.
+    fn start_race_over(&mut self, mut setup: RaceSetup, over_recording: bool) {
         // Drawn by the map installed now, which may have been loaded since the
         // setup was made. The goal and the limit stay the setup's own.
         setup.map = self.race_map();
         self.race_ui.waiting = None;
         // Asked again: a download or a dialog may have come in between.
-        if let Some(why) = self.race_busy().refuses_a_race(false) {
+        if let Some(why) = self.race_busy().refuses_a_race(over_recording) {
             self.race_say(why);
             return;
         }
@@ -642,10 +712,23 @@ impl App {
         let seen = setup.ghost.is_some() && setup.map.draws();
         // What takes long comes before the lock: the consoles, and the game's save, which
         // `begin_race` then finds written.
-        let refused = match Prepared::new(Arc::new(setup)) {
+        let ready = Prepared::new(Arc::new(setup)).and_then(|race| {
+            self.write_battery(true);
+            if over_recording {
+                self.emu.lock().race_may_end_recording(&race)?;
+                self.end_recording_for_race();
+                // The game went on while the player was asked where to save it.
+                self.write_battery(true);
+                // And so did the rest of the program.
+                if let Some(why) = self.race_busy().refuses_a_race(false) {
+                    return Err(why.to_string());
+                }
+            }
+            Ok(race)
+        });
+        let refused = match ready {
             Err(why) => Some(why),
             Ok(race) => {
-                self.write_battery(true);
                 let look = self.race_look();
                 let mut guard = self.emu.lock();
                 guard.race.look = look;
@@ -1048,20 +1131,7 @@ impl App {
                     let (rom, map) = (Arc::from(self.rom_bytes.as_slice()), self.race_map());
                     match RaceSetup::from_here(rom, here, goal, limit, map) {
                         Ok(setup) => {
-                            // Whatever else would refuse the race, before the recording
-                            // under way is ended for it.
-                            self.write_battery(true);
-                            if !self.emu.lock().flush_battery_now() {
-                                self.race_say(format!(
-                                    "Race refused: {}",
-                                    crate::emu::SAVE_UNWRITTEN
-                                ));
-                                return;
-                            }
-                            if self.race_busy().refuses_a_race(true).is_none() {
-                                self.end_recording_for_race();
-                            }
-                            self.start_race(setup);
+                            self.start_race_over(setup, true);
                         }
                         Err(e) => self.race_say(e),
                     }
@@ -1563,7 +1633,8 @@ mod tests {
         load(&mut ui, 2);
         assert!(ui.install_map(Some(&store)).contains("already"));
         assert!(ui.loaded.is_some(), "still there to try again");
-        ui.remove_map(Some(&store));
+        let said = ui.remove_map(Some(&store));
+        assert!(said.contains("is again"), "{said}");
         assert_eq!(
             name(&ui).as_deref(),
             Some("1"),
@@ -1575,6 +1646,194 @@ mod tests {
         assert_eq!(store.map(&rom), Ok(None));
         ui.remove_map(Some(&store));
         assert_eq!(name(&ui), None);
+    }
+
+    /// Loading the game again shows the map that is on the disk now, as the refusal to
+    /// remove another one says it does. One loaded for the session stays.
+    #[test]
+    fn loading_the_game_again_reads_its_map_again() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let rom = [7; 32];
+        let text = |slot: u8| {
+            let rom = hex::encode(rom);
+            format!("format = 1\nrom_sha256 = \"{rom}\"\n[sprites]\nslots = [{slot}]\n")
+        };
+        let map = |slot| GhostMap::parse_for(&text(slot), &rom).expect("valid");
+        store.install_map(&text(1), &rom).expect("installed");
+        let mut ui = RaceUi {
+            rom: Some(rom),
+            ..RaceUi::default()
+        };
+        ui.reread_map(&store, &rom);
+        assert_eq!(ui.map.as_deref(), Some(&map(1)));
+        // Another window puts another one there.
+        store.set_map_aside(&rom, &map(1)).expect("moved");
+        store.install_map(&text(2), &rom).expect("installed");
+        let said = ui.remove_map(Some(&store));
+        assert!(said.contains("load the game again"), "{said}");
+        ui.reread_map(&store, &rom);
+        assert_eq!(ui.map.as_deref(), Some(&map(2)));
+        ui.map = Some(Arc::new(map(3)));
+        ui.loaded = Some(text(3));
+        ui.reread_map(&store, &rom);
+        assert_eq!(ui.map.as_deref(), Some(&map(3)), "the player's for now");
+        ui.loaded = None;
+        ui.map = Some(Arc::new(map(2)));
+        assert!(ui.remove_map(Some(&store)).contains("removed-"));
+        ui.map = Some(Arc::new(map(2)));
+        ui.reread_map(&store, &rom);
+        assert_eq!(ui.map, None, "gone from the disk, and so from here");
+        // The app does it so.
+        let src = include_str!("race_ops.rs");
+        let follow = src.split("fn race_follow_rom(").nth(1).expect("there");
+        let again = follow.split("return;").next().expect("the same game");
+        assert!(again.contains("self.race_ui.reread_map(&store, &rom)"));
+    }
+
+    /// A map that is in its place while the system would not confirm it is the installed
+    /// one from then on: **Remove map** sets it aside.
+    #[cfg(unix)]
+    #[test]
+    fn a_map_that_is_installed_but_unsure_is_installed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let rom = [7; 32];
+        let text = format!(
+            "format = 1\nrom_sha256 = \"{}\"\n[sprites]\nslots = [4]\n",
+            hex::encode(rom)
+        );
+        let mut ui = RaceUi {
+            rom: Some(rom),
+            map: Some(Arc::new(GhostMap::parse_for(&text, &rom).expect("valid"))),
+            loaded: Some(text),
+            ..RaceUi::default()
+        };
+        let maps = dir.path().join("ghost-maps");
+        std::fs::create_dir_all(&maps).expect("made");
+        let mode = |m| {
+            let m = std::fs::Permissions::from_mode(m);
+            std::fs::set_permissions(&maps, m).expect("allowed");
+        };
+        // It can be written to and not opened, so the last step of a write fails.
+        mode(0o300);
+        let opens = std::fs::File::open(&maps).is_ok();
+        let said = ui.install_map(Some(&store));
+        mode(0o700);
+        if opens {
+            return; // modes mean nothing here
+        }
+        assert!(said.contains("with a warning"), "{said}");
+        assert!(ui.loaded.is_none());
+        let said = ui.remove_map(Some(&store));
+        assert!(said.contains("removed-1.toml"), "{said}");
+    }
+
+    /// An `App` with a cartridge game that does nothing, and no window.
+    fn app_with_a_game() -> App {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..3].copy_from_slice(&[0x4C, 0x00, 0xC0]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let mut app = App::new_native(None, crate::config::Config::default(), None, None);
+        {
+            let mut emu = app.emu.lock();
+            emu.set_nes(rustynes_core::Nes::from_rom(&rom).expect("loads"));
+            emu.start_rom_patch(&rom);
+        }
+        app.rom_bytes = rom;
+        app
+    }
+
+    /// A performance log that stops with every panel closed takes the race's measuring with
+    /// it at the next turn.
+    #[test]
+    fn a_log_that_stops_stops_the_measuring_with_no_panel_open() {
+        let mut app = app_with_a_game();
+        app.emu.lock().race_perf_row(true, false);
+        assert!(app.emu.lock().race_perf.is_some(), "a log is written");
+        assert!(!app.perf_logger.is_active(), "and is no more");
+        assert!(!app.perf_view_wanted(), "and nobody looks");
+        app.post_produce_housekeeping();
+        assert_eq!(app.emu.lock().race_perf, None);
+        let setup = app.race_from_power_on().expect("a game");
+        app.start_race(setup);
+        let emu = app.emu.lock();
+        assert!(emu.race.is_active() && emu.race_perf.is_none());
+    }
+
+    /// "Start from here" ends the recording under way only for a race that begins. (The
+    /// recording has no frames, so that nothing is ever offered for saving here.)
+    #[test]
+    fn start_from_here_ends_no_recording_for_a_race_that_is_refused() {
+        let mut app = app_with_a_game();
+        {
+            let mut emu = app.emu.lock();
+            let emu = &mut *emu;
+            let nes = emu.nes.as_mut().expect("loaded");
+            emu.movie.start_recording_power_on(nes, true);
+            let patch = emu.rom_patch.as_mut().expect("kept");
+            patch.set_prg(0x100, 0x42).expect("in range");
+            assert!(emu.has_rom_edits());
+        }
+        let here = || RaceRequest::FromHere {
+            goal: String::new(),
+        };
+        app.handle_race_request(here());
+        let said = &app.race_ui.message;
+        assert!(said.contains("Race refused: the ROM has live"), "{said}");
+        {
+            let mut emu = app.emu.lock();
+            assert!(emu.movie.is_recording() && !emu.race.is_active());
+            let emu = &mut *emu;
+            let nes = emu.nes.as_mut().expect("loaded");
+            crate::emu::revert_rom_edits(nes, emu.rom_patch.as_mut()).expect("reverted");
+        }
+        app.handle_race_request(here());
+        assert!(app.emu.lock().race.is_active(), "{}", app.race_ui.message);
+    }
+
+    /// A run that waits for the store is tried every so often and not at every redraw, and
+    /// the event loop wakes for it, once.
+    #[test]
+    fn a_waiting_run_does_not_spin_the_window() {
+        let run = crate::race::a_taped_and_a_plain_run().1;
+        let now = Instant::now();
+        let mut unkept = Unkept::default();
+        let flows = [
+            ControlFlow::Wait,
+            ControlFlow::Poll,
+            ControlFlow::WaitUntil(now),
+        ];
+        for flow in flows {
+            assert_eq!(unkept.wake(flow, now), (flow, false), "nothing waits");
+        }
+        unkept.push(run, now, now);
+        let (soon, due) = (now + KEEP_AGAIN / 2, now + KEEP_AGAIN);
+        assert!(unkept.take_due(soon).is_empty() && unkept.runs.len() == 1);
+        let until = ControlFlow::WaitUntil;
+        for (flow, then) in [
+            (ControlFlow::Wait, until(due)),
+            (until(due), until(due)),
+            (until(due + KEEP_AGAIN), until(due)),
+            (until(soon), until(soon)),
+            (ControlFlow::Poll, ControlFlow::Poll),
+        ] {
+            assert_eq!(unkept.wake(flow, soon), (then, false));
+        }
+        // Then one redraw is asked for, and no time to wake at that has passed is set.
+        assert_eq!(
+            unkept.wake(ControlFlow::Wait, due),
+            (ControlFlow::Wait, true)
+        );
+        assert_eq!(unkept.take_due(due).len(), 1);
+        assert_eq!(
+            unkept.wake(ControlFlow::Wait, due),
+            (ControlFlow::Wait, false)
+        );
     }
 
     /// The text of a loaded map goes with the map: while one is in use nobody can be found

@@ -1033,6 +1033,10 @@ mod tests {
         assert_eq!(new.slots(&RamSample::default()), 1 << 4);
         let named = map2("[sprites]\nslots = [4]\n[camera]\nx = [1]\n").expect("valid");
         assert!(!named.has_seen_camera());
+        // An empty table names none and turns the seen one off too: as in format 1.
+        let off = map2("[sprites]\nslots = [4]\n[camera]\n").expect("valid");
+        assert!(!off.has_seen_camera());
+        assert_eq!((&off.camera_x, &off.camera_y), (&None, &None));
         let e = map("[[player]]\nx = { ram = [1] }\ny = {}\ncertain = [[1, 0]]\n");
         assert!(e.expect_err("old format").contains("format = 2"));
     }

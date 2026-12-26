@@ -3689,6 +3689,35 @@ impl EmuCore {
         result
     }
 
+    /// v3.8.2 — whether `race` would begin once the recording under way is ended: all that
+    /// [`Self::begin_race`] can refuse, asked while the recording can still go on.
+    ///
+    /// # Errors
+    ///
+    /// Why it would not. Nothing has been ended.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn race_may_end_recording(&mut self, race: &crate::race::Prepared) -> Result<(), String> {
+        use crate::movie_ui::MovieMode;
+        let why = match self.race_start_refusal() {
+            // What it says of the recording is no reason, and hides what else there is.
+            Some(_) if self.movie.mode() == MovieMode::Recording && !self.tas_session_active => {
+                self.has_rom_edits()
+                    .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
+            }
+            why => why,
+        };
+        if let Some(why) = why {
+            return Err(why.to_string());
+        }
+        let nes = self.nes.as_ref().ok_or("no cartridge game is loaded")?;
+        race.fits(nes)?;
+        if self.flush_battery_now() {
+            Ok(())
+        } else {
+            Err(SAVE_UNWRITTEN.to_string())
+        }
+    }
+
     /// v3.8.0 — why no race may start on this console now, or `None`: something
     /// else owns its timeline. A race under way does not count, because another
     /// one takes its place.

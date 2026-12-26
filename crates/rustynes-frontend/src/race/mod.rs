@@ -486,6 +486,15 @@ impl Prepared {
             machine,
         })
     }
+
+    /// Whether it was made ready on the machine `nes` is.
+    ///
+    /// # Errors
+    ///
+    /// What differs.
+    pub fn fits(&self, nes: &Nes) -> Result<(), String> {
+        self.machine.same_as(&Machine::of(nes))
+    }
 }
 
 /// Why a run ended.
@@ -805,7 +814,7 @@ impl RaceHost {
         if movie.mode() != MovieMode::Idle && !self.is_active() {
             return Err("stop the movie first".to_string());
         }
-        race.machine.same_as(&Machine::of(nes))?;
+        race.fits(nes)?;
         let Prepared {
             setup,
             goal,
@@ -1385,12 +1394,51 @@ mod tests {
         );
         // The app does it in this order.
         let src = include_str!("../app/race_ops.rs");
-        let start = src.split("fn start_race(").nth(1).expect("there");
+        let start = src.split("fn start_race_over(").nth(1).expect("there");
         let start = start.split("\n    }\n").next().expect("one function");
         let at = |what: &str| start.find(what).expect(what);
         assert!(at("Prepared::new(") < at("write_battery(true)"));
         assert!(at("write_battery(true)") < at("begin_race("));
         assert!(at("write_battery(true)") < at("let mut guard = self.emu.lock()"));
+        // A recording ends only for a race that nothing refuses.
+        assert!(at("Prepared::new(") < at("race_may_end_recording("));
+        assert!(at("race_may_end_recording(") < at("end_recording_for_race()"));
+        assert!(at("end_recording_for_race()") < at("begin_race("));
+        assert_eq!(src.matches("self.end_recording_for_race()").count(), 1);
+    }
+
+    /// "Start from here" over a recording: whatever would refuse the race is found while
+    /// the recording still runs, and it goes on.
+    #[test]
+    fn a_race_that_is_refused_ends_no_recording() {
+        let mut core = core();
+        core.start_rom_patch(&rom());
+        let ready = |core: &EmuCore| Prepared::new(Arc::new(plain_setup(core))).expect("ready");
+        let nes = core.nes.as_mut().expect("loaded");
+        core.movie.start_recording_power_on(nes, true);
+        frame(&mut core, Buttons::RIGHT);
+        let race = ready(&core);
+        assert_eq!(core.race_may_end_recording(&race), Ok(()));
+        // Another machine.
+        let mut other = ready(&core);
+        other.machine.region = rustynes_core::Region::Pal;
+        let why = core.race_may_end_recording(&other).expect_err("refused");
+        assert!(why.contains("region"), "{why}");
+        // TAStudio.
+        core.tas_session_active = true;
+        assert!(core.race_may_end_recording(&race).is_err());
+        core.tas_session_active = false;
+        // An edit of the ROM, which the reason for a recording would hide.
+        let patch = core.rom_patch.as_mut().expect("kept");
+        patch.set_prg(0x100, 0x42).expect("in range");
+        let why = core.race_may_end_recording(&race).expect_err("refused");
+        assert_eq!(why, crate::emu::SESSION_REFUSED_FOR_ROM_EDITS);
+        assert!(core.movie.is_recording(), "none of it ended the recording");
+        frame(&mut core, Buttons::RIGHT);
+        let movie = core.finish_recording().expect("still there");
+        assert_eq!(movie.len(), 2);
+        // With no recording either.
+        assert!(core.race_may_end_recording(&race).is_err());
     }
 
     /// The restart key works from the start of a race until the game is taken elsewhere.

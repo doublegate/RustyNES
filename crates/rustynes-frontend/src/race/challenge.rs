@@ -554,6 +554,14 @@ impl Here {
         let sha = *nes.rom_sha256();
         // Before anything about it is a reason to take the state instead: that would be of
         // a game which had them, on a console which has not.
+        //
+        // This asks the recording and not the console, on purpose. A lead-in is replayed
+        // under the options of its recording, so what it was made with would come along. A
+        // state brings only what is in the machine: its maker races it on the stock console
+        // (`stock` below) like everyone else, so codes or an overclock that are on now are
+        // off for all, and what they did to the game before is where it starts for all. A
+        // recording with them is refused because it says that they were on; with none there
+        // is nothing that does.
         if let Some(what) = self
             .recording
             .as_ref()

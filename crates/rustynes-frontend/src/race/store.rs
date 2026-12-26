@@ -509,14 +509,7 @@ impl RaceStore {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        match write_new(&path, &marked) {
-            Ok(()) => Ok(None),
-            // The last step of a write, after the file is in its place, can fail alone.
-            Err(e) if self::text(&path, MAX_MAP_BYTES).is_ok_and(|now| now == marked) => {
-                Ok(Some(e))
-            }
-            Err(e) => Err(e),
-        }
+        write_sure(&path, &marked)
     }
 
     /// Remove the ghost map [`Self::keep_found_map`] kept for a game. One of the
@@ -547,10 +540,13 @@ impl RaceStore {
     /// Also if it was once an answer in the data folder of another computer, where it had
     /// the same name and so has a mark that would hold here (`mark`).
     ///
+    /// Returns a warning when it is installed but the system would not confirm that it is on
+    /// the disk yet.
+    ///
     /// # Errors
     ///
     /// It is no map for this game, the game has one already, or the write failed.
-    pub fn install_map(&self, text: &str, rom_sha256: &[u8; 32]) -> Result<(), String> {
+    pub fn install_map(&self, text: &str, rom_sha256: &[u8; 32]) -> Result<Option<String>, String> {
         GhostMap::parse_for(text, rom_sha256)?;
         let path = self.map_path(rom_sha256);
         let _alone = self.alone()?;
@@ -565,7 +561,7 @@ impl RaceStore {
             .split_once('\n')
             .filter(|(first, body)| *first == mark(&path, body))
             .map_or(text, |(_, body)| body);
-        write_new(&path, own)
+        write_sure(&path, own)
     }
 
     /// Take the player's own map of a game out of use, and return where it is now: beside
@@ -783,6 +779,16 @@ fn clear_way(path: &Path, limit: u64) -> Result<(), String> {
 fn write_new(path: &Path, text: &str) -> Result<(), String> {
     crate::atomic_write::write_atomic(path, text.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Write a map as [`write_new`]. Returns a warning when it is in its place, but the last step
+/// of a write, which confirms that, failed.
+fn write_sure(path: &Path, map: &str) -> Result<Option<String>, String> {
+    match write_new(path, map) {
+        Ok(()) => Ok(None),
+        Err(e) if text(path, MAX_MAP_BYTES).is_ok_and(|now| now == map) => Ok(Some(e)),
+        Err(e) => Err(e),
+    }
 }
 
 /// Write a new run and its record to a name of the store's, or neither. The record

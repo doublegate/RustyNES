@@ -536,6 +536,8 @@ catalog! {
     RaceMapInstall => "Keep for this game", Some("Guardar para este juego");
     RaceMapRemove => "Remove map", Some("Quitar el mapa");
     RaceMapInstalled => "The map is kept for this game", Some("El mapa queda guardado para este juego");
+    RaceMapInstalledUnsure => "The map is kept for this game, with a warning: {0}", Some("El mapa queda guardado para este juego, con un aviso: {0}");
+    RaceMapBack => "The loaded map is no longer in use. The one kept for this game is again", Some("El mapa cargado ya no está en uso. Vuelve a usarse el guardado para este juego");
     RaceMapNotInstalled => "The map was not kept: {0}", Some("No se guardó el mapa: {0}");
     RaceMapNoFolder => "There is no map to keep, or no data folder to keep it in", Some("No hay ningún mapa que guardar, o no hay carpeta de datos donde guardarlo");
     RaceMapForgotten => "The map is no longer in use", Some("El mapa ya no está en uso");

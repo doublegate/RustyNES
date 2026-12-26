@@ -10224,6 +10224,9 @@ impl App {
         ) = {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
+            // v3.8.2 — at every turn, whether or not a panel is open: this is also what
+            // stops the race's measuring when the log has stopped.
+            let race_perf = emu.race_perf_row(logging, row);
             // v2.8.0 Phase 0 — refresh the audio-queue health + snapshot
             // the perf view for the Performance panel.
             if let Some(audio) = self.audio.as_ref() {
@@ -10276,7 +10279,7 @@ impl App {
             // under the same lock as the perf view.
             view.run_ahead = self.config.input.run_ahead;
             Self::fill_throttle_perf(&mut view, emu);
-            view.race = emu.race_perf_row(logging, row);
+            view.race = race_perf;
             view.rewind_enabled = self.config.rewind.enabled;
             view.rewind_frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::rewind_len);
             let region = emu
@@ -14407,6 +14410,8 @@ impl ApplicationHandler<AppEvent> for App {
         // resulting `RedrawRequested`. wasm32: this is a no-op keep-alive
         // (`Poll`) — production runs in the rAF-driven `RedrawRequested`.
         self.pace_frames(event_loop);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.race_wake(event_loop);
     }
 }
 

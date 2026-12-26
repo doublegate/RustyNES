@@ -899,8 +899,15 @@ mod tests {
         let turn = turn.split("\n    }\n").next().unwrap();
         let at = |what: &str| turn.find(what).expect(what);
         assert!(at("let row = self.turn_perf_logger();") < at("self.perf_view_wanted()"));
-        assert!(at("self.perf_view_wanted()") < at("emu.race_perf_row(logging, row)"));
-        assert!(at("emu.race_perf_row(logging, row)") < at("self.perf_logger.record(&perf_view)"));
+        // The race is asked at every turn, before anything that hangs on a panel: a log
+        // that stops with the panel closed stops the race's measuring too
+        // (`race::tests::the_log_says_what_a_race_costs`).
+        let asked = at("            let race_perf = emu.race_perf_row(logging, row);\n");
+        let locked = at("let mut guard = self.emu.lock();");
+        assert!(locked < asked && asked < at("if want_view"));
+        assert!(!turn[locked..asked].contains("if "), "nothing it hangs on");
+        assert!(asked < at("view.race = race_perf;"));
+        assert!(at("view.race = race_perf;") < at("self.perf_logger.record(&perf_view)"));
         let record = &turn[..at("self.perf_logger.record(&perf_view)")];
         assert!(record.trim_end().ends_with("if row {"), "only then");
         assert_eq!(src.matches("perf_logger.record(").count(), 1);

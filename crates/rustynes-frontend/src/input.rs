@@ -277,17 +277,26 @@ fn in_use(cfg: &InputConfig, name: &str) -> bool {
         .any(|other| parse_keycode(other) == Some(key))
 }
 
-/// The keys that restart a race and turn its ghost off, as the windows show them: `None`
-/// for one that has yielded ([`KeyBindings::from_config`]).
+/// The keys that restart a race and turn its ghost off, for the game and for the windows
+/// that list them: `None` for one that has yielded.
+///
+/// These came after people had chosen their keys (v3.8.2). So where one of the two is left
+/// at its default and that key is in use for something, it stays that, and the race has the
+/// window's buttons or the key it is given in the settings. The other of the two counts as
+/// well if it was given that key. A key the player chose never yields: two such are bound
+/// as any two system keys are, and the later one gets it.
 #[must_use]
 pub fn race_keys(cfg: &InputConfig) -> [Option<&str>; 2] {
     let ours = SystemBindings::default();
-    let shown = |name: &'_ str, default: &str| name != default || !in_use(cfg, name);
-    let keys = &cfg.system;
-    [
-        Some(keys.race_restart.as_str()).filter(|k| shown(k, &ours.race_restart)),
-        Some(keys.race_ghost_off.as_str()).filter(|k| shown(k, &ours.race_ghost_off)),
-    ]
+    let defaults = [&ours.race_restart, &ours.race_ghost_off];
+    let keys = [&cfg.system.race_restart, &cfg.system.race_ghost_off];
+    std::array::from_fn(|i| {
+        let (key, other) = (keys[i], keys[1 - i]);
+        let taken = || {
+            in_use(cfg, key) || parse_keycode(key).is_some_and(|k| parse_keycode(other) == Some(k))
+        };
+        (key != defaults[i] || !taken()).then_some(key.as_str())
+    })
 }
 
 impl KeyBindings {
@@ -355,25 +364,10 @@ impl KeyBindings {
         try_bind(&mut system, &cfg.system.speed_down, SysAction::SpeedDown);
         try_bind(&mut system, &cfg.system.speed_reset, SysAction::SpeedReset);
         let devices = DeviceKeyMap::from_config(&cfg.device_keys);
-        // v3.8.2 — these came after people had chosen their keys. Where one of the two is
-        // in use for something already it stays that, and the race has the window's
-        // buttons, or the key it is given in the settings.
-        let ours = SystemBindings::default();
-        let keys = &cfg.system;
-        for (name, default, action) in [
-            (
-                &keys.race_restart,
-                &ours.race_restart,
-                SysAction::RaceRestart,
-            ),
-            (
-                &keys.race_ghost_off,
-                &ours.race_ghost_off,
-                SysAction::RaceGhostOff,
-            ),
-        ] {
-            if name != default || !in_use(cfg, name) {
-                try_bind(&mut system, name, action);
+        let race = [SysAction::RaceRestart, SysAction::RaceGhostOff];
+        for (key, action) in race_keys(cfg).into_iter().zip(race) {
+            if let Some(key) = key {
+                try_bind(&mut system, key, action);
             }
         }
         Self {
@@ -1871,6 +1865,35 @@ mod tests {
         let cfg = InputConfig::default();
         let ours = [Some("BracketLeft"), Some("BracketRight")];
         assert_eq!(race_keys(&cfg), ours);
+    }
+
+    /// One of the two given the other's default: the one that was chosen gets it. Both given
+    /// one key: the later gets it, as with any two, and both are shown as they were given.
+    #[test]
+    fn a_race_key_yields_to_the_other_ones_choice() {
+        let with = |restart: &str, off: &str| {
+            let mut cfg = InputConfig::default();
+            cfg.system.race_restart = restart.into();
+            cfg.system.race_ghost_off = off.into();
+            let keys = KeyBindings::from_config(&cfg);
+            let bound = |key| keys.system.get(&key).copied();
+            let bound = [KeyCode::BracketLeft, KeyCode::BracketRight].map(bound);
+            (race_keys(&cfg).map(|k| k.map(str::to_owned)), bound)
+        };
+        let (left, right) = ("BracketLeft", "BracketRight");
+        let some = |k: &str| Some(k.to_owned());
+        let (restart, off) = (Some(SysAction::RaceRestart), Some(SysAction::RaceGhostOff));
+        assert_eq!(with(right, right), ([some(right), None], [None, restart]));
+        assert_eq!(with(left, left), ([None, some(left)], [off, None]));
+        let swapped = ([some(right), some(left)], [off, restart]);
+        assert_eq!(with(right, left), swapped);
+        let (shown, _) = with("Semicolon", "Semicolon");
+        assert_eq!(shown, [some("Semicolon"), some("Semicolon")]);
+        let mut cfg = InputConfig::default();
+        cfg.system.race_restart = "Semicolon".into();
+        cfg.system.race_ghost_off = "Semicolon".into();
+        let keys = KeyBindings::from_config(&cfg);
+        assert_eq!(keys.system.get(&KeyCode::Semicolon).copied(), off);
     }
 
     #[test]
