@@ -806,8 +806,6 @@ mod tests {
         assert_eq!(m2.ppu_read(0x03FF), 0x22);
     }
 
-    /// v2.9.8 (ADR 0042): a v1 blob (no RAM tail, written through v2.9.1)
-    /// is refused. Until then it loaded and left the RAM as it was.
     /// v3.8.2 (`T-VRC4-SWAP-WRAM`): `$9002` bit 0 puts the RAM on the bus
     /// (`VRC2_and_VRC4`, "PRG Swap Mode/WRAM control"), on the boards known to
     /// carry a VRC4, through each one's own address lines.
@@ -868,6 +866,40 @@ mod tests {
         }
     }
 
+    /// The same through the header, which is what decides: every board a VRC4
+    /// image builds has the bit, and one that may hold a VRC2 has its RAM.
+    #[test]
+    fn the_header_decides_who_has_the_w_bit() {
+        for (mapper, sub, waits) in [
+            (21u8, None, true),
+            (21, Some(0u8), true),
+            (21, Some(1), true),
+            (21, Some(2), true),
+            (23, None, false),
+            (23, Some(0), false),
+            (23, Some(1), true),
+            (23, Some(2), true),
+            (25, None, false),
+            (25, Some(0), false),
+            (25, Some(1), true),
+            (25, Some(2), true),
+        ] {
+            let mut rom = vec![0u8; 16 + 0x2_0000 + 0x2_0000];
+            rom[..4].copy_from_slice(b"NES\x1A");
+            (rom[4], rom[5]) = (8, 16);
+            (rom[6], rom[7]) = (mapper << 4, mapper & 0xF0);
+            if let Some(sub) = sub {
+                rom[7] |= 0x08;
+                rom[8] = sub << 4;
+                rom[10] = 7; // 8 KiB of RAM
+            }
+            let m = crate::parse(&rom).expect("builds").1;
+            assert_eq!(m.cpu_read_unmapped(0x6000), waits, "{mapper}/{sub:?}");
+        }
+    }
+
+    /// v2.9.8 (ADR 0042): a v1 blob (no RAM tail, written through v2.9.1)
+    /// is refused. Until then it loaded and left the RAM as it was.
     #[test]
     fn vrc4_v1_blob_is_refused() {
         let mut m = Vrc4::new(synth(8), synth_chr(8), 21, 0, Mirroring::Vertical).unwrap();

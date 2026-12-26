@@ -5442,6 +5442,7 @@ impl Ppu {
         self.emit_pixel();
         self.shift_bg();
         if dot == 256 {
+            debug_assert!(self.spr_handover_due, "evaluation ends on this dot");
             self.hand_over_sprites();
         }
     }

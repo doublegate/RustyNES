@@ -634,6 +634,11 @@ describes, so a shorter period counts at once. Writing `$0D` starts the envelope
 step over but not the divider under it, which is the chip's and which the page does not
 mention there. One path serves the cartridge and the NSF player.
 
+**Known limit:** the page does not say whether the noise counts its 32 clocks with a
+divider of its own or with every second tick of the common sixteen. It matters only when
+a program shortens the noise's period in the middle of a bit: that bit can then end 16
+clocks sooner here than with a divider of 32. It needs a recording from the chip.
+
 The page numbers the bits of a register that shifts left. RustyNES's shifts right, with
 the output at bit 0, so the same two taps are its bits 0 and 3: a new bit is the
 exclusive-or of the bits 17 and 14 places before it. The register powers on with every

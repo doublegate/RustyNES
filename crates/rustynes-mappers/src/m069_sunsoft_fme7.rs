@@ -179,7 +179,7 @@ const SUNSOFT5B_PRESCALE: u32 = 16;
 /// As the page has it: the counter goes up "until it is equal to or greater than
 /// the period register, at which point the output flips and the counter resets to
 /// 0. (This means that shortening the period can cause an immediate flip if the
-/// phase counter is already past the new new period value.)". `counter` holds CPU
+/// phase counter is already past the new new [sic] period value.)". `counter` holds CPU
 /// clocks and not counts, so that its low four bits are the chip's divider: every
 /// reset is on one of its ticks, so the generators stay on the same ones.
 ///
@@ -1231,6 +1231,16 @@ mod tests {
             });
             assert_eq!(at, [16, 32, 48].map(|n| n * count), "envelope {period}");
         }
+        // The envelope's period has 16 bits, and its longest step.
+        let mut e = Sunsoft5BEnvelope {
+            period: u16::MAX,
+            ..Sunsoft5BEnvelope::default()
+        };
+        e.write_shape(0x0C);
+        let at = changes(0x20_0000, &mut e, Sunsoft5BEnvelope::clock, |e| {
+            e.output().into()
+        });
+        assert_eq!(at, [0xF_FFF0, 0x1F_FFE0]);
         for (period, count) in [(0u8, 1u32), (1, 1), (31, 31)] {
             // Noise: a new bit every 32 clocks per count.
             let mut n = Sunsoft5BNoise {

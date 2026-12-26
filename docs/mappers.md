@@ -1169,17 +1169,11 @@ every power-off (it was kept only in save states).
   bytes as that game left them, and no game writes another's. Since
   v3.8.2 that holds for a dump whose header has no battery bit too
   (`T-EEPROM-NO-BATTERY-BIT`, below).
-- **Movies and netplay start where they did.** A power-on movie and a netplay
-  session clear the save data (`clear_save_data`). The 24C02 still clears to
-  `$00` (the trait default it always used); the cartridge chip clears to its
-  erased `$FF`, which is what it held at a v3.3.0 movie start (it was not
-  save data then, and the power cycle before the clear rebuilt it blank).
-  So no movie or netplay frame changes and `EMULATION_EPOCH` does not move.
-  That the 24C02 cleared to `$00` rather than an EEPROM's erased `$FF` was
-  v3.3.0 behaviour, kept on purpose until v3.8.2 raised the epoch
-  (`T-EEPROM-MOVIE-CLEAR`). Since then every chip of mappers 16, 157 and 159
-  clears to `$FF`, the contents of a board nobody has saved to, so a power-on
-  movie or a netplay session starts where a first boot does.
+- **Movies and netplay start from erased chips.** A power-on movie and a netplay
+  session clear the save data (`clear_save_data`). Every chip of mappers 16, 157
+  and 159 clears to `$FF`, the contents of a board nobody has saved to, so such a
+  session starts where a first boot does. Until v3.8.2 (`T-EEPROM-MOVIE-CLEAR`,
+  emulation epoch 15) only the cartridge's chip did, and the 24C02 was zeroed.
 - **A Power Cycle now keeps the cartridge chip** on *Battle Rush*, as it
   keeps every battery save (`Nes::power_cycle`, v2.9.0); in v3.3.0 the
   rebuild erased it. A console keeps an EEPROM across power-off. Power Cycle
