@@ -147,6 +147,22 @@ impl PerfLogger {
         }
     }
 
+    /// v3.8.2 — [`Self::sync`] and [`Self::row_due`] in one, at the start of a turn: the
+    /// one decision whether this turn writes a row. Whatever goes into it is collected
+    /// after this, and [`Self::record`] is called only if it said yes. Asked apart, a log
+    /// opened at the end of a turn got a row for which nothing had been collected, and so
+    /// did a second that was over between the two.
+    #[must_use]
+    pub fn turn<F: FnOnce() -> PerfLogContext>(
+        &mut self,
+        enabled: bool,
+        rom_label: &str,
+        ctx: F,
+    ) -> bool {
+        self.sync(enabled, rom_label, ctx);
+        self.row_due()
+    }
+
     /// v3.4.0 — whether [`Self::record`] would write a row now: the log is
     /// open and its row interval has elapsed (or no row is written yet). The
     /// caller builds the full [`PerfView`] only when this, or a panel that
@@ -174,7 +190,14 @@ impl PerfLogger {
         }
         a.last_row = Some(now);
         let elapsed = now.duration_since(a.started).as_secs_f32();
-        if let Err(e) = write_row(&mut a.w, elapsed, view) {
+        // v3.8.2 — and out of the buffer: a program that is stopped, or crashes, runs no
+        // drop, and its last seconds are the ones that are wanted.
+        let written = write_row(&mut a.w, elapsed, view).and_then(|()| a.w.flush());
+        if let Some(Err(e)) = self.trace.as_mut().map(std::io::Write::flush) {
+            self.error = Some(e.to_string());
+            self.trace = None;
+        }
+        if let Err(e) = written {
             self.error = Some(e.to_string());
             self.active = None;
         }
@@ -690,7 +713,32 @@ fn columns(v: &PerfView) -> Vec<(&'static str, String)> {
     cols.push(("run_ahead_throttled", v.run_ahead_throttled.to_string()));
     cols.push(("rewind_enabled", v.rewind_enabled.to_string()));
     cols.push(("rewind_frames", v.rewind_frames.to_string()));
+    race_columns(&mut cols, &v.race);
     cols
+}
+
+/// v3.8.2 (plan S1.1) — a slow race has to be explained from the file alone: what the
+/// ghost costs on its own thread, what the race and the History Viewer cost on the
+/// emulation thread, and what the window costs. The waits for the emulator lock are in
+/// `wait_*` (the emulation thread's) and `rlock_*` (the window's). What a rewind step
+/// saves is inside `cost_*`: the core takes it, and the core has no clock.
+fn race_columns(cols: &mut Vec<(&'static str, String)>, r: &crate::perf::RacePerf) {
+    cols.push(("race", csv_text(r.race)));
+    cols.push(("race_frames", r.frames.to_string()));
+    cols.push(("ghost", csv_text(r.ghost)));
+    cols.push(("ghost_late_frames", r.ghost_late.to_string()));
+    cols.push(("ghost_ahead_frames", r.ghost_ahead.to_string()));
+    for (mean, longest, cost) in [
+        ("ghost_frame_mean_ms", "ghost_frame_max_ms", r.ghost_frame),
+        ("race_step_mean_ms", "race_step_max_ms", r.step),
+        ("history_mean_ms", "history_max_ms", r.history),
+        ("race_ui_mean_ms", "race_ui_max_ms", r.ui),
+    ] {
+        let ms = cost.ms();
+        cols.push((mean, format!("{:.3}", ms.0)));
+        cols.push((longest, format!("{:.3}", ms.1)));
+    }
+    cols.push(("race_panel_presents", r.panel_presents.to_string()));
 }
 
 /// One CSV data row from a [`PerfView`] snapshot, built from [`columns`] so it
@@ -808,6 +856,71 @@ mod tests {
             csv_text("display-sync, fell back\n"),
             "display-sync; fell back;"
         );
+    }
+
+    fn race_view() -> crate::perf::RacePerf {
+        let cost = |ms: &[u64]| {
+            let mut c = crate::perf::Cost::default();
+            for &ms in ms {
+                c.add(Duration::from_millis(ms));
+            }
+            c
+        };
+        crate::perf::RacePerf {
+            race: "racing",
+            frames: 77,
+            ghost: "unchecked",
+            ghost_late: 3,
+            ghost_ahead: 45,
+            ghost_frame: cost(&[1, 2, 3]),
+            step: cost(&[4]),
+            history: cost(&[5]),
+            ui: cost(&[6]),
+            panel_presents: 9,
+        }
+    }
+
+    /// The turn a log is opened in is one that writes a row, and says so before anything
+    /// is collected for it; and no turn that said no writes one, however late it is by
+    /// then.
+    #[test]
+    fn a_turn_decides_once_whether_it_writes_a_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut log = PerfLogger::for_test(Duration::from_secs(3600), tmp.path().to_path_buf());
+        assert!(!log.turn(false, "", PerfLogContext::default));
+        assert!(log.turn(true, "", PerfLogContext::default), "just opened");
+        log.record(&view());
+        assert!(!log.turn(true, "", PerfLogContext::default));
+        log.interval = Some(Duration::ZERO);
+        assert!(log.turn(true, "", PerfLogContext::default));
+        // The program keeps to it: `turn`, then what it collects, then the row.
+        let src = include_str!("app.rs");
+        let turn = src.split("fn post_produce_housekeeping(").nth(1).unwrap();
+        let turn = turn.split("\n    }\n").next().unwrap();
+        let at = |what: &str| turn.find(what).expect(what);
+        assert!(at("let row = self.turn_perf_logger();") < at("self.perf_view_wanted()"));
+        assert!(at("self.perf_view_wanted()") < at("emu.race_perf_row(logging, row)"));
+        assert!(at("emu.race_perf_row(logging, row)") < at("self.perf_logger.record(&perf_view)"));
+        let record = &turn[..at("self.perf_logger.record(&perf_view)")];
+        assert!(record.trim_end().ends_with("if row {"), "only then");
+        assert_eq!(src.matches("perf_logger.record(").count(), 1);
+    }
+
+    /// A row is in the file as soon as it is written: whoever stops the program, or sees
+    /// it crash, has it up to the last second.
+    #[test]
+    fn a_row_is_on_the_disk_while_the_log_is_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut log = PerfLogger::for_test(Duration::ZERO, tmp.path().to_path_buf());
+        log.sync(true, "game", PerfLogContext::default);
+        let path = log.active.as_ref().unwrap().path.clone();
+        for rows in 1..4 {
+            log.record(&view());
+            let text = std::fs::read_to_string(&path).unwrap();
+            let there = text.lines().filter(|l| !l.starts_with(['#', 'e'])).count();
+            assert_eq!(there, rows);
+            assert!(text.ends_with('\n'), "whole");
+        }
     }
 
     fn view() -> PerfView {
@@ -962,6 +1075,7 @@ mod tests {
             thr_engage_cost_ms: 12.875,
             thr_release_cost_ms: 8.5,
             thr_release_pred_ms: 11.25,
+            race: race_view(),
             ..PerfView::default()
         };
         let emitted = columns(&with_value)
@@ -998,6 +1112,20 @@ mod tests {
             ("thr_engage_cost_ms", "12.875"),
             ("thr_release_cost_ms", "8.500"),
             ("thr_release_pred_ms", "11.250"),
+            ("race", "racing"),
+            ("race_frames", "77"),
+            ("ghost", "unchecked"),
+            ("ghost_late_frames", "3"),
+            ("ghost_ahead_frames", "45"),
+            ("ghost_frame_mean_ms", "2.000"),
+            ("ghost_frame_max_ms", "3.000"),
+            ("race_step_mean_ms", "4.000"),
+            ("race_step_max_ms", "4.000"),
+            ("history_mean_ms", "5.000"),
+            ("history_max_ms", "5.000"),
+            ("race_ui_mean_ms", "6.000"),
+            ("race_ui_max_ms", "6.000"),
+            ("race_panel_presents", "9"),
         ] {
             let got = columns(&with_value)
                 .into_iter()

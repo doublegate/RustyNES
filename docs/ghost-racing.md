@@ -38,6 +38,18 @@ them.
 | End Run | Ends your run and keeps it as the last run |
 | Race last run, Save last run..., Keep last run | In the window |
 
+Two keys do the same from the game (since v3.8.2, and yours to change in **Settings,
+Input**): `[` restarts the race and `]` turns the ghost off. `[` works while the race
+runs and right after it, until you reset the game or load something: from then on the
+game is yours again, and a key hit by mistake does not throw it away. If your settings
+already use one of the two for something else, it stays that, and the race has no key
+until you give it one.
+
+While a race runs, its time is shown at the top right, and **Get ready** before it. The
+window has a switch for it, and the strength (10 to 100 percent) and a tint for the
+ghost; all of them take effect at once and are kept. The time is drawn over the window
+and is not in a recorded video.
+
 A race is an ordinary recording, so it refuses what a recording refuses: loading
 a state, Reset, RAM cheats and debugger writes. It also turns off run-ahead and
 rewind until it ends. RetroAchievements hardcore, which is on only for a player who
@@ -46,11 +58,14 @@ is logged in, does not allow ghosts, nor looking for your character for one.
 With a goal (from a ghost map or a challenge) a run ends on the frame the goal is
 reached and its time is its length. Without one, you end it yourself. A kept run
 is raced to the goal it was made with, or to none if it had none; only a bare
-`.rnm` takes the map's.
+`.rnm` takes the map's. The run of a challenge is raced in that challenge again, to its
+limit, and the new run counts for it and can be sent (since v3.8.2, for runs made since).
 
-Recording a video during a race records the ghost too. The composite NTSC filters
-and HD packs draw from the console's own picture data, so the ghost does not
-appear under them.
+The ghost has the colours of the palette you have chosen. Recording a video during a
+race records it too. The Bisqwit NTSC filter, shaders that read the console's colour
+numbers, and HD packs draw from the console's own picture data, so the ghost does not
+appear under them. Since v3.8.2 the window, the
+clock and the message at the start say so.
 
 A run, from recording to racing it:
 
@@ -74,6 +89,11 @@ you press **Keep last run** (the five newest). They are in
   a digest of the file's name and contents. A file you saved, copied, linked or changed
   is yours, whatever you call it. If yours is where one has to go, the new one is not
   kept, and the message names the file in the way.
+- Two copies of RustyNES open at once keep their runs one after the other (since
+  v3.8.2; a file `.lock` in `races/` sees to it). A finished run of the second is tried
+  again for two seconds; what you asked for by a button says that you should try again.
+- **Race Personal Best** passes over a run that cannot be raced here, such as one that
+  plays a tape, and takes the next best. The time of the first stays listed.
 
 ### After an update
 
@@ -131,6 +151,10 @@ affected. **Turn ghost off** stops the second console.
 
 Before a race the screen dims for a moment (**Get ready**), until the ghost's first frames
 are made: about a sixth of a second, up to the first checkpoint, and two seconds at most.
+
+If a race is slow on your computer, **Logging** in the Performance window writes down why, a line
+a second: since v3.8.2 with what the ghost, the race and its window cost, and how often
+the ghost was late ([the columns](performance.md#v382-s11-the-race-in-the-performance-log)).
 
 ## Ghost maps
 
@@ -212,7 +236,13 @@ To measure it on your own games: [`scripts/race/README.md`](https://github.com/d
 ### Writing a map
 
 Put a map at `<data directory>/ghost-maps/<ROM hash>.toml` to have it found
-automatically, or load one for the session with **Load map...**. This is the map
+automatically, or load one for the session with **Load map...**. A ghost that is racing
+already is drawn by the map its race began with, and the window says so (since v3.8.2):
+restart the race to use the new one. **Keep for this game** installs a loaded map there,
+unless the game has one already, and **Remove map** stops using it: one loaded for the
+session is forgotten, an installed one is renamed to `<ROM hash>.removed-1.toml` beside
+its place and not deleted. The window shows the ROM's hash, with a button that copies
+it. This is the map
 for the test game `tests/roms/ghost/ghost_demo.nes`:
 
 ```toml
@@ -243,8 +273,20 @@ limit_frames = 3600
 | `camera.x`, `camera.y` | Optional. The camera position in RAM: `[low]` or `[low, high]`. The ghost is moved by the difference between the two runs' cameras |
 | `scene` | Optional. Up to 8 RAM bytes (a room, a level). The ghost is drawn only while all of them are equal in both runs |
 | `ram_delay` | 0 (default) or 1. Use 1 if the ghost lags or leads by a frame while scrolling: the game finishes its logic inside vertical blank, so its RAM already describes the next frame |
-| `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists) |
+| `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists). It may read `0x0000` to `0xffff`; with any other address in it, no race starts |
 | `run.limit_frames` | Optional. The longest run, 1 to 216,000 frames |
+
+Format 2 has these as well (v3.8.2). Each may be left out, and then a map means what it
+did; a map of format 1 that has one is refused:
+
+| Key | Meaning |
+| --- | --- |
+| `delay` | `{ sprites = 0, camera = 1, scene = 0 }`: a `ram_delay` for each, for a game that moves its camera at another time than its sprites. What is left out has `ram_delay` |
+| `camera.wrap_x`, `camera.wrap_y` | Where the camera starts again at 0, such as 512. The ghost is then moved the shorter way round |
+| `camera.page_x`, `camera.page_y` | What one of the camera's high byte counts, 1 to 256 (default). 240 for a game that counts its world by screens of 240 lines |
+| `playfield` | `[left, top, right, bottom]` in pixels of the screen, up to 256 and 240: the ghost is drawn only inside, so not over a status bar |
+| `sprites.count_at` | With `first_slot` or `first_offset`: the RAM byte that says how many sprites the player has now. `count` is then the most there can be |
+| `hidden_when` | A condition in the goal's grammar. While it holds in the ghost's game there is nobody to draw: on a map, in a menu, between two lives |
 
 #### A map that says what the player looks like (format 2)
 
@@ -329,9 +371,11 @@ machine state, byte for byte, whatever their settings.
   filled from a 64-bit seed. Leave the seed empty for a random one.
 - **Start from here**: where the game is now. If the game has been recorded since
   power-on (a race, or a movie) and the recording is 1 to 36,000 frames long (ten
-  minutes), the challenge holds that recording and rebuilds the start by replaying
-  it. Otherwise, after a longer recording too, it holds a save state. A movie you
-  were recording ends when the challenge starts, and is offered for saving first.
+  minutes), the challenge holds that recording, and whoever you give it to rebuilds
+  the start by replaying it. You start at once: your game is there already. Otherwise,
+  after a longer recording too, or one in which you rewound, it holds a save state. A
+  movie you were recording ends when the challenge starts, and is offered for saving
+  first.
 - **Save challenge...** and **Open challenge...** exchange it as a file
   (`.rnchallenge`).
 
@@ -339,6 +383,24 @@ Prefer a seed for a challenge that should outlive an update. A recorded start is
 replayed and checked, and refused if this version does not arrive at the same
 state. A save state may not load on another version at all. Either way the refusal
 gives the reason.
+
+The replay of a recorded start, and of a result you check, shows **Cancel** while it
+goes on.
+
+A challenge also says which machine it is for (since v3.8.2): the region and board that
+the header of your copy of the game gives, and the console's stock options. Someone
+whose copy has another header is told so, with what differs, before anything starts: on
+another board the two of you would not be playing the same game. A challenge file from before v3.8.2, and one from the online
+service, does not say it, and runs as before; a run sent from another board is then
+refused by whoever checks it, with the reason. A file that says it is of `format = 2`,
+which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
+the run record of a challenge's run, which names the challenge.
+
+The machine in a file says which console the two of you play on, and cannot help anyone:
+one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any
+machine in a challenge of the online service, whose runs everybody checks on the stock
+console. For the same reason **Start from here** is refused while a recording made with
+any of the three runs.
 
 A challenge made from here contains the recorded input or the save state, never
 the ROM file.
@@ -350,7 +412,7 @@ configuration that knows a hosted service (`[netplay] hosted_base_url`).
 
 - **Today's challenge** gives everyone the same seed for a UTC day. It needs the
   service to fetch; once fetched it is kept (the last 30) and can be run offline.
-- **Create a race** gives an id to pass on; **Join** takes one. It is open for
+- **Create a race** gives an id to pass on (**Copy ID** puts it on the clipboard); **Join** takes one. It is open for
   seven days.
 - **Show results** lists up to 50 runs for that challenge, game, goal and limit,
   fastest first. One network holds at most three places, so nobody can fill a board

@@ -22,7 +22,7 @@ use std::time::Duration;
 use rustynes_core::{EMULATION_EPOCH, Movie};
 use rustynes_netplay::challenge::{self as service, Board, Entry};
 
-use super::challenge::{Challenge, ChallengeStart, verify_run};
+use super::challenge::{Challenge, ChallengeStart, verify_run_while};
 use super::map::{check_goal, check_limit};
 use super::{GhostRun, RaceEnd, RaceResult};
 
@@ -55,11 +55,17 @@ fn from_service(
         goal: Some(board.goal),
         limit_frames: board.limit,
         closes_at: Some(closes_at),
+        // The service does not say.
+        machine: None,
     })
 }
 
 /// The board a challenge's results belong to.
 fn board_of(c: &Challenge) -> Result<Board, String> {
+    // Everybody else checks a run on the stock machine.
+    if c.machine.is_some() {
+        return Err("this challenge has a machine of its own, so it has no board".to_string());
+    }
     let (Some(id), Some(goal), ChallengeStart::Seed(_)) = (&c.id, &c.goal, &c.start) else {
         return Err("this challenge did not come from the service, so it has no board".to_string());
     };
@@ -145,6 +151,9 @@ pub type Row = (Entry, Option<Result<GhostRun, String>>);
 #[derive(Clone, Debug)]
 pub struct Results {
     of: Board,
+    /// Which start the runs were checked from. The service's key leaves it out, for it
+    /// has one seed for an id; a challenge file that was changed has another.
+    seed: u64,
     rows: Vec<Row>,
 }
 
@@ -152,11 +161,11 @@ impl Results {
     /// The lines, or none if `c` is of another board.
     #[must_use]
     pub fn rows(&self, c: Option<&Challenge>) -> &[Row] {
-        if c.and_then(|c| board_of(c).ok()).as_ref() == Some(&self.of) {
-            &self.rows
-        } else {
-            &[]
-        }
+        let same = |c: &Challenge| {
+            c.start == ChallengeStart::Seed(self.seed)
+                && board_of(c).is_ok_and(|board| board == self.of)
+        };
+        if c.is_some_and(same) { &self.rows } else { &[] }
     }
 
     /// Note what came of checking line `row` for `c`; ignored if `c` is of
@@ -177,9 +186,13 @@ impl Results {
 /// The reason, in words.
 pub fn board(base: &str, c: &Challenge) -> Result<Results, String> {
     let of = board_of(c)?;
+    let ChallengeStart::Seed(seed) = c.start else {
+        return Err("this challenge has no seed, so it has no board".to_string());
+    };
     let list = service::fetch_board(base, &of, TIMEOUT).map_err(|e| e.to_string())?;
     Ok(Results {
         of,
+        seed,
         rows: list.into_iter().map(|e| (e, None)).collect(),
     })
 }
@@ -207,7 +220,7 @@ pub fn checked_run(
         return Err(TURNED_OFF.to_string());
     }
     let movie = Movie::deserialize(&bytes).map_err(|e| e.to_string())?;
-    let frames = verify_run(rom, c, &movie)?;
+    let frames = verify_run_while(rom, c, &movie, allowed)?;
     if frames != e.frames {
         return Err(format!(
             "the run takes {frames} frames, not the {} it claims",
@@ -262,7 +275,7 @@ pub fn submit(
     if let Some(why) = service::over_limit(&run) {
         return Err(why);
     }
-    let frames = verify_run(rom, c, &movie)?;
+    let frames = verify_run_while(rom, c, &movie, allowed)?;
     // A challenge file can have been edited. A run from another seed would stand
     // on the board and be rejected by everyone who checks it.
     still_on()?;
@@ -528,7 +541,8 @@ mod tests {
     }
 
     /// The daily challenges of one day share an id and a seed, whatever the goal
-    /// and the limit, so a board is known by all five parts of its key.
+    /// and the limit, so a board is known by all five parts of its key; and what was checked,
+    /// by the seed too.
     #[test]
     fn a_board_is_shown_only_for_its_own_challenge() {
         let r = challenge_run();
@@ -553,6 +567,7 @@ mod tests {
             ("epoch", with(|c| c.epoch += 1)),
             ("goal", with(|c| c.goal = Some("0xH0000=1".into()))),
             ("limit", with(|c| c.limit_frames += 1)),
+            ("seed", with(|c| c.start = ChallengeStart::Seed(43))),
         ] {
             assert_eq!(got.rows(Some(&other)).len(), 0, "{part}");
             got.checked(&other, 0, Ok(r.as_ghost()));
@@ -560,6 +575,34 @@ mod tests {
         assert!(got.rows(Some(&c))[0].1.is_none(), "another board's check");
         got.checked(&c, 0, Err("no".into()));
         assert!(got.rows(Some(&c))[0].1.is_some());
+    }
+
+    /// A challenge with a machine of its own has no board: neither its results nor a
+    /// check nor a run of it goes over the network, even if one came to have an id.
+    #[test]
+    fn a_challenge_with_a_machine_has_no_board() {
+        let nobody = "http://127.0.0.1:1";
+        let mut r = challenge_run();
+        let mut c = (**r.setup.challenge.as_ref().expect("one")).clone();
+        assert!(board_of(&c).is_ok());
+        c.machine = c.clone().on_this_machine(&rom()).expect("loads").machine;
+        c.machine = c.machine.or_else(|| {
+            let local = Challenge::from_seed(c.rom_sha256, 1, None, 60);
+            local.on_this_machine(&rom()).expect("loads").machine
+        });
+        assert!(c.machine.is_some());
+        let said = |e: String| assert!(e.contains("machine of its own"), "{e}");
+        said(board(nobody, &c).expect_err("no board"));
+        let entry = Entry {
+            id: "0f".repeat(16),
+            name: "Ada".into(),
+            frames: 9,
+        };
+        said(checked_run(nobody, &rom(), &c, &entry, ON).expect_err("not checked"));
+        let mut setup = (*r.setup).clone();
+        setup.challenge = Some(Arc::new(c));
+        r.setup = Arc::new(setup);
+        said(submit(nobody, &rom(), "Ada", &r, ON).expect_err("not sent"));
     }
 
     /// What this version writes, for the service's own tests to accept

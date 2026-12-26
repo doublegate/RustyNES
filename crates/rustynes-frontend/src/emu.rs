@@ -947,6 +947,11 @@ pub struct EmuCore {
     /// console between a race's start and its end.
     #[cfg(not(target_arch = "wasm32"))]
     pub race: crate::race::RaceHost,
+    /// v3.8.2 — what the race and the History Viewer cost on this thread since the last
+    /// row of the performance log; `None` while no log is written, and then nothing is
+    /// measured.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub race_perf: Option<crate::perf::RacePerf>,
     /// v1.7.0 "Forge" Workstream A1 — one-shot debugger writeback edits, queued
     /// by the editing-capable debugger panels (tile/CHR, palette, nametable,
     /// OAM, hex). Drained in the SAME gated post-frame stage as `raw_cheats`,
@@ -1596,6 +1601,7 @@ impl EmuCore {
     /// The core's [`rustynes_core::SnapshotError`] for a malformed blob or one
     /// of the other kind; [`RestoreStateError::NoRom`] with nothing loaded.
     pub fn restore_state_blob(&mut self, blob: &[u8]) -> Result<(), RestoreStateError> {
+        let before = self.timeline();
         let restored = if let Some(nes) = self.nes.as_mut() {
             nes.restore(blob).map_err(RestoreStateError::Snapshot)
         } else {
@@ -1610,8 +1616,15 @@ impl EmuCore {
         if restored.is_ok() {
             self.history.clear();
             self.leave_split_frame();
+        } else {
+            self.history.came_back(before, self.timeline());
         }
         restored
+    }
+
+    /// v3.8.2 — `Nes::timeline_generation` of the one console, if there is one.
+    fn timeline(&self) -> u64 {
+        self.nes.as_ref().map_or(0, Nes::timeline_generation)
     }
 
     /// Insert FDS disk side `side`, or eject the disk with `None`.
@@ -1748,6 +1761,8 @@ impl EmuCore {
             speedrun: None,
             #[cfg(not(target_arch = "wasm32"))]
             race: crate::race::RaceHost::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            race_perf: None,
             debug_pokes: Vec::new(),
             rom_patch: None,
             rom_write_status: None,
@@ -2339,6 +2354,18 @@ impl EmuCore {
         self.set_hd_capture(true);
     }
 
+    /// The samples of one frame, all of them silent, for a turn that runs none.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn push_silent_frame(&mut self, audio: &mut dyn crate::audio::AudioSink) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few thousand
+        let samples =
+            (f64::from(audio.sample_rate()) * self.frame_duration.as_secs_f64()).round() as usize;
+        self.audio_buf
+            .resize(self.audio_buf.len().max(samples), 0.0);
+        self.audio_buf[..samples].fill(0.0);
+        audio.push_samples(&self.audio_buf[..samples]);
+    }
+
     /// v3.8.0 — for a frame advance, which is one frame of the game: a ghost's
     /// head start is run first, all of it, rather than a step of it in its place.
     #[cfg_attr(
@@ -2348,6 +2375,28 @@ impl EmuCore {
     pub fn finish_getting_ready(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.race.finish_getting_ready();
+    }
+
+    /// v3.8.2 — the race columns of a row of the performance log, and a fresh count for
+    /// the next. `on` says whether a log is written; `row` that this is its row.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn race_perf_row(&mut self, on: bool, row: bool) -> crate::perf::RacePerf {
+        self.race.measure(on);
+        let mut perf = match (on, row) {
+            (false, _) => {
+                self.race_perf = None;
+                crate::perf::RacePerf::default()
+            }
+            (true, true) => self
+                .race_perf
+                .replace(crate::perf::RacePerf::default())
+                .unwrap_or_default(),
+            (true, false) => *self.race_perf.get_or_insert_default(),
+        };
+        if on && row {
+            self.race.fill_perf(&mut perf);
+        }
+        perf
     }
 
     /// v3.8.0 — turn the ghost off; the run goes on.
@@ -2478,6 +2527,11 @@ impl EmuCore {
         {
             self.race_held_frame = self.race.get_ready(&mut self.present_fb);
             if self.race_held_frame {
+                // v3.8.2 — a frame of silence in its place, or the queue runs dry before
+                // the race begins: it holds about 60 ms, and the ghost takes 160.
+                if let Some(audio) = sinks.audio.as_mut() {
+                    self.push_silent_frame(&mut **audio);
+                }
                 return fx;
             }
         }
@@ -2702,14 +2756,24 @@ impl EmuCore {
             // `self.nes`). Output-only — it reads the latched input + copies the
             // pre-frame save-state, so it never perturbs emulation. Skipped on
             // rewind (this branch is the non-rewind path).
+            #[cfg(not(target_arch = "wasm32"))]
+            let began = self.race_perf.is_some().then(Instant::now);
             if resumed.is_none() {
                 self.history.record_frame(nes);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let (Some(perf), Some(began)) = (self.race_perf.as_mut(), began) {
+                perf.history.add(began.elapsed());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let began = (self.race_perf.is_some() && self.race.is_active()).then(Instant::now);
             // (No race is left to finish a split frame: a breakpoint ends it.)
             #[cfg(not(target_arch = "wasm32"))]
             if resumed.is_none() {
                 self.race.before_frame(nes);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let before = began.map(|began| began.elapsed());
             // v2.8.0 Phase 3 — run-ahead (native): run the persistent frame
             // + N hidden/visible frames, harvest the VISIBLE frame's
             // framebuffer + audio, then roll back to the persistent frame.
@@ -2865,12 +2929,20 @@ impl EmuCore {
             // frame's audio is out and its attestation folded, so the ghost
             // can change only what is shown.
             #[cfg(not(target_arch = "wasm32"))]
-            self.race.after_frame(
-                nes,
-                &mut self.movie,
-                &mut self.present_fb,
-                fx.break_stop().is_some(),
-            );
+            {
+                let began = before.is_some().then(Instant::now);
+                self.race.after_frame(
+                    nes,
+                    &mut self.movie,
+                    &mut self.present_fb,
+                    fx.break_stop().is_some(),
+                );
+                if let (Some(perf), Some(before), Some(began)) =
+                    (self.race_perf.as_mut(), before, began)
+                {
+                    perf.step.add(before + began.elapsed());
+                }
+            }
 
             // v1.7.0 — apply the enabled raw RAM cheats AFTER the frame,
             // caller-side. With run-ahead the pokes land on the PERSISTENT
@@ -2908,7 +2980,11 @@ impl EmuCore {
                 crate::session_policy::hardcore::Feature::MemoryEditor,
                 hardcore_blocked,
             );
-            let open = !self.writes_locked && !hardcore_refuses;
+            // The movie is asked itself as well: `writes_locked` is what it was at the
+            // app's last look, and a race or a movie can have begun since (v3.8.2).
+            let open = !self.writes_locked
+                && self.movie.mode() == crate::movie_ui::MovieMode::Idle
+                && !hardcore_refuses;
             let rom_refusal = rom_write_refusal(
                 self.writes_locked,
                 self.movie.mode() == crate::movie_ui::MovieMode::Idle && !self.tas_session_active,
@@ -3412,12 +3488,12 @@ impl EmuCore {
 
     /// v2.7.3 (FE-01) — the periodic battery write that is due, if any, as a
     /// copy that can be written with the emulator lock released. Compares only
-    /// every [`crate::battery_save::CHECK_PERIOD_FRAMES`] calls. Report the
-    /// outcome with [`Self::battery_written`].
+    /// every [`crate::battery_save::CHECK_PERIOD_FRAMES`] calls, or, with `now`, at this
+    /// one. Report the outcome with [`Self::battery_written`].
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn battery_due_write(&mut self) -> Option<crate::battery_save::BatteryWrite> {
+    pub fn battery_due_write(&mut self, now: bool) -> Option<crate::battery_save::BatteryWrite> {
         let (save, nes) = (self.battery.as_mut()?, self.nes.as_mut()?);
-        save.due_write(nes, false)
+        save.due_write(nes, now)
     }
 
     /// v2.7.3 (FE-01) — record a write taken by [`Self::battery_due_write`].
@@ -3478,8 +3554,17 @@ impl EmuCore {
             return false;
         }
         let before = self.before_session();
+        let timeline = self.timeline();
         let began = start(self);
+        if !began {
+            self.history.came_back(timeline, self.timeline());
+        }
         if began {
+            // v3.8.2 — an edit still waiting for its frame was made to the game before,
+            // and is not kept until after the session either. One to the ROM stays, to
+            // be refused with its reason.
+            self.debug_pokes
+                .retain(|p| matches!(p, DebugPoke::Rom { .. } | DebugPoke::RomReset));
             self.release_battery_for_session(before);
         }
         began
@@ -3572,13 +3657,30 @@ impl EmuCore {
         if let Some(why) = self.race_start_refusal() {
             return Err(why.to_string());
         }
+        self.begin_race(crate::race::Prepared::new(std::sync::Arc::new(setup))?)
+    }
+
+    /// v3.8.2 — [`Self::start_race`] for one that is ready. The app gets it ready before
+    /// it takes the emulator lock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_race`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn begin_race(&mut self, race: crate::race::Prepared) -> Result<(), String> {
+        if let Some(why) = self.race_start_refusal() {
+            return Err(why.to_string());
+        }
         let mut result = Err(SAVE_UNWRITTEN.to_string());
         let began = self.start_sandboxed_session(|emu| {
             emu.sync_idle_player_options();
             result = match emu.nes.as_mut() {
-                Some(nes) => emu
-                    .race
-                    .start(nes, &mut emu.movie, std::sync::Arc::new(setup)),
+                Some(nes) => {
+                    let begun = emu.race.begin(nes, &mut emu.movie, race);
+                    // From its first frame, not from the next turn that looks at the log.
+                    emu.race.measure(emu.race_perf.is_some());
+                    begun
+                }
                 None => Err("no cartridge game is loaded".to_string()),
             };
             result.is_ok()
@@ -6110,7 +6212,7 @@ pub(crate) mod tests {
         );
         for _ in 0..crate::battery_save::CHECK_PERIOD_FRAMES * 2 {
             assert!(
-                core.battery_due_write().is_none(),
+                core.battery_due_write(false).is_none(),
                 "nothing may reach the .sav"
             );
         }
@@ -6194,7 +6296,7 @@ pub(crate) mod tests {
         core.tas_session_active = true;
         assert!(!core.power_cycle_console(false), "TAStudio has it");
         core.tas_session_active = false;
-        assert!(core.saving_is_off() && core.battery_due_write().is_none());
+        assert!(core.saving_is_off() && core.battery_due_write(false).is_none());
         assert_eq!(live(&core), 0x11, "a cycle keeps the RAM it finds");
         assert_ne!(core.nes.as_ref().unwrap().rewind_len(), 0, "fixture");
 

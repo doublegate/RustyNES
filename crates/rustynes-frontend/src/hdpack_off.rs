@@ -8,6 +8,17 @@
 
 use rustynes_core::Nes;
 
+#[cfg(test)]
+thread_local! {
+    static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many consoles this thread has built through [`console`].
+#[cfg(test)]
+pub(crate) fn built() -> usize {
+    BUILT.get()
+}
+
 /// A console fresh from one of `Nes`'s constructors, with the HD-pack telemetry
 /// off. An error passes through. Without the `hd-pack` feature there is no
 /// telemetry, and this does nothing.
@@ -17,6 +28,8 @@ use rustynes_core::Nes;
 /// The constructor's own.
 #[cfg_attr(not(feature = "hd-pack"), allow(clippy::missing_const_for_fn))]
 pub fn console<E>(made: Result<Nes, E>) -> Result<Nes, E> {
+    #[cfg(test)]
+    BUILT.set(BUILT.get() + 1);
     #[cfg(feature = "hd-pack")]
     let made = made.map(|mut nes| {
         nes.set_hd_tile_telemetry(false);

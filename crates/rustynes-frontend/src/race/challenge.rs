@@ -8,7 +8,10 @@
 //! equal when the ROM, the hardware options and the start point are equal. A
 //! [`Challenge`] fixes all three: the ROM by hash, the options to the stock ones
 //! for that ROM (nobody's Game Genie codes, overclock or console model), and
-//! the start, which is one of:
+//! the start (below). The hash leaves out the file's header, and the header decides
+//! the board and the region; so since v3.8.2 a challenge made here also says which
+//! machine it is for ([`Challenge::machine`]), and a player whose copy makes another
+//! one is told so before anything starts. The start is one of:
 //!
 //! - **a seed**: power-on, with work RAM filled from 64 bits. It can be rebuilt
 //!   by every version;
@@ -24,6 +27,42 @@
 //! one path that puts a console at a recorded start and refuses the wrong ROM,
 //! region or board.
 //!
+//! # What a machine in a file may be
+//!
+//! A challenge file is a stranger's. Its [`Challenge::machine`] is there so that two
+//! players run the same console, and it is applied to theirs, so it may say which
+//! console that is and may not bring anybody help. A challenge of the online service has
+//! none: everybody who checks a run of it does so on the stock machine, so a file that
+//! has an id and a machine has been changed, and is refused
+//! ([`Challenge::from_toml`]; `online::board_of` refuses it again).
+//!
+//! Of the options (`not_for_a_challenge` holds to this, and a test has a line for each
+//! field, so that a new one is decided on):
+//!
+//! | Option | | Why |
+//! |---|---|---|
+//! | `genie_codes` | refused | they change the game |
+//! | `cpu_overclock`, `extra_scanlines` | refused | more time in a frame than the console has |
+//! | `console_model`, `ppu_revision`, `cpu_2a03_revision`, `mmc3_revision`, `mmc5_revision`, `vs_ppu_type` | taken | which hardware it is; the game can tell some of them apart |
+//! | `oam_decay`, `open_bus_decay_cycles`, `dmc_unexpected_reload`, `zapper_temporal_light` | taken | how closely that hardware is modelled; each can change a frame or a read |
+//! | `power_up_palette` | taken | what the console holds when it is switched on |
+//! | `power_on_ram` | taken | the same; a seed start puts its seed there |
+//! | `four_score`, `vs_dip` | taken | what is plugged in, and the cabinet's switches: the game reads both |
+//! | `mirroring_override` | taken | how the board is wired where a header has it wrong; both see the same |
+//! | `sprite_limit_disabled`, `coherent_midline_copy` | taken | only the picture; two starts are compared whole, so they have to be alike |
+//!
+//! The region and every field of the board (mapper, submapper, mirroring, console type,
+//! `DualSystem`, PRG-RAM, CHR-RAM, battery, trainer, both ROM sizes, nametable wiring)
+//! are never applied. They are compared with what the player's own copy makes, and any
+//! difference refuses the start. Of the rest of the movie it is written as: no frames, no
+//! attestation and no re-records, started from power-on; the ROM has to be the
+//! challenge's; its epoch says nothing.
+//!
+//! The same three options keep a recording from becoming a start
+//! ([`Here::challenge`]) and a kept run from being taken for one of a challenge
+//! ([`Challenge::from_run`]). A lead-in of a file made by v3.8.0 or v3.8.1 may have
+//! codes or a CPU overclock, which its entrants all get; such a file still opens.
+//!
 //! # What a check proves
 //!
 //! [`verify_run`] replays a run's input from the challenge's start and confirms
@@ -32,6 +71,8 @@
 //! it: a tool-assisted run passes too. It also needs the run to be from this
 //! version's emulation epoch, as online results do.
 
+use std::sync::Arc;
+
 use rustynes_core::speedrun::{Trigger, ra_flat_to_cpu};
 use rustynes_core::{
     BoardDescription, EMULATION_EPOCH, HardwareOptions, Movie, Nes, PowerOnRam, StartPoint,
@@ -39,18 +80,39 @@ use rustynes_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::map::{check_goal, check_limit, parse_sha256};
-use super::record::state_hash;
+use super::map::{check_goal, check_goal_reads, check_limit, later_format, parse_sha256};
+use super::record::{RunOf, state_hash};
 
 /// The longest run when a challenge does not say: ten minutes at 60 Hz.
 pub const DEFAULT_LIMIT_FRAMES: u32 = 36_000;
 /// The largest challenge file read. A seed challenge is a few hundred bytes; a
 /// save state in hex is the bulk of the other kind.
 pub const MAX_CHALLENGE_BYTES: u64 = 16 * 1024 * 1024;
-const CHALLENGE_FORMAT: u32 = 1;
+/// The newest format read. A file that names its machine is of format 2 (v3.8.2), and any
+/// other is written as format 1, which every version reads.
+const CHALLENGE_FORMAT: u32 = 2;
+
+/// What a replay says that the player gave up.
+pub const NOT_WANTED: &str = "Cancelled";
 
 /// The longest lead-in replayed: ten minutes at 60 Hz.
 const MAX_LEAD_IN: usize = 36_000;
+
+/// The most a `machine` takes in a file, in hex digits. A real one is under 300.
+const MAX_MACHINE_DIGITS: usize = 4096;
+
+/// Why `options` may not be those of a challenge, if so; see the module docs.
+const fn not_for_a_challenge(options: &HardwareOptions) -> Option<&'static str> {
+    if !options.genie_codes.is_empty() {
+        Some("Game Genie codes")
+    } else if options.cpu_overclock != 1 {
+        Some("a CPU overclock")
+    } else if options.extra_scanlines != 0 {
+        Some("extra scanlines")
+    } else {
+        None
+    }
+}
 
 /// Where a challenge starts; see the module docs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +148,10 @@ pub struct Challenge {
     pub limit_frames: u32,
     /// When the service stops taking results (Unix seconds).
     pub closes_at: Option<u64>,
+    /// The machine it was made on, as a movie with no frames: region, board and options.
+    /// `None` for one from the service, or from before v3.8.2, which say nothing about
+    /// it; and for [`ChallengeStart::Inputs`], whose lead-in does.
+    pub machine: Option<Arc<Movie>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +175,8 @@ struct RawChallenge {
     inputs: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
 }
 
 /// A service id, as the service makes them: `d-` and 8 digits, or `r-` and 8
@@ -155,37 +223,79 @@ impl Challenge {
             goal,
             limit_frames,
             closes_at: None,
+            machine: None,
         }
     }
 
-    /// A challenge that starts where the game on `nes` is now. `recording` is
-    /// the run that brought it here, if one is being recorded: from power-on it
-    /// becomes the lead-in, so any version can try to rebuild the start;
-    /// otherwise the state itself is embedded.
-    #[must_use]
-    pub fn from_here(
-        nes: &mut Nes,
-        recording: Option<&Movie>,
-        goal: Option<String>,
-        limit_frames: u32,
-    ) -> Self {
-        let start = match recording {
-            Some(m)
-                if m.start == StartPoint::PowerOn
-                    && (1..=MAX_LEAD_IN).contains(&m.len())
-                    && super::replayable(m).is_ok() =>
-            {
-                ChallengeStart::Inputs {
-                    lead_in: m.serialize(),
-                    check: start_hash(nes),
-                }
-            }
-            _ => ChallengeStart::State(nes.snapshot()),
-        };
-        Self {
-            start,
-            ..Self::from_seed(*nes.rom_sha256(), 0, goal, limit_frames)
+    /// This challenge with the machine its start is on: what `rom` makes of a console
+    /// here, at stock options. The ROM's hash leaves the header out, and two copies of a
+    /// game whose headers differ are two machines.
+    ///
+    /// # Errors
+    ///
+    /// The image does not load.
+    pub fn on_this_machine(mut self, rom: &[u8]) -> Result<Self, String> {
+        if self.id.is_none() && !matches!(self.start, ChallengeStart::Inputs { .. }) {
+            let nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
+            self.machine = Some(Arc::new(machine_of(&nes, HardwareOptions::capture(&nes))));
         }
+        Ok(self)
+    }
+
+    /// What the record of a run of this challenge keeps of it.
+    #[must_use]
+    pub fn of_run(&self) -> RunOf {
+        RunOf {
+            id: self.id.clone(),
+            epoch: self.epoch,
+            limit_frames: self.limit_frames,
+            closes_at: self.closes_at,
+        }
+    }
+
+    /// The challenge that `movie`, a run kept with [`Self::of_run`], was made in, so
+    /// that a race against it is one more run of it. A start rebuilt from a lead-in
+    /// comes back as the state it led to.
+    ///
+    /// `None` if the start does not come out as the run's: an edited record, or a
+    /// service's challenge on a version whose stock console is another. Nor of a run whose
+    /// options no challenge may have, for its file would not be read again, or of a run
+    /// that names a service's challenge and no goal.
+    #[must_use]
+    pub fn from_run(rom: &[u8], movie: &Movie, goal: Option<String>, of: &RunOf) -> Option<Self> {
+        let start = match &movie.start {
+            StartPoint::PowerOn => match movie.options.power_on_ram {
+                PowerOnRam::Seeded(seed) => ChallengeStart::Seed(seed),
+                _ => return None,
+            },
+            StartPoint::SaveState(state) => ChallengeStart::State(state.clone()),
+        };
+        // The service has none without a goal, and none that starts from a state.
+        let not_the_services =
+            of.id.is_some() && (goal.is_none() || movie.start != StartPoint::PowerOn);
+        if not_for_a_challenge(&movie.options).is_some() || not_the_services {
+            return None;
+        }
+        let machine = of.id.is_none().then(|| {
+            let mut machine = start_of(movie);
+            machine.start = StartPoint::PowerOn;
+            // The seed is the start's, not the machine's.
+            if let ChallengeStart::Seed(_) = start {
+                machine.options.power_on_ram = PowerOnRam::default();
+            }
+            Arc::new(machine)
+        });
+        let challenge = Self {
+            id: of.id.clone(),
+            rom_sha256: movie.rom_sha256,
+            epoch: of.epoch,
+            start,
+            goal,
+            limit_frames: of.limit_frames,
+            closes_at: of.closes_at,
+            machine,
+        };
+        (challenge.start_movie(rom) == Ok(start_of(movie))).then_some(challenge)
     }
 
     /// Parse and validate a challenge file.
@@ -197,12 +307,22 @@ impl Challenge {
         if text.len() as u64 > MAX_CHALLENGE_BYTES {
             return Err("the challenge is too large".to_string());
         }
-        let raw: RawChallenge = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        if raw.format != CHALLENGE_FORMAT {
-            return Err(format!(
-                "challenge format {} is not supported (this version reads {CHALLENGE_FORMAT})",
-                raw.format
-            ));
+        let later = |format: i64| {
+            format!(
+                "challenge format {format} is not supported (this version reads 1 to \
+                 {CHALLENGE_FORMAT})"
+            )
+        };
+        // The number is looked for apart only in a file that does not read: a state makes
+        // the text millions of digits long.
+        let raw: RawChallenge = toml::from_str(text).map_err(|e| {
+            later_format(text, CHALLENGE_FORMAT).map_or_else(|| e.message().to_string(), later)
+        })?;
+        if !(1..=CHALLENGE_FORMAT).contains(&raw.format) {
+            return Err(later(raw.format.into()));
+        }
+        if raw.format == 1 && raw.machine.is_some() {
+            return Err("machine needs format = 2".to_string());
         }
         if let Some(id) = &raw.id
             && !valid_id(id)
@@ -229,14 +349,49 @@ impl Challenge {
                 );
             }
         };
+        let rom_sha256 = parse_sha256(&raw.rom_sha256)?;
+        let machine = raw
+            .machine
+            .map(|text| {
+                if raw.id.is_some() {
+                    return Err(
+                        "a challenge of the online service runs on the stock machine, and \
+                                this file names another: it has been changed"
+                            .to_string(),
+                    );
+                }
+                if text.len() > MAX_MACHINE_DIGITS {
+                    return Err("the challenge's machine is too large".to_string());
+                }
+                let machine = bytes(text)?;
+                let machine = Movie::deserialize_any_epoch(&machine)
+                    .map_err(|e| format!("the challenge's machine is not usable: {e}"))?;
+                if let Some(what) = not_for_a_challenge(&machine.options) {
+                    return Err(format!("the challenge's machine has {what}"));
+                }
+                let good = machine.frames.is_empty()
+                    && machine.attestation.is_none()
+                    && machine.rerecord_count == 0
+                    && machine.start == StartPoint::PowerOn
+                    && machine.rom_sha256 == rom_sha256
+                    && machine.board.is_some()
+                    && !matches!(start, ChallengeStart::Inputs { .. });
+                if good {
+                    Ok(Arc::new(machine))
+                } else {
+                    Err("the challenge's machine does not belong to it".to_string())
+                }
+            })
+            .transpose()?;
         Ok(Self {
             id: raw.id,
-            rom_sha256: parse_sha256(&raw.rom_sha256)?,
+            rom_sha256,
             epoch: raw.epoch,
             start,
             goal: raw.goal,
             limit_frames: raw.limit_frames,
             closes_at: raw.closes_at,
+            machine,
         })
     }
 
@@ -271,7 +426,7 @@ impl Challenge {
             ChallengeStart::State(b) => state = Some(hex::encode(b)),
         }
         toml::to_string(&RawChallenge {
-            format: CHALLENGE_FORMAT,
+            format: if self.machine.is_some() { 2 } else { 1 },
             id: self.id.clone(),
             rom_sha256: hex::encode(self.rom_sha256),
             epoch: self.epoch,
@@ -282,6 +437,7 @@ impl Challenge {
             start_check,
             inputs,
             state,
+            machine: self.machine.as_ref().map(|m| hex::encode(m.serialize())),
         })
         .expect("plain values serialize")
     }
@@ -289,28 +445,48 @@ impl Challenge {
     /// The start every entrant begins from, as a movie with no frames, for the
     /// cartridge image `rom`.
     ///
-    /// The options are those of a console freshly built from the ROM, so they
+    /// The options are those the challenge was made with, or, where it does not say,
+    /// of a console freshly built from the ROM, so they
     /// depend on nothing the player has configured; a lead-in brings the ones
     /// it was recorded with. Rebuilding a lead-in emulates it, so this belongs
     /// on a worker thread.
     ///
     /// # Errors
     ///
-    /// The image does not load or is not the challenge's ROM, or the start
-    /// cannot be rebuilt on this version, with the reason.
+    /// The image does not load, is not the challenge's ROM or makes another machine of
+    /// it, or the start cannot be rebuilt on this version, with the reason.
     pub fn start_movie(&self, rom: &[u8]) -> Result<Movie, String> {
+        self.start_movie_while(rom, &|| true)
+    }
+
+    /// [`Self::start_movie`], given up within a frame once `wanted` says no.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_movie`], or [`NOT_WANTED`].
+    pub fn start_movie_while(
+        &self,
+        rom: &[u8],
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<Movie, String> {
         let mut nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
         if nes.rom_sha256() != &self.rom_sha256 {
             return Err("the challenge is for a different ROM".to_string());
         }
         let mut options = HardwareOptions::capture(&nes);
+        if let Some(machine) = &self.machine {
+            if let Some(what) = another_machine(machine, &machine_of(&nes, options)) {
+                return Err(other_header(what));
+            }
+            options = machine.options.clone();
+        }
         let start = match &self.start {
             ChallengeStart::Seed(seed) => {
                 options.power_on_ram = PowerOnRam::Seeded(*seed);
                 StartPoint::PowerOn
             }
             ChallengeStart::Inputs { lead_in, check } => {
-                options = play_lead_in(&mut nes, lead_in, *check)?;
+                options = play_lead_in(&mut nes, lead_in, *check, wanted)?;
                 StartPoint::SaveState(nes.snapshot())
             }
             ChallengeStart::State(blob) => {
@@ -332,6 +508,115 @@ impl Challenge {
             Vec::new(),
         ))
     }
+}
+
+/// Where a game is, to start a challenge from: only what has to be read off the
+/// console, which the emulation thread waits for. The rest is [`Self::challenge`].
+#[derive(Clone, Debug)]
+pub struct Here {
+    recording: Option<Movie>,
+    /// The console has stayed on the recording, so that playing it leads here.
+    leads: bool,
+    state: Vec<u8>,
+    check: u64,
+}
+
+impl Here {
+    /// Where the game on `nes` is now. `recording` is the one under way, if there is
+    /// one, and `leads` whether the console has stayed on it
+    /// ([`MovieUi::recording_leads_to`](crate::movie_ui::MovieUi::recording_leads_to)).
+    #[must_use]
+    pub fn of(nes: &mut Nes, recording: Option<Movie>, leads: bool) -> Self {
+        Self {
+            recording,
+            leads,
+            state: nes.snapshot(),
+            check: start_hash(nes),
+        }
+    }
+
+    /// The challenge that starts here, and its start as [`Challenge::start_movie`]
+    /// makes it, without playing anything: this machine is there already.
+    ///
+    /// From power-on the recording becomes the lead-in, so any version can try to
+    /// rebuild the start; otherwise the state itself is embedded.
+    ///
+    /// # Errors
+    ///
+    /// The recording has something no challenge may have (the module docs' table).
+    pub fn challenge(
+        self,
+        rom: &[u8],
+        goal: Option<String>,
+        limit_frames: u32,
+    ) -> Result<(Challenge, Movie), String> {
+        let nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
+        let sha = *nes.rom_sha256();
+        // Before anything about it is a reason to take the state instead: that would be of
+        // a game which had them, on a console which has not.
+        if let Some(what) = self
+            .recording
+            .as_ref()
+            .and_then(|m| not_for_a_challenge(&m.options))
+        {
+            return Err(format!(
+                "this recording was made with {what}, which a challenge may not have; end it, \
+                 turn that off, and start again"
+            ));
+        }
+        let lead_in = self.recording.filter(|m| {
+            self.leads
+                && m.start == StartPoint::PowerOn
+                && (1..=MAX_LEAD_IN).contains(&m.len())
+                && super::replayable(m).is_ok()
+        });
+        let stock = HardwareOptions::capture(&nes);
+        let mut challenge = Challenge::from_seed(sha, 0, goal, limit_frames);
+        let options = if let Some(m) = lead_in {
+            challenge.start = ChallengeStart::Inputs {
+                lead_in: m.serialize(),
+                check: self.check,
+            };
+            m.options
+        } else {
+            challenge.start = ChallengeStart::State(self.state.clone());
+            challenge.machine = Some(Arc::new(machine_of(&nes, stock.clone())));
+            stock
+        };
+        let mut start = machine_of(&nes, options);
+        start.start = StartPoint::SaveState(self.state);
+        Ok((challenge, start))
+    }
+}
+
+/// The machine `nes` is, under `options`.
+fn machine_of(nes: &Nes, options: HardwareOptions) -> Movie {
+    Movie::new(
+        nes.region(),
+        *nes.rom_sha256(),
+        options,
+        Some(BoardDescription::capture(nes)),
+        StartPoint::PowerOn,
+        Vec::new(),
+    )
+}
+
+/// What the cartridge header made different in `a` and `b`, if anything. The options
+/// are no part of it: a start brings its own.
+fn another_machine(a: &Movie, b: &Movie) -> Option<&'static str> {
+    if a.region != b.region {
+        return Some("region");
+    }
+    a.board
+        .zip(b.board)
+        .and_then(|(a, b)| a.first_difference(&b))
+}
+
+fn other_header(what: &str) -> String {
+    format!(
+        "the challenge was made with a copy of this game whose header says something else \
+         ({what}), so the two would not run on the same machine; both need the same copy"
+    )
 }
 
 /// Everything the game goes on from, as far as a peek shows it: RAM, the CPU's
@@ -361,7 +646,12 @@ fn start_hash_with(nes: &mut Nes, oam: &[u8; 256]) -> u64 {
 }
 
 /// Play a recorded lead-in on `nes` and confirm where it arrives.
-fn play_lead_in(nes: &mut Nes, lead_in: &[u8], check: u64) -> Result<HardwareOptions, String> {
+fn play_lead_in(
+    nes: &mut Nes,
+    lead_in: &[u8],
+    check: u64,
+    wanted: &dyn Fn() -> bool,
+) -> Result<HardwareOptions, String> {
     let movie = Movie::deserialize_any_epoch(lead_in)
         .map_err(|e| format!("the challenge's lead-in is not usable: {e}"))?;
     if movie.start != StartPoint::PowerOn || movie.len() > MAX_LEAD_IN {
@@ -379,6 +669,9 @@ fn play_lead_in(nes: &mut Nes, lead_in: &[u8], check: u64) -> Result<HardwareOpt
         .map_err(|e| e.to_string())?;
     let mut sink = Vec::new();
     for input in &movie.frames {
+        if !wanted() {
+            return Err(NOT_WANTED.to_string());
+        }
         input.apply_to(nes);
         nes.run_frame();
         super::discard_audio(nes, &mut sink);
@@ -430,7 +723,7 @@ pub(super) struct GoalClock(Trigger);
 
 impl GoalClock {
     pub(super) fn new(goal: &str) -> Result<Self, String> {
-        check_goal(goal)?;
+        check_goal_reads(goal)?;
         Trigger::parse(goal).map(Self).map_err(|e| e.to_string())
     }
 
@@ -451,12 +744,32 @@ impl GoalClock {
 ///
 /// The reason the run does not count.
 pub fn verify_run(rom: &[u8], challenge: &Challenge, movie: &Movie) -> Result<u32, String> {
+    verify_run_while(rom, challenge, movie, &|| true)
+}
+
+/// [`verify_run`], given up within a frame once `wanted` says no.
+///
+/// # Errors
+///
+/// As [`verify_run`], or [`NOT_WANTED`].
+pub fn verify_run_while(
+    rom: &[u8],
+    challenge: &Challenge,
+    movie: &Movie,
+    wanted: &dyn Fn() -> bool,
+) -> Result<u32, String> {
     let goal = challenge
         .goal
         .as_deref()
         .ok_or("the challenge has no goal to check")?;
-    let start = challenge.start_movie(rom)?;
+    let start = challenge.start_movie_while(rom, wanted)?;
     if start_of(movie) != start {
+        if let Some(what) = another_machine(movie, &start) {
+            return Err(format!(
+                "the run was made with a copy of this game whose header says something else \
+                 ({what})"
+            ));
+        }
         return Err("the run does not start from this challenge's start".to_string());
     }
     let frames = u32::try_from(movie.len()).unwrap_or(u32::MAX);
@@ -469,6 +782,9 @@ pub fn verify_run(rom: &[u8], challenge: &Challenge, movie: &Movie) -> Result<u3
     let mut clock = GoalClock::new(goal)?;
     let mut sink = Vec::new();
     for (i, input) in movie.frames.iter().enumerate() {
+        if !wanted() {
+            return Err(NOT_WANTED.to_string());
+        }
         input.apply_to(&mut nes);
         nes.run_frame();
         if nes.is_jammed() {
@@ -560,7 +876,17 @@ mod tests {
     fn a_bad_challenge_file_is_refused_with_its_reason() {
         let good = seed_challenge().to_toml();
         for (from, to, why) in [
-            ("format = 1", "format = 9", "format 9"),
+            ("format = 1", "format = 3", "format 3 is not supported"),
+            (
+                "format = 1",
+                "format = 3\nnew = 1",
+                "format 3 is not supported",
+            ),
+            (
+                "format = 1",
+                "format = 1\nmachine = \"00\"",
+                "needs format = 2",
+            ),
             ("r-ABCD2345", "../../etc", "id is malformed"),
             ("0000000000001234", "1234", "16 hex"),
             ("0xH0015=1", "junk", "does not parse"),
@@ -569,11 +895,132 @@ mod tests {
             ("format = 1", "format = 1\nstate = \"00\"", "one start"),
             ("seed =", "inputs =", "one start"),
             ("format = 1", "format = 1\nextra = 1", "unknown field"),
+            (
+                "format = 1",
+                "format = 2\nmachine = \"00\"",
+                "stock machine",
+            ),
         ] {
             assert!(good.contains(from), "{from:?} not in {good}");
             let e = Challenge::from_toml(&good.replacen(from, to, 1)).expect_err(to);
             assert!(e.contains(why), "{to:?}: {e}");
         }
+    }
+
+    /// A challenge made here, on the machine the demo makes.
+    fn on_a_machine() -> (Vec<u8>, Challenge) {
+        let rom = super::super::tests::rom().to_vec();
+        let sha = *Nes::from_rom(&rom).expect("loads").rom_sha256();
+        let c = Challenge::from_seed(sha, 1, Some("0xH0015=1".into()), 600);
+        let c = c.on_this_machine(&rom).expect("loads");
+        assert_eq!(Challenge::from_toml(&c.to_toml()), Ok(c.clone()));
+        (rom, c)
+    }
+
+    /// A file says format 2 when it has what format 1 has not, and only then.
+    #[test]
+    fn a_challenge_has_the_lowest_format_it_can() {
+        let (_, c) = on_a_machine();
+        assert!(c.to_toml().starts_with("format = 2\n"));
+        let mut plain = c;
+        plain.machine = None;
+        let text = plain.to_toml();
+        assert!(text.starts_with("format = 1\n"));
+        let newer = text.replacen("format = 1", "format = 2", 1);
+        assert_eq!(Challenge::from_toml(&newer), Ok(plain), "it may do without");
+    }
+
+    /// The service's challenges are run on the stock machine, and one that names another
+    /// has been changed: it is not opened.
+    #[test]
+    fn a_challenge_of_the_service_names_no_machine() {
+        let (_, mut c) = on_a_machine();
+        c.id = Some("r-ABCD2345".into());
+        let e = Challenge::from_toml(&c.to_toml()).expect_err("refused");
+        assert!(e.contains("online service"), "{e}");
+    }
+
+    /// A machine in a file is a console, not help: no codes and no overclock of either
+    /// kind. The rest is what two players need alike, and is taken.
+    #[test]
+    fn a_machine_brings_no_help() {
+        type Set = fn(&mut HardwareOptions);
+        let with = |set: Set| {
+            let (_, mut c) = on_a_machine();
+            let mut machine = (**c.machine.as_ref().expect("one")).clone();
+            set(&mut machine.options);
+            c.machine = Some(Arc::new(machine));
+            Challenge::from_toml(&c.to_toml())
+        };
+        let refused: [(&str, Set); 3] = [
+            ("Game Genie", |o| o.genie_codes = vec!["SXIOPO".into()]),
+            ("overclock", |o| o.cpu_overclock = 2),
+            ("scanlines", |o| o.extra_scanlines = 10),
+        ];
+        for (what, set) in refused {
+            let e = with(set).expect_err(what);
+            assert!(e.contains(what), "{e}");
+        }
+        let (_, c) = on_a_machine();
+        let hex = hex::encode(c.machine.as_ref().expect("one").serialize());
+        let e = Challenge::from_toml(&c.to_toml().replace(&hex, "00")).expect_err("junk");
+        assert!(e.contains("machine is not usable"), "{e}");
+        assert!(with(|o| o.four_score = true).is_ok());
+        assert!(with(|o| o.dmc_unexpected_reload = true).is_ok());
+    }
+
+    /// The table in the module docs has a line for every option and every fact of the
+    /// board. One that is new is decided on there first, then named here.
+    #[test]
+    fn every_option_has_been_decided_on() {
+        let (_, c) = on_a_machine();
+        let machine = c.machine.expect("one");
+        let fields = |debug: String| -> Vec<String> {
+            let inner = debug.split_once(" {\n").expect("a struct").1.to_string();
+            let own = |l: &&str| l.starts_with("    ") && !l.starts_with("     ");
+            let name = |l: &str| l.trim().split_once(':').map(|(n, _)| n.to_string());
+            inner.lines().filter(own).filter_map(name).collect()
+        };
+        let docs = include_str!("challenge.rs")
+            .split("# What a check proves")
+            .next();
+        let docs = docs.expect("the table");
+        let options = fields(format!("{:#?}", machine.options));
+        assert_eq!(options.len(), 20, "{options:?}");
+        for name in options {
+            let cell = |l: &&str| l.starts_with("//! | `") && l.contains(&format!("`{name}`"));
+            assert_eq!(docs.lines().filter(cell).count(), 1, "{name}");
+        }
+        let board = fields(format!("{:#?}", machine.board.expect("said")));
+        assert_eq!(
+            board,
+            [
+                "mapper_id",
+                "submapper",
+                "mirroring",
+                "console_type",
+                "vs_dual_system",
+                "prg_ram_size",
+                "chr_ram_size",
+                "has_battery",
+                "has_trainer",
+                "prg_rom_len",
+                "chr_rom_len",
+                "nametable_wiring_bits"
+            ]
+        );
+    }
+
+    /// Its size is looked at before it is decoded.
+    #[test]
+    fn a_machine_of_any_size_is_not_decoded() {
+        let (_, c) = on_a_machine();
+        let good = c.to_toml();
+        let at = good.find("machine = \"").expect("there") + "machine = \"".len();
+        let mut big = good;
+        big.insert_str(at, &"zz".repeat(1 << 20));
+        let e = Challenge::from_toml(&big).expect_err("too large");
+        assert!(e.contains("too large"), "{e}");
     }
 
     #[test]

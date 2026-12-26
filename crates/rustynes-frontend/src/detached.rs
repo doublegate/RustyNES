@@ -84,6 +84,8 @@ pub struct DetachedManager {
     /// Monotonic tick advanced once per produced emulator frame; drives the
     /// `Throttled` refresh tier's ~10 Hz cadence (v2.3.0).
     throttle_tick: u32,
+    /// How often the Ghost Race window has been presented (the performance log, v3.8.2).
+    race_presents: u64,
 }
 
 /// The egui output of one detached window's `run_ui` pass.
@@ -104,6 +106,12 @@ impl DetachedManager {
     #[must_use]
     pub fn contains_window(&self, id: WindowId) -> bool {
         self.windows.contains_key(&id)
+    }
+
+    /// How often the Ghost Race window has been presented.
+    #[must_use]
+    pub const fn race_presents(&self) -> u64 {
+        self.race_presents
     }
 
     /// True if `panel` currently has an open detached window.
@@ -457,6 +465,7 @@ impl DetachedManager {
         queue.submit(Some(encoder.finish()));
         // wgpu 30: presenting moved from `SurfaceTexture::present` to the queue.
         queue.present(frame);
+        self.race_presents += u64::from(self.by_panel.get("ghost_race") == Some(&id));
     }
 
     /// Release the textures egui retired this frame.

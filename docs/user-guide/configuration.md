@@ -88,6 +88,8 @@ movie_play = "F7"
 movie_branch = "F8"
 disk_swap = "F9"
 insert_coin = "F10"
+race_restart = "BracketLeft"
+race_ghost_off = "BracketRight"
 fullscreen = "F11"
 toggle_menu_bar = "KeyM"
 fast_forward = "Tab"
@@ -127,6 +129,9 @@ locale = "english"                # "english" | "spanish"
 [race]
 online = false     # use the hosted challenge service (ghost racing, v3.8.0)
 display_name = ""  # shown beside the results you send
+clock = true       # show the time of a race over the picture (v3.8.2)
+ghost_strength = 50   # how much of the ghost is seen, 10 to 100 (v3.8.2)
+ghost_tint = "none"   # "none" | "red" | "green" | "blue" | "white" (v3.8.2)
 
 [emulation]
 dmc_unexpected_reload = false  # Late 2A03: repeated sample fetch (v3.8.0)
@@ -207,6 +212,8 @@ unchanged and fills the new ones in:
 | `movie_branch` | `F8` | Branch the current run into a new recording |
 | `disk_swap` | `F9` | Cycle the FDS disk side (FDS games only) |
 | `insert_coin` | `F10` | Insert a Vs. System coin (Vs. games only) |
+| `race_restart` | `[` (`BracketLeft`) | Restart the ghost race, while it runs and right after it (v3.8.2) |
+| `race_ghost_off` | `]` (`BracketRight`) | Turn the ghost off (v3.8.2) |
 | `fullscreen` | `F11` | Toggle borderless fullscreen (native only) |
 | `toggle_menu_bar` | `KeyM` | Show / hide the menu bar |
 | `fast_forward` | `Tab` | Hold to run the emulator unthrottled (audio muted) |
@@ -350,7 +357,7 @@ absent until first written:
 | `[fds] bios_path` | Path to your user-supplied `disksys.rom` Famicom Disk System BIOS. Set once via the in-app prompt the first time you open a `.fds` image. RustyNES never ships a BIOS |
 | `[netplay]` | Defaults for the netplay lobby — listen port, signaling URL, STUN servers, and `hosted_base_url` (the hosted services: browser lobby, TURN, and since v3.7.0 the spectate relay). v3.7.0 adds `desync_forensics` (opt in to the desync report; off by default, because it sends parts of this machine's state to the peer), `edge_match` (the relay match id to watch or publish under; viewers need no key, so anyone with the id can watch: leave it empty when hosting and each match gets a new random, unguessable one, shown in the netplay panel and not saved, so a viewer of one match cannot follow you to the next), `edge_publish` (publish the matches you host to the relay; off by default) and `edge_publish_key` (minted on the first publish and kept, so you can re-host your own match id; keep it private). See [Compatibility](./compatibility.md) for the netplay overview |
 | `[retroachievements]` | Login state for the opt-in, native-only RetroAchievements integration (built only with the `retroachievements` feature). The issued token is persisted here after you log in once. `hardcore` (default `true`) says that you want hardcore mode; it is on only while you are logged in, or being logged in with that token |
-| `[race]` | Ghost racing (v3.8.0): `online` (default `false`: use the hosted challenge service for the daily challenge, shared races and results. While it is off nothing new is sent; turning it off also ends what is under way, such as a run that is still being checked, but a request already sent is not called back. It also needs `[netplay] hosted_base_url`) and `display_name` (default `""`, shown beside results you send; nothing is filled in from the system). Local racing and same-seed challenges need neither. See [Ghost racing](../ghost-racing.md) |
+| `[race]` | Ghost racing (v3.8.0): `online` (default `false`: use the hosted challenge service for the daily challenge, shared races and results. While it is off nothing new is sent; turning it off also ends what is under way, such as a run that is still being checked, but a request already sent is not called back. It also needs `[netplay] hosted_base_url`) and `display_name` (default `""`, shown beside results you send; nothing is filled in from the system); since v3.8.2 `clock` (default `true`), `ghost_strength` (percent, default `50`) and `ghost_tint` (default `"none"`), all three in the Ghost Race window too. Local racing and same-seed challenges need neither. See [Ghost racing](../ghost-racing.md) |
 | `[emulation]` | Accuracy options, set from Settings > Emulation; the full list is in [`docs/frontend.md`](../frontend.md). Most are off by default; three are not: `fast_dotloop` is on, `ppu_open_bus_decay_cycles` is 38,400 NTSC CPU cycles, and `mmc3_irq_revision` is `auto`. v3.8.0 adds `dmc_unexpected_reload` (the **Late 2A03: repeated sample fetch** switch: the RP2A03H and 1990-on RP2A03G, NTSC only) and `mmc5a` (the **MMC5A (mapper 5)** switch), both `false` by default. Each hardware option is recorded in a movie and must match for netplay |
 
 ## Reload behavior

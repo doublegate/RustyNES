@@ -3397,7 +3397,13 @@ impl App {
     /// long as the disk took (review on #551).
     #[cfg(not(target_arch = "wasm32"))]
     fn flush_battery(&mut self) {
-        let Some(write) = self.emu.lock().battery_due_write() else {
+        self.write_battery(false);
+    }
+
+    /// The write that is due, or with `now` any there is.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_battery(&mut self, now: bool) {
+        let Some(write) = self.emu.lock().battery_due_write(now) else {
             return;
         };
         let result = write.write();
@@ -8930,6 +8936,12 @@ impl App {
                     self.insert_vs_coin();
                 }
             }
+            key @ (SysAction::RaceRestart | SysAction::RaceGhostOff) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.race_key(key);
+                #[cfg(target_arch = "wasm32")]
+                let _ = key;
+            }
             SysAction::ToggleFullscreen => self.toggle_fullscreen(),
             SysAction::ToggleMenuBar => {
                 self.ui.menu_visible = !self.ui.menu_visible;
@@ -10144,13 +10156,11 @@ impl App {
     /// wall-clock pacer (`pace_frames`) and the display-sync redraw path:
     /// FDS save flush + audio-health refresh + perf/fps/movie pushes into
     /// the debugger + the raw-cheat pull.
-    /// v2.8.0 — reconcile the perf logger with the panel checkbox, append this
-    /// interval's row, and return the destination/error note for the panel.
-    ///
-    /// Extracted from `post_produce_housekeeping` only to keep that function
-    /// inside the line budget; the sequence is unchanged.
+    /// v2.8.0 — reconcile the perf logger with the panel checkbox. v3.8.2: returns
+    /// whether this turn writes a row (`PerfLogger::turn`), and is asked before anything
+    /// is collected for one.
     #[cfg(not(target_arch = "wasm32"))]
-    fn drive_perf_logger(&mut self, perf_view: Option<&crate::perf::PerfView>) -> Option<String> {
+    fn turn_perf_logger(&mut self) -> bool {
         let log_enabled = self
             .debugger
             .as_ref()
@@ -10160,11 +10170,7 @@ impl App {
             .wants_start(log_enabled, &self.rom_label)
             .then(|| self.perf_log_context());
         self.perf_logger
-            .sync(log_enabled, &self.rom_label, || log_ctx.unwrap_or_default());
-        if let Some(view) = perf_view {
-            self.perf_logger.record(view);
-        }
-        self.perf_logger.note()
+            .turn(log_enabled, &self.rom_label, || log_ctx.unwrap_or_default())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -10202,6 +10208,10 @@ impl App {
         // log keeps one view a second and a closed panel keeps none. The
         // run-ahead throttle reads one window's median and is fed every frame
         // either way; the fps readout uses an unsorted mean.
+        //
+        // v3.8.2 — the log first: whether this turn writes a row is decided once.
+        let row = self.turn_perf_logger();
+        let logging = self.perf_logger.is_active();
         let want_view = self.perf_view_wanted();
         let (
             fps,
@@ -10266,6 +10276,7 @@ impl App {
             // under the same lock as the perf view.
             view.run_ahead = self.config.input.run_ahead;
             Self::fill_throttle_perf(&mut view, emu);
+            view.race = emu.race_perf_row(logging, row);
             view.rewind_enabled = self.config.rewind.enabled;
             view.rewind_frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::rewind_len);
             let region = emu
@@ -10294,12 +10305,18 @@ impl App {
         if want_view {
             self.fill_app_side_perf(&mut perf_view);
         }
+        if row {
+            (perf_view.race.ui, perf_view.race.panel_presents) = self.take_race_ui_cost();
+        }
         // v2.8.0 — opt-in perf logging (the Perf panel "Logging" checkbox):
         // reconcile the logger with the checkbox, append the interval row,
         // and reflect the destination/error back into the panel. The row is
         // offered only when the view was built (v3.4.0); `sync` still runs
         // every frame so the checkbox starts and stops the log at once.
-        let log_note = self.drive_perf_logger(want_view.then_some(&perf_view));
+        if row {
+            self.perf_logger.record(&perf_view);
+        }
+        let log_note = self.perf_logger.note();
         // v1.1.0 beta.1 (Workstream B) — push the held-button snapshot for the
         // input-display HUD (P1..P4; 4 players shown only with Four Score).
         let input_players = if self.config.input.four_score { 4 } else { 2 };
@@ -13053,6 +13070,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let ss_dir: Option<PathBuf> = self.data_dir.clone();
                 #[cfg(not(target_arch = "wasm32"))]
                 let ss_slot = self.active_save_slot;
+                #[cfg(not(target_arch = "wasm32"))]
+                let race_osd = self.race_ui.osd.clone();
                 // v1.4.0 E2 — the wasm Save-States grid needs only the active
                 // slot + a rom-loaded flag (its slot data is held in the
                 // `wasm_save_states` thread-local, populated by the async scan).
@@ -13331,6 +13350,11 @@ impl ApplicationHandler<AppEvent> for App {
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
+                            // Desktop only, like all of this closure.
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(osd) = &race_osd {
+                                osd.show(ctx);
+                            }
                             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
                             Self::paint_script_overlay(
                                 ctx,
@@ -13715,6 +13739,11 @@ impl ApplicationHandler<AppEvent> for App {
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
+                            // Desktop only, like all of this closure.
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(osd) = &race_osd {
+                                osd.show(ctx);
+                            }
                             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
                             Self::paint_script_overlay(
                                 ctx,
@@ -14349,6 +14378,8 @@ impl ApplicationHandler<AppEvent> for App {
             // v3.8.0 — a race finished since the last redraw is still kept.
             #[cfg(not(target_arch = "wasm32"))]
             self.race_collect_result();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.race_keep_waiting(true);
             // v2.7.3 (SEC-05) — let a finishing A/V recording complete.
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             self.poll_av_finalize(true);

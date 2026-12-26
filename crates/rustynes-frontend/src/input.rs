@@ -58,7 +58,7 @@ use rustynes_core::Buttons;
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::config::{GamepadBindings, InputConfig, PadBindings};
+use crate::config::{GamepadBindings, InputConfig, PadBindings, SystemBindings};
 
 /// System-level user actions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -99,6 +99,11 @@ pub enum SysAction {
     /// cleared automatically after a few frames (the real ~40-70 ms window). A
     /// no-op for non-Vs. games.
     InsertCoin,
+    /// v3.8.2 — restart the ghost race (default `BracketLeft`). Only during a race and
+    /// right after one (`race::RaceHost::restart_loses_nothing`). Desktop only.
+    RaceRestart,
+    /// v3.8.2 — turn the ghost of the race off (default `BracketRight`). Desktop only.
+    RaceGhostOff,
     /// v1.0.0 (BUG-2) — toggle borderless fullscreen (default `F11`).
     ToggleFullscreen,
     /// v1.0.0 — toggle the always-on menu bar (default `Ctrl+M` — but bound by
@@ -203,6 +208,88 @@ impl Default for KeyBindings {
     }
 }
 
+/// Whether `name` is the key of a button or of a system action other than the race's two,
+/// which came later and yield. Those of the Family BASIC keyboard, which has most keys,
+/// do not count.
+fn in_use(cfg: &InputConfig, name: &str) -> bool {
+    let Some(key) = parse_keycode(name) else {
+        return false;
+    };
+    // Every field by its name: a new one has to be decided on.
+    let SystemBindings {
+        quit,
+        save_state,
+        load_state,
+        rewind,
+        reset,
+        power_cycle,
+        debug_overlay,
+        open_rom,
+        movie_record,
+        movie_play,
+        movie_branch,
+        disk_swap,
+        insert_coin,
+        race_restart: _,
+        race_ghost_off: _,
+        fullscreen,
+        toggle_menu_bar,
+        fast_forward,
+        frame_advance,
+        pause,
+        speed_up,
+        speed_down,
+        speed_reset,
+    } = &cfg.system;
+    let system = [
+        quit,
+        save_state,
+        load_state,
+        rewind,
+        reset,
+        power_cycle,
+        debug_overlay,
+        open_rom,
+        movie_record,
+        movie_play,
+        movie_branch,
+        disk_swap,
+        insert_coin,
+        fullscreen,
+        toggle_menu_bar,
+        fast_forward,
+        frame_advance,
+        pause,
+        speed_up,
+        speed_down,
+        speed_reset,
+    ];
+    let pads = [&cfg.player1, &cfg.player2, &cfg.player3, &cfg.player4];
+    let pads = pads.into_iter().flat_map(|p| {
+        [
+            &p.up, &p.down, &p.left, &p.right, &p.a, &p.b, &p.select, &p.start,
+        ]
+    });
+    let devices = &cfg.device_keys;
+    pads.chain(system)
+        .chain(&devices.power_pad)
+        .chain([&devices.microphone])
+        .any(|other| parse_keycode(other) == Some(key))
+}
+
+/// The keys that restart a race and turn its ghost off, as the windows show them: `None`
+/// for one that has yielded ([`KeyBindings::from_config`]).
+#[must_use]
+pub fn race_keys(cfg: &InputConfig) -> [Option<&str>; 2] {
+    let ours = SystemBindings::default();
+    let shown = |name: &'_ str, default: &str| name != default || !in_use(cfg, name);
+    let keys = &cfg.system;
+    [
+        Some(keys.race_restart.as_str()).filter(|k| shown(k, &ours.race_restart)),
+        Some(keys.race_ghost_off.as_str()).filter(|k| shown(k, &ours.race_ghost_off)),
+    ]
+}
+
 impl KeyBindings {
     /// Build from a parsed [`InputConfig`]. Bindings whose string doesn't
     /// match a known [`KeyCode`] are silently dropped (a `eprintln!` warns
@@ -267,13 +354,35 @@ impl KeyBindings {
         try_bind(&mut system, &cfg.system.speed_up, SysAction::SpeedUp);
         try_bind(&mut system, &cfg.system.speed_down, SysAction::SpeedDown);
         try_bind(&mut system, &cfg.system.speed_reset, SysAction::SpeedReset);
+        let devices = DeviceKeyMap::from_config(&cfg.device_keys);
+        // v3.8.2 — these came after people had chosen their keys. Where one of the two is
+        // in use for something already it stays that, and the race has the window's
+        // buttons, or the key it is given in the settings.
+        let ours = SystemBindings::default();
+        let keys = &cfg.system;
+        for (name, default, action) in [
+            (
+                &keys.race_restart,
+                &ours.race_restart,
+                SysAction::RaceRestart,
+            ),
+            (
+                &keys.race_ghost_off,
+                &ours.race_ghost_off,
+                SysAction::RaceGhostOff,
+            ),
+        ] {
+            if name != default || !in_use(cfg, name) {
+                try_bind(&mut system, name, action);
+            }
+        }
         Self {
             player1,
             player2,
             player3,
             player4,
             system,
-            devices: DeviceKeyMap::from_config(&cfg.device_keys),
+            devices,
         }
     }
 }
@@ -1729,6 +1838,39 @@ mod tests {
             s.handle_key(down(KeyCode::F9).0, down(KeyCode::F9).1),
             Some(SysAction::DiskSwap)
         );
+    }
+
+    /// The race's keys take none that somebody uses: an older file knows nothing of them,
+    /// and what it says goes on. A key chosen for the race is the player's word like any.
+    #[test]
+    fn the_race_keys_yield_to_what_is_bound_already() {
+        let bound = |cfg: &InputConfig, key| {
+            let keys = KeyBindings::from_config(cfg);
+            keys.system.get(&key).copied()
+        };
+        let (left, right) = (KeyCode::BracketLeft, KeyCode::BracketRight);
+        let cfg = InputConfig::default();
+        assert_eq!(bound(&cfg, left), Some(SysAction::RaceRestart));
+        assert_eq!(bound(&cfg, right), Some(SysAction::RaceGhostOff));
+        let mut cfg = InputConfig::default();
+        cfg.system.save_state = "BracketLeft".into();
+        cfg.player2.a = "BracketRight".into();
+        assert_eq!(bound(&cfg, left), Some(SysAction::SaveState));
+        assert_eq!(bound(&cfg, right), None, "a button, and nothing else");
+        assert_eq!(race_keys(&cfg), [None, None], "and the windows say so");
+        let mut cfg = InputConfig::default();
+        cfg.device_keys.microphone = "BracketLeft".into();
+        cfg.device_keys.power_pad[3] = "BracketRight".into();
+        assert_eq!((bound(&cfg, left), bound(&cfg, right)), (None, None));
+        cfg.system.race_restart = "Semicolon".into();
+        assert_eq!(
+            bound(&cfg, KeyCode::Semicolon),
+            Some(SysAction::RaceRestart)
+        );
+        assert_eq!(race_keys(&cfg), [Some("Semicolon"), None]);
+        let cfg = InputConfig::default();
+        let ours = [Some("BracketLeft"), Some("BracketRight")];
+        assert_eq!(race_keys(&cfg), ours);
     }
 
     #[test]
