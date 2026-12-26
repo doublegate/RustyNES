@@ -94,6 +94,10 @@ enum Slot {
     MovieBranch,
     DiskSwap,
     InsertCoin,
+    #[cfg(not(target_arch = "wasm32"))]
+    RaceRestart,
+    #[cfg(not(target_arch = "wasm32"))]
+    RaceGhostOff,
     Fullscreen,
     ToggleMenuBar,
     FastForward,
@@ -244,6 +248,10 @@ const KB_ROWS: &[(Slot, &str)] = &[
     (Slot::MovieBranch, "Movie branch"),
     (Slot::DiskSwap, "Swap disk side (FDS)"),
     (Slot::InsertCoin, "Insert coin (Vs.)"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (Slot::RaceRestart, "Restart ghost race"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (Slot::RaceGhostOff, "Turn ghost off"),
 ];
 
 /// Gamepad rows: player 1 and player 2. Rendered (and captured) only on
@@ -783,7 +791,20 @@ fn binding_grid(
             ui.end_row();
             for &(slot, label) in rows {
                 ui.label(row_label(label));
-                ui.monospace(read_slot(config, slot));
+                match slot {
+                    // A default that somebody's own key has pushed aside does nothing.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Slot::RaceRestart | Slot::RaceGhostOff => {
+                        let [restart, off] = crate::input::race_keys(&config.input);
+                        let key = if slot == Slot::RaceRestart {
+                            restart
+                        } else {
+                            off
+                        };
+                        ui.monospace(key.unwrap_or_else(|| crate::t!(RebindUnbound)));
+                    }
+                    _ => _ = ui.monospace(read_slot(config, slot)),
+                }
                 if ui.button(crate::t!(RebindButton)).clicked() {
                     state.pending = Some(slot);
                     state.status.clear();
@@ -854,6 +875,8 @@ fn row_label_in(locale: crate::i18n::Locale, label: &'static str) -> Cow<'static
         "Movie branch" => Key::RebindActMovieBranch,
         "Swap disk side (FDS)" => Key::RebindActDiskSwap,
         "Insert coin (Vs.)" => Key::RebindActInsertCoin,
+        "Restart ghost race" => Key::RebindActRaceRestart,
+        "Turn ghost off" => Key::RebindActRaceGhostOff,
         _ => return Cow::Borrowed(label),
     };
     Cow::Borrowed(tr_in(locale, key))
@@ -1003,6 +1026,10 @@ fn read_slot(cfg: &Config, slot: Slot) -> String {
         Slot::MovieBranch => i.system.movie_branch.clone(),
         Slot::DiskSwap => i.system.disk_swap.clone(),
         Slot::InsertCoin => i.system.insert_coin.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
+        Slot::RaceRestart => i.system.race_restart.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
+        Slot::RaceGhostOff => i.system.race_ghost_off.clone(),
         Slot::Fullscreen => i.system.fullscreen.clone(),
         Slot::ToggleMenuBar => i.system.toggle_menu_bar.clone(),
         Slot::FastForward => i.system.fast_forward.clone(),
@@ -1117,6 +1144,10 @@ fn apply_slot(cfg: &mut Config, slot: Slot, name: &str) {
         Slot::MovieBranch => &mut i.system.movie_branch,
         Slot::DiskSwap => &mut i.system.disk_swap,
         Slot::InsertCoin => &mut i.system.insert_coin,
+        #[cfg(not(target_arch = "wasm32"))]
+        Slot::RaceRestart => &mut i.system.race_restart,
+        #[cfg(not(target_arch = "wasm32"))]
+        Slot::RaceGhostOff => &mut i.system.race_ghost_off,
         Slot::Fullscreen => &mut i.system.fullscreen,
         Slot::ToggleMenuBar => &mut i.system.toggle_menu_bar,
         Slot::FastForward => &mut i.system.fast_forward,

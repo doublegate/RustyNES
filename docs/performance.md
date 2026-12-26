@@ -2543,6 +2543,31 @@ keeps it safe.
 
 <a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
 
+### v3.8.2 S1.1: the race in the performance log
+
+The log (the **Logging** box of the Performance window, or `RUSTYNES_PERF_LOG=1`) writes a
+line a second, and since v3.8.2 each line is in the file at once: until then the last
+seconds stayed in a buffer, and a program that was stopped lost them. Columns for a race:
+
+| Column | What it is |
+| --- | --- |
+| `race`, `race_frames` | `no`, `ready` (waiting for the ghost) or `racing`; the frames so far |
+| `ghost` | `none`, `racing`, `unchecked`, `done` or `diverged` |
+| `ghost_late_frames` | frames of this race on which the ghost was not there in time. Rising: this computer cannot make the ghost |
+| `ghost_ahead_frames` | how far its console is ahead. Near 0 just before frames come late |
+| `ghost_frame_mean_ms`, `_max_ms` | one ghost frame, on the ghost's own thread |
+| `race_step_mean_ms`, `_max_ms` | the race's part of a frame on the emulation thread, under the lock |
+| `history_mean_ms`, `_max_ms` | the History Viewer's part, there too, with or without a race |
+| `race_ui_mean_ms`, `_max_ms` | one look at the race by the window's thread, its waits for the lock included |
+| `race_panel_presents` | how often the race window has been drawn as a window of its own, since the start |
+
+The costs are of the second before the line, by the clock (so a thread that was not
+running counts as slow), and are measured only while a log is written, on the ghost's
+thread too. Waits for the
+emulator lock are in the older columns `wait_*` (emulation thread) and `rlock_*` (window).
+What rewind saves each frame has no column: the core takes it, inside `cost_*`, and the
+core has no clock. S3.8 below has its cost in instructions.
+
 ### v3.8.2 S1.2 — what a race costs: `race_bench.py`
 
 Benchmarks compare what two commits both have. No commit before v3.8.2 has one of a
