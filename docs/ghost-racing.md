@@ -217,7 +217,9 @@ To measure it on your own games: [`scripts/race/README.md`](https://github.com/d
 ### Writing a map
 
 Put a map at `<data directory>/ghost-maps/<ROM hash>.toml` to have it found
-automatically, or load one for the session with **Load map...**. This is the map
+automatically, or load one for the session with **Load map...**. A ghost that is racing
+already is drawn by the map its race began with, and the window says so (since v3.8.2):
+restart the race to use the new one. This is the map
 for the test game `tests/roms/ghost/ghost_demo.nes`:
 
 ```toml

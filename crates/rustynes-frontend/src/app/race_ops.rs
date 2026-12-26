@@ -23,7 +23,7 @@ use crate::race::challenge::NOT_WANTED;
 use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, Here, parse_hex64};
 use crate::race::map::{GhostMap, typed_goal};
 use crate::race::store::{self, Kept, KeptRun, RaceStore};
-use crate::race::{GhostRun, RaceEnd, RaceResult, RaceSetup};
+use crate::race::{GhostRun, GhostState, RaceEnd, RaceResult, RaceSetup};
 use crate::ui_shell::StatusMessage;
 
 /// What a worker thread hands back.
@@ -786,7 +786,18 @@ impl App {
                     Ok(map) => {
                         self.race_ui.find.stop();
                         self.race_ui.map = Some(Arc::new(map));
-                        self.race_say("Ghost map loaded for this session");
+                        let waits = {
+                            let next = self.race_map();
+                            let emu = self.emu.lock();
+                            let setup = emu.race.setup();
+                            let running = setup.as_ref().map(|s| &*s.map);
+                            map_waits(emu.race.status().ghost, running, &next)
+                        };
+                        self.race_say(if waits {
+                            "Ghost map loaded for this session. Restart the race to use it"
+                        } else {
+                            "Ghost map loaded for this session"
+                        });
                     }
                     Err(e) => self.race_say(format!("The ghost map was refused: {e}")),
                 }
@@ -921,7 +932,9 @@ impl App {
         let challenge = setup.and_then(|s| s.challenge.clone());
         let u = &self.race_ui;
         let goal = u.map.as_ref().and_then(|m| m.goal.clone());
+        let map_waits = map_waits(status.ghost, running.as_deref(), &self.race_map());
         RaceView {
+            map_waits,
             rom: u.rom,
             ready: u.rom.is_some(),
             status,
@@ -1154,6 +1167,14 @@ fn shows_all(running: Option<&GhostMap>, setting: bool) -> bool {
     without.map_or(setting, GhostMap::draws)
 }
 
+/// Whether the ghost of the race under way is still drawn by the map the race began with
+/// (`running`), and the next one will be by another. Its console is ahead of the race and
+/// has cut out by the old map what the queue holds, so a new one is for the next start.
+fn map_waits(ghost: GhostState, running: Option<&GhostMap>, next: &GhostMap) -> bool {
+    matches!(ghost, GhostState::Racing | GhostState::Unchecked)
+        && running.is_some_and(|map| map != next)
+}
+
 fn parse_goal(goal: &str) -> Result<Option<String>, String> {
     if goal.is_empty() {
         return Ok(None);
@@ -1237,6 +1258,19 @@ mod tests {
             // Taken back in mid-race: its ghost is off, and drew no whole screen.
             let found = GhostMap::of_player([1; 32], Vec::new());
             assert_eq!(shows_all(Some(&found), setting), setting);
+        }
+    }
+
+    #[test]
+    fn a_map_that_is_not_in_use_yet_says_so() {
+        let (none, all) = (GhostMap::fallback(), GhostMap::whole_screen());
+        for ghost in [GhostState::Racing, GhostState::Unchecked] {
+            assert!(map_waits(ghost, Some(&none), &all));
+            assert!(!map_waits(ghost, Some(&all), &all), "the one in use");
+            assert!(!map_waits(ghost, None, &all), "no race");
+        }
+        for gone in [GhostState::Off, GhostState::Done, GhostState::Diverged(3)] {
+            assert!(!map_waits(gone, Some(&none), &all), "nothing left to draw");
         }
     }
 

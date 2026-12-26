@@ -208,6 +208,9 @@ pub struct RaceView {
     pub map: Option<String>,
     /// "Find my character".
     pub find: FindView,
+    /// It is for the next race: the ghost of the one under way is still drawn by the map
+    /// that one began with.
+    pub map_waits: bool,
     /// The map is an answer the player gave.
     pub confirmed: bool,
     /// The ghost on show, or of the next race, is drawn from such an answer, or one is
@@ -424,6 +427,12 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         };
         button(ui, true, "Load map...", RaceRequest::LoadMap);
     });
+    if view.map_waits {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "The race under way goes on as it began. Restart it to use this.",
+        );
+    }
     if view.map.is_none() {
         let mut on = view.whole_screen;
         let text = "Show its whole screen (enemies too)";
