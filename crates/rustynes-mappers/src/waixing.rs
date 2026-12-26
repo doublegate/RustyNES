@@ -189,15 +189,6 @@ impl Mapper for Waixing242 {
         }
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[addr as usize],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.current_mirroring())],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -372,15 +363,6 @@ impl Mapper for WaixingFs304M162 {
         } else if (0x5000..=0x5FFF).contains(&addr) {
             let idx = ((addr >> 8) & 0x03) as usize;
             self.regs[idx] = value;
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[addr as usize],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
         }
     }
 
@@ -582,15 +564,6 @@ impl Mapper for Waixing178 {
             0x4800..=0x4803 => self.regs[(addr - 0x4800) as usize] = value,
             0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize] = value,
             _ => {}
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[addr as usize],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.current_mirroring())],
-            _ => 0,
         }
     }
 
@@ -811,26 +784,6 @@ impl Mapper for Waixing253 {
                 }
                 _ => {}
             }
-        }
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let slot = (addr as usize) / CHR_BANK_1K;
-                let lo = self.chr_low[slot];
-                if (lo == 4 || lo == 5) && !self.force_chr_rom {
-                    let page = (lo as usize & 0x01) * CHR_BANK_1K;
-                    return self.chr_ram
-                        [(page + (addr as usize & 0x3FF)) & (self.chr_ram.len() - 1)];
-                }
-                let page =
-                    (lo as usize | ((self.chr_high[slot] as usize) << 8)) % self.chr_count_1k;
-                self.chr[page * CHR_BANK_1K + (addr as usize & 0x3FF)]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
         }
     }
 

@@ -207,7 +207,8 @@ The bottom bar shows the current state at a glance:
 race and netplay run a game that saves to a battery on save memory that is not
 yours: the movie's, or an empty one. Nothing the game saves is kept, even after
 a movie has played to its end, until you load the game again (File → Open
-Recent, or open the file again). The notice stays on the bar for as long as that
+Recent, or open the file again) or, from v3.8.2, use Emulation → Power Cycle:
+both start the game from nothing with your own save. The notice stays on the bar for as long as that
 is true. It is not shown during a netplay session itself, because loading the
 game again would end the session; it appears once the session is over. Before
 a movie, TAStudio or netplay starts, the game's own save is written to disk; if it cannot be

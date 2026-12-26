@@ -89,3 +89,44 @@ fn a_save_in_the_middle_of_a_write_does_not_lose_it() {
     assert!(data.iter().all(|&b| b == NEW), "the write is in the file");
     assert_eq!(nes.take_disk_save_refusal(), None);
 }
+
+/// The program's write loop, where a byte is on its way to the disk.
+fn in_the_middle_of_the_write() -> Nes {
+    let mut nes = Nes::from_disk(&disk(), &bios()).expect("the disk opens");
+    for _ in 0..2_000_000 {
+        nes.step_instruction();
+        let pc = nes.cpu_snapshot().pc;
+        if nes.disk_is_dirty() && (0xE037..0xE047).contains(&pc) {
+            return nes;
+        }
+    }
+    panic!("fixture: the program never wrote");
+}
+
+/// v3.8.2 (`T-FDS-REFUSAL-REPORT`): the motor is on, so the drive has recorded
+/// nothing, but the game is closed here and the half block is lost.
+#[test]
+fn a_game_closed_in_the_middle_of_a_write_says_so() {
+    let mut nes = in_the_middle_of_the_write();
+    let image = nes.disk_image_bytes();
+    assert_eq!(nes.take_disk_save_refusal(), None, "the drive still turns");
+    assert!(nes.take_last_disk_save_refusal().is_some());
+    assert!(nes.disk_image_bytes() == image, "the same image either way");
+    assert_eq!(nes.take_last_disk_save_refusal(), None, "told already");
+}
+
+/// v3.8.2: a state that does not load leaves the console as it was, with what
+/// the drive had to tell. One that does load belongs to another run.
+#[test]
+fn a_state_that_does_not_load_keeps_the_reason() {
+    let mut nes = in_the_middle_of_the_write();
+    let earlier = nes.snapshot();
+    nes.set_disk_side(None);
+    assert!(nes.restore(&earlier[..earlier.len() / 2]).is_err());
+    assert!(nes.restore(b"not a state").is_err());
+    let untold = nes.disk_refusal();
+    assert!(nes.take_disk_save_refusal().is_some());
+    nes.set_disk_refusal(untold);
+    nes.restore(&earlier).expect("its own state");
+    assert_eq!(nes.take_disk_save_refusal(), None, "of the other run");
+}

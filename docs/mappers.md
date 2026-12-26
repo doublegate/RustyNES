@@ -410,13 +410,23 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     stays, because one cut off at the damage would lose every file after it.
     Leftovers of a longer file under a shorter one are passed over.
     A refusal when the motor stops or the side comes out is recorded once for the
-    host to log (`Nes::take_disk_save_refusal`; the desktop and libretro builds
-    do). After a block it is not: a save passes through states that are not whole.
+    host to log (`Nes::take_disk_save_refusal`; every host does since v3.8.2, the
+    phones through `NesController::disk_save_refusal`). After a block it is not: a
+    save passes through states that are not whole. A game closed with the motor
+    still on never comes to either, so a host asks
+    `Nes::take_last_disk_save_refusal` then (v3.8.2), which counts a write left half
+    done. A session that begins (a movie, netplay) asks the same way, for it cuts
+    such a write off. The report is no part of a save state, so a state that fails to load
+    leaves it, and run-ahead carries it around the frames it takes back
+    (`DiskRefusal`).
     A save file that is there and cannot be read (v3.8.2: no permission, an I/O
     error) is not taken for a missing one: the original disk boots, the host says
     so, and nothing is written over the file for that session, on every host. A
-    damaged file, which was read, is replaced by the game's next write; the desktop
-    first copies it (`docs/frontend.md`), and never writes it where that fails.
+    damaged file was read, so the game's next write replaces it; every host copies
+    it first, beside it, as `<file>.corrupt.bak` (then `.corrupt.2.bak`, up to nine,
+    so that no copy is written over; the same bytes are kept once), and with no copy
+    possible treats it as one that cannot be read (v3.8.2). So is a file far too large
+    for a disk (over 16 MiB; 64 MiB on the desktop).
     A finished write marks the disk dirty again: a host that saved and cleared
     the mark halfway through has the image from before it.
   - **A side written with short gaps fits again.** The wire built from an image
@@ -1151,7 +1161,14 @@ every power-off (it was kept only in save states).
   ROM's hash; RetroArch exposes one save buffer per content. One image with a
   fixed layout persists both chips everywhere today, and splitting it later
   is a slice at `$100`. The main unit's EEPROM is therefore still saved per
-  game, not shared between Datach games (`T-DATACH-SHARED-MAIN-UNIT`, open).
+  game, not shared between Datach games (`T-DATACH-SHARED-MAIN-UNIT`, open;
+  moved past v3.8.2 on 2026-12-24).
+  **Known limit, what a player sees:** what one Datach game stored in the add-on
+  is not there when another Datach game is loaded, as it would be on the
+  hardware. Keeping them apart loses nothing: each game's file holds all 256
+  bytes as that game left them, and no game writes another's. A Datach dump
+  whose header has no battery bit is a separate matter: its save is not written
+  to a file at all (`T-EEPROM-NO-BATTERY-BIT`).
 - **Movies and netplay start where they did.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). The 24C02 still clears to
   `$00` (the trait default it always used); the cartridge chip clears to its

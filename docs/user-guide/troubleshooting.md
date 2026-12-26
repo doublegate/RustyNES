@@ -237,12 +237,26 @@ Close the game first. Then it depends on the reason, which the message ends with
   the `fds-saves/` folder first, and repair or replace the drive. Then put the file
   back and load the game.
 
+## "The disk save is damaged; the game starts from the original disk"
+
+A Famicom Disk System game's save was read, but it is not a disk any more (cut
+short, or not a disk save at all). From v3.8.2, RustyNES keeps a copy beside it
+before the game's next save replaces it: the same name with `.corrupt.bak` at the
+end, or `.corrupt.2.bak` and on when an earlier copy is there. (The RetroArch core
+says this in RetroArch's log, in slightly different words.) To put a repaired copy
+back on the desktop or in RetroArch, close the game and give the copy the save's own
+name. When no copy could be made, the message says so; your file is then left alone,
+and that session is not saved.
+
 ## "The status bar says: Saving is off: load the game again"
 
 After a movie, TAStudio, a ghost race or a netplay session, the battery save of
 the game is not written until the game is loaded again (v3.8.0). Those sessions
 start from their own copy of the cartridge's memory, and writing it back would
-replace your save. Load the game again (File ▸ Open Recent) before playing on.
+replace your save. Load the game again (File ▸ Open Recent) before playing on,
+or use **Power Cycle** (`F3`), which brings your own save back from v3.8.2 on.
+Reset does not: the game goes on from the movie's progress after it, and its next
+save would put that over yours.
 On the desktop, a movie, TAStudio or netplay session is refused, with the
 reason, when the save could not be written first, for example on a full disk.
 The browser works differently: starting a movie there sends the save to the

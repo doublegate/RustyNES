@@ -228,6 +228,12 @@ impl BatterySave {
         }))
     }
 
+    /// The save as the file holds it: the bytes last written or read.
+    #[must_use]
+    pub fn baseline(&self) -> &[u8] {
+        self.policy.baseline()
+    }
+
     /// The file this session writes to.
     #[must_use]
     pub fn path(&self) -> &Path {

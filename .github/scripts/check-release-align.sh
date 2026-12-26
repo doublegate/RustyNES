@@ -9,13 +9,15 @@
 #   1. release.yml sets CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS exactly
 #      once and pgo.yml exactly twice (its `pgo` and `bolt` jobs), every copy
 #      a double-quoted one-line string with at least one non-blank character,
-#      all of them identical.
-#   2. Neither file mentions RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or
+#      all of them identical. So does ci.yml, once, for the relative frame-time
+#      A/B (v3.8.2): it has to time the code as it ships, and unaligned builds
+#      of two commits differ by where the linker put the same code.
+#   2. None of the three mentions RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or
 #      CARGO_BUILD_RUSTFLAGS outside a comment: as a YAML key, a shell
 #      assignment, or a line written to GITHUB_ENV. Cargo prefers the first
 #      two to every per-triple entry, so either would silently drop the
-#      alignment. Deliberately conservative: it covers every job in both
-#      files, and an unrelated job that needs one must be reasoned about here.
+#      alignment. Deliberately conservative: it covers every job in all
+#      of them, and an unrelated job that needs one must be reasoned about here.
 #   3. pgo.yml installs cargo-pgo at least once, and every non-comment line
 #      that installs it, in any argument order, pins exactly 0.3.0 with an
 #      explicit `=` (`--version =0.3.0` or `cargo-pgo@=0.3.0`; cargo reads a
@@ -37,6 +39,7 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 release="$root/.github/workflows/release.yml"
 pgo="$root/.github/workflows/pgo.yml"
+ci="$root/.github/workflows/ci.yml"
 key='CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS'
 
 values_in() {
@@ -60,6 +63,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Not a process substitution: values_in's failure must stop the script.
 values_in "$release" >"$tmp/rel"
 values_in "$pgo" >"$tmp/pgo"
+values_in "$ci" >"$tmp/ci"
 mapfile -t rel <"$tmp/rel"
 mapfile -t pg <"$tmp/pgo"
 if [ "${#rel[@]}" -ne 1 ]; then
@@ -79,9 +83,15 @@ for v in "${pg[@]}"; do
     exit 1
   fi
 done
-echo "ok: release.yml (1) and pgo.yml (${#pg[@]}) set the same flags: $flags"
+if [ "$(cat "$tmp/ci")" != "$flags" ]; then
+  echo "FAIL: ci.yml must set ${key} once, for the relative frame-time A/B, to" >&2
+  echo "  release.yml: $flags" >&2
+  echo "  ci.yml:      $(cat "$tmp/ci")" >&2
+  exit 1
+fi
+echo "ok: release.yml (1) and pgo.yml (${#pg[@]}) and ci.yml (1) set the same flags: $flags"
 
-for f in "$release" "$pgo"; do
+for f in "$release" "$pgo" "$ci"; do
   # Comment lines are skipped; `[^A-Z_]` keeps the per-triple key itself out.
   if grep -nE '(^|[^A-Z_])(CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|RUSTFLAGS)([^A-Z_]|$)' "$f" |
     grep -vE '^[0-9]+:[[:space:]]*#'; then
@@ -91,7 +101,7 @@ for f in "$release" "$pgo"; do
     exit 1
   fi
 done
-echo "ok: neither workflow sets RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or CARGO_BUILD_RUSTFLAGS"
+echo "ok: none of the workflows sets RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or CARGO_BUILD_RUSTFLAGS"
 
 installs="$(grep -nE 'cargo[[:space:]]+(\+[^[:space:]]+[[:space:]]+)?install([[:space:]].*)?[[:space:]]cargo-pgo' "$pgo" |
   grep -vE '^[0-9]+:[[:space:]]*#' || true)"

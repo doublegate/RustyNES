@@ -292,15 +292,6 @@ impl Mapper for Txc172 {
         u32::try_from(self.chr_bank() * CHR_BANK_8K + usize::from(addr & 0x1FFF)).ok()
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_rom[self.chr_bank() * CHR_BANK_8K + usize::from(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
@@ -510,15 +501,6 @@ impl Mapper for Txc173 {
 
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         u32::try_from(self.chr_bank() * CHR_BANK_8K + usize::from(addr & 0x1FFF)).ok()
-    }
-
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr_rom[self.chr_bank() * CHR_BANK_8K + usize::from(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {

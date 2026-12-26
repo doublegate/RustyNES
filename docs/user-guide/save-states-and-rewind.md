@@ -128,7 +128,9 @@ after the session ends, even after a movie has played to its end. Since
 v3.8.0 the status bar says "Saving is off: load the game again" for as long
 as it holds (during a netplay session it waits until you leave, since loading
 the game again would end the session). Load the game again (File → Open ROM... or Open Recent, picking the same
-file) and saving resumes from your own `.sav`.
+file) and saving resumes from your own `.sav`. From v3.8.2, Power Cycle (`F3`) does
+the same once the session has ended. A Reset does not, because what the movie left
+in the game's memory survives it.
 
 Before any of these sessions starts, RustyNES writes the game's save file.
 If that write fails (a full disk, a read-only folder), the session is

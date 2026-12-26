@@ -449,13 +449,13 @@ final class EmulatorCore {
         }
         guard let sink = rustynes_ios_audio_new() else {
             audioLost = true
-            NSLog("RustyNES: audio sink rebuild failed; retrying")
+            NSLog("%@", "RustyNES: audio sink rebuild failed; retrying")
             return
         }
         audioLost = false
         let rate = rustynes_ios_audio_sample_rate(sink)
         if rate != sampleRate {
-            NSLog("RustyNES: audio came back at \(rate) Hz, the core runs at \(sampleRate) Hz; reopen the game to match")
+            NSLog("%@", "RustyNES: audio came back at \(rate) Hz, the core runs at \(sampleRate) Hz; reopen the game to match")
         }
         audio = sink
         if let depth = lastAudioDepth { setAudioDepth(depth) }
@@ -509,6 +509,8 @@ final class EmulatorCore {
     var diskIsDirty: Bool { controller.diskIsDirty() }
     func diskImageBytes() -> Data { controller.diskImageBytes() }
     func clearDiskDirty() { controller.clearDiskDirty() }
+    /// v3.8.2 -- why the game's last disk write is not in `diskImageBytes`, once.
+    func diskSaveRefusal(closing: Bool) -> String? { controller.diskSaveRefusal(closing: closing) }
     /// - Throws: `MobileError` if this is not a disk or `saved` does not parse;
     ///   the pristine disk then stays loaded.
     func bootSavedDisk(_ saved: Data) throws { try controller.bootSavedDisk(saved: saved) }
@@ -838,6 +840,11 @@ final class EmulatorCore {
     func setGameCorrectionsEnabled(_ on: Bool) { controller.setGameCorrectionsEnabled(enabled: on) }
     /// Whether this ROM is one the corrections list names.
     var gameCorrectionListed: Bool { controller.gameCorrectionListed() }
+    /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the loaded cartridge's four screens.
+    /// The setter returns whether the console took it.
+    var fourScreensAvailable: Bool { controller.fourScreensAvailable() }
+    var fourScreens: Bool { controller.fourScreens() }
+    func setFourScreens(_ on: Bool) -> Bool { controller.setFourScreens(on: on) }
     /// Write one byte into CPU RAM ($0000..=$1FFF) via the core's `poke_ram`.
     func pokeRam(addr: UInt16, value: UInt8) { controller.pokeRam(addr: addr, value: value) }
     /// Read one byte from the CPU bus, side-effect-free.

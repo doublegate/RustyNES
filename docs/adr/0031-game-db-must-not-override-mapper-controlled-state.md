@@ -121,7 +121,8 @@ So, through `rustynes_gamedb::set_player_mirroring`:
 
 1. **`FourScreen`, set by the player for one game, is applied on every board** whose
    nametables are the console's. It comes from the ROM Database editor or the per-game
-   `<rom>.json`.
+   `<rom>.json`; since v3.8.2 also from the phone apps' switch for the loaded game and
+   the libretro option `rustynes_mirroring`.
 2. **A board that can serve its own nametables ignores it**
    (`Mapper::serves_nametables`), and the editor says so. The core ignores it there too,
    whoever sets it.

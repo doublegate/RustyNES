@@ -43,7 +43,7 @@ final class AudioSession {
             try session.setActive(true)
         } catch {
             // Non-fatal: the cpal sink still opens; audio just may route oddly.
-            NSLog("RustyNES: AVAudioSession configure failed: \(error)")
+            NSLog("%@", "RustyNES: AVAudioSession configure failed: \(error)")
         }
         installObservers()
     }

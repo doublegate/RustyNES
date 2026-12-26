@@ -118,6 +118,33 @@ fn no_swift_file_writes_a_file_except_through_durable_write() {
     );
 }
 
+/// `NSLog` reads its first argument as a `printf` format. An error's text holds file
+/// URLs, and the `%20` of "Application Support" in one is a conversion without an
+/// argument: undefined behaviour, a crash at worst (review on #838). So the format is
+/// always `"%@"`, and the message its argument.
+#[test]
+fn no_log_message_is_a_format_string() {
+    let mut calls = 0;
+    let mut found = Vec::new();
+    for f in &swift_files(&ios_dir()) {
+        let text = fs::read_to_string(f).expect("read swift");
+        for (n, line) in text.lines().enumerate() {
+            for (at, _) in code(line).match_indices("NSLog(") {
+                calls += 1;
+                if !line[at..].starts_with("NSLog(\"%@\", ") {
+                    found.push(format!("{}:{}: {}", f.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(calls > 20, "only {calls} NSLog calls found");
+    assert!(
+        found.is_empty(),
+        "log messages used as a format:\n{}",
+        found.join("\n")
+    );
+}
+
 #[test]
 fn durable_write_keeps_the_sequence_in_order() {
     let src = swift("DurableWrite.swift");
@@ -225,7 +252,7 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
     // The flush goes through the saver, keyed by the running game.
     let flush = body(
         &app,
-        "private func flushFdsDiskIfDirty(wait: Bool = true) {",
+        "private func flushFdsDiskIfDirty(wait: Bool = true, closing: Bool = false) {",
         "\n    }\n",
     );
     assert!(
@@ -257,6 +284,88 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
         w.contains("if ok { retry.remove(sha) } else { retry.insert(sha) }"),
         "{w}"
     );
+}
+
+/// v3.8.2: a damaged disk save is copied before the game may write over it, and
+/// kept from every write when it cannot be copied (or read).
+#[test]
+fn a_damaged_fds_save_is_copied_or_left_alone() {
+    let app = swift("AppModel.swift");
+    let boot = body(
+        &app,
+        "private func bootSavedDiskIfAny(_ core: EmulatorCore, sha: String) -> String? {",
+        "\n    }\n",
+    );
+    let clear = at(boot, "fdsSaver.setKeepOut(sha, false)", "boot");
+    let read = at(boot, "saved = try Data(contentsOf: url)", "boot");
+    let try_it = at(boot, "try core.bootSavedDisk(saved)", "boot");
+    let copy = at(boot, "try FdsDiskSaver.setAside(saved, of: url)", "boot");
+    assert!(clear < read && read < try_it && try_it < copy, "{boot}");
+    let keep_out = "fdsSaver.setKeepOut(sha, true)";
+    assert!(boot[read..try_it].contains(keep_out), "unreadable: {boot}");
+    assert!(boot[copy..].contains(keep_out), "no copy: {boot}");
+
+    let saver = swift("FdsDiskSaver.swift");
+    let flush = body(&saver, "func flush(_ core: EmulatorCore", "\n    }\n");
+    let guard = at(flush, "guard !isKeptOut(sha)", "FdsDiskSaver.flush");
+    assert!(
+        guard < at(flush, "core.clearDiskDirty()", "flush"),
+        "{flush}"
+    );
+    let aside = body(&saver, "static func setAside(", "\n    }\n");
+    let kept = at(aside, "names.contains {", "setAside");
+    assert!(
+        aside.contains("== .typeRegular"),
+        "a link is no copy: {aside}"
+    );
+    let free = at(aside, "names.first(where: isFree)", "setAside");
+    // A name is free only when the system says that nothing is there.
+    let is_free = body(&saver, "func isFree(_ url: URL) -> Bool {", "\n    }\n");
+    let missing = "return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile";
+    at(is_free, missing, "isFree");
+    assert_eq!(is_free.matches("return false").count(), 2, "{is_free}");
+    let give_up = at(aside, "throw NoNameLeft()", "setAside");
+    let write = at(aside, "try DurableWrite.write(data, to: free)", "setAside");
+    assert!(kept < free && free < give_up && give_up < write, "{aside}");
+    assert!(!aside.contains(".fileExists("), "it follows a link");
+}
+
+/// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the four-screen switch is the game's own,
+/// is stored only once the console took it, and shows what a loaded state brought.
+#[test]
+fn the_four_screen_switch_follows_the_console() {
+    let app = swift("AppModel.swift");
+    let open = body(
+        &app,
+        "func openGame(_ entry: LibraryEntry) async {",
+        "\n    }\n",
+    );
+    assert!(open.contains("loadFourScreens(core, sha: entry.sha)"));
+    let load = body(&app, "private func loadFourScreens(", "\n    }\n");
+    let give = at(load, "core.setFourScreens(true)", "loadFourScreens");
+    assert!(give < at(load, "showFourScreens(core)", "loadFourScreens"));
+    let set = body(&app, "func setFourScreens(_ on: Bool) {", "\n    }\n");
+    let took = at(set, "core.setFourScreens(on) else { return }", "set");
+    assert!(took < at(set, "UserDefaults.standard.set(games", "set"));
+    let slot = body(&app, "func loadSlot(_ slot: Int) {", "\n    }\n");
+    let state = at(slot, "try emulator.loadState(data)", "loadSlot");
+    assert!(state < at(slot, "showFourScreens(emulator)", "loadSlot"));
+    let core = swift("EmulatorCore.swift");
+    for call in [
+        "fourScreensAvailable()",
+        "fourScreens()",
+        "setFourScreens(on:",
+    ] {
+        assert!(core.contains(&format!("controller.{call}")), "{call}");
+    }
+    let settings = swift("SettingsView.swift");
+    assert!(settings.contains("if let fourScreens = model.fourScreens {"));
+    assert!(settings.contains("set: { model.setFourScreens($0) }"));
+    // A movie brings a setting as well, so the open screen asks the console.
+    assert!(settings.contains(".onAppear { model.refreshFourScreens() }"));
+    let again = body(&app, "func refreshFourScreens() {", "\n    }\n");
+    assert!(again.contains("showFourScreens(core)"));
+    assert!(at(set, "showFourScreens(core)", "set") > took);
 }
 
 // --- v3.7.0 (D24, `T-MOBILE-EXTRAS` rows 1-3, `T-MOBILE-GAME-CORRECTIONS`) ------

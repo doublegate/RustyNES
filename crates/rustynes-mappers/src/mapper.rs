@@ -207,6 +207,22 @@ impl MapperCaps {
     };
 }
 
+/// v3.8.2 — a disk drive's report of a write that was not saved
+/// ([`Mapper::take_disk_save_refusal`]): the reason not told yet, and whether the
+/// writes still pending were reported already.
+///
+/// Not part of a save state, which describes the machine and not what the host
+/// has been told, and a state's length is fixed. So loading one ends the report,
+/// which is right when the player loads a state of another run, and wrong when a
+/// host only steps back over frames of its own: run-ahead takes this before the
+/// frames it discards and puts it back after them, as it does for the debugger's
+/// stores.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskRefusal {
+    pub(crate) untold: Option<&'static str>,
+    pub(crate) recorded: bool,
+}
+
 /// Trait implemented by every cartridge mapper.
 ///
 /// Visible read/write addresses follow `docs/architecture.md`
@@ -426,7 +442,13 @@ pub trait Mapper: Send {
 
     /// Read a byte from the PPU address space `$0000-$3FFF` (pattern table
     /// + nametable mirror window). Used as the BG-side / generic fetch path.
-    fn ppu_read(&mut self, addr: u16) -> u8;
+    ///
+    /// Default (v3.8.2): [`Mapper::ppu_peek`], for a board on which a read does
+    /// nothing but answer. One with a latch the read flips or a counter it clocks
+    /// writes its own.
+    fn ppu_read(&mut self, addr: u16) -> u8 {
+        self.ppu_peek(addr)
+    }
 
     /// Read a PPU byte (`$0000-$3FFF`) without side effects, for the
     /// debugger and other inspection.
@@ -1050,6 +1072,22 @@ pub trait Mapper: Send {
     fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
         None
     }
+
+    /// v3.8.2 — record why the writes of a disk that is about to go for good
+    /// (the game is closed, the console given to a session) are not in
+    /// [`Self::disk_image_bytes`], for [`Self::take_disk_save_refusal`] to tell.
+    /// The drive does it when the motor stops or the side is taken out, which a
+    /// closed game never comes to. Changes nothing but the report.
+    fn note_disk_going(&mut self) {}
+
+    /// v3.8.2 — where the report stands, for a host that runs frames it then
+    /// takes back ([`DiskRefusal`]).
+    fn disk_refusal(&self) -> DiskRefusal {
+        DiskRefusal::default()
+    }
+
+    /// Put back what [`Self::disk_refusal`] gave.
+    fn set_disk_refusal(&mut self, _refusal: DiskRefusal) {}
 
     /// Mark the inserted disk read-only (`true`) or writable (`false`). No-op
     /// for non-FDS mappers.

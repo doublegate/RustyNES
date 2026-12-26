@@ -169,10 +169,6 @@ impl Mapper for KashengA98402 {
         u32::try_from(self.chr_offset(addr & 0x1FFF)).ok()
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        self.ppu_peek(addr)
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         if addr >= 0x2000 {

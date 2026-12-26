@@ -102,6 +102,11 @@ pub const DMC_RELOAD_KEY: &CStr = c"rustynes_dmc_unexpected_reload";
 /// v3.8.0 (AO-12).
 pub const MMC5A_KEY: &CStr = c"rustynes_mmc5a";
 
+/// Four screens for a cartridge whose header does not say it has them
+/// (`rustynes_gamedb::set_player_mirroring`), v3.8.2
+/// (`T-MIRRORING-SETTING-HOSTS`).
+pub const MIRRORING_KEY: &CStr = c"rustynes_mirroring";
+
 /// [`OPEN_BUS_DECAY_CHOICES`] as the `(value, label)` list an [`OptionSpec`]
 /// takes.
 const OPEN_BUS_DECAY_VALUES: &[(&CStr, &CStr)] = &[
@@ -210,7 +215,7 @@ const fn dip(
 }
 
 /// Every option the core declares, in menu order.
-pub const OPTIONS: [OptionSpec; 15] = [
+pub const OPTIONS: [OptionSpec; 16] = [
     OptionSpec {
         key: FOUR_SCORE_KEY,
         // The v0 description, unchanged from v3.5.0 so that frontend's
@@ -269,6 +274,17 @@ pub const OPTIONS: [OptionSpec; 15] = [
         category: c"emulation",
         values: &[(c"disabled", c"Off"), (c"enabled", c"On")],
     },
+    OptionSpec {
+        key: MIRRORING_KEY,
+        desc: c"Screen Memory",
+        desc_categorized: c"Screen Memory",
+        info: c"A few cartridges carry memory for four screens, and some copies of them do not say so in their header, so walls or scenery come out wrong. Choose Four Screens for such a game and restart it. Any other game looks wrong with it. A save state records it.",
+        category: c"emulation",
+        values: &[
+            (c"cartridge", c"As the cartridge says"),
+            (c"four_screens", c"Four Screens"),
+        ],
+    },
     dip(VS_DIP_KEYS[0], c"Vs. DIP Switch 1", c"DIP Switch 1"),
     dip(VS_DIP_KEYS[1], c"Vs. DIP Switch 2", c"DIP Switch 2"),
     dip(VS_DIP_KEYS[2], c"Vs. DIP Switch 3", c"DIP Switch 3"),
@@ -299,6 +315,8 @@ pub struct OptionValues {
     pub dmc_unexpected_reload: bool,
     /// `rustynes_mmc5a`.
     pub mmc5a: bool,
+    /// `rustynes_mirroring` set to `four_screens`.
+    pub four_screens: bool,
     /// The switches forced by `rustynes_vs_dip_*`; bit `n` = switch `n + 1`.
     pub dip_mask: u8,
     /// The forced switches' positions, under `dip_mask` (bits outside it are
@@ -323,6 +341,7 @@ impl OptionValues {
         open_bus_decay: 0,
         dmc_unexpected_reload: false,
         mmc5a: false,
+        four_screens: false,
         dip_mask: 0,
         dip_value: 0,
     };
@@ -348,6 +367,7 @@ impl OptionValues {
         }
         out.dmc_unexpected_reload = get(DMC_RELOAD_KEY).as_deref() == Some("enabled");
         out.mmc5a = get(MMC5A_KEY).as_deref() == Some("enabled");
+        out.four_screens = get(MIRRORING_KEY).as_deref() == Some("four_screens");
         for (bit, key) in VS_DIP_KEYS.iter().enumerate() {
             match get(key).as_deref() {
                 Some("off") => out.dip_mask |= 1 << bit,
@@ -385,6 +405,9 @@ impl OptionValues {
         }
         if self.mmc5a {
             parts.push("MMC5A".to_owned());
+        }
+        if self.four_screens {
+            parts.push("four screens".to_owned());
         }
         if self.four_score {
             parts.push("Four Score".to_owned());
@@ -450,7 +473,7 @@ impl OptionValues {
     /// | --- | --- |
     /// | 0-7 | `RNLROPTS` |
     /// | 8 | layout version, 1 |
-    /// | 9 | bit 0: Four Score, bit 1: sprite limit removed, bit 2: per-game corrections off (v3.6.2), bit 3: late-2A03 repeated sample fetch, bit 4: MMC5A (both v3.8.0); others 0 |
+    /// | 9 | bit 0: Four Score, bit 1: sprite limit removed, bit 2: per-game corrections off (v3.6.2), bit 3: late-2A03 repeated sample fetch, bit 4: MMC5A (both v3.8.0), bit 5: four screens (v3.8.2); others 0 |
     /// | 10 | CPU overclock, 1-4 |
     /// | 11 | Vs. DIP switches forced (mask) |
     /// | 12 | their positions (within the mask) |
@@ -468,7 +491,8 @@ impl OptionValues {
             | (u8::from(self.sprite_limit_disabled) << 1)
             | (u8::from(self.game_corrections_off) << 2)
             | (u8::from(self.dmc_unexpected_reload) << 3)
-            | (u8::from(self.mmc5a) << 4);
+            | (u8::from(self.mmc5a) << 4)
+            | (u8::from(self.four_screens) << 5);
         out[10] = self.cpu_overclock;
         out[11] = self.dip_mask;
         out[12] = self.dip_value;
@@ -484,7 +508,7 @@ impl OptionValues {
         if t[8] != TRAILER_VERSION {
             return Err("an unknown options-record version");
         }
-        if t[9] & !0b1_1111 != 0 {
+        if t[9] & !0b11_1111 != 0 {
             return Err("an unknown options flag");
         }
         if !(1..=rustynes_core::MAX_CPU_OVERCLOCK).contains(&t[10]) {
@@ -509,6 +533,7 @@ impl OptionValues {
             game_corrections_off: t[9] & 4 != 0,
             dmc_unexpected_reload: t[9] & 0b1000 != 0,
             mmc5a: t[9] & 0b1_0000 != 0,
+            four_screens: t[9] & 0b10_0000 != 0,
             open_bus_decay,
             cpu_overclock: t[10],
             dip_mask: t[11],
@@ -890,6 +915,24 @@ mod tests {
         }
     }
 
+    /// v3.8.2: four screens are for the player to choose, and nothing but the
+    /// value the menu offers chooses them.
+    #[test]
+    fn the_four_screen_option_defaults_off_and_reads_its_key() {
+        let read = |text: Option<&str>| {
+            OptionValues::read(|key| (key == MIRRORING_KEY).then(|| text.map(str::to_owned))?)
+        };
+        for text in [None, Some("cartridge"), Some("enabled")] {
+            assert_eq!(read(text), OptionValues::STOCK, "{text:?}");
+        }
+        let four = read(Some("four_screens"));
+        assert!(four.four_screens && four != OptionValues::STOCK);
+        assert_eq!(four.describe(), "four screens");
+        let spec = OPTIONS.iter().find(|o| o.key == MIRRORING_KEY).unwrap();
+        assert_eq!(spec.default_value(), c"cartridge");
+        assert!(spec.values.iter().any(|v| v.0 == c"four_screens"));
+    }
+
     #[test]
     fn the_state_record_round_trips_and_refuses_what_no_menu_offers() {
         let options = OptionValues {
@@ -900,6 +943,7 @@ mod tests {
             open_bus_decay: 5,
             dmc_unexpected_reload: true,
             mmc5a: true,
+            four_screens: true,
             dip_mask: 0x81,
             dip_value: 0x01,
         };
@@ -920,7 +964,7 @@ mod tests {
 
         for (byte, value, why) in [
             (8, 2, "version"),
-            (9, 0x20, "flag"), // bits 0-4 are in use since v3.8.0; bit 5 is not
+            (9, 0x40, "flag"), // bits 0-5 are in use since v3.8.2; bit 6 is not
             (10, 0, "overclock"),
             (10, 5, "overclock"),
             (12, 0x02, "DIP position"),

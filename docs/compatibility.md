@@ -493,3 +493,30 @@ became is in `docs/mappers.md`, mapper 157).
   32 KiB PRG mode; it now starts a game, but the capture shows a top band of
   scrambled tiles that nobody has compared with hardware (NESdev notes one game
   on the cart glitches in attract mode on a real console). It stays BestEffort.
+
+## Cartridge dumps that boot to a blank picture (triage of 2026-12-24)
+
+`external_coverage` keeps a list, `KNOWN_BLANK`, of local dumps whose frame at the
+sweep's capture point holds a single colour. The test fails when one of them starts
+to draw, so the list cannot go stale in that direction. For v3.8.2
+(`T-KNOWN-BLANK`) each cartridge entry that is present locally was run for 3,600
+frames on both console models with the buttons pressed, noting the first frame with a
+second colour, the most colours seen, a processor jam and the last loop; those
+outside the Vs. System were also run for 300 frames under 71 other mapper numbers. The
+42 cartridge entries fall into these groups:
+
+| What was found | Entries | How it shows |
+| --- | --- | --- |
+| Not blank, only at the capture point | 10 | four under mapper 36 and one each under 40, 51 and 60 draw by themselves; one under 63 and two under 216 draw on the Famicom model only |
+| One half of a two-console Vs. cabinet | 8 | mapper 99 with 32 KiB of program: the code waits for the other processor for ever, and the other half is not in the file |
+| A whole Vs. cabinet under an iNES 1.0 header | 2 | mapper 99 with 64 KiB. That header cannot say `DualSystem`; with an NES 2.0 header that does, both draw (18 and 4 colours) |
+| The header names another board | 3 | the one under mapper 9 draws as 21, 22, 23 or 25; the ones under 58 and 142 as several simpler boards, 11, 62 and 66 among them |
+| An image altered for another board, by its own label | 5 | three under mapper 15 and two under 34 run in a loop |
+| Not a program that draws | 1 | a test ROM for the MMC5's PCM read, which reports in memory |
+| Needs a warm start | 1 | mapper 153: the game stops when its RAM starts zeroed (`docs/mappers.md`) |
+| Open | 12 | mappers 30, 35, 50, 68 (two), 90, 112, 162 (two), 177, 178 and 205: the program loops or jams before it draws |
+
+So 25 entries are not defects of the core: every row but the altered images and the
+open ones. The five altered images prove nothing either way. The 12 open ones
+need a trace each against documentation of their board. The two whole cabinets need no
+code: the player can write a header that says so in the header editor.

@@ -154,7 +154,7 @@ enum RomKeyMigration {
                 original = try Data(contentsOf: src)
                 copy = try Data(contentsOf: dst)
             } catch {
-                NSLog("RustyNES: key migration could not compare \(src.lastPathComponent): \(error)")
+                NSLog("%@", "RustyNES: key migration could not compare \(src.lastPathComponent): \(error)")
                 return .failed
             }
             // Different bytes: the never-overwrite rule keeps both.
@@ -166,7 +166,7 @@ enum RomKeyMigration {
             try fm.removeItem(at: src)
             return .moved
         } catch {
-            NSLog("RustyNES: key migration copied \(src.lastPathComponent) but could not remove the original: \(error)")
+            NSLog("%@", "RustyNES: key migration copied \(src.lastPathComponent) but could not remove the original: \(error)")
             return .failed
         }
     }
@@ -187,11 +187,11 @@ enum RomKeyMigration {
             )
             try DurableWrite.write(bytes, to: dst)
         } catch {
-            NSLog("RustyNES: key migration could not copy \(src.lastPathComponent): \(error)")
+            NSLog("%@", "RustyNES: key migration could not copy \(src.lastPathComponent): \(error)")
             return false
         }
         guard (try? Data(contentsOf: dst)) == bytes else {
-            NSLog("RustyNES: key migration copy of \(src.lastPathComponent) reads back different")
+            NSLog("%@", "RustyNES: key migration copy of \(src.lastPathComponent) reads back different")
             return false
         }
         return true
@@ -205,7 +205,7 @@ enum RomKeyMigration {
         guard fm.fileExists(atPath: src.path) else { return outcome }
         guard let files = try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil)
         else {
-            NSLog("RustyNES: key migration could not list \(src.lastPathComponent)")
+            NSLog("%@", "RustyNES: key migration could not list \(src.lastPathComponent)")
             outcome.pending += 1
             return outcome
         }

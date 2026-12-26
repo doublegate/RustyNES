@@ -95,6 +95,21 @@
 #                             in another directory): run this instead of `cargo` for the
 #                             two `cargo bench --no-run` builds (bench_relative_check-selftest.sh)
 #
+# ## Where the code lies (v3.8.2)
+#
+# A change anywhere moves every function linked after it, and a processor runs
+# the same loop faster or slower by where it starts within a cache line. On #838
+# all four frontend rows read +33 to +36 % and the core's up to +6 %, twice in one
+# job, where the repeat times the same two builds. Both commits executed the same
+# number of instructions and their hot functions were the same machine code, and on
+# another kind of runner the same rows read +2 to +6 %. That fits where the code
+# lies; the mechanism on the first processor was not measured. So ci.yml builds both commits with the
+# alignment options the Linux release is built with, which put every function and
+# jump target at the same place within its line. By hand, set the same variable
+# (CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS, value in release.yml), and
+# before believing a large change count instructions: `perf stat -e
+# instructions:u` does not care where the code lies.
+#
 # ## Two builds, and a check that they are two (v3.8.2, S3.3)
 #
 # Until v3.8.2 both commits were built into ONE target directory, and the gate
@@ -235,6 +250,12 @@ echo "    no verdict above ${MAX_NOISE_CV_PCT}% robust CV (host too noisy to res
 # to know what the machine was doing. Nothing branches on this — load average is
 # a lagging 1-minute figure and the runner may not be Linux, so the actual
 # contention decision is made from criterion's own per-sample data below.
+if [[ -r /proc/cpuinfo ]]; then
+    # Hosted runners differ, and where the code lies costs one processor what it
+    # does not cost another: two runs are comparable on the same one only.
+    echo "    cpu:  $(sed -n 's/^model name[[:space:]]*: *//p' /proc/cpuinfo | sort | uniq -c | tr -s ' ' | paste -sd ';' -)"
+fi
+echo "    options, both builds: RUSTFLAGS='${RUSTFLAGS:-}' x86-64 Linux: '${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}'"
 if [[ -r /proc/loadavg ]]; then
     echo "    host: load avg $(cut -d' ' -f1-3 /proc/loadavg) across $(nproc 2>/dev/null || echo '?') cpus"
 fi

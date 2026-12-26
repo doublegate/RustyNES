@@ -3359,6 +3359,21 @@ impl SystemBus {
         self.mapper.take_disk_save_refusal()
     }
 
+    /// See [`rustynes_mappers::Mapper::note_disk_going`].
+    pub(crate) fn note_disk_going(&mut self) {
+        self.mapper.note_disk_going();
+    }
+
+    /// See [`rustynes_mappers::DiskRefusal`].
+    pub(crate) fn disk_refusal(&self) -> rustynes_mappers::DiskRefusal {
+        self.mapper.disk_refusal()
+    }
+
+    /// See [`rustynes_mappers::DiskRefusal`].
+    pub(crate) fn set_disk_refusal(&mut self, refusal: rustynes_mappers::DiskRefusal) {
+        self.mapper.set_disk_refusal(refusal);
+    }
+
     /// Clear the FDS disk dirty flag (after the host persists the image).
     pub fn clear_disk_dirty(&mut self) {
         self.mapper.clear_disk_dirty();

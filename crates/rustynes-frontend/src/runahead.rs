@@ -39,6 +39,9 @@ pub struct RunAhead {
     snap_buf: Vec<u8>,
     /// Discard sink for muted frames' audio.
     audio_discard: Vec<f32>,
+    /// v3.8.2 — the disk drive's report at the snapshot, which does not carry it
+    /// ([`rustynes_core::DiskRefusal`]).
+    disk_refusal: rustynes_core::DiskRefusal,
 }
 
 impl RunAhead {
@@ -58,6 +61,7 @@ impl RunAhead {
         nes.run_frame();
         self.discard_audio(nes);
         nes.snapshot_core_into(&mut self.snap_buf);
+        self.disk_refusal = nes.disk_refusal();
         // Hidden + visible frames are off-timeline: no rewind capture.
         nes.set_rewind_capture(false);
         for _ in 1..n {
@@ -109,6 +113,9 @@ impl RunAhead {
         let audio_stash = nes.take_audio_provenance();
         nes.restore_quiet(&self.snap_buf)
             .expect("run-ahead snapshot round-trips on the same instance");
+        // Why a disk write was not saved, until the host has read it. What the
+        // discarded frames said goes with them.
+        nes.set_disk_refusal(self.disk_refusal);
         if stash.is_armed() {
             nes.put_provenance(stash);
         }

@@ -1,50 +1,52 @@
 # libretro core options (RetroArch Quick Menu > Core Options) -- fact sheet
 
 Source: crates/rustynes-libretro/src/options.rs
-(`CATEGORIES` lines 153-169, `OPTIONS` lines 211-280, value tables 73-88, 177-189).
-15 options, 3 categories. Default = first value in each list (options.rs 146-149).
+(`CATEGORIES` lines 158-174, `OPTIONS` lines 216-296, value tables 73-88, 182-194).
+16 options, 3 categories. Default = first value in each list (options.rs 151-154).
 Declared with SET_CORE_OPTIONS_V2 (categories, sublabels, value labels); v0/v1
 frontends get a flat list without categories, showing the stored values
-(disabled|enabled etc.) rather than the labels (options.rs 11-27, 678-692).
+(disabled|enabled etc.) rather than the labels (options.rs 11-27, 703-717).
 Shown as: Display name -> values (label shown; stored value in brackets). * = default.
 
-## Category "Input"  (key input)                                       (154-158)
+## Category "Input"  (key input)                                       (159-163)
 Sublabel: "Controllers and adapters plugged into the console."
-- Four Score (players 3 and 4)                                         (214-223)
+- Four Score (players 3 and 4)                                         (219-228)
   Off* [disabled], On [enabled]
   Sublabel: "Plugs in the Four Score adapter, so controllers 3 and 4 reach the game. Off by default, as on the console: a game that does not expect the adapter can read its signature."
 
-## Category "Emulation"  (key emulation)                               (159-163)
+## Category "Emulation"  (key emulation)                               (164-168)
 Sublabel: "Changes to what the console does. A save state records them, so a loaded state, a netplay peer and a replay run with the setting it was made with."
-- CPU Overclock                                                        (224-231)
-  x1 (stock)* [1], x2 [2], x3 [3], x4 [4]                              (184-189)
-- Remove Sprite Limit                                                  (232-239)
+- CPU Overclock                                                        (229-236)
+  x1 (stock)* [1], x2 [2], x3 [3], x4 [4]                              (189-194)
+- Remove Sprite Limit                                                  (237-244)
   Off (8 per line)* [disabled], On [enabled]
-- Per-Game Picture Corrections                                         (240-247)
+- Per-Game Picture Corrections                                         (245-252)
   On* [enabled], Off (as the console) [disabled]
-- PPU Open-Bus Decay                                                   (248-255)
+- PPU Open-Bus Decay                                                   (253-260)
   21 ms (cold 2C02G, default)* [21], 4 ms (warm console) [4],
   8 ms (warm console) [8], 12 ms (warm console) [12],
   30 ms (the wiki's upper bound) [30], 559 ms (v3.7.3 and earlier) [559]   (73-88)
-- Late 2A03: Repeated Sample Fetch                                     (256-263)
+- Late 2A03: Repeated Sample Fetch                                     (261-268)
   Off* [disabled], On [enabled]
-- MMC5A (Mapper 5)                                                     (264-271)
+- MMC5A (Mapper 5)                                                     (269-276)
   Off* [disabled], On [enabled]
+- Screen Memory (v3.8.2)                                               (277-287)
+  As the cartridge says* [cartridge], Four Screens [four_screens]
 (each has a one-sentence-or-more sublabel; text at the cited lines)
 
-## Category "Vs. System"  (key vs_system)                              (164-168)
+## Category "Vs. System"  (key vs_system)                              (169-173)
 Sublabel: "The arcade cabinet's DIP switches. Only Vs. System games read them."
-- DIP Switch 1 ... DIP Switch 8  (inside the category)                  (272-279)
+- DIP Switch 1 ... DIP Switch 8  (inside the category)                  (288-295)
   Flat (uncategorized) names: "Vs. DIP Switch 1" ... "Vs. DIP Switch 8"
-  Values each: Game default* [database], Off [off], On [on]            (177-181)
-  Sublabel (all eight): "What each switch does depends on the game (its manual or operator card lists them). A game may read the switches only when it starts, so restart it after a change."  (206)
+  Values each: Game default* [database], Off [off], On [on]            (182-186)
+  Sublabel (all eight): "What each switch does depends on the game (its manual or operator card lists them). A game may read the switches only when it starts, so restart it after a change."  (211)
 
 ## Notes
 - Inside categories the display name is `desc_categorized`; for every non-DIP option
   it equals `desc`. Only the DIP switches differ ("DIP Switch N" vs "Vs. DIP Switch N").
 - Keys: rustynes_four_score, rustynes_cpu_overclock, rustynes_remove_sprite_limit,
   rustynes_game_corrections, rustynes_open_bus_decay, rustynes_dmc_unexpected_reload,
-  rustynes_mmc5a, rustynes_vs_dip_1..8 (54-125).
+  rustynes_mmc5a, rustynes_mirroring, rustynes_vs_dip_1..8 (54-130).
 - Category order in RetroArch's menu is decided by the frontend; the array order is
   Input, Emulation, Vs. System.
 

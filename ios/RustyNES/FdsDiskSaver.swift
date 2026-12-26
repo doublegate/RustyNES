@@ -39,20 +39,60 @@ final class FdsDiskSaver: @unchecked Sendable {
     private let lock = NSLock()
     /// Disks (by identity) whose last write failed.
     private var retry: Set<String> = []
-    /// v3.8.2: disks whose save is there and could not be read. Nothing writes
-    /// those files until a load reads them, or finds them gone.
-    private var unread: Set<String> = []
+    /// v3.8.2: disks whose save is there and could not be read, or is damaged and
+    /// could not be copied. Nothing writes those files until a load says otherwise.
+    private var keepOut: Set<String> = []
 
-    func setUnread(_ sha: String, _ on: Bool) {
+    func setKeepOut(_ sha: String, _ on: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        if on { unread.insert(sha) } else { unread.remove(sha) }
+        if on { keepOut.insert(sha) } else { keepOut.remove(sha) }
     }
 
-    private func isUnread(_ sha: String) -> Bool {
+    private func isKeptOut(_ sha: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return unread.contains(sha)
+        return keepOut.contains(sha)
+    }
+
+    /// Every name for a copy of a damaged save is taken.
+    struct NoNameLeft: Error {}
+
+    /// v3.8.2: keep `data`, the content of a save that did not parse, beside `url`
+    /// before the save is written over: `<file>.corrupt.bak`, the desktop's name
+    /// for it, then `.corrupt.2.bak` and on, because a later damaged save must not
+    /// cost an earlier copy. The same bytes are kept once.
+    static func setAside(_ data: Data, of url: URL) throws {
+        let names = (1...9).map { n in
+            url.appendingPathExtension(n == 1 ? "corrupt.bak" : "corrupt.\(n).bak")
+        }
+        // Asked of the name itself, which follows no link: a link to the save would
+        // go with it. A copy of another size is another save's, and is not read.
+        let kept = names.contains { copy in
+            let found = try? FileManager.default.attributesOfItem(atPath: copy.path)
+            return found?[.type] as? FileAttributeType == .typeRegular
+                && (found?[.size] as? NSNumber)?.intValue == data.count
+                && (try? Data(contentsOf: copy)) == data
+        }
+        if kept { return }
+        // A link is a name taken, wherever it leads: `fileExists` would follow it.
+        guard let free = names.first(where: isFree) else {
+            throw NoNameLeft()
+        }
+        try DurableWrite.write(data, to: free)
+    }
+
+    /// Whether nothing has the name `url`. Only "no such file" says so: after any
+    /// other error something may be there, and the copy would replace it.
+    private static func isFree(_ url: URL) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as CocoaError {
+            return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile
+        } catch {
+            return false
+        }
     }
 
     /// Whether any disk still needs a write that failed.
@@ -74,7 +114,7 @@ final class FdsDiskSaver: @unchecked Sendable {
     /// ending, which returns only after the write is done.
     func flush(_ core: EmulatorCore, sha: String, to url: URL, wait: Bool) {
         if wait { queue.sync {} } // an earlier queued write finishes and records first
-        guard !isUnread(sha), core.diskIsDirty || needsRetry(sha) else { return }
+        guard !isKeptOut(sha), core.diskIsDirty || needsRetry(sha) else { return }
         core.clearDiskDirty()
         let bytes = core.diskImageBytes()
         let job = { self.write(bytes, sha: sha, to: url) }
@@ -93,7 +133,7 @@ final class FdsDiskSaver: @unchecked Sendable {
             ok = true
         } catch {
             ok = false
-            NSLog("RustyNES: FDS disk save failed: \(error)")
+            NSLog("%@", "RustyNES: FDS disk save failed: \(error)")
         }
         lock.lock()
         if ok { retry.remove(sha) } else { retry.insert(sha) }

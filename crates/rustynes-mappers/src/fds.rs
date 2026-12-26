@@ -105,7 +105,7 @@
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 
 use crate::cartridge::{Mirroring, RomError};
-use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
+use crate::mapper::{DiskRefusal, Mapper, MapperCaps, MapperDebugInfo, MapperError};
 
 /// Bytes per disk side in the common `.fds` / fwNES file format (no CRCs, no
 /// gaps). The on-disk physical capacity and the QD (65536) variant are larger;
@@ -3193,13 +3193,6 @@ impl Mapper for Fds {
             && !matches!(addr, 0x4030..=0x4033 | 0x4040..=0x407F | 0x4090..=0x4097)
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        match addr {
-            0x0000..=0x1FFF => self.chr_ram[(addr & 0x1FFF) as usize],
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         match addr {
             0x0000..=0x1FFF => self.chr_ram[(addr & 0x1FFF) as usize],
@@ -3358,6 +3351,30 @@ impl Mapper for Fds {
 
     fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
         self.refusal.take()
+    }
+
+    // Not `commit_wire`: that may take the side, and what is saved must not
+    // depend on whether a host asks why something was not.
+    fn note_disk_going(&mut self) {
+        if self.wire_uncommitted
+            && !self.refusal_recorded
+            && let Err(why) = self.side_from_wire()
+        {
+            self.refusal = Some(why);
+            self.refusal_recorded = true;
+        }
+    }
+
+    fn disk_refusal(&self) -> DiskRefusal {
+        DiskRefusal {
+            untold: self.refusal,
+            recorded: self.refusal_recorded,
+        }
+    }
+
+    fn set_disk_refusal(&mut self, refusal: DiskRefusal) {
+        self.refusal = refusal.untold;
+        self.refusal_recorded = refusal.recorded;
     }
 
     fn set_disk_write_protected(&mut self, protected: bool) {
@@ -6836,6 +6853,69 @@ mod tests {
         fds.cpu_write(0x4025, 0x26);
         assert_eq!(fds.take_disk_save_refusal(), None);
         assert_eq!(fds.disk.side(0)[57], 0x00);
+    }
+
+    /// v3.8.2 (`T-FDS-REFUSAL-REPORT`): a game closed with the motor still on
+    /// has a reason too, and asking for it saves nothing and loses nothing.
+    #[test]
+    fn a_disk_that_goes_with_the_motor_on_says_why() {
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        fds.note_disk_going();
+        assert_eq!(fds.take_disk_save_refusal(), None, "nothing was written");
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        send_block(&mut fds, &[0x02]);
+        assert_eq!(fds.take_disk_save_refusal(), None, "it may yet go on");
+        fds.clear_disk_dirty();
+        let (image, state) = (fds.disk_image_bytes(), fds.save_state());
+        fds.note_disk_going();
+        fds.note_disk_going();
+        assert_eq!(
+            fds.take_disk_save_refusal(),
+            Some("the game stopped in the middle of a block")
+        );
+        assert!(fds.disk_image_bytes() == image && fds.save_state() == state);
+        assert!(!fds.disk_is_dirty(), "asking is no write");
+        // Told once, also when the drive then stops.
+        fds.note_disk_going();
+        fds.cpu_write(0x4025, 0x26);
+        assert_eq!(fds.take_disk_save_refusal(), None, "told already");
+
+        // A block that was finished is in the image: nothing to say.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        bios_write_block(&mut fds, &[0x02, 0x00]);
+        fds.note_disk_going();
+        assert_eq!(fds.take_disk_save_refusal(), None);
+    }
+
+    /// v3.8.2: the report survives a step back over frames the host discards,
+    /// and what those frames reported does not.
+    #[test]
+    fn a_report_is_carried_around_discarded_frames() {
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        send_block(&mut fds, &[0x02]);
+        let (state, at) = (fds.save_state(), fds.disk_refusal());
+        fds.cpu_write(0x4025, 0x26);
+        fds.load_state(&state).unwrap();
+        fds.set_disk_refusal(at);
+        assert_eq!(fds.take_disk_save_refusal(), None, "that stop never was");
+
+        fds.cpu_write(0x4025, 0x26);
+        let (state, at) = (fds.save_state(), fds.disk_refusal());
+        fds.load_state(&state).unwrap();
+        fds.set_disk_refusal(at);
+        assert!(fds.take_disk_save_refusal().is_some(), "not read yet");
+        // Told, and the drive stops again behind another step back.
+        let (state, at) = (fds.save_state(), fds.disk_refusal());
+        fds.load_state(&state).unwrap();
+        fds.set_disk_refusal(at);
+        fds.cpu_write(0x4025, 0x25);
+        fds.cpu_write(0x4025, 0x26);
+        assert_eq!(fds.take_disk_save_refusal(), None, "told already");
     }
 
     #[test]

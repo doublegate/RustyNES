@@ -103,7 +103,7 @@ final class GameOverrides: ObservableObject {
             try DurableWrite.write(data, to: fileURL)
             return true
         } catch {
-            NSLog("RustyNES: per-game overrides not saved: \(error)")
+            NSLog("%@", "RustyNES: per-game overrides not saved: \(error)")
             return false
         }
     }

@@ -3041,6 +3041,22 @@ time and the status bar says so (v3.8.0, desktop and browser). Before a session
 starts, the player's save is written; on the desktop a session is refused, with
 the reason, when that write fails.
 
+**Saving comes back at the first start from nothing** (v3.8.2): a Power Cycle, as
+well as a load, once no movie, race, TAStudio project or netplay session has the
+console (`EmuCore::power_cycle_console`; `web_power_cycle_console` in the browser,
+which reads its record again). It cannot come back sooner. When a movie ends the
+game runs on in the movie's progress, which is in its work RAM as well as in its
+save RAM; with the player's file bound again, the game's next save would write that
+progress over the player's own. A Reset leaves work RAM alone, so it is no way back
+either. The power cycle puts back the save RAM, or the FDS disk, from before the
+session (`EmuCore::before_session`, taken as each session begins and handed to
+`release_battery_for_session`, so an attempt that was refused leaves nothing behind;
+netplay takes it inside the tick that powers the console on,
+`NetplayUi::take_before_session`, and not while it still connects),
+and empties the rewind buffer, since a step back would lead into the
+session. What it does not guard against, and a load never did either, is a save state
+made during the session and loaded afterwards: it carries the session's save RAM.
+
 ### TAStudio's branch tree (v3.8.0)
 
 Branches remember the branch they were forked from and can be named. The panel
@@ -3101,7 +3117,7 @@ the game area is an empty placeholder. Their own pages carry the detail:
 
 ![Wireframe of the MiSTer core's on-screen menu: the main page's 25 entries (file loaders, video, region, audio, controllers, cheats, the Vs. System sub-page, save states, rewind, reset, version), the Vs. System page's PPU and DIP switches, the button names, the keyboard shortcuts and the info messages; the game picture is an empty placeholder](images/frontend/mister-layout.png)
 
-![Wireframe of the libretro core's options as RetroArch shows them: 15 options in three categories (Input: Four Score; Emulation: CPU overclock, sprite limit, per-game corrections, open-bus decay, late 2A03 repeated sample fetch, MMC5A; Vs. System: DIP switches 1 to 8), with values, defaults and keys, and the flat list older frontends show](images/frontend/libretro-layout.png)
+![Wireframe of the libretro core's options as RetroArch shows them: 16 options in three categories (Input: Four Score; Emulation: CPU overclock, sprite limit, per-game corrections, open-bus decay, late 2A03 repeated sample fetch, MMC5A, screen memory; Vs. System: DIP switches 1 to 8), with values, defaults and keys, and the flat list older frontends show](images/frontend/libretro-layout.png)
 
 ## Settings
 
@@ -3475,7 +3491,8 @@ bar says **Saving is off: load the game again**.
   wait, and reports a write refused afterwards. Leaving netplay
   loads the game again with the player's save, and loading another game ends the
   session first. `EmuCore::saving_is_off` holds from the moment a session lets a
-  save go until the game is loaded again, past the end of a movie too, and the
+  save go until the game is loaded again (or power-cycled, v3.8.2), past the end of a
+  movie too, and the
   status bar shows **Saving is off: load the game again** all that time, on the
   desktop as well. Until v3.8.0 netplay and movies kept the record bound, and the
   session's RAM was stored over the player's save.

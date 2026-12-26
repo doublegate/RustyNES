@@ -2,6 +2,8 @@ package com.doublegate.rustynes
 
 import android.content.Context
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -43,6 +45,67 @@ fun readSavedDisk(file: File, max: Long): SavedBattery {
         { SavedBattery.Found(it) },
         { SavedBattery.Unusable("The disk save could not be read (${it.message}). $left") },
     )
+}
+
+/**
+ * What came of a disk's saved copy: words for the player, whether the file may be written,
+ * and, for the log, [why] the bridge would not boot it.
+ */
+data class RestoredDisk(val notice: String?, val mayWrite: Boolean, val why: Throwable? = null)
+
+/**
+ * Read an FDS disk's saved copy and [boot] it (v3.8.2). When [boot] throws, the file
+ * is damaged and the original disk stays in the drive. The game's next write goes to
+ * the same file, so it is copied first ([setAside]); when no copy can be made the file
+ * must not be written.
+ */
+fun restoreSavedDisk(file: File, max: Long, boot: (ByteArray) -> Unit): RestoredDisk {
+    val saved = when (val found = readSavedDisk(file, max)) {
+        SavedBattery.None -> return RestoredDisk(null, mayWrite = true)
+        is SavedBattery.Unusable -> return RestoredDisk(found.reason, mayWrite = false)
+        is SavedBattery.Found -> found.bytes
+    }
+    val why = runCatching { boot(saved) }.exceptionOrNull() ?: return RestoredDisk(null, mayWrite = true)
+    val start = "The disk save is damaged; the game starts from the original disk"
+    return runCatching { setAside(file, saved) }.fold(
+        { RestoredDisk("$start (a copy is kept beside it).", mayWrite = true, why) },
+        {
+            RestoredDisk(
+                "$start. No copy could be kept (${it.message}), so it was left untouched " +
+                    "and this session will not be saved.",
+                mayWrite = false,
+                why,
+            )
+        },
+    )
+}
+
+/** The copies [setAside] keeps of one save. */
+private const val SET_ASIDE_COPIES = 9
+
+/**
+ * Keep [bytes], the content of a file that did not parse, beside [file] before the
+ * file is written over. `<file>.corrupt.bak`, the desktop's name for it, then
+ * `.corrupt.2.bak` and on: a later damaged save must not cost an earlier copy. The
+ * same bytes are kept once. Throws when the copy could not be written or every name
+ * is taken.
+ */
+internal fun setAside(file: File, bytes: ByteArray) {
+    val names = (1..SET_ASIDE_COPIES).map {
+        file.resolveSibling(file.name + if (it == 1) ".corrupt.bak" else ".corrupt.$it.bak")
+    }
+    // A file of its own: a link to the save would go with it.
+    val kept = { copy: File ->
+        Files.isRegularFile(copy.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            copy.length() == bytes.size.toLong() &&
+            runCatching { copy.readBytes() }.getOrNull()?.contentEquals(bytes) == true
+    }
+    if (names.any(kept)) return
+    // A link is a name taken, wherever it leads. `notExists`, which is false when it
+    // cannot be told: something may be there, and the copy would replace it.
+    val free = names.firstOrNull { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+        ?: throw java.io.IOException("every name for a copy is taken")
+    writeAtomic(free, bytes)
 }
 
 /** What [BatterySaver.read] or [readSavedDisk] found on disk. */

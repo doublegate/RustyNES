@@ -2922,6 +2922,106 @@ four of those 3.87 ms turns, worked out here, not measured.)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/lock-waits-799-dark.svg"><img src="images/performance/lock-waits-799-light.svg" alt="Horizontal bar chart on a log scale of the longest wait for one emulator lock: 20.1 s in v3.7.6 in fast-forward, 24.8 s before the change in fast-forward, 7.6 s for a race in fast-forward, 1.0 to 1.6 s on a machine that is behind, and 3.87 to 15.5 ms (one to four turns) with the hand-over"></picture>
 
+### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
+
+The relative frame-time gate failed #838 (`fd07ee19` against `f678860a`), and its repeat in
+the same job did too. The same job, run again on the same two commits with the same options,
+passed. The hosted runner was another kind of machine, about one and a half times slower:
+
+| row, branch against base | attempt 1 (its repeat in the job) | attempt 2 |
+| --- | --- | --- |
+| base, a plain turn / a frame of `nestest` in the core | 2.953 / 2.084 ms | 4.487 / 3.316 ms |
+| frontend, plain turn | +36.35% (+34.04%) | +2.25% |
+| frontend, turn with run-ahead | +35.64% (+34.54%) | +1.97% |
+| frontend, turn of a race | +35.87% (+34.53%) | +1.89% |
+| frontend, first block of a ghost | +33.10% (+32.76%) | **+5.54%** |
+| core, `nestest` / `flowing_palette` | +4.18 / +6.13% (+5.88 / +4.20%) | -2.61 / +1.56% |
+| shipped, the same | -1.60 / -1.62% (+0.11 / -2.01%) | -1.68 / -2.94% |
+
+The noise was 0.2 to 1.1% in both. The branch changes what happens to saves and removes
+duplicate mapper functions; nothing in it runs per frame but `ppu_read`, which now calls
+`ppu_peek`. That was the first suspect.
+
+**The same work.** User instructions, base then branch, which do not depend on the load of
+the machine or on where code lies (`perf stat -e instructions:u`, Intel i9-10850K, target
+x86-64):
+
+| what | base | branch |
+| --- | --- | --- |
+| frontend, first block of a ghost, built as the gate builds it (`full`, no LTO, 16 units) | 1,833.6 M | 1,833.6 M |
+| the same build, a plain turn / a turn with run-ahead | 67.7 M / 139.2 M | 67.8 M / 139.1 M |
+| first block of a ghost, release profile, without `full` | 1,542.4 M | 1,542.5 M |
+| core, a frame of `nestest` / of `flowing_palette` | 49.383 M / 37.315 M | 49.383 M / 37.315 M |
+| shipped, the same two | 61.913 M / 48.706 M | 61.913 M / 48.706 M |
+| core, a frame on mapper 1 (`instr_misc`) | 47.940 M | 47.957 M (+0.03%) |
+
+User cycles agreed too on this machine (842 M and 835 M for the ghost block, as the gate
+builds it), as did branch misses. **The slowdown was not reproduced here.** On the runner it
+belonged to the binary and not to the moment: in the repeat the base was fast again (3.0 ms
+a plain turn) and the branch slow again (4.0 ms).
+
+**The same code, elsewhere.** Every function with 0.4% or more of the samples has the same
+machine code in both builds, addresses aside, but some start at another place within their
+64-byte line. How many depends on the link: 21.7% of the samples in the gate's build as made
+here, 88.7% without `full`, 89.3% with another linker and the native CPU. What the runner's
+two binaries looked like is not known. `ppu_read` of the board
+the bench runs is one of the unchanged ones. This is the effect recorded for v3.3.0 (+22%
+on functions that disassembled the same). The repeat in the job cannot expose it: it times
+the same two builds again.
+
+**What is a conclusion and not a measurement.** The third depends on the machine. With
+equal instructions and equal hot code that fits where the code lies, and it does not fit
+extra work. What that first kind of processor does with the two layouts was not measured;
+the job did not print its model. It prints the processor and the build options now, so that
+two runs can be compared. The +5.54% on the first block of a ghost in attempt 2 is above
+that attempt's noise and below the limit, and is not explained by its instructions either
+(1,833.6 M on both sides). It is to be timed on a quiet machine before the release.
+
+**Who was affected.** Players on Linux x86-64 were not: that release has been built with
+every function on 64 bytes and every jump target on 32 since v3.7.5 (below). Built that way
+with the `full` feature set, 385 of the 390 functions of the CPU, PPU, APU and core crates
+are the same and none has moved; the other five write and read save states, describe the
+mapper and apply a movie's extra input. In the RetroArch core 207 of 210 are the same, and
+in the browser build the per-frame functions are. Those two, and the Windows and macOS
+builds, are not aligned, so there the placement changes with every release, for better or
+worse, as it always has.
+
+**Which build a player gets, and which the job times.** "Release" is fat link-time
+optimisation with one codegen unit.
+
+| what | build | features of the core | aligned |
+| --- | --- | --- | --- |
+| job, rows `core` | release | none of the optional ones | since this change |
+| job, rows `shipped` | release | `hd-pack`, `debug-hooks` | since this change |
+| job, rows `frontend` | no LTO, 16 units | `hd-pack`, `debug-hooks`, `guest-profiler` | since this change |
+| desktop, Linux x86-64 | release, profile-guided when that build is promoted | `hd-pack`, `debug-hooks`, `guest-profiler` | since v3.7.5 |
+| desktop, Windows and macOS | release | the same | no |
+| Android, iOS | release, panics unwind | `hd-pack`, `debug-hooks` | no |
+| RetroArch core | release, panics unwind | none, not even `std` | no |
+| browser | release, then `wasm-opt` | `debug-hooks` | not applicable |
+
+So no row of the job is the desktop program. The `shipped` rows time the emulated machine as
+the desktop builds it, but for the guest profiler, without the program around it: the
+frame's turn, the sound queue, run-ahead and a race. Those are in the `frontend` rows only,
+and in another build. For #838 the desktop program itself was compared as described above.
+
+**The change.** `ci.yml` builds both commits of the gate with the release's alignment
+options. With them no hot function moves between the two commits (0.0% of the samples in the bench
+without `full`; none of 390 functions in the released desktop program), so
+the gate times the code and not its address. `check-release-align.sh` holds the value equal
+to the release's. The limits, the repeats and the set of benches are as they were.
+
+**It still catches a slow-down.** Every pixel was given work it does not need
+(a loop in `Ppu::emit_pixel`, in a scratch copy, never committed), and
+`bench_relative_check.sh` ran the `frontend` set with the new options against the commit
+before (Intel i9-10850K under load, all noise below the 3.33% limit):
+
+| loop | first A/B, plain turn / run-ahead / race / ghost block | the repeat in the job | verdict |
+| --- | --- | --- | --- |
+| 14 rounds | +4.6 / +3.7 / +2.7 / +4.5% | not needed | passed: below the 10% limit |
+| 22 rounds | +6.8 / +14.6 / +13.8 / +12.2% | +14.5 / +6.7 / +12.4 / +15.0% | failed |
+| 44 rounds | +40.5 / +40.8 / +40.3 / +42.1% | +49.9 / +42.5 / +42.0 / +42.2% | failed |
+
 <a id="v375-release-code-alignment--64-byte-functions-and-32-byte-jump-targets-in-the-linux-x86-64-release-binary-decision-adopted-release-workflow-only"></a>
 
 ### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets in the Linux x86-64 release binary (decision: ADOPTED, release workflow only)

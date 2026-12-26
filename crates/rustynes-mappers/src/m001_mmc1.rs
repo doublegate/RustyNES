@@ -551,21 +551,6 @@ impl Mapper for Mmc1 {
         self.chr_a12_high = level;
     }
 
-    fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let off = self.map_chr(addr);
-                self.chr[off]
-            }
-            0x2000..=0x3EFF => {
-                let off = self.nametable_offset(addr);
-                self.vram[off]
-            }
-            _ => 0,
-        }
-    }
-
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
