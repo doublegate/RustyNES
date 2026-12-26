@@ -89,6 +89,8 @@ pub struct Namco118 {
 
     mirroring: Mirroring,
     fixed_4screen: bool,
+    /// [`Mapper::two_screens_of_the_state`]. Not state.
+    two_screens: Option<Mirroring>,
     board: Namco118Board,
 }
 
@@ -140,6 +142,7 @@ impl Namco118 {
             bank_select: 0,
             mirroring,
             fixed_4screen,
+            two_screens: None,
             board,
         })
     }
@@ -345,6 +348,10 @@ impl Mapper for Namco118 {
         out
     }
 
+    fn two_screens_of_the_state(&self) -> Option<Mirroring> {
+        self.two_screens
+    }
+
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let need_chr = if self.chr_is_ram { self.chr.len() } else { 0 };
         // Only the current version is read (v2.9.8, ADR 0042). A v1 blob, one
@@ -375,12 +382,36 @@ impl Mapper for Namco118 {
                     .into(),
             ));
         }
+        // The other way round (v3.8.2, `T-GAMEDB-MIRRORING-206`): the header of the
+        // one mapper 206 game with four screens lacked the bit until the database
+        // supplied it, and a state from then is of a board with two.
+        if self.fixed_4screen
+            && self.board == Namco118Board::Dxrom
+            && data.len() + 2 * NAMETABLE_SIZE == expected
+            && matches!(data[10], 0 | 1)
+        {
+            let was = if data[10] == 0 {
+                Mirroring::Horizontal
+            } else {
+                Mirroring::Vertical
+            };
+            let (head, rest) = data.split_at(11);
+            let (vram, chr) = rest.split_at(2 * NAMETABLE_SIZE);
+            let mut four = head.to_vec();
+            four[10] = 4;
+            four.extend_from_slice(&was.as_four_screens(vram));
+            four.extend_from_slice(chr);
+            self.load_state(&four)?;
+            self.two_screens = Some(was);
+            return Ok(());
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
                 got: data.len(),
             });
         }
+        self.two_screens = None;
         self.regs.copy_from_slice(&data[1..9]);
         self.bank_select = data[9];
         self.mirroring = match data[10] {
@@ -691,6 +722,48 @@ mod tests {
         ));
         m2.load_state(&v2).expect("the current blob loads");
         assert_eq!(m2.cpu_read(0x8000), 3, "bank state round-trips");
+    }
+
+    /// v3.8.2 (review on #843): a state from before the game database gave the
+    /// four-screen game its header bit is of a board with two screens. It loads,
+    /// and the four pages show what the two did.
+    #[test]
+    fn a_two_screen_state_loads_on_the_four_screen_board() {
+        let build = |mirroring| {
+            let chr = vec![0u8; 64 * 1024].into_boxed_slice();
+            Namco118::new(synth_prg(16), chr, mirroring, Namco118Board::Dxrom).unwrap()
+        };
+        for (was, shown) in [
+            (Mirroring::Vertical, [0x11, 0x22, 0x11, 0x22]),
+            (Mirroring::Horizontal, [0x11, 0x11, 0x22, 0x22]),
+        ] {
+            let mut old = build(was);
+            old.cpu_write(0x8000, 6);
+            old.cpu_write(0x8001, 5);
+            old.vram[..0x400].fill(0x11);
+            old.vram[0x400..].fill(0x22);
+            let mut m = build(Mirroring::FourScreen);
+            m.load_state(&old.save_state()).expect("loads");
+            let pages = [0x2000, 0x2400, 0x2800, 0x2C00].map(|a| m.ppu_peek(a));
+            assert_eq!(pages, shown, "{was:?}");
+            assert_eq!(m.current_mirroring(), Mirroring::FourScreen);
+            assert_eq!(m.two_screens_of_the_state(), Some(was), "for the console's");
+            assert_eq!((m.regs, m.bank_select), (old.regs, old.bank_select));
+            // From here on each page is its own, and its states are its own.
+            m.ppu_write(0x2800, 0x33);
+            assert_eq!((m.ppu_peek(0x2000), m.ppu_peek(0x2800)), (0x11, 0x33));
+            let mut again = build(Mirroring::FourScreen);
+            again.load_state(&m.save_state()).expect("its own");
+            m.load_state(&again.save_state()).expect("its own");
+            assert_eq!(m.two_screens_of_the_state(), None);
+            // One this board could never have written is not taken for an old one.
+            let before = m.save_state();
+            let mut bad = old.save_state();
+            bad[10] = 2;
+            assert!(m.load_state(&bad).is_err(), "one screen");
+            assert!(m.load_state(&old.save_state()[1..]).is_err());
+            assert_eq!(m.save_state(), before);
+        }
     }
 
     /// A state of v3.7.6 from a mapper 88 or 154 image with header bit 3 is 2 KiB

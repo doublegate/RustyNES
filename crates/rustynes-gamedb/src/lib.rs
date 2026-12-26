@@ -1014,6 +1014,18 @@ pub mod test_support {
         assert!(body >= 4, "the header declares no PRG-ROM");
         let mut image = header.to_vec();
         image.resize(16 + body, 0);
+        set_crc(&mut image, target_crc);
+        image
+    }
+
+    /// Change the last four bytes of `image`, an iNES image, so that its
+    /// header-excluded CRC32 is `target_crc`: for one with a program in it.
+    ///
+    /// # Panics
+    ///
+    /// If the forged CRC does not come out as `target_crc` (checked, not assumed).
+    pub fn set_crc(image: &mut [u8], target_crc: u32) {
+        let body = image.len() - 16;
         // The register after the prefix (everything but the last four bytes),
         // before the final inversion.
         let mut prefix = 0xFFFF_FFFFu32;
@@ -1033,11 +1045,10 @@ pub mod test_support {
         }
         image[16 + body - 4..].copy_from_slice(&(reg ^ prefix).to_le_bytes());
         assert_eq!(
-            super::rom_crc32(&image),
+            super::rom_crc32(image),
             Some(target_crc),
             "CRC forging failed"
         );
-        image
     }
 
     /// One table entry of the reflected CRC-32 (polynomial `0xEDB8_8320`).
@@ -1429,6 +1440,58 @@ mod tests {
         let mut small = header(0, false, 1);
         (small[4], small[5]) = (1, 1);
         assert_eq!(run(small, TWO).1, Mirroring::Vertical);
+    }
+
+    /// v3.8.2 (review on #843): a save state of that game from before v3.8.2, when
+    /// its header still said two screens, loads: for both header formats, and
+    /// whichever two the header said. The picture is the one it was saved with.
+    #[test]
+    fn a_206_state_from_before_its_four_screens_loads() {
+        use rustynes_core::{BoardDescription, Nes};
+        for (nes2, six) in [(false, 0u8), (false, 1), (true, 0), (true, 1)] {
+            let mut image = b"NES\x1A\x08\x08\0\0\0\0\0\0\0\0\0\0".to_vec();
+            image[6] = 0xE0 | six;
+            image[7] = 0xC0 | if nes2 { 0x08 } else { 0 };
+            image.resize(16 + 0x20000 + 0x10000, 0);
+            // Wait for the PPU, fill $2000-$27FF: a page of $11 and one of $22.
+            #[rustfmt::skip]
+            let program: [u8; 53] = [
+                0xAD, 0x02, 0x20, 0x10, 0xFB, 0xAD, 0x02, 0x20, 0x10, 0xFB,
+                0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20,
+                0xA9, 0x11, 0xA2, 0x00, 0xA0, 0x04, 0x8D, 0x07, 0x20, 0xE8, 0xD0, 0xFA, 0x88, 0xD0, 0xF7,
+                0xA9, 0x22, 0xA2, 0x00, 0xA0, 0x04, 0x8D, 0x07, 0x20, 0xE8, 0xD0, 0xFA, 0x88, 0xD0, 0xF7,
+                0x4C, 0x32, 0xE0, // JMP *
+            ];
+            image[16 + 0x1E000..][..program.len()].copy_from_slice(&program);
+            image[16 + 0x1FFFC..][..2].copy_from_slice(&[0x00, 0xE0]);
+            test_support::set_crc(&mut image, 0xCD50_A092);
+
+            // As v3.8.1 loaded it: the row's mapper, and the header's two screens.
+            let mut before = image.clone();
+            if let Some(entry) = load_time_entry(0xCD50_A092, &image) {
+                apply_header_overrides(&mut before, &entry);
+            }
+            let pages =
+                |nes: &mut Nes| [0x2000, 0x2400, 0x2800, 0x2C00].map(|a| nes.ppu_bus_peek(a + 5));
+            let mut old = Nes::from_rom(&before).expect("builds");
+            for _ in 0..12 {
+                old.run_frame();
+            }
+            let shown = pages(&mut old);
+            assert!(shown.contains(&0x22), "the program ran");
+
+            assert_eq!(correct_rom(&mut image), Some(0xCD50_A092));
+            let mut now = Nes::from_rom(&image).expect("builds");
+            let board = BoardDescription::capture(&now);
+            assert_eq!(board.mirroring, Mirroring::FourScreen);
+            assert_eq!(board.mapper_id, if nes2 { 206 } else { 4 });
+            now.restore(&old.snapshot())
+                .unwrap_or_else(|e| panic!("NES 2.0 {nes2}, {six}: {e}"));
+            assert_eq!(pages(&mut now), shown, "NES 2.0 {nes2}, {six}");
+            now.run_frame();
+            old.run_frame();
+            assert_eq!(now.framebuffer(), old.framebuffer());
+        }
     }
 
     /// Every board the mapper crate builds from an iNES 1.0 image is promoted to
@@ -1875,6 +1938,16 @@ mod tests {
             upsert_user_entry(entry.clone()).unwrap();
             assert!(correct_console(&mut nes, crc), "mapper {mapper}");
             assert_eq!(nes.mirroring_override(), Some(FourScreen));
+            if mapper == 206 {
+                // The header is left as it came: their word goes before the table's.
+                let mut image = b"NES\x1A\x08\x08\x01\0\0\0\0\0\0\0\0\0".to_vec();
+                (image[6], image[7]) = (0xE1, 0xC8);
+                image.resize(16 + 0x20000 + 0x10000, 0);
+                test_support::set_crc(&mut image, crc);
+                assert!(!lacks_its_four_screens(&image, crc));
+                remove_user_entry(crc).unwrap();
+                assert!(lacks_its_four_screens(&image, crc));
+            }
             entry.mirroring = None;
             upsert_user_entry(entry).unwrap();
             assert!(!correct_console(&mut build(mapper, crc), crc));

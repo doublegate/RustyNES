@@ -112,6 +112,10 @@ do not: a ghost cannot affect your run, so it is raced and checked instead.
   replaced for being old.
 - A `.rnm` from another epoch with no record can be raced after a notice that
   nothing can check it.
+- v3.8.2 reads two kinds of cartridge differently, and a ghost of one from before
+  names another board and is refused: a game with a serial EEPROM (mappers 16, 157
+  and 159) whose file does not say that it saves, and the one mapper 206 game with
+  four screens, from a file that does not say so.
 - A `.rnm` from v3.7.4 or later can be a ghost. One from v3.7.3 or earlier is
   refused with the reason: its file format leaves out part of what the console was
   set to. The time of a kept run stays listed all the same.

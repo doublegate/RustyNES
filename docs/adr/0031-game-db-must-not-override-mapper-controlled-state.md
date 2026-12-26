@@ -154,7 +154,9 @@ how a cartridge says that it brings the memory; everything that reads the header
 core, the ROM information, a movie's record of the board) then agrees. An iNES 1.0
 copy is rewritten to mapper 4 by the same row and keeps the bit.
 
-What it changes: the picture of that game from such a copy, and so its movies, which
-record the board and refuse another. The other values of the 206 and 88 rows are still
+What it changes: the picture of that game from such a copy, and so its movies and
+ghosts, which record the board and refuse another. Its older save states load: they
+have two pages of nametables, and the four are filled as the two were shown, which is
+the picture the state was saved with (`Mapper::two_screens_of_the_state`). The other values of the 206 and 88 rows are still
 not used. Of the 71 local images under those numbers, eight would follow a value that
 differs from their header, and three of them lose text or scenery by it.

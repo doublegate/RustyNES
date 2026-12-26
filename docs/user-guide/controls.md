@@ -238,8 +238,8 @@ your own save is written to disk; if that cannot be done, the movie is refused
 with the reason. A movie records the Settings → Emulation hardware options,
 including v3.8.0's two new switches (so the `.rnm` format is now 10). A movie
 made by another emulation epoch, which includes every release before v3.8.2, is
-refused with a reason; ghost racing can still race one from v3.7.4 or later
-(see [Ghost racing](../ghost-racing.md)).
+refused with a reason; ghost racing can still race one from v3.7.4 or later, but
+for a few games (see [Ghost racing](../ghost-racing.md#after-an-update)).
 
 A `.rnm` movie is tied to the ROM it was recorded against (by SHA-256);
 loading a movie while a different ROM is running reports a mismatch and

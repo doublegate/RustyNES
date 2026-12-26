@@ -1148,6 +1148,14 @@ pub trait Mapper: Send {
     /// version tag, or otherwise fails internal consistency checks.
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError>;
 
+    /// v3.8.2 — how the state loaded last arranged its two screens, if this
+    /// cartridge has four and the state is from before its header said so
+    /// (`T-GAMEDB-MIRRORING-206`). The nametables are in the console, so the bus
+    /// lays them out by it. `None` after any other state.
+    fn two_screens_of_the_state(&self) -> Option<crate::cartridge::Mirroring> {
+        None
+    }
+
     /// Surface read-only debug info for the UI. Override per mapper to
     /// expose bank registers, IRQ counters, etc. Default returns a
     /// minimal entry naming the mapper id.

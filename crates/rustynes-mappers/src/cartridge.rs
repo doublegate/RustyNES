@@ -4,7 +4,7 @@
 //! The shape of the public type follows `docs/cartridge-format.md` §Public API
 //! and `docs/mappers.md` §Interfaces.
 
-use alloc::{boxed::Box, string::String};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use thiserror::Error;
 
 /// Nametable mirroring layout selected by the cartridge wiring.
@@ -40,6 +40,24 @@ impl Mirroring {
             Self::FourScreen | Self::MapperControlled => Self::Vertical,
             other => other,
         }
+    }
+
+    /// Four screens' worth of nametable memory with the picture of a board that had
+    /// two: `vram`, its 2 KiB, laid out as this arrangement showed it.
+    ///
+    /// For a save state from before the header of its cartridge said four screens
+    /// (v3.8.2, `T-GAMEDB-MIRRORING-206`). What such a game wrote to the two
+    /// missing pages went into the others and is not in the state. This is what
+    /// the player saw as they saved, and it is right again wherever the game has
+    /// drawn since.
+    pub(crate) fn as_four_screens(self, vram: &[u8]) -> Vec<u8> {
+        (0..4)
+            .flat_map(|table| {
+                let at = self.physical_bank(table) * 0x400;
+                &vram[at..at + 0x400]
+            })
+            .copied()
+            .collect()
     }
 
     /// Resolve a logical nametable index (0..=3, in `$2000` / `$2400` /
