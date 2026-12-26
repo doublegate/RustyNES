@@ -74,6 +74,19 @@ class RepoLinks(unittest.TestCase):
             self.rw("[n](images/fig/HOW-MADE.md)"), f"[n]({BLOB}/docs/images/fig/HOW-MADE.md)"
         )
 
+    def test_an_excluded_directory_goes_to_github_too(self) -> None:
+        root = Path(self.tmp.name)
+        (root / "crates").mkdir()
+
+        def rw(md: str) -> str:
+            return LINKS.rewrite(md, "a.md", REPO, self.excluded, "docs", root)
+
+        # A directory is a tree on GitHub, inside docs/ and outside it.
+        self.assertEqual(rw("[all](adr/)"), f"[all]({REPO}/tree/main/docs/adr)")
+        self.assertEqual(rw("[src](../crates/)"), f"[src]({REPO}/tree/main/crates)")
+        self.assertEqual(rw("[lib](libretro/)"), "[lib](libretro/)")  # published: for the build
+        self.assertEqual(rw("[gone](nowhere/)"), "[gone](nowhere/)")
+
     def test_published_missing_and_absolute_links_are_left_for_the_build(self) -> None:
         for md in (
             "[b](libretro/b.md)",  # published: the build validates it
@@ -150,6 +163,15 @@ class Exclusion(unittest.TestCase):
             self.assertIs(ex("x/templates/t.md"), False)
             self.assertIs(ex("x/adr/y.md"), True)  # a bare `dir/` matches at any depth
             self.assertIsNone(ex("missing.md"))
+            self.assertIs(ex("x/adr"), True)  # a directory that is excluded as a whole
+            self.assertIsNone(ex("x/templates"))  # one that is not has no page to be
+
+    def test_exclude_docs_may_be_a_list(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            _tree(Path(t), ["a.md", "adr/x.md"])
+            ex = BUILD.exclusion_check(Path(t), ["adr/", "*.txt"])
+            self.assertIs(ex("adr/x.md"), True)
+            self.assertIs(ex("a.md"), False)
 
 
 class Stage(unittest.TestCase):
@@ -212,6 +234,32 @@ class Stage(unittest.TestCase):
                     BUILD.stage(root / "mkdocs.yml", bad)
             self.assertTrue((root / "docs" / "index.md").is_file())  # nothing removed
 
+    def test_refuses_a_stage_over_the_repositorys_own_files(self) -> None:
+        # `stage()` removes <stage>/docs and <stage>/site and overwrites <stage>/mkdocs.yml.
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            _tree(root / "docs", ["index.md"])
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            for bad in (
+                BUILD.ROOT / ".git",
+                BUILD.ROOT / ".git" / "stage",
+                BUILD.ROOT / "scripts",  # git tracks files there
+                BUILD.ROOT.parent,
+            ):
+                with self.assertRaises(SystemExit, msg=str(bad)):
+                    BUILD._check_stage(root / "mkdocs.yml", "docs", bad)
+
+    def test_a_file_or_link_in_the_stages_way_is_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            _tree(root, ["docs/index.md", "elsewhere/keep.md", "stage/site"])
+            (root / "stage" / "docs").symlink_to(root / "elsewhere")
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            BUILD.stage(root / "mkdocs.yml", root / "stage")
+            self.assertTrue((root / "stage" / "docs" / "index.md").is_file())
+            self.assertFalse((root / "stage" / "site").exists())
+            self.assertTrue((root / "elsewhere" / "keep.md").is_file())  # the link's target
+
     def test_refuses_docs_dir_dot(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
@@ -238,8 +286,85 @@ class Stage(unittest.TestCase):
             BUILD._safe_output(BUILD.ROOT / "site", stage), (BUILD.ROOT / "site").resolve()
         )
 
+    def test_refuses_an_output_over_the_configs_own_docs_or_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t).resolve()
+            _tree(root, ["handbook/index.md", "a-file"])
+            (root / "mkdocs.yml").write_text("site_name: t\ndocs_dir: handbook\n", encoding="utf-8")
+            for bad in ("handbook", "handbook/out", ".", "a-file"):
+                with self.assertRaises(SystemExit, msg=bad):
+                    BUILD.main(
+                        ["--config", str(root / "mkdocs.yml"), "--stage-dir", str(root / "stage"),
+                         "--site-dir", str(root / bad), "--zensical", str(root / "none")]
+                    )  # fmt: skip
+                self.assertFalse((root / "stage").exists(), bad)  # refused before anything ran
+            self.assertTrue((root / "handbook" / "index.md").is_file())
+
 
 class ThirdPartyAssets(unittest.TestCase):
+    def hosts(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as t:
+            site = Path(t)
+            for name, text in files.items():
+                (site / name).parent.mkdir(parents=True, exist_ok=True)
+                (site / name).write_text(text, encoding="utf-8")
+            return BUILD.third_party_assets(site)
+
+    def test_every_way_a_page_can_fetch(self) -> None:
+        for html in (
+            "<img src='https://x.example/a.png'>",
+            "<img src=https://x.example/a.png>",
+            '<img src="a.png" srcset="a.png 1x, https://x.example/2.png 2x">',
+            '<source srcset="//x.example/2.png">',
+            '<video poster="https://x.example/p.jpg"></video>',
+            '<object data="https://x.example/o.svg"></object>',
+            '<svg><image href="https://x.example/i.png"/></svg>',
+            '<svg><use xlink:href="https://x.example/i.svg#a"/></svg>',
+            '<link rel="preconnect" href="https://x.example">',
+            "<link rel=dns-prefetch href=//x.example>",
+            '<p style="background: url(https://x.example/b.png)">',
+            "<style>@import 'https://x.example/c.css';</style>",
+        ):
+            self.assertEqual(self.hosts({"p.html": html}), ["p.html: x.example"], html)
+
+    def test_what_only_looks_like_a_fetch(self) -> None:
+        for html in (
+            '<a href="https://x.example/a.png">a</a>',
+            '<link rel="alternate" href="https://x.example/feed">',
+            '<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>',
+            "<code>&lt;img src=&quot;https://x.example/a.png&quot;&gt;</code>",
+            '<!-- <img src="https://x.example/a.png"> -->',
+            '<img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22">',
+        ):
+            self.assertEqual(self.hosts({"p.html": html}), [], html)
+
+    def test_stylesheets_are_read(self) -> None:
+        css = "assets/stylesheets/a.css"
+        for text in (
+            '@import "https://x.example/f.css";',
+            "@import url(//x.example/f.css);",
+            "@font-face{src:url( 'https://x.example/f.woff2' )}",
+        ):
+            self.assertEqual(self.hosts({css: text}), [f"{css}: x.example"], text)
+        for text in (
+            "/* from https://x.example/ */ a{color:red}",
+            "/* url(https://x.example/a.png) */",
+            "a{background:url(../x.png)}",
+            "a{background:url('data:image/svg+xml,%3Csvg xmlns=\"http://www.w3.org/2000/svg\"/%3E')}",
+        ):
+            self.assertEqual(self.hosts({css: text}), [], text)
+
+    def test_mermaid_in_any_script_under_any_name(self) -> None:
+        for name in ("bundle.1.min.js", "chunks/2.js"):
+            for url in ("mermaid@12/dist/mermaid.min.js", "mermaid@13/dist/mermaid.esm.min.mjs"):
+                js = f"assets/javascripts/{name}"
+                self.assertEqual(
+                    self.hosts({js: f'load("https://unpkg.com/{url}")'}),
+                    [f"{js}: Mermaid not self-hosted"],
+                )
+                local = f'load("https://doublegate.github.io/x/assets/external/unpkg.com/{url}")'
+                self.assertEqual(self.hosts({js: local}), [])
+
     def test_reports_fetched_assets_not_links(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             site = Path(t)
@@ -329,6 +454,7 @@ class ThirdPartyAssets(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "the stub is a shell script")
     def test_builds_with_a_stub_zensical(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
