@@ -4009,7 +4009,16 @@ mod tests {
         let mut old = here;
         old[8..10].copy_from_slice(&2u16.to_le_bytes());
         unloadable.start = ChallengeStart::State(old);
-        assert!(refused(&unloadable).contains("starts from a seed"));
+        // It names both versions' epochs, so that the two players can see whose is
+        // the older one.
+        unloadable.epoch = EMULATION_EPOCH + 1;
+        let why = refused(&unloadable);
+        assert!(why.contains("starts from a seed"), "{why}");
+        let epochs = format!(
+            "epoch {}; this one is {EMULATION_EPOCH}",
+            EMULATION_EPOCH + 1
+        );
+        assert!(why.contains(&epochs), "{why}");
         // With no recording from power-on, the state itself is embedded.
         let embedded = challenge_here(&mut d, None, None).0;
         assert!(matches!(embedded.start, ChallengeStart::State(_)));
