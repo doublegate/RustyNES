@@ -10,7 +10,7 @@
 //! both, because the 5B is addressed through the same `$C000`/`$E000`
 //! command/parameter port pair the mapper uses.
 //!
-//! The 5B is three square-wave tone channels, a shared 5-bit LFSR noise
+//! The 5B is three square-wave tone channels, a shared 17-bit LFSR noise
 //! generator, and a shared envelope generator, mixed through a *logarithmic*
 //! DAC ([`SUNSOFT5B_LOG_VOL`]) rather than the linear one a naive port would
 //! use. Shape and absolute level are separately pinned: the step law by a
@@ -232,22 +232,34 @@ impl Sunsoft5BTone {
     }
 }
 
-/// 17-bit LFSR noise generator with taps at bits 16 and 13 (per the AY-
-/// 3-8910 datasheet, as cited on the NESdev wiki).
+/// The noise generator: "a 17-bit linear feedback shift register with taps at
+/// bits 16 and 13" (`Sunsoft_5B_audio`, "Noise").
+///
+/// The page numbers the bits of a register that shifts left, where the two taps
+/// are the oldest bit and the one three after it: each new bit is the
+/// exclusive-or of the bits 17 and 14 places before it. This one shifts right,
+/// new bits enter at bit 16 and the output, the oldest, leaves at bit 0, so the
+/// same two are bits 0 and 3. The sequence is a longest one: 2^17 - 1 = 131,071
+/// bits, every state but zero once.
+///
+/// Until v3.8.2 it took bits 16 and 13 of the register that shifts RIGHT, which
+/// are its newest. Then only four bits feed back, and the noise repeated every
+/// 15 bits: a tone. Any state from then but zero is a place in the right sequence,
+/// and is played on from there, starting with the 17 bits it holds.
 #[derive(Clone)]
 struct Sunsoft5BNoise {
     /// 5-bit period reload (`$06`).
     period: u8,
     /// CPU clocks since the last new bit ([`sunsoft5b_count`]).
     counter: u32,
-    /// 17-bit LFSR state; output is bit 0.
+    /// The register, 17 bits and never zero; the output is bit 0.
     lfsr: u32,
 }
 
 impl Default for Sunsoft5BNoise {
     fn default() -> Self {
-        // The AY's LFSR powers up with all bits set; if it ever reached 0
-        // it would lock up (no taps could ever flip a bit back in).
+        // All bits set. The page gives no power-on value. Zero it cannot be, or
+        // no tap could ever bring a bit back in.
         Self {
             period: 0,
             counter: 0,
@@ -267,11 +279,9 @@ impl Sunsoft5BNoise {
 
     fn clock(&mut self) {
         if sunsoft5b_count(self.bit_period(), &mut self.counter) {
-            // 17-bit LFSR, taps at bits 16 and 13 (XOR).  Shift right,
-            // feed the XOR back into bit 16.
-            let fb = ((self.lfsr >> 16) ^ (self.lfsr >> 13)) & 1;
+            // Bits 0 and 3: the page's 16 and 13, seen from this side.
+            let fb = (self.lfsr ^ (self.lfsr >> 3)) & 1;
             self.lfsr = (self.lfsr >> 1) | (fb << 16);
-            self.lfsr &= 0x1FFFF;
         }
     }
 
@@ -554,9 +564,7 @@ impl Sunsoft5BAudio {
         0
     }
 
-    /// Serialize the live audio state.  21-byte tail:
-    ///   addr_latch(1) + regs[16](16) + tone_a/b/c counter+level(3*5=15) +
-    ///   noise counter+lfsr(4+1+... wait that's bigger).
+    /// Serialize the live audio state.
     ///
     /// Tail layout (kept in lock-step with `read_tail`):
     ///   addr_latch         : 1
@@ -1231,6 +1239,94 @@ mod tests {
             };
             let at = changes(96 * count, &mut n, Sunsoft5BNoise::clock, |n| n.lfsr);
             assert_eq!(at, [32, 64, 96].map(|n| n * count), "noise {period}");
+        }
+    }
+
+    /// The noise is "a 17-bit linear feedback shift register with taps at bits 16
+    /// and 13": each new bit is the exclusive-or of the bits 17 and 14 places
+    /// before it. That is a longest sequence: every state but zero comes once in
+    /// 2^17 - 1 steps. The output is compared, so either way round of writing the
+    /// register passes, and neither the period nor the rule can be wrong alone.
+    #[test]
+    fn sunsoft5b_noise_is_the_longest_sequence() {
+        const PERIOD: usize = (1 << 17) - 1;
+        let mut n = Sunsoft5BNoise::default();
+        let start = n.lfsr;
+        let mut out = Vec::with_capacity(PERIOD);
+        loop {
+            out.push(n.level());
+            for _ in 0..n.bit_period() {
+                n.clock();
+            }
+            assert_ne!(n.lfsr, 0, "it would never leave zero");
+            if n.lfsr == start || out.len() > PERIOD {
+                break;
+            }
+        }
+        for i in 17..out.len() {
+            assert_eq!(out[i], out[i - 17] ^ out[i - 14], "bit {i}");
+        }
+        assert_eq!(out.len(), PERIOD);
+        // One more one than zeros, as in every such sequence.
+        assert_eq!(out.iter().map(|&b| u32::from(b)).sum::<u32>(), 1 << 16);
+    }
+
+    /// The page's table of envelope shapes, `$00`-`$0F`, over five ramps of 32
+    /// steps each, from the first level on. A write of `$0D` starts over from
+    /// wherever the last shape was, and its high bits mean nothing.
+    #[test]
+    fn sunsoft5b_envelope_shapes_are_the_pages() {
+        let mut e = Sunsoft5BEnvelope::default();
+        for value in 0..16_u8 {
+            let [cont, attack, alternate, hold] = [8, 4, 2, 1].map(|bit| value & bit != 0);
+            e.write_shape(value | 0xF0);
+            for step in 0..160_u8 {
+                let (ramp, at) = (step / 32, step % 32);
+                let want = if ramp == 0 || (cont && !hold) {
+                    let up = attack ^ (alternate && ramp % 2 == 1);
+                    if up { at } else { 31 - at }
+                } else if cont && (attack ^ alternate) {
+                    31
+                } else {
+                    0
+                };
+                assert_eq!(e.output(), want, "shape {value:#x}, step {step}");
+                e.step();
+            }
+        }
+    }
+
+    /// A state from before v3.8.2 holds one of the 15 registers the old taps went
+    /// round, or one of those before them. It loads as it is, plays the 17 bits it
+    /// holds and goes on by the rule. A register of zero, which only a file made up
+    /// can hold, is not taken, and bits above the 17 are dropped.
+    #[test]
+    fn sunsoft5b_noise_goes_on_from_an_older_state() {
+        let load = |lfsr: u32| {
+            let mut a = Sunsoft5BAudio::default();
+            a.noise.lfsr = lfsr;
+            let mut tail = Vec::new();
+            a.write_tail(&mut tail);
+            let mut b = Sunsoft5BAudio::default();
+            b.read_tail(&tail).unwrap();
+            b.noise
+        };
+        assert_ne!(load(0).lfsr, 0);
+        assert!((1..1 << 17).contains(&load(0x2_0000).lfsr));
+        let mut old = 0x1_FFFF_u32;
+        for _ in 0..64 {
+            old = (old >> 1) | ((((old >> 16) ^ (old >> 13)) & 1) << 16);
+            let mut n = load(old);
+            assert_eq!(n.lfsr, old);
+            let mut out = Vec::new();
+            for _ in 0..200 {
+                out.push(u32::from(n.level()));
+                for _ in 0..n.bit_period() {
+                    n.clock();
+                }
+            }
+            assert!((0..17).all(|i| out[i] == (old >> i) & 1), "{old:#x}");
+            assert!((17..200).all(|i| out[i] == out[i - 17] ^ out[i - 14]));
         }
     }
 

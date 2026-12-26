@@ -186,6 +186,34 @@ mod tests {
         assert_eq!(n.lfsr, 0x4000);
     }
 
+    /// "32767 steps long when Mode flag is clear, and randomly 93 or 31 steps long
+    /// otherwise", depending on "where in the 32767-step sequence the shift
+    /// register was when Mode flag was set" (`APU_Noise`). Measured from every
+    /// state: of the 32,767, one run of 31 can be entered, and the rest are of 93.
+    #[test]
+    fn the_sequences_have_the_documented_lengths() {
+        let steps = |mode: bool, from: u16| {
+            let mut n = Noise::new(Region::Ntsc);
+            n.timer = 0;
+            n.timer_period = 0;
+            n.mode = mode;
+            n.lfsr = from;
+            (1..=0x8000).find(|_| {
+                n.clock_timer();
+                n.lfsr == from
+            })
+        };
+        assert_eq!(steps(false, 1), Some(32_767));
+        let mut thirty_one = 0;
+        for from in 1..0x8000 {
+            match steps(true, from) {
+                Some(31) => thirty_one += 1,
+                n => assert_eq!(n, Some(93), "from {from:#x}"),
+            }
+        }
+        assert_eq!(thirty_one, 31);
+    }
+
     /// Count `clock_timer` calls (APU cycles, two CPU cycles each) between
     /// two consecutive LFSR shifts at period index `idx`.
     fn apu_cycles_per_shift(region: Region, idx: u8) -> u32 {

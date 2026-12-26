@@ -388,6 +388,26 @@ mod tests {
         );
     }
 
+    /// The same register, all the way round: 131,071 bits, and zero never.
+    #[test]
+    fn noise_comes_round_after_every_state() {
+        let mut ssg = super::Ssg::new();
+        let registers = [0; 256];
+        let start = ssg.noise_shift;
+        let mut bits = 0;
+        loop {
+            // Period 0 works as 1, which is two ticks to the bit.
+            ssg.tick(&registers);
+            ssg.tick(&registers);
+            bits += 1;
+            assert_ne!(ssg.noise_shift, 0);
+            if ssg.noise_shift == start || bits > 1 << 17 {
+                break;
+            }
+        }
+        assert_eq!(bits, (1 << 17) - 1);
+    }
+
     /// Noise and envelope periods of 0 work as 1 [5B], and 1 is not 2.
     #[test]
     fn period_zero_works_as_one() {
