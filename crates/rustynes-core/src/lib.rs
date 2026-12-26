@@ -76,6 +76,11 @@ pub mod stems;
 // v3.6.0 (`T-AUDIO-STEMS`) — trace-assisted NSF ripping (needs the access log).
 #[cfg(feature = "debug-hooks")]
 pub mod nsf_rip;
+// v3.8.2 — the stack pointer across its wrap, for the ripper and the debugger. Not an
+// API: public only so that `rustynes-dap` can share it.
+#[cfg(feature = "debug-hooks")]
+#[doc(hidden)]
+pub mod stack_follow;
 pub mod vs_db;
 // v2.0.0 beta.5 (Workstream C) — the Vs. DualSystem dual-core wrapper: two
 // complete Nes instances + the cabinet's $4016-bit-1 comms protocol, the
