@@ -142,9 +142,35 @@ class Site:
             def log_message(self, *_args) -> None:
                 pass
 
+            # Any program on the machine and any page in a browser can reach this port, so it
+            # answers for the build and for nothing else (test_harness.py).
+            def parse_request(self) -> bool:
+                if not super().parse_request():
+                    return False
+                port = self.server.server_address[1]
+                if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                    # A page elsewhere can give this address a name of its own and read along.
+                    self.send_error(403)
+                    return False
+                if not self.path.startswith(site.build.prefix):
+                    self.send_error(404)
+                    return False
+                return True
+
             def translate_path(self, path: str) -> str:
-                name = path.split("?")[0].removeprefix(site.build.prefix)
-                return str(site.build.path / name)
+                """The file for a path under the prefix, or "" (which no file has: 404)."""
+                root = site.build.path.resolve()
+                self.directory = str(root)
+                # The library's own reading: it decodes %xx and drops every `..`.
+                file = super().translate_path("/" + path.removeprefix(site.build.prefix))
+                try:
+                    # And a symlink in the build must not lead out of it.
+                    return file if Path(file).resolve().is_relative_to(root) else ""
+                except ValueError:  # a NUL in the name
+                    return ""
+
+            def list_directory(self, path) -> None:
+                self.send_error(404)
 
             def end_headers(self) -> None:
                 self.send_header("Cache-Control", f"max-age={site.max_age}")
