@@ -175,7 +175,7 @@ export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames
   if (sha !== rom || v.getUint32(48, true) !== frames || bytes[52] !== 5) return false;
   const options = v.getUint32(HEADER, true);
   const events = HEADER + 4 + options + frames * 5;
-  if (options > MAX_OPTIONS || events + 4 > bytes.byteLength) return false;
+  if (options < MIN_OPTIONS || options > MAX_OPTIONS || events + 4 > bytes.byteLength) return false;
   const length = v.getUint32(events, true);
   // After the events, only the re-record count. The optional attestation is
   // not sent: a run is checked by replaying it.
@@ -188,6 +188,8 @@ const MESSAGES: Record<string, string> = {
   "bad-name": "A display name is 1-16 letters, digits, spaces, _ and -.",
   "bad-movie": "That file is not a RustyNES run of this challenge.",
   "old-version": "That run was recorded by an older version of RustyNES. Run the challenge again on this one.",
+  "not-stock":
+    "That run was made with Game Genie codes, a CPU overclock or extra scanlines. Online races are run on the stock console: switch them off and run it again.",
   "too-large": "The run is too large.",
   unknown: "That challenge or run does not exist, or has expired.",
   closed: "This challenge is closed.",
@@ -196,6 +198,30 @@ const MESSAGES: Record<string, string> = {
   "rate-limited": "Too many requests from this address; try again later.",
   "daily-cap": "Today's limit is used up; try again after 00:00 UTC.",
 };
+
+/** Where a run's options start: after the header and their own length. */
+const OPTIONS_AT = 57;
+/** The shortest options record: every fixed field, and no Game Genie code. */
+const MIN_OPTIONS = 32;
+
+/**
+ * Whether a run that passed {@link checkMovie} declares help that nobody else in
+ * the race has: Game Genie codes, a CPU overclock or extra scanlines. A race is
+ * run on the stock console, and RustyNES itself refuses the same three
+ * (`not_for_a_challenge` in crates/rustynes-frontend/src/race/challenge.rs).
+ *
+ * The places are those of `HardwareOptions::write_to` in movie format 10. The
+ * runs in test/vectors/declared.json, which RustyNES's own tests write, hold
+ * them to it. This reads what a run says of itself, so it stops a run made with
+ * help by an honest program, not a file edited to hide it: whoever replays that
+ * one finds that it does not reach the goal.
+ */
+export function declaresHelp(movie: Uint8Array): boolean {
+  const extraScanlines = movie[OPTIONS_AT + 14] | movie[OPTIONS_AT + 15];
+  const overclock = movie[OPTIONS_AT + 16];
+  const codes = movie[OPTIONS_AT + 25];
+  return extraScanlines !== 0 || overclock !== 1 || codes !== 0;
+}
 
 export async function handleChallenge(
   request: Request,
@@ -257,6 +283,7 @@ export async function handleChallenge(
     if (!movie) return answer(refuse(413, "too-large"));
     if (isOldMovie(movie)) return answer(refuse(400, "old-version"));
     if (!checkMovie(movie, key.rom, key.epoch, frames)) return answer(refuse(400, "bad-movie"));
+    if (declaresHelp(movie)) return answer(refuse(400, "not-stock"));
     return answer(await store.challengeSubmit(ip, key, name, frames, movie));
   }
 

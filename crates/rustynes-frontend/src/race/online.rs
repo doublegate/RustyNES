@@ -633,6 +633,62 @@ mod tests {
         );
     }
 
+    /// Runs that declare help the service must refuse, and one that declares none, for
+    /// the service's own tests (`services/hosted/test/vectors/declared.json`). The
+    /// service reads three options at fixed places in the record, so this holds those
+    /// places to what `HardwareOptions::write_to` writes.
+    #[test]
+    fn the_services_declared_runs_are_what_this_version_writes() {
+        use std::fmt::Write as _;
+        type Change = fn(&mut rustynes_core::HardwareOptions);
+        let cases: [(&str, bool, Change); 6] = [
+            ("nothing", true, |_| {}),
+            ("another console", true, |o| {
+                o.console_model = rustynes_core::ConsoleModel::Famicom;
+                o.vs_dip = 0xFF;
+                o.four_score = true;
+            }),
+            ("one Game Genie code", false, |o| {
+                o.genie_codes = vec!["SXIOPO".into()];
+            }),
+            ("a CPU overclock", false, |o| o.cpu_overclock = 2),
+            ("one extra scanline", false, |o| o.extra_scanlines = 1),
+            ("256 extra scanlines", false, |o| o.extra_scanlines = 256),
+        ];
+        let c = Challenge::from_seed(sha(), 42, None, 40);
+        let mut movie = (*run_challenge(Arc::new(c), 0).movie).clone();
+        movie.attestation = None;
+        movie.epoch = 14;
+        let stock = movie.options.clone();
+        let mut json = format!(
+            "{{\n  \"rom\": \"{}\",\n  \"epoch\": 14,\n  \"frames\": 40,\n  \"runs\": [",
+            hex::encode(movie.rom_sha256)
+        );
+        for (i, (what, taken, change)) in cases.into_iter().enumerate() {
+            movie.options = stock.clone();
+            change(&mut movie.options);
+            let comma = if i == 0 { "" } else { "," };
+            write!(
+                json,
+                "{comma}\n    {{ \"declares\": \"{what}\", \"taken\": {taken}, \"movie\": \"{}\" }}",
+                hex::encode(movie.serialize())
+            )
+            .expect("a string takes everything");
+        }
+        json.push_str("\n  ]\n}\n");
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../services/hosted/test/vectors/declared.json");
+        if std::env::var_os("RUSTYNES_CHALLENGE_VECTOR_BLESS").is_some() {
+            std::fs::write(&path, &json).expect("write the vector");
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            committed, json,
+            "a movie's options moved: correct `declaresHelp` in services/hosted/src/challenge.ts, \
+             then re-record with RUSTYNES_CHALLENGE_VECTOR_BLESS=1"
+        );
+    }
+
     #[test]
     fn an_error_page_is_not_an_answer() {
         let page = br#"{"id":"d-20261218","seed":"00ff00ff00ff00ff","closesAt":1}"#.to_vec();

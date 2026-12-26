@@ -12,6 +12,7 @@ import "../src/index";
 import type { Budget } from "../src/budget";
 import { BOARD_BYTES, BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
 import type { Env } from "../src/env";
+import declared from "./vectors/declared.json";
 import run from "./vectors/run.json";
 import { sleep, slowDigests } from "./helpers";
 
@@ -24,7 +25,8 @@ const freshIp = () => `198.51.${100 + Math.floor(++ipSeq / 250)}.${ipSeq % 250}`
 
 /**
  * A well-shaped power-on movie of `frames` frames (its input is all zeros):
- * header, options, input, events and re-record count, and nothing after.
+ * header, options, input, events and re-record count, and nothing after. The
+ * options are zeros but for the CPU speed, whose stock value is 1.
  */
 function movie(
   frames: number,
@@ -44,6 +46,7 @@ function movie(
   for (let i = 0; i < 32; i++) b[16 + i] = Number.parseInt(rom.slice(i * 2, i * 2 + 2), 16);
   v.setUint32(48, frames, true);
   b[52] = 5;
+  if (options > 16) b[57 + 16] = 1;
   return b;
 }
 
@@ -265,6 +268,28 @@ describe("results", () => {
     expect(r.status).toBe(200);
   });
 
+  it("refuses a run that declares codes or an overclock (RustyNES's tests keep vectors/declared.json)", async () => {
+    const rules = { rom: declared.rom, epoch: declared.epoch };
+    const id = await daily();
+    let taken = 0;
+    for (const { declares, taken: ok, movie: hex } of declared.runs) {
+      const bytes = Uint8Array.from(hex.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+      expect(checkMovie(bytes, declared.rom, declared.epoch, declared.frames), declares).toBe(true);
+      const r = await submit(id, declared.frames, { rules, body: bytes });
+      if (ok) {
+        taken++;
+        expect(r.status, declares).toBe(200);
+      } else {
+        const { error, message } = await body(r);
+        expect([r.status, error], declares).toEqual([400, "not-stock"]);
+        expect(message).toMatch(/Game Genie/);
+      }
+    }
+    expect(taken).toBeGreaterThan(0);
+    expect(declared.runs.length).toBeGreaterThan(taken);
+    expect(await count("results")).toBe(taken);
+  });
+
   it("says that a run in an older file format is from an older version", async () => {
     const id = await daily();
     // What v3.7.6 writes: format 9, whose options are two bytes shorter.
@@ -299,6 +324,8 @@ describe("results", () => {
       ["truncated", good.slice(0, -1)],
       ["one byte over", movie(100, { extra: 1 })],
       ["a passenger", movie(100, { extra: 5000 })],
+      ["no options", movie(100, { options: 0 })],
+      ["options cut short", movie(100, { options: 31 })],
       ["oversized options", movie(100, { options: 4097 })],
       ["oversized events", movie(100, { events: 32 * 1024 + 1 })],
       ["options past the end", movie(100, { options: 0 }).map((x, i) => (i === 53 ? 255 : x))],
