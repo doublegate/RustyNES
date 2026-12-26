@@ -2262,6 +2262,7 @@ impl App {
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.set_title(&window_title(&self.rom_label));
         }
+        self.apply_audio_gain();
         self.ui.set_status(StatusMessage::info("ROM closed"));
     }
 
@@ -2766,6 +2767,7 @@ impl App {
         if self.ui.paused {
             self.set_paused(false);
         }
+        self.apply_audio_gain();
         let loaded = format!("Loaded: {}", self.rom_label);
         // An EPSM game's drum notice goes with it: one status line at a time.
         // A save that is not used comes first: until v3.8.2 "Loaded" replaced it.
@@ -7342,8 +7344,10 @@ impl App {
     const SPEED_PRESETS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
 
     /// v1.0.0 — apply the configured master volume / mute to the live audio
-    /// output gain (the single cpal consume point). Native-only; cheap, called
-    /// at startup + on every volume / mute edit. No-op when audio is disabled.
+    /// output gain (the single cpal consume point). Cheap, called at startup, on
+    /// every volume / mute edit and, since v3.8.2, whenever a game is loaded or
+    /// closed: which of the "Game" and "Menu" volumes counts depends on that, and
+    /// asked at startup alone it was always "Menu". No-op when audio is disabled.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_audio_gain(&self) {
         if let Some(audio) = self.audio.as_ref() {
@@ -7351,11 +7355,21 @@ impl App {
             // game/menu). All the new legs default to 1.0, so this equals
             // `effective_gain()` until a per-context slider moves — the default
             // output stays byte-identical.
-            let in_game = self.emu.lock().nes.is_some();
+            let in_game = {
+                let emu = self.emu.lock();
+                emu.nes.is_some() || emu.dual.is_some()
+            };
             audio
                 .queue
                 .set_gain(self.config.audio.effective_gain_for(in_game));
         }
+    }
+
+    /// v3.8.2 — the browser's: Volume and Mute did nothing there. (It has no
+    /// per-context volumes.)
+    #[cfg(target_arch = "wasm32")]
+    fn apply_audio_gain(&self) {
+        crate::wasm_audio::set_gain(self.config.audio.effective_gain());
     }
 
     /// The per-frame logs `engine`'s registered callbacks need of the core.
@@ -11890,6 +11904,7 @@ impl App {
         };
         #[cfg(target_arch = "wasm32")]
         self.install_nes_wasm(nes);
+        self.apply_audio_gain();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(notice) = battery_notice {
             self.ui.add_status(StatusMessage::error(notice));
@@ -14045,9 +14060,7 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                     Self::apply_ntsc_mode(gfx, &self.config.graphics);
                 }
-                // v1.0.0 — master volume / mute live-apply (the cpal consume
-                // gain). Native-only; wasm has no app-resident audio queue.
-                #[cfg(not(target_arch = "wasm32"))]
+                // v1.0.0 — master volume / mute live-apply (the output gain).
                 if settings.audio_gain {
                     self.apply_audio_gain();
                 }
@@ -14636,6 +14649,26 @@ mod tests {
             mime.split(';').any(|m| m == "application/x-fds-disk"),
             "{mime}"
         );
+    }
+
+    /// v3.8.2 — which of the "Game" and "Menu" volumes counts is asked wherever the
+    /// answer changes. A sound device is needed to hear it, so the three places are
+    /// read from the source.
+    #[test]
+    fn loading_or_closing_a_game_picks_its_volume() {
+        for (name, after) in [
+            ("load_rom_at", "core.lock()"),
+            ("finish_start_nes", "guard.set_nes(nes)"),
+            ("close_rom", "emu.clear_rom()"),
+        ] {
+            let body = include_str!("app.rs")
+                .split(&format!("\n    fn {name}("))
+                .nth(1)
+                .and_then(|s| s.split("\n    }\n").next())
+                .expect("there");
+            let asked = body.find("self.apply_audio_gain();").expect(name);
+            assert!(body.find(after).is_some_and(|at| at < asked), "{name}");
+        }
     }
 
     /// An `App` built from defaults only: `Config::default()`, NO config

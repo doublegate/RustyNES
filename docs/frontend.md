@@ -1449,13 +1449,20 @@ state and emits the toggle action; the app flips the real flag.
   shader stack into its own tab and renamed "Advanced" → "Emulation"),
   `StatusMessage` (a colored, auto-fading status-bar toast), and `apply_theme`.
 
-Per-tab content the panel sections render (`debugger/settings_panel.rs`):
+Per-tab content the panel sections render (`debugger/settings_panel.rs`,
+`tab_section`). A setting that a build cannot apply is left out there, not shown:
 
-- **Video** — present/pacing/NTSC/CRT, the **Palette** editor (D1), and the
-  per-side **Overscan** group (D2).
+- **Video** — present/pacing (desktop), NTSC/CRT, the **Palette** editor (D1), the
+  per-side **Overscan** group (D2), and the A/V recorder's options in a build with it.
+- **Audio** — volume and mute on both builds (the browser's since v3.8.2,
+  `wasm_audio::set_gain`); the equalizer, stereo, per-context volumes, output device,
+  sample rate, latency and rate control on the desktop only. Which of the "Game" and
+  "Menu" volumes counts is asked again whenever a game is loaded or closed. Until
+  v3.8.2 it was asked at startup and at the next move of a slider, so "Menu" was the
+  volume games played at.
 - **Emulation** — run-ahead (desktop) + rewind, plus the **Enhancements (non-accuracy)**
   group (v1.5.0 D3): `[enhancements]` disable-sprite-limit / overclock-scanlines
-  (off by default, clearly labelled) and the rewind memory limit again, cross-linked from Rewind.
+  (off by default, clearly labelled) and the rewind memory limit again, cross-linked from Rewind. The FDS BIOS picker closes the tab (desktop).
   That limit (v3.8.2, `[rewind] memory_mib`, 1 to 256 MiB, default 32) is what the
   "seconds" setting always was. `RewindConfig::budget_bytes` gives a file without
   the new key exactly its old budget, and the old `max_seconds` is still written,

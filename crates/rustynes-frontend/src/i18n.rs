@@ -642,8 +642,6 @@ catalog! {
 
     // ----- Settings panel sections (debugger/settings_panel.rs) -----
     SetResetToDefaults => "Reset to Defaults", Some("Restablecer valores predeterminados");
-    SetSaveToConfig => "Save to config.toml", Some("Guardar en config.toml");
-    SetSaved => "Saved.", Some("Guardado.");
     SetWebNoSave => "(config save unavailable on web — changes are in-memory only)", Some("(guardar la configuración no está disponible en la web: los cambios solo se mantienen en memoria)");
     SetNotSet => "(not set)", Some("(sin definir)");
     SetBrowseBios => "Browse for disksys.rom\u{2026}", Some("Buscar disksys.rom\u{2026}");
@@ -663,6 +661,7 @@ catalog! {
     SetPacingDisplay => "display (sync to vsync)", Some("display (sincroniza con vsync)");
     SetPacingWallclock => "wallclock (classic)", Some("wallclock (clásico)");
     SetMaxFrameLatency => "Max frame latency", Some("Latencia máxima de fotogramas");
+    SetNextGameToApply => "(from the next game loaded)", Some("(a partir del próximo juego que cargues)");
     SetMaxFrameLatencyNote => "(1 = lowest latency; restart to apply)", Some("(1 = menor latencia; reinicia para aplicar)");
     SetNtscFilter => "NTSC filter", Some("Filtro NTSC");
     SetContrast => "Contrast", Some("Contraste");
@@ -796,12 +795,11 @@ catalog! {
     SetCpuOverclockOff => "Off (x1)", Some("Desactivado (x1)");
     SetEnhCpuOverclockNote => "Runs the game's CPU 2 to 4 times faster against the same picture and sound, which removes slowdown. Movies record it and replay with it; netplay players must all use the same setting.", Some("Ejecuta la CPU del juego de 2 a 4 veces más rápido con la misma imagen y el mismo sonido, lo que elimina la ralentización. Las películas lo graban y lo reproducen; en el juego en red todos los jugadores deben usar el mismo ajuste.");
     SetMaxRewind => "Rewind memory limit", Some("Límite de memoria del rebobinado");
-    SetMaxRewindNote => "(also in Rewind; restart to resize the buffer)", Some("(también en Rebobinado; reinicia para redimensionar el búfer)");
+    SetMaxRewindNote => "(also in Rewind; from the next game loaded)", Some("(también en Rebobinado; a partir del próximo juego que cargues)");
     SetConfirmReset => "Confirm reset {0}?", Some("¿Confirmar restablecimiento de {0}?");
     SetSectionGraphics => "graphics", Some("gráficos");
     SetSectionAudio => "audio", Some("audio");
     SetSectionLatencyRewind => "latency/rewind", Some("latencia/rebobinado");
-    SetSaveError => "save error: {0}", Some("error al guardar: {0}");
     SetFdsWrongSize => "Not an FDS BIOS: {0} bytes (need 8192) - path NOT changed.", Some("No es una BIOS de FDS: {0} bytes (se necesitan 8192) - la ruta NO cambió.");
     SetFdsRecognized => "Recognized: {0} - path set.", Some("Reconocida: {0} - ruta establecida.");
     SetFdsUnverified => "8 KiB, unverified dump (sha256 {0}\u{2026}) - path set.", Some("8 KiB, volcado no verificado (sha256 {0}\u{2026}) - ruta establecida.");

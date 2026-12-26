@@ -95,6 +95,8 @@ struct State {
     underruns: u64,
     /// Main-side dropped samples (node not live yet, or fallback ring full).
     overruns: u64,
+    /// v3.8.2 — the player's volume, 0 when muted ([`set_gain`]).
+    gain: f32,
     /// v3.8.2 — samples the worklet dropped because its own ring was full, as it
     /// reported them. Until then these were lost without being counted.
     worklet_dropped: u64,
@@ -111,6 +113,7 @@ impl State {
             occupancy: 0,
             underruns: 0,
             overruns: 0,
+            gain: 1.0,
             worklet_dropped: 0,
             mode: Mode::Uninit,
         }
@@ -333,7 +336,7 @@ pub fn push_samples(samples: &[f32]) {
     // resampled batch is what actually reaches the device.
     let (mode, batch) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let mode = s.mode;
+        let (mode, gain) = (s.mode, s.gain);
         let fill = if s.latency_samples > 0 {
             #[allow(clippy::cast_precision_loss)]
             {
@@ -348,18 +351,36 @@ pub fn push_samples(samples: &[f32]) {
             let mut buf = std::mem::take(&mut s.resample_buf);
             buf.clear();
             rs.process(samples, &mut buf);
+            apply_gain(&mut buf, gain);
             s.drc = Some(rs);
             let out = buf.clone();
             s.resample_buf = buf;
             (mode, out)
         } else {
-            (mode, samples.to_vec())
+            let mut out = samples.to_vec();
+            apply_gain(&mut out, gain);
+            (mode, out)
         }
     });
 
     match mode {
         Mode::Worklet => post_to_worklet(&batch),
         Mode::ScriptProcessor | Mode::Uninit => push_to_staging(&batch),
+    }
+}
+
+/// v3.8.2 — play what is pushed from now on at `gain`, 0 to 1. What is waiting in
+/// the ring keeps its volume, so a change is heard after about 80 ms.
+pub fn set_gain(gain: f32) {
+    STATE.with(|s| s.borrow_mut().gain = gain);
+}
+
+fn apply_gain(samples: &mut [f32], gain: f32) {
+    // At full volume, the default, the samples are left exactly as they are.
+    if gain < 1.0 {
+        for s in samples {
+            *s *= gain;
+        }
     }
 }
 

@@ -194,8 +194,6 @@ pub use settings_panel::SettingsApply;
 pub enum ToolPanel {
     /// Game Genie / raw cheats panel.
     Cheats,
-    /// Graphics / audio / rewind settings panel.
-    Settings,
     /// Netplay host/join panel (native).
     Netplay,
     /// `RetroAchievements` login/list panel.
@@ -788,7 +786,6 @@ pub struct DebuggerOverlay {
     show_script: bool,
     show_input: bool,
     show_cheat: bool,
-    show_settings: bool,
     show_netplay: bool,
     show_cheevos: bool,
     show_perf: bool,
@@ -1159,7 +1156,6 @@ impl DebuggerOverlay {
             show_script: false,
             show_input: false,
             show_cheat: false,
-            show_settings: false,
             show_netplay: false,
             show_cheevos: false,
             show_perf: false,
@@ -1924,7 +1920,6 @@ impl DebuggerOverlay {
     pub fn open_panel(&mut self, panel: ToolPanel) {
         match panel {
             ToolPanel::Cheats => self.show_cheat = true,
-            ToolPanel::Settings => self.show_settings = true,
             ToolPanel::Netplay => self.show_netplay = true,
             ToolPanel::Cheevos => self.show_cheevos = true,
             ToolPanel::Perf => self.show_perf = true,
@@ -3209,15 +3204,6 @@ impl DebuggerOverlay {
                 self.rom_crc_full,
             );
         }
-        if self.show_settings {
-            settings_panel::show(
-                ctx,
-                &mut self.detached_panels,
-                &mut self.show_settings,
-                &mut self.settings_ui,
-                config,
-            );
-        }
         if self.show_netplay {
             netplay_panel::show(
                 ctx,
@@ -3452,25 +3438,7 @@ impl DebuggerOverlay {
                 ui,
                 config,
                 shell_frame,
-                |ui, cfg, tab| {
-                    // v1.0.0 settings split — route each Settings tab to its own
-                    // section so a tab shows only its controls (the live-apply
-                    // plumbing on `settings_ui` is shared across all three).
-                    use crate::ui_shell::SettingsTab;
-                    match tab {
-                        SettingsTab::Video => settings_panel::video_section(ui, settings_ui, cfg),
-                        // v1.3.0 — the shader stack is its own tab now.
-                        SettingsTab::Shaders => {
-                            settings_panel::shader_stack_section(ui, settings_ui, cfg);
-                        }
-                        SettingsTab::Audio => settings_panel::audio_section(ui, settings_ui, cfg),
-                        // The Input tab is handled by `input_body`; treat any
-                        // other tab as Emulation for exhaustiveness.
-                        SettingsTab::Emulation | SettingsTab::Input => {
-                            settings_panel::advanced_section(ui, settings_ui, cfg);
-                        }
-                    }
-                },
+                |ui, cfg, tab| settings_panel::tab_section(ui, settings_ui, cfg, tab),
                 |ui, cfg| input_rebind_panel::body(ui, input_ui, cfg),
             );
             // (3) The wasm-netplay lobby (native passes a no-op closure).

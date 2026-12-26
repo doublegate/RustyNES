@@ -231,6 +231,8 @@ brightness.
   dynamic-rate-control toggle, a master **Volume** slider (0–100%) and a
   **Mute** checkbox, and six per-channel mute checkboxes (Pulse 1, Pulse 2,
   Triangle, Noise, DMC, Mapper Audio), all on by default.
+  In the browser version only the volume, mute, filter and channel settings are there;
+  the browser decides the rest.
 - **Input** — the full rebind panel (the same one Tools → Input surfaces),
   plus an analog-stick **deadzone** slider (0.05–0.95) for the gamepads,
   applied live.
@@ -247,6 +249,11 @@ brightness.
   Like the other hardware options, each is recorded in a movie, and both
   netplay peers must have the same setting. A change is held back while netplay
   or a movie runs.
+
+  At the end of the tab is the **FDS BIOS**: the `disksys.rom` that Famicom Disk
+  System games start from. The video recorder's options (codec, quality, audio
+  bitrate, sync offset) are at the end of the **Video** tab. Until v3.8.2 neither
+  could be reached from the menus.
 
 The Video / Audio / Emulation tabs each have a **Reset to Defaults** button
 (two-click confirm) that restores that section's settings to their defaults and
