@@ -291,10 +291,11 @@ fn a_damaged_fds_save_is_copied_or_left_alone() {
         aside.contains("== .typeRegular"),
         "a link is no copy: {aside}"
     );
-    let free = at(aside, "!FileManager.default.fileExists", "setAside");
+    let free = at(aside, "names.first(where: {", "setAside");
     let give_up = at(aside, "throw NoNameLeft()", "setAside");
     let write = at(aside, "try DurableWrite.write(data, to: free)", "setAside");
     assert!(kept < free && free < give_up && give_up < write, "{aside}");
+    assert!(!aside.contains(".fileExists("), "it follows a link");
 }
 
 /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the four-screen switch is the game's own,
@@ -328,6 +329,11 @@ fn the_four_screen_switch_follows_the_console() {
     let settings = swift("SettingsView.swift");
     assert!(settings.contains("if let fourScreens = model.fourScreens {"));
     assert!(settings.contains("set: { model.setFourScreens($0) }"));
+    // A movie brings a setting as well, so the open screen asks the console.
+    assert!(settings.contains(".onAppear { model.refreshFourScreens() }"));
+    let again = body(&app, "func refreshFourScreens() {", "\n    }\n");
+    assert!(again.contains("showFourScreens(core)"));
+    assert!(at(set, "showFourScreens(core)", "set") > took);
 }
 
 // --- v3.7.0 (D24, `T-MOBILE-EXTRAS` rows 1-3, `T-MOBILE-GAME-CORRECTIONS`) ------

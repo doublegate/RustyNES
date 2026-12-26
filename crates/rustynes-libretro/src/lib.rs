@@ -1056,7 +1056,7 @@ fn sample_to_i16(sample: f32) -> i16 {
 /// `mirroring_base` is the database's mirroring correction from load (v3.8.2).
 /// `rustynes_mirroring = four_screens` replaces it with four screens on any
 /// board that takes them, by the rule every host shares
-/// (`rustynes_gamedb::set_player_mirroring`, ADR 0031), and back to `cartridge`
+/// (`rustynes_gamedb::takes_four_screens`, ADR 0031), and back to `cartridge`
 /// restores it. A Vs. System cabinet has four screens already, and a board with
 /// nametables of its own has nothing to give: both are left alone.
 fn apply_console_options(

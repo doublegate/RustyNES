@@ -75,7 +75,10 @@ final class FdsDiskSaver: @unchecked Sendable {
                 && (try? Data(contentsOf: copy)) == data
         }
         if kept { return }
-        guard let free = names.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) else {
+        // A link is a name taken, wherever it leads: `fileExists` would follow it.
+        guard let free = names.first(where: {
+            (try? FileManager.default.attributesOfItem(atPath: $0.path)) == nil
+        }) else {
             throw NoNameLeft()
         }
         try DurableWrite.write(data, to: free)

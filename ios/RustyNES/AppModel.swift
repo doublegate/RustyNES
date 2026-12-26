@@ -1048,6 +1048,12 @@ final class AppModel: ObservableObject {
         fourScreens = core.fourScreensAvailable ? core.fourScreens : nil
     }
 
+    /// Read the switch off the console again, as the settings open: a movie's start
+    /// brings the setting it was made with, as a save state does.
+    func refreshFourScreens() {
+        if let core = emulator { showFourScreens(core) }
+    }
+
     /// Refused, and nothing changes, while a movie or netplay has the console.
     func setFourScreens(_ on: Bool) {
         guard let core = emulator, let sha = currentEntry?.sha, core.setFourScreens(on) else { return }
@@ -1055,7 +1061,7 @@ final class AppModel: ObservableObject {
         games.removeAll { $0 == sha }
         if on { games.append(sha) }
         UserDefaults.standard.set(games, forKey: Self.fourScreenGamesKey)
-        fourScreens = on
+        showFourScreens(core)
     }
 
     /// v3.6.0 (`T-IOS-FDS-PERIODIC`): the FDS disk writer (off the main actor,
@@ -1135,7 +1141,9 @@ final class AppModel: ObservableObject {
         return notice
     }
 
-    /// Write the running game's battery save now, and wait for it.
+    /// Write the running game's saves now, and wait for them, because the game goes
+    /// away with this call: a disk write it leaves half done counts as lost. While
+    /// it goes on (the app in the background), `flushBatteryInBackground`.
     private func flushBatteryNow() {
         flushFdsDiskIfDirty(closing: true)
         guard let saver = battery, let core = emulator else { return }

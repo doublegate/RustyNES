@@ -2,6 +2,7 @@ package com.doublegate.rustynes
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import java.io.File
 
@@ -42,20 +43,33 @@ object GameConfig {
         update(file(context), sha) { if (on) it.put("fourScreens", true) else it.remove("fourScreens") }
 
     /**
+     * Where a player's changes are stored: one at a time and in the order they were
+     * made. On `Dispatchers.IO` the last of two quick taps could be stored first, and
+     * the file then said the opposite of the console (review on #838).
+     */
+    internal val storing = Dispatchers.IO.limitedParallelism(1)
+
+    /**
      * Change [sha]'s entry in [file], one change at a time: each reads the whole file and
      * writes it back, so of two at once, on two `Dispatchers.IO` threads, one was lost
      * (review on #838). Whoever writes this file holds this object's lock
      * ([RomKeyMigration] too).
      *
      * Returns whether it is stored; a failure is logged. A file that is there and cannot
-     * be read is not written: it holds the other games' settings.
+     * be read is not written: it holds the other games' settings. One that is no JSON is
+     * copied beside itself first ([setAside]), and not written without that copy.
      */
     internal fun update(file: File, sha: String, change: (JSONObject) -> Unit): Boolean =
         synchronized(this) {
             runCatching {
                 val text = if (file.exists()) file.readText() else "{}"
-                // Text that is no JSON holds nothing to keep.
-                val all = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+                val all = runCatching { JSONObject(text) }.getOrElse {
+                    if (text.isNotBlank()) {
+                        Log.w("RustyNES", "$file is damaged; the settings start anew beside a copy of it", it)
+                        setAside(file, text.toByteArray())
+                    }
+                    JSONObject()
+                }
                 val entry = all.optJSONObject(sha) ?: JSONObject()
                 change(entry)
                 all.put(sha, entry)

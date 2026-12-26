@@ -1,5 +1,9 @@
 package com.doublegate.rustynes
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,6 +199,41 @@ class PersistenceTest {
     }
 
     @Test
+    fun settings_are_stored_in_the_order_they_were_made() {
+        val f = tmp.root.resolve("game_config.json")
+        runBlocking {
+            repeat(200) { n ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(GameConfig.storing) { GameConfig.update(f, "a") { it.put("filter", n) } }
+                }
+            }
+        }
+        assertEquals(199, org.json.JSONObject(f.readText()).getJSONObject("a").getInt("filter"))
+    }
+
+    @Test
+    fun a_damaged_settings_file_is_copied_before_it_is_replaced() {
+        val f = tmp.root.resolve("game_config.json")
+        val copy = f.resolveSibling("game_config.json.corrupt.bak")
+        f.writeText("{\"b\":{\"filter\":3}")
+        assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertEquals("{\"b\":{\"filter\":3}", copy.readText())
+        assertTrue(org.json.JSONObject(f.readText()).has("a"))
+
+        // An empty file holds nothing to copy.
+        f.writeText("")
+        assertTrue(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertFalse(f.resolveSibling("game_config.json.corrupt.2.bak").exists())
+
+        // Nowhere to put a copy: the file stays, and the setting is not stored.
+        assertTrue(copy.delete() && copy.mkdirs())
+        (2..9).forEach { assertTrue(f.resolveSibling("game_config.json.corrupt.$it.bak").mkdirs()) }
+        f.writeText("no JSON")
+        assertFalse(GameConfig.update(f, "a") { it.put("filter", 1) })
+        assertEquals("no JSON", f.readText())
+    }
+
+    @Test
     fun a_damaged_disk_save_is_copied_before_it_may_be_replaced() {
         val f = tmp.root.resolve("fds-saves/abc.fds.sav")
         fun restore() = restoreSavedDisk(f, 1L shl 24) { require(it.size > 7) { "not a disk" } }
@@ -228,6 +267,12 @@ class PersistenceTest {
         java.nio.file.Files.createSymbolicLink(first.toPath(), f.toPath())
         assertTrue(second.delete())
         assertTrue(restore().mayWrite)
+        assertArrayEquals(byteArrayOf(2), second.readBytes())
+        // A link to nothing is taken too, and not replaced.
+        assertTrue(first.delete() && second.delete())
+        java.nio.file.Files.createSymbolicLink(first.toPath(), tmp.root.resolve("gone").toPath())
+        assertTrue(restore().mayWrite)
+        assertTrue(java.nio.file.Files.isSymbolicLink(first.toPath()))
         assertArrayEquals(byteArrayOf(2), second.readBytes())
         assertTrue(first.delete() && first.mkdirs())
 

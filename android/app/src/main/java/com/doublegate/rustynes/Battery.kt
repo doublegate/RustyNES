@@ -84,13 +84,13 @@ fun restoreSavedDisk(file: File, max: Long, boot: (ByteArray) -> Unit): Restored
 private const val SET_ASIDE_COPIES = 9
 
 /**
- * Keep [bytes], the content of a save that did not parse, beside [file] before the
- * save is written over. `<file>.corrupt.bak`, the desktop's name for it, then
+ * Keep [bytes], the content of a file that did not parse, beside [file] before the
+ * file is written over. `<file>.corrupt.bak`, the desktop's name for it, then
  * `.corrupt.2.bak` and on: a later damaged save must not cost an earlier copy. The
  * same bytes are kept once. Throws when the copy could not be written or every name
  * is taken.
  */
-private fun setAside(file: File, bytes: ByteArray) {
+internal fun setAside(file: File, bytes: ByteArray) {
     val names = (1..SET_ASIDE_COPIES).map {
         file.resolveSibling(file.name + if (it == 1) ".corrupt.bak" else ".corrupt.$it.bak")
     }
@@ -101,7 +101,8 @@ private fun setAside(file: File, bytes: ByteArray) {
             runCatching { copy.readBytes() }.getOrNull()?.contentEquals(bytes) == true
     }
     if (names.any(kept)) return
-    val free = names.firstOrNull { !it.exists() }
+    // A link is a name taken, wherever it leads.
+    val free = names.firstOrNull { !Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
         ?: throw java.io.IOException("every name for a copy is taken")
     writeAtomic(free, bytes)
 }

@@ -379,11 +379,15 @@ fn four_screens(g: &Inner) -> bool {
     g.nes.mirroring_override() == four && g.mirroring_at_load != four
 }
 
-/// The cartridge's own mirroring, not the console's: giving the game four screens
-/// leaves the switch in place, to take them back.
+/// The mirroring the game came with, not the console's now: giving it four screens
+/// leaves the switch in place, to take them back. It came with them if the
+/// cartridge says so, or whatever set the console up at load; the database gives
+/// no board four screens (`rustynes_gamedb::database_mirroring`), but should that
+/// change, [`four_screens`] reads off there and a switch would spring back.
 fn four_screens_available(g: &Inner) -> bool {
     g.dual.is_none()
         && rustynes_gamedb::takes_four_screens(&g.nes)
+        && g.mirroring_at_load != Some(Mirroring::FourScreen)
         && rustynes_core::BoardDescription::capture(&g.nes).mirroring != Mirroring::FourScreen
 }
 
@@ -635,6 +639,37 @@ mod tests {
         assert_ne!(e.game, "");
         assert_eq!(cheat_database_lookup("ZZZZZZ".into()), None);
         assert_eq!(cheat_database_lookup("not a code".into()), None);
+    }
+
+    /// v3.8.2 (review on #838): a game that comes with four screens is offered no
+    /// switch for them, or it would read off while they run, and spring back.
+    #[test]
+    fn a_game_that_comes_with_four_screens_has_no_switch_for_them() {
+        let ctrl = NesController::new(tone_nrom(), 48_000).expect("load");
+        let four = Some(Mirroring::FourScreen);
+        ctrl.lock().nes.set_mirroring_override(four);
+        ctrl.lock().mirroring_at_load = four;
+        assert!(!ctrl.four_screens_available());
+        assert!(
+            !ctrl.set_four_screens(true),
+            "nothing for the host to store"
+        );
+
+        // The database does not bring that about: it lists games with four
+        // screens, but gives them to no board (`rustynes_gamedb::correct_console`),
+        // so such a game has the switch, and the switch works.
+        let mut header = [0u8; 16];
+        header[..4].copy_from_slice(b"NES\x1A");
+        header[4] = 2;
+        header[5] = 1;
+        header[6] = 1;
+        header[7] = 0x08;
+        let rom = rustynes_gamedb::test_support::image_with_crc(header, 0x3881_0A91);
+        assert_eq!(rustynes_gamedb::mirroring_for_crc(0x3881_0A91), four);
+        let ctrl = NesController::new(rom, 48_000).expect("load");
+        assert_eq!(ctrl.lock().mirroring_at_load, None);
+        assert!(ctrl.four_screens_available() && !ctrl.four_screens());
+        assert!(ctrl.set_four_screens(true) && ctrl.four_screens());
     }
 
     /// The switch is the player's: it defaults on, persists across a load,

@@ -94,7 +94,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -2994,8 +2996,11 @@ private fun EmulatorScreen(
             onFourScreensChange = { on ->
                 val applied = emulator.controller?.let { c -> runCatching { c.setFourScreens(on) }.getOrNull() } == true
                 emulator.romSha?.takeIf { applied && it.isNotEmpty() }?.let { sha ->
-                    scope.launch {
-                        val kept = withContext(Dispatchers.IO) { GameConfig.setFourScreens(context, sha, on) }
+                    // In the order of the taps, and to the end though the screen closes.
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        val kept = withContext(NonCancellable + GameConfig.storing) {
+                            GameConfig.setFourScreens(context, sha, on)
+                        }
                         if (!kept) {
                             val text = R.string.settings_four_screens_not_kept
                             android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
