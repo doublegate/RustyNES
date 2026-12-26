@@ -94,6 +94,8 @@ enum Slot {
     MovieBranch,
     DiskSwap,
     InsertCoin,
+    RaceRestart,
+    RaceGhostOff,
     Fullscreen,
     ToggleMenuBar,
     FastForward,
@@ -244,6 +246,10 @@ const KB_ROWS: &[(Slot, &str)] = &[
     (Slot::MovieBranch, "Movie branch"),
     (Slot::DiskSwap, "Swap disk side (FDS)"),
     (Slot::InsertCoin, "Insert coin (Vs.)"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (Slot::RaceRestart, "Restart ghost race"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (Slot::RaceGhostOff, "Turn ghost off"),
 ];
 
 /// Gamepad rows: player 1 and player 2. Rendered (and captured) only on
@@ -854,6 +860,8 @@ fn row_label_in(locale: crate::i18n::Locale, label: &'static str) -> Cow<'static
         "Movie branch" => Key::RebindActMovieBranch,
         "Swap disk side (FDS)" => Key::RebindActDiskSwap,
         "Insert coin (Vs.)" => Key::RebindActInsertCoin,
+        "Restart ghost race" => Key::RebindActRaceRestart,
+        "Turn ghost off" => Key::RebindActRaceGhostOff,
         _ => return Cow::Borrowed(label),
     };
     Cow::Borrowed(tr_in(locale, key))
@@ -1003,6 +1011,8 @@ fn read_slot(cfg: &Config, slot: Slot) -> String {
         Slot::MovieBranch => i.system.movie_branch.clone(),
         Slot::DiskSwap => i.system.disk_swap.clone(),
         Slot::InsertCoin => i.system.insert_coin.clone(),
+        Slot::RaceRestart => i.system.race_restart.clone(),
+        Slot::RaceGhostOff => i.system.race_ghost_off.clone(),
         Slot::Fullscreen => i.system.fullscreen.clone(),
         Slot::ToggleMenuBar => i.system.toggle_menu_bar.clone(),
         Slot::FastForward => i.system.fast_forward.clone(),
@@ -1117,6 +1127,8 @@ fn apply_slot(cfg: &mut Config, slot: Slot, name: &str) {
         Slot::MovieBranch => &mut i.system.movie_branch,
         Slot::DiskSwap => &mut i.system.disk_swap,
         Slot::InsertCoin => &mut i.system.insert_coin,
+        Slot::RaceRestart => &mut i.system.race_restart,
+        Slot::RaceGhostOff => &mut i.system.race_ghost_off,
         Slot::Fullscreen => &mut i.system.fullscreen,
         Slot::ToggleMenuBar => &mut i.system.toggle_menu_bar,
         Slot::FastForward => &mut i.system.fast_forward,

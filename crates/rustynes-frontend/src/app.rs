@@ -8936,6 +8936,12 @@ impl App {
                     self.insert_vs_coin();
                 }
             }
+            key @ (SysAction::RaceRestart | SysAction::RaceGhostOff) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.race_key(key);
+                #[cfg(target_arch = "wasm32")]
+                let _ = key;
+            }
             SysAction::ToggleFullscreen => self.toggle_fullscreen(),
             SysAction::ToggleMenuBar => {
                 self.ui.menu_visible = !self.ui.menu_visible;
@@ -13064,6 +13070,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let ss_dir: Option<PathBuf> = self.data_dir.clone();
                 #[cfg(not(target_arch = "wasm32"))]
                 let ss_slot = self.active_save_slot;
+                #[cfg(not(target_arch = "wasm32"))]
+                let race_osd = self.race_ui.osd.clone();
                 // v1.4.0 E2 — the wasm Save-States grid needs only the active
                 // slot + a rom-loaded flag (its slot data is held in the
                 // `wasm_save_states` thread-local, populated by the async scan).
@@ -13342,6 +13350,9 @@ impl ApplicationHandler<AppEvent> for App {
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
+                            if let Some(osd) = &race_osd {
+                                osd.show(ctx);
+                            }
                             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
                             Self::paint_script_overlay(
                                 ctx,
@@ -13726,6 +13737,9 @@ impl ApplicationHandler<AppEvent> for App {
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
+                            if let Some(osd) = &race_osd {
+                                osd.show(ctx);
+                            }
                             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
                             Self::paint_script_overlay(
                                 ctx,

@@ -1979,6 +1979,8 @@ System hotkeys (rebindable via `[input.system]`):
 - `F6` / `F7` / `F8` — TAS movie record / play / branch
 - `F9` — swap FDS disk side (FDS games)
 - `F10` — insert a Vs. System coin (Vs. games)
+- `[` / `]` — restart the ghost race / turn the ghost off (v3.8.2, desktop). `race_key`
+  in `app/race_ops.rs` refuses a restart once the game has left the run
 - `F11` — toggle borderless fullscreen (native)
 - `F12` — open a different ROM via the system file dialog
 - `M` — toggle the menu bar

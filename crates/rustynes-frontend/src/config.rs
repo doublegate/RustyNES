@@ -430,7 +430,7 @@ pub struct FdsConfig {
 
 /// Ghost racing (v3.8.0, `T-GHOST-RACE`): the online half's two settings, and how
 /// a game with no ghost map is shown.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RaceConfig {
     /// Contact the hosted service for the daily challenge, shared races and
     /// results, when the player asks for one. Off by default; nothing is sent
@@ -445,6 +445,71 @@ pub struct RaceConfig {
     /// too, instead of no ghost (v3.8.2, ADR 0057). Off by default.
     #[serde(default)]
     pub whole_screen: bool,
+    /// Show the time of a race, and "Get ready", over the picture (v3.8.2).
+    #[serde(default = "yes")]
+    pub clock: bool,
+    /// How much of the ghost is seen, in percent, 10 to 100 (v3.8.2). Another number is
+    /// taken as the nearer of the two.
+    #[serde(default = "default_ghost_strength")]
+    pub ghost_strength: u8,
+    /// A colour the ghost is tinted with (v3.8.2).
+    #[serde(default)]
+    pub ghost_tint: GhostTint,
+}
+
+/// What a ghost is tinted with (`[race] ghost_tint`).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GhostTint {
+    /// Its own colours.
+    #[default]
+    None,
+    /// Red.
+    Red,
+    /// Green.
+    Green,
+    /// Blue.
+    Blue,
+    /// White.
+    White,
+}
+
+impl GhostTint {
+    /// Every choice, in the order they are offered.
+    pub const ALL: [Self; 5] = [Self::None, Self::Red, Self::Green, Self::Blue, Self::White];
+
+    /// Its name in the interface.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => crate::t!(RaceTintNone),
+            Self::Red => crate::t!(RaceTintRed),
+            Self::Green => crate::t!(RaceTintGreen),
+            Self::Blue => crate::t!(RaceTintBlue),
+            Self::White => crate::t!(RaceTintWhite),
+        }
+    }
+}
+
+const fn yes() -> bool {
+    true
+}
+
+const fn default_ghost_strength() -> u8 {
+    50
+}
+
+impl Default for RaceConfig {
+    fn default() -> Self {
+        Self {
+            online: false,
+            display_name: String::new(),
+            whole_screen: false,
+            clock: yes(),
+            ghost_strength: default_ghost_strength(),
+            ghost_tint: GhostTint::default(),
+        }
+    }
 }
 
 /// Netplay (v2.3.0) configuration — only the last-used host port + join
@@ -1032,6 +1097,14 @@ pub struct SystemBindings {
     /// game is loaded. `#[serde(default)]` so older configs keep loading.
     #[serde(default = "default_insert_coin")]
     pub insert_coin: String,
+    /// v3.8.2 — restart the ghost race (default `BracketLeft`), during it and right
+    /// after it. `#[serde(default)]` so older configs keep loading.
+    #[serde(default = "default_race_restart")]
+    pub race_restart: String,
+    /// v3.8.2 — turn the ghost off (default `BracketRight`).
+    /// `#[serde(default)]` so older configs keep loading.
+    #[serde(default = "default_race_ghost_off")]
+    pub race_ghost_off: String,
     /// v1.0.0 (BUG-2) — toggle borderless fullscreen (default `F11`).
     /// `#[serde(default)]` so older configs keep loading.
     #[serde(default = "default_fullscreen")]
@@ -1091,6 +1164,14 @@ fn default_disk_swap() -> String {
     "F9".into()
 }
 
+fn default_race_restart() -> String {
+    "BracketLeft".into()
+}
+
+fn default_race_ghost_off() -> String {
+    "BracketRight".into()
+}
+
 fn default_insert_coin() -> String {
     "F10".into()
 }
@@ -1143,6 +1224,8 @@ impl Default for SystemBindings {
             movie_branch: default_movie_branch(),
             disk_swap: default_disk_swap(),
             insert_coin: default_insert_coin(),
+            race_restart: default_race_restart(),
+            race_ghost_off: default_race_ghost_off(),
             fullscreen: default_fullscreen(),
             toggle_menu_bar: default_toggle_menu_bar(),
             fast_forward: default_fast_forward(),
@@ -4488,6 +4571,29 @@ mod tests {
         assert_eq!(expected.movie_branch, "F8");
         assert_eq!(expected.disk_swap, "F9");
         assert_eq!(expected.insert_coin, "F10");
+        // No key of ours has two meanings by default.
+        let all = toml::Value::try_from(&expected).unwrap();
+        let keys: Vec<_> = all.as_table().unwrap().values().collect();
+        let once: std::collections::HashSet<_> = keys.iter().filter_map(|k| k.as_str()).collect();
+        assert_eq!(keys.len(), once.len());
+        let pads = toml::to_string(&InputConfig::default().player1).unwrap()
+            + &toml::to_string(&InputConfig::default().player2).unwrap();
+        for key in [&expected.race_restart, &expected.race_ghost_off] {
+            assert!(!pads.contains(key.as_str()), "{key} is a button");
+        }
+        // How a race looks: a file from before it could be chosen has the defaults.
+        let old: RaceConfig = toml::from_str("online = true\n").unwrap();
+        assert_eq!((old.clock, old.ghost_strength), (true, 50));
+        assert_eq!(old.ghost_tint, GhostTint::None);
+        assert_eq!(
+            old,
+            RaceConfig {
+                online: true,
+                ..RaceConfig::default()
+            }
+        );
+        assert_eq!(expected.race_restart, "BracketLeft");
+        assert_eq!(expected.race_ghost_off, "BracketRight");
         assert_eq!(expected.fullscreen, "F11");
         assert_eq!(expected.toggle_menu_bar, "KeyM");
         assert_eq!(expected.fast_forward, "Tab");

@@ -118,6 +118,7 @@ pub mod store;
 
 use camera::Eye;
 use challenge::{Challenge, GoalClock, Here, start_of};
+pub use ghost::Look;
 use ghost::{Ghost, Ready, Step};
 use map::{GhostMap, RamSampler};
 use record::{Checkpoints, RunRecord, interval};
@@ -609,6 +610,19 @@ pub struct RaceStatus {
     pub note: String,
 }
 
+/// The race, as far as the clock over the picture shows it ([`RaceHost::clock`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    /// It has not begun.
+    pub getting_ready: bool,
+    /// Frames run.
+    pub frames: u32,
+    /// There is a ghost, and a map to draw it by.
+    pub has_ghost: bool,
+    /// This computer has not made its frame in time.
+    pub ghost_late: bool,
+}
+
 /// The race slot `EmuCore` carries: at most one running race, and the last
 /// result.
 #[derive(Default)]
@@ -623,6 +637,11 @@ pub struct RaceHost {
     /// lost with it.
     pending: Vec<RaceResult>,
     note: String,
+    /// How the player wants a ghost drawn.
+    pub look: Look,
+    /// `Nes::timeline_generation` when the last run ended with its result, until the next
+    /// race: see [`Self::restart_loses_nothing`].
+    ended_at: Option<u64>,
 }
 
 impl RaceHost {
@@ -630,6 +649,27 @@ impl RaceHost {
     #[must_use]
     pub const fn is_active(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// Whether a key pressed by mistake may restart the race: one is running, or its run
+    /// has ended and the game is still where that left it. Once the game was reset,
+    /// loaded or put in another state it is the player's again, and only the window or
+    /// the menu throws it away for a race.
+    #[must_use]
+    pub fn restart_loses_nothing(&self, nes: &Nes) -> bool {
+        self.is_active() || self.ended_at == Some(nes.timeline_generation())
+    }
+
+    /// What the clock over the picture shows; `None` without a race.
+    #[must_use]
+    pub fn clock(&self) -> Option<Clock> {
+        let s = self.session.as_ref()?;
+        Some(Clock {
+            getting_ready: self.is_getting_ready(),
+            frames: s.frames,
+            has_ghost: s.ghost.is_some() && s.setup.map.draws(),
+            ghost_late: s.ghost_late && s.setup.map.draws(),
+        })
     }
 
     /// The last race started.
@@ -782,6 +822,7 @@ impl RaceHost {
             setup: Arc::clone(&setup),
         });
         self.setup = Some(setup);
+        self.ended_at = None;
         self.note.clear();
         Ok(())
     }
@@ -872,6 +913,7 @@ impl RaceHost {
     pub fn unload(&mut self) {
         *self = Self {
             pending: std::mem::take(&mut self.pending),
+            look: self.look,
             ..Self::default()
         };
     }
@@ -958,7 +1000,7 @@ impl RaceHost {
                 Step::Late => {}
                 Step::Shown => {
                     if let Some(player) = s.ram.shown(&s.setup.map) {
-                        ghost.draw(&s.setup.map, player, view.as_ref(), nes, picture);
+                        ghost.draw(&s.setup.map, player, view.as_ref(), nes, self.look, picture);
                     }
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
@@ -1011,6 +1053,7 @@ impl RaceHost {
         let mut record = s.checkpoints.finish(nes, &run, goal);
         record.challenge = s.setup.challenge.as_ref().map(|c| c.of_run());
         Self::give_back_options(&s.player_options, nes);
+        self.ended_at = Some(nes.timeline_generation());
         // Why the ghost went, if it did, is news whenever the run ends.
         let ghost = matches!(s.ghost_state, GhostState::Diverged(_))
             .then(|| std::mem::take(&mut self.note));
@@ -1328,6 +1371,63 @@ mod tests {
         assert!(at("Prepared::new(") < at("write_battery(true)"));
         assert!(at("write_battery(true)") < at("begin_race("));
         assert!(at("write_battery(true)") < at("let mut guard = self.emu.lock()"));
+    }
+
+    /// The restart key works from the start of a race until the game is taken elsewhere.
+    #[test]
+    fn a_restart_loses_nothing_until_the_game_moves_on() {
+        let safe = |core: &EmuCore| {
+            let nes = core.nes.as_ref().expect("loaded");
+            core.race.restart_loses_nothing(nes)
+        };
+        let mut core = core();
+        assert!(!safe(&core), "no race yet");
+        core.start_race(plain_setup(&core)).expect("starts");
+        assert!(safe(&core));
+        for _ in 0..6 {
+            frame(&mut core, Buttons::RIGHT);
+        }
+        stop(&mut core);
+        frame(&mut core, Buttons::RIGHT);
+        assert!(safe(&core), "right after it");
+        let state = core.nes.as_ref().expect("loaded").snapshot();
+        core.nes
+            .as_mut()
+            .expect("loaded")
+            .restore(&state)
+            .expect("its own");
+        assert!(!safe(&core), "the player has loaded a state and plays on");
+        core.start_race(plain_setup(&core)).expect("starts");
+        core.nes.as_mut().expect("loaded").reset();
+        frame(&mut core, Buttons::empty());
+        assert!(!core.race.is_active() && !safe(&core));
+    }
+
+    /// The player's choice of strength reaches the next frame, and outlives the game.
+    #[test]
+    fn the_ghost_is_drawn_as_strongly_as_asked() {
+        let mut core = core();
+        let setup = plain_setup(&core)
+            .with_ghost(first_run(0).as_ghost())
+            .unwrap();
+        start(&mut core, setup).expect("starts");
+        for _ in 0..9 {
+            frame(&mut core, Buttons::empty());
+        }
+        let far = |core: &EmuCore| -> u32 {
+            let own = core.nes.as_ref().unwrap().framebuffer();
+            let by = core.present_fb.iter().zip(own);
+            by.map(|(a, b)| u32::from(a.abs_diff(*b))).sum()
+        };
+        let half = far(&core);
+        core.race.look = Look::new(100, crate::config::GhostTint::None);
+        frame(&mut core, Buttons::empty());
+        assert!(far(&core) > half * 3 / 2, "{} {half}", far(&core));
+        core.clear_rom();
+        assert_eq!(
+            core.race.look,
+            Look::new(100, crate::config::GhostTint::None)
+        );
     }
 
     /// The performance log's race columns: measured only while a log is written, of the

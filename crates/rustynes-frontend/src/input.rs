@@ -99,6 +99,11 @@ pub enum SysAction {
     /// cleared automatically after a few frames (the real ~40-70 ms window). A
     /// no-op for non-Vs. games.
     InsertCoin,
+    /// v3.8.2 — restart the ghost race (default `BracketLeft`). Only during a race and
+    /// right after one (`race::RaceHost::restart_loses_nothing`). Desktop only.
+    RaceRestart,
+    /// v3.8.2 — turn the ghost of the race off (default `BracketRight`). Desktop only.
+    RaceGhostOff,
     /// v1.0.0 (BUG-2) — toggle borderless fullscreen (default `F11`).
     ToggleFullscreen,
     /// v1.0.0 — toggle the always-on menu bar (default `Ctrl+M` — but bound by
@@ -243,6 +248,16 @@ impl KeyBindings {
         );
         try_bind(&mut system, &cfg.system.disk_swap, SysAction::DiskSwap);
         try_bind(&mut system, &cfg.system.insert_coin, SysAction::InsertCoin);
+        try_bind(
+            &mut system,
+            &cfg.system.race_restart,
+            SysAction::RaceRestart,
+        );
+        try_bind(
+            &mut system,
+            &cfg.system.race_ghost_off,
+            SysAction::RaceGhostOff,
+        );
         try_bind(
             &mut system,
             &cfg.system.fullscreen,

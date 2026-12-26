@@ -38,6 +38,16 @@ them.
 | End Run | Ends your run and keeps it as the last run |
 | Race last run, Save last run..., Keep last run | In the window |
 
+Two keys do the same from the game (since v3.8.2, and yours to change in **Settings,
+Input**): `[` restarts the race and `]` turns the ghost off. `[` works while the race
+runs and right after it, until you reset the game or load something: from then on the
+game is yours again, and a key hit by mistake does not throw it away.
+
+While a race runs, its time is shown at the top right, and **Get ready** before it. The
+window has a switch for it, and the strength (10 to 100 percent) and a tint for the
+ghost; all of them take effect at once and are kept. The time is drawn over the window
+and is not in a recorded video.
+
 A race is an ordinary recording, so it refuses what a recording refuses: loading
 a state, Reset, RAM cheats and debugger writes. It also turns off run-ahead and
 rewind until it ends. RetroAchievements hardcore, which is on only for a player who
@@ -49,9 +59,10 @@ is raced to the goal it was made with, or to none if it had none; only a bare
 `.rnm` takes the map's. The run of a challenge is raced in that challenge again, to its
 limit, and the new run counts for it and can be sent (since v3.8.2, for runs made since).
 
-The ghost has the colours of the palette you have chosen. Recording a video during a race records it too. The composite NTSC filters
-and HD packs draw from the console's own picture data, so the ghost does not
-appear under them.
+The ghost has the colours of the palette you have chosen. Recording a video during a race records it too. The Bisqwit NTSC filter,
+shaders that read the console's colour numbers, and HD packs draw from the console's own
+picture data, so the ghost does not appear under them. Since v3.8.2 the window, the
+clock and the message at the start say so.
 
 A run, from recording to racing it:
 
@@ -380,7 +391,7 @@ configuration that knows a hosted service (`[netplay] hosted_base_url`).
 
 - **Today's challenge** gives everyone the same seed for a UTC day. It needs the
   service to fetch; once fetched it is kept (the last 30) and can be run offline.
-- **Create a race** gives an id to pass on; **Join** takes one. It is open for
+- **Create a race** gives an id to pass on (**Copy ID** puts it on the clipboard); **Join** takes one. It is open for
   seven days.
 - **Show results** lists up to 50 runs for that challenge, game, goal and limit,
   fastest first. One network holds at most three places, so nobody can fill a board

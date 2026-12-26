@@ -17,13 +17,13 @@ use super::{App, AppEvent, HardcoreFeature, is_fds_image, is_nsf_image};
 use crate::debugger::find_view::FindRequest;
 #[cfg(feature = "race-online")]
 use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
-use crate::debugger::race_panel::{KeptRow, RaceRequest, RaceView, fmt_time};
+use crate::debugger::race_panel::{HiddenBy, KeptRow, RaceOsd, RaceRequest, RaceView, fmt_time};
 use crate::emu::EmuCore;
 use crate::race::challenge::NOT_WANTED;
 use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, Here, parse_hex64};
 use crate::race::map::{GhostMap, typed_goal};
 use crate::race::store::{self, Kept, KeptRun, RaceStore};
-use crate::race::{GhostRun, GhostState, Prepared, RaceEnd, RaceResult, RaceSetup};
+use crate::race::{GhostRun, GhostState, Look, Prepared, RaceEnd, RaceResult, RaceSetup};
 use crate::ui_shell::StatusMessage;
 
 /// What a worker thread hands back.
@@ -79,6 +79,8 @@ pub(super) struct RaceUi {
     /// When the window is next brought up to date while a race runs
     /// ([`VIEW_EVERY`]).
     pub(super) view_due: Option<Instant>,
+    /// What is shown over the picture while a race runs.
+    pub(super) osd: Option<RaceOsd>,
     /// What this has cost the window's thread (the performance log).
     cost: crate::perf::Cost,
     #[cfg(feature = "race-online")]
@@ -272,16 +274,23 @@ impl App {
     fn race_turn(&mut self) {
         // One look at the console for all of it, because this happens at every
         // redraw and the emulation thread wants the lock too.
-        let (result, active, rom, install) = {
+        let (result, clock, region, rom, install) = {
             let emu = self.emu.lock();
             let rom = emu.nes.as_ref().map(|n| *n.rom_sha256());
+            let region = emu.nes.as_ref().map(rustynes_core::Nes::region);
             (
                 emu.race.has_result(),
-                emu.race.is_active(),
+                emu.race.clock(),
+                region,
                 rom,
                 emu.installs(),
             )
         };
+        let active = clock.is_some();
+        let clock = clock.filter(|_| self.config.race.clock);
+        self.race_ui.osd = clock.zip(region).map(|(clock, region)| {
+            RaceOsd::new(clock, Self::region_hz(region), self.ghost_hidden_by())
+        });
         // The result first: it may be of the game that has just gone.
         if result {
             self.race_collect_result();
@@ -430,6 +439,43 @@ impl App {
         1.0 / frame.as_secs_f64()
     }
 
+    /// A key for the race. It asks what the window's buttons ask (hardcore and netplay
+    /// refuse a race in [`Busy`]), and besides that it takes no game away: a key is easily
+    /// hit.
+    pub(super) fn race_key(&mut self, key: crate::input::SysAction) {
+        let (racing, has_ghost, may_restart) = {
+            let emu = self.emu.lock();
+            let nes = emu.nes.as_ref();
+            (
+                emu.race.is_active(),
+                emu.race.status().ghost_frames.is_some(),
+                nes.is_some_and(|nes| emu.race.restart_loses_nothing(nes)),
+            )
+        };
+        match race_key(key, racing && has_ghost, may_restart) {
+            Ok(req) => self.handle_race_request(req),
+            Err(why) => self.ui.set_status(StatusMessage::info(why)),
+        }
+    }
+
+    /// Draw the ghost as the settings say, from the next frame on.
+    fn race_look(&self) -> Look {
+        Look::new(self.config.race.ghost_strength, self.config.race.ghost_tint)
+    }
+
+    /// What in the picture settings keeps a ghost from being seen: these draw from the
+    /// console's own picture data and not from the finished picture it is drawn into.
+    fn ghost_hidden_by(&self) -> Option<HiddenBy> {
+        #[cfg(feature = "hd-pack")]
+        if self.hd_compositor.is_some() {
+            return Some(HiddenBy::HdPack);
+        }
+        self.gfx
+            .as_ref()
+            .is_some_and(|g| g.ntsc_bisqwit_active() || g.shader_stack_needs_index())
+            .then_some(HiddenBy::Filter)
+    }
+
     /// What else the program is at.
     fn race_busy(&self) -> Busy {
         let emu = self.emu.lock();
@@ -494,13 +540,16 @@ impl App {
         // A run that has just ended is kept before another takes its place.
         self.race_collect_result();
         let challenge = setup.challenge.is_some();
+        let seen = setup.ghost.is_some() && setup.map.draws();
         // What takes long comes before the lock: the consoles, and the game's save, which
         // `begin_race` then finds written.
         let refused = match Prepared::new(Arc::new(setup)) {
             Err(why) => Some(why),
             Ok(race) => {
                 self.write_battery(true);
+                let look = self.race_look();
                 let mut guard = self.emu.lock();
+                guard.race.look = look;
                 let refused = guard.begin_race(race).err();
                 guard.next_frame_time = Some(Instant::now());
                 drop(guard);
@@ -513,10 +562,12 @@ impl App {
             #[cfg(feature = "retroachievements")]
             self.reset_ra();
         }
-        match refused {
-            Some(why) => self.race_say(format!("Race refused: {why}")),
-            None if challenge => self.race_say("Challenge started"),
-            None => self.race_say("Race started"),
+        let hidden = self.ghost_hidden_by().filter(|_| seen);
+        match (refused, hidden) {
+            (Some(why), _) => self.race_say(format!("Race refused: {why}")),
+            (None, Some(by)) => self.race_say(by.label()),
+            (None, None) if challenge => self.race_say("Challenge started"),
+            (None, None) => self.race_say("Race started"),
         }
     }
 
@@ -593,7 +644,9 @@ impl App {
         self.race_ui.message.clear();
         match done {
             // A race that was ready just before, or whatever kept it from being.
-            Err(_) | Ok(Done::Setup { .. }) if cancelled => self.race_say(NOT_WANTED),
+            Err(_) | Ok(Done::Setup { .. }) if cancelled => {
+                self.race_say(crate::t!(RaceCancelled));
+            }
             Err(why) => self.race_say(why),
             Ok(Done::Setup { setup, keep }) => {
                 let unkept = match (&setup.challenge, self.race_store()) {
@@ -715,6 +768,24 @@ impl App {
                 // Last, so that a refusal to save is what stays on the screen.
                 self.save_config_or_warn();
             }
+            RaceRequest::Look {
+                strength,
+                tint,
+                settled,
+            } => {
+                self.config.race.ghost_strength = strength;
+                self.config.race.ghost_tint = tint;
+                let look = self.race_look();
+                self.emu.lock().race.look = look;
+                // Not at every step of a slider.
+                if settled {
+                    self.save_config_or_warn();
+                }
+            }
+            RaceRequest::Clock(on) => {
+                self.config.race.clock = on;
+                self.save_config_or_warn();
+            }
             RaceRequest::Open => {}
             RaceRequest::Find(req) => self.handle_find_request(req),
             RaceRequest::Record => {
@@ -774,7 +845,7 @@ impl App {
             }
             RaceRequest::CancelWork => {
                 self.race_ui.worker.cancel();
-                self.race_ui.message = "Cancelling...".to_string();
+                self.race_ui.message = crate::t!(RaceCancelling).to_string();
             }
             RaceRequest::GhostOff => self.race_change_picture(EmuCore::race_ghost_off),
             RaceRequest::End => self.race_change_picture(EmuCore::race_end),
@@ -821,9 +892,9 @@ impl App {
                             map_waits(emu.race.status().ghost, running, &next)
                         };
                         self.race_say(if waits {
-                            "Ghost map loaded for this session. Restart the race to use it"
+                            crate::t!(RaceMapLoadedWaits)
                         } else {
-                            "Ghost map loaded for this session"
+                            crate::t!(RaceMapLoaded)
                         });
                     }
                     Err(e) => self.race_say(format!("The ghost map was refused: {e}")),
@@ -971,6 +1042,10 @@ impl App {
             confirmed: u.found_map().is_some(),
             not_me: u.has_answer() || found_ghost,
             whole_screen: self.config.race.whole_screen,
+            clock: self.config.race.clock,
+            strength: self.config.race.ghost_strength.clamp(10, 100),
+            tint: self.config.race.ghost_tint,
+            hidden_by: self.ghost_hidden_by(),
             draws: shows_all(running.as_deref(), self.config.race.whole_screen),
             goal: goal.unwrap_or_default(),
             kept: u
@@ -992,6 +1067,7 @@ impl App {
             has_best: !u.kept.is_empty(),
             challenges: u.challenges.iter().map(|c| describe(c)).collect(),
             challenge: challenge.as_ref().map(|c| describe(c)),
+            challenge_id: challenge.as_ref().and_then(|c| c.id.clone()),
             unchecked_notice: u.waiting.is_some(),
             busy: u.worker.is_busy(),
             can_cancel: u.worker.job.is_some() && !u.worker.is_cancelled(),
@@ -1157,7 +1233,7 @@ fn until_off<T>(
 
 /// What is said of a kept run that `why` keeps from being raced.
 fn not_raced(why: &str) -> String {
-    format!("That run cannot be raced here ({why}). Its time stays on record.")
+    crate::tf!(RaceNotRaced, why)
 }
 
 /// The first of `runs`, best first, that can be raced, with its file name. One that
@@ -1192,6 +1268,21 @@ fn first_to_race(
 fn shows_all(running: Option<&GhostMap>, setting: bool) -> bool {
     let without = running.filter(|m| m.is_fallback());
     without.map_or(setting, GhostMap::draws)
+}
+
+/// What a key comes to, or what to say instead.
+fn race_key(
+    key: crate::input::SysAction,
+    has_ghost: bool,
+    may_restart: bool,
+) -> Result<RaceRequest, &'static str> {
+    use crate::input::SysAction;
+    match key {
+        SysAction::RaceRestart if may_restart => Ok(RaceRequest::Restart),
+        SysAction::RaceRestart => Err(crate::t!(RaceKeyNoRestart)),
+        _ if has_ghost => Ok(RaceRequest::GhostOff),
+        _ => Err(crate::t!(RaceKeyNoGhost)),
+    }
 }
 
 /// Whether the ghost of the race under way is still drawn by the map the race began with
@@ -1286,6 +1377,37 @@ mod tests {
             let found = GhostMap::of_player([1; 32], Vec::new());
             assert_eq!(shows_all(Some(&found), setting), setting);
         }
+    }
+
+    /// A key does what the button does, and does not throw away a game that is not the
+    /// race's: `race::tests` has when that is.
+    #[test]
+    fn a_race_key_takes_no_game_away() {
+        use crate::input::SysAction::{RaceGhostOff, RaceRestart};
+        assert_eq!(race_key(RaceRestart, false, true), Ok(RaceRequest::Restart));
+        assert!(race_key(RaceRestart, true, false).is_err());
+        assert_eq!(
+            race_key(RaceGhostOff, true, true),
+            Ok(RaceRequest::GhostOff)
+        );
+        assert!(race_key(RaceGhostOff, false, true).is_err());
+        // What it comes to is asked of hardcore and netplay like any other request.
+        for refusal in [
+            Busy {
+                netplay: true,
+                ..Busy::default()
+            },
+            Busy {
+                hardcore: true,
+                ..Busy::default()
+            },
+        ] {
+            assert!(refusal.refuses(&RaceRequest::Restart).is_some());
+        }
+        let src = include_str!("race_ops.rs");
+        let key = src.split("fn race_key(&mut self").nth(1).expect("there");
+        let key = key.split("\n    }\n").next().expect("one function");
+        assert!(key.contains("Ok(req) => self.handle_race_request(req)"));
     }
 
     #[test]

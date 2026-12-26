@@ -61,6 +61,7 @@ use super::camera::{self, Eye, View};
 use super::map::{GhostMap, RamSample, RamSampler};
 use super::player::{Follower, Sprite};
 use super::record::{RunRecord, interval, state_hash};
+use crate::config::GhostTint;
 use crate::perf::Cost;
 
 const WIDTH: i32 = 256;
@@ -113,9 +114,15 @@ impl Overlay {
         );
     }
 
-    /// Blend the pixels into `frame` (256x240 RGBA) at half strength, moved by
+    /// Blend the pixels into `frame` (256x240 RGBA) as `look` says, moved by
     /// `shift`, in the colours `palette` gives them.
-    fn blend(&self, frame: &mut [u8], shift: (i32, i32), palette: impl Fn(u16) -> [u8; 4]) {
+    fn blend(
+        &self,
+        frame: &mut [u8],
+        shift: (i32, i32),
+        look: Look,
+        palette: impl Fn(u16) -> [u8; 4],
+    ) {
         for &(x, y, index) in &self.pixels {
             let (x, y) = (i32::from(x) + shift.0, i32::from(y) + shift.1);
             if !(0..WIDTH).contains(&x) || !(0..HEIGHT).contains(&y) {
@@ -123,11 +130,58 @@ impl Overlay {
             }
             let i = ((y * WIDTH + x) * 4) as usize;
             if let Some(dst) = frame.get_mut(i..i + 3) {
-                for (d, s) in dst.iter_mut().zip(palette(index)) {
-                    *d = d.midpoint(s);
-                }
+                let [red, green, blue, _] = palette(index);
+                look.over(dst, [red, green, blue]);
             }
         }
+    }
+}
+
+/// How strongly a ghost is drawn, and in what tint. The player's choice; it changes
+/// nothing but the picture, and at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The ghost's share of a pixel, of 256.
+    share: i32,
+    /// What its colours are mixed with, half and half.
+    tint: Option<[u8; 3]>,
+}
+
+impl Look {
+    /// `percent` is taken into 10 to 100: a ghost that cannot be seen is turned off, not
+    /// made faint.
+    #[must_use]
+    pub fn new(percent: u8, tint: GhostTint) -> Self {
+        Self {
+            share: (i32::from(percent.clamp(10, 100)) * 256 + 50) / 100,
+            tint: match tint {
+                GhostTint::None => None,
+                GhostTint::Red => Some([255, 40, 40]),
+                GhostTint::Green => Some([40, 255, 40]),
+                GhostTint::Blue => Some([60, 90, 255]),
+                GhostTint::White => Some([255; 3]),
+            },
+        }
+    }
+
+    /// One of the ghost's colours over what is there.
+    fn over(self, there: &mut [u8], mut colour: [u8; 3]) {
+        if let Some(tint) = self.tint {
+            for (c, t) in colour.iter_mut().zip(tint) {
+                *c = c.midpoint(t);
+            }
+        }
+        for (d, s) in there.iter_mut().zip(colour) {
+            let there = i32::from(*d);
+            // At a half this is `midpoint`, which is what it was before v3.8.2.
+            *d = (there + (((i32::from(s) - there) * self.share) >> 8)) as u8;
+        }
+    }
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self::new(50, GhostTint::None)
     }
 }
 
@@ -637,6 +691,7 @@ impl Ghost {
         player: &RamSample,
         view: Option<&View>,
         nes: &Nes,
+        look: Look,
         frame: &mut [u8],
     ) {
         let Some(ghost) = &self.now else { return };
@@ -650,7 +705,7 @@ impl Ghost {
         if let Some(shift) = shift {
             ghost
                 .overlay
-                .blend(frame, shift, |index| nes.index_to_rgba(index));
+                .blend(frame, shift, look, |index| nes.index_to_rgba(index));
         }
     }
 }
@@ -929,16 +984,47 @@ mod tests {
         };
         let palette = |i| [[0; 4], [200, 100, 0, 0], [10, 10, 10, 0]][usize::from(i)];
         let mut frame = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut frame, (0, 0), palette);
+        overlay.blend(&mut frame, (0, 0), Look::default(), palette);
         assert_eq!(frame[..4], [150, 100, 50, 100], "alpha is left alone");
         assert_eq!(frame[(256 * 240 - 1) * 4], 55);
         let mut moved = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut moved, (-1, 0), palette);
+        overlay.blend(&mut moved, (-1, 0), Look::default(), palette);
         assert_eq!(moved[..4], [100; 4], "off the left edge, not wrapped");
         assert_eq!(moved[(256 * 240 - 2) * 4], 55);
         let mut below = vec![100u8; 256 * 240 * 4];
-        overlay.blend(&mut below, (0, 240), palette);
+        overlay.blend(&mut below, (0, 240), Look::default(), palette);
         assert!(below.iter().all(|&b| b == 100));
+    }
+
+    /// The strength is the ghost's share of a pixel, the tint half of its colour, and at
+    /// the defaults every pair of values comes out as it did before there was a choice.
+    #[test]
+    fn a_ghost_looks_as_the_player_chose() {
+        let over = |percent, tint, there: [u8; 3], colour| {
+            let mut there = there;
+            Look::new(percent, tint).over(&mut there, colour);
+            there
+        };
+        for d in 0..=255u8 {
+            for s in 0..=255u8 {
+                let got = over(50, GhostTint::None, [d; 3], [s; 3]);
+                assert_eq!(got, [d.midpoint(s); 3], "{s} over {d}");
+            }
+        }
+        assert_eq!(
+            over(100, GhostTint::None, [9; 3], [1, 200, 255]),
+            [1, 200, 255]
+        );
+        assert_eq!(
+            over(0, GhostTint::None, [0; 3], [250; 3]),
+            [25; 3],
+            "a tenth at least"
+        );
+        assert_eq!(over(200, GhostTint::None, [0; 3], [250; 3]), [250; 3]);
+        for tint in GhostTint::ALL {
+            let got = over(100, tint, [0; 3], [100; 3]);
+            assert_eq!(got == [100; 3], tint == GhostTint::None, "{tint:?}");
+        }
     }
 
     /// A map that says where the camera is has its player looked for by that camera, and

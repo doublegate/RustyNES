@@ -82,6 +82,8 @@ tab, and a third/fourth USB gamepad auto-binds to Players 3/4 — most
 | Movie branch | `F8` | Branch the current run into a new recording at this frame |
 | Swap disk side | `F9` | Cycle the inserted FDS disk side (FDS games only) |
 | Insert coin | `F10` | Insert a Vs. System coin into acceptor #1 (Vs. games only) |
+| Restart ghost race | `[` | Start the [ghost race](../ghost-racing.md) again, while it runs and right after it (v3.8.2) |
+| Turn ghost off | `]` | Hide the ghost; your run goes on (v3.8.2) |
 | Fullscreen | `F11` | Toggle borderless fullscreen (native only) |
 | Open ROM | `F12` | Open the file picker to load a different `.nes` ROM |
 | Toggle menu bar | `M` | Show / hide the always-on menu bar |

@@ -509,6 +509,33 @@ catalog! {
     RebindActMovieBranch => "Movie branch", Some("Ramificar película");
     RebindActDiskSwap => "Swap disk side (FDS)", Some("Cambiar lado del disco (FDS)");
     RebindActInsertCoin => "Insert coin (Vs.)", Some("Insertar moneda (Vs.)");
+    RebindActRaceRestart => "Restart ghost race", Some("Reiniciar la carrera fantasma");
+    RebindActRaceGhostOff => "Turn ghost off", Some("Ocultar el fantasma");
+
+    // ----- Ghost race (v3.8.2; the older texts of its window are English only) -----
+    RaceGetReady => "Get ready", Some("Prepárate");
+    RaceGhostLate => "The ghost is hidden until this computer catches up", Some("El fantasma está oculto hasta que este equipo se ponga al día");
+    RaceHiddenByFilter => "The picture filter or shader in use does not show a ghost. Choose another to see it.", Some("El filtro o shader de imagen en uso no muestra el fantasma. Elige otro para verlo.");
+    RaceHiddenByHdPack => "An HD pack does not show a ghost. Turn the pack off to see it.", Some("Un paquete HD no muestra el fantasma. Desactiva el paquete para verlo.");
+    RaceStrength => "Ghost strength", Some("Intensidad del fantasma");
+    RaceTint => "Tint", Some("Tinte");
+    RaceTintNone => "None", Some("Ninguno");
+    RaceTintRed => "Red", Some("Rojo");
+    RaceTintGreen => "Green", Some("Verde");
+    RaceTintBlue => "Blue", Some("Azul");
+    RaceTintWhite => "White", Some("Blanco");
+    RaceClock => "Show the time over the picture", Some("Mostrar el tiempo sobre la imagen");
+    RaceCopyId => "Copy ID", Some("Copiar ID");
+    RaceCopyIdHint => "Others join the race with this ID", Some("Otros se unen a la carrera con este ID");
+    RaceKeyNoRestart => "This key restarts a race only while it runs and right after it. Use Tools, Ghost Race, Restart Race.", Some("Esta tecla reinicia una carrera solo mientras está en curso y justo después. Usa Herramientas, Ghost Race, Restart Race.");
+    RaceKeyNoGhost => "There is no ghost to turn off", Some("No hay ningún fantasma que ocultar");
+    RaceCancelling => "Cancelling...", Some("Cancelando...");
+    RaceCancelled => "Cancelled", Some("Cancelado");
+    RaceMapLoaded => "Ghost map loaded for this session", Some("Mapa de fantasma cargado para esta sesión");
+    RaceMapLoadedWaits => "Ghost map loaded for this session. Restart the race to use it", Some("Mapa de fantasma cargado para esta sesión. Reinicia la carrera para usarlo");
+    RaceMapWaits => "The race under way goes on as it began. Restart it to use this.", Some("La carrera en curso sigue como empezó. Reiníciala para usar esto.");
+    RaceNotRaced => "That run cannot be raced here ({0}). Its time stays on record.", Some("No se puede competir aquí contra esa partida ({0}). Su tiempo sigue registrado.");
+    RaceCannotHere => "cannot be raced here", Some("no se puede competir aquí");
 
     // ----- Shell: menu bar, status bar, Settings chrome, welcome/about/shortcuts (ui_shell.rs) -----
     ShellUnknown => "Unknown", Some("Desconocido");

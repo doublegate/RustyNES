@@ -2824,6 +2824,10 @@ fn system_hotkeys_grid(ui: &mut egui::Ui, config: &Config) {
                 (crate::t!(RebindActMovieBranch), s.movie_branch.as_str()),
                 (crate::t!(RebindActDiskSwap), s.disk_swap.as_str()),
                 (crate::t!(RebindActInsertCoin), s.insert_coin.as_str()),
+                #[cfg(not(target_arch = "wasm32"))]
+                (crate::t!(RebindActRaceRestart), s.race_restart.as_str()),
+                #[cfg(not(target_arch = "wasm32"))]
+                (crate::t!(RebindActRaceGhostOff), s.race_ghost_off.as_str()),
                 (crate::t!(RebindActFullscreen), s.fullscreen.as_str()),
                 (
                     crate::t!(RebindActToggleMenuBar),

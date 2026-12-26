@@ -10,7 +10,8 @@
 //! appear only once the player has switched it on.
 
 use super::find_view::{FindPanel, FindRequest, FindView};
-use crate::race::{GhostState, RaceEnd, RaceStatus};
+use crate::config::GhostTint;
+use crate::race::{Clock, GhostState, RaceEnd, RaceStatus};
 
 /// What the player asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,17 @@ pub enum RaceRequest {
     LoadMap,
     /// With no map, draw the ghost's whole screen (true) or no ghost.
     WholeScreen(bool),
+    /// Draw the ghost so.
+    Look {
+        /// In percent.
+        strength: u8,
+        /// Its tint.
+        tint: GhostTint,
+        /// The slider was let go: keep it.
+        settled: bool,
+    },
+    /// Show the time over the picture.
+    Clock(bool),
     /// Something for "Find my character".
     Find(FindRequest),
     /// Run a new challenge from a seed (empty: a random one).
@@ -218,6 +230,14 @@ pub struct RaceView {
     pub not_me: bool,
     /// With no map, the ghost's whole screen is asked for.
     pub whole_screen: bool,
+    /// The time is shown over the picture.
+    pub clock: bool,
+    /// How much of the ghost is seen, in percent.
+    pub strength: u8,
+    /// Its tint.
+    pub tint: GhostTint,
+    /// What keeps a ghost from being seen at all, if anything does.
+    pub hidden_by: Option<HiddenBy>,
     /// With no map, whether the ghost of the race under way is drawn, or of the next
     /// one when there is none.
     pub draws: bool,
@@ -231,6 +251,8 @@ pub struct RaceView {
     pub challenges: Vec<String>,
     /// The challenge being run or last run.
     pub challenge: Option<String>,
+    /// Its id at the service, by which others join it.
+    pub challenge_id: Option<String>,
     /// A notice to accept before an uncheckable ghost is raced.
     pub unchecked_notice: bool,
     /// Work is under way on the worker thread.
@@ -242,6 +264,78 @@ pub struct RaceView {
     /// The online part.
     #[cfg(feature = "race-online")]
     pub online: OnlineView,
+}
+
+/// What draws its picture without the ghost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenBy {
+    /// A filter or shader that works from the console's colour numbers.
+    Filter,
+    /// An HD pack.
+    HdPack,
+}
+
+impl HiddenBy {
+    /// In words, with what to do.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Filter => crate::t!(RaceHiddenByFilter),
+            Self::HdPack => crate::t!(RaceHiddenByHdPack),
+        }
+    }
+}
+
+/// What is shown over the picture while a race runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RaceOsd {
+    /// The time, or "Get ready".
+    pub clock: String,
+    /// Why there is no ghost to be seen, if there should be one.
+    pub note: Option<&'static str>,
+}
+
+impl RaceOsd {
+    /// For a race that is at `clock`, at `hz` frames a second.
+    #[must_use]
+    pub fn new(clock: Clock, hz: f64, hidden_by: Option<HiddenBy>) -> Self {
+        let note = match hidden_by {
+            _ if !clock.has_ghost || clock.getting_ready => None,
+            Some(by) => Some(by.label()),
+            None if clock.ghost_late => Some(crate::t!(RaceGhostLate)),
+            None => None,
+        };
+        Self {
+            clock: if clock.getting_ready {
+                crate::t!(RaceGetReady).to_string()
+            } else {
+                fmt_clock(clock.frames, hz)
+            },
+            note,
+        }
+    }
+
+    /// Draw it at the top right of the picture, under every window. It takes no clicks.
+    pub fn show(&self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::unique("race_osd"))
+            .order(egui::Order::Background)
+            .anchor(egui::Align2::RIGHT_TOP, [-12.0, 40.0])
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(egui::Color32::from_black_alpha(150))
+                    .corner_radius(4.0)
+                    .inner_margin(6.0)
+                    .show(ui, |ui| {
+                        ui.set_max_width(260.0);
+                        let time = egui::RichText::new(&self.clock).size(22.0).monospace();
+                        ui.label(time.color(egui::Color32::WHITE));
+                        if let Some(note) = self.note {
+                            ui.label(egui::RichText::new(note).color(egui::Color32::LIGHT_YELLOW));
+                        }
+                    });
+            });
+    }
 }
 
 /// The window's own state.
@@ -296,15 +390,16 @@ impl RacePanelState {
 /// `frames` as a time: `1:02.35 (3748 frames)`.
 #[must_use]
 pub fn fmt_time(frames: u32, hz: f64) -> String {
+    format!("{} ({frames} frames)", fmt_clock(frames, hz))
+}
+
+/// `frames` as a time alone: `1:02.35`.
+#[must_use]
+pub fn fmt_clock(frames: u32, hz: f64) -> String {
     let hundredths = (f64::from(frames) * 100.0 / hz).round();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // small and positive
     let h = hundredths as u64;
-    format!(
-        "{}:{:02}.{:02} ({frames} frames)",
-        h / 6000,
-        h / 100 % 60,
-        h % 100
-    )
+    format!("{}:{:02}.{:02}", h / 6000, h / 100 % 60, h % 100)
 }
 
 /// Draw the window.
@@ -324,7 +419,7 @@ pub(super) fn show(
         "ghost_race",
         "Ghost Race",
         super::WindowCfg {
-            default_size: Some([420.0, 560.0]),
+            default_size: Some([420.0, 640.0]),
             ..Default::default()
         },
         open,
@@ -362,7 +457,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         ui.label(&view.message);
     }
     if view.can_cancel {
-        button(ui, true, "Cancel", RaceRequest::CancelWork);
+        button(ui, true, crate::t!(ButtonCancel), RaceRequest::CancelWork);
     }
     if view.find.is_open() {
         // First, so that the question and its answers are on show without scrolling.
@@ -428,10 +523,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         button(ui, true, "Load map...", RaceRequest::LoadMap);
     });
     if view.map_waits {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            "The race under way goes on as it began. Restart it to use this.",
-        );
+        ui.colored_label(ui.visuals().warn_fg_color, crate::t!(RaceMapWaits));
     }
     if view.map.is_none() {
         let mut on = view.whole_screen;
@@ -446,6 +538,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
         let find = state.find.show(ui, &view.find, view.hz);
         other = find.map(RaceRequest::Find).or(other);
     }
+    other = look(ui, &view).or(other);
 
     if !view.kept.is_empty() {
         ui.collapsing("Kept runs", |ui| {
@@ -458,7 +551,7 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
                         ui.label(text).on_hover_text("From another start or goal");
                     }
                     if row.retired {
-                        ui.weak("cannot be raced here");
+                        ui.weak(crate::t!(RaceCannotHere));
                     } else {
                         button(
                             ui,
@@ -476,6 +569,14 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     ui.strong("Same-seed challenge");
     if let Some(c) = &view.challenge {
         ui.label(c);
+    }
+    if let Some(id) = &view.challenge_id
+        && ui
+            .button(crate::t!(RaceCopyId))
+            .on_hover_text(crate::t!(RaceCopyIdHint))
+            .clicked()
+    {
+        ui.ctx().copy_text(id.clone());
     }
     ui.horizontal(|ui| {
         ui.label("Seed");
@@ -529,6 +630,44 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     if ask.is_some() {
         state.request = ask;
     }
+}
+
+/// How the ghost and the clock are shown.
+fn look(ui: &mut egui::Ui, view: &RaceView) -> Option<RaceRequest> {
+    let mut ask = None;
+    if let Some(by) = view.hidden_by {
+        ui.colored_label(ui.visuals().warn_fg_color, by.label());
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(crate::t!(RaceStrength));
+        let mut strength = view.strength;
+        let slider = egui::Slider::new(&mut strength, 10..=100).suffix("%");
+        // By what the player does: a value it does not like is no wish of theirs.
+        let slider = ui.add(slider.clamping(egui::SliderClamping::Edits));
+        let mut tint = view.tint;
+        ui.label(crate::t!(RaceTint));
+        egui::ComboBox::from_id_salt("race_tint")
+            .selected_text(tint.label())
+            .show_ui(ui, |ui| {
+                for choice in GhostTint::ALL {
+                    ui.selectable_value(&mut tint, choice, choice.label());
+                }
+            });
+        // A drag asks at every step, and once more when it ends, to be kept.
+        let settled = !slider.dragged();
+        if slider.changed() || slider.drag_stopped() || tint != view.tint {
+            ask = Some(RaceRequest::Look {
+                strength,
+                tint,
+                settled,
+            });
+        }
+    });
+    let mut on = view.clock;
+    if ui.checkbox(&mut on, crate::t!(RaceClock)).changed() {
+        ask = Some(RaceRequest::Clock(on));
+    }
+    ask
 }
 
 fn status(ui: &mut egui::Ui, view: &RaceView) {
@@ -689,6 +828,65 @@ fn online(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Over the picture: "Get ready", then the time, and why the ghost is not to be seen
+    /// when there is one that should be.
+    #[test]
+    fn the_clock_over_the_picture_says_what_the_race_is_at() {
+        let at = Clock {
+            getting_ready: false,
+            frames: 600,
+            has_ghost: true,
+            ghost_late: false,
+        };
+        let osd = |clock, by| RaceOsd::new(clock, 60.0, by);
+        assert_eq!(osd(at, None).clock, "0:10.00");
+        assert_eq!(osd(at, None).note, None);
+        let ready = Clock {
+            getting_ready: true,
+            ..at
+        };
+        assert_eq!(osd(ready, Some(HiddenBy::Filter)).clock, "Get ready");
+        let late = Clock {
+            ghost_late: true,
+            ..at
+        };
+        assert!(osd(late, None).note.expect("said").contains("catches up"));
+        for by in [HiddenBy::Filter, HiddenBy::HdPack] {
+            assert_eq!(osd(at, Some(by)).note, Some(by.label()));
+            let alone = Clock {
+                has_ghost: false,
+                ..at
+            };
+            assert_eq!(osd(alone, Some(by)).note, None, "nothing to miss");
+        }
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            osd(late, None).show(ui.ctx());
+        });
+        out.textures_delta.clear();
+    }
+
+    /// Each control is in the window, and what hides a ghost is said there.
+    #[test]
+    fn the_window_has_the_ghosts_look_the_clock_and_the_id() {
+        let mut view = ready();
+        view.strength = 50;
+        let text = drawn(view.clone());
+        assert!(
+            text.contains("Ghost strength") && text.contains("Tint"),
+            "{text}"
+        );
+        assert!(text.contains("Show the time over the picture"), "{text}");
+        assert!(!text.contains("Copy ID"), "only for a race others can join");
+        assert!(!text.contains("does not show a ghost"), "{text}");
+        view.challenge = Some("Challenge r-ABCD2345".into());
+        view.challenge_id = Some("r-ABCD2345".into());
+        view.hidden_by = Some(HiddenBy::HdPack);
+        let text = drawn(view);
+        assert!(text.contains("Copy ID"), "{text}");
+        assert!(text.contains("An HD pack does not show a ghost"), "{text}");
+    }
 
     #[test]
     fn times_are_rounded_to_hundredths() {
