@@ -3002,6 +3002,9 @@ impl SystemBus {
     /// (`pump_comms`'s separate `drain_vs_dual_wram_writes` step) runs on
     /// BOTH consoles every poll, independent of this bit-1 signal.
     pub const fn take_vs_mainsub_edge(&mut self) -> Option<bool> {
+        // The write before the last one is the other function's. Nobody who asks
+        // here reads it, so it goes with the level it came before.
+        self.vs_4016_first = None;
         if self.vs_4016_bit1_dirty {
             self.vs_4016_bit1_dirty = false;
             Some(self.vs_4016_bit1)
@@ -5049,7 +5052,7 @@ impl SystemBus {
     fn vs_ram_answers(&self) -> bool {
         match &self.vs_ram {
             VsRamSite::Shared(owner) => owner.has_access(self.cycle, self.vs_is_sub),
-            _ => true,
+            VsRamSite::Board | VsRamSite::Bus(_) | VsRamSite::Elsewhere => true,
         }
     }
 
@@ -5059,19 +5062,26 @@ impl SystemBus {
         match &self.vs_ram {
             VsRamSite::Bus(ram) => Some(ram[at]),
             VsRamSite::Board => Some(self.mapper.sram()[at]),
-            _ => self.vs_ram_answers().then(|| self.mapper.cpu_peek(addr)),
+            VsRamSite::Shared(owner) => owner
+                .has_access(self.cycle, self.vs_is_sub)
+                .then(|| self.mapper.cpu_peek(addr)),
+            // Not reached: the callers ask `is_fitted` first.
+            VsRamSite::Elsewhere => None,
         }
     }
 
     fn vs_ram_write(&mut self, addr: u16, value: u8) {
         let at = usize::from(addr) % VS_RAM_LEN;
-        if !self.vs_ram_answers() {
-            return;
-        }
         match &mut self.vs_ram {
             VsRamSite::Bus(ram) => ram[at] = value,
             VsRamSite::Board => self.mapper.sram_mut()[at] = value,
-            _ => self.mapper.cpu_write(addr, value),
+            VsRamSite::Shared(owner) => {
+                if owner.has_access(self.cycle, self.vs_is_sub) {
+                    self.mapper.cpu_write(addr, value);
+                }
+            }
+            // Not reached, as in `vs_ram_read`.
+            VsRamSite::Elsewhere => {}
         }
     }
 

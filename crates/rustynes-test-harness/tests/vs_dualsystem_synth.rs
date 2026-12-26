@@ -478,8 +478,9 @@ fn one_cpu_at_a_time_reaches_the_shared_ram() {
     }
 }
 
-/// A delay of `n` cycles.
+/// A delay of `n` cycles, which cannot be one: no instruction is that short.
 fn wait(n: usize) -> Vec<u8> {
+    assert_ne!(n, 1, "no instruction takes one cycle");
     let mut code = Vec::new();
     if n % 2 == 1 {
         code.extend([0x85, 0x07]); // STA $07, 3 cycles
@@ -623,6 +624,54 @@ fn a_state_without_the_owner_takes_it_from_the_port() {
             let seen = [back.main().wram()[6], back.sub().wram()[6]];
             let want = if out == 2 { [0x5A, 0x60] } else { [0x60, 0x5A] };
             assert_eq!(seen, want, "main's bit 1 is {}", out >> 1);
+        }
+    }
+}
+
+/// `T-VS-RAM-FOLLOWUPS` (1): a damaged list of main's last port levels is refused, and
+/// the running cabinet stays as it was. An entry is the cycle of a write and its level,
+/// newest first, and the newest is the level main's port holds.
+#[test]
+fn a_damaged_owner_list_is_refused() {
+    let mut dual = run_handshake();
+    // Also after a reset of both consoles, which leaves the list as it is.
+    for reset in [false, true] {
+        if reset {
+            let (main, sub) = dual.split_mut();
+            main.reset();
+            sub.reset();
+        }
+        for _ in 0..5 {
+            dual.run_frame();
+        }
+        let state = dual.snapshot();
+        let at = state.windows(4).rposition(|w| w == b"OUT1").unwrap() + 4;
+        let cycle =
+            |n: usize| u64::from_le_bytes(state[at + 9 * n..at + 9 * n + 8].try_into().unwrap());
+        assert!(cycle(0) > cycle(1), "fixture: main wrote its port twice");
+        let mut padded = state.clone();
+        padded.resize(state.len() + 64, 0);
+        for good in [&state, &padded] {
+            dual.restore(good).expect("an undamaged state loads");
+            assert!(dual.snapshot() == state);
+        }
+        let damaged = |what: &str, edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut bad = state.clone();
+            edit(&mut bad);
+            assert!(bad != state, "{what}: fixture");
+            (what.to_owned(), bad)
+        };
+        let cases = [
+            damaged("a level that is neither", &|b| b[at + 17] = 2),
+            damaged("the newest level is not the port's", &|b| b[at + 8] ^= 1),
+            damaged("a cycle later than the one after it", &|b| {
+                b[at + 9..at + 17].copy_from_slice(&(cycle(0) + 1).to_le_bytes());
+            }),
+            damaged("bytes after the list", &|b| b.extend([0, 0, 1])),
+        ];
+        for (what, bad) in cases {
+            assert!(dual.restore(&bad).is_err(), "{what}");
+            assert!(dual.snapshot() == state, "{what}: the cabinet moved");
         }
     }
 }
