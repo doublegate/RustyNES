@@ -60,6 +60,12 @@ impl StatusMessage {
         }
     }
 
+    /// This message with all its time before it, whenever it was made.
+    #[must_use]
+    pub fn from_now(self) -> Self {
+        Self::new(self.text, self.color, self.duration)
+    }
+
     /// Create an info message (white text, 3 seconds).
     #[must_use]
     pub fn info(text: impl Into<String>) -> Self {
@@ -3373,6 +3379,20 @@ mod tests {
             text("4006381333932"),
             "The check digit is 2; these digits need 1."
         );
+    }
+
+    /// v3.8.2 — a message made long before it is shown has its whole time then.
+    #[test]
+    fn a_message_that_waited_is_not_expired() {
+        let mut waited = StatusMessage::error("not written");
+        waited.duration = Duration::ZERO;
+        assert!(waited.is_expired(), "fixture");
+        waited.duration = Duration::from_secs(5);
+        waited.created_at = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        assert!(waited.is_expired());
+        let shown = waited.clone().from_now();
+        assert!(!shown.is_expired());
+        assert_eq!((shown.text, shown.color), (waited.text, waited.color));
     }
 
     #[test]

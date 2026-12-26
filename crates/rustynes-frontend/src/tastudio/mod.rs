@@ -420,15 +420,19 @@ pub struct TasEvents {
     /// The frame after the earliest edit since the first that made a cached state
     /// stale: from there on, states are run again.
     pub invalidated: Option<usize>,
-    /// The branches loaded, in order.
+    /// The branches loaded, in order, by the numbers they have now: one deleted since is
+    /// not among them.
     pub loaded: Vec<usize>,
 }
 
 /// The `TAStudio` editor model: an editable input log over a frame-keyed
 /// save-state greenzone, with deterministic seek + edit-invalidation.
 pub struct TasEditor {
-    /// What happened since [`Self::take_events`] was last asked.
+    /// What happened since [`Self::take_events`] was last asked; nothing while nobody
+    /// listens ([`Self::listen`]).
     events: TasEvents,
+    /// Whether a script is there to be told.
+    listened: bool,
     /// The editable movie — one input per frame, index = frame number. Shared
     /// with the branches and the script snapshot; an edit copies it only while
     /// one of those still holds it ([`Self::log_mut`]).
@@ -495,6 +499,7 @@ impl TasEditor {
         greenzone.store(0, nes.snapshot(), 0);
         Self {
             events: TasEvents::default(),
+            listened: false,
             input_log: Arc::default(),
             greenzone,
             cursor: 0,
@@ -837,6 +842,10 @@ impl TasEditor {
             b.parent = relink(b.parent);
         }
         self.current_branch = relink(self.current_branch);
+        self.events.loaded.retain(|&i| i != idx);
+        for i in &mut self.events.loaded {
+            *i -= usize::from(*i > idx);
+        }
         self.branch_numbering = next_numbering();
         self.bump();
     }
@@ -857,7 +866,9 @@ impl TasEditor {
         if !replay && nes.restore(&b.state).is_err() {
             return false;
         }
-        self.events.loaded.push(idx);
+        if self.listened {
+            self.events.loaded.push(idx);
+        }
         self.current_branch = Some(idx);
         self.input_log = b.input_log;
         self.markers = b.markers;
@@ -982,6 +993,8 @@ impl TasEditor {
         self.markers = markers;
         self.branches = branches;
         self.current_branch = current_branch;
+        // Those were the other project's.
+        self.events.loaded.clear();
         self.branch_numbering = next_numbering();
         // Drop stale marker anchors before re-pinning the loaded set.
         self.greenzone.clear_non_default_anchors();
@@ -1003,9 +1016,18 @@ impl TasEditor {
         let cached = self.greenzone.len();
         self.greenzone.invalidate_after(frame);
         let noted = &mut self.events.invalidated;
-        if self.greenzone.len() < cached || noted.is_some() {
+        if self.listened && (self.greenzone.len() < cached || noted.is_some()) {
             let first = frame.saturating_add(1);
             *noted = Some(noted.map_or(first, |known| known.min(first)));
+        }
+    }
+
+    /// Say whether a script is there to be told what happens. While none is, nothing is
+    /// kept: a script started later is not told of what was before it.
+    pub fn listen(&mut self, listened: bool) {
+        self.listened = listened;
+        if !listened {
+            self.events = TasEvents::default();
         }
     }
 

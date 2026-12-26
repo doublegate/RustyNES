@@ -712,6 +712,7 @@ catalog! {
     SetWebNoSave => "(config save unavailable on web — changes are in-memory only)", Some("(guardar la configuración no está disponible en la web: los cambios solo se mantienen en memoria)");
     SetNotSet => "(not set)", Some("(sin definir)");
     SetBrowseBios => "Browse for disksys.rom\u{2026}", Some("Buscar disksys.rom\u{2026}");
+    SetFdsHeader => "Famicom Disk System (FDS BIOS)", Some("Famicom Disk System (BIOS FDS)");
     SetFdsNote => "Required to boot .fds disk images. Takes effect on the next FDS load.", Some("Necesaria para arrancar imágenes de disco .fds. Se aplica en la próxima carga de FDS.");
     SetRecordingHeader => "Recording (A/V codec depth)", Some("Grabación (códec A/V)");
     SetVideoCodec => "Video codec", Some("Códec de vídeo");

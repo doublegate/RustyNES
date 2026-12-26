@@ -7435,7 +7435,15 @@ impl App {
             self.handle_script_action(action);
         }
 
-        if self.script.is_none() {
+        let running = self.script.is_some();
+        if let Some(editor) = self
+            .debugger
+            .as_mut()
+            .and_then(DebuggerOverlay::tas_editor_mut)
+        {
+            editor.listen(running);
+        }
+        if !running {
             return;
         }
 
@@ -7609,6 +7617,9 @@ impl App {
     /// they last got it.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn refresh_tas_snapshot(&mut self) {
+        if self.script.is_none() {
+            return;
+        }
         let editor_revision = self
             .debugger
             .as_ref()
@@ -8019,6 +8030,8 @@ impl App {
         // Drop any running script up front so a failed (re)load can't leave the
         // old script's callbacks + overlay running behind an error (gemini #48).
         self.script = None;
+        // The new one has not been given the editor yet, whatever the last one had.
+        self.tas_snapshot_revision = None;
         self.script_draws.clear();
         let src = match crate::bounded_read::read_to_string(path) {
             Ok(s) => s,
@@ -9324,7 +9337,7 @@ impl App {
         if tick.produced_frame {
             // v3.8.2 — an HD pack reads the tiles of this frame, not those captured by
             // the last frame before the session.
-            #[cfg(feature = "hd-pack")]
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             crate::emu::EmuCore::capture_hd(&mut emu.hd_seen, &emu.hd_watched, emu.hd_capture, nes);
             let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             if let Some(audio) = &mut self.audio {
