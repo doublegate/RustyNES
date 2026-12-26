@@ -108,6 +108,17 @@ Chrome, and the MiSTer core's bitstreams are new.
     because the budget throttle holds the effective depth at 0, and no cost
     was measured either. Firefox has not been measured on an idle machine
     (`T-WEB-IDLE-BASELINE`).
+
+    > **Correction, 2026-12-26.** The comparison of run-ahead 1 with 0 compared
+    > the same program twice: run-ahead is not compiled into the web version, so
+    > the setting had no effect there. The explanation above, a budget throttle
+    > that holds the depth at 0, is wrong, and so is the reason it gives for
+    > keeping the default at 1. The 60 and 119 pictures a second stand as
+    > measurements of that one program, but the machine was not idle by the
+    > limit `T-WEB-IDLE-BASELINE` sets (a load under 2; it was 1.4 to 3.0).
+    > v3.8.2 no longer offers the setting in the browser
+    > (`docs/performance.md`, the v3.8.1 web Run-Ahead section).
+
   - **Firefox emulates the demo at full speed** (`T-WEB-FIREFOX-SLOW`). The 10
     frames a second first measured in Firefox came from the Firefox build that
     Playwright installs. That build runs WebAssembly without its optimising
