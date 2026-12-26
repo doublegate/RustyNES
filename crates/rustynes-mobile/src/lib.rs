@@ -4142,8 +4142,9 @@ fn settle_ra(g: &mut Inner) {
 /// `rc_client_reset`, so achievement processing stayed suspended for the rest
 /// of the session after the player switched hardcore on.
 fn power_cycle_for_ra(g: &mut Inner) {
+    // With the player's own save, if a session before had it held.
+    NesController::power_cycle_single(g);
     let Inner { nes, ra, .. } = g;
-    nes.power_cycle();
     if let Some(ra) = ra.as_mut() {
         ra.reset(&mut |a| nes.cpu_bus_peek(a));
     }
@@ -4588,6 +4589,25 @@ mod tests {
             0,
             "a new cartridge reports its own RAM"
         );
+    }
+
+    /// v3.8.2: a login after a movie restarts the game into hardcore, and that power
+    /// cycle too gives the game its own save back.
+    #[test]
+    fn a_restart_into_hardcore_after_a_movie_brings_the_save_back() {
+        let ctrl = NesController::new(battery_nrom(true), DEFAULT_SAMPLE_RATE).expect("load");
+        use_server(&ctrl, &FakeServer::default());
+        ctrl.ra_init(true);
+        let mut save = ctrl.battery_ram();
+        save[0x10] = 0x77;
+        ctrl.load_battery_ram(save).expect("the player's save");
+        ctrl.movie_record_from_power_on();
+        ctrl.step_frame();
+        ctrl.movie_stop_recording();
+        log_in(&ctrl);
+        assert!(ctrl.ra_hardcore());
+        assert_eq!(ctrl.lock().nes.save_data()[0x10], 0x77);
+        assert!(ctrl.lock().battery_held.is_none(), "and saving goes on");
     }
 
     /// v3.8.2: once the movie is over, a power cycle gives the game its own
