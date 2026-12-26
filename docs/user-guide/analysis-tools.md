@@ -49,7 +49,8 @@ which is the honest answer rather than a failure.
   console's region.
 - **Confidence** — whether every reacting button agreed, or only a majority
   ("treat as approximate").
-- **Recommended run-ahead: 2** with an **Apply** button.
+- **Recommended run-ahead: 2** with an **Apply** button (not in the browser version,
+  which has no run-ahead).
 - **Per-button evidence** — expand it to see which buttons reacted and when. It is
   shown even for confident results, so you can check the tool rather than trust it.
 

@@ -814,7 +814,12 @@ rest of the protocol.
 Once a 2-player `NetplayConnection` is `Synced`, a peer can stall (packet loss, a
 paused laptop, an LTE handoff) without ever formally disconnecting. The
 connection now grades that as a `PeerLink` signal driven by the time since the
-last received datagram (`last_recv`):
+last received datagram (`last_recv`). It covers a `NetplayConnection` that is still
+being pumped. A match has taken the transport out of it, so there the desktop judges
+by progress instead: five seconds stalled without a newly confirmed frame end it
+(`tick_in_game`). The mobile bridge ends it after 300 stalled ticks in a row
+(`NP_SILENT_TICKS`, v3.8.2; before that a match whose peer vanished stood still until
+the player left it):
 
 | `PeerLink` | Silence ≥ | Meaning |
 |---|---|---|

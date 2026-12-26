@@ -15,7 +15,7 @@ name: Hosted services
 # conformance check (crates/rustynes-netplay/tests/hosted_signaling_vectors.rs,
 # which regenerates the vectors this suite replays) runs in ci.yml on every
 # code change, so a protocol change on either side is caught by one of the two.
-# ra_glue.js is listed because test/ra-glue.test.ts imports it.
+# ra_glue.js and wasm_audio_worklet.js are listed because a test imports each.
 #
 # No other workflow is changed: ci.yml has no path filter for this tree to
 # break, and web.yml's filters cover only what the Pages build reads.
@@ -26,6 +26,7 @@ on:
     paths:
       - "services/hosted/**"
       - "crates/rustynes-frontend/web/cheevos/ra_glue.js"
+      - "crates/rustynes-frontend/src/wasm_audio_worklet.js"
       - ".github/workflows/hosted.yml"
   pull_request:
     branches: [main]
@@ -33,6 +34,7 @@ on:
     paths:
       - "services/hosted/**"
       - "crates/rustynes-frontend/web/cheevos/ra_glue.js"
+      - "crates/rustynes-frontend/src/wasm_audio_worklet.js"
       - ".github/workflows/hosted.yml"
   workflow_dispatch:
 

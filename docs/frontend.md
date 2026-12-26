@@ -665,6 +665,10 @@ together with its tiles (`EmuCore::capture_hd`), not when it is drawn. With run-
 the console has gone back to an earlier frame by then, and a condition on a flag that
 changes every frame chose the replacement for the wrong one.
 
+The picture is composed once for a frame, whatever the display's rate, and not again
+while nothing it depends on changes (`HdShown`). A `frameRange` condition counts the
+game's frames; before v3.8.2 it counted redraws.
+
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
 
 A pack belongs to its game, picture and music together (v3.8.2,
@@ -722,6 +726,13 @@ holding the worklet ring at an 80 ms target. `ScriptProcessorNode` remains
 an automatic fallback when the browser lacks `AudioWorklet`. The worklet
 ring health (occupancy / underruns / overruns) is surfaced in the wasm
 Performance panel.
+
+Loading a game empties the worklet's ring with a message (`clear_ring`, v3.8.2). Before,
+only the fallback's ring was emptied, so up to half a second of the last game's sound
+played into the next. The worklet also counts the samples it drops when its ring is full,
+which the Performance panel shows with the main thread's; they went uncounted. The
+worklet is `src/wasm_audio_worklet.js`, and `services/hosted/test/audio-worklet.test.ts`
+runs it without a browser.
 
 ### Browser pacing (rAF display-sync)
 
@@ -1346,6 +1357,13 @@ regime (late latch).
 
 ## Run-ahead (`[input] run_ahead`, native)
 
+The browser build has none (`runahead::AVAILABLE`). Its game shares one thread with
+the page, and one emulated frame takes about 7 of that thread's 16.6 ms, so a second
+would pass the 75% at which the desktop's throttle gives run-ahead up. Until v3.8.2 the
+page offered the setting all the same, and it did nothing. Now the menu has no Run-Ahead
+there, the Settings page says why, and the Latency Oracle measures without recommending
+a depth. A `run_ahead` value already in the browser's saved settings is kept, unused.
+
 Removes the game's OWN internal input lag (most NES titles buffer input
 ≥ 1 frame): each visible frame the emulator runs one persistent frame with
 the freshly latched input, saves state (`Nes::snapshot_core_into`, ~15 µs),
@@ -1435,13 +1453,20 @@ state and emits the toggle action; the app flips the real flag.
   shader stack into its own tab and renamed "Advanced" → "Emulation"),
   `StatusMessage` (a colored, auto-fading status-bar toast), and `apply_theme`.
 
-Per-tab content the panel sections render (`debugger/settings_panel.rs`):
+Per-tab content the panel sections render (`debugger/settings_panel.rs`,
+`tab_section`). A setting that a build cannot apply is left out there, not shown:
 
-- **Video** — present/pacing/NTSC/CRT, the **Palette** editor (D1), and the
-  per-side **Overscan** group (D2).
-- **Emulation** — run-ahead + rewind, plus the **Enhancements (non-accuracy)**
+- **Video** — present/pacing (desktop), NTSC/CRT, the **Palette** editor (D1), the
+  per-side **Overscan** group (D2), and the A/V recorder's options in a build with it.
+- **Audio** — volume and mute on both builds (the browser's since v3.8.2,
+  `wasm_audio::set_gain`); the equalizer, stereo, per-context volumes, output device,
+  sample rate, latency and rate control on the desktop only. Which of the "Game" and
+  "Menu" volumes counts is asked again whenever a game is loaded or closed. Until
+  v3.8.2 it was asked at startup and at the next move of a slider, so "Menu" was the
+  volume games played at.
+- **Emulation** — run-ahead (desktop) + rewind, plus the **Enhancements (non-accuracy)**
   group (v1.5.0 D3): `[enhancements]` disable-sprite-limit / overclock-scanlines
-  (off by default, clearly labelled) and the rewind memory limit again, cross-linked from Rewind.
+  (off by default, clearly labelled) and the rewind memory limit again, cross-linked from Rewind. The FDS BIOS picker closes the tab (desktop).
   That limit (v3.8.2, `[rewind] memory_mib`, 1 to 256 MiB, default 32) is what the
   "seconds" setting always was. `RewindConfig::budget_bytes` gives a file without
   the new key exactly its old budget, and the old `max_seconds` is still written,
@@ -1537,7 +1562,7 @@ reorganized the order and regrouped several items — see the per-menu notes):
   Screenshot + Copy to Clipboard (native), Quit.
 - **Emulation** — Pause/Resume (disabled during netplay), Reset, Power Cycle,
   Frame Advance (`\`, single-steps one frame while paused), a hold-`Tab` Fast
-  Forward hint, Run-Ahead selector (0-3), Speed presets, Region (read-only
+  Forward hint, Run-Ahead selector (0-3, not in the browser), Speed presets, Region (read-only
   display), Vs. Insert Coin (`F10`, Vs. games only), FDS Swap Disk Side
   (`F9`, FDS games only; moved here from File in v1.3.0), and **Scan
   Barcode...** (v3.2.0, Datach / mapper 157 carts only), which opens the

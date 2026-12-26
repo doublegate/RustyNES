@@ -16,7 +16,8 @@ cost. This script drives the demo from outside, in a real browser, and records
   loop, which is what the page's main thread can sustain;
 * ``produced``: every ``postMessage`` on the ``AudioWorkletNode``'s port, one
   per emulated frame (the producer posts each frame's audio batch; the page
-  sends nothing else to the worklet, which posts its own health counters the
+  sends nothing else to the worklet but one message when a game is loaded, which
+  is before the window; the worklet posts its own health counters the
   other way, on the worklet side of the port);
 * long tasks (``PerformanceObserver``; ``None`` where the browser has no Long
   Tasks API, as in Firefox), the canvas's drawing-buffer size, the number of

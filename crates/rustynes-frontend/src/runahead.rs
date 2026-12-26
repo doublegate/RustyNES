@@ -31,6 +31,20 @@
 
 use rustynes_core::{Nes, VsDualSystem};
 
+/// v3.8.2 (S4.12) — whether this build runs ahead at all. The browser's does not.
+///
+/// It has one thread for the game and the page, and one emulated frame already
+/// takes it about 7 of its 16.6 ms (`docs/performance.md`), so a second would put
+/// it over the 75% at which the desktop's own throttle gives run-ahead up. Every
+/// control of the setting asks this, so none is offered where it does nothing.
+pub const AVAILABLE: bool = cfg!(not(target_arch = "wasm32"));
+
+/// The depth this build runs with when `configured` is set: none in the browser.
+#[must_use]
+pub const fn depth_here(configured: u32) -> u32 {
+    if AVAILABLE { configured } else { 0 }
+}
+
 /// Scratch state for the run-ahead cycle (reused buffers — no per-frame
 /// allocation in steady state).
 #[derive(Debug, Default)]

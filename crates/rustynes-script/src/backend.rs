@@ -167,6 +167,19 @@ pub trait VmBackend: Sized {
         Ok(())
     }
 
+    /// v3.8.2 — both for one frame's events, in one instruction budget; see
+    /// `ScriptEngine::fire_tas_events`.
+    ///
+    /// # Errors
+    /// Returns the first [`ScriptError`] raised.
+    fn fire_tas_events(
+        &self,
+        _invalidated: Option<usize>,
+        _loaded: &[usize],
+    ) -> Result<(), ScriptError> {
+        Ok(())
+    }
+
     /// B3 — `true` if any `tastudio.onqueryitem*` callback is registered, so the
     /// host knows to call [`VmBackend::query_tas_cell`] while painting the grid.
     fn needs_tas_cell_query(&self) -> bool {

@@ -480,7 +480,7 @@ impl NsfExpansion {
     /// cartridge 5B path does not. The whole point of `nsf_expansion` is that
     /// an NSF tune sounds bit-for-bit like the cartridge, so the clamp had to
     /// go with the widening rather than silently diverge the two paths.
-    pub(crate) fn mix(&self) -> i32 {
+    pub(crate) fn mix(&mut self) -> i32 {
         let mut sum: i32 = 0;
         if let Some(c) = self.vrc6.as_ref() {
             sum += i32::from(c.mix());
@@ -494,7 +494,7 @@ impl NsfExpansion {
         if let Some(c) = self.mmc5.as_ref() {
             sum += i32::from(c.mix());
         }
-        if let Some(c) = self.n163.as_ref() {
+        if let Some(c) = self.n163.as_mut() {
             sum += i32::from(c.mix());
         }
         if let Some(c) = self.s5b.as_ref() {

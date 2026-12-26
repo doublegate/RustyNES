@@ -457,9 +457,10 @@ end)
 
 ### `tastudio` analysis-canvas callbacks (B2)
 
-Annotate the piano-roll grid programmatically. The cell-query callbacks are
-**pure overlay** — they return a colour / text / icon the host paints, and can
-never mutate state. The event callbacks are observational.
+The event callbacks are observational: they are told what happened. The cell-query
+callbacks are meant to annotate the piano roll, as **pure overlay** that can never
+mutate state. **The desktop does not ask them yet**, so nothing they return is drawn
+(`T-LUA-TAS-CELLS`).
 
 | Call | Effect |
 |---|---|
@@ -467,8 +468,16 @@ never mutate state. The event callbacks are observational.
 | `tastudio:onqueryitemtext(fn)` | `fn(frame, column)` returns replacement cell text, or `nil`. |
 | `tastudio:onqueryitemicon(fn)` | `fn(frame, column)` returns an icon key, or `nil`. |
 | `tastudio:clearIconCache()` | Ask the host to drop its cached cell icons. |
-| `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is meant to fire when an edit invalidates the greenzone. The desktop does not fire it yet (`T-LUA-TAS-EVENTS`). |
-| `tastudio:onbranchload(fn)` | `fn(index)` is meant to fire when a branch loads. The desktop does not fire it yet (`T-LUA-TAS-EVENTS`). |
+| `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is called when an edit, a merge, a branch load or a project load makes a cached state stale. `firstFrame` is the frame after the edit: from there on, states are run again. Several edits at once are one call, with the earliest. |
+| `tastudio:onbranchload(fn)` | `fn(index)` is called for each branch loaded, by the player or a script, with the number `tastudio:getbranches()` gives it. |
+
+Both are called when the window is next redrawn, also while the game is paused, after the
+script's own callbacks and the `tastudio` commands they queued: a branch a frame callback
+loads is told in the same pass, and the queries show the editor as it is by then. The
+events of one pass share one instruction budget, however many there are. A callback that
+raises an error does not keep the others from being called; running out of the budget ends
+the pass, and what was not told by then is not told later. (v3.8.2; they were never called
+before.)
 
 ### Full Lua parity (B3, Mesen2)
 

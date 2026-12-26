@@ -539,21 +539,32 @@ Saying so is better than implying coverage that is not there.
 ### Recording, and the run-ahead interaction
 
 `MovieRecorder::enable_attestation()` arms it; `attest_frame()` folds in each
-completed frame. The frontend arms it automatically when recording starts —
-**unless run-ahead is on**, in which case it says so and records a plain movie.
+completed frame. The frontend arms it whenever a recording starts, whatever run-ahead
+is set to: while a movie records, no frame runs ahead (`EmuCore::effective_run_ahead`).
+From v2.3.2 to v3.8.1 it was armed only with run-ahead set to 0. The default is 1, so a
+recording made with the shipped settings had no attestation, and only the terminal said
+so.
 
 Run-ahead presents the frame *N* ahead of the persistent timeline, while a
 verification replay has no run-ahead and re-derives persistent frames. Attesting
 the presented image would record a hash nobody can reproduce. `emu.rs` therefore
-folds in frames only on the non-run-ahead path, and if run-ahead is toggled on
-mid-recording the attestation's frame count falls short of the input stream's —
-which `Movie::deserialize` detects and drops the tail for. The failure mode is
+folds in frames only on the non-run-ahead path. Should a frame ever run ahead inside a
+recording, the attestation's frame count falls short of the input stream's, which `Movie::deserialize` detects and drops the tail for. The failure mode is
 "no attestation", never "a wrong one".
 
 A successful **rewind during recording** also drops the attestation: a rewind
 restores an earlier state while the input log keeps its full prefix, so the frame
 counts stay self-consistent and `Movie::verify` would report `Mismatch` on an
-honest recording. "Not attested" is the truthful outcome.
+honest recording. "Not attested" is the truthful outcome. A **Reset**, a **Power Cycle**
+and a **loaded state** drop it for the same reason (v3.8.2): a movie holds none of them.
+The recording goes on, and when it is saved the status line says that it has no replay
+check, and why. In a browser with a "Save as" dialog it says so once the file is written,
+and says when it was not.
+
+The canvas-only browser build (`wasm-canvas`, not the one published) does neither. It has
+no status line, and its frame loop folds no frames. The attestation it writes covers none,
+so `Movie::deserialize` drops it from every recording that has a frame, loaded state or not;
+only an empty one keeps it, where it is true.
 
 Two other paths deliberately produce no attestation: a **history-viewer export**
 (the rewind ring stores state, not the per-frame video an attestation hashes) and

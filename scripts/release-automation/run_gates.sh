@@ -104,6 +104,9 @@ gate clippy-wasm-canvas cargo clippy -p rustynes-frontend --target wasm32-unknow
 gate clippy-wasm-browser-cheevos cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --features browser-cheevos --lib --bins -- -D warnings
 gate rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 gate rustdoc-cosim env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --manifest-path "$cosim"
+# The fuzz targets run on nightly (CI's `fuzz` job), but they compile on the pinned
+# toolchain, and a changed signature breaks them there first (v3.8.2).
+gate check-fuzz cargo check --manifest-path fuzz/Cargo.toml
 gate no-std cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-features
 # The iOS FFI is `#[cfg(target_os = "ios")]`, so no cargo invocation above
 # compiles it; this script type-checks it on the host against a stub renderer.

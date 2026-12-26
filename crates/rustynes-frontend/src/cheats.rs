@@ -34,8 +34,6 @@
 //! in-memory editing (in the cheat panel) still works.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::fs;
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -113,7 +111,7 @@ pub struct Cheats {
 #[must_use]
 pub fn load(data_dir: &Path, rom_sha256: &[u8; 32]) -> Cheats {
     let path = cheat_path(data_dir, rom_sha256);
-    let bytes = match fs::read_to_string(&path) {
+    let bytes = match crate::bounded_read::read_to_string(&path) {
         Ok(b) => b,
         Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => return Cheats::default(),
         Err(e) => {
@@ -164,8 +162,9 @@ pub fn save(
     let path = cheat_path(data_dir, rom_sha256);
     // v3.8.2 — a file that is there and did not parse read as an empty list. It is
     // the player's: set it aside before a new one takes its place, and if that
-    // fails, leave it.
-    match fs::read(&path) {
+    // fails, leave it. The same goes for something too large to be a cheat list,
+    // which is not read, and for something that is not a file.
+    match crate::bounded_read::read(&path) {
         Ok(old) => {
             let parses =
                 core::str::from_utf8(&old).is_ok_and(|t| toml::from_str::<CheatFile>(t).is_ok());
@@ -198,6 +197,7 @@ pub fn save(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::TempDir;
 
     const fn h(byte: u8) -> [u8; 32] {
@@ -235,6 +235,24 @@ mod tests {
         // The file and the two copies.
         let there = fs::read_dir(Path::new(&aside).parent().unwrap()).unwrap();
         assert_eq!(there.count(), 3);
+    }
+
+    /// What stands in the list's place and cannot be one is neither read whole nor
+    /// written over: 64 MiB is the most any file of the player's is read for.
+    #[cfg(unix)]
+    #[test]
+    fn something_too_large_to_be_a_list_is_left_alone() {
+        let tmp = TempDir::new().unwrap();
+        let path = cheat_path(tmp.path(), &h(0x08));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let size = crate::bounded_read::MAX_USER_FILE + 1;
+        fs::File::create(&path).unwrap().set_len(size).unwrap(); // takes no disk space
+        assert_eq!(load(tmp.path(), &h(0x08)).genie, [] as [CheatEntry; 0]);
+        let refused = save(tmp.path(), &h(0x08), &[], &[]).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData, "{refused}");
+        assert_eq!(fs::metadata(&path).unwrap().len(), size);
+        let there = fs::read_dir(path.parent().unwrap()).unwrap();
+        assert_eq!(there.count(), 1, "no copy of it either");
     }
 
     #[test]

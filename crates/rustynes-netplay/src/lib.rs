@@ -33,8 +33,8 @@
 //!   datagrams without panicking, caps per-poll work).
 //! - [`NetplayConnection`] — a direct host/join connection layer: the
 //!   [`NetMessage::Sync`] handshake (with [`ConnectionState`] +
-//!   [`DisconnectReason`] for rom-mismatch / timeout), and ping/RTT +
-//!   frame-advantage measurement for Stage 3's time-sync. All wall-clock use
+//!   [`DisconnectReason`] for rom-mismatch / timeout), and a liveness grade
+//!   ([`PeerLink`]). All wall-clock use
 //!   ([`std::time::Instant`]) is confined here, on the host side — the
 //!   [`RollbackSession`] stays seeded + deterministic.
 //!

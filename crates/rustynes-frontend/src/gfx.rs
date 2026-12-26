@@ -454,6 +454,9 @@ pub struct Gfx {
     /// framebuffer. Lazily (re)built when the HD buffer dimensions change.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     hd: Option<DynBlit>,
+    /// v3.8.2 (S3.12) — which of the compositor's pictures that texture holds.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    hd_holds: Option<u64>,
     /// v2.1.2 F2.1 — the Vs. `DualSystem` two-screen blit texture (the composed
     /// 512x240 side-by-side or 256x480 stacked image), through the same
     /// nearest-sampling pipeline. Always-on (not `hd-pack`-gated); lazily
@@ -870,6 +873,8 @@ impl Gfx {
             overscan: crate::config::Overscan::default(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             hd: None,
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            hd_holds: None,
             dual_blit: None,
         })
     }
@@ -1438,11 +1443,14 @@ impl Gfx {
     /// post-process filter chain (the compositor already produced final RGBA);
     /// it exists only while a pack is loaded, so the default presentation is
     /// byte-identical.
+    ///
+    /// `picture` numbers the buffer's content: a redraw of the picture the texture
+    /// holds uploads nothing (v3.8.2). At 4x a picture is 3.75 MiB.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     #[allow(clippy::needless_pass_by_ref_mut)]
     pub fn render_hd_with_overlay<F>(
         &mut self,
-        hd_rgba: &[u8],
+        (hd_rgba, picture): (&[u8], u64),
         hd_w: u32,
         hd_h: u32,
         overlay: F,
@@ -1474,7 +1482,8 @@ impl Gfx {
         let hd_ok = hd_rgba.len() == (hd_w * hd_h * 4) as usize;
         self.ensure_hd_blit(hd_w, hd_h);
         let hd = self.hd.as_ref().expect("ensure_hd_blit built it");
-        if hd_ok {
+        if hd_ok && self.hd_holds != Some(picture) {
+            self.hd_holds = Some(picture);
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &hd.texture,
@@ -1619,6 +1628,7 @@ impl Gfx {
                 },
             ],
         });
+        self.hd_holds = None;
         self.hd = Some(DynBlit {
             texture,
             bind_group,

@@ -49,6 +49,25 @@ pub fn snapshot(editor: &TasEditor) -> TasSnapshot {
     }
 }
 
+/// v3.8.2 (`T-LUA-TAS-EVENTS`) — tell the script what happened in the editor
+/// ([`TasEditor::take_events`]): a stale range first, then the branches loaded.
+///
+/// # Errors
+///
+/// The first thing a callback raised. The others are told all the same, unless the
+/// batch has used up a frame's instruction budget, which it shares.
+pub fn fire(
+    engine: &rustynes_script::ScriptEngine,
+    events: &super::TasEvents,
+) -> Result<(), rustynes_script::ScriptError> {
+    if *events == super::TasEvents::default() {
+        return Ok(());
+    }
+    // Scripts number branches from 1 (`TasCmd::LoadBranch`).
+    let loaded: Vec<usize> = events.loaded.iter().map(|index| index + 1).collect();
+    engine.fire_tas_events(events.invalidated, &loaded)
+}
+
 /// Apply a frame's queued commands to the editor, in order.
 ///
 /// Edits re-seek the editor so `nes` tracks the change, by the same
@@ -297,6 +316,67 @@ mod tests {
         engine.on_frame(nes).expect("the callback runs");
         apply(ed, nes, &engine.drain_tas_commands());
         engine.drain_log()
+    }
+
+    /// v3.8.2 (`T-LUA-TAS-EVENTS`) — a script hears of the edits that made cached
+    /// states stale and of the branches loaded, whoever made them: the piano roll's
+    /// calls on the editor here, and a script's own. An edit that made none stale is
+    /// no event, nor is the replay that builds them again.
+    #[test]
+    fn a_script_hears_of_stale_states_and_loaded_branches() {
+        let (mut nes, mut ed) = session();
+        ed.seek(&mut nes, 20);
+        ed.take_events();
+        let mut engine = ScriptEngine::new().expect("engine");
+        engine
+            .load(
+                "tastudio:ongreenzoneinvalidated(function(f) print('stale ' .. f) end) \
+                 tastudio:onbranchload(function(i) print('loaded ' .. i) end)",
+            )
+            .expect("load");
+        let said = |ed: &mut TasEditor| {
+            fire(&engine, &ed.take_events()).expect("the callbacks run");
+            engine.drain_log()
+        };
+        let b = FrameInput::new(Buttons::B, Buttons::empty());
+        assert_eq!(said(&mut ed), [""; 0]);
+        ed.set_input(18, b);
+        assert_eq!(said(&mut ed), [""; 0], "no state is kept after frame 18");
+        // States are kept at 0 and 16: two edits, one event, of the earlier, in
+        // whichever order they come.
+        for (input, frames) in [(b, [12, 9]), (FrameInput::default(), [9, 12])] {
+            for frame in frames {
+                ed.set_input(frame, input);
+            }
+            assert_eq!(said(&mut ed), ["stale 10"], "{frames:?}");
+            ed.set_input(5, input);
+            assert_eq!(said(&mut ed), [""; 0], "no state is left to go stale");
+            ed.seek(&mut nes, 20);
+            assert_eq!(said(&mut ed), [""; 0], "built again");
+        }
+        // Every other way to change the timeline tells it too.
+        let last = ed.len() - 1;
+        ed.insert_frame(8);
+        assert_eq!(said(&mut ed), ["stale 8"], "inserted");
+        ed.seek(&mut nes, 20);
+        ed.delete_frame(6);
+        assert_eq!(said(&mut ed), ["stale 6"], "deleted");
+        ed.seek(&mut nes, 20);
+        ed.create_branch(&mut nes);
+        ed.set_input(4, FrameInput::new(Buttons::START, Buttons::empty()));
+        ed.seek(&mut nes, 20);
+        said(&mut ed);
+        assert_eq!(ed.merge_timelines(Some(0), None, 0..=last), Some(1));
+        assert_eq!(said(&mut ed), ["stale 5"], "merged");
+        ed.seek(&mut nes, 20);
+        ed.set_input(3, b);
+        ed.seek(&mut nes, 20);
+        assert!(ed.load_branch(0, &mut nes));
+        let log = said(&mut ed);
+        assert_eq!(log, ["stale 1", "loaded 1"]);
+        ed.seek(&mut nes, 5);
+        run(&mut nes, &mut ed, "tastudio:loadbranch(1)");
+        assert!(said(&mut ed).contains(&"loaded 1".into()), "a script's own");
     }
 
     /// The ticket's gate: Lua adds, saves, removes, diffs and merges.

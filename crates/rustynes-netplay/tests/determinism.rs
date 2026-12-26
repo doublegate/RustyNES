@@ -528,8 +528,7 @@ fn rollback_stress_high_latency() {
 
     // The rollback window must exceed the link latency, else a peer would
     // stall waiting for confirmation it can't yet have — so widen it for the
-    // 8-frame link. (A real session sizes `max_rollback_frames` from the
-    // measured ping; Stage 2's Quality messages feed that.)
+    // 8-frame link.
     let cfg = SessionConfig {
         max_rollback_frames: 16,
         ..SessionConfig::default()

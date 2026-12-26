@@ -171,6 +171,10 @@ pub(super) struct Fm {
     /// total, so that what is heard with voices muted can be rebuilt exactly
     /// after a load (run-ahead loads a state every frame).
     parts: [[i32; 2]; 6],
+    /// v3.8.2 — what the registers said when last read, and the vibrato step they were
+    /// read at; `None` once a register was written. Not state: read again after a load.
+    voices: [[Voice; 4]; 6],
+    voices_at: Option<u8>,
     /// The vectors were recorded at the emulator's LFO speeds.
     #[cfg(test)]
     lfo_period: [u8; 8],
@@ -345,6 +349,16 @@ impl Registers<'_> {
 }
 
 impl Voice {
+    /// Before the registers are read.
+    const NONE: Self = Self {
+        step: 0,
+        rates: [0; 4],
+        sustain_level: 0,
+        total_level: 0,
+        tremolo: false,
+        ssg: 0,
+    };
+
     const fn ssg_enabled(&self) -> bool {
         self.ssg & 8 != 0
     }
@@ -470,6 +484,8 @@ impl Fm {
             lfo_divider: None,
             lfo_counter: 0,
             parts: [[0; 2]; 6],
+            voices: [[Voice::NONE; 4]; 6],
+            voices_at: None,
             #[cfg(test)]
             lfo_period: LFO_PERIOD,
         }
@@ -498,8 +514,14 @@ impl Fm {
         sum
     }
 
+    /// A register was written: read them again for the next sample.
+    pub(super) const fn registers_changed(&mut self) {
+        self.voices_at = None;
+    }
+
     /// Save or load; see the `state` module.
     pub(super) fn visit(&mut self, c: &mut impl Codec) -> Result<(), Ymf288StateError> {
+        self.registers_changed(); // a load brings its own
         for slot in self.slots.iter_mut().flatten() {
             c.u32("FM phase", &mut slot.phase, 0xF_FFFF)?;
             c.u16("FM envelope", &mut slot.envelope, MAX_ATTENUATION)?;
@@ -567,9 +589,13 @@ impl Fm {
             self.lfo_counter = 0;
         }
         let vibrato_step = self.lfo_counter >> 2;
-        let voices: [[Voice; 4]; 6] = core::array::from_fn(|channel| {
-            core::array::from_fn(|slot| registers.voice(channel, slot, vibrato_step))
-        });
+        if self.voices_at != Some(vibrato_step) {
+            self.voices_at = Some(vibrato_step);
+            self.voices = core::array::from_fn(|channel| {
+                core::array::from_fn(|slot| registers.voice(channel, slot, vibrato_step))
+            });
+        }
+        let voices = self.voices;
         self.finish_sample(&voices);
         self.parts = self.mix(&voices, registers);
         if lfo_on {

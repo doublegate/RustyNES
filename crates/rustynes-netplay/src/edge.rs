@@ -411,7 +411,9 @@ impl EdgeSpectator {
     }
 
     /// Run up to `max_frames` received frames at once (a viewer catching up
-    /// after joining mid-session), in either view. Returns how many ran.
+    /// after joining mid-session), in either view. Returns how many ran. Only the
+    /// last one's sound is left to play (v3.8.2): the others' was queued as well, at
+    /// several times the speed it can be heard.
     pub fn catch_up(&mut self, nes: &mut Nes, max_frames: u32) -> u32 {
         if !self.join(nes) {
             return 0;
@@ -419,12 +421,16 @@ impl EdgeSpectator {
         let mut ran = 0;
         while ran < max_frames && self.run_one(nes) {
             ran += 1;
+            if ran < max_frames && self.behind() > 0 {
+                discard_sound(nes);
+            }
         }
         ran
     }
 
     /// Put the machine at the state entering `frame`, from the nearest
-    /// keyframe at or before it, and pause there.
+    /// keyframe at or before it, and pause there. The frames it runs on the way have
+    /// been heard, or skipped, so their sound is thrown away.
     ///
     /// # Errors
     ///
@@ -448,7 +454,9 @@ impl EdgeSpectator {
         nes.restore_quiet(state)
             .map_err(|e| SeekError::Restore(e.to_string()))?;
         self.shown = at;
-        while self.shown < frame && self.run_one(nes) {}
+        while self.shown < frame && self.run_one(nes) {
+            discard_sound(nes);
+        }
         self.view = View::Paused;
         Ok(())
     }
@@ -471,6 +479,12 @@ impl EdgeSpectator {
         nes.snapshot_core_into(&mut snap);
         checkpoint_messages(self.shown, &snap)
     }
+}
+
+/// Throw away the sound `nes` has queued.
+fn discard_sound(nes: &mut Nes) {
+    let mut unheard = [0.0; 1024];
+    while nes.drain_audio_into(&mut unheard) == unheard.len() {}
 }
 
 /// `snapshot` (the machine entering `frame`) as [`NetMessage::StateCheckpoint`]

@@ -1061,7 +1061,7 @@ impl Mapper for NsfMapper {
     }
 
     fn mix_audio(&mut self) -> i32 {
-        self.exp_audio.as_ref().map_or(0, NsfExpansion::mix)
+        self.exp_audio.as_mut().map_or(0, NsfExpansion::mix)
     }
 
     fn ppu_read(&mut self, _addr: u16) -> u8 {

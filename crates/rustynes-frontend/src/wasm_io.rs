@@ -153,6 +153,17 @@ pub fn fs_access_supported() -> bool {
     })
 }
 
+/// How [`save_file_with_fallback`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveOutcome {
+    /// The file is written, or handed to the browser as a download.
+    Saved,
+    /// The player closed the dialog.
+    Cancelled,
+    /// There was a file to write, and it could not be.
+    Failed,
+}
+
 /// Save `bytes` to a user-chosen file, preferring the File System Access API.
 ///
 /// v1.7.0 "Forge" beta.5 Workstream H6. Drives `showSaveFilePicker` →
@@ -169,6 +180,9 @@ pub fn fs_access_supported() -> bool {
 /// the file-type filter (e.g. `"NES save state"` + `(".rns", "application/octet-stream")`).
 /// MUST be called from a user-gesture handler (the picker requires it).
 ///
+/// `done` is told how it ended, when it has (v3.8.2). The browser does not say what became
+/// of a download, so that counts as saved.
+///
 /// Takes ownership of `bytes` (the async picker task needs an owned buffer);
 /// callers that already hold a `Vec<u8>` (e.g. `movie.serialize()`) move it in
 /// without an extra copy.
@@ -183,9 +197,11 @@ pub fn save_file_with_fallback(
     accept_ext: &str,
     accept_mime: &str,
     bytes: Vec<u8>,
+    done: impl FnOnce(SaveOutcome) + 'static,
 ) {
     if !fs_access_supported() {
         download_bytes(suggested_name, &bytes);
+        done(SaveOutcome::Saved);
         return;
     }
     // Drive the async picker on the microtask queue. On ANY failure (including
@@ -200,8 +216,16 @@ pub fn save_file_with_fallback(
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = save_via_fs_access(&name, &desc, &ext, &mime, &data).await {
             log(&format!("File System Access save failed/cancelled: {e:?}"));
+            // What the picker rejects with when it is closed without a choice.
+            let name = js_sys::Reflect::get(&e, &JsValue::from_str("name")).ok();
+            done(if name.is_some_and(|n| n == "AbortError") {
+                SaveOutcome::Cancelled
+            } else {
+                SaveOutcome::Failed
+            });
         } else {
             log(&format!("saved {name} ({} bytes) to disk", data.len()));
+            done(SaveOutcome::Saved);
         }
     });
 }

@@ -192,7 +192,8 @@ cartridge (PR #385 review).
 
 The panel's one button is **Measure now**; a result with a recommendation
 carries an **Apply N** button beside it. The window also says which run-ahead
-depth is in use now.
+depth is in use now. In the browser, which has no run-ahead, it says that instead and
+recommends no depth (v3.8.2).
 
 ### Remembered across sessions
 
