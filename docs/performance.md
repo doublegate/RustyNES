@@ -181,6 +181,7 @@ noted; its text is left as recorded.
 | v3.8.2 | [v3.8.2 S3.9 — HD packs: one picture for each frame, and a third of its cost (instruction counts)](#v382-s39-hd-packs-one-picture-for-each-frame) | adopted | a composite -70%, with a content condition -74%; no composite for a redraw with nothing new | counts, not time |
 | v3.8.2 | [v3.8.2 S3.10 — the EPSM reads its registers when they change (instruction counts)](#v382-s310-the-epsm-reads-its-registers-when-they-change) | adopted | a frame of an EPSM game -18.6%, output identical | counts, not time |
 | v3.8.2 | [v3.8.2 S3.11 — the browser frame, without what the desktop stopped doing (instruction counts)](#v382-s311-the-browser-frame) | adopted | 0.30 M instructions and two buffers a frame | too small to see in a browser at load 9-12 |
+| v3.8.2 | [v3.8.2 S3.12 — where the shipped program spends its frame (a profile, and what followed)](#v382-s312-where-the-shipped-program-spends-its-frame) | finding, two adopted | the core is 99.8% or more of a turn; Namco 163 -2.5%; an HD picture is uploaded once | counts, not time |
 | — | [Performance-pass optimization landings (core micro-opts)](#performance-pass-optimization-landings-core-micro-opts) | adopted | — |  |
 
 ## Targets
@@ -3019,6 +3020,45 @@ here: three interleaved rounds of `web_demo_bench.py` in Chrome 159, headless, l
 12, gave a renderer CPU per frame of 18.5, 14.8, 12.8 ms before and 13.6, 16.2, 14.5 ms
 after. **No speed-up in a browser is claimed.** An earlier profile of the demo had the
 view at 0.30% of Chrome's main thread and 0.53% of Firefox's, which agrees.
+
+<a id="v382-s312-where-the-shipped-program-spends-its-frame"></a>
+
+### v3.8.2 S3.12 — where the shipped program spends its frame
+
+`perf record -e instructions:u` over the `frame_turn` bench (`--features full`: a turn of
+the emulation thread with everything the program does in it) and over `epsm_cost_probe`
+with one ROM for each board. Shares of instructions, on one machine, whose Cargo settings
+build for its own processor. They say where the work is, not where the time goes.
+
+| A turn | the bus and the APU in it | `emit_pixel` | sprites and OAM | CPU | the rest of the core | outside the core |
+| --- | --- | --- | --- | --- | --- | --- |
+| plain | 50% | 17% | 12% | 13% | 8% | 0.1% |
+| run-ahead 1 | 50% | 18% | 12% | 12% | 9% | 0.1% |
+| a race (both consoles) | 50% | 19% | 11% | 13% | 8% | 0.2% |
+
+Boards, as a share of their game's frame: Namco 163 6.0%, Sunsoft 5B 3.8%, VRC7 3.6%,
+MMC5 3.2%. The EPSM is S3.10. **Not profiled: the FDS**, whose BIOS is not in the
+repository.
+
+So the frontend has nothing left worth a change in an ordinary turn, and the core's loops
+are the ones v2.3.1 to v3.8.1 went through. v3.8.1 found there that instruction counts do
+not predict time, and this machine was too busy to take any, so **no change to those
+loops is proposed here**. What was found beside them:
+
+- **Adopted: the Namco 163's mix is kept until the sound RAM changes.** It was added up,
+  with a division for each channel, on every CPU cycle; a channel steps on one in 15.
+  `db_n163.nes`: 34.69 M to 33.81 M instructions a frame (-2.5%), and
+  `test_n163_longwave.nes` the same. The sound and the final state hash the same at 100
+  and 700 frames. The saving grows with the number of channels a game uses; no ROM with
+  eight was measured.
+- **Adopted: an HD pack's picture goes to the graphics card once.** Each redraw uploaded
+  it again, 3.75 MiB at 4x, so twice a frame at 120 Hz and without end in a paused game.
+  The texture remembers the number of the picture it holds.
+- **Left: the Sunsoft 5B.** The same idea fits it, and another branch of v3.8.2 is
+  changing that unit's timing.
+- **Left, to be timed: the EPSM's clock.** `EpsmPort::cycle` divides two 64-bit numbers
+  on every CPU cycle to get a quotient below 6. Subtracting instead costs more
+  instructions and probably less time, which a count cannot show.
 
 ### v3.8.2: a speed gate that timed where the code lay (decision: both builds are aligned)
 

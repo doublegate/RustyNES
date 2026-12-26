@@ -2990,10 +2990,7 @@ impl App {
             return Some(comp.dimensions());
         }
         (shown.new, shown.drawn) = (false, Some(shown.frame));
-        #[cfg(test)]
-        {
-            shown.pictures += 1;
-        }
+        shown.pictures += 1;
         #[allow(clippy::cast_possible_truncation)] // it counts round, as the pack's own did
         comp.set_frame_number(shown.frame as u32);
         comp.set_frame_scroll(scroll.0, scroll.1);
@@ -3008,7 +3005,7 @@ impl App {
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     fn drop_hd_pack(&mut self) {
         self.hd_compositor = None;
-        self.hd_shown = HdShown::default();
+        self.hd_shown.forget();
         self.present_hd_tiles.clear();
         self.present_chr_snapshot.clear();
         {
@@ -3124,7 +3121,7 @@ impl App {
                 );
             }
             self.hd_compositor = Some(comp);
-            self.hd_shown = HdShown::default();
+            self.hd_shown.forget();
             self.sync_hd_capture();
             let audio_note = if track_count > 0 {
                 format!(", {track_count} audio tracks")
@@ -13546,9 +13543,12 @@ impl ApplicationHandler<AppEvent> for App {
                     // (byte-identical to before).
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let render_result = match (hd_dims, hd_frame) {
-                        (Some((w, h)), Some(frame)) => {
-                            gfx.render_hd_with_overlay(frame, w, h, overlay)
-                        }
+                        (Some((w, h)), Some(frame)) => gfx.render_hd_with_overlay(
+                            (frame, self.hd_shown.pictures),
+                            w,
+                            h,
+                            overlay,
+                        ),
                         _ => gfx.render_with_overlay(
                             &self.present_staging,
                             index_arg,
@@ -13880,9 +13880,12 @@ impl ApplicationHandler<AppEvent> for App {
                         gfx.render_dual(&self.present_dual, dw, dh, overlay)
                     } else {
                         match (hd_dims, hd_frame) {
-                            (Some((w, h)), Some(frame)) => {
-                                gfx.render_hd_with_overlay(frame, w, h, overlay)
-                            }
+                            (Some((w, h)), Some(frame)) => gfx.render_hd_with_overlay(
+                                (frame, self.hd_shown.pictures),
+                                w,
+                                h,
+                                overlay,
+                            ),
                             _ => gfx.render_with_overlay(
                                 &self.present_staging,
                                 index_arg,
@@ -14591,9 +14594,22 @@ struct HdShown {
     new: bool,
     /// The frame it was drawn for, if there is one.
     drawn: Option<u64>,
-    /// How many were drawn.
-    #[cfg(test)]
-    pictures: u32,
+    /// How many were drawn, by any pack since the program started: the number of the
+    /// picture there is ([`Gfx::render_hd_with_overlay`]).
+    pictures: u64,
+}
+
+#[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+impl HdShown {
+    /// Nothing is captured or drawn. The count goes on, so that no two pictures have
+    /// one number.
+    fn forget(&mut self) {
+        let pictures = self.pictures;
+        *self = Self {
+            pictures,
+            ..Self::default()
+        };
+    }
 }
 
 /// v3.8.2 (S4.14) — what the player reads when a recording has been written:
@@ -15373,6 +15389,11 @@ mod tests {
         hd_redraw(&mut app);
         let shown = app.hd_compositor.as_ref().expect("loaded").frame();
         assert_eq!(shown[0], app.present_staging[0]);
+        // Another pack's first picture does not take an old one's number.
+        let drawn = app.hd_shown.pictures;
+        assert!(app.load_hd_pack_from_path(dir.path()));
+        hd_redraw(&mut app);
+        assert_eq!(app.hd_shown.pictures, drawn + 1);
     }
 
     /// v3.8.2 (S4.4) — the HD-Pack Builder from end to end: capture a game's tile,
