@@ -113,9 +113,18 @@ impl StackFollower {
             // Only if `S` moved: the opcode may have been read from another bank than
             // the one it ran in.
             0x9B | 0xBB if before != after => self.sp = self.loaded(after, idle, None),
+            // `S` says that something else ran: a bank switch put these opcodes where
+            // another one was. What that did to X and A is unknown.
+            0xBA | 0x9A => {
+                self.sp += i32::from(after.wrapping_sub(before).cast_signed());
+                self.x = None;
+                self.a = None;
+                return;
+            }
             opcode => {
-                // RTS and RTI of the call that is open (the module docs).
-                if matches!(opcode, 0x60 | 0x40)
+                // RTS and RTI of the call that is open (the module docs), which pull
+                // two bytes and three; anything else ran from another bank.
+                if matches!((opcode, after.wrapping_sub(before)), (0x60, 2) | (0x40, 3))
                     && let Some(began) = open
                     && (self.sp - began).rem_euclid(0x100) == 0
                 {
@@ -264,8 +273,8 @@ mod tests {
                     0xA2 => self.x = operand,
                     0xA9 => self.a = operand,
                     0x48 => self.s = s.wrapping_sub(1),
-                    // Two bytes are enough to tell them apart from nothing.
-                    0x60 | 0x40 => self.s = s.wrapping_add(2),
+                    0x60 => self.s = s.wrapping_add(2),
+                    0x40 => self.s = s.wrapping_add(3),
                     0x38 | 0x18 => {}
                     _ => unreachable!("{opcode:02X}"),
                 }
@@ -346,12 +355,12 @@ mod tests {
     fn a_return_ends_the_call_whatever_the_depth_was_taken_for() {
         const PHA: (u8, u8) = (0x48, 0);
         for s in [0xFDu8, 0x02] {
-            for (back, op) in [(0x60, "RTS"), (0x40, "RTI")] {
+            for (back, op, pulls) in [(0x60, "RTS", 2), (0x40, "RTI", 3)] {
                 let mut c = Cpu::at(s);
                 c.run(&[PHA, PHA, PHA, PHA]);
                 c.run(&[TSX, TXA, (0x38, 0), (0xE9, 0xFC), TAX, TXS]);
                 assert_eq!(c.s, s, "fixture: the four bytes are back");
-                assert_eq!(c.run(&[(back, 0)]), c.open + 2, "{op} from {s:02X}");
+                assert_eq!(c.run(&[(back, 0)]), c.open + pulls, "{op} from {s:02X}");
             }
         }
         // Not where `S` is another: that is a call nobody recorded.
@@ -391,5 +400,46 @@ mod tests {
         assert_eq!(f.sp(), 1);
         f.resync(0xFE);
         assert_eq!(f.sp(), -2);
+    }
+
+    /// An opcode may be read from another bank than the one the instruction ran in, and
+    /// `S` shows it: `TSX` leaves it alone, `TXS` sets it to X, `RTS` and `RTI` pull two
+    /// bytes and three. A step that does not fit moves the depth by what `S` did and
+    /// says nothing else: no place is kept for X or A, and no call returns.
+    #[test]
+    fn an_opcode_that_did_not_run_says_nothing() {
+        let step = |opcode, s| StackStep {
+            opcode,
+            interrupt: false,
+            s,
+            a: (0, 0),
+            x: 0x55,
+        };
+        for opcode in [0xBA, 0x9A] {
+            let mut f = StackFollower::new(0x80);
+            f.x = Some(0x80);
+            f.a = Some(0x80);
+            f.step(step(opcode, (0x80, 0x7F)), Some(0x80));
+            assert_eq!((f.sp(), f.x, f.a), (0x7F, None, None), "{opcode:02X}");
+        }
+        // A call open a page away from what was followed: only its own return joins them.
+        for (opcode, moved, returns) in [
+            (0x60, 2, true),
+            (0x60, 3, false),
+            (0x60, 0, false),
+            (0x40, 3, true),
+            (0x40, 2, false),
+            (0x40, 0xFF, false),
+        ] {
+            let mut f = StackFollower::new(0x80);
+            let after = 0x80_u8.wrapping_add(moved);
+            f.step(step(opcode, (0x80, after)), Some(0x80 - 0x100));
+            let page = if returns { -0x100 } else { 0 };
+            assert_eq!(
+                f.sp(),
+                i32::from(after) + page,
+                "{opcode:02X} moved {moved}"
+            );
+        }
     }
 }

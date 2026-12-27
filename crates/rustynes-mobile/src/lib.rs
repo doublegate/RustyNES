@@ -4054,6 +4054,9 @@ fn settle_player(g: &mut Inner) {
 fn next_session_identity(g: &mut Inner) -> rustynes_netplay::SessionIdentity {
     g.netplay = None;
     g.netplay_error = None;
+    g.netplay_last_stalled = false;
+    g.netplay_relayed = false;
+    g.netplay_ended = None;
     settle_player(g);
     rustynes_netplay::SessionIdentity::of(&g.nes)
 }
@@ -6519,16 +6522,10 @@ mod tests {
         check(&ctrl, "load_rom");
     }
 
-    /// v3.7.1 (`T-MOBILE-FORENSICS-DEADLINE`): a session that ended in a
-    /// desync with forensics on, whose peer never answers, is released once
-    /// `FORENSICS_DEADLINE` passes: `np_forensics` returns the no-state text
-    /// once, the ended session is gone, and its UDP socket with it (the port
-    /// binds again). Before, the bridge held all of it until `np_leave`. A real
-    /// desync is not reachable on one core, so the test makes the move
-    /// `np_advance_frame` makes on one, then backdates its end.
-    #[test]
-    fn an_ended_desync_session_is_released_at_the_forensics_deadline() {
-        use std::net::{Ipv4Addr, UdpSocket};
+    /// A host whose two-player session has just ended on a desync, with its evidence
+    /// still awaited, and the port it had.
+    fn host_of_a_desynced_session() -> (Arc<NesController>, u16) {
+        use std::net::Ipv4Addr;
 
         let host = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("host load");
         let join = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("join load");
@@ -6561,6 +6558,42 @@ mod tests {
             // Within the deadline: kept, nothing to report yet.
             g.netplay_ended = Some((session, std::time::Instant::now()));
         }
+        (host, host_port)
+    }
+
+    /// A new session starts from nothing: what the one before left for the status line
+    /// and its ended session are gone even when the new one cannot start.
+    #[test]
+    fn a_session_that_cannot_start_shows_nothing_of_the_one_before() {
+        use std::net::{Ipv4Addr, UdpSocket};
+
+        let (host, _) = host_of_a_desynced_session();
+        {
+            let mut g = host.lock();
+            g.netplay_last_stalled = true;
+            g.netplay_relayed = true;
+        }
+        let taken = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        host.np_host(taken.local_addr().unwrap().port(), 2)
+            .expect_err("the port is taken");
+        assert!(host.lock().netplay.is_none());
+        assert!(!host.lock().netplay_last_stalled);
+        assert!(!host.lock().netplay_relayed);
+        assert!(host.lock().netplay_ended.is_none());
+    }
+
+    /// v3.7.1 (`T-MOBILE-FORENSICS-DEADLINE`): a session that ended in a
+    /// desync with forensics on, whose peer never answers, is released once
+    /// `FORENSICS_DEADLINE` passes: `np_forensics` returns the no-state text
+    /// once, the ended session is gone, and its UDP socket with it (the port
+    /// binds again). Before, the bridge held all of it until `np_leave`. A real
+    /// desync is not reachable on one core, so the test makes the move
+    /// `np_advance_frame` makes on one, then backdates its end.
+    #[test]
+    fn an_ended_desync_session_is_released_at_the_forensics_deadline() {
+        use std::net::{Ipv4Addr, UdpSocket};
+
+        let (host, host_port) = host_of_a_desynced_session();
         assert_eq!(host.np_forensics(), None, "within the deadline");
         assert!(
             host.lock().netplay_ended.is_some(),

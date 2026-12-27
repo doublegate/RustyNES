@@ -94,8 +94,7 @@ final class AppModel: ObservableObject {
 
     /// v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — the late 2A03's repeated sample fetch and the
     /// MMC5A, both off by default as on the desktop. Hardware options: a movie or a
-    /// netplay session keeps its own until it ends (the bridge holds it). Not compiled
-    /// on this machine; CI's Simulator build compiles it.
+    /// netplay session keeps its own until it ends (the bridge holds it).
     @Published var late2A03: Bool = UserDefaults.standard.bool(forKey: "late2a03") {
         didSet {
             UserDefaults.standard.set(late2A03, forKey: "late2a03")

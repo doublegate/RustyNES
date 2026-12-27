@@ -463,6 +463,22 @@ impl MeshHost {
         room
     }
 
+    /// How many copies of a refusal go to `from`. A host nobody has joined (`alone`)
+    /// ends with it and cannot answer again, so it makes up for a lost datagram
+    /// beforehand, as the two-player host does. One that goes on gathering answers the
+    /// joiner's next `Sync`.
+    fn refusal_copies(
+        answered: &mut Vec<(SocketAddr, u8)>,
+        from: SocketAddr,
+        alone: bool,
+    ) -> usize {
+        match (Self::may_answer(answered, from), alone) {
+            (false, _) => 0,
+            (true, true) => crate::connection::REFUSAL_COPIES,
+            (true, false) => 1,
+        }
+    }
+
     /// Default time to wait for all joiners.
     const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
     /// Re-broadcast the roster this many times (loss tolerance).
@@ -657,10 +673,11 @@ impl MeshHost {
                         // joiner's own protocol, since it ignores a newer
                         // one's magic; one older than protocol 6 knows no
                         // epoch and is not answered.
-                        if let Some(answer) = NetMessage::refusal(magic, self.identity)
-                            && Self::may_answer(&mut self.answered, from)
-                        {
-                            let _ = socket.send_to(&answer, from);
+                        if let Some(answer) = NetMessage::refusal(magic, self.identity) {
+                            let alone = self.joiners.is_empty();
+                            for _ in 0..Self::refusal_copies(&mut self.answered, from, alone) {
+                                let _ = socket.send_to(&answer, from);
+                            }
                         }
                         // v3.4.0 (Antigravity on #613): a refusal ends the
                         // gathering only while nobody is adopted. After that
@@ -1443,6 +1460,57 @@ mod tests {
             }
             assert!(last > 0, "{magic:08X}: fixture: a refusal was answered");
             assert!(last < 30, "{magic:08X}: still answering in round {last}");
+        }
+    }
+
+    /// A host nobody has joined ends with its refusal, so it sends the copies a
+    /// two-player host sends. One that goes on gathering is asked again, and sends one.
+    #[test]
+    fn only_a_host_that_ends_repeats_its_refusal() {
+        let ours = SessionIdentity::new([0x11u8; 32], [1; 32]);
+        let sync = |epoch| {
+            NetMessage::Sync {
+                magic: NetMessage::SYNC_MAGIC,
+                identity: SessionIdentity { epoch, ..ours },
+                key_share: [7; KEY_SHARE_LEN],
+            }
+            .to_bytes()
+        };
+        for (joined, answers) in [(false, crate::connection::REFUSAL_COPIES), (true, 1)] {
+            let probe = UdpSocket::bind(loopback()).unwrap();
+            let port = probe.local_addr().unwrap();
+            drop(probe);
+            let mut host = MeshHost::bind(port, port, 3, ours).unwrap();
+            let friend = UdpSocket::bind(loopback()).unwrap();
+            if joined {
+                friend.send_to(&sync(ours.epoch), port).unwrap();
+                for _ in 0..500 {
+                    host.pump().unwrap();
+                    if !host.joiners.is_empty() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(host.joiners.len(), 1);
+            }
+            let refused = UdpSocket::bind(loopback()).unwrap();
+            refused.send_to(&sync(ours.epoch - 1), port).unwrap();
+            let mut ended = false;
+            for _ in 0..500 {
+                ended = host.pump().is_err();
+                if ended || host.refusal.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(ended, !joined);
+            // Everything was sent before `pump` came back, over the loopback.
+            refused
+                .set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            let mut buf = [0u8; 256];
+            let heard = std::iter::from_fn(|| refused.recv_from(&mut buf).ok()).count();
+            assert_eq!(heard, answers, "a joiner is there: {joined}");
         }
     }
 

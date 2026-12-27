@@ -73,7 +73,7 @@ const MAX_DATAGRAMS_PER_POLL: usize = 1024;
 const HANDSHAKE_REPLY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// How many copies of its one refusal a connection sends ([`NetMessage::refusal`]).
-const REFUSAL_COPIES: usize = 3;
+pub(crate) const REFUSAL_COPIES: usize = 3;
 
 /// v3.4.0 (protocol 9, ADR 0046) — `true` if `a` and `b` name the same peer,
 /// treating an IPv4 address and its IPv4-mapped IPv6 form as one (a dual-stack
