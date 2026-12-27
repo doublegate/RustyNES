@@ -21,6 +21,12 @@
 //! 4. A value `TSX` read earlier, kept in memory since: that place.
 //! 5. Anything else was worked out from the stack: the nearest place.
 //!
+//! An amount computed with `ADC` or `SBC` can be read two ways, a page apart, and the
+//! rule for it (`StackFollower::follow_registers`) can be wrong. The return puts that
+//! right: the stack is one page, so an `RTS` or `RTI` executed where `S` is what it was
+//! when the innermost call began reads that call's own return address. Whatever depth
+//! was followed until then, it is that call that returns.
+//!
 //! What is not followed: a value computed through memory or the stack before it
 //! comes back to X (2 to 5 decide), and an interrupt handler that saves and restores
 //! A and X between the `TSX` and the `TXS` (the same).
@@ -98,8 +104,8 @@ impl StackFollower {
             return;
         }
         match step.opcode {
-            // TSX
-            0xBA => {
+            // TSX, which leaves `S` alone (see the next but one).
+            0xBA if before == after => {
                 self.saved[usize::from(before)] = Some(self.sp);
                 self.x = Some(self.sp);
             }
@@ -107,13 +113,24 @@ impl StackFollower {
             // Only if `S` moved: the opcode may have been read from another bank than
             // the one it ran in.
             0x9B | 0xBB if before != after => self.sp = self.loaded(after, idle, None),
-            _ => self.sp += i32::from(after.wrapping_sub(before).cast_signed()),
+            opcode => {
+                // RTS and RTI of the call that is open (the module docs).
+                if matches!(opcode, 0x60 | 0x40)
+                    && let Some(began) = open
+                    && (self.sp - began).rem_euclid(0x100) == 0
+                {
+                    self.sp = began;
+                }
+                self.sp += i32::from(after.wrapping_sub(before).cast_signed());
+            }
         }
         self.follow_registers(step, open);
     }
 
     /// Where a load of `S` with `s` goes (the module docs' list).
     fn loaded(&mut self, s: u8, idle: bool, x: Option<i32>) -> i32 {
+        // Not a `home`, though no call may be open: this is a place on the stack there
+        // is, some way from where it starts.
         if let Some(place) = x
             && place.rem_euclid(0x100) == i32::from(s)
         {
@@ -150,7 +167,9 @@ impl StackFollower {
         }
         self.a = match step.opcode {
             0x8A => x, // TXA
-            // SBC takes space, however much of it. `$EB` is the unofficial one.
+            // SBC takes space, however much of it; where it gives some back by
+            // subtracting a negative number, the return settles it. `$EB` is the
+            // unofficial one.
             0xE1 | 0xE5 | 0xE9 | 0xEB | 0xED | 0xF1 | 0xF5 | 0xF9 | 0xFD => {
                 a.map(|p| p - i32::from(step.a.0.wrapping_sub(step.a.1)))
             }
@@ -245,6 +264,8 @@ mod tests {
                     0xA2 => self.x = operand,
                     0xA9 => self.a = operand,
                     0x48 => self.s = s.wrapping_sub(1),
+                    // Two bytes are enough to tell them apart from nothing.
+                    0x60 | 0x40 => self.s = s.wrapping_add(2),
                     0x38 | 0x18 => {}
                     _ => unreachable!("{opcode:02X}"),
                 }
@@ -315,6 +336,42 @@ mod tests {
             Cpu::at(0x40).run(&[TSX, TXA, (0x18, 0), (0x69, 2), TAX, TXS]),
             0x42
         );
+    }
+
+    /// Space may be given back by subtracting a negative number too, and an amount
+    /// taken for the other one leaves the depth a page out. The return puts it right:
+    /// an `RTS` or `RTI` where `S` is what it was when the call began reads that
+    /// call's own return address, since the stack has no more than one page.
+    #[test]
+    fn a_return_ends_the_call_whatever_the_depth_was_taken_for() {
+        const PHA: (u8, u8) = (0x48, 0);
+        for s in [0xFDu8, 0x02] {
+            for (back, op) in [(0x60, "RTS"), (0x40, "RTI")] {
+                let mut c = Cpu::at(s);
+                c.run(&[PHA, PHA, PHA, PHA]);
+                c.run(&[TSX, TXA, (0x38, 0), (0xE9, 0xFC), TAX, TXS]);
+                assert_eq!(c.s, s, "fixture: the four bytes are back");
+                assert_eq!(c.run(&[(back, 0)]), c.open + 2, "{op} from {s:02X}");
+            }
+        }
+        // Not where `S` is another: that is a call nobody recorded.
+        let mut c = Cpu::at(0x40);
+        assert_eq!(c.run(&[PHA, PHA, PHA, (0x60, 0)]), 0x40 - 3 + 2);
+    }
+
+    /// `TSX` leaves `S` alone, so where `S` moved the byte came from another bank.
+    #[test]
+    fn a_tsx_that_moved_the_stack_was_none() {
+        let mut f = StackFollower::new(0x40);
+        let step = StackStep {
+            opcode: 0xBA,
+            interrupt: false,
+            s: (0x40, 0x42),
+            a: (0, 0),
+            x: 0,
+        };
+        f.step(step, Some(0x40));
+        assert_eq!(f.sp(), 0x42);
     }
 
     /// The same value of `S` from anywhere else is a stack set up afresh.

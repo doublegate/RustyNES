@@ -655,10 +655,11 @@ impl MeshHost {
                         // exists to remove. Its `pump` already refuses a
                         // mismatched `Sync` with the reason. v3.8.2: in the
                         // joiner's own protocol, since it ignores a newer
-                        // one's magic; a peer older than protocol 6 is no
-                        // worse off than before.
-                        if Self::may_answer(&mut self.answered, from) {
-                            let answer = NetMessage::refusal(magic, self.identity);
+                        // one's magic; one older than protocol 6 knows no
+                        // epoch and is not answered.
+                        if let Some(answer) = NetMessage::refusal(magic, self.identity)
+                            && Self::may_answer(&mut self.answered, from)
+                        {
                             let _ = socket.send_to(&answer, from);
                         }
                         // v3.4.0 (Antigravity on #613): a refusal ends the

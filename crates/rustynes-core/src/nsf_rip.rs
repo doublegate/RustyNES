@@ -233,8 +233,12 @@ impl Tracer {
                 a: (a_before, nes.cpu().a),
                 x,
             },
-            // A call begins to run with its return address pushed.
-            self.stack.last().map(|&(_, before)| before - 2),
+            // A call begins to run with its return address pushed, and an interrupt
+            // handler with P as well.
+            self.stack.last().map(|&(call, before)| {
+                let jsr = self.calls[call as usize].kind == CallKind::Jsr;
+                before - if jsr { 2 } else { 3 }
+            }),
         );
 
         // Pop every call the stack pointer has climbed back past.
@@ -1384,6 +1388,41 @@ mod tests {
                 [(0x4000, 1), (0x4001, 1), (0x4002, 0)],
                 "S = {s:02X}"
             );
+        }
+    }
+
+    /// A routine that pushes four bytes and gives them back with `SBC #$FC` has
+    /// returned after its `RTS`, and an interrupt handler that does has after its
+    /// `RTI`: the writes that follow belong to nobody.
+    #[test]
+    fn a_return_closes_the_call_after_a_negative_sbc() {
+        let give_back = [0xBAu8, 0x8A, 0x38, 0xE9, 0xFC, 0xAA, 0x9A];
+        for by_irq in [false, true] {
+            let mut code = vec![0xA2, 0xFD, 0x9A]; // C000 LDX #$FD / TXS
+            if by_irq {
+                code.extend([0x00, 0xEA, 0xEA]); // C003 BRK, back at C005
+            } else {
+                code.extend([0x20, 0x10, 0xC0]); // C003 JSR $C010
+            }
+            #[rustfmt::skip]
+            code.extend([
+                0x8D, 0x02, 0x40,       // C006 STA $4002
+                0x4C, 0x09, 0xC0,       // C009 JMP $C009
+                0xEA, 0xEA, 0xEA, 0xEA,
+                0x48, 0x48, 0x48, 0x48, // C010 PHA x4
+                0x8D, 0x00, 0x40,       // C014 STA $4000
+            ]);
+            code.extend(give_back); //     C017
+            code.push(if by_irq { 0x40 } else { 0x60 });
+            let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+            rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+            rom[16..16 + code.len()].copy_from_slice(&code);
+            rom[16 + 0x3FFC..16 + 0x4000].copy_from_slice(&[0x00, 0xC0, 0x10, 0xC0]);
+            let mut nes = Nes::from_rom(&rom).expect("loads");
+            let t = trace(&mut nes, 1);
+            let depths: Vec<(u16, usize)> =
+                t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+            assert_eq!(depths, [(0x4000, 1), (0x4002, 0)], "by interrupt: {by_irq}");
         }
     }
 

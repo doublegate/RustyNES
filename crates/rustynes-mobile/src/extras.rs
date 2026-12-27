@@ -814,6 +814,78 @@ mod tests {
         assert_eq!(live(), (false, false));
     }
 
+    /// A setting changed while something else holds the options counts for what is
+    /// started next, also when no frame runs in between (review on #845): the recorder
+    /// and the netplay handshake take the options as they find them.
+    #[test]
+    fn a_waiting_setting_reaches_what_is_started_next() {
+        type Act = (&'static str, fn(&NesController));
+        let live = |ctrl: &NesController| {
+            let g = ctrl.lock();
+            let late = g.nes.mmc5_revision() == Mmc5Revision::Mmc5A;
+            (g.nes.dmc_unexpected_reload(), late)
+        };
+        let set = |ctrl: &NesController, on| {
+            ctrl.set_dmc_unexpected_reload(on);
+            ctrl.set_mmc5a(on);
+        };
+        // A recording holds them; both are changed; it ends in each way there is.
+        let ends: [Act; 3] = [
+            ("stop", |c| c.movie_stop()),
+            ("keep", |c| drop(c.movie_stop_recording())),
+            ("record over it", |_| {}),
+        ];
+        let starts: [Act; 4] = [
+            ("power-on", |c| c.movie_record_from_power_on()),
+            ("here", |c| c.movie_record_from_here()),
+            ("host", |c| {
+                c.movie_stop();
+                c.np_host(0, 2).expect("host bind");
+            }),
+            ("join", |c| {
+                c.movie_stop();
+                c.np_join("127.0.0.1:9".into()).expect("join");
+            }),
+        ];
+        for (end, stop) in ends {
+            for (start, begin) in starts {
+                let ctrl = NesController::new(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();
+                ctrl.movie_record_from_power_on();
+                set(&ctrl, true);
+                assert_eq!(live(&ctrl), (false, false), "fixture: they wait");
+                stop(&ctrl);
+                begin(&ctrl);
+                assert_eq!(live(&ctrl), (true, true), "{end}, then {start}");
+            }
+        }
+
+        // A movie that plays holds its own. A recording from power-on is the player's;
+        // one that branches off the movie goes on with the movie's.
+        for (start, begin, want) in [
+            (starts[0].0, starts[0].1, (true, true)),
+            (starts[1].0, starts[1].1, (false, false)),
+        ] {
+            let ctrl = NesController::new(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();
+            ctrl.movie_record_from_power_on();
+            for _ in 0..4 {
+                let _ = ctrl.run_frame();
+            }
+            let movie = ctrl.movie_stop_recording();
+            ctrl.movie_play(movie).unwrap();
+            set(&ctrl, true);
+            begin(&ctrl);
+            assert_eq!(live(&ctrl), want, "over a movie, {start}");
+        }
+
+        // A session that is replaced gives them back first.
+        let ctrl = NesController::new(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();
+        ctrl.np_host(0, 2).expect("host bind");
+        set(&ctrl, true);
+        assert_eq!(live(&ctrl), (false, false), "fixture: they wait");
+        ctrl.np_host(0, 2).expect("host bind");
+        assert_eq!(live(&ctrl), (true, true), "hosting again");
+    }
+
     #[test]
     fn the_correction_switch_defaults_on_and_persists() {
         let ctrl = NesController::new(tone_nrom(), DEFAULT_SAMPLE_RATE).unwrap();

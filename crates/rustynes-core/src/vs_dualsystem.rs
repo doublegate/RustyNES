@@ -621,7 +621,13 @@ impl VsDualSystem {
                 nes.restore(block)
             }
         };
-        restore(&mut self.main, main_block)?;
+        // Nor is main's sound that the host has not taken yet: it is in no snapshot, and
+        // `Nes::restore` keeps it only over a failure of its own.
+        let waiting = self.main.bus_mut().apu.take_pending_audio();
+        if let Err(e) = restore(&mut self.main, main_block) {
+            self.main.bus_mut().apu.put_pending_audio(waiting);
+            return Err(e);
+        }
         // A write main has not made yet (v3.8.2): no cabinet lists one. Until main got
         // there it would be passed over for an older level, and then stay in front of
         // the real writes. Only the restored console knows its cycle, so this one check
@@ -641,6 +647,7 @@ impl VsDualSystem {
                 rolled_back.is_ok(),
                 "rolling the main console back to its own snapshot failed: {rolled_back:?}"
             );
+            self.main.bus_mut().apu.put_pending_audio(waiting);
             return Err(e);
         }
         // Re-derive the wrapper latch + re-drive the cross-console signals

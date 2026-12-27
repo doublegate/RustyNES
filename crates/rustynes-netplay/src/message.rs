@@ -698,18 +698,20 @@ impl NetMessage {
     /// [`Self::SYNC_MAGIC`] left every older version waiting for its time-out. Since
     /// v3.0.0 each version refuses a `Sync` of its own protocol that carries another
     /// epoch and prints both, and that is what this is. Protocols 4 and 5 carry no
-    /// epoch, so nothing would tell those peers the truth; they get ours, which they
-    /// ignore.
+    /// epoch, so nothing would tell those peers the truth, and there is `None`: an
+    /// answer is never longer than what it answers.
     ///
-    /// The key share is zero: with it no handshake can complete on this datagram.
+    /// No handshake can complete on this datagram. From protocol 9 on the key share is
+    /// zero. The protocols before it have no key share, and there it is the identity
+    /// that cannot match: each was last spoken under an older epoch than this build's.
     #[cfg(not(target_arch = "wasm32"))] // its callers speak UDP
-    pub(crate) fn refusal(magic: u32, identity: SessionIdentity) -> Vec<u8> {
+    pub(crate) fn refusal(magic: u32, identity: SessionIdentity) -> Option<Vec<u8>> {
         let (magic, share) = match magic {
             Self::PROTOCOL_6_SYNC_MAGIC
             | Self::PROTOCOL_7_SYNC_MAGIC
             | Self::PROTOCOL_8_SYNC_MAGIC => (magic, false),
-            Self::PROTOCOL_9_SYNC_MAGIC => (magic, true),
-            _ => (Self::SYNC_MAGIC, true),
+            Self::PROTOCOL_9_SYNC_MAGIC | Self::SYNC_MAGIC => (magic, true),
+            _ => return None,
         };
         let mut out = Self::Sync {
             magic,
@@ -721,7 +723,7 @@ impl NetMessage {
             // Before protocol 9 a `Sync` ended at the configuration hash.
             out.truncate(out.len() - KEY_SHARE_LEN);
         }
-        out
+        Some(out)
     }
 
     /// The encoding of the protocol 10 messages (forensics and edge

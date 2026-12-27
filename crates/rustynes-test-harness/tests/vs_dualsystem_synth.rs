@@ -683,3 +683,34 @@ fn a_damaged_owner_list_is_refused() {
         }
     }
 }
+
+/// A refused state leaves the sound that waits for the host too, which is in no
+/// snapshot: when the list names a future write, and when the sub console's block is
+/// rejected. Both are found after the main console has been restored.
+#[test]
+fn a_refused_state_leaves_the_waiting_sound() {
+    let mut dual = run_handshake();
+    let state = dual.snapshot();
+    let at = state.windows(4).rposition(|w| w == b"OUT1").unwrap() + 4;
+    let mut future = state.clone();
+    future[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    // The header is 7 bytes; then main's length and block, then the sub's.
+    let main_len = u32::from_le_bytes(state[7..11].try_into().unwrap()) as usize;
+    let mut sub = state.clone();
+    sub[11 + main_len + 4] ^= 0xFF;
+    for (what, bad) in [("a future write", future), ("the sub's block", sub)] {
+        let mut twin = run_handshake();
+        for cabinet in [&mut dual, &mut twin] {
+            cabinet.restore(&state).expect("loads");
+            cabinet.run_frame();
+        }
+        assert!(dual.restore(&bad).is_err(), "{what}");
+        let heard = dual.split_mut().0.drain_audio();
+        assert!(!heard.is_empty(), "{what}: main's sound is gone");
+        assert!(heard == twin.split_mut().0.drain_audio(), "{what}");
+    }
+    // One that loads still throws it away.
+    dual.run_frame();
+    dual.restore(&state).expect("loads");
+    assert_eq!(dual.split_mut().0.drain_audio(), Vec::<f32>::new());
+}

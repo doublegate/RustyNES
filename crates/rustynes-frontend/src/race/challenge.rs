@@ -491,13 +491,14 @@ impl Challenge {
             }
             ChallengeStart::State(blob) => {
                 nes.restore(blob).map_err(|e| {
-                    // Which of the two versions is the older one, where the file can
-                    // tell: it holds no version, but the epoch it was made under.
+                    // The file holds no version, but the epoch the challenge was made
+                    // under. That is not the state's: a kept run of an older challenge
+                    // has a state made by the version that raced it.
                     let made = if self.epoch == EMULATION_EPOCH {
                         String::new()
                     } else {
                         format!(
-                            " It was made under emulation epoch {}; this one is \
+                            " The challenge was made under emulation epoch {}; this one is \
                              {EMULATION_EPOCH}.",
                             self.epoch
                         )
@@ -505,7 +506,7 @@ impl Challenge {
                     format!(
                         "the challenge starts from a save state this version cannot load ({e}).\
                          {made} Ask for one that starts from a seed, or use the version it was \
-                         made with"
+                         saved with"
                     )
                 })?;
                 StartPoint::SaveState(blob.clone())

@@ -1002,9 +1002,10 @@ impl NetplayConnection {
                         // without a reason. This connection is over and sends
                         // nothing again, so a lost datagram is not made up
                         // for: hence the copies, once per connection.
-                        let answer = NetMessage::refusal(magic, self.identity);
-                        for _ in 0..REFUSAL_COPIES {
-                            self.transport.send_raw_to(&answer, from);
+                        if let Some(answer) = NetMessage::refusal(magic, self.identity) {
+                            for _ in 0..REFUSAL_COPIES {
+                                self.transport.send_raw_to(&answer, from);
+                            }
                         }
                         // A mismatched emulator, ROM or configuration is
                         // rejected the same way whether or not we have adopted
@@ -1573,6 +1574,19 @@ mod tests {
                 }
                 other => panic!("{magic:08X}: {other:?}"),
             }
+        }
+    }
+
+    /// Protocols 4 and 5 know no epoch and ignore every later magic, so there is
+    /// nothing to tell them: an answer would only be longer than the question.
+    #[test]
+    fn a_peer_without_an_epoch_is_not_answered() {
+        let id = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
+        for magic in NetMessage::OLDER_SYNC_MAGICS {
+            let answered = NetMessage::refusal(magic, id).is_some();
+            let knows_epochs = magic != NetMessage::PROTOCOL_4_SYNC_MAGIC
+                && magic != NetMessage::PROTOCOL_5_SYNC_MAGIC;
+            assert_eq!(answered, knows_epochs, "{magic:08X}");
         }
     }
 

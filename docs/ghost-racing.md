@@ -386,8 +386,10 @@ Prefer a seed for a challenge that should outlive an update. A recorded start is
 replayed and checked, and refused if this version does not arrive at the same
 state. A save state may not load on another version at all: a version reads the states
 of older ones as far as it can, and none of a later one's that are laid out anew. Either
-way the refusal gives the reason before anything starts, and for a save state from another
-emulation epoch it names both epochs, so you can see whose version is the older one.
+way the refusal gives the reason before anything starts. For a challenge from another
+emulation epoch whose save state does not load it names the challenge's epoch and this
+version's. The state itself may be younger than the challenge: racing an older challenge
+rebuilds its start under the version that races.
 
 The replay of a recorded start, and of a result you check, shows **Cancel** while it
 goes on.

@@ -4019,6 +4019,9 @@ mod tests {
             EMULATION_EPOCH + 1
         );
         assert!(why.contains(&epochs), "{why}");
+        // The epoch is the challenge's. Its state can be younger, made here by
+        // replaying an older challenge's recorded start.
+        assert!(why.contains("The challenge was made under"), "{why}");
         // With no recording from power-on, the state itself is embedded.
         let embedded = challenge_here(&mut d, None, None).0;
         assert!(matches!(embedded.start, ChallengeStart::State(_)));

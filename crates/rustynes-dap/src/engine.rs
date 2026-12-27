@@ -590,7 +590,8 @@ impl Engine {
     }
 
     /// Bring [`Self::depth`] up to the machine, from what the trace ring recorded
-    /// of the run that has just ended. Before anything else may move the machine.
+    /// of the run that has just ended. Before anything else may move the machine or
+    /// empty the ring, which the caller does next.
     ///
     /// The ring does not keep opcodes, so they are read from the bus now. Where the
     /// run changed the bank after executing one, that can be another byte: a `TXS`
@@ -598,7 +599,6 @@ impl Engine {
     /// the wrap makes a difference.
     fn follow(&mut self) {
         let records = self.nes.trace_records();
-        self.nes.clear_trace();
         for (i, r) in records.iter().enumerate() {
             let next = records.get(i + 1).map_or_else(
                 || {
@@ -722,12 +722,15 @@ impl Engine {
                 return Stop::Breakpoint;
             }
             self.nes.run_frame();
+            // Both read the ring, and it is emptied once both have: the profiler may
+            // empty it itself, when it finds that the timeline has changed.
+            self.follow();
             #[cfg(feature = "guest-profiler")]
             if let Some(p) = self.profiler.as_mut() {
                 p.absorb(&mut self.nes);
             }
+            self.nes.clear_trace();
             let hit = self.nes.take_break_hit().is_some();
-            self.follow();
             self.after_run();
             if !hit && poll() {
                 return Stop::Pause;
@@ -1008,6 +1011,11 @@ mod tests {
     use super::{Engine, Shadow, Stop, render};
     use crate::debuginfo::Encoding;
     use rustynes_core::Nes;
+    #[cfg(feature = "guest-profiler")]
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     /// An NROM image that loops on `JMP $C000`.
     fn rom() -> Vec<u8> {
@@ -1116,9 +1124,8 @@ mod tests {
         }
     }
 
-    /// The profiler and the stack follower read the same trace ring: the profiler
-    /// from its own cursor, leaving it as it is, and the follower after it. Neither
-    /// takes records from the other. 100 bytes pushed across the wrap in a
+    /// The profiler and the stack follower read the same trace ring, which is emptied
+    /// after both. Neither takes records from the other. 100 bytes pushed across the wrap in a
     /// whole-frame run need every one of them.
     #[cfg(feature = "guest-profiler")]
     #[test]
@@ -1142,6 +1149,60 @@ mod tests {
         let totals = totals.expect("profiled");
         assert!(totals.attributed > 0, "fixture: something ran");
         assert_eq!(totals.untraced, 0, "the profiler saw every instruction");
+    }
+
+    /// The same over whole frames, each absorbed and cleared: nothing is lost between
+    /// one and the next, and nothing is counted twice.
+    #[cfg(feature = "guest-profiler")]
+    #[test]
+    fn the_profiler_and_the_follower_share_many_frames() {
+        let mut e = pushing(0x20, 100);
+        e.set_address_breakpoints(&[]).expect("none");
+        e.profiler_start();
+        let start = e.nes.cpu().cycles;
+        assert_eq!(e.proceed(&mut ten_frames()), Stop::Pause);
+        assert!(e.nes.frame() > 8, "fixture: several frames");
+        let ran = e.nes.cpu().cycles - start;
+        let totals = e.profiler_report().expect("profiled").totals();
+        assert_eq!((totals.attributed, totals.untraced), (ran, 0));
+        assert_eq!((e.depth.sp(), e.frames.len()), (0x20, 0));
+    }
+
+    /// A frame hook that loads a state puts the profiler back to nothing at its next
+    /// look at the ring, which it clears. The follower has read the run by then: 150
+    /// bytes pushed in it are still 150.
+    #[cfg(feature = "guest-profiler")]
+    #[test]
+    fn the_follower_reads_a_run_the_profiler_gives_up() {
+        for profile in [false, true] {
+            let mut e = pushing(0xFD, 150);
+            e.entries.clear();
+            // Not the power-on state: the first run from that returns at once.
+            e.set_address_breakpoints(&[0xC010]).expect("armed");
+            assert_eq!(e.proceed(&mut ten_frames()), Stop::Breakpoint);
+            let mut start = Some(e.nes.snapshot());
+            e.set_address_breakpoints(&[]).expect("none");
+            let loaded = Arc::new(AtomicBool::new(false));
+            let seen = loaded.clone();
+            e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+                if nes.cpu().pc == 0xC006
+                    && let Some(s) = start.take()
+                {
+                    nes.restore(&s).expect("restore");
+                    seen.store(true, Ordering::Relaxed);
+                }
+            })));
+            if profile {
+                e.profiler_start();
+            }
+            // Up to the state, then the one run from there to the bottom.
+            while !loaded.load(Ordering::Relaxed) {
+                e.proceed(&mut || true);
+            }
+            e.set_address_breakpoints(&[0xC016]).expect("armed");
+            assert_eq!(e.proceed(&mut ten_frames()), Stop::Breakpoint);
+            assert_eq!(e.depth.sp(), 0xFD - 2 - 150, "profiler: {profile}");
+        }
     }
 
     /// Single steps are followed once. `Nes::step_instruction` records nothing in the
