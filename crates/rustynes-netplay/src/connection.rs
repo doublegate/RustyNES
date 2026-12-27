@@ -72,6 +72,9 @@ const MAX_DATAGRAMS_PER_POLL: usize = 1024;
 /// was lost.
 const HANDSHAKE_REPLY_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How many copies of its one refusal a connection sends ([`NetMessage::refusal`]).
+const REFUSAL_COPIES: usize = 3;
+
 /// v3.4.0 (protocol 9, ADR 0046) — `true` if `a` and `b` name the same peer,
 /// treating an IPv4 address and its IPv4-mapped IPv6 form as one (a dual-stack
 /// socket reports either). The handshake uses it to take the peer's key share
@@ -335,9 +338,13 @@ impl UdpTransport {
 
     /// Send raw bytes to the peer, over whichever socket this transport has.
     fn send_raw(&mut self, bytes: &[u8]) {
-        let Some(remote) = self.remote else {
-            return;
-        };
+        if let Some(remote) = self.remote {
+            self.send_raw_to(bytes, remote);
+        }
+    }
+
+    /// Send raw bytes to `remote`, adopted or not.
+    fn send_raw_to(&mut self, bytes: &[u8], remote: SocketAddr) {
         match &mut self.socket {
             SocketKind::Direct(s) => {
                 let _ = s.send_to(bytes, remote);
@@ -989,19 +996,20 @@ impl NetplayConnection {
                         SyncVerdict::Refuse(m) => Some(m),
                     };
                     if let Some(m) = m {
+                        // Tell the peer too (v3.8.2). A listening host has
+                        // adopted nobody, so none of its own `Sync`s went
+                        // anywhere, and the joiner ended at its time-out
+                        // without a reason. This connection is over and sends
+                        // nothing again, so a lost datagram is not made up
+                        // for: hence the copies, once per connection.
+                        if let Some(answer) = NetMessage::refusal(magic, self.identity) {
+                            for _ in 0..REFUSAL_COPIES {
+                                self.transport.send_raw_to(&answer, from);
+                            }
+                        }
                         // A mismatched emulator, ROM or configuration is
                         // rejected the same way whether or not we have adopted
-                        // this peer yet. Whoever dialed a listening host has
-                        // not heard from it: v3.8.2 answers once, so that both
-                        // sides know the reason (a lost answer leaves the other
-                        // with its timeout, as before).
-                        if !remote_known && self.transport.set_remote(from) {
-                            self.transport.send(&NetMessage::Sync {
-                                magic: NetMessage::SYNC_MAGIC,
-                                identity: self.identity,
-                                key_share: self.key_share,
-                            });
-                        }
+                        // this peer yet.
                         self.state = ConnectionState::Disconnected;
                         self.disconnect_reason = Some(refusal_reason(m));
                         return self.state;
@@ -1489,18 +1497,30 @@ mod tests {
     }
 
     /// v3.8.2 (review on #843): a listening host that refuses the player who dialed
-    /// it answers with its own `Sync`, so the reason is known on both sides. Until
-    /// then the player waited for a host that had gone, and was told of a timeout.
+    /// it answers, so the reason is known on both sides, and it is the right one:
+    /// each side names the other's epoch, or says that it is the ROM.
     #[test]
     fn a_refusing_host_tells_the_player_who_dialed_it() {
         let host = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
-        for (what, theirs) in [
-            ("epoch", {
-                let mut id = host;
-                id.epoch -= 1;
-                id
-            }),
-            ("ROM", SessionIdentity::new([0x22u8; 32], [0xC0; 32])),
+        let older = SessionIdentity {
+            epoch: host.epoch - 1,
+            ..host
+        };
+        let epochs = |ours, theirs| DisconnectReason::EmulatorMismatch {
+            ours,
+            theirs: Some(theirs),
+        };
+        for (theirs, host_says, player_says) in [
+            (
+                older,
+                epochs(host.epoch, older.epoch),
+                epochs(older.epoch, host.epoch),
+            ),
+            (
+                SessionIdentity::new([0x22u8; 32], [0xC0; 32]),
+                DisconnectReason::RomMismatch,
+                DisconnectReason::RomMismatch,
+            ),
         ] {
             let sock = UdpSocket::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
             let addr = sock.local_addr().unwrap();
@@ -1515,19 +1535,8 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
-            for (side, c) in [("host", &a), ("player", &b)] {
-                assert!(
-                    matches!(
-                        c.disconnect_reason(),
-                        Some(
-                            DisconnectReason::EmulatorMismatch { .. }
-                                | DisconnectReason::RomMismatch
-                        )
-                    ),
-                    "{what}, {side}: {:?}",
-                    c.disconnect_reason()
-                );
-            }
+            assert_eq!(a.disconnect_reason(), Some(host_says));
+            assert_eq!(b.disconnect_reason(), Some(player_says));
         }
     }
 
@@ -1563,6 +1572,100 @@ mod tests {
         let both = format!("epoch 14; this one is {}", rustynes_core::EMULATION_EPOCH);
         assert!(why.contains(&both), "{why}");
         assert!(!a.is_synced());
+    }
+
+    /// v3.8.2: a joiner from another emulation epoch dials a listening host. The
+    /// host has adopted nobody, so its own `Sync` had nowhere to go: it refused and
+    /// fell silent, and the joiner ended at its handshake time-out. Both now name
+    /// both epochs.
+    #[test]
+    fn a_joiner_a_listening_host_refuses_is_told_why() {
+        let ours = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
+        let epoch = SessionIdentity {
+            epoch: ours.epoch + 1,
+            ..ours
+        };
+        let rom = SessionIdentity::new([0x22u8; 32], [0xC0; 32]);
+        let config = SessionIdentity::new([0x11u8; 32], [0xC1; 32]);
+        for theirs in [epoch, rom, config] {
+            let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            let mut host = NetplayConnection::host(local, ours).unwrap();
+            let at = host.transport.local_addr().unwrap();
+            let mut join = NetplayConnection::connect(local, at, theirs).unwrap();
+            for _ in 0..200 {
+                host.pump(0);
+                if join.pump(0) == ConnectionState::Disconnected {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let why = |a: &SessionIdentity, b| Some(refusal_reason(a.check(b).unwrap_err()));
+            assert_eq!(host.disconnect_reason(), why(&ours, &theirs));
+            assert_eq!(join.disconnect_reason(), why(&theirs, &ours));
+        }
+    }
+
+    /// The answer to an older version is in that version's own protocol: it ignores
+    /// ours. Each magic and length is what its release sent, and what v3.0.0 and every
+    /// one since refuses with the epochs when they differ.
+    #[test]
+    fn an_older_peer_is_refused_in_its_own_protocol() {
+        let ours = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
+        let theirs = SessionIdentity {
+            epoch: ours.epoch - 1,
+            ..ours
+        };
+        for (magic, len) in [
+            (NetMessage::PROTOCOL_6_SYNC_MAGIC, 73),
+            (NetMessage::PROTOCOL_7_SYNC_MAGIC, 73),
+            (NetMessage::PROTOCOL_8_SYNC_MAGIC, 73),
+            (NetMessage::PROTOCOL_9_SYNC_MAGIC, 89),
+            (NetMessage::SYNC_MAGIC, 89),
+        ] {
+            let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            let peer = UdpSocket::bind(local).unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut host = NetplayConnection::host(local, ours).unwrap();
+            let mut hello = NetMessage::Sync {
+                magic,
+                identity: theirs,
+                key_share: [7; KEY_SHARE_LEN],
+            }
+            .to_bytes();
+            hello.truncate(len);
+            peer.send_to(&hello, host.transport.local_addr().unwrap())
+                .unwrap();
+            for _ in 0..200 {
+                if host.pump(0) == ConnectionState::Disconnected {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let mut buf = [0u8; 256];
+            let (got, _) = peer.recv_from(&mut buf).expect("the refusal is answered");
+            assert_eq!(got, len, "{magic:08X}");
+            match NetMessage::from_bytes(&buf[..got]) {
+                Some(NetMessage::Sync {
+                    magic: m, identity, ..
+                }) => {
+                    assert_eq!((m, identity), (magic, ours));
+                }
+                other => panic!("{magic:08X}: {other:?}"),
+            }
+        }
+    }
+
+    /// Protocols 4 and 5 know no epoch and ignore every later magic, so there is
+    /// nothing to tell them: an answer would only be longer than the question.
+    #[test]
+    fn a_peer_without_an_epoch_is_not_answered() {
+        let id = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
+        for magic in NetMessage::OLDER_SYNC_MAGICS {
+            let answered = NetMessage::refusal(magic, id).is_some();
+            let knows_epochs = magic != NetMessage::PROTOCOL_4_SYNC_MAGIC
+                && magic != NetMessage::PROTOCOL_5_SYNC_MAGIC;
+            assert_eq!(answered, knows_epochs, "{magic:08X}");
+        }
     }
 
     /// v2.9.8 — same ROM, different machine configuration: refused, with the

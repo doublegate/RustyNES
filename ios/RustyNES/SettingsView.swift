@@ -66,6 +66,16 @@ struct SettingsView: View {
                     Text("On hides a listed game's authentic hardware glitch (Rad Racer's dash right of the road). Off draws the hardware's own picture. A movie or netplay session keeps its recorded choice.")
                 }
 
+                // v3.8.2 (`T-MOBILE-CHIP-REVISIONS`).
+                Section {
+                    Toggle("Late 2A03: repeated sample fetch", isOn: $model.late2A03)
+                    Toggle("MMC5A (mapper 5)", isOn: $model.mmc5a)
+                } header: {
+                    Text("Chip revisions")
+                } footer: {
+                    Text("Late 2A03: a bug of later sound chips, a very short sample can be fetched and played twice (NTSC only). MMC5A: a later chip with a timer, for homebrew. A movie or netplay session keeps its own choice.")
+                }
+
                 // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`, ADR 0031): this game only.
                 // UNCOMPILED here; CI's Simulator build compiles it.
                 if let fourScreens = model.fourScreens {

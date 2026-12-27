@@ -179,7 +179,8 @@ vector (a step that pushed three bytes and landed on the NMI or IRQ/BRK
 vector's target; the CPU services an interrupt as a step of its own, so the
 instruction at the PC was not executed and a `JSR` there is not a call); an
 entry is popped when the stack pointer climbs back to where it was before the
-call. The CPU bus access log names every write; each write to an APU register
+call. The stack pointer is followed across its wrap, and through a routine that reserves
+stack space (`TSX`, some arithmetic in X or A, `TXS`; across `$00` since v3.8.2). The CPU bus access log names every write; each write to an APU register
 (`$4000-$4013`, `$4015`, `$4017`: not `$4014`, OAM DMA, nor `$4016`, the
 controller strobe) is recorded with the chain of calls it happened under.
 

@@ -691,6 +691,41 @@ impl NetMessage {
         out
     }
 
+    /// v3.8.2 -- the datagram that tells a refused peer why: our identity, in the
+    /// protocol of the `Sync` it sent (`magic`).
+    ///
+    /// A peer ignores a magic newer than its own, so an answer under
+    /// [`Self::SYNC_MAGIC`] left every older version waiting for its time-out. Since
+    /// v3.0.0 each version refuses a `Sync` of its own protocol that carries another
+    /// epoch and prints both, and that is what this is. Protocols 4 and 5 carry no
+    /// epoch, so nothing would tell those peers the truth, and there is `None`: an
+    /// answer is never longer than what it answers.
+    ///
+    /// No handshake can complete on this datagram. From protocol 9 on the key share is
+    /// zero. The protocols before it have no key share, and there it is the identity
+    /// that cannot match: each was last spoken under an older epoch than this build's.
+    #[cfg(not(target_arch = "wasm32"))] // its callers speak UDP
+    pub(crate) fn refusal(magic: u32, identity: SessionIdentity) -> Option<Vec<u8>> {
+        let (magic, share) = match magic {
+            Self::PROTOCOL_6_SYNC_MAGIC
+            | Self::PROTOCOL_7_SYNC_MAGIC
+            | Self::PROTOCOL_8_SYNC_MAGIC => (magic, false),
+            Self::PROTOCOL_9_SYNC_MAGIC | Self::SYNC_MAGIC => (magic, true),
+            _ => return None,
+        };
+        let mut out = Self::Sync {
+            magic,
+            identity,
+            key_share: [0; KEY_SHARE_LEN],
+        }
+        .to_bytes();
+        if !share {
+            // Before protocol 9 a `Sync` ended at the configuration hash.
+            out.truncate(out.len() - KEY_SHARE_LEN);
+        }
+        Some(out)
+    }
+
     /// The encoding of the protocol 10 messages (forensics and edge
     /// spectating), split out
     /// of [`Self::to_bytes`] to keep it readable.

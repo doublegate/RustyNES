@@ -12,10 +12,10 @@ refused at the handshake. v3.8.0 keeps protocol 10 and adds the frontend's
 check that the cartridge save is written before a session begins (section 6);
 its emulation epoch is 14 (`EMULATION_EPOCH` in
 `crates/rustynes-core/src/hardware_options.rs`). v3.8.2 keeps the protocol and
-raises the epoch to 15, so it and v3.8.0 or v3.8.1 refuse each other. Whoever
-refuses names both epochs. A listening v3.8.2 host also answers the player it
-refuses, who then sees the same reason; an older host does not, and the player's
-side reports a handshake timeout. Transport, NAT traversal,
+raises the epoch to 15, so it and v3.8.0 or v3.8.1 refuse each other. Both
+screens name both epochs when the host runs v3.8.2 (section 2, "A host that
+refuses a joiner answers it"); an older two-player host stays silent, and the
+joiner reports a handshake timeout. Transport, NAT traversal,
 WebRTC, the lobby and the hosted service's limits are in
 [`netplay-webrtc.md`](netplay-webrtc.md).
 
@@ -299,6 +299,17 @@ session already ignores an input or ack naming its own, so it needs no check.
   (`NetplayConfig::edge_match_for_session`, `edge_match_is_guessable`).
 - The browser (WebRTC) path does not seal: its data channel is DTLS.
 
+A host that refuses a joiner answers it (v3.8.2 for the two-player path; the mesh host
+since v3.0.0): one `Sync` with the host's identity and no key share, so that nothing can be
+completed on it. The answer uses the magic and length of the `Sync` it answers, because a
+peer ignores a protocol newer than its own. Versions v3.0.0 and later therefore show both
+epochs on both screens; v2.9.9 and earlier have no epoch and still end at their time-out.
+A listening host has adopted no address at that point, which is why it used to be silent.
+A mesh host that has adopted nobody yet ends with the refusal, and the desktop stops
+hosting. Once it has adopted a joiner it goes on gathering, and since an answer is a `Sync`
+too, two such hosts could answer each other without end. It therefore answers an address eight times at
+most, and 64 addresses (`mesh_net::tests::two_refusing_hosts_fall_silent`).
+
 ### 2.5 Gates
 
 `tests/datagram_auth.rs`, over loopback UDP, one side played by hand so the
@@ -313,6 +324,7 @@ test holds the key:
 | `a_mesh_peer_follows_a_rebinding_peer`, `a_mesh_peer_refuses_a_forgery` | the same on a sealed mesh | the mesh roam disabled |
 | `a_mesh_peer_cannot_speak_for_another_seat` | player 2's sealed `Input`, `InputBatch` and `InputAck` naming player 1 reach nothing and are counted; its own input and a `Checksum` do | the seat comparison weakened to `>` |
 | `a_protocol_8_peer_is_refused_with_a_reason` | an `"RNE8"` `Sync` ends the handshake with `EmulatorMismatch` naming its epoch | `"RNE8"` dropped from `OLDER_SYNC_MAGICS` |
+| `connection::tests::a_joiner_a_listening_host_refuses_is_told_why`, `an_older_peer_is_refused_in_its_own_protocol` (also in `mesh_net::tests`: `an_older_joiner_is_refused_in_its_own_protocol`) | a refused joiner gets the host's identity, in the protocol it spoke, and names the reason itself | the answer not sent, or sent under our own magic |
 
 Exact refusal counts are measured from a baseline taken after the
 handshake (`settled_refusals`): the counter is cumulative, and a handshake can

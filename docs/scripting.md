@@ -141,7 +141,7 @@ closes it on the native backend:
   | one `comm.*` request (URL plus body or payload) | 1 MiB | Lua error |
   | the `comm.*` outbound queue, between host drains | 16 MiB | not queued; `httpGet` / `httpPost` / `ws_open` / `mmfRead` return 0 |
   | the script's memory-mapped files (names plus mapped regions, header and page rounding included; v3.5.0) | 16 MiB and 256 names | write dropped |
-  | inbound WebSocket text the frame thread has not drained (v3.5.0) | 4 MiB, then the socket is not read until it drains; one message or frame at most 1 MiB | a larger message closes the socket |
+  | inbound WebSocket text the frame thread has not drained (v3.5.0), 64 bytes a message on top (v3.8.2) | 4 MiB, then the socket is not read until it drains; one message or frame at most 1 MiB | a larger message closes the socket |
   | outbound WebSocket text waiting for the socket (v3.7.6) | 4 MiB and 1,024 messages | message dropped, socket kept; the first drop is reported on stderr |
   | a `userdata` key / value | 4 KiB / 1 MiB | Lua error |
   | the `userdata` store | 16 MiB and 65,536 keys | Lua error |
@@ -583,7 +583,13 @@ already uses), and the script still never holds the socket:
   message (or frame) is at most 1 MiB; a larger one closes the socket. While
   4 MiB of inbound text waits for the frame thread to drain it, the socket is
   not read at all, so a server that floods it is held back by its own TCP
-  window rather than by this process's memory. Outbound (since v3.7.6), at
+  window rather than by this process's memory. Each message counts for 64 bytes
+  more than its text, so empty ones are held back too (v3.8.2). At most eight
+  sockets may be connecting, open or closing at once: one that a second `ws_open`
+  replaced counts until its handshake or its close is over, and past eight
+  `ws_open` answers `open=false` (v3.8.2). The socket that was open is closed in that case
+  too: `ws_send` names no socket, and what a script sends after a `ws_open` is not meant
+  for the server before it. Outbound (since v3.7.6), at
   most 1,024 messages and 4 MiB of text wait for the socket, also while it is
   still connecting. When either is reached `ws_send` drops the new message:
   the socket stays open, the messages already waiting go out in order, and

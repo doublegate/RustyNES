@@ -326,6 +326,12 @@ builds, not that it works: the run-sheet rows below are still the test.
   commercial-roms` drives a real dump (`tests/roms/external/mapper-001-MMC1/Rad
   Racer.nes`, never committed) through the bridge and matches every frame of
   1,101 against a bare core with the correction set by hand, both ways.
+- **The chip revisions (v3.8.2, `T-MOBILE-CHIP-REVISIONS`).** `set_dmc_unexpected_reload`
+  and `set_mmc5a` are the desktop's two `[emulation]` keys of those names: the late 2A03's
+  repeated sample fetch and mapper 5's MMC5A, both off by default. They are kept across
+  loads and applied like the picture corrections above: at once, or after the movie or
+  netplay session that holds the options. Netplay peers must have the same setting.
+  Gate: `extras::the_chip_revisions_are_the_players`.
 - **Box art** (`BoxArt.swift`, D24 row 1): "Find box art" in a library tile's
   context menu fetches a cover from libretro-thumbnails. The URLs come from the
   bridge (`box_art_candidate_urls`, host-tested), which applies Android's

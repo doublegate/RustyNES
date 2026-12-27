@@ -486,10 +486,13 @@ impl VsDualSystem {
         }
     }
 
-    /// Read [`Self::write_out1`]'s tail. `Ok(None)` for a state from before v3.8.0,
-    /// which a host may have padded with zeros; `Err` for a tail that is cut short or
-    /// is something else.
-    fn read_out1(tail: &[u8]) -> Result<Option<VsOut1>, SnapshotError> {
+    /// Read [`Self::write_out1`]'s tail. `Ok(None)` for a state from before v3.8.0;
+    /// a host may have padded either kind with zeros. `Err` for a tail that is cut
+    /// short, is something else, or that no cabinet writes (v3.8.2): a level that is
+    /// neither 0 nor 1, a write later than the one listed before it, or a newest
+    /// level that is not `main_bit1`, the one the state's own latch holds. Loaded,
+    /// such a list would hand the shared RAM to the wrong CPU.
+    fn read_out1(tail: &[u8], main_bit1: bool) -> Result<Option<VsOut1>, SnapshotError> {
         let invalid = |reason: &str| SnapshotError::SectionInvalid {
             tag: "OUT1".into(),
             reason: reason.into(),
@@ -501,13 +504,25 @@ impl VsDualSystem {
                 Err(invalid("the state ends in something else, or inside it"))
             };
         };
-        let body: &[u8; 45] = body
-            .first_chunk()
+        let (body, rest) = body
+            .split_first_chunk::<45>()
             .ok_or_else(|| invalid("the state ends inside it"))?;
+        if rest.iter().any(|&b| b != 0) {
+            return Err(invalid("something else follows it"));
+        }
         let mut out1 = VsOut1::default();
         for (entry, bytes) in out1.iter_mut().zip(body.as_chunks::<9>().0) {
             let [cycle @ .., level] = *bytes;
-            *entry = (u64::from_le_bytes(cycle), level != 0);
+            if level > 1 {
+                return Err(invalid("a level is neither 0 nor 1"));
+            }
+            *entry = (u64::from_le_bytes(cycle), level == 1);
+        }
+        if !out1.is_sorted_by(|newer, older| newer.0 >= older.0) {
+            return Err(invalid("its writes are out of order"));
+        }
+        if out1[0].1 != main_bit1 {
+            return Err(invalid("its last level is not the main CPU's"));
         }
         Ok(Some(out1))
     }
@@ -577,7 +592,7 @@ impl VsDualSystem {
         };
         let main_block = read_block(&mut cursor)?;
         let sub_block = read_block(&mut cursor)?;
-        let out1 = Self::read_out1(&data[cursor..])?;
+        let out1 = Self::read_out1(&data[cursor..], latch & 0x01 != 0)?;
         // v2.9.0 (re-audit NC-05 / NL-01b) — all-or-nothing across BOTH
         // consoles. Each `Nes::restore` is atomic on its own (a rejected block
         // leaves that console untouched), but the pair was not: a valid main
@@ -606,13 +621,33 @@ impl VsDualSystem {
                 nes.restore(block)
             }
         };
-        restore(&mut self.main, main_block)?;
-        if let Err(e) = restore(&mut self.sub, sub_block) {
+        // Nor is main's sound that the host has not taken yet: it is in no snapshot, and
+        // `Nes::restore` keeps it only over a failure of its own.
+        let waiting = self.main.bus_mut().apu.take_pending_audio();
+        if let Err(e) = restore(&mut self.main, main_block) {
+            self.main.bus_mut().apu.put_pending_audio(waiting);
+            return Err(e);
+        }
+        // A write main has not made yet (v3.8.2): no cabinet lists one. Until main got
+        // there it would be passed over for an older level, and then stay in front of
+        // the real writes. Only the restored console knows its cycle, so this one check
+        // comes after it, and is undone as a rejected sub block is.
+        let early = out1.is_some_and(|out1| out1[0].0 > self.main.bus().cycle());
+        let restored = if early {
+            Err(SnapshotError::SectionInvalid {
+                tag: "OUT1".into(),
+                reason: "it lists a write that has not happened yet".into(),
+            })
+        } else {
+            restore(&mut self.sub, sub_block)
+        };
+        if let Err(e) = restored {
             let rolled_back = self.main.restore_quiet(&main_backup);
             debug_assert!(
                 rolled_back.is_ok(),
                 "rolling the main console back to its own snapshot failed: {rolled_back:?}"
             );
+            self.main.bus_mut().apu.put_pending_audio(waiting);
             return Err(e);
         }
         // Re-derive the wrapper latch + re-drive the cross-console signals

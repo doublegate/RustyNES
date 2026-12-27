@@ -717,9 +717,22 @@ impl Server {
                 // this run's own stop is reported, and before `pending`, which
                 // the client sent later.
                 #[cfg(feature = "lua")]
-                if self.drain_deferred()? {
-                    return Ok(());
-                }
+                let stop = {
+                    let deferred = lock(&self.inbox).has_deferred();
+                    if self.drain_deferred()? {
+                        return Ok(());
+                    }
+                    // One of them may have removed the very breakpoint this run
+                    // ended on (`T-DAP-DEFERRED-BP-RACE`). The client did that
+                    // before it let the machine go on, so it is no stop: the
+                    // run ended for the requests, as at any other address.
+                    let gone = self.engine.as_ref().is_some_and(|e| !e.on_breakpoint());
+                    if deferred && stop == Stop::Breakpoint && gone {
+                        Stop::Pause
+                    } else {
+                        stop
+                    }
+                };
                 // The client resumed every thread from that Lua stop, so a step
                 // of the 6502 that was in progress is over and the machine
                 // runs.

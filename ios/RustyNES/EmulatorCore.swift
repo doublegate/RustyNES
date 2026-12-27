@@ -840,6 +840,9 @@ final class EmulatorCore {
     func setGameCorrectionsEnabled(_ on: Bool) { controller.setGameCorrectionsEnabled(enabled: on) }
     /// Whether this ROM is one the corrections list names.
     var gameCorrectionListed: Bool { controller.gameCorrectionListed() }
+    /// v3.8.2 (`T-MOBILE-CHIP-REVISIONS`): the two chip revisions, both off by default.
+    func setLate2A03(_ on: Bool) { controller.setDmcUnexpectedReload(on: on) }
+    func setMmc5a(_ on: Bool) { controller.setMmc5a(on: on) }
     /// v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): the loaded cartridge's four screens.
     /// The setter returns whether the console took it.
     var fourScreensAvailable: Bool { controller.fourScreensAvailable() }

@@ -672,7 +672,10 @@ impl Mapper for Vrc7 {
             .push(("pending".into(), format!("{}", self.irq_pending)));
         info.extra.push((
             "audio".into(),
-            if self.audio.silenced {
+            // Without the feature there is no synthesizer to be on (v3.8.2).
+            if cfg!(not(feature = "mapper-audio")) {
+                "not in this build"
+            } else if self.audio.silenced {
                 "silenced"
             } else {
                 "on"
@@ -1253,11 +1256,25 @@ mod tests {
         let mut m = vrc7_default();
         m.cpu_write(0xE000, 0x40);
         let _ = run_capture(&mut m, 36 * 5_000);
-        // The OPLL blob: version, chip, address, 64 registers, test register,
-        // key bits (4) and envelope clock (4), then the two LFO phases.
-        let blob = m.fm.opll.snapshot();
-        let phase = |at: usize| u32::from_le_bytes(blob[at..at + 4].try_into().unwrap());
-        assert_eq!((phase(76), phase(80)), (5_000, 0), "vibrato, tremolo");
+        assert_eq!(m.fm.opll.lfo_phases(), (5_000, 0), "vibrato, tremolo");
+    }
+
+    /// The debugger's row says what is heard, and in a build without
+    /// `mapper-audio` that is nothing, whatever the game wrote.
+    #[test]
+    fn vrc7_debug_info_names_the_state_of_the_sound() {
+        let mut m = vrc7_default();
+        for (e000, with_audio) in [(0x00, "on"), (0x40, "silenced")] {
+            m.cpu_write(0xE000, e000);
+            let info = m.debug_info();
+            let row = info.extra.iter().find(|(k, _)| k == "audio").unwrap();
+            let want = if cfg!(feature = "mapper-audio") {
+                with_audio
+            } else {
+                "not in this build"
+            };
+            assert_eq!(row.1, want, "$E000 = {e000:#04x}");
+        }
     }
 
     /// "The 8-bit internal register to select": only `$00-$07`, `$0F`,

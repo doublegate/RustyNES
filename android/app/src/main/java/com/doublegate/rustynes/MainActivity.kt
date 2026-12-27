@@ -1060,13 +1060,20 @@ private fun publishRom(
 }
 
 /**
- * v3.7.0 — push the player's 20-band EQ gains and per-game picture-correction
- * setting into [ctrl]. Both are bridge-side settings the bridge keeps across its own
+ * v3.7.0 — push the player's 20-band EQ gains, per-game picture-correction setting
+ * and (v3.8.2) chip revisions into [ctrl]. All are bridge-side settings the bridge keeps across its own
  * `loadRom`, but every ROM opened here builds a new controller, so each one is told.
  */
 internal fun applyAudioVideoPrefs(ctrl: NesController, settings: AppSettings) {
     runCatching { ctrl.setEqualizerGains(settings.eqGains.toList()) }
     runCatching { ctrl.setGameCorrectionsEnabled(settings.gameCorrections) }
+    applyChipRevisions(ctrl, settings)
+}
+
+/** v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — the two chip revisions, likewise. */
+internal fun applyChipRevisions(ctrl: NesController, settings: AppSettings) {
+    runCatching { ctrl.setDmcUnexpectedReload(settings.late2a03) }
+    runCatching { ctrl.setMmc5a(settings.mmc5a) }
 }
 
 /**
@@ -3000,6 +3007,8 @@ private fun EmulatorScreen(
                 emulator.controller?.let { c -> runCatching { c.setGameCorrectionsEnabled(on) } }
             },
             gameCorrectionListed = runCatching { emulator.controller?.gameCorrectionListed() }.getOrNull() == true,
+            // v3.8.2 (`T-MOBILE-CHIP-REVISIONS`).
+            onChipRevisionsChange = { emulator.controller?.let { applyChipRevisions(it, settings) } },
             // v3.8.2 (`T-MIRRORING-SETTING-HOSTS`): this game's own switch.
             fourScreens = runCatching {
                 emulator.controller?.takeIf { it.fourScreensAvailable() }?.fourScreens()
