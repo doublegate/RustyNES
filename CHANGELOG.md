@@ -89,6 +89,14 @@ number of ways to lose a save or a setting are closed.
   enough to decide: tried once on 40 games it had not been made with, it found the
   player in 16 to 18 and marked something else in one, where 25 and none were
   required. `docs/ghost-racing.md` says what it cannot find. (#836)
+- **"Mark my character"** (desktop, Ghost Race window;
+  [ADR 0059](docs/adr/0059-the-player-points-at-their-character.md), #842). For a game in
+  which "Find my character" finds nobody, or somebody else: click your character in a few
+  frames of a recording, and the ghost is drawn from that. RustyNES asks about another
+  frame when the clicks fit more than one thing, says so when nothing fits, and shows the
+  result outlined before it is kept. The keyboard is enough. In 13 games in which the
+  search found nobody, clicks made by eye led to the character in 8 and to nothing in 5
+  ([ghost-racing.md](docs/ghost-racing.md#mark-my-character)).
 - **Ghost race controls** (#840):
   - `[` restarts the race and `]` turns the ghost off. Both can be changed, and a key
     you already use for something else keeps its meaning.
@@ -101,6 +109,7 @@ number of ways to lose a save or a setting are closed.
   place and which sprites are the player's, and can leave the camera to RustyNES. New
   optional keys: a delay each for sprites, camera and scene, a camera that wraps,
   screens of 240 lines, a playfield, a sprite count read from RAM, and "no player now".
+  `ram` may be left out for a character that stands still on the screen (#842).
   Format 1 maps mean what they did. An older version refuses a format 2 map.
 - **Four screens by hand on every host** (`T-MIRRORING-SETTING-HOSTS`, #838). A
   cartridge whose header lacks the mark can be given them on Android and iOS
@@ -173,12 +182,22 @@ number of ways to lose a save or a setting are closed.
   only (#834).
 - **Android resumes a game's last state** unless a RetroAchievements login is saved
   and hardcore is on. RetroAchievements being switched on was enough to skip it (#839).
+- **The Ghost Race window says why nobody is looked for** in a game with a map of your
+  own, and which button changes that. A race key that has given way to another binding says
+  in the settings what has the key (#842).
+- **The button at the end of a settings tab names what it resets**, such as "Reset
+  graphics to Defaults". The recorder's options and the FDS BIOS are not part of it (#842).
 - **Netplay no longer shows a "ping"**, on the desktop and on phones. The figure was
   not a round trip (`T-NETPLAY-PING`, #841). The protocol is unchanged.
 - **RetroAchievements: rcheevos 12.5.0 with fixes on top** (#833). 13 of upstream's
   44 later changes, those an NES client can reach, and four of our own, each a marked
   patch in `crates/rustynes-cheevos/vendor/PATCHES.md`. A test undoes them and
   compares every file with the release.
+
+### Removed
+
+- **Settings > Audio: the "Menu" volume** (`T-AUDIO-MENU-VOLUME`, #842). It was the volume
+  while no game is loaded, when nothing sounds. A settings file that has it still loads.
 
 ### Fixed
 
@@ -209,8 +228,8 @@ number of ways to lose a save or a setting are closed.
   (#834).
 - **The ROM Database keeps lines it does not understand**, and an edit that cannot be
   saved is not used (#834).
-- **The "Game" volume is used while a game runs.** Games played at the "Menu" volume
-  until a slider was moved, so they are quieter now if you had set "Game" low. A volume
+- **The "Game" volume is used while a game runs.** Games played at the "Menu" volume,
+  which is gone now, until a slider was moved, so they are quieter now if you had set "Game" low. A volume
   that is not a number counts as silence (#841).
 - **The video recorder's options and the FDS BIOS picker can be reached**, on the
   Video and Emulation tabs (#841).
@@ -235,6 +254,8 @@ number of ways to lose a save or a setting are closed.
 - Debugger edits made just before a race or a movie no longer land in it, and a clip
   from the History Viewer no longer joins two timelines.
 - Plain play keeps its run-ahead after a race or a movie (#829).
+- A finished run that waits for another copy of RustyNES has a last try when you quit, and
+  is kept also while the window is covered or minimised (#842).
 
 #### HD packs
 
@@ -266,7 +287,8 @@ number of ways to lose a save or a setting are closed.
 - A video recording stays in step with its sound after rewind, fast-forward and a
   breakpoint. Without an audio device, sound no longer piles up in memory (#834).
 - A running Lua script and the debugger's windows no longer switch off each other's
-  logs (#835, #837).
+  logs (#835, #837). A script loaded over a running one is not told of TAStudio edits made
+  before it (#842).
 - A game given on the command line gets its own shader and HD pack (#834).
 
 #### Netplay
@@ -407,7 +429,9 @@ not by playing.
 
 - **The Datach base unit's memory is kept for each game**, where the hardware shares it
   between them (`T-DATACH-SHARED-MAIN-UNIT`, a later release).
-- **"Find my character" often finds nobody or somebody else**; it asks for that reason.
+- **"Find my character" often finds nobody or somebody else**; it asks for that reason, and
+  "Mark my character" is there for it. A character drawn as background, or whose place is
+  not in the console's own RAM in a form RustyNES reads, cannot be marked either.
   Racing is on the desktop only, and the ghost is not drawn under the Bisqwit NTSC
   filter, shaders that read the console's colour numbers, or HD packs.
 - **An older host stays silent.** A v3.8.2 player who joins a host on v3.8.1 or earlier
@@ -440,6 +464,7 @@ not by playing.
 - #839 (hardcore needs a login)
 - #840 (race rules, starts and controls: sprints S1 and S2)
 - #841 (controls that do what they say; HD-pack and EPSM cost)
+- #842 ("Mark my character"; the "Menu" volume removed)
 - #844 (the online race service refuses runs that declare help)
 - #845 (carried tickets: netplay reasons, debugger, NSF ripper, Vs. states, phones)
 

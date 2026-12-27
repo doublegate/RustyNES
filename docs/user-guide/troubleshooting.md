@@ -289,7 +289,7 @@ picture you see. There are three usual reasons why it is not there:
 
 - **The game has no ghost map** (v3.8.2). RustyNES then does not know which
   sprites are the player, and draws none. Press **Find my character** in the
-  Ghost Race window, load a map, or tick **Show its whole screen**.
+  Ghost Race window, or **Mark my character** if that finds nobody, load a map, or tick **Show its whole screen**.
 - **A filter or an HD pack.** The Bisqwit NTSC filter, shaders that read the
   console's colour numbers, and HD packs build the image from the console's own
   picture data, so the ghost does not appear under them: switch the filter off or

@@ -9,7 +9,7 @@ debugger and tool panels that open
 directly as windows from the menu bar. Settings live in a TOML file under your OS's standard
 config directory (and most of them are also reachable from View → Settings…).
 
-New in v3.8.2: "Find my character" and two keys for ghost races (`[` and `]`),
+New in v3.8.2: "Find my character", "Mark my character" and two keys for ghost races (`[` and `]`),
 four screens by hand on phones and in RetroArch, a rewind limit in MiB, and
 RetroAchievements hardcore that needs a login. See
 [Ghost racing](../ghost-racing.md), [Configuration](./configuration.md) and

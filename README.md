@@ -253,7 +253,7 @@ the frontend's unit tests cannot obtain the real config path at all
 - **Ghost racing** (desktop, v3.8.0): your best run, or a `.rnm` recorded with
   v3.7.4 or later, plays beside you on a second console, with its player drawn
   translucently once RustyNES knows who that is: from a ghost map, or by asking you
-  (**Find my character**, v3.8.2). It works offline, and keeps the fastest runs for each game, start
+  (**Find my character** or **Mark my character**, v3.8.2). It works offline, and keeps the fastest runs for each game, start
   and goal; same-seed challenges are files you give a friend, and daily challenges
   and shared races use our online service only if you turn it on. A listed time is
   a claim until **Check** has replayed it on your own copy of the game
