@@ -253,11 +253,18 @@ async function visit(event) {
         // Offline.
     }
     if (got !== null && got.resp.type === "opaqueredirect") {
-        // As asked: a host may redirect the bare address to /index.html, and that
-        // visit must not be sent there again.
+        // The address as asked, with its query: a host may redirect the bare one to
+        // /index.html, and that visit must not be sent there again. Past the browser's
+        // own cache, as in `fetchShell`, and with the page read: headers alone can
+        // arrive long before it.
         event.waitUntil(quietly(prepareFrom(fromNetwork)));
         try {
-            const asked = fetch(event.request);
+            const asked = fetch(event.request.url, { cache: "no-cache", redirect: "manual" })
+                .then(async (resp) => {
+                    await resp.clone().text();
+                    return resp;
+                });
+            asked.catch(() => {}); // It may fail after the wait is over.
             if (cached === null) {
                 return await asked;
             }

@@ -126,7 +126,8 @@ class Faults:
     no_script: bool = False
     no_index: bool = False  # index.html by its own name, not as the bare address
     index_status: int = 200  # the same
-    index_delay: float = 0.0  # the same; seconds
+    index_delay: float = 0.0  # the same; seconds before it is sent
+    index_stall: float = 0.0  # the same; seconds between its headers and the page
     shell_delay: float = 0.0  # seconds before the page is sent
     shell_status: int = 200
     redirect_to: str | None = None  # the bare address redirects to this name
@@ -192,7 +193,7 @@ class Site:
                     opened = [Path(file, name) for name in ("", "index.html", "index.htm")]
                     inside = all(p.resolve().is_relative_to(root) for p in opened)
                     return file if inside else ""
-                except ValueError:  # a NUL in the name
+                except (ValueError, RuntimeError):  # a NUL in the name; links in a ring
                     return ""
 
             def list_directory(self, path) -> None:
@@ -241,6 +242,13 @@ class Site:
                     return
                 if path.endswith("/index.html"):
                     time.sleep(f.index_delay)
+                    if f.index_stall:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html")
+                        self.send_header("Content-Length", "9999")
+                        self.end_headers()
+                        time.sleep(f.index_stall)
+                        return
                     if site.gzip:
                         head = {"Content-Type": "text/html", "Content-Encoding": "gzip"}
                         page = (site.build.path / "index.html").read_bytes()

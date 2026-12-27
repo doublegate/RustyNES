@@ -281,21 +281,21 @@ class ServiceWorker(unittest.TestCase):
             self.sees(self.a, query)
             self.assertTrue(self.page.url.endswith("/index.html"), self.page.url)
         self.ready(self.a)
-        self.site.build = self.b
-        self.sees(self.b)
-        self.ready(self.b)
+        for build, query in ((self.b, "index.html"), (self.c, ""), (self.a, "index.html?x=1")):
+            self.site.build = build
+            self.sees(build, query)  # though the browser may keep the old page for ten minutes
+            self.ready(build)
+        self.assertTrue(self.page.url.endswith("/index.html?x=1"), self.page.url)
         self.site.faults.down = True
-        self.sees(self.b)
+        self.sees(self.a)
 
     def test_a_connection_lost_after_the_redirect_gets_the_kept_version(self) -> None:
-        self.site.max_age = 0  # or the browser would answer from its own cache
         self.site.faults.redirect_to = "index.html"
         self.first_visit()
         self.site.faults.no_index = True
         self.sees(self.a)
 
     def test_a_server_error_after_the_redirect_gets_the_kept_version(self) -> None:
-        self.site.max_age = 0
         self.site.faults.redirect_to = "index.html"
         self.first_visit()
         for status in (503, 404):
@@ -305,14 +305,16 @@ class ServiceWorker(unittest.TestCase):
                     self.sees(self.a, query)
 
     def test_a_stalled_page_after_the_redirect_gets_the_kept_version(self) -> None:
-        self.site.max_age = 0
-        self.site.faults.redirect_to = "index.html"
-        self.first_visit()
-        self.site.faults.index_delay = 40
-        for query in ("", "index.html"):
-            began = time.monotonic()
-            self.sees(self.a, query)
-            self.assertLess(time.monotonic() - began, 30, "it waited for the server")
+        for fault in ("index_delay", "index_stall"):  # before the headers, and after them
+            for query in ("", "index.html"):
+                with self.subTest(fault=fault, query=query):
+                    self.visitor()  # a request still open would hold up the next one
+                    self.site.faults.redirect_to = "index.html"
+                    self.first_visit()
+                    setattr(self.site.faults, fault, 40)
+                    began = time.monotonic()
+                    self.sees(self.a, query)
+                    self.assertLess(time.monotonic() - began, 30, "it waited for the server")
 
     def test_a_redirected_page_is_kept_with_its_headers(self) -> None:
         # Compressed, as most hosts send it: what is kept is not.

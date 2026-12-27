@@ -141,6 +141,13 @@ class Proxy(unittest.TestCase):
         status, headers, body = self.ask("/dorequest.php")
         self.assertEqual((status, body, headers["Set-Cookie"]), (401, b'{"Success":false}', None))
 
+    def test_an_answer_cut_short_is_a_failed_connection(self) -> None:
+        for status in (200, 302, 401):
+            with self.subTest(status=status), mock.patch("sys.stderr"):
+                self.answer = (status, {"Content-Length": "5"}, b"x")
+                got, headers, _ = self.ask("/dorequest.php")
+                self.assertEqual((got, headers["Access-Control-Allow-Origin"]), (502, ORIGIN))
+
     def test_a_failed_connection_says_no_more_than_that(self) -> None:
         with (
             mock.patch("socket.create_connection", side_effect=OSError('"inner" detail')),

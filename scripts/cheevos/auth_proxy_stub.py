@@ -193,14 +193,14 @@ def make_handler(cfg: Config):
                 },
             )
             try:
-                with _OPENER.open(req, timeout=30) as resp:  # noqa: S310 (trusted upstream)
-                    payload = resp.read()
-                    status = resp.status
-            except urllib.error.HTTPError as exc:
-                # Forward upstream HTTP errors (e.g. 401 for bad credentials) and
-                # redirects with their real status + body instead of masking as a 502.
-                payload = exc.read()
-                status = exc.code
+                try:
+                    resp = _OPENER.open(req, timeout=30)
+                except urllib.error.HTTPError as exc:
+                    # Forward upstream HTTP errors (e.g. 401 for bad credentials) and
+                    # redirects with their real status + body instead of masking as a 502.
+                    resp = exc
+                with resp:
+                    payload, status = resp.read(), resp.status
             except Exception as exc:  # noqa: BLE001 (report any transport failure)
                 # The operator gets the reason; the client may be anybody.
                 print(f"upstream request failed: {exc!r}", file=sys.stderr, flush=True)
