@@ -472,8 +472,9 @@ state. A save state may not load on another version at all: a version reads the 
 of older ones as far as it can, and none of a later one's that are laid out anew. Either
 way the refusal gives the reason before anything starts. For a challenge from another
 emulation epoch whose save state does not load it names the challenge's epoch and this
-version's. The state itself may be younger than the challenge: racing an older challenge
-rebuilds its start under the version that races.
+version's. Under a recorded start the state itself may be younger than the challenge:
+racing an older challenge rebuilds its start under the version that races. A challenge
+that begins from a save state keeps the state it was made with.
 
 The replay of a recorded start, and of a result you check, shows **Cancel** while it
 goes on.
