@@ -325,6 +325,11 @@ number of ways to lose a save or a setting are closed.
 #### The web version (#841)
 
 - The last game's sound no longer plays into the next.
+- **An empty or partial answer in place of the program is no longer kept for offline
+  use.** It left the web version broken for that visitor (`T-WEB-SW-FOLLOWUPS`, #846).
+- On a host that sends the bare address on to `index.html`, offline play works, and a
+  server error shows the version kept for offline use. The project's own page is not such
+  a host (#846).
 - "Movie saved" appears once the file is written. If you close the dialog, or the file
   cannot be written, RustyNES says which, and that the recording is gone.
 
@@ -346,6 +351,8 @@ number of ways to lose a save or a setting are closed.
 
 ### Security
 
+- **The diagram font tools are pinned by hash** and not by version alone
+  (`T-FIG-PIP-HASHES`, #846).
 - **The Trace Logger's export asks where to save.** It wrote a file of a fixed name in
   the system's temporary directory, where another user of the computer could have
   redirected it onto one of your files (#835).
@@ -389,6 +396,21 @@ Instructions counted, not times: the machine was busy.
 - The 42 local cartridge dumps that boot to a blank picture were each run. 25 are not
   defects of the core, 5 are images altered for another board, and 12 stay open
   (`docs/compatibility.md`, `T-KNOWN-BLANK`, #838).
+- **The web version is tested in Chromium and Firefox before it is published**
+  (`tests/web/`, #846): 21 scenarios of the offline copy, battery saves over a reload and
+  beside a netplay session, and the handbook's figure viewer. v3.8.0's browser fixes had
+  been tried in Chromium only.
+- The speed check does not time two commits that compile the same files for a benchmark.
+  It had reported +58.7% on a change that touched none of them
+  (`T-CI-BENCH-IDENTICAL-CODE`). The coverage job runs a few tests to a process and took 19
+  and 32 minutes in its first two runs, against 29 to 90 before (`T-CI-COVERAGE-SLOW`)
+  (#846).
+- `pr-merge-ready.sh` accepts a green review only for the pull request it was given on
+  (`T-AGY-MERGE-SCRIPT-HARDENING`, #846).
+- The web benchmarks count the pictures of WebGL2 and end with an error when a run measured
+  nothing; the licence audit counts share-alike data; the handbook build finds every kind
+  of fetch from another host, and a link to a folder outside the handbook opens the right
+  page on GitHub (#846).
 - `scripts/ci/pr-review-round.sh` lists everything a review round has left open, and
   `pr-thread-answer.sh` answers one thread.
 - `run_gates.sh` also builds the fuzz targets (#841).
@@ -442,7 +464,9 @@ not by playing.
   16 pixels of the top line are original for one picture (`T-HDPACK-RESTORE-PREFETCH`).
 - **Android:** changing a tick in the Cheats sheet while hardcore is on loses the saved
   ticks (`T-RA-LOGIN-FOLLOWUPS`).
-- **Not tried by a person:** the phone apps on a device, and the web version's
+- **A browser without WebGL shows a black picture** and gives the reason only in its console
+  (`T-WEB-NO-GRAPHICS-MESSAGE`).
+- **Not tried by a person:** "Mark my character", the phone apps on a device, and the web version's
   movie-saving messages and Settings note in a browser.
 - **Carried:** NSF2's timer interrupt and non-returning INIT; the Disk System's faster
   envelopes; the EPSM items of v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
@@ -466,6 +490,7 @@ not by playing.
 - #841 (controls that do what they say; HD-pack and EPSM cost)
 - #842 ("Mark my character"; the "Menu" volume removed)
 - #844 (the online race service refuses runs that declare help)
+- #846 (the web version's offline copy, browser tests in CI, stricter tools)
 - #845 (carried tickets: netplay reasons, debugger, NSF ripper, Vs. states, phones)
 
 ## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
