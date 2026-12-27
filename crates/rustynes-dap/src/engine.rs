@@ -70,7 +70,8 @@ pub enum Stop {
     Breakpoint,
     /// A step completed.
     Step,
-    /// The client asked to pause.
+    /// The client asked to pause, or a step ended without reaching its target
+    /// ([`Engine::supersede_flag`], or a frame hook that loaded a state).
     Pause,
     /// Launched and not yet run.
     Entry,
@@ -163,6 +164,13 @@ pub struct Engine {
     /// resumed: a step of the 6502 in progress is over then (see
     /// [`Self::supersede_flag`]).
     superseded: Arc<AtomicBool>,
+    /// The frame hook put the machine on another timeline since the step in
+    /// progress began. What the step goes by (a depth, a line, a target) was taken
+    /// on the one it left, so the step is over ([`Self::ended_stop`]). Its own
+    /// flag, because the shared one is the hook's owner's to lower and says that
+    /// the client resumed. Every step lowers it as it begins, since a run that is
+    /// no step may raise it and goes on.
+    moved: bool,
     /// v3.7.4 DB-3: the guest profiler, while a client has it running. Fed
     /// after every `run_frame`, including the partial ones a hook or a
     /// breakpoint returns, so its per-frame totals cover whole frames.
@@ -192,6 +200,7 @@ impl Engine {
             frame_hook: None,
             hooked_frame: 0,
             superseded: Arc::new(AtomicBool::new(false)),
+            moved: false,
             #[cfg(feature = "guest-profiler")]
             profiler: None,
         };
@@ -243,6 +252,7 @@ impl Engine {
                     self.seen = None;
                     self.nes.clear_trace();
                     self.depth = StackFollower::new(self.nes.cpu().s);
+                    self.moved = true;
                 }
             }
         }
@@ -257,11 +267,11 @@ impl Engine {
         self.superseded.clone()
     }
 
-    /// Where a step stops once it has been superseded, or `None` if it has not
-    /// been: at once, and on a user breakpoint if there is one here. The step's
+    /// Where a step stops once it has been superseded, or its timeline was left
+    /// ([`Self::moved`]), or `None` if neither: at once, and on a user breakpoint if there is one here. The step's
     /// own target no longer counts.
-    fn superseded_stop(&self) -> Option<Stop> {
-        self.superseded.load(Ordering::Relaxed).then(|| {
+    fn ended_stop(&self) -> Option<Stop> {
+        (self.moved || self.superseded.load(Ordering::Relaxed)).then(|| {
             if self.user.contains(&self.pc()) {
                 Stop::Breakpoint
             } else {
@@ -708,7 +718,7 @@ impl Engine {
             }
             let pc = self.pc();
             if self.temp.is_some()
-                && let Some(stop) = self.superseded_stop()
+                && let Some(stop) = self.ended_stop()
             {
                 return stop;
             }
@@ -747,6 +757,7 @@ impl Engine {
     }
 
     fn run_to(&mut self, addr: u16, least: Option<i32>, poll: &mut dyn FnMut() -> bool) -> Stop {
+        self.moved = false;
         self.temp = Some((addr, least));
         self.sync();
         let stop = self.resume(poll);
@@ -772,6 +783,7 @@ impl Engine {
         let start_pc = self.pc();
         let start = info.line_at(start_pc);
         let start_depth = self.depth.sp();
+        self.moved = false;
         let mut executed: u64 = 0;
         loop {
             if self.nes.cpu().is_jammed() {
@@ -788,7 +800,7 @@ impl Engine {
                     }
                 } else {
                     self.exec_one();
-                    if let Some(stop) = self.superseded_stop() {
+                    if let Some(stop) = self.ended_stop() {
                         return stop;
                     }
                     // Into a function with source: finish its prologue, so
@@ -824,7 +836,7 @@ impl Engine {
             if self.user.contains(&pc) {
                 return Stop::Breakpoint;
             }
-            if let Some(stop) = self.superseded_stop() {
+            if let Some(stop) = self.ended_stop() {
                 return stop;
             }
             let info = self.info.as_ref().unwrap_or_else(|| unreachable!());
@@ -1012,9 +1024,10 @@ mod tests {
     use crate::debuginfo::Encoding;
     use rustynes_core::Nes;
     #[cfg(feature = "guest-profiler")]
+    use std::sync::atomic::AtomicBool;
     use std::sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU32, Ordering},
     };
 
     /// An NROM image that loops on `JMP $C000`.
@@ -1368,6 +1381,65 @@ mod tests {
             assert_eq!(e.frames.len(), kept, "PC + {pc_by}, S + {s_by}");
             assert_eq!(e.seen.is_some(), kept == 1);
         }
+    }
+
+    /// A machine in the idle loop at `$C006`, and a state of the same one inside the
+    /// function that called: `$C01C`, its `RTS`, is ahead of that state only.
+    fn idle_with_a_state_of_a_call() -> (Engine, Vec<u8>) {
+        let mut e = pushing(0x80, 5);
+        e.set_address_breakpoints(&[]).expect("none");
+        while e.pc() != 0xC012 {
+            e.step_instruction();
+        }
+        let state = e.nes.snapshot();
+        while e.pc() != 0xC006 {
+            e.step_instruction();
+        }
+        (e, state)
+    }
+
+    /// Load `state` from the frame hook once two frames have run, and count the
+    /// frames.
+    fn load_from_the_hook(e: &mut Engine, state: Vec<u8>) -> Arc<AtomicU32> {
+        let frames = Arc::new(AtomicU32::new(0));
+        let counted = frames.clone();
+        e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+            if counted.fetch_add(1, Ordering::Relaxed) == 1 {
+                nes.restore(&state).expect("restore");
+            }
+        })));
+        frames
+    }
+
+    /// The depth a step waits for was measured on the timeline it began on. When the
+    /// frame hook loads a state, the step ends there and does not go on to its
+    /// target, whatever depth that is reached at.
+    #[test]
+    fn a_state_loaded_by_the_frame_hook_ends_a_run_to_a_target() {
+        for least in [None, Some(-0x100)] {
+            for (stop_here, expect) in [(None, Stop::Pause), (Some(0xC012), Stop::Breakpoint)] {
+                let (mut e, state) = idle_with_a_state_of_a_call();
+                e.set_address_breakpoints(stop_here.as_slice()).expect("ok");
+                let frames = load_from_the_hook(&mut e, state);
+                let stop = e.run_to(0xC01C, least, &mut ten_frames());
+                assert_eq!((stop, e.pc()), (expect, 0xC012), "{least:?}");
+                assert_eq!(frames.load(Ordering::Relaxed), 2);
+                // The flag belongs to the owner of the hook, who lowers it.
+                assert!(!e.superseded.load(Ordering::Relaxed));
+            }
+        }
+    }
+
+    /// A run that is no step goes on in the loaded state, and leaves nothing behind
+    /// that would end a later step.
+    #[test]
+    fn a_state_loaded_by_the_frame_hook_ends_no_plain_run_and_no_later_step() {
+        let (mut e, state) = idle_with_a_state_of_a_call();
+        let frames = load_from_the_hook(&mut e, state);
+        assert_eq!(e.resume(&mut ten_frames()), Stop::Pause);
+        assert!(frames.load(Ordering::Relaxed) > 8, "the poll ended it");
+        assert_eq!(e.run_to(0xC006, None, &mut ten_frames()), Stop::Step);
+        assert_eq!(e.pc(), 0xC006);
     }
 
     #[test]

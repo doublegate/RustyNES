@@ -128,7 +128,8 @@ So, through `rustynes_gamedb::set_player_mirroring`:
    whoever sets it.
 3. **Every other value keeps the limit above.** The editor had applied them live
    without the check, and only the next load declined them.
-4. **The vendored table never gives four screens**, on hardwired boards either. Its
+4. **The vendored table never gives four screens**, on hardwired boards either
+   (one exception since v3.8.2, below). Its
    value is wrong for some images: the mapper 0 row `38810A91` is wired for vertical
    mirroring, which the value happened to produce while it had no RAM behind it. The
    editor does not show a value the table lists and the board does not take, so saving
@@ -137,3 +138,25 @@ So, through `rustynes_gamedb::set_player_mirroring`:
 A wrong choice of four screens breaks the picture of a game with two, and clearing the
 setting restores it. Movies, netplay and save states carry the choice as they carry any
 mirroring override.
+
+## Addendum, 2026-12-24 (v3.8.2): the table's four screens for mapper 206
+
+Rule 4 above has one exception (`T-GAMEDB-MIRRORING-206`). An image whose own header
+says mapper 206, which the table lists with `FourScreen`, and for which the player has
+no entry of their own, gets the four-screen bit in its header before the core parses it
+(`rustynes_gamedb::correct_rom`).
+
+Why there and nowhere else: `INES_Mapper_206` says that this board's mirroring is
+hardwired and that one game uses four-screen nametables, so on it the value describes
+the cartridge. Under other mapper numbers the table has the value for boards with two
+screens. It is written into the header, not set as an override, because the bit is
+how a cartridge says that it brings the memory; everything that reads the header (the
+core, the ROM information, a movie's record of the board) then agrees. An iNES 1.0
+copy is rewritten to mapper 4 by the same row and keeps the bit.
+
+What it changes: the picture of that game from such a copy, and so its movies and
+ghosts, which record the board and refuse another. Its older save states load: they
+have two pages of nametables, and the four are filled as the two were shown, which is
+the picture the state was saved with (`Mapper::take_two_screens_of_the_state`). The other values of the 206 and 88 rows are still
+not used. Of the 71 local images under those numbers, eight would follow a value that
+differs from their header, and three of them lose text or scenery by it.

@@ -417,6 +417,7 @@ The sixth round (CodeRabbit at 2026-12-13 14:48 UTC, on 484a2f6f):
 | the power-on `run_frame` (which runs nothing) leaves its frame open, so a host `$4016` read before the next call marks that next frame polled | `nes::tests::lag_flag_tracks_controller_reads_per_frame` (caught by CI on b3a34310, where the clear first moved) |
 | a panicking `output` leaves the session waiting (no wake on unwind) | a panicking writer ends the session and keeps its panic |
 | a save state loaded by a frame callback keeps the shadow call stack and arrival cache | a save state loaded by the frame hook drops the shadow stack |
+| a save state loaded by a frame callback leaves a step in progress running to its old depth | a state loaded by the frame hook ends the step there, and no plain run and no later step |
 | the replaced stop handler dropped under the handler lock | a replaced handler is dropped outside the handler lock |
 | the engine keeps its stop handler when dropped | a handler holding the debugger does not keep it alive |
 | the `emu.frameadvance` prelude loaded under mlua's default `@file:line` name | the prelude has an internal chunk name |

@@ -894,6 +894,10 @@ pub struct Ppu {
     pub(crate) spr_count: u8,
     /// `true` if sprite 0 is in the current scanline's sprite line-up.
     pub(crate) spr_zero_in_line: bool,
+    /// Evaluation has ended on this dot, and its result is to be handed to the
+    /// sprite units once the dot's pixel is out ([`Self::hand_over_sprites`]).
+    /// Set and cleared within one dot, so no save state carries it.
+    spr_handover_due: bool,
 
     // === Per-dot sprite-evaluation FSM state ===
     /// Sprite-eval read latch: byte read from primary OAM on odd cycles
@@ -1870,6 +1874,7 @@ impl Ppu {
             spr_halted: [true; 8],
             spr_count: 0,
             spr_zero_in_line: false,
+            spr_handover_due: false,
             sprite_eval_read_latch: 0xFF,
             sprite_eval_n: 0,
             sprite_eval_m: 0,
@@ -5270,6 +5275,10 @@ impl Ppu {
                 self.shift_bg();
             }
         }
+        // Outside the block above: the pre-render line evaluates too.
+        if self.spr_handover_due {
+            self.hand_over_sprites();
+        }
 
         // === Per-PPU-dot state-trace recording (Session-10) ===
         //
@@ -5431,6 +5440,10 @@ impl Ppu {
         // is `true` throughout the covered window.
         self.emit_pixel();
         self.shift_bg();
+        if dot == 256 {
+            debug_assert!(self.spr_handover_due, "evaluation ends on this dot");
+            self.hand_over_sprites();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -6837,9 +6850,9 @@ impl Ppu {
                 // READS those arrays on dots 1..=256 of the CURRENT
                 // scanline, so resetting them mid-scanline destroyed
                 // sprites for dots 64..=256 (the right ~75% of every
-                // scanline). The dot 256 End-of-eval fixup below is
-                // the correct time to commit the NEXT scanline's
-                // values; the dot 64 reset has been removed.
+                // scanline). `hand_over_sprites`, after the pixel of
+                // dot 256, is the correct time to commit the NEXT
+                // scanline's values; the dot 64 reset has been removed.
                 if (self.dot & 1) == 0 {
                     let idx = ((self.dot - 1) >> 1) as usize;
                     if idx < self.secondary_oam.len() {
@@ -6884,19 +6897,7 @@ impl Ppu {
                 }
 
                 if self.dot == 256 {
-                    // End-of-eval fixup: commit spr_count and the
-                    // eval-side sprite-0 latch onto the rendering-side
-                    // arrays. Pre-clear slots we did NOT fill so unused
-                    // ones produce no output even though
-                    // `fetch_sprite_tile` always runs all 8 slots.
-                    self.spr_count = self.sprite_eval_found;
-                    self.spr_zero_in_line = self.sprite_eval_zero_found;
-                    for i in (self.spr_count as usize)..8 {
-                        self.spr_shift_lo[i] = 0;
-                        self.spr_shift_hi[i] = 0;
-                        self.spr_attr[i] = 0;
-                        self.spr_x[i] = 0xFF;
-                    }
+                    self.spr_handover_due = true;
                 }
             }
             _ => {
@@ -6904,6 +6905,32 @@ impl Ppu {
                 // elsewhere (`fetch_sprite_tile`, scheduled at dots 260,
                 // 268, ..., 316 from the tick() main path).
             }
+        }
+    }
+
+    /// End of evaluation: give the sprite units the next line's count and
+    /// sprite-0 latch, and empty the ones it does not use, so that they produce
+    /// no output even though `fetch_sprite_tile` always runs all 8 slots.
+    ///
+    /// Called at dot 256 AFTER its pixel. The units belong to the line being
+    /// drawn until dot 257: "Cycles 257-320: The tile data for the sprites on the
+    /// next scanline are fetched here", and it is then that left-over sprites "are
+    /// loaded with a transparent set of values" (nesdev wiki, "PPU rendering").
+    /// Until v3.8.2 this ran inside the evaluation step, before the pixel, so at
+    /// x = 255 a sprite was missing whenever the next line had too few sprites to
+    /// use its unit. Doing it on dot 256 and not on 257 changes nothing else: no
+    /// dot in between draws or shifts, and it does not depend on rendering
+    /// still being on one dot later.
+    #[inline]
+    fn hand_over_sprites(&mut self) {
+        self.spr_handover_due = false;
+        self.spr_count = self.sprite_eval_found;
+        self.spr_zero_in_line = self.sprite_eval_zero_found;
+        for i in usize::from(self.spr_count)..8 {
+            self.spr_shift_lo[i] = 0;
+            self.spr_shift_hi[i] = 0;
+            self.spr_attr[i] = 0;
+            self.spr_x[i] = 0xFF;
         }
     }
 
@@ -9369,6 +9396,9 @@ mod tests {
             ppu.dot = d;
             ppu.tick_sprite_eval_per_dot();
         }
+        if ppu.spr_handover_due {
+            ppu.hand_over_sprites();
+        }
     }
 
     /// v3.8.2 (S2.1): the owner of a sprite in the corners of evaluation. Where
@@ -10504,6 +10534,7 @@ mod tests {
             p.dot = dot;
             p.tick_sprite_eval_per_dot();
         }
+        p.hand_over_sprites();
     }
 
     /// Run one case through the FSM and assert observable matches the

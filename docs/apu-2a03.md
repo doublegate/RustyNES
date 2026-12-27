@@ -617,6 +617,36 @@ VRC6 (1.506), MMC5 (1.0) and N163 (6.02) were the v2.1.6 level corrections; MMC5
 - **Headroom.** One channel's pseudo-square peaks at 0.35 of full scale. Six of them at full volume pass 1.0: `clip_vrc7.nes`, written to show the clipping of the VRC7's own amplifier, peaks at 1.74 here, where 13 % of its samples are over 1.0. A host saturates there and does not wrap: the libretro core clamps to 16 bits (`sample_to_i16`, tested at four times full scale), the desktop's 16-bit output converts with a saturating cast, and the 32-bit float outputs (desktop, Android) pass the value on for the system's mixer to limit. The amplifier's own curve is not modelled. In the first music of the chip's one commercial game the whole mix peaks at 0.31. WAV stems are 32-bit float, so they keep the overshoot.
 - **The instrument ROM** is checked separately (`vrc7_all_15_melodic_patches_match_nuke_ykt_canonical`).
 
+**Sunsoft 5B timing and mixer (v3.8.2, `T-S5B-PAGE`).** Six departures from
+`Sunsoft_5B_audio` are gone:
+
+| | The page | Until v3.8.2 |
+| --- | --- | --- |
+| Half a tone wave | `16 * P` CPU clocks | `16 * P + 1` |
+| An envelope step | `16 * P` | `16 * P + 1` |
+| A noise bit | `32 * P` ("a new random bit every 32 clocks") | `16 * P + 1`, so the noise was twice as fast |
+| The noise itself | "a 17-bit linear feedback shift register with taps at bits 16 and 13": 131,071 bits | taps at the two newest of those places instead of the oldest, so it repeated every 15 bits and was a tone |
+| `$07` | `--CB Acba`: noises in bits 5-3, tones in bits 2-0 | tone and noise interleaved, right for tone A and noise C only |
+| `$C000` with bits 7-4 set | writes to `$E000` are disabled | taken, at the register in bits 3-0 |
+
+The counters go up on every sixteenth clock until they reach the period, as the page
+describes, so a shorter period counts at once. Writing `$0D` starts the envelope's
+step over but not the divider under it, which is the chip's and which the page does not
+mention there. One path serves the cartridge and the NSF player.
+
+**Known limit:** the page does not say whether the noise counts its 32 clocks with a
+divider of its own or with every second tick of the common sixteen. It matters only when
+a program shortens the noise's period in the middle of a bit: that bit can then end 16
+clocks sooner here than with a divider of 32. It needs a recording from the chip.
+
+The page numbers the bits of a register that shifts left. RustyNES's shifts right, with
+the output at bit 0, so the same two taps are its bits 0 and 3: a new bit is the
+exclusive-or of the bits 17 and 14 places before it. The register powers on with every
+bit set, which the page does not state. A save state from before holds a place in the
+right sequence too, and is played on from there. The lengths of the three noise
+generators are measured by tests: the 5B's and the EPSM's 131,071 bits, the 2A03's
+32,767 in long mode and 93 or 31 in short mode. No other expansion chip has one.
+
 **Sunsoft 5B and FDS levels (v3.8.0, `T-AUDIO-NSFE-LEVELS`).** The same page, by the same method:
 
 - **Sunsoft 5B: -1.30 dB** for one tone at volume 12, "due to nonlinearity of its internal amplifier at higher volumes" (`level_db_5b`, from `db_5b.nes`). It was +2.04. The level is one factor behind the DAC table, so tones, noise and the envelope move together and the 1.5 dB steps stay. At volume 15 a tone is +7.7 dB, 2.43 times the APU square; on hardware the amplifier bends there, which is not modelled.

@@ -495,7 +495,8 @@ const fn reports_stop(stop: Stop, superseded: bool, stepping: bool, pause: bool)
         Stop::Breakpoint | Stop::Jam | Stop::Entry => true,
         // The step's.
         Stop::Step | Stop::StepLimit => !superseded,
-        // The engine returned for a request. A `pause` makes its own stop when
+        // The engine returned for a request, or a frame hook put a step on another
+        // timeline. A `pause` makes its own stop when
         // it is handled. Any other ends a step, and lets a machine that was
         // running freely run on.
         Stop::Pause => stepping && !superseded && !pause,

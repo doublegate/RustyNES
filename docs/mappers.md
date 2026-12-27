@@ -1166,22 +1166,27 @@ every power-off (it was kept only in save states).
   **Known limit, what a player sees:** what one Datach game stored in the add-on
   is not there when another Datach game is loaded, as it would be on the
   hardware. Keeping them apart loses nothing: each game's file holds all 256
-  bytes as that game left them, and no game writes another's. A Datach dump
-  whose header has no battery bit is a separate matter: its save is not written
-  to a file at all (`T-EEPROM-NO-BATTERY-BIT`).
-- **Movies and netplay start where they did.** A power-on movie and a netplay
-  session clear the save data (`clear_save_data`). The 24C02 still clears to
-  `$00` (the trait default it always used); the cartridge chip clears to its
-  erased `$FF`, which is what it held at a v3.3.0 movie start (it was not
-  save data then, and the power cycle before the clear rebuilt it blank).
-  So no movie or netplay frame changes and `EMULATION_EPOCH` does not move.
-  That the 24C02 clears to `$00` rather than an EEPROM's erased `$FF` is
-  v3.3.0 behaviour, kept on purpose: changing it moves every Bandai EEPROM
-  movie and needs an epoch of its own.
+  bytes as that game left them, and no game writes another's. Since
+  v3.8.2 that holds for a dump whose header has no battery bit too
+  (`T-EEPROM-NO-BATTERY-BIT`, below).
+- **Movies and netplay start from erased chips.** A power-on movie and a netplay
+  session clear the save data (`clear_save_data`). Every chip of mappers 16, 157
+  and 159 clears to `$FF`, the contents of a board nobody has saved to, so such a
+  session starts where a first boot does. Until v3.8.2 (`T-EEPROM-MOVIE-CLEAR`,
+  emulation epoch 15) only the cartridge's chip did, and the 24C02 was zeroed.
 - **A Power Cycle now keeps the cartridge chip** on *Battle Rush*, as it
   keeps every battery save (`Nes::power_cycle`, v2.9.0); in v3.3.0 the
   rebuild erased it. A console keeps an EEPROM across power-off. Power Cycle
   is refused during a movie or netplay session, so no replay sees it.
+- **The header's battery bit does not decide (v3.8.2,
+  `T-EEPROM-NO-BATTERY-BIT`).** An EEPROM needs no battery, and many dumps of these
+  games have a header without the bit, so nothing they saved was kept. Wherever a
+  board of mapper 16, 157 or 159 is built with an EEPROM, `Cartridge::has_battery`
+  is set: the hosts persist it and a Power Cycle keeps it. An NES 2.0 mapper 16 image
+  that declares no save memory, or submapper 4, is built without one and stays as it
+  was. An iNES 1.0 mapper 16 image cannot say, and is built with one; a game that
+  never writes it leaves it erased, and a host writes no file for contents that
+  have not changed.
 - **Save states are byte-identical to v3.3.0.** The blob still writes the
   main chip's 256 bytes where it always did and the cartridge chip's 128 in
   the mapper-157 tail; `eeprom_save_state_bytes_are_unchanged_since_v3_3_0`
@@ -1323,6 +1328,17 @@ mappers 21, 23 and 25) now decodes only its variant's pair of lines, so a
 write on a line its board leaves unconnected aliases the register it would on
 the board; submapper 0 keeps the OR of both candidate lines
 (`vrc4_explicit_submapper_ignores_unconnected_lines`, review of #713).
+
+**VRC4 WRAM control (v3.8.2, `T-VRC4-SWAP-WRAM`).** Bit 0 of chip `$9002`: "When
+'W' is clear: the 8 KiB page at $6000 is open bus, and WRAM content cannot be read
+nor written" (`VRC2_and_VRC4`). The bit used to be dropped and the RAM always
+answered. It is obeyed where the header names a VRC4: mapper 21, and 23 and 25 with
+NES 2.0 submapper 1 or 2. Without a submapper 23 and 25 may be a VRC2, which has no
+such register, so their RAM stays on the bus. The page does not give the bit's
+power-on value; it starts clear, as the chip's other registers do here. The clones
+built on this core (27, 183, 252, 266, 298, 529, 530) are not on the page and keep the
+RAM. A save state from before loads with the bit set. The other half of the ticket,
+which register holds the swap mode, was done in v3.7.4 (above).
 
 **VRC4 IRQ mode bit, corrected (v3.2.0).** `m021_vrc4.rs` (mappers 21, 23,
 25) read bit 2 of the IRQ control register the wrong way round: `VRC_IRQ`
@@ -2041,7 +2057,8 @@ the board does not report screens it lacks and an MMC3 keeps obeying `$A000`.
 
 **What is kept without power.** 168's second CHR-RAM chip and 529's EEPROM raise
 the cartridge's battery flag themselves, as 558's does. 190's RAM is never a save.
-Everything else follows the header's battery bit (`tests/v380_persistence.rs`).
+Since v3.8.2 the EEPROMs of 16, 157 and 159 do too. Everything else follows the
+header's battery bit (`tests/v380_persistence.rs`).
 
 **Save states of older versions that are refused.** Three kinds of image from
 v3.7.6 or earlier, each because the state lacks or misplaces something: VRC4 with

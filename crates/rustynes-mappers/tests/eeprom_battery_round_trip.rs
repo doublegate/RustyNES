@@ -251,10 +251,64 @@ fn mapper_157_datach_main_unit_24c02_battery_round_trip() {
 fn mapper_157_main_unit_24c02_round_trips_without_a_cartridge_battery_bit() {
     // The main unit's EEPROM belongs to the main unit, not the cartridge
     // (`INES_Mapper_157`), and five of the six local Datach dumps carry no
-    // battery bit. The board must still keep and expose it; whether a HOST
-    // persists it without the bit is `T-EEPROM-NO-BATTERY-BIT`.
+    // battery bit. The board keeps and exposes it, and since v3.8.2 the hosts
+    // persist it (`an_eeprom_is_a_save_whatever_the_battery_bit_says`).
     round_trip(
         &image(157, 0, 0, false, false),
         "mapper 157 without the battery bit",
     );
+}
+
+/// v3.8.2 (`T-EEPROM-MOVIE-CLEAR`): a cleared EEPROM is an erased one, read over
+/// the bus as a game reads it, and the same as a board nobody has saved to. A
+/// power-on movie and a netplay session start here (`power_on_for_movie`).
+#[test]
+fn a_cleared_eeprom_reads_as_an_erased_one() {
+    for (img, label) in [
+        (image(16, 5, 2, true, true), "16/5"),
+        (image(157, 0, 0, false, true), "157"),
+        (image(157, 0, 1, false, true), "157 with the cartridge chip"),
+    ] {
+        let (_cart, fresh) = parse(&img).expect(label);
+        let (_cart, mut used) = parse(&img).expect(label);
+        bus(used.as_mut()).eeprom_write(0x40, 0x00);
+        assert_ne!(used.save_data(), fresh.save_data(), "{label}: fixture");
+        used.clear_save_data();
+        assert_eq!(used.save_data(), fresh.save_data(), "{label}");
+        let cells = bus(used.as_mut()).eeprom_read(0x3F, 3);
+        assert_eq!(cells, [0xFF; 3], "{label}: over the bus");
+    }
+}
+
+/// v3.8.2 (`T-EEPROM-NO-BATTERY-BIT`): a host persists the save, and a Power
+/// Cycle keeps it, where `Cartridge::has_battery` is set. An EEPROM needs no
+/// battery, so it is set wherever there is one, and nowhere else.
+#[test]
+fn an_eeprom_is_a_save_whatever_the_battery_bit_says() {
+    let ines1 = |mapper: u16| {
+        let mut img = image(mapper, 0, 0, mapper != 157, false);
+        img[7] &= 0xF0;
+        img[8..16].fill(0);
+        img
+    };
+    for (img, saves, label) in [
+        (image(157, 0, 0, false, false), true, "157"),
+        (image(157, 0, 1, false, false), true, "157, both chips"),
+        (image(159, 0, 1, true, false), true, "159"),
+        (image(16, 5, 2, true, false), true, "16/5 with 256 bytes"),
+        (
+            image(16, 5, 0, true, false),
+            false,
+            "16/5 that declares none",
+        ),
+        (image(16, 4, 0, true, false), false, "16/4, the FCG-1/2"),
+        (ines1(157), true, "157, iNES 1.0"),
+        (ines1(159), true, "159, iNES 1.0"),
+        (ines1(16), true, "16, iNES 1.0, built with the 24C02"),
+        (image(1, 0, 0, true, false), false, "MMC1: no EEPROM"),
+    ] {
+        let (cart, mapper) = parse(&img).unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert_eq!(cart.has_battery, saves, "{label}");
+        assert!(!saves || !mapper.save_data().is_empty(), "{label}");
+    }
 }

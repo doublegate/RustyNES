@@ -114,9 +114,10 @@ The current state continues running; nothing crashes.
 behaviour they were made with** (the emulation epoch, v3.0.0). A movie
 recorded by v2.9.9 or earlier, or by a version that emulates differently, is
 refused with a message naming the reason, instead of replaying into a
-desync; v3.8.0 (emulation epoch 14, movie format 10) refuses a v3.7.6
-movie. A recording from v3.7.4 on can still be raced as a ghost
-([ghost racing](../ghost-racing.md)). Movies imported from other emulators (`.fm2`, `.bk2`, `.fcm`, `.fmv`,
+desync; v3.8.2 (emulation epoch 15, movie format 10) refuses the movies of
+v3.8.1 and earlier. A recording from v3.7.4 on can still be raced as a ghost
+([ghost racing](../ghost-racing.md#after-an-update), which names the few games
+whose old ghosts are refused). Movies imported from other emulators (`.fm2`, `.bk2`, `.fcm`, `.fmv`,
 `.vmv`) still import.
 
 ### "Saving is off: load the game again"

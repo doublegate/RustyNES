@@ -163,8 +163,8 @@ tracker](https://github.com/doublegate/RustyNES/issues).
 - **Rollback netplay** — 2–4 player GGPO-style rollback over UDP (native)
   and WebRTC (browser).
 - **Movie recording (TAS)** — `.rnm` record/playback with save-state
-  branching (`F6`/`F7`/`F8`). Movies record the emulation epoch (14 in
-  v3.8.0) and are refused by a version that emulates differently; see
+  branching (`F6`/`F7`/`F8`). Movies record the emulation epoch (15 in
+  v3.8.2) and are refused by a version that emulates differently; see
   [Save states and rewind](./save-states-and-rewind.md).
 - **Ghost racing** (desktop) — **Tools → Ghost Race** races a
   recorded run beside yours; see [`docs/ghost-racing.md`](../ghost-racing.md).

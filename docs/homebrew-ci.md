@@ -94,7 +94,7 @@ directories while the command runs. Such a process can already write wherever
 the command can.
 
 **Goldens belong to one emulation epoch.** When a RustyNES release changes a
-frame or a sample it raises the epoch (13 in v3.7.6, 14 in v3.8.0). The file records the epoch
+frame or a sample it raises the epoch (14 in v3.8.0, 15 in v3.8.2). The file records the epoch
 it was made under, and a build of another refuses it with exit code 6 instead of
 blaming your program. To move to a newer RustyNES, check the new output and
 bless again.
@@ -120,7 +120,7 @@ jobs:
       - uses: doublegate/RustyNES/.github/actions/homebrew-ci@<full commit SHA>
         with:
           rom: game.nes
-          epoch: 14
+          epoch: 15
           script: ci/check.lua
           golden: ci/golden.json
           output: ci-output

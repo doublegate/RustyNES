@@ -445,6 +445,16 @@ this was found. The edges delivered are the hardware's: one fall and one
 rise per slot. `mmc3_test_2/2-details` and `3-A12_clocking` pass on that
 stream.
 
+**The sprite units keep the current line until its last pixel (v3.8.2).** Evaluation
+ends on dot 256 with the count for the next line, and pixel 255 is drawn on the same
+dot. The units are the current line's until dots 257-320, when "the tile data for the
+sprites on the next scanline are fetched" and left-over units "are loaded with a
+transparent set of values" (`PPU_rendering`). So `hand_over_sprites` runs after the
+pixel. It ran before it until v3.8.2, and a sprite's texel at x = 255 was missing
+on every line whose successor had too few sprites to use its unit. Sprite 0 cannot hit
+there on any line, so no program could see it. `crates/rustynes-core/tests/sprite_owner.rs`
+checks every sprite pixel of random crowded pictures, the last column included.
+
 The FSM regression corpus lives in
 `crates/rustynes-ppu/src/ppu.rs::tests::sprite_fsm_equivalence_*`. It runs
 13 deterministic edge cases + 1000 randomized OAM / scanline /

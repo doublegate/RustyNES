@@ -128,6 +128,11 @@ const CHIPS: &[Chip] = &[
             ),
             ("custom_palette", "config: user palette override"),
             (
+                "spr_handover_due",
+                "within one dot: set at dot 256 by evaluation and cleared after that dot's \
+                 pixel, so it is false whenever a state can be taken (v3.8.2)",
+            ),
+            (
                 "is_2c05",
                 "board identity: re-derived from the ROM header at load",
             ),

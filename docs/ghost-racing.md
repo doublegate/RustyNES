@@ -112,6 +112,10 @@ do not: a ghost cannot affect your run, so it is raced and checked instead.
   replaced for being old.
 - A `.rnm` from another epoch with no record can be raced after a notice that
   nothing can check it.
+- v3.8.2 reads two kinds of cartridge differently, and a ghost of one from before
+  names another board and is refused: a game with a serial EEPROM (mappers 16, 157
+  and 159) whose file does not say that it saves, and the one mapper 206 game with
+  four screens, from a file that does not say so.
 - A `.rnm` from v3.7.4 or later can be a ghost. One from v3.7.3 or earlier is
   refused with the reason: its file format leaves out part of what the console was
   set to. The time of a kept run stays listed all the same.
@@ -468,8 +472,9 @@ state. A save state may not load on another version at all: a version reads the 
 of older ones as far as it can, and none of a later one's that are laid out anew. Either
 way the refusal gives the reason before anything starts. For a challenge from another
 emulation epoch whose save state does not load it names the challenge's epoch and this
-version's. The state itself may be younger than the challenge: racing an older challenge
-rebuilds its start under the version that races.
+version's. Under a recorded start the state itself may be younger than the challenge:
+racing an older challenge rebuilds its start under the version that races. A challenge
+that begins from a save state keeps the state it was made with.
 
 The replay of a recorded start, and of a result you check, shows **Cancel** while it
 goes on.
@@ -482,8 +487,8 @@ service, does not say it, and runs as before; a run sent from another board is t
 refused by whoever checks it, with the reason. A file that says it is of `format = 2`,
 which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
 the run record of a challenge's run, which names the challenge. An older version does not
-read such a record, and one of the same emulation epoch that keeps the very same run once
-more, input for input, writes its own in its place, without the challenge.
+read such a record. Nor does it replace it: v3.8.2 raised the emulation epoch, and only a
+version of the same epoch writes a run's record anew.
 
 The machine in a file says which console the two of you play on, and cannot help anyone:
 one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any

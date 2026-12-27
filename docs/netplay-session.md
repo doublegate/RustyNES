@@ -11,7 +11,11 @@ changes nothing in sections 1 to 3; it adds messages, so a protocol-9 peer is
 refused at the handshake. v3.8.0 keeps protocol 10 and adds the frontend's
 check that the cartridge save is written before a session begins (section 6);
 its emulation epoch is 14 (`EMULATION_EPOCH` in
-`crates/rustynes-core/src/hardware_options.rs`). Transport, NAT traversal,
+`crates/rustynes-core/src/hardware_options.rs`). v3.8.2 keeps the protocol and
+raises the epoch to 15, so it and v3.8.0 or v3.8.1 refuse each other. Both
+screens name both epochs when the host runs v3.8.2 (section 2, "A host that
+refuses a joiner answers it"); an older two-player host stays silent, and the
+joiner reports a handshake timeout. Transport, NAT traversal,
 WebRTC, the lobby and the hosted service's limits are in
 [`netplay-webrtc.md`](netplay-webrtc.md).
 
@@ -296,15 +300,18 @@ session already ignores an input or ack naming its own, so it needs no check.
 - The browser (WebRTC) path does not seal: its data channel is DTLS.
 
 A host that refuses a joiner answers it (v3.8.2 for the two-player path; the mesh host
-since v3.0.0): one `Sync` with the host's identity and no key share, so that nothing can be
-completed on it. The answer uses the magic and length of the `Sync` it answers, because a
+since v3.0.0): a `Sync` with the host's identity and no key share, so that nothing can be
+completed on it. A host that ends there sends it three times, one that goes on once (below). The answer uses the magic and length of the `Sync` it answers, because a
 peer ignores a protocol newer than its own. Versions v3.0.0 and later therefore show both
 epochs on both screens; v2.9.9 and earlier have no epoch and still end at their time-out.
 A listening host has adopted no address at that point, which is why it used to be silent.
-A mesh host that has adopted nobody yet ends with the refusal, and the desktop stops
-hosting. Once it has adopted a joiner it goes on gathering, and since an answer is a `Sync`
-too, two such hosts could answer each other without end. It therefore answers an address eight times at
-most, and 64 addresses (`mesh_net::tests::two_refusing_hosts_fall_silent`).
+
+A host that ends with its refusal cannot answer again, so it sends three copies at once
+(`REFUSAL_COPIES`). That is the two-player host, and a mesh host that has adopted nobody
+yet; the desktop then stops hosting. Once a mesh host has adopted a joiner it goes on
+gathering and sends one copy for each `Sync` it refuses, since a refused joiner asks again.
+An answer is a `Sync` too, so two such hosts could answer each other without end. It
+therefore answers an address eight times at most, and 64 addresses (`mesh_net::tests::two_refusing_hosts_fall_silent`).
 
 ### 2.5 Gates
 

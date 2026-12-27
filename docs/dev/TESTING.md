@@ -200,7 +200,7 @@ in [`../STATUS.md`](../STATUS.md) and every open or by-design residual is in
 
 A change that moves a frame, a sample or a bus cycle against the last release
 re-blesses a golden and must raise `EMULATION_EPOCH` in the same change (ADR
-0045); at v3.8.0 the epoch is 14, and `epoch_fingerprint.rs` guards it.
+0045); since v3.8.2 the epoch is 15, and `epoch_fingerprint.rs` guards it.
 
 ### Regression Testing
 

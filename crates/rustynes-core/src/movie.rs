@@ -2821,6 +2821,40 @@ mod tests {
         ));
     }
 
+    /// A movie the released v3.8.1 wrote (one frame from power-on, epoch 14) is
+    /// refused, and the message names both epochs and the way out. Its format is
+    /// still this one, so only the epoch refuses it (ADR 0045).
+    #[test]
+    fn a_movie_recorded_under_epoch_14_is_refused_with_a_reason() {
+        #[rustfmt::skip]
+        const V3_8_1: [u8; 106] = [
+            0x52, 0x4e, 0x45, 0x53, 0x4d, 0x4f, 0x56, 0x31, 10, 0, 14, 0, 0, 0, 0, 0,
+            7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+            7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+            1, 0, 0, 0, 5, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+            0xff, 0, 0, 0, 0x96, 0, 0, 0, 0, 1, 2, 0, 0, 0, 4, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        assert_eq!(&V3_8_1[8..10], &MOVIE_FORMAT_VERSION.to_le_bytes());
+        let err = Movie::deserialize(&V3_8_1).expect_err("another epoch");
+        assert!(matches!(
+            err,
+            MovieError::EpochMismatch {
+                movie: 14,
+                core: crate::EMULATION_EPOCH
+            }
+        ));
+        let why = alloc::format!("{err}");
+        let this = alloc::format!("this version is epoch {}", crate::EMULATION_EPOCH);
+        for part in ["emulation epoch 14", this.as_str(), "re-record it"] {
+            assert!(why.contains(part), "{why}");
+        }
+        // Nothing else is wrong with it: ghosts read it.
+        let movie = Movie::deserialize_any_epoch(&V3_8_1).expect("reads");
+        assert_eq!(movie.len(), 1);
+    }
+
     /// v3.0.0: the epoch is enforced on PLAYBACK too, not only when parsing.
     /// `Movie::epoch` is a public field and a `Movie` can be built in memory,
     /// so a deserialize-only check left `seek_to_start` and `verify` open to

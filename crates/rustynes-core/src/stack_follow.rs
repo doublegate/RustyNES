@@ -15,7 +15,8 @@
 //!    `TAX`, `ADC`, `SBC`): the place it names, exactly. This is how a routine
 //!    reserves stack space, and across the wrap `TSX` / `DEX` / `TXS` from `$02` to
 //!    `$FE` looks just like `LDX #$FE` / `TXS` in the value alone
-//!    (`T-NSFRIP-TXS-RESERVE`).
+//!    (`T-NSFRIP-TXS-RESERVE`). The stack is one page, so a place a page or more
+//!    from where it is now is none: a loop only counted with that X.
 //! 2. The value the program started its stack from: the start again.
 //! 3. No wrap so far: the value itself, however far the jump.
 //! 4. A value `TSX` read earlier, kept in memory since: that place.
@@ -26,6 +27,9 @@
 //! right: the stack is one page, so an `RTS` or `RTI` executed where `S` is what it was
 //! when the innermost call began reads that call's own return address. Whatever depth
 //! was followed until then, it is that call that returns.
+//!
+//! The depth and the places wrap at the ends of `i32`. A loop that only steps X, or
+//! only pushes, gets there after an hour or more, and the low byte stays right.
 //!
 //! What is not followed: a value computed through memory or the stack before it
 //! comes back to X (2 to 5 decide), and an interrupt handler that saves and restores
@@ -87,7 +91,9 @@ impl StackFollower {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let have = self.sp as u8;
         if have != s {
-            self.sp += s.wrapping_sub(have).cast_signed() as i32;
+            self.sp = self
+                .sp
+                .wrapping_add(s.wrapping_sub(have).cast_signed() as i32);
             self.x = None;
             self.a = None;
         }
@@ -100,7 +106,9 @@ impl StackFollower {
         let idle = open.is_none();
         let (before, after) = step.s;
         if step.interrupt {
-            self.sp += i32::from(after.wrapping_sub(before).cast_signed());
+            self.sp = self
+                .sp
+                .wrapping_add(i32::from(after.wrapping_sub(before).cast_signed()));
             return;
         }
         match step.opcode {
@@ -113,15 +121,28 @@ impl StackFollower {
             // Only if `S` moved: the opcode may have been read from another bank than
             // the one it ran in.
             0x9B | 0xBB if before != after => self.sp = self.loaded(after, idle, None),
+            // `S` says that something else ran: a bank switch put these opcodes where
+            // another one was. What that did to X and A is unknown.
+            0xBA | 0x9A => {
+                self.sp = self
+                    .sp
+                    .wrapping_add(i32::from(after.wrapping_sub(before).cast_signed()));
+                self.x = None;
+                self.a = None;
+                return;
+            }
             opcode => {
-                // RTS and RTI of the call that is open (the module docs).
-                if matches!(opcode, 0x60 | 0x40)
+                // RTS and RTI of the call that is open (the module docs), which pull
+                // two bytes and three; anything else ran from another bank.
+                if matches!((opcode, after.wrapping_sub(before)), (0x60, 2) | (0x40, 3))
                     && let Some(began) = open
-                    && (self.sp - began).rem_euclid(0x100) == 0
+                    && self.sp.wrapping_sub(began).rem_euclid(0x100) == 0
                 {
                     self.sp = began;
                 }
-                self.sp += i32::from(after.wrapping_sub(before).cast_signed());
+                self.sp = self
+                    .sp
+                    .wrapping_add(i32::from(after.wrapping_sub(before).cast_signed()));
             }
         }
         self.follow_registers(step, open);
@@ -133,6 +154,7 @@ impl StackFollower {
         // is, some way from where it starts.
         if let Some(place) = x
             && place.rem_euclid(0x100) == i32::from(s)
+            && place.abs_diff(self.sp) < 0x100
         {
             return place;
         }
@@ -148,8 +170,10 @@ impl StackFollower {
         if (0..0x100).contains(&self.sp) {
             return there;
         }
-        self.saved[usize::from(s)]
-            .unwrap_or_else(|| there + (self.sp - there + 0x80).div_euclid(0x100) * 0x100)
+        self.saved[usize::from(s)].unwrap_or_else(|| {
+            let pages = self.sp.wrapping_sub(there - 0x80).div_euclid(0x100);
+            there.wrapping_add(pages * 0x100)
+        })
     }
 
     /// Keep [`Self::x`] and [`Self::a`] while the instruction leaves them a place on
@@ -157,9 +181,9 @@ impl StackFollower {
     fn follow_registers(&mut self, step: StackStep, open: Option<i32>) {
         let (x, a) = (self.x, self.a);
         match step.opcode {
-            0xE8 => self.x = x.map(|p| p + 1), // INX
-            0xCA => self.x = x.map(|p| p - 1), // DEX
-            0xAA => self.x = a,                // TAX
+            0xE8 => self.x = x.map(|p| p.wrapping_add(1)), // INX
+            0xCA => self.x = x.map(|p| p.wrapping_sub(1)), // DEX
+            0xAA => self.x = a,                            // TAX
             // LDX, and the unofficial LAX, LXA, SBX and LAS.
             0xA2 | 0xA6 | 0xAE | 0xB6 | 0xBE | 0xA3 | 0xA7 | 0xAB | 0xAF | 0xB3 | 0xB7 | 0xBF
             | 0xCB | 0xBB => self.x = None,
@@ -171,7 +195,7 @@ impl StackFollower {
             // subtracting a negative number, the return settles it. `$EB` is the
             // unofficial one.
             0xE1 | 0xE5 | 0xE9 | 0xEB | 0xED | 0xF1 | 0xF5 | 0xF9 | 0xFD => {
-                a.map(|p| p - i32::from(step.a.0.wrapping_sub(step.a.1)))
+                a.map(|p| p.wrapping_sub(i32::from(step.a.0.wrapping_sub(step.a.1))))
             }
             // ADC gives it back, or takes it by adding a negative number, and the byte
             // does not say which: 200 more is 56 less. A routine can give back what it
@@ -183,10 +207,10 @@ impl StackFollower {
                 let more = i32::from(step.a.1.wrapping_sub(step.a.0));
                 let top = open.or_else(|| self.home.map(i32::from)).unwrap_or(0xFF);
                 a.map(|p| {
-                    if more < 0x80 || p + more <= top {
-                        p + more
+                    if more < 0x80 || p.wrapping_add(more) <= top {
+                        p.wrapping_add(more)
                     } else {
-                        p + more - 0x100
+                        p.wrapping_add(more - 0x100)
                     }
                 })
             }
@@ -264,8 +288,8 @@ mod tests {
                     0xA2 => self.x = operand,
                     0xA9 => self.a = operand,
                     0x48 => self.s = s.wrapping_sub(1),
-                    // Two bytes are enough to tell them apart from nothing.
-                    0x60 | 0x40 => self.s = s.wrapping_add(2),
+                    0x60 => self.s = s.wrapping_add(2),
+                    0x40 => self.s = s.wrapping_add(3),
                     0x38 | 0x18 => {}
                     _ => unreachable!("{opcode:02X}"),
                 }
@@ -346,12 +370,12 @@ mod tests {
     fn a_return_ends_the_call_whatever_the_depth_was_taken_for() {
         const PHA: (u8, u8) = (0x48, 0);
         for s in [0xFDu8, 0x02] {
-            for (back, op) in [(0x60, "RTS"), (0x40, "RTI")] {
+            for (back, op, pulls) in [(0x60, "RTS", 2), (0x40, "RTI", 3)] {
                 let mut c = Cpu::at(s);
                 c.run(&[PHA, PHA, PHA, PHA]);
                 c.run(&[TSX, TXA, (0x38, 0), (0xE9, 0xFC), TAX, TXS]);
                 assert_eq!(c.s, s, "fixture: the four bytes are back");
-                assert_eq!(c.run(&[(back, 0)]), c.open + 2, "{op} from {s:02X}");
+                assert_eq!(c.run(&[(back, 0)]), c.open + pulls, "{op} from {s:02X}");
             }
         }
         // Not where `S` is another: that is a call nobody recorded.
@@ -391,5 +415,95 @@ mod tests {
         assert_eq!(f.sp(), 1);
         f.resync(0xFE);
         assert_eq!(f.sp(), -2);
+    }
+
+    /// An opcode may be read from another bank than the one the instruction ran in, and
+    /// `S` shows it: `TSX` leaves it alone, `TXS` sets it to X, `RTS` and `RTI` pull two
+    /// bytes and three. A step that does not fit moves the depth by what `S` did and
+    /// says nothing else: no place is kept for X or A, and no call returns.
+    #[test]
+    fn an_opcode_that_did_not_run_says_nothing() {
+        let step = |opcode, s| StackStep {
+            opcode,
+            interrupt: false,
+            s,
+            a: (0, 0),
+            x: 0x55,
+        };
+        for opcode in [0xBA, 0x9A] {
+            let mut f = StackFollower::new(0x80);
+            f.x = Some(0x80);
+            f.a = Some(0x80);
+            f.step(step(opcode, (0x80, 0x7F)), Some(0x80));
+            assert_eq!((f.sp(), f.x, f.a), (0x7F, None, None), "{opcode:02X}");
+        }
+        // A call open a page away from what was followed: only its own return joins them.
+        for (opcode, moved, returns) in [
+            (0x60, 2, true),
+            (0x60, 3, false),
+            (0x60, 0, false),
+            (0x40, 3, true),
+            (0x40, 2, false),
+            (0x40, 0xFF, false),
+        ] {
+            let mut f = StackFollower::new(0x80);
+            let after = 0x80_u8.wrapping_add(moved);
+            f.step(step(opcode, (0x80, after)), Some(0x80 - 0x100));
+            let page = if returns { -0x100 } else { 0 };
+            assert_eq!(
+                f.sp(),
+                i32::from(after) + page,
+                "{opcode:02X} moved {moved}"
+            );
+        }
+    }
+
+    /// X kept from a `TSX` may be counted with for as long as a loop likes. Its place
+    /// wraps, and far from the stack it is no place: `TXS` then takes the nearest.
+    #[test]
+    fn a_place_wraps_and_far_from_the_stack_is_none() {
+        for (from, code) in [(i32::MAX, [INX; 3]), (i32::MIN, [DEX; 3])] {
+            let mut c = Cpu::at(0x02);
+            c.open = -0x200;
+            c.f.sp = -0xFE; // a wrap down already, or the value itself would do
+            (c.f.x, c.f.a) = (Some(from), Some(from));
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let low = from as u8;
+            (c.x, c.a) = (low, low);
+            c.run(&code);
+            assert_eq!(c.f.x.unwrap().rem_euclid(0x100), i32::from(c.x));
+            // $02 below the wrap for the one, $FC deeper still for the other.
+            let near = if from == i32::MAX { -0xFE } else { -0x103 };
+            assert_eq!(c.run(&[TXS]), near);
+        }
+        // The same for A, in both directions.
+        for (from, code) in [
+            (i32::MAX, (0x69, 0x7F)),
+            (i32::MAX, (0x69, 0xF0)),
+            (i32::MIN, (0x69, 0xF0)),
+            (i32::MIN, (0xE9, 0x7F)),
+        ] {
+            let mut c = Cpu::at(0x80);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let low = from as u8;
+            (c.a, c.f.a) = (low, Some(from));
+            c.run(&[code]);
+            assert_eq!(c.f.a.unwrap().rem_euclid(0x100), i32::from(c.a));
+        }
+    }
+
+    /// The depth itself: a program that pushes and never pulls, and one that pulls.
+    #[test]
+    fn the_depth_wraps_with_the_low_byte_right() {
+        for (from, code) in [(i32::MIN, (0x48, 0)), (i32::MAX, (0x60, 0))] {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let mut c = Cpu::at(from as u8);
+            c.f.sp = from;
+            c.run(&[code, TSX, TXS]); // `run` compares the low byte after each
+            c.f.x = None;
+            c.run(&[(0xA2, 0x55), TXS]);
+            c.f.resync(c.s.wrapping_add(0x7F));
+            c.f.resync(c.s.wrapping_sub(0x7F));
+        }
     }
 }

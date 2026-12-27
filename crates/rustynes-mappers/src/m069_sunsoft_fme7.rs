@@ -10,7 +10,7 @@
 //! both, because the 5B is addressed through the same `$C000`/`$E000`
 //! command/parameter port pair the mapper uses.
 //!
-//! The 5B is three square-wave tone channels, a shared 5-bit LFSR noise
+//! The 5B is three square-wave tone channels, a shared 17-bit LFSR noise
 //! generator, and a shared envelope generator, mixed through a *logarithmic*
 //! DAC ([`SUNSOFT5B_LOG_VOL`]) rather than the linear one a naive port would
 //! use. Shape and absolute level are separately pinned: the step law by a
@@ -168,6 +168,35 @@ pub(crate) const SUNSOFT5B_MIX_SCALE_NUM: i32 = 88;
 #[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
 pub(crate) const SUNSOFT5B_MIX_SCALE_DEN: i32 = 7;
 
+/// CPU clocks per count of the 5B's generators: each has "a counter that counts
+/// up on every 16th clock cycle" (`nesdev_wiki/Sunsoft_5B_audio`, "Sound").
+#[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
+const SUNSOFT5B_PRESCALE: u32 = 16;
+
+/// Count one CPU clock on a generator whose event comes every `interval` clocks
+/// (a multiple of [`SUNSOFT5B_PRESCALE`]), and say whether it comes now.
+///
+/// As the page has it: the counter goes up "until it is equal to or greater than
+/// the period register, at which point the output flips and the counter resets to
+/// 0. (This means that shortening the period can cause an immediate flip if the
+/// phase counter is already past the new new [sic] period value.)". `counter` holds CPU
+/// clocks and not counts, so that its low four bits are the chip's divider: every
+/// reset is on one of its ticks, so the generators stay on the same ones.
+///
+/// Until v3.8.2 (`T-S5B-PAGE`) this was a countdown that spent a clock at zero, so
+/// every interval was one clock too long and a new period waited for the old one.
+/// A state from then holds what was left of the interval where one now holds what
+/// has passed of it. It loads, and is out by less than one interval, once.
+#[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
+const fn sunsoft5b_count(interval: u32, counter: &mut u32) -> bool {
+    *counter += 1;
+    let due = (*counter).is_multiple_of(SUNSOFT5B_PRESCALE) && *counter >= interval;
+    if due {
+        *counter = 0;
+    }
+    due
+}
+
 /// One of the 5B's three square-wave tone channels.
 ///
 /// The chip toggles the output level every `16 * TP` CPU cycles (TP = the
@@ -181,9 +210,7 @@ pub(crate) const SUNSOFT5B_MIX_SCALE_DEN: i32 = 7;
 struct Sunsoft5BTone {
     /// 12-bit reload period.
     period: u16,
-    /// Internal half-period countdown in CPU clocks (counts down from
-    /// `16 * period`; on hitting 0 the level toggles and the counter
-    /// reloads).
+    /// CPU clocks since the level last toggled ([`sunsoft5b_count`]).
     counter: u32,
     /// Current square-wave output level (0 or 1).
     level: u8,
@@ -199,31 +226,40 @@ impl Sunsoft5BTone {
     /// One CPU cycle.  Counters always run, even when the channel is
     /// muted by the mixer register.
     fn clock(&mut self) {
-        if self.counter == 0 {
-            self.counter = self.half_period();
+        if sunsoft5b_count(self.half_period(), &mut self.counter) {
             self.level ^= 1;
-        } else {
-            self.counter -= 1;
         }
     }
 }
 
-/// 17-bit LFSR noise generator with taps at bits 16 and 13 (per the AY-
-/// 3-8910 datasheet, as cited on the NESdev wiki).
+/// The noise generator: "a 17-bit linear feedback shift register with taps at
+/// bits 16 and 13" (`Sunsoft_5B_audio`, "Noise").
+///
+/// The page numbers the bits of a register that shifts left, where the two taps
+/// are the oldest bit and the one three after it: each new bit is the
+/// exclusive-or of the bits 17 and 14 places before it. This one shifts right,
+/// new bits enter at bit 16 and the output, the oldest, leaves at bit 0, so the
+/// same two are bits 0 and 3. The sequence is a longest one: 2^17 - 1 = 131,071
+/// bits, every state but zero once.
+///
+/// Until v3.8.2 it took bits 16 and 13 of the register that shifts RIGHT, which
+/// are its newest. Then only four bits feed back, and the noise repeated every
+/// 15 bits: a tone. Any state from then but zero is a place in the right sequence,
+/// and is played on from there, starting with the 17 bits it holds.
 #[derive(Clone)]
 struct Sunsoft5BNoise {
     /// 5-bit period reload (`$06`).
     period: u8,
-    /// Half-period countdown in CPU clocks.
+    /// CPU clocks since the last new bit ([`sunsoft5b_count`]).
     counter: u32,
-    /// 17-bit LFSR state; output is bit 0.
+    /// The register, 17 bits and never zero; the output is bit 0.
     lfsr: u32,
 }
 
 impl Default for Sunsoft5BNoise {
     fn default() -> Self {
-        // The AY's LFSR powers up with all bits set; if it ever reached 0
-        // it would lock up (no taps could ever flip a bit back in).
+        // All bits set. The page gives no power-on value. Zero it cannot be, or
+        // no tap could ever bring a bit back in.
         Self {
             period: 0,
             counter: 0,
@@ -234,20 +270,18 @@ impl Default for Sunsoft5BNoise {
 
 #[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
 impl Sunsoft5BNoise {
-    fn half_period(&self) -> u32 {
-        u32::from(self.period.max(1)) * 16
+    /// CPU clocks per new bit: "Period = Clock / (32 * Frequency). This produces
+    /// a new random bit every 32 clocks" (per count of the period). It was half
+    /// that until v3.8.2, the tone's half period, which is not the noise's.
+    fn bit_period(&self) -> u32 {
+        u32::from(self.period.max(1)) * 32
     }
 
     fn clock(&mut self) {
-        if self.counter == 0 {
-            self.counter = self.half_period();
-            // 17-bit LFSR, taps at bits 16 and 13 (XOR).  Shift right,
-            // feed the XOR back into bit 16.
-            let fb = ((self.lfsr >> 16) ^ (self.lfsr >> 13)) & 1;
+        if sunsoft5b_count(self.bit_period(), &mut self.counter) {
+            // Bits 0 and 3: the page's 16 and 13, seen from this side.
+            let fb = (self.lfsr ^ (self.lfsr >> 3)) & 1;
             self.lfsr = (self.lfsr >> 1) | (fb << 16);
-            self.lfsr &= 0x1FFFF;
-        } else {
-            self.counter -= 1;
         }
     }
 
@@ -270,8 +304,8 @@ impl Sunsoft5BNoise {
 struct Sunsoft5BEnvelope {
     /// 16-bit reload period.
     period: u16,
-    /// Half-step countdown in CPU clocks (the wiki gives step frequency
-    /// `clock / (16 * period)`).
+    /// CPU clocks since the last step ([`sunsoft5b_count`]; the wiki gives
+    /// step frequency `clock / (16 * period)`).
     counter: u32,
     /// Shape register value (`$0D`).  Only the low 4 bits matter.
     shape: u8,
@@ -299,18 +333,16 @@ impl Sunsoft5BEnvelope {
         let attack = (self.shape & 0x04) != 0;
         self.rising = attack;
         self.level = if attack { 0 } else { 31 };
-        self.counter = self.step_period();
+        // The step starts over. The divider under it is the chip's and runs on.
+        self.counter %= SUNSOFT5B_PRESCALE;
         self.holding = false;
     }
 
     /// One CPU cycle.  Runs forever (cannot be halted) but emits silence
     /// while `holding == true` and `continue == 0`.
     fn clock(&mut self) {
-        if self.counter == 0 {
-            self.counter = self.step_period();
+        if sunsoft5b_count(self.step_period(), &mut self.counter) {
             self.step();
-        } else {
-            self.counter -= 1;
         }
     }
 
@@ -369,11 +401,10 @@ impl Sunsoft5BEnvelope {
 /// `$C000-$DFFF` writes use to select the next `$E000-$FFFF` data target.
 #[derive(Clone, Default)]
 pub(crate) struct Sunsoft5BAudio {
-    /// Latched 4-bit register index from the most recent `$C000-$DFFF`
-    /// write.  Bits 7-4 of the high-byte are silently ignored (per the
-    /// NESdev wiki: writes with bits 7-4 nonzero are inhibited; we model
-    /// only the inhibit-on-high-bits case by masking to 4 bits, since no
-    /// known software relies on the high bits).
+    /// The most recent `$C000-$DFFF` write: the register in bits 3-0, and in
+    /// bits 7-4 "Disable writes to $E000 if nonzero (like the original
+    /// AY-3-8910)" (`Sunsoft_5B_audio`). The whole byte since v3.8.2; the high
+    /// bits were dropped before, and the write then taken.
     addr_latch: u8,
     /// Raw 16-byte register file (mostly for save-state round-trip and
     /// debug inspection — the live state lives in the channel structs).
@@ -404,14 +435,13 @@ impl Sunsoft5BAudio {
     }
 
     pub(crate) fn write_addr(&mut self, value: u8) {
-        // Per the wiki, writes with the high nibble nonzero are inhibited.
-        // The simplest faithful model is to mask the latch to 4 bits and
-        // accept the next data write unconditionally — no known software
-        // depends on the inhibit path.
-        self.addr_latch = value & 0x0F;
+        self.addr_latch = value;
     }
 
     pub(crate) fn write_data(&mut self, value: u8) {
+        if self.addr_latch & 0xF0 != 0 {
+            return;
+        }
         let idx = self.addr_latch as usize;
         self.regs[idx] = value;
         match idx {
@@ -444,19 +474,16 @@ impl Sunsoft5BAudio {
         }
     }
 
-    /// Mixer register: bits are `--CBAcca`, 0 = enable / 1 = disable.
-    /// Bits 5/3/1 are noise enables for channels C/B/A respectively;
-    /// bits 4/2/0 are tone enables for channels c/b/a (same lettering).
+    /// Mixer register `$07`, "`--CB Acba`: Noise disable on channels C/B/A,
+    /// Tone disable on channels c/b/a": tones in bits 0-2, noises in bits 3-5,
+    /// 0 to enable. Until v3.8.2 the two were read interleaved (tone A, noise A,
+    /// tone B, ...), which agrees only for tone A and noise C.
     const fn tone_enabled(&self, ch: u8) -> bool {
-        let mixer = self.regs[0x07];
-        // 0 = enable, 1 = disable.  Tone bits = 0, 2, 4 for A/B/C.
-        (mixer >> (ch * 2)) & 1 == 0
+        (self.regs[0x07] >> ch) & 1 == 0
     }
 
     const fn noise_enabled(&self, ch: u8) -> bool {
-        let mixer = self.regs[0x07];
-        // Noise bits = 1, 3, 5 for A/B/C.
-        (mixer >> (ch * 2 + 1)) & 1 == 0
+        (self.regs[0x07] >> (ch + 3)) & 1 == 0
     }
 
     /// Resolve channel `ch`'s DAC amplitude (0/1/2 for A/B/C), honoring the
@@ -537,9 +564,7 @@ impl Sunsoft5BAudio {
         0
     }
 
-    /// Serialize the live audio state.  21-byte tail:
-    ///   addr_latch(1) + regs[16](16) + tone_a/b/c counter+level(3*5=15) +
-    ///   noise counter+lfsr(4+1+... wait that's bigger).
+    /// Serialize the live audio state.
     ///
     /// Tail layout (kept in lock-step with `read_tail`):
     ///   addr_latch         : 1
@@ -584,7 +609,7 @@ impl Sunsoft5BAudio {
                 got: src.len(),
             });
         }
-        self.addr_latch = src[0] & 0x0F;
+        self.addr_latch = src[0];
         self.regs.copy_from_slice(&src[1..17]);
         let mut cur = 17usize;
         for t in [&mut self.tone_a, &mut self.tone_b, &mut self.tone_c] {
@@ -608,6 +633,15 @@ impl Sunsoft5BAudio {
         self.envelope.level = src[cur] & 0x1F;
         self.envelope.rising = src[cur + 1] != 0;
         self.envelope.holding = src[cur + 2] != 0;
+        // The counters count up and start again at the first multiple of 16 that is
+        // no less than their interval, so one that is too high ends there at once.
+        // The masks only keep a made-up one from running off the end of the type;
+        // each leaves every value of its counter alone.
+        for t in [&mut self.tone_a, &mut self.tone_b, &mut self.tone_c] {
+            t.counter &= 0xFFFF;
+        }
+        self.noise.counter &= 0xFFFF;
+        self.envelope.counter &= 0xF_FFFF;
         // Reconstruct live period/shape state from the register file.
         self.tone_a.period = u16::from(self.regs[0x00]) | (u16::from(self.regs[0x01] & 0x0F) << 8);
         self.tone_b.period = u16::from(self.regs[0x02]) | (u16::from(self.regs[0x03] & 0x0F) << 8);
@@ -1122,12 +1156,23 @@ mod tests {
         let mut m = Fme7::new(synth(8), synth_chr(8), Mirroring::Vertical).unwrap();
         m.cpu_write(0xC000, 0x0B);
         assert_eq!(m.audio.addr_latch, 0x0B);
-        // Bits 7-4 of the address byte are ignored (masked to 4 bits).
-        m.cpu_write(0xC100, 0xF7);
-        assert_eq!(m.audio.addr_latch, 0x07);
         // A data write at $E000-$FFFF goes to the latched register.
+        m.cpu_write(0xC100, 0x07);
         m.cpu_write(0xE800, 0xAB);
         assert_eq!(m.audio.regs[0x07], 0xAB);
+        // Bits 7-4 disable it (`T-S5B-PAGE`), through a save state too, until the
+        // next address write.
+        for high in [0x17, 0x87, 0xF7] {
+            m.cpu_write(0xC000, high);
+            m.cpu_write(0xE000, 0x00);
+            let state = m.save_state();
+            m.load_state(&state).unwrap();
+            m.cpu_write(0xE000, 0x00);
+            assert_eq!(m.audio.regs[0x07], 0xAB, "{high:#04x}");
+        }
+        m.cpu_write(0xC000, 0x07);
+        m.cpu_write(0xE000, 0x12);
+        assert_eq!(m.audio.regs[0x07], 0x12);
     }
 
     #[test]
@@ -1149,33 +1194,218 @@ mod tests {
         assert_eq!(m.audio.tone_c.period, 0x0FFF);
     }
 
-    #[test]
-    fn sunsoft5b_tone_toggles_every_16_times_period_cycles() {
-        // Per NESdev wiki: the square wave toggles every 16 CPU clocks per
-        // period count.  With TP = 5, we expect a toggle every 80 cycles.
-        // Drive the chip through clock() directly to isolate the tone path
-        // from the rest of the mapper.
-        let mut t = Sunsoft5BTone {
-            period: 5,
-            ..Sunsoft5BTone::default()
-        };
-        // First clock fires immediately (counter starts at 0) and reloads.
-        // Count toggles across 800 cycles.
-        let mut toggles = 0u32;
-        let mut last = t.level;
-        for _ in 0..800 {
-            t.clock();
-            if t.level != last {
-                toggles += 1;
-                last = t.level;
+    /// The clocks (from 1) at which `value` changes over `n` clocks.
+    fn changes<T>(n: u32, gen_: &mut T, clock: fn(&mut T), value: fn(&T) -> u32) -> Vec<u32> {
+        let mut last = value(gen_);
+        let mut at = Vec::new();
+        for i in 1..=n {
+            clock(gen_);
+            if value(gen_) != last {
+                last = value(gen_);
+                at.push(i);
             }
         }
-        // 800 cycles / 80 per toggle = 10 toggles.  Allow ±1 for the
-        // counter-starts-at-zero start-up edge.
-        assert!(
-            (9..=11).contains(&toggles),
-            "tone toggle count {toggles} not in 9..=11"
-        );
+        at
+    }
+
+    /// v3.8.2 (`T-S5B-PAGE`): the intervals of the page's three formulas, to the
+    /// clock. "Unlike the 2A03 and VRC6 pulse channels' frequency formulas, the
+    /// formula for 5B does not add 1 to the period", and 0 is 1.
+    #[test]
+    fn sunsoft5b_intervals_are_the_pages() {
+        for (period, count) in [(0u16, 1u32), (1, 1), (5, 5), (0x0FFF, 0x0FFF)] {
+            // Tone: Clock / (32 * Period), so half a wave is 16 * Period.
+            let mut t = Sunsoft5BTone {
+                period,
+                ..Sunsoft5BTone::default()
+            };
+            let at = changes(64 * count, &mut t, Sunsoft5BTone::clock, |t| t.level.into());
+            assert_eq!(at, [16, 32, 48, 64].map(|n| n * count), "tone {period}");
+
+            // Envelope: a step is Clock / (16 * Period).
+            let mut e = Sunsoft5BEnvelope {
+                period,
+                ..Sunsoft5BEnvelope::default()
+            };
+            e.write_shape(0x0C);
+            let at = changes(48 * count, &mut e, Sunsoft5BEnvelope::clock, |e| {
+                e.output().into()
+            });
+            assert_eq!(at, [16, 32, 48].map(|n| n * count), "envelope {period}");
+        }
+        // The envelope's period has 16 bits, and its longest step.
+        let mut e = Sunsoft5BEnvelope {
+            period: u16::MAX,
+            ..Sunsoft5BEnvelope::default()
+        };
+        e.write_shape(0x0C);
+        let at = changes(0x20_0000, &mut e, Sunsoft5BEnvelope::clock, |e| {
+            e.output().into()
+        });
+        assert_eq!(at, [0xF_FFF0, 0x1F_FFE0]);
+        for (period, count) in [(0u8, 1u32), (1, 1), (31, 31)] {
+            // Noise: a new bit every 32 clocks per count.
+            let mut n = Sunsoft5BNoise {
+                period,
+                ..Sunsoft5BNoise::default()
+            };
+            let at = changes(96 * count, &mut n, Sunsoft5BNoise::clock, |n| n.lfsr);
+            assert_eq!(at, [32, 64, 96].map(|n| n * count), "noise {period}");
+        }
+    }
+
+    /// The noise is "a 17-bit linear feedback shift register with taps at bits 16
+    /// and 13": each new bit is the exclusive-or of the bits 17 and 14 places
+    /// before it. That is a longest sequence: every state but zero comes once in
+    /// 2^17 - 1 steps. The output is compared, so either way round of writing the
+    /// register passes, and neither the period nor the rule can be wrong alone.
+    #[test]
+    fn sunsoft5b_noise_is_the_longest_sequence() {
+        const PERIOD: usize = (1 << 17) - 1;
+        let mut n = Sunsoft5BNoise::default();
+        let start = n.lfsr;
+        let mut out = Vec::with_capacity(PERIOD);
+        loop {
+            out.push(n.level());
+            for _ in 0..n.bit_period() {
+                n.clock();
+            }
+            assert_ne!(n.lfsr, 0, "it would never leave zero");
+            if n.lfsr == start || out.len() > PERIOD {
+                break;
+            }
+        }
+        for i in 17..out.len() {
+            assert_eq!(out[i], out[i - 17] ^ out[i - 14], "bit {i}");
+        }
+        assert_eq!(out.len(), PERIOD);
+        // One more one than zeros, as in every such sequence.
+        assert_eq!(out.iter().map(|&b| u32::from(b)).sum::<u32>(), 1 << 16);
+    }
+
+    /// The page's table of envelope shapes, `$00`-`$0F`, over five ramps of 32
+    /// steps each, from the first level on. A write of `$0D` starts over from
+    /// wherever the last shape was, and its high bits mean nothing.
+    #[test]
+    fn sunsoft5b_envelope_shapes_are_the_pages() {
+        let mut e = Sunsoft5BEnvelope::default();
+        for value in 0..16_u8 {
+            let [cont, attack, alternate, hold] = [8, 4, 2, 1].map(|bit| value & bit != 0);
+            e.write_shape(value | 0xF0);
+            for step in 0..160_u8 {
+                let (ramp, at) = (step / 32, step % 32);
+                let want = if ramp == 0 || (cont && !hold) {
+                    let up = attack ^ (alternate && ramp % 2 == 1);
+                    if up { at } else { 31 - at }
+                } else if cont && (attack ^ alternate) {
+                    31
+                } else {
+                    0
+                };
+                assert_eq!(e.output(), want, "shape {value:#x}, step {step}");
+                e.step();
+            }
+        }
+    }
+
+    /// A state from before v3.8.2 holds one of the 15 registers the old taps went
+    /// round, or one of those before them. It loads as it is, plays the 17 bits it
+    /// holds and goes on by the rule. A register of zero, which only a file made up
+    /// can hold, is not taken, and bits above the 17 are dropped.
+    #[test]
+    fn sunsoft5b_noise_goes_on_from_an_older_state() {
+        let load = |lfsr: u32| {
+            let mut a = Sunsoft5BAudio::default();
+            a.noise.lfsr = lfsr;
+            let mut tail = Vec::new();
+            a.write_tail(&mut tail);
+            let mut b = Sunsoft5BAudio::default();
+            b.read_tail(&tail).unwrap();
+            b.noise
+        };
+        assert_ne!(load(0).lfsr, 0);
+        assert!((1..1 << 17).contains(&load(0x2_0000).lfsr));
+        let mut old = 0x1_FFFF_u32;
+        for _ in 0..64 {
+            old = (old >> 1) | ((((old >> 16) ^ (old >> 13)) & 1) << 16);
+            let mut n = load(old);
+            assert_eq!(n.lfsr, old);
+            let mut out = Vec::new();
+            for _ in 0..200 {
+                out.push(u32::from(n.level()));
+                for _ in 0..n.bit_period() {
+                    n.clock();
+                }
+            }
+            assert!((0..17).all(|i| out[i] == (old >> i) & 1), "{old:#x}");
+            assert!((17..200).all(|i| out[i] == out[i - 17] ^ out[i - 14]));
+        }
+    }
+
+    /// "Shortening the period can cause an immediate flip if the phase counter is
+    /// already past the new period value": at the divider's next tick. And
+    /// writing `$0D` starts the step over on the divider that is running.
+    #[test]
+    fn sunsoft5b_a_shorter_period_counts_at_once() {
+        let mut t = Sunsoft5BTone {
+            period: 100,
+            ..Sunsoft5BTone::default()
+        };
+        let at = changes(500, &mut t, Sunsoft5BTone::clock, |t| t.level.into());
+        assert_eq!(at, [0u32; 0], "half a wave is 1,600");
+        t.period = 3;
+        let at = changes(64, &mut t, Sunsoft5BTone::clock, |t| t.level.into());
+        assert_eq!(at, [512 - 500, 512 - 500 + 48], "then every 16 * 3");
+
+        let mut e = Sunsoft5BEnvelope {
+            period: 4,
+            ..Sunsoft5BEnvelope::default()
+        };
+        e.write_shape(0x0C);
+        for _ in 0..40 {
+            e.clock();
+        }
+        e.write_shape(0x0C);
+        let at = changes(70, &mut e, Sunsoft5BEnvelope::clock, |e| e.output().into());
+        assert_eq!(at, [64 - 8], "eight clocks into the divider's sixteen");
+    }
+
+    /// `$07` is `--CB Acba`: noise C/B/A in bits 5-3, tone c/b/a in bits 2-0.
+    #[test]
+    fn sunsoft5b_mixer_bits_are_the_pages() {
+        let mut a = Sunsoft5BAudio::default();
+        for bit in 0..6u8 {
+            a.regs[0x07] = !(1 << bit);
+            for ch in 0..3 {
+                assert_eq!(a.tone_enabled(ch), bit == ch, "bit {bit}, tone {ch}");
+                assert_eq!(a.noise_enabled(ch), bit == ch + 3, "bit {bit}, noise {ch}");
+            }
+        }
+    }
+
+    /// A state from before v3.8.2 holds other counts, and a made-up one anything:
+    /// both run on, and no counter overflows.
+    #[test]
+    fn sunsoft5b_any_counter_in_a_state_runs_on() {
+        let mut m = Fme7::new(synth(8), synth_chr(8), Mirroring::Vertical).unwrap();
+        let a = &mut m.audio;
+        for c in [
+            &mut a.tone_a.counter,
+            &mut a.noise.counter,
+            &mut a.envelope.counter,
+        ] {
+            *c = u32::MAX;
+        }
+        let mut tail = Vec::new();
+        m.audio.write_tail(&mut tail);
+        m.audio.read_tail(&tail).unwrap();
+        for _ in 0..64 {
+            m.audio.tone_a.clock();
+            m.audio.noise.clock();
+            m.audio.envelope.clock();
+        }
+        assert!(m.audio.tone_a.counter < 16 && m.audio.noise.counter < 32);
+        assert!(m.audio.envelope.counter < 16);
     }
 
     #[test]

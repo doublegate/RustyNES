@@ -5247,6 +5247,10 @@ impl SystemBus {
     /// until the game draws the rest again. Where an override still asks for two
     /// screens, CIRAM is already right and is left alone.
     ///
+    /// The one mapper 206 game with four screens has states of two from v3.8.1 as
+    /// well, from before the game database set its header bit. There the board says
+    /// how the two were arranged ([`Mapper::take_two_screens_of_the_state`]).
+    ///
     /// The section on a machine without the RAM is refused. The override is in the
     /// state, so the state is of another machine: the same game under a header with
     /// the four-screen bit, which the ROM's identity leaves out.
@@ -5275,7 +5279,10 @@ impl SystemBus {
         if self.nt_arrangement.unwrap_or(board) != Mirroring::FourScreen {
             return Ok(());
         }
-        let then = self.nt_mirroring_override.unwrap_or(board);
+        let then = self
+            .nt_mirroring_override
+            .or_else(|| self.mapper.take_two_screens_of_the_state())
+            .unwrap_or(board);
         let ciram = self.ppu.vram_mut();
         let mut old = [0u8; 2 * PAGE];
         old.copy_from_slice(ciram);

@@ -192,6 +192,8 @@ pub struct Mmc3 {
     /// header-mirrored board describes a state no register write produces).
     initial_mirroring: Mirroring,
     fixed_4screen: bool,
+    /// [`Mapper::take_two_screens_of_the_state`]. Not state.
+    two_screens: Option<Mirroring>,
 
     // PRG-RAM enable + protect ($A001 odd).
     prg_ram_enabled: bool,
@@ -375,6 +377,7 @@ impl Mmc3 {
             mirroring: initial_mirroring,
             initial_mirroring,
             fixed_4screen,
+            two_screens: None,
             prg_ram_enabled: true,
             prg_ram_protect: false,
             irq_counter: 0,
@@ -810,6 +813,33 @@ impl Mmc3 {
         let prg_ram_len = self.prg_ram.len();
         let vram_len = self.vram.len();
         let expected = scalar_len + prg_ram_len + vram_len + chr_part + tail;
+        // A state of the same cartridge from before its header said four screens
+        // (v3.8.2, `T-GAMEDB-MIRRORING-206`: the mapper 206 game with four, which
+        // the database makes a mapper 4 image). It says so itself, by its flag, and
+        // is taken as what this board would have written with the same picture on
+        // its four pages; every check below then applies to it.
+        if self.fixed_4screen
+            && self.variant == Mmc3Variant::Standard
+            && data.len() + 2 * NAMETABLE_SIZE == expected
+            && data[SAVE_FIXED_4SCREEN_OFFSET] == 0
+            && matches!(data[12], 0 | 1)
+        {
+            let was = if data[12] == 0 {
+                Mirroring::Horizontal
+            } else {
+                Mirroring::Vertical
+            };
+            let (head, rest) = data.split_at(scalar_len + prg_ram_len);
+            let (vram, rest) = rest.split_at(2 * NAMETABLE_SIZE);
+            let mut four = head.to_vec();
+            four[12] = 4;
+            four[SAVE_FIXED_4SCREEN_OFFSET] = 1;
+            four.extend_from_slice(&was.as_four_screens(vram));
+            four.extend_from_slice(rest);
+            self.load_state_inner(&four, required)?;
+            self.two_screens = Some(was);
+            return Ok(());
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -953,6 +983,7 @@ impl Mmc3 {
         };
 
         // --- Phase 2: commit. Nothing below can fail. ----------------------
+        self.two_screens = None;
         self.regs = regs;
         self.bank_select = bank_select;
         self.prg_mode = prg_mode;
@@ -1435,6 +1466,10 @@ impl Mapper for Mmc3 {
         // v5 tail.
         out.push(self.c001_clocks);
         out
+    }
+
+    fn take_two_screens_of_the_state(&mut self) -> Option<Mirroring> {
+        self.two_screens.take()
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
@@ -2008,9 +2043,71 @@ mod tests {
         same.load_state(&four_blob).unwrap();
     }
 
+    /// v3.8.2 (review on #843): the game database makes the mapper 206 game with
+    /// four screens a mapper 4 image with the four-screen bit. A state from before
+    /// has two screens. It loads, the four pages show what the two did, and
+    /// nothing else in it changes; the other way round is still refused.
+    #[test]
+    fn a_two_screen_state_loads_on_the_four_screen_board() {
+        let build = |mirroring| {
+            Mmc3::new(
+                synth_prg(8),
+                synth_chr(8),
+                mirroring,
+                8192,
+                Mmc3Revision::Sharp,
+            )
+            .unwrap()
+        };
+        for (select, shown) in [(0, [0x11, 0x22, 0x11, 0x22]), (1, [0x11, 0x11, 0x22, 0x22])] {
+            let mut old = build(Mirroring::Vertical);
+            for (addr, value) in [(0x8000, 6), (0x8001, 3), (0xA000, select), (0xC000, 9)] {
+                old.cpu_write(addr, value);
+            }
+            old.prg_ram.fill(0x5A);
+            old.vram[..0x400].fill(0x11);
+            old.vram[0x400..].fill(0x22);
+            let state = old.save_state();
+            let mut m = build(Mirroring::FourScreen);
+            m.load_state(&state).expect("loads");
+            let pages = [0x2000, 0x2400, 0x2800, 0x2C00].map(|a| m.ppu_peek(a));
+            assert_eq!(pages, shown, "$A000 = {select}");
+            assert_eq!(m.current_mirroring(), Mirroring::FourScreen);
+            assert!(
+                m.take_two_screens_of_the_state().is_some(),
+                "for the console's"
+            );
+            assert_eq!(
+                m.take_two_screens_of_the_state(),
+                None,
+                "for that restore only"
+            );
+            // The scalars, less the flag and the mirroring; the RAM; the tail.
+            let (now, ram) = (m.save_state(), SAVE_REVISION_OFFSET + 1 + 8192);
+            assert_eq!(now[..12], state[..12]);
+            assert_eq!(now[14..ram], state[14..ram]);
+            assert_eq!(now[ram + 0x1000..], state[ram + 0x800..]);
+
+            // An older version of the layout too, as on every board.
+            let mut v4 = state[..state.len() - 1].to_vec();
+            v4[0] = 4;
+            build(Mirroring::FourScreen).load_state(&v4).expect("v4");
+            let mut bad = state.clone();
+            bad[12] = 2;
+            assert!(m.load_state(&bad).is_err(), "$A000 selects no one screen");
+            assert!(m.load_state(&state[1..]).is_err());
+            assert_eq!(m.save_state(), now, "refused, and unchanged");
+            assert!(build(Mirroring::Vertical).load_state(&now).is_err());
+            m.load_state(&now).expect("its own");
+            assert_eq!(m.take_two_screens_of_the_state(), None);
+        }
+    }
+
     /// The mirroring tag must agree with the construction-time
     /// `fixed_4screen`: a two-screen board can never restore `FourScreen`, and
-    /// a four-screen board can never restore a two-screen arrangement.
+    /// a four-screen board refuses a two-screen arrangement in a state of its own
+    /// length. A state from before its header said four screens is shorter and does
+    /// load (the test above).
     #[test]
     fn mirroring_tag_must_be_consistent_with_fixed_4screen() {
         let make = |mirroring| {

@@ -480,6 +480,52 @@ fn a_superseded_step_in_stops_on_a_breakpoint_at_its_target() {
     }
 }
 
+/// A frame hook that loads a state ends a line step: the line and the depth it
+/// started from are of the timeline that was left. The supersede flag stays down,
+/// since no stop of the hook's own was resumed from. The step after it is a step
+/// like any other. A frame has to end inside the step, so this steps until one does.
+#[test]
+fn a_line_step_ends_where_the_frame_hook_loads_a_state() {
+    for fx in [CC65, LLVM_MOS] {
+        let mut e = engine(fx);
+        let f = file(&e);
+        let body = common::line("add3-body");
+        e.set_source_breakpoints(f, &[body]).expect("armed");
+        assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+        // One instruction into the line, where no line and no breakpoint is.
+        e.step_instruction();
+        let at = e.nes().cpu().pc;
+        let state = e.nes().snapshot();
+        let stepping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let loaded = stepping.clone();
+        let armed = stepping.clone();
+        e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+            if armed.swap(false, Ordering::Relaxed) {
+                nes.restore(&state).expect("restore");
+            }
+        })));
+        let mut met = false;
+        for _ in 0..200_000 {
+            assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+            stepping.store(true, Ordering::Relaxed);
+            let stop = e.step_line(StepKind::In, &mut never());
+            if !loaded.swap(false, Ordering::Relaxed) {
+                assert_eq!((stop, e.nes().cpu().pc), (Stop::Pause, at), "{}", fx.name);
+                met = true;
+                break;
+            }
+        }
+        assert!(met, "{}: no frame ended inside a step", fx.name);
+        assert!(!e.supersede_flag().load(Ordering::Relaxed));
+        assert_eq!(
+            e.step_line(StepKind::Over, &mut never()),
+            Stop::Step,
+            "{}: the next step",
+            fx.name
+        );
+    }
+}
+
 /// A step into a function that is superseded by the `JSR` itself runs nothing of
 /// the callee. A frame has to end on that instruction, so this steps in until
 /// one does.
