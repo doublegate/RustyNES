@@ -13,6 +13,7 @@
 //!   used;
 //! - `search`: finding that rule in a recording; `find`: playing the recording for
 //!   it, on a thread of its own, and the pictures the player is asked about;
+//! - `clicks`: the same rule from the player pointing at themselves (ADR 0059);
 //! - `challenge`: a start two people can share, its file, and the check of a
 //!   finished run;
 //! - `record`: a run's time and the checkpoints that say whether it still plays
@@ -106,6 +107,7 @@ use crate::movie_ui::{MovieMode, MovieUi};
 
 pub mod camera;
 pub mod challenge;
+pub mod clicks;
 pub mod find;
 mod ghost;
 pub mod map;
@@ -1220,6 +1222,13 @@ mod tests {
         Arc::new(map)
     }
 
+    /// The map that comes of clicking the demo's player ([`clicks`]).
+    fn marked_map() -> Arc<GhostMap> {
+        let mut map = GhostMap::of_player(sha(), vec![clicks::tests::part_from_clicks()]);
+        map.goal = demo_map().goal.clone();
+        Arc::new(map)
+    }
+
     fn core() -> EmuCore {
         let mut core = EmuCore::new();
         core.set_nes(Nes::from_rom(&rom()).expect("loads"));
@@ -1818,7 +1827,7 @@ mod tests {
         assert!(ra.attestation.is_some());
         assert!(pa == fa, "with no ghost the picture is the console's");
         // The second map has the player's console looked at too, at every frame.
-        for map in [demo_map(), found_map()] {
+        for map in [demo_map(), found_map(), marked_map()] {
             let (fb, sb, tb, rb, pb) = play(Some(map));
             assert!(fa == fb, "framebuffers");
             assert!(!sa.is_empty() && sa == sb, "samples");
@@ -1845,7 +1854,7 @@ mod tests {
     /// them, and nothing else: here both run right, the player at half speed.
     #[test]
     fn only_the_players_sprites_are_drawn_and_they_follow_the_camera() {
-        for map in [demo_map(), found_map()] {
+        for map in [demo_map(), found_map(), marked_map()] {
             the_players_sprites_follow_the_camera(map);
         }
     }
@@ -1885,7 +1894,7 @@ mod tests {
     /// in the lockstep each break this.
     #[test]
     fn a_ghost_of_the_same_run_sits_exactly_on_the_player() {
-        for map in [demo_map(), found_map()] {
+        for map in [demo_map(), found_map(), marked_map()] {
             let mut core = core();
             let mut setup = mid_room();
             setup.map = map;
@@ -1905,7 +1914,7 @@ mod tests {
     /// marching off the right-hand edge.
     #[test]
     fn the_camera_correction_is_exact() {
-        for map in [demo_map(), found_map()] {
+        for map in [demo_map(), found_map(), marked_map()] {
             the_correction_is_exact(map);
         }
     }

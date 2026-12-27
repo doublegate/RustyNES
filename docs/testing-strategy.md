@@ -82,6 +82,7 @@ The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` 
 | Power-on hazards (v3.8.0) | `tests/roms/hazards/*.nes` (our own, CC0, `build.py`), `hazards.rs` and `power_on_hazard_hooks.rs` | Each of five ROMs reports exactly its planted hazard from `expected.txt` (uninitialised RAM and OAM, open bus, CPU/PPU alignment, DMA phase); `clean.nes` and `restart.nes` (a handler that never returns) report none |
 | Ghost racing (v3.8.0) | `tests/roms/ghost/ghost_demo.nes` and its map (CC0, `build.py`); `v3.7.5-run.rnm`, a run recorded on it with v3.7.5 | A ghost replays frame for frame beside a live run and changes nothing in it; an old-epoch recording is raced while its checkpoints match (ADR 0053) |
 | Finding the player (v3.8.2) | The same demo, played by the test; made-up games of a few numbers in `race::search` | The player of a recording is found, all of it and nothing else, with one answer whatever the threads do; nothing is drawn or saved before a yes (ADR 0058). How it does on real games is not something the repository can hold: `scripts/race/README.md` measures it on yours |
+| Marking the player (v3.8.2) | The same demo and simulated clicks in `race::clicks`; the window through a headless egui; `app/find_ops.rs` from the button to the file | The rule from the clicks draws the player's four sprites and nothing else in every frame, and in a race not one pixel of the hazard (ADR 0059); clicks beside the middle, a wrong one, a skipped frame, "not on this frame", cancel, and a question left open; a click is the pixel under the pointer at every size and density |
 | Four screens (v3.8.0) | `four_screen_tests` in `rustynes-core`'s `bus.rs`, over every mapper number | Every board that reports four screens for a header with the four-screen mark keeps four distinct nametables, unless it has screen memory of its own; boards that do not report four screens (mapper 1 starts vertical) are skipped |
 | Late 2A03 reload DMA (v3.8.0, ACC-10) | `dmc_stop_bug_tests` in `nes.rs`, and AccuracyCoin's *Implicit DMA Abort* | The page's three timelines over every output-cycle alignment; the default reports a pre-1990 CPU, the option a later one |
 
@@ -256,8 +257,8 @@ fails if any job it aggregates failed):
   `script-ipc,script-sqlite`.
 - **Test ROMs:** `cargo test --workspace --features test-roms` in release mode.
 - **Fuzz:** see Layer 5.
-- **Coverage (since v2.9.4):** `cargo llvm-cov --workspace --lib
-  --fail-under-lines 70`. The scope is the workspace's **lib tests only**; the
+- **Coverage (since v2.9.4):** `python3 scripts/ci/coverage.py --fail-under-lines 70`,
+  which measures what `cargo llvm-cov --workspace --lib` does. The scope is the workspace's **lib tests only**; the
   integration suites are too slow instrumented (the `determinism` suite alone ran
   past 16 minutes). Baseline at v2.9.4: **71.66% of lines on the CI runner**
   (76.10% of functions, 74.07% of regions); the same tree measured 72.01% on the
@@ -265,8 +266,11 @@ fails if any job it aggregates failed):
   Raise it when a release raises the number; never lower it to make a change
   pass.
   Emulated frames are dear there: 38 ms each on one thread and 240 ms each on
-  four (measured on the maintainer's machine, 2026-12-19), because all threads
-  count in the same memory. Run few frames in a lib test. A long one that has to
+  four (measured on the maintainer's machine, 2026-12-19), because all threads of
+  a process count in the same memory. So since v3.8.2 the script runs the tests in
+  batches of twelve, each batch in a process with one thread, several at a time
+  (`T-CI-COVERAGE-SLOW`), and fails if a listed test is not reported. Run few frames
+  in a lib test all the same. A long one that has to
   stay is left out with `#[cfg_attr(coverage, ignore = "...")]` and still runs in
   the `test` job.
 - **Also:** the no_std cross-build, the libretro buildbot targets, and the
@@ -279,6 +283,24 @@ fails if any job it aggregates failed):
   every tracked Markdown file with the pre-commit hook's pin (read from
   `.pre-commit-config.yaml`) and `.markdownlint.json`, honouring
   `.markdownlintignore`; it runs on docs-only changes too. Before v3.8.1 only the local hook ran it.
+- **Browser tests (v3.8.2, `T-TOOLS-PUBLIC-HARNESSES`):** `web.yml` runs `tests/web/`
+  against the demo it has just built, in Chromium and in Firefox, on every pull
+  request that reaches the web version, and publishes only when they pass. The
+  service worker (19 scenarios: a deploy, offline, a slow or failing server, wrong
+  answers, redirects, the worker before v3.8.0), battery saves (kept over a reload,
+  and left alone by a netplay session between two pages), and the handbook's figure
+  viewer. Locally, after `trunk build --release` in `crates/rustynes-frontend/web/`:
+
+  ```bash
+  python3 -m pip install --require-hashes -r tests/web/requirements.txt
+  python3 -m playwright install chromium-headless-shell firefox
+  python3 -B tests/web/test_service_worker.py    # RUSTYNES_WEB_BROWSER=firefox for the other
+  ```
+
+  `tests/web/harness.py` lists the settings. The save tests click egui's menus at
+  fixed places, which stand in one table in `test_saves.py`: moving a menu entry or
+  the netplay window means measuring them again (`RUSTYNES_WEB_SHOTS` keeps a
+  screenshot of a failed test).
 - **Outside the required check:** `security.yml` (cargo-audit and cargo-deny),
   and `toolchain-canary.yml` (weekly; stable and beta, never blocking).
 

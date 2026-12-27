@@ -9,7 +9,10 @@ skipped where no rustdoc is installed.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import re
 import shutil
 import sys
 import tempfile
@@ -28,9 +31,7 @@ _spec.loader.exec_module(THEME)
 # A cut-down rustdoc stylesheet, minified as rustdoc writes it.
 RUSTDOC_CSS = (
     ":root{--font-family:serif;--font-family-code:mono}"
-    ":root.sans-serif-fonts{--font-family:sans}"
-    + THEME.REQUIRED_SELECTORS[3]
-    + "{font-family:x}"
+    ":root.sans-serif-fonts{--font-family:sans}" + THEME.REQUIRED_SELECTORS[3] + "{font-family:x}"
     ':root[data-theme="light"],:root:not([data-theme]){--main-background-color:white;--link-color:#000}'
     ':root[data-theme="dark"]{--main-background-color:#333;--link-color:#fff}'
     ".sidebar-crate{display:flex}.sidebar-crate h2 a{display:block}"
@@ -64,7 +65,10 @@ class Problems(unittest.TestCase):
 
     def test_a_misspelt_target_in_the_theme_is_reported(self) -> None:
         for theme, target in (
-            (':root[data-theme="dark"] .sidebar-crate-typo::before{content:""}', ".sidebar-crate-typo"),
+            (
+                ':root[data-theme="dark"] .sidebar-crate-typo::before{content:""}',
+                ".sidebar-crate-typo",
+            ),
             ("#crate-search-typo,h1{font-family:x}", "#crate-search-typo"),
             ("rustdoc-topbar-typo{color:red}", "rustdoc-topbar-typo"),
             (".sidebar-crate:has(.logo-holder)::before{display:none}", ".logo-holder"),
@@ -79,7 +83,7 @@ class Problems(unittest.TestCase):
         theme = ':root[data-theme="dakr"] .sidebar-crate h2 a:hover{color:red}'
         self.assertEqual(
             THEME.problems(theme, RUSTDOC_CSS),
-            ['[data-theme="dakr"] (in the theme\'s selectors) is not in rustdoc\'s stylesheet'],
+            ["[data-theme=\"dakr\"] (in the theme's selectors) is not in rustdoc's stylesheet"],
         )
 
     def test_at_rule_conditions_are_not_selectors(self) -> None:
@@ -113,8 +117,6 @@ class Problems(unittest.TestCase):
 
     def test_the_two_dark_blocks_are_equal(self) -> None:
         # The no-JavaScript dark block repeats the data-theme="dark" one.
-        import re
-
         css = THEME.THEME.read_text(encoding="utf-8")
         dark = re.search(r':root\[data-theme="dark"\] \{(.*?)\}', css, re.S)
         nojs = re.search(
@@ -142,7 +144,9 @@ class Problems(unittest.TestCase):
         # test_check_with_the_installed_rustdoc.
         theme = THEME.THEME.read_text(encoding="utf-8")
         own = {v for v in THEME.assigned_variables(theme) if v.startswith(THEME.OWN_PREFIX)}
-        self.assertEqual(own, {"--rustynes-primary", "--rustynes-primary-dark", "--rustynes-accent"})
+        self.assertEqual(
+            own, {"--rustynes-primary", "--rustynes-primary-dark", "--rustynes-accent"}
+        )
 
 
 class Assemble(unittest.TestCase):
@@ -186,12 +190,25 @@ class Assemble(unittest.TestCase):
             )
             self.assertTrue((site / "api" / "rustynes-logo.png").is_file())
 
+    def test_several_font_stylesheets_are_named_in_the_warning(self) -> None:
+        # A local rebuild can leave an older one beside the new one.
+        with tempfile.TemporaryDirectory() as t:
+            site = Path(t)
+            fonts = site / "docs" / "assets" / "external" / "fonts.googleapis.com"
+            fonts.mkdir(parents=True)
+            (site / "api").mkdir()
+            (site / "api" / "theme.css").write_text("x", encoding="utf-8")
+            for name in ("css.0123abcd.css", "css.4567cdef.css"):
+                (fonts / name).write_text("@font-face{}", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(THEME.assemble(site), 0)
+            self.assertIn("css.0123abcd.css, ", out.getvalue())
+            self.assertIn("css.4567cdef.css", out.getvalue())
+
 
 class Flags(unittest.TestCase):
     def test_flags_name_both_files(self) -> None:
-        self.assertEqual(
-            THEME.flags(), f"--extend-css {THEME.THEME} --html-in-header {THEME.HEAD}"
-        )
+        self.assertEqual(THEME.flags(), f"--extend-css {THEME.THEME} --html-in-header {THEME.HEAD}")
 
     def test_a_path_with_a_space_is_refused(self) -> None:
         with mock.patch.object(THEME, "THEME", Path("/a dir/rustynes-theme.css")):
@@ -203,6 +220,22 @@ class Flags(unittest.TestCase):
 class Check(unittest.TestCase):
     def test_check_with_the_installed_rustdoc(self) -> None:
         self.assertEqual(THEME.check(), 0)
+
+    def test_a_rustdoc_with_another_layout_is_reported(self) -> None:
+        # It ends well and writes its page elsewhere: a finding, not a traceback.
+        with tempfile.TemporaryDirectory() as t:
+            fake = Path(t) / "rustdoc"
+            fake.write_text(
+                '#!/bin/sh\n[ "$1" = --version ] && { echo "rustdoc 9.9.9"; exit; }\n'
+                'rustdoc "$@" && while [ $# -gt 1 ]; do\n'
+                '  [ "$1" = -o ] && mv "$2/theme_check" "$2/elsewhere"; shift\ndone\nexit 0\n',
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(THEME.check(str(fake)), 1)
+            self.assertIn("rustdoc 9.9.9", err.getvalue())
+            self.assertIn("theme_check/index.html", err.getvalue())
 
 
 if __name__ == "__main__":

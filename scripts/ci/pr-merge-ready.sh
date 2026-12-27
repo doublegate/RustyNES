@@ -13,9 +13,14 @@
 #      Antigravity reviewer, or set by a maintainer's `/agy-ack <sha> <reason>`). For a PR whose
 #      reviewer predates the status, the fallback is the review comment: its newest round must
 #      be no older than the head commit's committer date and list no blocking items.
+#      The status belongs to the COMMIT, not to the PR, so another PR with the same head can have
+#      turned it green. This PR's own newest round must therefore be clean too, or carry an
+#      `/agy-ack <sha> <reason>` written on this PR after it; and when another PR has the same
+#      head and any review of it ever failed, only such an ack settles it.
 #   2. agy answered. A maintainer-side comment, review or review reply exists AFTER the final
-#      agy round was posted (the review comment's last edit). This is the rule agents broke: they
-#      answered round N, pushed, and merged without reading round N+1.
+#      agy round was posted (the review comment's last edit; the same second is not after). This
+#      is the rule agents broke: they answered round N, pushed, and merged without reading round
+#      N+1.
 #   3. Zero unresolved review threads (GraphQL reviewThreads).
 #   4. Every CodeRabbit review whose BODY carries findings outside the threads ("Outside diff
 #      comments", "Outside the diff (N)", "Additional findings (N)", "Minor comments") has a
@@ -124,8 +129,9 @@ maint_times="$(jq -rn --arg cut "$cutoff" --slurpfile ic "$TMP/ic.json" --slurpf
   ([$ic[0][], $rc[0][] | select(maint) | .created_at] + [$rv[0][] | select(maint) | .submitted_at // empty])
   | map(select(. <= $cut)) | sort | .[]')"
 last_maint="$(tail -n 1 <<< "$maint_times")"
-# The earliest maintainer-side time strictly at or after $1, or nothing.
-maint_after() { awk -v t="$1" '$0 >= t { print; exit }' <<< "$maint_times"; }
+# The earliest maintainer-side time strictly after $1, or nothing. Strictly: GitHub's times are
+# whole seconds, so a reply stamped in a round's own second may have been written before it.
+maint_after() { awk -v t="$1" '$0 > t { print; exit }' <<< "$maint_times"; }
 
 # --- 1. agy-review -------------------------------------------------------------
 status="$(gh api "repos/${REPO}/commits/${head}/status?per_page=100" \
@@ -152,18 +158,69 @@ if [ -n "$agy_body" ]; then
   note "agy comment: newest round reviewed-at '${r_at:-?}', reviewed-sha '${r_sha:-<none: older reviewer>}', last posted ${agy_posted}"
 fi
 
+# When a maintainer wrote `/agy-ack <this head> <reason>` on THIS PR after its newest round, or
+# nothing. agy-review.sh's `agy_ack_parse` reads the same first line; an ack it would refuse for a
+# missing reason or another commit is not one here either.
+own_ack_at="$(jq -r --arg head "$head" --arg posted "$agy_posted" --arg cut "$cutoff" '
+  [.[] | select(.user.type != "Bot" and ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR")))
+       | select($posted != "" and .created_at > $posted and .created_at <= $cut)
+       | . as $c
+       | ((.body // "") | split("\n")[0] | sub("\r$"; "")
+          | capture("^/agy-ack[ \t]+(?<sha>[0-9a-fA-F]{7,40})[ \t]+[^ \t]")? // empty)
+       | .sha | ascii_downcase | . as $sha | select($head | startswith($sha)) | $c.created_at]
+  | sort | last // ""' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
+
+# The other PRs, open or closed, whose head is this very commit ("#8, #9"), or nothing.
+shared_with="$(list "repos/${REPO}/commits/${head}/pulls" \
+  | jq -r --arg head "$head" --argjson pr "$PR" \
+      '[.[] | select(.head.sha == $head and .number != $pr) | "#\(.number)"] | unique | join(", ")')" \
+  || api_die "listing the PRs of ${head} failed: $(head -c 300 "$TMP/err")"
+
+# Rule 1 for a success status whose round names this head: is it THIS PR's success?
+check_own_round() {
+  local verdict sections past
+  if [ -n "$own_ack_at" ]; then
+    ok "agy-review is success on ${head:0:12} (${st_desc}); acknowledged on this PR at ${own_ack_at}"
+    return 0
+  fi
+  verdict="$(agy_blocking_verdict <<< "$round")"
+  sections="$(agy_blocking_section_count <<< "$round")"
+  if [ "$verdict" != none ]; then
+    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round lists blocking issues (${verdict}) and has no /agy-ack on this PR after it${shared_with:+; the same commit is the head of PR ${shared_with}}"
+    return 0
+  fi
+  if [ "$sections" != 1 ]; then
+    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round has ${sections} Blocking issues sections, not one, and no /agy-ack on this PR after it"
+    return 0
+  fi
+  if [ -n "$shared_with" ]; then
+    past="$(list "repos/${REPO}/commits/${head}/statuses" \
+      | jq '[.[] | select(.context == "agy-review" and (.state == "failure" or .state == "error"))] | length')" \
+      || api_die "listing the statuses of ${head} failed: $(head -c 300 "$TMP/err")"
+    if [ "$past" -gt 0 ]; then
+      fail "PR ${shared_with} has the same head ${head:0:12}, and a review of that commit failed before the success: the status cannot say for which PR. Read both rounds, then /agy-ack ${head:0:12} <reason> on this PR"
+      return 0
+    fi
+  fi
+  ok "agy-review is success on ${head:0:12} (${st_desc})"
+}
+
 if [ -n "$st_state" ]; then
   # A commit status is keyed by (repository, sha, context), not by PR: a success set while the same
   # commit sat on another PR (or before a reopen) must not vouch for THIS PR's review. So the PR's
   # own review comment must exist and, where it names a sha, name this head.
-  if [ "$st_state" = success ] && [ -z "$agy_body" ]; then
+  if [ "$st_state" = success ] && [ -z "$agy_body" ] && [[ $st_desc == "empty diff"* ]]; then
+    # agy-review.sh posts this success without a comment, so that an empty PR is not left pending.
+    # There is no round to have read and nothing to merge: close the PR, or push what is missing.
+    fail "the reviewer found an empty diff on ${head:0:12} and posted no review: there is nothing to merge"
+  elif [ "$st_state" = success ] && [ -z "$agy_body" ]; then
     fail "agy-review is success on ${head:0:12}, but this PR has no Antigravity review comment"
   elif [ "$st_state" = success ] && [ "$r_sha" != "$head" ]; then
     # The status and the sha marker were introduced together (#720), so a review of this head on
     # this PR always carries the marker; a missing one is not evidence and fails (re-run /agy-review).
     fail "agy-review is success on ${head:0:12}, but this PR's newest agy round reviewed ${r_sha:-<no agy-reviewed-sha marker>}"
   elif [ "$st_state" = success ]; then
-    ok "agy-review is success on ${head:0:12} (${st_desc})"
+    check_own_round
   else
     fail "agy-review is ${st_state} on ${head:0:12}: ${st_desc}"
   fi
@@ -179,6 +236,9 @@ else
   # Legacy fallback: a reviewer that predates the status and the sha marker.
   head_date="$(gh api "repos/${REPO}/commits/${head}" --jq '.commit.committer.date')" \
     || api_die "reading head commit ${head} failed"
+  # Compared as a string below: an empty or malformed date would decide the comparison by accident.
+  [[ $head_date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    || api_die "head commit ${head} has no readable committer date ('${head_date}')"
   r_iso=""
   if [[ $r_at =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]{2}:[0-9]{2})\ UTC$ ]]; then
     # Minute resolution: the round's EARLIEST second, so a commit later in the same minute fails.

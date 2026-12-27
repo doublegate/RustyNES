@@ -550,10 +550,10 @@ read).
   2.37 release into `mermaid-cli/fonts/` (checked by SHA-256), and
   [`mermaid-cli/fonts.conf`](mermaid-cli/fonts.conf) makes those four faces the only fonts the
   renderer sees, so the text is measured in the outlines each SVG then embeds, on any Linux
-  machine (Chrome reads fontconfig on Linux only; CI renders on Linux) (the
-  machine's own DejaVu is not used: Arch ships a later snapshot whose bytes differ from Ubuntu's).
-  `pip install -r docs/images/requirements.txt` installs the pinned fontTools and Brotli. The
-  rendering settings that change a text's measured box also come from that file (unhinted,
+  machine. (Chrome reads fontconfig on Linux only; CI renders on Linux. The machine's own DejaVu is
+  not used: Arch ships a later snapshot whose bytes differ from Ubuntu's.)
+  `pip install --require-hashes -r docs/images/requirements.txt` installs the pinned fontTools and
+  Brotli, each checked by SHA-256. The rendering settings that change a text's measured box also come from that file (unhinted,
   greyscale), not the machine: with Ubuntu's default hinting the CPU-cycle sequence diagram came
   out 14 px taller on the CI runner. A render that takes over 180 s is given up and named. Two renders on one machine are byte for
   byte the same: each SVG's id is fixed (`<document>-<name>-<theme>`), rough.js, which Mermaid 12 uses

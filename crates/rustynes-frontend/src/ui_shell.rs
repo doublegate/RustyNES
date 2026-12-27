@@ -60,6 +60,12 @@ impl StatusMessage {
         }
     }
 
+    /// This message with all its time before it, whenever it was made.
+    #[must_use]
+    pub fn from_now(self) -> Self {
+        Self::new(self.text, self.color, self.duration)
+    }
+
     /// Create an info message (white text, 3 seconds).
     #[must_use]
     pub fn info(text: impl Into<String>) -> Self {
@@ -1533,7 +1539,9 @@ impl UiShell {
                     // v3.8.0 (`T-GHOST-RACE`) — ghost racing.
                     #[cfg(not(target_arch = "wasm32"))]
                     ui.add_enabled_ui(rom, |ui| {
-                        use crate::debugger::find_view::FindRequest as Find;
+                        use crate::debugger::find_view::{
+                            FindRequest as Find, MarkRequest as Mark,
+                        };
                         use crate::debugger::race_panel::RaceRequest as Race;
                         ui.menu_button(ic(glyph::VIDEO, "Ghost Race"), |ui| {
                             for (label, request) in [
@@ -1543,6 +1551,7 @@ impl UiShell {
                                 ("Restart Race", Race::Restart),
                                 ("Turn Ghost Off", Race::GhostOff),
                                 ("Find My Character", Race::Find(Find::Start)),
+                                (crate::t!(MarkStart), Race::Find(Find::Mark(Mark::Start))),
                                 ("That's Not Me", Race::Find(Find::NotMe)),
                                 ("End Run", Race::End),
                                 ("Ghost Race Window", Race::Open),
@@ -3370,6 +3379,19 @@ mod tests {
             text("4006381333932"),
             "The check digit is 2; these digits need 1."
         );
+    }
+
+    /// v3.8.2 — a message made long before it is shown has its whole time then.
+    #[test]
+    fn a_message_that_waited_is_not_expired() {
+        // Not a time before now: a machine that has just started may have none.
+        let mut waited = StatusMessage::error("not written");
+        waited.duration = Duration::from_millis(5);
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(waited.is_expired());
+        let shown = waited.clone().from_now();
+        assert!(shown.created_at >= waited.created_at + Duration::from_millis(10));
+        assert_eq!((shown.text, shown.color), (waited.text, waited.color));
     }
 
     #[test]

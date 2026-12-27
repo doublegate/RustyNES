@@ -102,7 +102,7 @@ const MAX_LEAD_IN: usize = 36_000;
 const MAX_MACHINE_DIGITS: usize = 4096;
 
 /// Why `options` may not be those of a challenge, if so; see the module docs.
-const fn not_for_a_challenge(options: &HardwareOptions) -> Option<&'static str> {
+pub(super) const fn not_for_a_challenge(options: &HardwareOptions) -> Option<&'static str> {
     if !options.genie_codes.is_empty() {
         Some("Game Genie codes")
     } else if options.cpu_overclock != 1 {

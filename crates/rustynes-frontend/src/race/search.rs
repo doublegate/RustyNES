@@ -56,9 +56,9 @@ use super::player::{Axis, Follower, Kind, MAX_KINDS, Mark, Part, Source, Sprite,
 pub const RAM: usize = 0x800;
 /// Ways to read a coordinate at one address: the byte, and eight bits of the word
 /// that starts there, in either order of its bytes and with four sizes of fraction.
-const FORMS: u8 = 9;
+pub(super) const FORMS: u8 = 9;
 /// "No byte": the coordinate does not change.
-const FIXED: u8 = u8::MAX;
+pub(super) const FIXED: u8 = u8::MAX;
 /// The futures of a test, as (toward higher coordinates, toward lower): right and
 /// left, down and up, nothing and A (a jump goes up).
 const ACROSS: (usize, usize) = (0, 1);
@@ -172,10 +172,10 @@ pub fn search(play: &Play, stop: &dyn Fn() -> bool) -> Option<Vec<Found>> {
 }
 
 /// A way to read a coordinate: address, form, and whether it is a place in the world.
-type Read = (usize, u8, bool);
+pub(super) type Read = (usize, u8, bool);
 
 /// The byte as it is, or eight bits of the word at `at`.
-fn read(ram: &[u8], (at, form, _): Read) -> u8 {
+pub(super) fn read(ram: &[u8], (at, form, _): Read) -> u8 {
     match form {
         FIXED => 0,
         0 => ram[at],
@@ -203,7 +203,7 @@ fn fraction(form: u8) -> u8 {
 }
 
 /// [`Read`] as the map has it, with the offset the sprites are at.
-fn axis(from: Read, offset: i32) -> Axis {
+pub(super) fn axis(from: Read, offset: i32) -> Axis {
     let (at, form, world) = from;
     let source = match form {
         FIXED => Source::Fixed,
@@ -243,7 +243,7 @@ fn camera_apart(a: &Shot, b: &Shot, down: bool) -> i32 {
 }
 
 /// The camera as far as `from` needs it.
-fn camera_for(shot: &Shot, down: bool, from: Read) -> i32 {
+pub(super) fn camera_for(shot: &Shot, down: bool, from: Read) -> i32 {
     if from.2 { camera(shot, down) } else { 0 }
 }
 
@@ -868,7 +868,7 @@ impl<'a> Search<'a> {
 /// What goes first is what says least: poses, which only ever follow, then steered
 /// kinds, then certain ones; among equals the ones seen least. The ghost lacks those
 /// sprites, or is not drawn where it has no others.
-fn most_telling(kinds: impl Iterator<Item = (Kind, Mark, u32)>) -> BTreeMap<Kind, Mark> {
+pub(super) fn most_telling(kinds: impl Iterator<Item = (Kind, Mark, u32)>) -> BTreeMap<Kind, Mark> {
     let mut kinds: Vec<_> = kinds.collect();
     kinds.sort_by_key(|&(kind, mark, seen)| (Reverse(mark), Reverse(seen), kind));
     kinds.truncate(MAX_KINDS);
@@ -984,7 +984,7 @@ fn kinds_by_test(tests: &[Test]) -> (BTreeSet<Kind>, BTreeSet<Kind>) {
 
 /// The pages of RAM the game builds its sprite table in. A sprite's own bytes are not
 /// the player's place.
-fn table_copies(play: &Play, lively: &[Vec<Sprite>]) -> [bool; RAM / 256] {
+pub(super) fn table_copies(play: &Play, lively: &[Vec<Sprite>]) -> [bool; RAM / 256] {
     std::array::from_fn(|page| {
         let (mut same, mut all) = (0, 0);
         for (s, sprites) in play.shots.iter().zip(lively).skip(play.first).step_by(37) {

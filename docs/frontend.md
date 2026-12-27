@@ -604,9 +604,11 @@ mono samples, all bypass-by-default so the shipped sound is byte-identical
   true and the callback emits the mono value duplicated to L/R **bit-for-bit** —
   the byte-identical pre-H3 output. The reverb is rebuilt on the audio thread only
   when a param generation changes (the params are pushed lock-free from the UI).
-- **Per-context volume** (`[audio] master_volume` / `volume_game` / `volume_menu`)
-  — master × per-context (game vs menu) legs folded into the single cpal consume
-  gain alongside `volume` / `muted` (`AudioConfig::effective_gain_for`). All three
+- **Per-context volume** (`[audio] master_volume` / `volume_game`)
+  — master × game legs folded into the single cpal consume
+  gain alongside `volume` / `muted` (`AudioConfig::effective_gain_for`). (Until v3.8.2 there
+  was a `volume_menu` too, for while no game is loaded, when nothing sounds. A settings file
+  that has it still loads; it is left out when the file is next written.) Both
   default to `1.0`, so the product equals the existing `effective_gain()` exactly
   until a slider moves — byte-identical default.
 - **Output device picker** (`[audio] output_device`) — a combo box listing the
@@ -796,7 +798,9 @@ v3.6.2).
   still answers the first visit after it is replaced. ROMs are loaded from local
   disk and never fetched, so nothing proprietary is ever cached. A file that is not
   of the type its name says (a Wi-Fi network's sign-in page in place of the wasm) is
-  not cached either. The manifest + icons + `sw.js` are
+  not cached either, and since v3.8.2 neither is any answer but a plain 200 (an
+  empty 204 would have stayed under the file's name for good). A host that sends the
+  bare address on to `index.html` has offline play too, since v3.8.2. The manifest + icons + `sw.js` are
   copied into `dist/` by the Trunk asset pipeline; the bundle stays well within
   the 5 MiB gzip size budget.
 - **`?settings=` share-links** (`wasm_share.rs`, ADR 0022). A curated subset of
@@ -2423,6 +2427,14 @@ from the player's files. The window writes nothing itself: `App::run_after_ui` t
 pass, without the emulator lock and before the game changes, and an answer about a game
 that no longer runs is thrown away. Native only, as all of `race` is: the browser build has no
 ghost racing and does not offer it.
+
+**Mark my character** (v3.8.2, [ADR 0059](adr/0059-the-player-points-at-their-character.md))
+comes to the same kind of map from the player's clicks. Its two pieces of work run as
+`race::find::Task`s, on the same kind of thread and as easily dropped: playing the recording
+(no button is tried, 120 pictures are kept, about 22 MB), and `race::clicks::solve`, which
+works out the rule from a copy of the answers. `race::clicks::Marking` chooses the frames and
+holds the answers; `debugger/mark_view.rs` draws the frame and turns a click into a pixel of it.
+The picture is the replaying console's own framebuffer, so no display setting takes part.
 
 While a race runs on a map of format 2 that names no camera, the sprite-owner capture is
 armed on

@@ -3701,16 +3701,7 @@ impl EmuCore {
     /// Why it would not. Nothing has been ended.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn race_may_end_recording(&mut self, race: &crate::race::Prepared) -> Result<(), String> {
-        use crate::movie_ui::MovieMode;
-        let why = match self.race_start_refusal() {
-            // What it says of the recording is no reason, and hides what else there is.
-            Some(_) if self.movie.mode() == MovieMode::Recording && !self.tas_session_active => {
-                self.has_rom_edits()
-                    .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
-            }
-            why => why,
-        };
-        if let Some(why) = why {
+        if let Some(why) = self.why_no_race(true) {
             return Err(why.to_string());
         }
         let nes = self.nes.as_ref().ok_or("no cartridge game is loaded")?;
@@ -3728,6 +3719,13 @@ impl EmuCore {
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn race_start_refusal(&self) -> Option<&'static str> {
+        self.why_no_race(false)
+    }
+
+    /// [`Self::race_start_refusal`]; `over_recording`: a recording under way would be ended
+    /// for the race, and is no reason.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn why_no_race(&self, over_recording: bool) -> Option<&'static str> {
         use crate::movie_ui::MovieMode;
         if self.tas_session_active {
             // A project seeks, edits and loads branches on this console, from
@@ -3736,7 +3734,7 @@ impl EmuCore {
         }
         match self.movie.mode() {
             MovieMode::Playing => Some("stop the movie before racing"),
-            MovieMode::Recording if !self.race.is_active() => {
+            MovieMode::Recording if !self.race.is_active() && !over_recording => {
                 Some("stop the recording before racing")
             }
             MovieMode::Recording | MovieMode::Idle => self
@@ -4153,6 +4151,47 @@ pub(crate) mod tests {
         .join();
         assert!(handle.inner.is_poisoned(), "fixture: the lock is poisoned");
         assert!(handle.try_lock().is_some(), "poisoned: recovered, not None");
+    }
+
+    /// The emulation thread's hand-over with the collision forced (v3.8.2,
+    /// `T-TOOLS-PUBLIC-HARNESSES`). Each round holds the lock until the other
+    /// thread is known to wait for it, lets go, and takes it back at once, as
+    /// the thread does between two frames: only `let_waiters_in` decides who is
+    /// first. The test in `emu_thread.rs` that runs the real loop samples it at
+    /// random moments; this one needs no moment to be lucky.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_waiter_gets_the_lock_before_it_is_taken_back() {
+        const ROUNDS: u32 = 40;
+        let emu = EmuHandle::new(EmuCore::new());
+        let mut first = 0;
+        for _ in 0..ROUNDS {
+            let held = emu.lock();
+            let had_it = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let waiter = {
+                let (emu, had_it) = (emu.clone(), had_it.clone());
+                std::thread::spawn(move || {
+                    let _guard = emu.lock();
+                    had_it.store(true, Ordering::Release);
+                })
+            };
+            while !emu.is_awaited() {
+                std::thread::yield_now();
+            }
+            drop(held);
+            emu.let_waiters_in();
+            let back = emu.lock();
+            first += u32::from(had_it.load(Ordering::Acquire));
+            drop(back);
+            waiter.join().expect("the waiter ran");
+        }
+        // Not every round: the hand-over gives up after 5 ms, and a loaded machine
+        // may leave a woken thread standing longer. Without it the lock goes back
+        // to the thread that has just let go nearly every time.
+        assert!(
+            first >= ROUNDS / 2,
+            "the waiter was first in {first} of {ROUNDS} rounds"
+        );
     }
 
     /// The shared cost model divides the measured cost over `running + 1`

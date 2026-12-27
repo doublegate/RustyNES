@@ -441,6 +441,22 @@ release), not per-PR-push.
    without LTO, to stay within an hour; `ab_check.sh` uses the release profile.
    `BENCH_SETS` and `--set` pick sets.
 
+   **The same code is not timed (v3.8.2, `T-CI-BENCH-IDENTICAL-CODE`).** The CI
+   gate failed #840 for `core`'s `flowing_palette`: +74.2%, and +58.7% on the
+   repeat, at 4 to 5% noise, on an AMD EPYC 9V45. The branch changed no file the
+   core's bench compiles, and the same code had read +0.11% on a Xeon 8370C. The
+   two binaries differ all the same, because each holds the path it was built at.
+   So the gate first compares the files a set is built from (its package, the
+   packages of this repository it depends on, what their sources include, the test
+   ROMs, `Cargo.toml`, `Cargo.lock` and the toolchain pin) and leaves out a set
+   with no difference, with a note. What it cannot read, it times. Checked against
+   that branch: `core` and `shipped` are left out, `frontend` (26 files) is timed.
+   A change to one core file can still meet the same effect on that processor.
+   Count the instructions of both builds then: different counts are the change,
+   while equal ones point to placement without proving it, because one
+   instruction (`rep movsb`) can copy more bytes. `cycles:u` in interleaved
+   pairs settles it (`docs/agents/perf-and-panels.md`).
+
    **Until v3.8.2 it compared the base with itself.** Both commits were built
    into one target directory. Cargo names a workspace member's files by its path
    within the workspace, which is the same in both checkouts, and judges them by

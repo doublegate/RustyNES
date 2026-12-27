@@ -682,7 +682,7 @@ fn what_holds_the_whole_at_version_3_is_one_list() {
     for a in reuse_annotations(&root) {
         let licence = a.licence.as_deref().unwrap_or("");
         let ours = a.paths.iter().any(|p| p.starts_with("crates/"));
-        if !ours || !(binds_to_v3_only(licence) || licence.contains("CC-BY-SA")) {
+        if !ours || !keeps_at_v3(licence) {
             continue;
         }
         let entry = HOLDS_THE_WHOLE_AT_V3
@@ -806,8 +806,43 @@ struct Crate {
     name: String,
     licence: String,
     deps: BTreeSet<String>,
-    /// Its own files that are version 3 only.
+    /// Its own files that keep it at version 3: `GPL-3.0-only`, or share-alike data.
     v3_only_files: Vec<String>,
+}
+
+/// Whether a file under this licence keeps the crate it is in at GPL version 3. CC BY-SA 4.0
+/// does too, as we read it: it goes into a GPL work under version 3 only (ADR 0054's addendum).
+fn keeps_at_v3(licence: &str) -> bool {
+    binds_to_v3_only(licence) || licence.contains("CC-BY-SA")
+}
+
+/// The tracked files that `REUSE.toml` gives a licence of that kind. A data table has no SPDX line
+/// of its own, so the source files' lines alone would miss it. The last annotation that matches a
+/// file is the one that counts, as in `reuse`.
+fn kept_at_v3_by_reuse<'a>(files: &'a [String], annotations: &[Annotation]) -> Vec<&'a str> {
+    files
+        .iter()
+        .map(String::as_str)
+        .filter(|f| {
+            annotations
+                .iter()
+                .rev()
+                .find(|a| a.paths.iter().any(|p| reuse_glob_matches(p, f)))
+                .and_then(|a| a.licence.as_deref())
+                .is_some_and(keeps_at_v3)
+        })
+        .collect()
+}
+
+/// Puts a file in the crate whose directory is nearest above it.
+fn place(dirs: &[String], crates: &mut [Crate], file: &str) {
+    let (at, _) = dirs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| file.starts_with(d.as_str()))
+        .max_by_key(|(_, d)| d.len())
+        .unwrap_or_else(|| panic!("{file} is in no crate"));
+    crates[at].v3_only_files.push(file.to_owned());
 }
 
 /// Reads one manifest. `workspace` is the root manifest, which a crate inherits
@@ -1004,6 +1039,40 @@ fn every_way_a_crate_can_claim_too_much() {
     }
 }
 
+/// Review of #792: with the `GeraNES` files rewritten, the source files alone would let the
+/// frontend say "or later" while the share-alike Game Genie tables are still compiled into it.
+#[test]
+fn a_share_alike_table_alone_keeps_its_crate_at_version_3() {
+    let annotations = reuse_annotations(&workspace_root());
+    let files = [
+        "crates/rustynes-frontend/src/genie_database_full.tsv",
+        "crates/rustynes-frontend/src/genie_database_headerless.tsv",
+        "crates/rustynes-gamedb/src/game_database.txt",
+        "crates/rustynes-cpu/src/lib.rs",
+    ]
+    .map(str::to_owned);
+    let kept = kept_at_v3_by_reuse(&files, &annotations);
+    assert_eq!(kept, [files[0].as_str(), files[1].as_str()]);
+    let read = |name: &str| {
+        let text = format!("[package]\nname = \"{name}\"\nlicense = \"GPL-3.0-or-later\"\n");
+        read_crate(
+            &toml::from_str(&text).expect("a manifest"),
+            &toml::Table::new(),
+        )
+    };
+    let dirs = ["crates/rustynes-frontend/", "crates/rustynes-cpu/"].map(str::to_owned);
+    let mut crates = [read("rustynes-frontend"), read("rustynes-cpu")];
+    for file in kept {
+        place(&dirs, &mut crates, file);
+    }
+    let bad = claims_too_much(&crates);
+    assert_eq!(bad.len(), 2, "{bad:?}");
+    assert!(
+        bad.iter().all(|(who, _)| *who == "rustynes-frontend"),
+        "{bad:?}"
+    );
+}
+
 /// Paths git tracks, as `git ls-files` prints them.
 fn tracked(root: &Path, pattern: &str) -> Vec<String> {
     let out = std::process::Command::new("git")
@@ -1016,8 +1085,8 @@ fn tracked(root: &Path, pattern: &str) -> Vec<String> {
     list.lines().map(str::to_owned).collect()
 }
 
-/// A crate that says "or later" neither contains nor links a GPL-3.0-only
-/// file. Reads every manifest we track, in and out of the workspace, so a chain
+/// A crate that says "or later" neither contains nor links a file that keeps it at
+/// version 3. Reads every manifest we track, in and out of the workspace, so a chain
 /// of crates is covered link by link, and puts each such source file in the
 /// crate whose directory is nearest above it.
 #[test]
@@ -1047,22 +1116,30 @@ fn no_crate_over_the_mappers_claims_or_later() {
         if !spdx_line(&text).is_some_and(binds_to_v3_only) {
             continue;
         }
-        let (at, _) = dirs
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| file.starts_with(d.as_str()))
-            .max_by_key(|(_, d)| d.len())
-            .unwrap_or_else(|| panic!("{file} is in no crate"));
-        crates[at].v3_only_files.push(file);
+        place(&dirs, &mut crates, &file);
         placed += 1;
     }
     assert_eq!(placed, 47, "the files ADR 0054 and ADR 0055 name");
+    // The files whose licence only `REUSE.toml` states. Today that adds the two Game Genie tables.
+    let annotations = reuse_annotations(&root);
+    let in_crates = tracked(&root, "crates/");
+    let mut data = 0;
+    for file in kept_at_v3_by_reuse(&in_crates, &annotations) {
+        if !crates
+            .iter()
+            .any(|c| c.v3_only_files.iter().any(|f| f == file))
+        {
+            place(&dirs, &mut crates, file);
+            data += 1;
+        }
+    }
+    assert_eq!(data, 2, "the share-alike tables ADR 0055 names");
     let whole = workspace["workspace"]["package"]["license"].as_str();
     assert_eq!(whole, Some("GPL-3.0-only"), "the whole is version 3 only");
     let bad = claims_too_much(&crates);
     assert!(
         bad.is_empty(),
-        "\"or later\" crates over GPL-3.0-only code: {bad:?}"
+        "\"or later\" crates over code or data that is version 3 only: {bad:?}"
     );
     // The seven ADR 0054 names, and no other.
     let later: BTreeSet<&str> = crates

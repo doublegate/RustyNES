@@ -326,7 +326,12 @@ mod tests {
     fn a_script_hears_of_stale_states_and_loaded_branches() {
         let (mut nes, mut ed) = session();
         ed.seek(&mut nes, 20);
-        ed.take_events();
+        assert_eq!(
+            ed.take_events(),
+            crate::tastudio::TasEvents::default(),
+            "nobody listened"
+        );
+        ed.listen(Some(1));
         let mut engine = ScriptEngine::new().expect("engine");
         engine
             .load(
@@ -377,6 +382,45 @@ mod tests {
         ed.seek(&mut nes, 5);
         run(&mut nes, &mut ed, "tastudio:loadbranch(1)");
         assert!(said(&mut ed).contains(&"loaded 1".into()), "a script's own");
+
+        // The number told is the branch's when it is told: two deleted in the same pass,
+        // one before it and one that was loaded as well.
+        ed.create_branch(&mut nes);
+        ed.create_branch(&mut nes);
+        let loaded = |log: Vec<String>| -> Vec<String> {
+            log.into_iter()
+                .filter(|l| l.starts_with("loaded"))
+                .collect()
+        };
+        run(
+            &mut nes,
+            &mut ed,
+            "tastudio:loadbranch(2) tastudio:loadbranch(3) tastudio:loadbranch(1) \
+             tastudio:removebranch(1) tastudio:removebranch(1)",
+        );
+        assert_eq!(
+            loaded(said(&mut ed)),
+            ["loaded 1"],
+            "the third, and it alone"
+        );
+        // Another project's branches are others.
+        let project = ed.to_rnmproj();
+        assert!(ed.load_branch(0, &mut nes));
+        ed.load_rnmproj(&project).expect("loads");
+        assert_eq!(loaded(said(&mut ed)), [""; 0]);
+        // And a script that starts later hears nothing old.
+        assert!(ed.load_branch(0, &mut nes));
+        ed.listen(None);
+        assert!(ed.load_branch(0, &mut nes));
+        ed.listen(Some(2));
+        assert_eq!(said(&mut ed), [""; 0]);
+        // Nor does one that takes the place of another within a redraw.
+        assert!(ed.load_branch(0, &mut nes));
+        ed.listen(Some(3));
+        assert_eq!(said(&mut ed), [""; 0]);
+        assert!(ed.load_branch(0, &mut nes));
+        ed.listen(Some(3));
+        assert_eq!(loaded(said(&mut ed)), ["loaded 1"], "its own");
     }
 
     /// The ticket's gate: Lua adds, saves, removes, diffs and merges.
