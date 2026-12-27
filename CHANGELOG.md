@@ -69,7 +69,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
-## [3.8.2] - DATE-FILL - "Fairlead" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, EPOCH-FILL, and THEME-MISTER-FILL)
+## [3.8.2] - DATE-FILL - "Fairlead" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and THEME-MISTER-FILL)
 
 **In brief.** A release about promises. It began with a report that ghost racing was
 slow and showed a wrong ghost, and went on to an audit of both projects by two
@@ -77,7 +77,9 @@ outside tools. A ghost now runs on a thread of its own, and is drawn only when
 something says which sprites are the player. RetroAchievements hardcore no longer
 blocks save states, rewind and cheats for players who have no account. Breakpoints
 pause the game, the HD-Pack Builder captures, the web version's volume works, and a
-number of ways to lose a save or a setting are closed.
+number of ways to lose a save or a setting are closed. A few pictures and sounds follow
+their documentation more closely, so **the emulation epoch rises to 15**: movies,
+netplay partners and shared races of v3.8.0 and v3.8.1 are refused, with the reason.
 
 ### Added
 
@@ -133,6 +135,19 @@ number of ways to lose a save or a setting are closed.
 
 ### Changed
 
+- **The emulation epoch is 15** (it was 14), because the corrections under "Picture and
+  sound" below change what the emulator puts out (ADR 0045, #843).
+  - Movies recorded with v3.8.0 or v3.8.1 are refused, and so are netplay partners who run
+    one of them and shared races created there. The message names both epochs. The version
+    that made a movie still plays it.
+  - Battery saves, disk saves and save states load.
+  - Ghosts are not refused by the rise: a ghost checks itself while it runs (ADR 0053). Two
+    kinds are, because their board is described in another way now: old ghosts of a game
+    with a serial EEPROM whose header does not say that it saves, and of the mapper 206
+    game with four screens from a copy whose header does not say so.
+  - The golden files of a homebrew project for `rustynes test-rom` belong to an epoch and
+    are blessed again.
+  - The movie format and the netplay protocol stay at 10.
 - **A ghost runs on its own thread, and a race never waits for it**
   ([ADR 0056](docs/adr/0056-a-ghost-runs-on-its-own-thread.md), #829). It used to run
   after your own console on the emulation thread, which doubled the cost of every
@@ -349,6 +364,24 @@ number of ways to lose a save or a setting are closed.
 - **Vs. DualSystem:** a save state whose record of the shared memory's owner is damaged is
   refused instead of loaded (`T-VS-RAM-FOLLOWUPS`).
 
+#### Picture and sound (#843)
+
+Each follows a page of the NESdev wiki, and all are part of the epoch rise.
+
+- **A sprite at the right edge no longer loses its last pixel** on a line whose
+  successor has fewer sprites.
+- **The Sunsoft 5B's sound** (`T-S5B-PAGE`): the noise is noise. It repeated every 15
+  bits, which made it a tone, and now runs for 131,071. Tone, noise and envelope run at
+  the documented speed, the noise and tone switches of each channel are the right ones,
+  and the write lock works.
+- **Konami VRC4: cartridge RAM is disconnected until the game switches it on**
+  (`T-VRC4-SWAP-WRAM`): mapper 21, and 23 and 25 where an NES 2.0 header names a VRC4.
+- **Bandai boards with a serial EEPROM keep their saves without a battery mark** in the
+  header (`T-EEPROM-NO-BATTERY-BIT`), and a movie or a netplay session starts from an
+  erased chip (`T-EEPROM-MOVIE-CLEAR`).
+- **The one mapper 206 game with four screens shows them** even from a copy whose header
+  does not say so. Its older save states still load (`T-GAMEDB-MIRRORING-206`).
+
 ### Security
 
 - **The diagram font tools are pinned by hash** and not by version alone
@@ -449,6 +482,11 @@ not by playing.
 
 ### Known issues
 
+- **An older save state of the mapper 206 game with four screens** holds two of the four
+  pages. The parts of the other two that the game does not draw again look as before.
+- **The Sunsoft 5B:** the page does not say whether its noise has a divider of its own, and
+  gives no figures for its non-linear amplifier. The first needs a recording of the chip;
+  the second is not modelled, as before.
 - **The Datach base unit's memory is kept for each game**, where the hardware shares it
   between them (`T-DATACH-SHARED-MAIN-UNIT`, a later release).
 - **"Find my character" often finds nobody or somebody else**; it asks for that reason, and
@@ -489,6 +527,7 @@ not by playing.
 - #840 (race rules, starts and controls: sprints S1 and S2)
 - #841 (controls that do what they say; HD-pack and EPSM cost)
 - #842 ("Mark my character"; the "Menu" volume removed)
+- #843 (picture and sound, and emulation epoch 15: sprint S8.1)
 - #844 (the online race service refuses runs that declare help)
 - #846 (the web version's offline copy, browser tests in CI, stricter tools)
 - #845 (carried tickets: netplay reasons, debugger, NSF ripper, Vs. states, phones)
