@@ -10,8 +10,10 @@ panel reports what the app thinks it did; it cannot say whether the browser
 presented a frame, how busy the main thread was, or how much CPU a frame
 cost. This script drives the demo from outside, in a real browser, and records
 
-* ``present``: every ``GPUCanvasContext.getCurrentTexture()`` call, one per
-  frame the app draws on the WebGPU path (none on the WebGL2 fallback);
+* ``present``: every picture the app draws. On the WebGPU path that is a
+  ``GPUCanvasContext.getCurrentTexture()`` call; WebGL2 has no such call, so
+  there it is a script task that draws to the canvas's own framebuffer,
+  counted once (``graphics`` says which path the run took);
 * ``raf``: the browser's own ``requestAnimationFrame`` cadence, from a probe
   loop, which is what the page's main thread can sustain;
 * ``produced``: every ``postMessage`` on the ``AudioWorkletNode``'s port, one
@@ -26,7 +28,8 @@ cost. This script drives the demo from outside, in a real browser, and records
   (``browser_name``, ``browser_version``), so a row names the build it
   measured;
 * (Chromium) the renderer process's CPU seconds over the window, from
-  ``SystemInfo.getProcessInfo``, divided by the produced frames. CPU time is
+  ``SystemInfo.getProcessInfo``, divided by the produced frames: the page's
+  own process, and no figure if that one did not live through the window. CPU time is
   far less sensitive to other load on the machine than wall time, so it is the
   number to compare between two machines or two load levels; a busy host
   still inflates it (shared cores, lower clocks), so record the load.
@@ -87,7 +90,8 @@ import time
 INIT_JS = r"""
 (() => {
   const w = window;
-  w.__bench = { presents: [], raf: [], produced: [], longtasks: [], cfgs: [], longtaskApi: false };
+  w.__bench = { presents: [], raf: [], produced: [], longtasks: [], cfgs: [], gl: [],
+    worklet: false, longtaskApi: false };
   const gp = w.GPUCanvasContext && GPUCanvasContext.prototype;
   if (gp) {
     const orig = gp.getCurrentTexture;
@@ -107,6 +111,41 @@ INIT_JS = r"""
       return r;
     };
   }
+  // WebGL2 has no call that means "present": the browser shows what a script task left in the
+  // canvas's own framebuffer. So a present there is a task that draws to it, counted once.
+  const gctx = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind) {
+    const c = gctx.apply(this, arguments);
+    if (c && kind === 'webgl2' && !w.__bench.gl.includes(c)) w.__bench.gl.push(c);
+    return c;
+  };
+  const g2 = w.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
+  if (g2) {
+    const offscreen = new WeakSet();
+    let counted = false;
+    const bind = g2.bindFramebuffer;
+    g2.bindFramebuffer = function (target, fb) {
+      if (target !== g2.READ_FRAMEBUFFER) {
+        if (fb) offscreen.add(this); else offscreen.delete(this);
+      }
+      return bind.apply(this, arguments);
+    };
+    for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced',
+      'drawElementsInstanced', 'blitFramebuffer']) {
+      const draw = g2[name];
+      if (!draw) continue;
+      g2[name] = function () {
+        const t = performance.now();
+        const r = draw.apply(this, arguments);
+        if (!counted && !offscreen.has(this)) {
+          counted = true;
+          queueMicrotask(() => { counted = false; });
+          w.__bench.presents.push(t);
+        }
+        return r;
+      };
+    }
+  }
   const opm = MessagePort.prototype.postMessage;
   MessagePort.prototype.postMessage = function () {
     const t = performance.now();
@@ -118,22 +157,33 @@ INIT_JS = r"""
     const desc = Object.getOwnPropertyDescriptor(AudioWorkletNode.prototype, 'port');
     if (desc && desc.get) {
       Object.defineProperty(AudioWorkletNode.prototype, 'port', {
-        get() { const p = desc.get.call(this); p.__nes = true; return p; },
-        configurable: true });
+        get() {
+          const p = desc.get.call(this);
+          p.__nes = true;
+          w.__bench.worklet = true;
+          return p;
+        },
+        configurable: true, enumerable: desc.enumerable });
     }
   }
   const loop = (t) => { w.__bench.raf.push(t); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
-  try {
+  // Asked first: Firefox takes the call for a type it does not have, and only logs a warning.
+  if (w.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).includes('longtask')) {
     new PerformanceObserver((l) => {
       for (const e of l.getEntries()) w.__bench.longtasks.push([e.startTime, e.duration]);
     }).observe({ type: 'longtask', buffered: true });
-    // Firefox accepts the call and ignores the type without throwing, so
-    // ask which entry types the browser actually reports.
-    w.__bench.longtaskApi = (PerformanceObserver.supportedEntryTypes || []).includes('longtask');
-  } catch (e) {}
+    w.__bench.longtaskApi = true;
+  }
 })();
 """
+
+# What the page hands back: everything in __bench but the WebGL contexts, which cannot be copied.
+BENCH_JS = (
+    "(() => { const { gl, ...rest } = window.__bench; return { ...rest, gl: gl.length }; })()"
+)
+# The app has its surface: a WebGPU one configured, or a WebGL2 context made.
+READY_JS = "window.__bench.cfgs.length > 0 || window.__bench.gl.length > 0"
 
 ADAPTER_JS = """async () => { try { if (!navigator.gpu) return 'no-webgpu';
   const a = await navigator.gpu.requestAdapter();
@@ -206,6 +256,37 @@ def cpu_deltas(before: dict, after: dict) -> dict:
             kind = key[0]
             out[f"cpu_{kind}_s"] = out.get(f"cpu_{kind}_s", 0.0) + max(v - before[key], 0.0)
     return {k: round(v, 3) for k, v in out.items()}
+
+
+def page_renderer_s(before: dict, after: dict) -> float | None:
+    """CPU seconds the page's own renderer process spent inside the window.
+
+    A browser can keep a spare renderer beside the page's. The page's is the one that has used the
+    most by the end of the warm-up, with an emulator running in it. ``None`` when that process is
+    not there at the end: it crashed or was replaced, and its time is unknown.
+    """
+    renderers = {k: v for k, v in before.items() if k[0] == "renderer"}
+    if not renderers:
+        return None
+    page = max(renderers, key=renderers.__getitem__)
+    return max(after[page] - before[page], 0.0) if page in after else None
+
+
+def run_problems(row: dict) -> list[str]:
+    """What makes a run no measurement, in words; empty for a good one."""
+    if row["graphics"] is None:
+        return ["the app made no graphics surface (neither WebGPU nor WebGL2)"]
+    if not row["worklet"]:
+        return ["the app used no AudioWorklet, so its emulated frames cannot be counted"]
+    if not row["produced_n"]:
+        return ["no emulated frame was counted (was the ROM refused?)"]
+    return []
+
+
+def profile_name(variant: str, round_no: int, run_id: str) -> str:
+    """The file name of one run's profile. ``--out`` is appended to, so a second invocation must
+    not write over the profiles its earlier rows go with."""
+    return f"{variant}-r{round_no}-{run_id}.cpuprofile"
 
 
 def is_error_message(kind: str, text: str) -> bool:
@@ -316,12 +397,11 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         if response is None or not response.ok:
             status = response.status if response else "no response"
             raise SystemExit(f"{url}: HTTP {status}")
-        # Ready when the app has configured its surface (WebGPU) or, on the
-        # WebGL2 path where configure is not visible, after --ready-timeout.
+        # Ready when the app has a surface to draw on, WebGPU's or WebGL2's.
         # Only a timeout is expected here; any other failure propagates.
         ready_timed_out = False
         try:
-            page.wait_for_function("window.__bench.cfgs.length > 0", timeout=a.ready_timeout * 1000)
+            page.wait_for_function(READY_JS, timeout=a.ready_timeout * 1000)
         except PlaywrightTimeout:
             ready_timed_out = True
         page.set_input_files("#rom-input", a.rom)
@@ -342,21 +422,21 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
                     out[(pi["type"], pi["id"])] = pi["cpuTime"]
             return out
 
-        # The CPU and load readings sit right against t0 and t1, inside the
+        # The CPU and load readings sit just inside t0 and t1, in the
         # profiler's span, so neither starting the profiler nor transferring its
         # result (megabytes, while the emulator keeps running) lands in the
         # CPU delta that is divided by the frames of [t0, t1].
         if cdp:
             cdp.send("Profiler.start")
-        cpu0, la0 = proc_cpu(), loadavg()
         t0 = page.evaluate("performance.now()")
+        cpu0, la0 = proc_cpu(), loadavg()
         page.wait_for_timeout(int(a.seconds * 1000))
-        t1 = page.evaluate("performance.now()")
         cpu1, la1 = proc_cpu(), loadavg()
+        t1 = page.evaluate("performance.now()")
         # Stop the profiler before pulling the recorded arrays off the page, so
         # the profile does not include that transfer.
         profile = cdp.send("Profiler.stop")["profile"] if cdp else None
-        data = page.evaluate("window.__bench")
+        data = page.evaluate(BENCH_JS)
         if profile is not None:
             with open(profile_path, "w") as f:
                 json.dump(profile, f)
@@ -369,6 +449,15 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
             # measured (Playwright's Firefox is not Mozilla's: T-WEB-FIREFOX-SLOW).
             "browser_name": browser.browser_type.name,
             "browser_version": browser.version,
+            # The profiler samples every 200 us and costs the renderer CPU, so
+            # a profiled run's CPU figures do not go with an unprofiled one's.
+            "profiled": bool(profile_path),
+            "profile": os.path.basename(profile_path) if profile_path else None,
+            "graphics": "webgpu" if data["cfgs"] else "webgl2" if data["gl"] else None,
+            "worklet": data["worklet"],
+            # How long the page took to its first surface: the start-up a visitor waits
+            # for, wasm compilation included. WebGPU only; a WebGL2 context has no time.
+            "surface_ms": round(data["cfgs"][0][0], 1) if data["cfgs"] else None,
             "adapter": page.evaluate(ADAPTER_JS),
             "canvas": page.evaluate(CANVAS_JS),
             "configures_in_window": sum(1 for c in data["cfgs"] if t0 <= c[0] <= t1),
@@ -378,10 +467,9 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         res.update(summarize("raf", window(data["raf"], t0, t1), span))
         res.update(summarize("produced", produced, span))
         res.update(cpu_deltas(cpu0, cpu1))
-        if produced and "cpu_renderer_s" in res:
-            res["renderer_cpu_ms_per_frame"] = round(
-                1000 * res["cpu_renderer_s"] / len(produced), 3
-            )
+        page_cpu = page_renderer_s(cpu0, cpu1)
+        if produced and page_cpu is not None:
+            res["renderer_cpu_ms_per_frame"] = round(1000 * page_cpu / len(produced), 3)
         res["ready_timed_out"] = ready_timed_out
         if data["longtaskApi"]:
             lt = [d for (s, d) in data["longtasks"] if t0 <= s <= t1]
@@ -389,6 +477,7 @@ def run_once(pw, a, url: str, profile_path: str | None) -> dict:
         else:
             res["longtasks"] = res["longtask_ms"] = None
         res["error_count"], res["errors"] = len(errors), errors[:3]
+        res["problems"] = run_problems(res)
         return res
     finally:
         browser.close()
@@ -407,7 +496,11 @@ def main() -> None:
     ap.add_argument("--ready-timeout", type=float, default=15, help="seconds to wait for the app")
     ap.add_argument("--browser", default="chrome", choices=BROWSERS)
     ap.add_argument("--headed", action="store_true", help="a real window, and so the real GPU")
-    ap.add_argument("--profile-dir", default=None)
+    ap.add_argument(
+        "--profile-dir",
+        default=None,
+        help="also write a CPU profile of each run (its sampling adds to the CPU figures)",
+    )
     ap.add_argument("--port", type=int, default=18800)
     ap.add_argument("--arg", action="append", default=[], help="extra Chromium switch")
     a = ap.parse_args()
@@ -415,8 +508,8 @@ def main() -> None:
         raise SystemExit("--port: 0 (any free port) or a port with room for every variant")
     if not all(math.isfinite(x) for x in (a.seconds, a.warm, a.ready_timeout)):
         raise SystemExit("--seconds, --warm and --ready-timeout must be finite numbers")
-    if a.rounds < 1 or a.seconds <= 0 or a.warm < 0 or a.ready_timeout <= 0:
-        raise SystemExit("--rounds >= 1, --seconds > 0, --warm >= 0, --ready-timeout > 0")
+    if a.rounds < 1 or a.seconds < 0.001 or a.warm < 0 or a.ready_timeout <= 0:
+        raise SystemExit("--rounds >= 1, --seconds >= 0.001, --warm >= 0, --ready-timeout > 0")
     if a.browser == "firefox" and (a.profile_dir or a.arg):
         raise SystemExit(
             "--profile-dir and --arg are Chromium-only (CDP and command-line switches)"
@@ -434,6 +527,8 @@ def main() -> None:
         print(note, file=sys.stderr)
 
     servers = {}
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
+    failed = 0
     try:
         for i, (name, d) in enumerate(variants):
             httpd = serve(d, a.port + i if a.port else 0)
@@ -444,7 +539,7 @@ def main() -> None:
                 for name, _ in order:
                     url = f"http://127.0.0.1:{servers[name][1]}/RustyNES/"
                     prof = (
-                        os.path.join(a.profile_dir, f"{name}-r{r}.cpuprofile")
+                        os.path.join(a.profile_dir, profile_name(name, r, run_id))
                         if a.profile_dir
                         else None
                     )
@@ -462,10 +557,15 @@ def main() -> None:
                     print(line, flush=True)
                     out.write(line + "\n")
                     out.flush()
+                    for problem in res["problems"]:
+                        print(f"{name}, round {r}: {problem}", file=sys.stderr)
+                    failed += bool(res["problems"])
     finally:
         for httpd, _ in servers.values():
             httpd.shutdown()
             httpd.server_close()
+    if failed:
+        raise SystemExit(f"{failed} run(s) measured nothing: see `problems` in their rows")
 
 
 if __name__ == "__main__":

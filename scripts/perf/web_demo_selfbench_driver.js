@@ -15,11 +15,13 @@
   const q = new URLSearchParams(location.search);
   const WARM = Number(q.get('warm') ?? 5) * 1000;
   const SECS = Number(q.get('secs') ?? 10) * 1000;
-  // How long to wait for a WebGPU configure call before going on; the WebGL2
-  // path makes none, so it always waits this long.
+  // How long to wait for the app's graphics surface (a WebGPU configure call or
+  // a WebGL2 context) before going on without one.
   const READY = Number(q.get('ready') ?? 15) * 1000;
   // How long the app may take to put its file input on the page at all.
   const MOUNT = READY + 30000;
+  // How long the first emulated frame may take after the ROM is handed over.
+  const FIRST = 30000;
   const tag = q.get('tag') || '';
   // Written into this script by web_demo_selfbench.py, not taken from the URL.
   const token = w.__selfbenchToken || '';
@@ -43,7 +45,7 @@
       const waited = performance.now() - t0r;
       const mounted = !!document.getElementById('rom-input');
       if (!mounted && waited > MOUNT) throw new Error('#rom-input never appeared');
-      if (mounted && (w.__bench.cfgs.length > 0 || waited >= READY)) break;
+      if (mounted && (w.__bench.cfgs.length > 0 || w.__bench.gl.length > 0 || waited >= READY)) break;
       await sleep(100);
     }
     const readyMs = performance.now() - t0r;
@@ -58,19 +60,24 @@
     // Taken before the event, so frames the handler starts at once count.
     const tRom = performance.now();
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    const b = w.__bench;
+    // The warm-up starts with the first emulated frame: the app reads the ROM
+    // in its own time, and a late start would otherwise fall into the window
+    // that is counted. No frame at all is a failed run, not a zero-rate one:
+    // the app refused the ROM, the change event was lost, or the audio fell
+    // back to a ScriptProcessorNode, which posts nothing on a worklet port and
+    // so cannot be counted by this probe.
+    while (!b.produced.some((t) => t >= tRom)) {
+      if (performance.now() - tRom > FIRST) {
+        throw new Error('no emulated frame was counted after the ROM load ' +
+          '(ROM refused, event lost, or no AudioWorklet: the ScriptProcessor fallback is not counted)');
+      }
+      await sleep(50);
+    }
     await sleep(WARM);
     const t0 = performance.now();
     await sleep(SECS);
     const t1 = performance.now();
-    const b = w.__bench;
-    // No emulated frame at all since the ROM load is a failed run, not a
-    // zero-rate one: the app refused the ROM, the change event was lost, or
-    // the audio fell back to a ScriptProcessorNode, which posts nothing on a
-    // worklet port and so cannot be counted by this probe.
-    if (!b.produced.some((t) => t >= tRom)) {
-      throw new Error('no emulated frame was counted after the ROM load ' +
-        '(ROM refused, event lost, or no AudioWorklet: the ScriptProcessor fallback is not counted)');
-    }
     const inWindow = (a) => a.filter((t) => t >= t0 && t <= t1).length;
     // Frames emulated in each whole second after the ROM load, binned from
     // the frame timestamps (a timer would drift on a busy main thread), to
@@ -92,6 +99,7 @@
       produced_n: inWindow(b.produced),
       per_sec_from_rom: perSec,
       cfgs: b.cfgs.length,
+      graphics: b.cfgs.length ? 'webgpu' : b.gl.length ? 'webgl2' : null,
       webgpu: !!navigator.gpu,
       canvas: c ? [c.width, c.height] : null,
       errors: errors.slice(0, 5),

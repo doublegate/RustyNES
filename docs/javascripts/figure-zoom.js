@@ -22,7 +22,8 @@
 //
 // Which images: those inside the page's article whose URL lies under
 // `images/` (docs/images/**, every figure and plot of the handbook), unless
-// the image is inside a link (a linked image navigates) or carries the class
+// the image is inside a link (a linked image navigates), a button or a
+// <summary> (a control must not hold another one), or carries the class
 // `no-zoom`. The header logo, the favicons, the theme's emoji icons and any
 // badge are outside that set by construction.
 //
@@ -72,7 +73,7 @@
   var closeOnClick = false;
 
   function eligible(img) {
-    if (img.closest("a") || img.classList.contains("no-zoom")) {
+    if (img.closest("a, button, summary") || img.classList.contains("no-zoom")) {
       return false;
     }
     var src = img.getAttribute("src") || "";

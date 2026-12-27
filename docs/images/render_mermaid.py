@@ -45,7 +45,7 @@ The renderer is pinned: ``@mermaid-js/mermaid-cli`` and Mermaid itself in
 Chrome Puppeteer downloads. Install it once with
 ``npm ci --prefix docs/images/mermaid-cli --ignore-scripts`` and
 ``docs/images/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell``
-(CI does both), then ``pip install -r docs/images/requirements.txt`` and
+(CI does both), then ``pip install --require-hashes -r docs/images/requirements.txt`` and
 ``python3 docs/images/embed_font.py --fetch``. The text is measured in the
 pinned DejaVu 2.37 faces that fetch puts in ``mermaid-cli/fonts/``, the only
 fonts ``mermaid-cli/fonts.conf`` lets the renderer see, and each SVG then

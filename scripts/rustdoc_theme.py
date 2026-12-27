@@ -162,6 +162,19 @@ def theme_targets(css: str) -> set[str]:
     return out
 
 
+def report(found: list[str], rustdoc: str) -> int:
+    """Print the check's findings, or that there are none, with the rustdoc they are about."""
+    ver = subprocess.run([rustdoc, "--version"], capture_output=True, text=True, check=False)
+    version = ver.stdout.strip() if ver.returncode == 0 else f"{rustdoc} (version unknown)"
+    if not found:
+        print(f"API theme matches {version}")
+        return 0
+    print(f"API theme against {version}:", file=sys.stderr)
+    for f in found:
+        print(f"  {f}", file=sys.stderr)
+    return 1
+
+
 def check(rustdoc: str = "rustdoc") -> int:
     with tempfile.TemporaryDirectory(prefix="rustdoc-theme-") as t:
         tmp = Path(t)
@@ -196,11 +209,17 @@ def check(rustdoc: str = "rustdoc") -> int:
         if len(sheets) != 1:
             found.append(f"expected one static.files/rustdoc-*.css, found {len(sheets)}")
         else:
-            found += problems(THEME.read_text(encoding="utf-8"), sheets[0].read_text(encoding="utf-8"))
+            found += problems(
+                THEME.read_text(encoding="utf-8"), sheets[0].read_text(encoding="utf-8")
+            )
         theme_out = out / "theme.css"
         if not theme_out.is_file() or theme_out.read_bytes() != THEME.read_bytes():
             found.append("theme.css in the output is missing or differs from the theme")
-        page = (out / "theme_check" / "index.html").read_text(encoding="utf-8")
+        crate_page = out / "theme_check" / "index.html"
+        if not crate_page.is_file():
+            found.append("rustdoc wrote no theme_check/index.html: its output layout has changed")
+            return report(found, rustdoc)
+        page = crate_page.read_text(encoding="utf-8")
         if 'href="../theme.css"' not in page:
             found.append("the crate page does not link theme.css")
         if "rustynes-favicon.png" not in page:
@@ -226,20 +245,14 @@ def check(rustdoc: str = "rustdoc") -> int:
             found.append("rustdoc's icon links no longer all come before the html-in-header script")
         if 'data-root-path="../"' not in page:
             found.append('the crate page\'s data-root-path is not "../"')
-        ver = subprocess.run([rustdoc, "--version"], capture_output=True, text=True, check=False)
-        version = ver.stdout if ver.returncode == 0 else f"{rustdoc} (version unknown)"
-        if found:
-            print(f"API theme against {version.strip()}:", file=sys.stderr)
-            for f in found:
-                print(f"  {f}", file=sys.stderr)
-            return 1
-        print(f"API theme matches {version.strip()}")
-        return 0
+        return report(found, rustdoc)
 
 
 def assemble(site: Path) -> int:
     api = site / "api"
-    fonts = sorted((site / "docs" / "assets" / "external" / "fonts.googleapis.com").glob("css.*.css"))
+    fonts = sorted(
+        (site / "docs" / "assets" / "external" / "fonts.googleapis.com").glob("css.*.css")
+    )
     if not (api / "theme.css").is_file():
         raise SystemExit(f"{api}/theme.css not found: build the rustdoc with `flags` first")
     shutil.copyfile(LOGO, api / "rustynes-logo.png")
@@ -251,7 +264,8 @@ def assemble(site: Path) -> int:
         # back to rustdoc's own fonts; the warning shows in the run.
         print(
             f"::warning::expected the handbook's one self-hosted font stylesheet, found "
-            f"{len(fonts)}; the API pages keep rustdoc's fonts"
+            f"{len(fonts)}{': ' if fonts else ''}{', '.join(f.name for f in fonts)}; "
+            "the API pages keep rustdoc's fonts"
         )
         (api / "rustynes-fonts.css").write_text(head, encoding="utf-8")
         return 0
