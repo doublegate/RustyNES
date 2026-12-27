@@ -371,7 +371,12 @@ T-MARK-FOLLOWUPS,unscheduled,False
 T-WEB-NO-GRAPHICS-MESSAGE,unscheduled,False
 T-WEB-ROM-LABEL,unscheduled,False
 T-WEB-SAVE-NOTE,unscheduled,False
-T-RA-PROXY-PATH,unscheduled,False
+T-RA-PROXY-PATH,v3.8,True
+T-WEB-TOOLS-FOLLOWUPS,unscheduled,False
+T-NETPLAY-MOBILE-ROOM-CODE-CHECK,unscheduled,False
+T-NETPLAY-MOBILE-REPLACE-ORDER,unscheduled,False
+T-DUALSYSTEM-REFUSED-LOAD-HISTORY,unscheduled,False
+T-EPOCH15-FOLLOWUPS,unscheduled,False
 T-DOCS-SITE-PIP-HASHES,unscheduled,False
 T-GFX-SHADER-COUNT,unscheduled,False
 T-MISTER-FDS-MENU-SIDES,unscheduled,False

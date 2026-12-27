@@ -299,6 +299,7 @@ netplay partners and shared races of v3.8.0 and v3.8.1 are refused, with the rea
   (`T-DAP-STACK-DEPTH`). A 6502 breakpoint removed while a Lua script is stopped no
   longer stops the machine once more (`T-DAP-DEFERRED-BP-RACE`), and the VRC7 row says so
   when a build has no VRC7 sound (`T-VRC7-FOLLOWUPS`) (#845).
+- **Debug adapter:** a step ends when a script loads a save state during it (#843).
 - A video recording stays in step with its sound after rewind, fast-forward and a
   breakpoint. Without an audio device, sound no longer piles up in memory (#834).
 - A running Lua script and the debugger's windows no longer switch off each other's
@@ -320,6 +321,9 @@ netplay partners and shared races of v3.8.0 and v3.8.1 are refused, with the rea
   what was skipped (#841).
 - Phones: a match ends with a message when the other player has gone (#841), and
   editing RAM during a recording or netplay is refused (#839).
+- Phones: starting a netplay session drops the one before it first, with its messages.
+  A picture correction or a Game Genie code changed during a recording or a match counts
+  in the next one, also when no frame ran in between (#845, #843).
 - Netplay on a disk game no longer copies the whole console on every frame while it
   waits (#838).
 
@@ -342,9 +346,9 @@ netplay partners and shared races of v3.8.0 and v3.8.1 are refused, with the rea
 - The last game's sound no longer plays into the next.
 - **An empty or partial answer in place of the program is no longer kept for offline
   use.** It left the web version broken for that visitor (`T-WEB-SW-FOLLOWUPS`, #846).
-- On a host that sends the bare address on to `index.html`, offline play works, and a
-  server error shows the version kept for offline use. The project's own page is not such
-  a host (#846).
+- On a host that sends the bare address on to `index.html`, offline play works, a server
+  error or an answer that stalls shows the version kept for offline use, and a new version
+  shows at once. The project's own page is not such a host (#846).
 - "Movie saved" appears once the file is written. If you close the dialog, or the file
   cannot be written, RustyNES says which, and that the recording is gone.
 
@@ -384,6 +388,13 @@ Each follows a page of the NESdev wiki, and all are part of the epoch rise.
 
 ### Security
 
+- **The example RetroAchievements proxy contacts RetroAchievements only**
+  (`scripts/cheevos/auth_proxy_stub.py`, which `deploy/` runs; `T-RA-PROXY-PATH`, #846).
+  Since v1.5.0 a crafted request could choose the host that the proxy contacts. It now
+  answers `POST /dorequest.php` alone, follows no redirect, takes at most 64 KiB and keeps
+  error details to its own console. **If you host this proxy yourself, update the file**;
+  a working setup needs no other change. The project's online service and the desktop and
+  phone apps do not use it.
 - **The diagram font tools are pinned by hash** and not by version alone
   (`T-FIG-PIP-HASHES`, #846).
 - **The Trace Logger's export asks where to save.** It wrote a file of a fixed name in
@@ -430,13 +441,13 @@ Instructions counted, not times: the machine was busy.
   defects of the core, 5 are images altered for another board, and 12 stay open
   (`docs/compatibility.md`, `T-KNOWN-BLANK`, #838).
 - **The web version is tested in Chromium and Firefox before it is published**
-  (`tests/web/`, #846): 21 scenarios of the offline copy, battery saves over a reload and
+  (`tests/web/`, #846): 22 scenarios of the offline copy, battery saves over a reload and
   beside a netplay session, and the handbook's figure viewer. v3.8.0's browser fixes had
   been tried in Chromium only.
 - The speed check does not time two commits that compile the same files for a benchmark.
   It had reported +58.7% on a change that touched none of them
   (`T-CI-BENCH-IDENTICAL-CODE`). The coverage job runs a few tests to a process and took 19
-  and 32 minutes in its first two runs, against 29 to 90 before (`T-CI-COVERAGE-SLOW`)
+  to 43 minutes in its first four runs, against 29 to 90 before (`T-CI-COVERAGE-SLOW`)
   (#846).
 - `pr-merge-ready.sh` accepts a green review only for the pull request it was given on
   (`T-AGY-MERGE-SCRIPT-HARDENING`, #846).
@@ -487,6 +498,9 @@ not by playing.
 - **The Sunsoft 5B:** the page does not say whether its noise has a divider of its own, and
   gives no figures for its non-linear amplifier. The first needs a recording of the chip;
   the second is not modelled, as before.
+- **The MMC5's vertical split draws its first two tile columns** with the row of the line
+  before. The wiki does not settle whether the chip does the same, and that too needs a
+  recording from a console (`T-MMC5-SPLIT-PREFETCH-ROW`).
 - **The Datach base unit's memory is kept for each game**, where the hardware shares it
   between them (`T-DATACH-SHARED-MAIN-UNIT`, a later release).
 - **"Find my character" often finds nobody or somebody else**; it asks for that reason, and
@@ -502,6 +516,9 @@ not by playing.
   16 pixels of the top line are original for one picture (`T-HDPACK-RESTORE-PREFETCH`).
 - **Android:** changing a tick in the Cheats sheet while hardcore is on loses the saved
   ticks (`T-RA-LOGIN-FOLLOWUPS`).
+- **Phones: a room code with a mistake in it ends the netplay session that is running**,
+  because the old session is dropped before the code is read
+  (`T-NETPLAY-MOBILE-ROOM-CODE-CHECK`).
 - **A browser without WebGL shows a black picture** and gives the reason only in its console
   (`T-WEB-NO-GRAPHICS-MESSAGE`).
 - **Not tried by a person:** "Mark my character", the phone apps on a device, and the web version's
@@ -529,8 +546,9 @@ not by playing.
 - #842 ("Mark my character"; the "Menu" volume removed)
 - #843 (picture and sound, and emulation epoch 15: sprint S8.1)
 - #844 (the online race service refuses runs that declare help)
-- #846 (the web version's offline copy, browser tests in CI, stricter tools)
 - #845 (carried tickets: netplay reasons, debugger, NSF ripper, Vs. states, phones)
+- #846 (the web version's offline copy, browser tests in CI, stricter tools; the example
+  RetroAchievements proxy)
 
 ## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
 
