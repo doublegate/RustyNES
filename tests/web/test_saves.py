@@ -147,6 +147,19 @@ class Player:
                 self.page.wait_for_timeout(250)
         self.test.assertEqual(self.count(), count, f"{self.name}; console: {self.log[-12:]}")
 
+    def goes_on_from(self, saved: int) -> None:
+        """The game has its save back: the next save it writes counts one more. A game that lost
+        it would start again at 1, and pressing on until the old number would hide that."""
+        for _ in range(4):
+            self.press_a(1)
+            for _ in range(24):
+                if self.count() != saved:
+                    break
+                self.page.wait_for_timeout(250)
+            if self.count() != saved:
+                break
+        self.test.assertEqual(self.count(), saved + 1, f"{self.name}; console: {self.log[-12:]}")
+
     def lobby(self, url: str, room: str, join: bool) -> None:
         self.click(TOOLS_MENU)
         self.click(NETPLAY_ITEM)
@@ -213,7 +226,7 @@ class Saves(unittest.TestCase):
         self.assertEqual(len(p.save()), 8192)
         p.open()
         p.load(self.rom)
-        p.play_until(4)  # 1 if the game had not found its save
+        p.goes_on_from(3)
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
         """Bring both into one session. A machine busy enough to draw two pictures a second can
@@ -258,8 +271,8 @@ class Saves(unittest.TestCase):
             host.page.wait_for_timeout(4000)
             self.assertEqual([host.save(), guest.save()], before, "after leaving it")
             # Each player is back in their own game, and saving goes on from there.
-            host.play_until(6)
-            guest.play_until(4)
+            host.goes_on_from(5)
+            guest.goes_on_from(3)
         finally:
             signalling.kill()
             signalling.wait()

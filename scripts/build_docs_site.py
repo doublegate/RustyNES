@@ -172,12 +172,15 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
 
     stage_dir.mkdir(parents=True, exist_ok=True)
     staged_docs = stage_dir / docs_name
-    for old in (staged_docs, stage_dir / "site"):
+    staged_config = stage_dir / config_path.name
+    # `docs_dir: a/docs` with a link at <stage>/a would lead the removal and the copy elsewhere.
+    if not staged_docs.parent.resolve().is_relative_to(stage_dir):
+        raise SystemExit(f"refusing --stage-dir {stage_dir}: a link leads {staged_docs} out of it")
+    for old in (staged_docs, stage_dir / "site", staged_config):
         _remove(old)
     # `node_modules` is the Mermaid renderer's install (docs/images/mermaid-cli/,
     # untracked): hundreds of megabytes of third-party files, none of them a page.
     shutil.copytree(src_docs, staged_docs, ignore=shutil.ignore_patterns("node_modules"))
-    staged_config = stage_dir / config_path.name
     shutil.copyfile(config_path, staged_config)
 
     pages = changed = 0
@@ -286,7 +289,7 @@ def _srcset_urls(srcset: str) -> list[str]:
     after any other, its width or density runs to the next comma."""
     urls, rest = [], srcset
     while rest := rest.lstrip(", \t\n\f\r"):
-        url = rest.split(maxsplit=1)[0]
+        url = re.split(r"[ \t\n\f\r]", rest, maxsplit=1)[0]  # HTML's white space alone
         rest = rest[len(url) :]
         if not url.endswith(","):
             rest = rest.partition(",")[2]

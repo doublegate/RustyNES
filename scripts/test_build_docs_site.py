@@ -249,6 +249,31 @@ class Stage(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=str(bad)):
                     BUILD._check_stage(root / "mkdocs.yml", "docs", bad)
 
+    def test_nothing_outside_the_stage_is_removed_or_written(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            _tree(root, ["nested/docs/index.md", "elsewhere/docs", "elsewhere/mkdocs.yml"])
+            _tree(root, ["file/docs/index.md", "tree/docs/keep.md"])
+            for where, docs in (("elsewhere", "nested/docs"), ("tree", "nested/docs")):
+                before = {p: p.read_bytes() for p in (root / where).rglob("*") if p.is_file()}
+                stage = root / f"stage-{where}"
+                stage.mkdir()
+                (stage / "nested").symlink_to(root / where)  # above what is removed
+                (root / "mkdocs.yml").write_text(f"site_name: t\ndocs_dir: {docs}\n")
+                with self.assertRaises(SystemExit):
+                    BUILD.stage(root / "mkdocs.yml", stage)
+                after = {p: p.read_bytes() for p in (root / where).rglob("*") if p.is_file()}
+                self.assertEqual(after, before)
+            # The config's copy replaces a link of its name and does not write through it.
+            stage = root / "stage"
+            stage.mkdir()
+            kept = root / "elsewhere" / "mkdocs.yml"
+            (stage / "mkdocs.yml").symlink_to(kept)
+            before = kept.read_bytes()
+            BUILD.stage(root / "mkdocs.yml", stage)
+            self.assertEqual(kept.read_bytes(), before)
+            self.assertTrue((stage / "nested" / "docs" / "index.md").is_file())
+
     def test_a_file_or_link_in_the_stages_way_is_replaced(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
@@ -319,6 +344,8 @@ class ThirdPartyAssets(unittest.TestCase):
             ("a.png,,\n b.png 2x ,c", ["a.png", "b.png", "c"]),
             ("data:x,y;AA==, z 2x", ["data:x,y;AA==", "z"]),
             (" ,, ", []),
+            ("\u00a0", ["\u00a0"]),  # no white space in HTML
+            ("a.png\u20031x, b.png", ["a.png\u20031x", "b.png"]),
         ):
             self.assertEqual(BUILD._srcset_urls(srcset), urls, srcset)
 

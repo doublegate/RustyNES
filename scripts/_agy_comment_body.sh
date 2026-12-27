@@ -68,6 +68,7 @@ agy_body_archive() {
   # so a corrupted archive heals on its first pass instead of needing a manual edit. The
   # matching stray `</details>` is dropped by the tail filter below for the same reason.
   awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v r="$AGY_ROUND_MARK" '
+    { sub(/\r$/, "") }
     $0 == e { inside = 0 }
     inside  { buf[n++] = $0; if (first < 0 && $0 == r) first = n - 1 }
     $0 == s { inside = 1 }

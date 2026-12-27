@@ -345,7 +345,8 @@ fi
 
 # v3.8.2 (S3.2): the builds that are shipped. sets_case NAME ONLY WANT_RC WANT_TEXT
 # runs all three with only the build ONLY of the head slow (25 %).
-echo 'name = "frame_turn"' >> "${repo}/crates/rustynes-frontend/Cargo.toml"
+printf '[[bench]]\nname = "frame_turn"\n[dependencies]\nrustynes-core = { path = "../rustynes-core" }\n' \
+    >> "${repo}/crates/rustynes-frontend/Cargo.toml"
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
     -c core.hooksPath=/dev/null commit -qam "the frontend gets its bench"
 echo "// more" >> "${repo}/crates/rustynes-core/lib.rs"
@@ -362,7 +363,9 @@ sets_case() {
         bash "${repo}/scripts/bench_relative_check.sh" "${base}" > "${scratch}/${name}.out" 2>&1
     rc=$?
     set -e
+    # Every set is timed for its files here, not because they could not be read.
     if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${want_text}" "${scratch}/${name}.out" \
+        && ! grep -qF "cannot tell" "${scratch}/${name}.out" \
         && [[ "$(sort -u "${scratch}/${name}.builds" | tr '\n' ';')" == "${want_builds}" ]]; then
         echo "ok   ${name}"
         pass=$((pass + 1))

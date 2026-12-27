@@ -187,8 +187,11 @@ class Site:
                 # The library's own reading: it decodes %xx and drops every `..`.
                 file = super().translate_path("/" + path.removeprefix(site.build.prefix))
                 try:
-                    # And a symlink in the build must not lead out of it.
-                    return file if Path(file).resolve().is_relative_to(root) else ""
+                    # And a symlink in the build must not lead out of it, nor one that a folder
+                    # has for its index, which the library opens without asking here again.
+                    opened = [Path(file, name) for name in ("", "index.html", "index.htm")]
+                    inside = all(p.resolve().is_relative_to(root) for p in opened)
+                    return file if inside else ""
                 except ValueError:  # a NUL in the name
                     return ""
 

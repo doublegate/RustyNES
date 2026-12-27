@@ -1519,6 +1519,8 @@ check "the newest round of a CRLF body stops at its archive" "1" \
   "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER" | grep -c 'agy-reviewed-sha')"
 check "the newest round of a CRLF body reads as the same body with LF" "$(agy_body_head "$MARKER" <<< "$body_b")" \
   "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER")"
+check "the archived rounds of a CRLF body are kept" "$(agy_body_archive <<< "$body_b")" \
+  "$(sed 's/$/\r/' <<< "$body_b" | agy_body_archive)"
 check "sha marker: a short or non-hex value is refused" "" \
   "$(printf '%s\n%s%s -->\n' "$MARKER" "$AGY_REVIEWED_SHA_PREFIX" "66ed2dfc" | agy_body_reviewed_sha)"
 check "sha marker: agy-review.sh writes it right after the reviewed-at line" "yes" \

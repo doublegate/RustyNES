@@ -744,8 +744,9 @@ A difference beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is 
 runner noise${detail}. It is the change, or
 it is where the change moved other code: one kind of processor has read that as
 +59 % (see why_timed above). Before calling it one or the other, count the
-instructions of both builds (\`perf stat -e instructions:u\`): equal counts mean
-placement.
+instructions of both builds (\`perf stat -e instructions:u\`): equal counts
+point to placement but do not prove it, since one instruction can copy more
+bytes (docs/agents/perf-and-panels.md); different counts are the change.
 Reproduce locally:
 
     scripts/bench_relative_check.sh ${BASE_REF}

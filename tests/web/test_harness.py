@@ -31,6 +31,9 @@ class ServesOnlyTheBuild(unittest.TestCase):
         (self.build / "index.html").write_bytes(b"the page")
         (self.build / "sub" / "a b.txt").write_bytes(b"a file")
         (self.build / "link.txt").symlink_to(self.outside)
+        for folder, index in (("one", "index.html"), ("two", "index.htm")):
+            (self.build / folder).mkdir()
+            (self.build / folder / index).symlink_to(self.outside)
         (self.build / "inside.txt").symlink_to(self.build / "index.html")
         self.sites: list[harness.Site] = []
 
@@ -82,6 +85,8 @@ class ServesOnlyTheBuild(unittest.TestCase):
                 f"sub/../{up}",
                 f"sub/%2e%2e/%2e%2e/{self.outside.name}",
                 "link.txt",  # a symlink that leaves the folder
+                "one/",  # a folder whose index leaves it
+                "two/",
                 "index.html%00",
                 "sub/",  # nor is a folder listed
             ):
