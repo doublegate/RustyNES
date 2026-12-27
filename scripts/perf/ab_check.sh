@@ -253,6 +253,27 @@ fi
 [[ -n "${BOTH_FEATURES}" ]] && echo "    both sides: features '${BOTH_FEATURES}'"
 echo
 
+# ---- Compile first, on every core ------------------------------------------
+# The measured commands are pinned to four cores, and so was the compiling they
+# start: the `frontend` set took about a quarter of an hour a side that way. The
+# same commands with `--no-run` and without the pin leave the pinned ones only
+# to run what is built. It matters beyond this run, too: a compile cache such as
+# sccache starts its server from the first compile it is asked for, the server
+# keeps the pin of whatever started it, and every later build on the machine
+# then compiles on four cores until that server ends. A feature-flag comparison has both sides in one target
+# directory and builds them in turn, so it keeps compiling where it measures.
+if [[ -z "${FEATURES}" ]]; then
+    echo "==> Compiling both sides"
+    (
+        cd "${work}/base"
+        CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
+            cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" --no-run
+    )
+    cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" --no-run
+    # Compiling warms the processor; let it settle before the first figure.
+    sleep "${AB_SETTLE_TIME:-20}"
+fi
+
 # ---- Reference side -------------------------------------------------------
 # A feature-flag A/B compares the SAME tree with and without the flag, so the
 # reference is the working tree too; only a code A/B needs the worktree.
