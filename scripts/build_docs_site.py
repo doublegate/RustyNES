@@ -89,13 +89,17 @@ def read_config(path: Path) -> dict:
     return config
 
 
-def exclusion_check(docs_dir: Path, exclude_docs: str):
+def exclusion_check(docs_dir: Path, exclude_docs: str | list[str]):
     """Return ``excluded(rel)``: None if docs_dir/rel does not exist, else whether
     the build excludes it. ``.gitignore`` semantics, as Zensical documents for
-    ``exclude_docs`` (and as MkDocs had)."""
-    spec = pathspec.GitIgnoreSpec.from_lines([*_DEFAULT_EXCLUDES, *exclude_docs.splitlines()])
+    ``exclude_docs`` (and as MkDocs had). A directory is True when it is excluded
+    as a whole and None otherwise: it is no page, so the build judges the link."""
+    lines = exclude_docs.splitlines() if isinstance(exclude_docs, str) else exclude_docs
+    spec = pathspec.GitIgnoreSpec.from_lines([*_DEFAULT_EXCLUDES, *lines])
 
     def excluded(rel: str) -> bool | None:
+        if (docs_dir / rel).is_dir():
+            return spec.match_file(f"{rel}/") or None
         if not (docs_dir / rel).is_file():
             return None
         return spec.match_file(rel)
@@ -125,7 +129,28 @@ def _check_stage(config_path: Path, docs_name: str, stage_dir: Path) -> Path:
             f"refusing --stage-dir {stage_dir}: it must not be, hold or sit inside "
             f"{src_docs}, nor be the repository root itself"
         )
+    # `stage` removes and overwrites files in it, so nothing of the repository's may be there.
+    if (
+        stage_dir in ROOT.parents
+        or _overlaps(stage_dir, ROOT / ".git")
+        or _tracked_files_under(stage_dir)
+    ):
+        raise SystemExit(f"refusing --stage-dir {stage_dir}: the repository has files there")
     return src_docs
+
+
+def _source_docs(config_path: Path) -> Path:
+    """The docs directory a config names, resolved."""
+    config = read_config(config_path)
+    return (config_path.resolve().parent / (config.get("docs_dir") or "docs")).resolve()
+
+
+def _remove(path: Path) -> None:
+    """Remove what is at ``path``: a tree, a file, or a symlink (never its target)."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
 
 
 def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
@@ -147,13 +172,15 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
 
     stage_dir.mkdir(parents=True, exist_ok=True)
     staged_docs = stage_dir / docs_name
-    for old in (staged_docs, stage_dir / "site"):
-        if old.exists():
-            shutil.rmtree(old)
+    staged_config = stage_dir / config_path.name
+    # `docs_dir: a/docs` with a link at <stage>/a would lead the removal and the copy elsewhere.
+    if not staged_docs.parent.resolve().is_relative_to(stage_dir):
+        raise SystemExit(f"refusing --stage-dir {stage_dir}: a link leads {staged_docs} out of it")
+    for old in (staged_docs, stage_dir / "site", staged_config):
+        _remove(old)
     # `node_modules` is the Mermaid renderer's install (docs/images/mermaid-cli/,
     # untracked): hundreds of megabytes of third-party files, none of them a page.
     shutil.copytree(src_docs, staged_docs, ignore=shutil.ignore_patterns("node_modules"))
-    staged_config = stage_dir / config_path.name
     shutil.copyfile(config_path, staged_config)
 
     pages = changed = 0
@@ -198,14 +225,17 @@ def _tracked_files_under(path: Path) -> bool:
     return bool(out.stdout.strip())
 
 
-def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
+def _safe_output(site_dir: Path, stage_dir: Path, src_docs: Path = ROOT / "docs") -> Path:
     """The output directory is replaced wholesale, so it must be one of its own."""
     site_dir = site_dir.resolve()
+    if site_dir.exists() and not site_dir.is_dir():
+        raise SystemExit(f"refusing to replace {site_dir}: it is not a directory")
     stage_dir = stage_dir.resolve()
     if (
         site_dir == ROOT
         or site_dir in ROOT.parents
         or _overlaps(site_dir, ROOT / "docs")
+        or _overlaps(site_dir, src_docs.resolve())
         or _overlaps(site_dir, ROOT / ".git")
         or _overlaps(site_dir, stage_dir)
         or _tracked_files_under(site_dir)
@@ -217,18 +247,100 @@ def _safe_output(site_dir: Path, stage_dir: Path) -> Path:
     return site_dir
 
 
-# An element that makes the browser fetch something: a script, an image, a
-# frame, a media source, or a stylesheet / preload / icon link.
-_ASSET_TAG = re.compile(
-    r'<(script|img|link|iframe|source|video|audio|embed)\b[^>]*?(?<![-\w])(?:src|href|srcset)="(?:https?:)?//([^/"]+)[^"]*"[^>]*>',
-    re.IGNORECASE,
+# The attributes that make the browser fetch something, by element. An `<a href>` is a link, not
+# an asset, and is not here.
+_FETCHING_ATTRS = {
+    "audio": ("src",),
+    "embed": ("src",),
+    "iframe": ("src",),
+    "image": ("href", "xlink:href"),  # SVG
+    "img": ("src", "srcset"),
+    "input": ("src",),
+    "link": ("href",),
+    "object": ("data",),
+    "script": ("src",),
+    "source": ("src", "srcset"),
+    "track": ("src",),
+    "use": ("href", "xlink:href"),  # SVG
+    "video": ("src", "poster"),
+}
+# The `<link rel>` words that fetch, or that open a connection to the host.
+_FETCHING_RELS = frozenset(
+    "stylesheet preload modulepreload prefetch icon apple-touch-icon manifest preconnect "
+    "dns-prefetch".split()
 )
-_FETCHING_LINK = re.compile(
-    r'\brel="[^"]*\b(?:stylesheet|preload|modulepreload|prefetch|icon|manifest)\b[^"]*"',
+_REMOTE_HOST = re.compile(r"\s*(?:https?:)?//([^/?#\s\"'),]+)", re.IGNORECASE)
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+# `url(x)` with or without quotes, and `@import "x"`.
+_CSS_URL = re.compile(
+    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
 )
 
 
+def _remote_host(url: str | None) -> str | None:
+    m = _REMOTE_HOST.match(url or "")
+    return m.group(1) if m else None
+
+
+def _srcset_urls(srcset: str) -> list[str]:
+    """The URLs of `a.png 1x,https://host/b.png 2x`, as a browser reads it: a URL runs to the next
+    white space, so it may hold commas (a data: URL does). One that ends in a comma stands alone;
+    after any other, its width or density runs to the next comma."""
+    urls, rest = [], srcset
+    while rest := rest.lstrip(", \t\n\f\r"):
+        url = re.split(r"[ \t\n\f\r]", rest, maxsplit=1)[0]  # HTML's white space alone
+        rest = rest[len(url) :]
+        if not url.endswith(","):
+            rest = rest.partition(",")[2]
+        urls.append(url.rstrip(","))
+    return urls
+
+
+def _css_hosts(css: str) -> list[str]:
+    """The other hosts a stylesheet fetches from, comments aside."""
+    urls = (
+        next(filter(None, m.groups()), "") for m in _CSS_URL.finditer(_CSS_COMMENT.sub("", css))
+    )
+    return [host for url in urls if (host := _remote_host(url))]
+
+
+class _AssetFinder(HTMLParser):
+    """Collects the hosts a page fetches from. Parsed as HTML, so any quoting counts, and markup
+    shown as text or commented out does not."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.hosts: list[str] = []
+        self.in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        self.in_style = tag == "style"
+        self.hosts += _css_hosts(values.get("style") or "")
+        rels = set((values.get("rel") or "").lower().split())
+        if tag == "link" and not rels & _FETCHING_RELS:
+            return
+        for name in _FETCHING_ATTRS.get(tag, ()):
+            value = values.get(name) or ""
+            for url in _srcset_urls(value) if name == "srcset" else [value]:
+                if host := _remote_host(url):
+                    self.hosts.append(host)
+
+    def handle_endtag(self, tag: str) -> None:
+        self.in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_style:
+            self.hosts += _css_hosts(data)
+
+
+# A script loading Mermaid from another host, whatever its file and the script's are called. A
+# copy the privacy plugin made is under assets/external/, with or without our own host before it.
+_REMOTE_MERMAID = re.compile(
+    r"""["'`](?:https?:)?//(?![^"'`\s]*/assets/external/)[^"'`\s]*mermaid[^"'`\s]*\.m?js""",
+    re.IGNORECASE,
+)
 # Any remote URL naming GLightbox (its script or its stylesheet, on any host).
 _REMOTE_GLIGHTBOX = re.compile(r"""(?:https?:)?//[^"'`\s)]*glightbox""", re.IGNORECASE)
 
@@ -261,16 +373,22 @@ def third_party_assets(site: Path) -> list[str]:
 
     The privacy plugin self-hosts only what `assets_include` names (mkdocs.yml)
     and passes anything else through silently, so the build checks the result:
-    no page may load a script, stylesheet, image or frame from another origin,
-    and the theme bundle's Mermaid must be the self-hosted copy. An ordinary
+    no page or stylesheet may load anything from another origin, and a script's
+    Mermaid must be the self-hosted copy. An ordinary
     `<a href>` to another site is a link, not an asset, and is not reported.
     """
     found = []
     for page in sorted(site.rglob("*.html")):
-        for m in _ASSET_TAG.finditer(page.read_text(encoding="utf-8", errors="replace")):
-            if m.group(1).lower() == "link" and not _FETCHING_LINK.search(m.group(0)):
-                continue
-            found.append(f"{page.relative_to(site).as_posix()}: {m.group(2)}")
+        finder = _AssetFinder()
+        finder.feed(page.read_text(encoding="utf-8", errors="replace"))
+        finder.close()
+        found += [f"{page.relative_to(site).as_posix()}: {host}" for host in finder.hosts]
+    for sheet in sorted(site.rglob("*.css")):
+        hosts = _css_hosts(sheet.read_text(encoding="utf-8", errors="replace"))
+        found += [f"{sheet.relative_to(site).as_posix()}: {host}" for host in hosts]
+    for script in sorted((site / "assets" / "javascripts").rglob("*.js")):
+        if _REMOTE_MERMAID.search(script.read_text(encoding="utf-8", errors="replace")):
+            found.append(f"{script.relative_to(site).as_posix()}: Mermaid not self-hosted")
     bundles = sorted((site / "assets" / "javascripts").glob("bundle.*.js"))
     if not bundles and any(
         'class="mermaid"' in p.read_text(encoding="utf-8", errors="replace")
@@ -290,13 +408,13 @@ def third_party_assets(site: Path) -> list[str]:
     for bundle in bundles:
         rel = bundle.relative_to(site).as_posix()
         text = bundle.read_text(encoding="utf-8", errors="replace")
-        if "mermaid.min.js" in text and "assets/external/unpkg.com/mermaid" not in text:
-            found.append(f"{rel}: Mermaid not self-hosted")
         # Its script and its stylesheet are two URLs, each localized or not.
         if lightbox and _REMOTE_GLIGHTBOX.search(text):
             found.append(f"{rel}: GLightbox not self-hosted (used by {lightbox[0]})")
     if lightbox and not bundles:
-        found.append(f"assets/javascripts: no theme bundle found to check GLightbox in ({lightbox[0]})")
+        found.append(
+            f"assets/javascripts: no theme bundle found to check GLightbox in ({lightbox[0]})"
+        )
     return found
 
 
@@ -321,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     stage_dir = args.stage_dir.resolve()
-    site_dir = _safe_output(args.site_dir, stage_dir)
+    site_dir = _safe_output(args.site_dir, stage_dir, _source_docs(args.config))
     staged_config, pages, changed = stage(args.config.resolve(), stage_dir)
     print(f"staged {pages} pages in {stage_dir} ({changed} rewritten)", flush=True)
 

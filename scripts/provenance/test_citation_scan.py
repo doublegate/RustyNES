@@ -12,7 +12,6 @@ import io
 import subprocess
 import sys
 import tempfile
-import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -350,6 +349,8 @@ class Scan(unittest.TestCase):
             ({"BizHawk"}, "modeled on BizHawk's own"),
             ({"Mesen", "FCEUX", "puNES"}, "mirroring Mesen2, FCEUX, and puNES"),
             ({"Mesen", "FCEUX"}, "mirroring Mesen2's and `FCEUX`'s"),
+            ({"Mesen", "FCEUX"}, "mirroring the Mesen2 and the FCEUX"),
+            ({"Mesen", "FCEUX"}, "after `Mesen2`, and the `FCEUX`"),
             # An acronym or an underscore in the name.
             ({"BizHawk"}, "see BizHawk `TAStudioLuaLibrary`"),
             ({"Mesen"}, "(Mesen2 `NSFMapper`)"),
@@ -364,6 +365,8 @@ class Scan(unittest.TestCase):
             (set(), "a follow-up compares it with Mesen2"),
             (set(), "The model is ours. Mesen2 was not asked."),
             (set(), "FCEUX agrees. The design is in the wiki."),
+            (set(), "Does Mesen2 agree? Our model is independent."),
+            (set(), "It passes on FCEUX! The design is in the wiki."),
             (set(), "header mirroring (Mesen2/puNES)"),
             (set(), "Vertical mirroring. Mesen2 agrees."),
             (set(), "Mesen2 AccuracyCoin results, puNES iNES 233, the MAME RustyNES run"),
@@ -377,17 +380,26 @@ class Scan(unittest.TestCase):
         for n, (want, words) in enumerate(cases):
             self.assertEqual({e for f, e in found if f == f"crates/x/src/d{n}.rs"}, want, words)
 
+    def test_a_hyphenated_file_name_is_read_whole(self) -> None:
+        for name in ("lua-engine.cpp", "src/ppu-core/line-buffer.hpp"):
+            self.assertEqual(cs.signals(f"see {name} there"), {"unnamed": [f"path {name}"]})
+
     def test_a_long_word_does_not_stall_the_scan(self) -> None:
-        # CodeQL on #792: a nested quantifier made this take 2 to the power of the length.
-        for text in (
-            "Mesen2 A0" + "A" * 4000 + "$_",
-            "Mesen2 A0" + "A" * 4000 + "_",
-            "Mesen2" + " " * 4000,
-            "/" * 4000 + "a",
-        ):
-            start = time.monotonic()
-            cs.signals(text)
-            self.assertLess(time.monotonic() - start, 1.0)
+        # CodeQL on #792: a nested quantifier made this take 2 to the power of the length. The limit
+        # is a minute, on a process that can be stopped: no slow runner needs that long, and the
+        # nested pattern would not finish in a lifetime.
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import citation_scan as cs\n"
+            "for text in ('Mesen2 A0' + 'A' * 4000 + '$_', 'Mesen2 A0' + 'A' * 4000 + '_',\n"
+            "             'Mesen2' + ' ' * 4000, '/' * 4000 + 'a', '-' * 4000 + 'a'):\n"
+            "    cs.signals(text)\n"
+            "print('read')"
+        )
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(Path(cs.__file__).parent)],
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+        self.assertEqual(done.stdout, "read\n", done.stderr)
 
     def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
         self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")

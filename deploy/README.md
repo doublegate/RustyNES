@@ -175,7 +175,7 @@ committed config file):
 | `RA_ENFORCE_CASUAL` | `1`/`true` (default) → the proxy refuses to forward a hardcore award. Leave it on: browser hardcore is untrustworthy (DevTools can patch the wasm). |
 
 Caddy exposes the proxy at `https://<DOMAIN>/ra/*` (the `handle_path /ra/*` block
-strips the `/ra` prefix, so the rcheevos path reaches upstream RA verbatim). Point
+strips the `/ra` prefix; the proxy serves `/dorequest.php`, the one path rcheevos asks for). Point
 `RA_PROXY_BASE` in `crates/rustynes-frontend/web/cheevos/ra_glue.js` at
 `https://<DOMAIN>/ra`, build the frontend with `--features browser-cheevos`, and
 build the Emscripten rcheevos side module (`scripts/cheevos/build_rcheevos_wasm.sh`).

@@ -257,8 +257,8 @@ fails if any job it aggregates failed):
   `script-ipc,script-sqlite`.
 - **Test ROMs:** `cargo test --workspace --features test-roms` in release mode.
 - **Fuzz:** see Layer 5.
-- **Coverage (since v2.9.4):** `cargo llvm-cov --workspace --lib
-  --fail-under-lines 70`. The scope is the workspace's **lib tests only**; the
+- **Coverage (since v2.9.4):** `python3 scripts/ci/coverage.py --fail-under-lines 70`,
+  which measures what `cargo llvm-cov --workspace --lib` does. The scope is the workspace's **lib tests only**; the
   integration suites are too slow instrumented (the `determinism` suite alone ran
   past 16 minutes). Baseline at v2.9.4: **71.66% of lines on the CI runner**
   (76.10% of functions, 74.07% of regions); the same tree measured 72.01% on the
@@ -266,8 +266,11 @@ fails if any job it aggregates failed):
   Raise it when a release raises the number; never lower it to make a change
   pass.
   Emulated frames are dear there: 38 ms each on one thread and 240 ms each on
-  four (measured on the maintainer's machine, 2026-12-19), because all threads
-  count in the same memory. Run few frames in a lib test. A long one that has to
+  four (measured on the maintainer's machine, 2026-12-19), because all threads of
+  a process count in the same memory. So since v3.8.2 the script runs the tests in
+  batches of twelve, each batch in a process with one thread, several at a time
+  (`T-CI-COVERAGE-SLOW`), and fails if a listed test is not reported. Run few frames
+  in a lib test all the same. A long one that has to
   stay is left out with `#[cfg_attr(coverage, ignore = "...")]` and still runs in
   the `test` job.
 - **Also:** the no_std cross-build, the libretro buildbot targets, and the
@@ -280,6 +283,24 @@ fails if any job it aggregates failed):
   every tracked Markdown file with the pre-commit hook's pin (read from
   `.pre-commit-config.yaml`) and `.markdownlint.json`, honouring
   `.markdownlintignore`; it runs on docs-only changes too. Before v3.8.1 only the local hook ran it.
+- **Browser tests (v3.8.2, `T-TOOLS-PUBLIC-HARNESSES`):** `web.yml` runs `tests/web/`
+  against the demo it has just built, in Chromium and in Firefox, on every pull
+  request that reaches the web version, and publishes only when they pass. The
+  service worker (19 scenarios: a deploy, offline, a slow or failing server, wrong
+  answers, redirects, the worker before v3.8.0), battery saves (kept over a reload,
+  and left alone by a netplay session between two pages), and the handbook's figure
+  viewer. Locally, after `trunk build --release` in `crates/rustynes-frontend/web/`:
+
+  ```bash
+  python3 -m pip install --require-hashes -r tests/web/requirements.txt
+  python3 -m playwright install chromium-headless-shell firefox
+  python3 -B tests/web/test_service_worker.py    # RUSTYNES_WEB_BROWSER=firefox for the other
+  ```
+
+  `tests/web/harness.py` lists the settings. The save tests click egui's menus at
+  fixed places, which stand in one table in `test_saves.py`: moving a menu entry or
+  the netplay window means measuring them again (`RUSTYNES_WEB_SHOTS` keeps a
+  screenshot of a failed test).
 - **Outside the required check:** `security.yml` (cargo-audit and cargo-deny),
   and `toolchain-canary.yml` (weekly; stable and beta, never blocking).
 

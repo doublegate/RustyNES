@@ -23,17 +23,18 @@ letting the page drive itself:
    -new-instance -profile``) whose ``user.js`` allows sound without a click and
    silences first-run prompts, plus any ``--pref``; the browser's own output
    goes to ``<work>/browser.log``;
-4. the driver waits for the app (a WebGPU ``configure`` call, or ``--ready``
-   seconds on the WebGL2 path, which makes none), hands it the ROM through the
-   page's own ``#rom-input`` change event, warms up ``--warm`` s, counts
+4. the driver waits for the app's graphics surface (WebGPU or WebGL2, at most
+   ``--ready`` s), hands it the ROM through the page's own ``#rom-input``
+   change event, warms up ``--warm`` s from the first emulated frame, counts
    ``--secs`` s and POSTs the counts back;
 5. the script stops the browser it started (the process group it created,
    never anything else) and appends one JSON line to ``--out``.
 
 Each line carries the emulated rate (``produced_hz``: one ``postMessage`` to
 the AudioWorklet per emulated frame), the ``requestAnimationFrame`` callback
-rate (``raf_hz``), the WebGPU present rate (``present_hz``: one
-``getCurrentTexture`` per drawn frame; zero on the WebGL2 path), the frames
+rate (``raf_hz``), the rate of pictures drawn (``present_hz``; what counts as
+one on each path is in ``web_demo_bench.py``'s header, and ``graphics`` names
+the path), the frames
 emulated in each whole second after the ROM load (``per_sec_from_rom``, binned
 from the frame timestamps), the browser's user agent, the 1-minute load
 average at the start and end, ``--tag``, what was set (``prefs_extra``,
@@ -49,7 +50,9 @@ can exit cleanly; a Gecko profile requested with ``--env
 MOZ_PROFILER_STARTUP=1 --env MOZ_PROFILER_SHUTDOWN=<file>`` is written only on
 a clean exit (a SIGTERM wrote none). If the browser has to be stopped instead,
 the row says ``clean_exit: false`` and the script exits 1, as it does when
-the requested profile file was not written by this run. ``--work`` is held by a
+the requested profile file was not written by this run. ``clean_exit`` is null
+when ``--firefox`` is a launcher that left the browser running: its own exit
+status says nothing about the browser's. ``--work`` is held by a
 lock file for the run, so two invocations cannot share it.
 
 What it does NOT prove
@@ -78,6 +81,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import functools
 import http.server
 import importlib.util
@@ -280,6 +284,26 @@ def wait_group(proc: subprocess.Popen, timeout: float) -> bool:
     return True
 
 
+def browser_exit(proc: subprocess.Popen, timeout: float, settle: float = 3) -> bool | None:
+    """Whether the browser closed itself cleanly: True, False, or None when nobody can say.
+
+    The status that can be read is the started program's. When that one leaves a process running
+    (a launcher script) its status is not the browser's, so a zero from it says nothing. A
+    browser's own helpers may outlive it by a moment, which ``settle`` allows for.
+    """
+    end = time.monotonic() + timeout
+    try:
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    alone = wait_group(proc, settle)
+    if not alone and not wait_group(proc, max(0.0, end - time.monotonic())):
+        return False
+    if proc.returncode != 0:
+        return False
+    return True if alone else None
+
+
 def resolve_browser(name: str) -> str:
     """The browser executable: a path, or a bare name looked up on PATH as
     ``Popen`` would (``firefox``), so a missing one fails before the run."""
@@ -329,12 +353,17 @@ def make_writable(root: str) -> None:
     Symlinks are left alone: chmod would follow them out of ``root``, and a
     browser profile holds a dangling one (Firefox's ``lock``).
     """
+    if os.path.islink(root):
+        return
+    # Before the walk, and each folder's own folders before it goes on: a folder that cannot be
+    # listed is left out by `os.walk` without a word.
+    os.chmod(root, os.lstat(root).st_mode | 0o700)
     for dirpath, dirnames, filenames in os.walk(root):
-        for name in [dirpath, *(os.path.join(dirpath, f) for f in filenames)]:
-            st = os.lstat(name)
-            if stat.S_ISLNK(st.st_mode):
-                continue
-            os.chmod(name, st.st_mode | 0o200 | (0o100 if name == dirpath else 0))
+        for bits, names in ((0o700, dirnames), (0o200, filenames)):
+            for name in (os.path.join(dirpath, n) for n in names):
+                st = os.lstat(name)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(name, st.st_mode | bits)
 
 
 def check_paths(work: str, dist: str, rom: str, out: str) -> None:
@@ -525,7 +554,8 @@ def stop(proc: subprocess.Popen, grace: float = 90) -> None:
     cleanly and stop its own children), then whatever is left of the process
     group it was started in (``start_new_session``), which holds only it and
     its descendants."""
-    if proc.poll() is None:
+    launcher_gone = proc.poll() is not None
+    if not launcher_gone:
         try:
             os.kill(proc.pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -535,9 +565,10 @@ def stop(proc: subprocess.Popen, grace: float = 90) -> None:
     except subprocess.TimeoutExpired:
         signal_group(proc.pid, signal.SIGKILL)
         proc.wait()
-    # A launcher that exits while its children run on leaves them in the group.
+    # A launcher that exits while its children run on leaves them in the group. If it went before
+    # this call, the browser among them hears of the stop only now and gets the whole grace.
     if signal_group(proc.pid, signal.SIGTERM):
-        end = time.monotonic() + 5
+        end = time.monotonic() + (grace if launcher_gone else 5)
         while time.monotonic() < end and signal_group(proc.pid, 0):
             time.sleep(0.2)
         signal_group(proc.pid, signal.SIGKILL)
@@ -546,31 +577,35 @@ def stop(proc: subprocess.Popen, grace: float = 90) -> None:
 @contextlib.contextmanager
 def work_lock(work: str):
     """Hold ``<work>/.selfbench.lock`` for the run, so a second invocation on the
-    same --work cannot replace the site or profile a live run is serving."""
+    same --work cannot replace the site or profile a live run is serving.
+
+    The kernel's lock on the open file, not the file's presence: it ends with the process however
+    that ends, so a killed run leaves nothing to clean up. The file itself stays (removing it
+    could take it from under a run that has just opened it)."""
     os.makedirs(work, exist_ok=True)
     path = os.path.join(work, ".selfbench.lock")
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        raise SystemExit(
-            f"{path} exists: another run is using --work (remove it if none is)"
-        ) from None
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(str(os.getpid()))
+    # Not inherited by the browser (Python's descriptors are not), which may outlive this script.
+    with open(path, "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.seek(0)
+            raise SystemExit(f"{path}: run {f.read().strip() or '?'} is using --work") from None
+        f.truncate(0)
+        f.write(str(os.getpid()))
+        f.flush()
         yield
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
 
 
 def file_state(path: str | None) -> tuple | None:
-    """(inode, size, mtime_ns) of ``path``, or None if there is no such file."""
+    """(inode, size, mtime_ns) of the regular file at ``path``, or None if there is none."""
     if not path:
         return None
     try:
         st = os.stat(path)
     except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
         return None
     return (st.st_ino, st.st_size, st.st_mtime_ns)
 
@@ -603,7 +638,7 @@ def main() -> int:
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--close", action="store_true", help="the page closes its window (clean exit)")
     ap.add_argument(
-        "--ready", type=float, default=15, help="seconds to wait for a WebGPU configure"
+        "--ready", type=float, default=15, help="seconds to wait for the app's graphics surface"
     )
     ap.add_argument("--warm", type=float, default=5)
     ap.add_argument("--secs", type=float, default=10)
@@ -618,9 +653,7 @@ def main() -> int:
     if a.ready <= 0 or a.warm < 0 or a.secs <= 0:
         raise SystemExit("--ready > 0, --warm >= 0, --secs > 0")
     if a.timeout <= a.ready + a.warm + a.secs:
-        raise SystemExit(
-            "--timeout must exceed --ready + --warm + --secs (the WebGL2 path waits --ready)"
-        )
+        raise SystemExit("--timeout must exceed --ready + --warm + --secs")
     if not 0 <= a.port <= 65535:
         raise SystemExit("--port: 0 (any free port) to 65535")
     if not os.path.isfile(a.rom):
@@ -657,20 +690,20 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
         rom = f.read()
 
     box = ResultBox()
-    httpd = serve(site, a.port, rom, token, box)
     cmd = [browser, "-no-remote", "-new-instance", "-profile", profile]
     if a.headless:
         cmd.append("-headless")
-    port = httpd.server_address[1]  # the bound one, so --port 0 works
-    cmd.append(page_url(port, a.warm, a.secs, a.ready, a.tag, a.close))
     la0 = la1 = loadavg()
     profile_before = file_state(env_extra.get("MOZ_PROFILER_SHUTDOWN"))
     ok = exited_early = False
     result = None
     clean_exit = None
     returncode = None
-    proc = None
+    proc = httpd = None
     try:
+        httpd = serve(site, a.port, rom, token, box)
+        port = httpd.server_address[1]  # the bound one, so --port 0 works
+        cmd.append(page_url(port, a.warm, a.secs, a.ready, a.tag, a.close))
         with open(os.path.join(a.work, "browser.log"), "wb") as log:
             proc = subprocess.Popen(
                 cmd,
@@ -688,17 +721,18 @@ def run(a: argparse.Namespace, browser: str, prefs: dict, env_extra: dict) -> in
             if a.close and ok:
                 # The page closes its window; let the browser exit. Only a zero
                 # status counts as clean (a crash while writing a profile is
-                # not), and the group has to empty too: a launcher's exit is
-                # not the browser's, and stopping it early loses the profile.
-                clean_exit = wait_group(proc, 120) and proc.returncode == 0
+                # not), and the group has to empty too: stopping the browser
+                # behind a launcher early loses the profile.
+                clean_exit = browser_exit(proc, 120)
     finally:
         box.close()
         if proc is not None:
             # A browser that already failed to close itself gets a short grace.
             stop(proc, grace=10 if clean_exit is False else 90)
             returncode = proc.returncode
-        httpd.shutdown()
-        httpd.server_close()
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()
     row = finish(
         result or {},
         ok,

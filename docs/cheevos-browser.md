@@ -90,9 +90,10 @@ the browser is routed through a small proxy that injects the header server-side.
   rcheevos request **verbatim** — it takes the path + query of the rcheevos-built
   URL and re-targets it at the proxy origin (`<proxy base><path?query>`),
   POSTing the `post_data` body with the rcheevos `content_type`. The proxy's one
-  job is to re-target that path at upstream RA and inject the identifying
-  `User-Agent` header (the reference stub forwards `self.path` to `upstream`
-  verbatim). rcheevos itself drives the login (`rc_client_begin_login_with_*`)
+  job is to send that body on to upstream RA and inject the identifying
+  `User-Agent` header. The one path rcheevos asks for is `/dorequest.php`, and
+  the reference stub serves no other: it never builds the upstream address from
+  the request's own (`scripts/cheevos/test_auth_proxy_stub.py`). rcheevos itself drives the login (`rc_client_begin_login_with_*`)
   through this same path; the glue never sends a password anywhere except as part
   of the rcheevos login request body, and only the returned token is persisted.
 
@@ -132,7 +133,7 @@ off; the rules below apply as they stand once it is switched on.
 | Rule | Hosted proxy | Reference stub |
 | --- | --- | --- |
 | Origin | `https://doublegate.github.io`, plus localhost in development; a request with no `Origin` or another one is refused (403) | CORS header only for allowlisted origins |
-| Path and method | `POST /ra/dorequest.php` only, form body, no query string, body at most 64 KiB | any path, forwarded verbatim |
+| Path and method | `POST /ra/dorequest.php` only, form body, no query string, body at most 64 KiB | `POST /dorequest.php` only (404; 400 for a query), body at most 64 KiB. Up to v3.8.1 any path, which let a raw request choose another host |
 | Request types | `r=` must be one of the eight the vendored rc_client 12.5 uses on the casual runtime path (`login2`, `gameid`, `achievementsets`, `patch`, `startsession`, `ping`, `awardachievement`, `submitlbentry`); editor, upload and account-wide calls are refused | anything |
 | Form shape | every field name must be letters, digits and `_`, and `r` and `h` may each appear at most once (else 400); the body sent upstream is the parsed set re-serialised, never the raw bytes. RetroAchievements' PHP keeps the LAST value of a repeated field where `URLSearchParams` returns the FIRST, so `r=login2&r=submitcodenote` would otherwise pass the allowlist and run the editor call; `name[]` (a PHP array) and `.` or a space in a name (folded to `_`) are refused for the same reason | forwarded verbatim |
 | Hardcore | any `h` parameter other than `0` is refused (403), parsed as a form field | substring test `b"h=1" in body`, which also refuses e.g. a hash value containing `h=1` |

@@ -13,10 +13,15 @@
 # rustynes-core: give `debug-hooks` to measure what the frontend ships, which
 # builds the core with it on every target. The crate is generated outside the
 # workspace with the workspace's release profile (fat LTO, one codegen unit,
-# panic=abort), and the module goes through `wasm-opt -O4` with the feature
-# set the web build passes (crates/rustynes-frontend/web/index.html); use the
+# panic=abort), and the module goes through `wasm-opt` with the flags TREE's web
+# build passes (read from crates/rustynes-frontend/web/index.html); use the
 # binaryen version Trunk.toml pins. The un-optimised module is kept beside it
 # as LABEL-raw.wasm.
+#
+# WASM_OPT names another wasm-opt (trunk keeps the pinned one in its cache), or
+# `none` to stop at the un-optimised module (CI's check that all this builds), and
+# WASM_OPT_EXTRA adds flags after the web build's, to try one before it goes on
+# the page: WASM_OPT_EXTRA="-ocimfs 300".
 #
 # Then, from this directory, with OUT the directory build.sh wrote to
 # (OUT=../../../target/wasm-core-bench/out by default):
@@ -45,8 +50,8 @@ if [[ -n "$FEAT" && ! "$FEAT" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; then
     echo "features are a comma-separated list: $FEAT" >&2
     exit 2
 fi
-if [[ "$TREE" == *\"* || "$TREE" == *\\* || "$TREE" == *$'\n'* ]]; then
-    echo "TREE holds a quote, a backslash or a line break: $TREE" >&2
+if [[ "$TREE" == *\"* || "$TREE" == *\\* || "$TREE" == *[[:cntrl:]]* ]]; then
+    echo "TREE holds a quote, a backslash, a line break or another control character" >&2
     exit 2
 fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,10 +90,19 @@ EOF
 (cd "$B" && CARGO_TARGET_DIR="$B/target" cargo build --release --target wasm32-unknown-unknown)
 raw="$B/target/wasm32-unknown-unknown/release/wasm_core_bench.wasm"
 cp "$raw" "$OUT/out/$LABEL-raw.wasm"
+if [[ "${WASM_OPT:-}" == none ]]; then
+    echo "$OUT/out/$LABEL-raw.wasm"
+    exit 0
+fi
 want="$(grep -oE '^wasm_opt = "version_[0-9]+' "$TREE/crates/rustynes-frontend/web/Trunk.toml" | grep -oE '[0-9]+$' || true)"
-have="$(wasm-opt --version)"
+WASM_OPT="${WASM_OPT:-wasm-opt}"
+have="$("$WASM_OPT" --version)"
 [[ "$have" =~ [0-9]+ ]] && have="${BASH_REMATCH[0]}"
 [[ "$want" == "$have" ]] || echo "warning: wasm-opt $have; Trunk.toml pins ${want:-nothing found}" >&2
-wasm-opt -O4 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
+web_flags="$(python3 "$HERE/web_opt_flags.py" "$TREE/crates/rustynes-frontend/web/index.html")"
+read -r -a flags <<<"${web_flags//$'\n'/ } ${WASM_OPT_EXTRA:-}"
+# The last three are what rustc turns on for every wasm32 module; trunk learns them
+# from the module, and wasm-opt has to be told.
+"$WASM_OPT" "${flags[@]}" --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals "$raw" -o "$OUT/out/$LABEL.wasm"
-echo "$OUT/out/$LABEL.wasm"
+echo "$OUT/out/$LABEL.wasm (${flags[*]})"

@@ -13,7 +13,8 @@ Rewriting the source would break the GitHub reading, which is the primary one.
 So the rewrite happens at build time instead, on the staged copy of ``docs/``
 that ``scripts/build_docs_site.py`` builds from: a relative link whose target
 resolves OUTSIDE ``docs_dir`` -- or to a docs file the build excludes, such as
-an ADR -- becomes ``<repo_url>/blob/main/<path>``, keeping any ``#fragment``.
+an ADR -- becomes ``<repo_url>/blob/main/<path>`` (``tree`` for a directory),
+keeping any ``#fragment``.
 Links to published pages, links to files that do not exist (in docs/ or, when
 the repository root is given, anywhere), absolute URLs, anchors and mail links
 are untouched, so the strict build still validates and reports every one of
@@ -47,8 +48,9 @@ _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 _SKIP_PREFIXES = ("http://", "https://", "mailto:", "#", "/")
 
-# Answers, for a path relative to docs_dir: None when no such file exists,
-# True when it exists but the build excludes it, False when it is published.
+# Answers, for a path relative to docs_dir: None when no such file exists (or it
+# is a directory the build does not exclude as a whole), True when it exists but
+# the build excludes it, False when it is published.
 Excluded = Callable[[str], "bool | None"]
 
 
@@ -87,7 +89,9 @@ def _rewrite(
         return None
     elif repo_root is not None and not (repo_root / resolved).exists():
         return None  # outside docs/ and missing: the same reasoning
-    return f"{repo_url.rstrip('/')}/blob/main/{resolved}{sep}{fragment}"
+    # GitHub shows a file as a blob and a directory as a tree.
+    kind = "tree" if repo_root is not None and (repo_root / resolved).is_dir() else "blob"
+    return f"{repo_url.rstrip('/')}/{kind}/main/{resolved}{sep}{fragment}"
 
 
 def rewrite(
