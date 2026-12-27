@@ -4,6 +4,7 @@
 //! ```text
 //! finder_lab record <rom> <out.rec> [<run.rnm> | <seed>]   play a game once, buttons tried
 //! finder_lab find <in.rec> <out>                           search it: <out>.toml, <out>.png
+//! finder_lab clicks <in.rec> <out>                         mark whom the search finds by clicks
 //! finder_lab apply <map.toml> <in.rec> <out>               a rule learnt elsewhere, on it
 //! finder_lab race <rom> <map.toml> <out> [<seed> <seed>]   a real race with that map
 //! ```
@@ -50,10 +51,11 @@ mod lab {
 
     use rustynes_core::{Buttons, FrameInput, Movie, MovieRecorder, Nes};
     use rustynes_frontend::movie_ui::MovieUi;
+    use rustynes_frontend::race::clicks::{Answer, Marking, Outcome, somebody};
     use rustynes_frontend::race::find::{Candidate, Picture, Played};
     use rustynes_frontend::race::map::GhostMap;
     use rustynes_frontend::race::player::{self, Sprite};
-    use rustynes_frontend::race::search::{Play, RAM, Shot, Test, agree, marks};
+    use rustynes_frontend::race::search::{Play, RAM, Shot, Test, agree, marks, outline};
     use rustynes_frontend::race::{GhostRun, RaceHost, RaceSetup, store};
 
     type Done<T> = Result<T, String>;
@@ -67,10 +69,13 @@ mod lab {
             ["record", rom, out] => record(rom, out, "1"),
             ["record", rom, out, how] => record(rom, out, how),
             ["find", rec, out] => find(rec, out),
+            ["clicks", rec, out] => clicks(rec, out),
             ["apply", map, rec, out] => apply(map, rec, out),
             ["race", rom, map, out] => race(rom, map, out, 1, 7),
             ["race", rom, map, out, a, b] => race(rom, map, out, seed(a)?, seed(b)?),
-            _ => Err("record | find | apply | race; see the head of the source".to_string()),
+            _ => {
+                Err("record | find | clicks | apply | race; see the head of the source".to_string())
+            }
         }
     }
 
@@ -86,6 +91,14 @@ mod lab {
     fn write(path: impl AsRef<Path>, bytes: &[u8]) -> Done<()> {
         let path = path.as_ref();
         std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Take away what an earlier run left at `path`.
+    fn forget(path: &str) -> Done<()> {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{path}: {e}")),
+            _ => Ok(()),
+        }
     }
 
     fn console(rom: &[u8]) -> Done<Nes> {
@@ -165,11 +178,7 @@ mod lab {
         write(format!("{out}.png"), &sheet(&rows)?)?;
         // A rule of an earlier search is not one of this.
         let rule = format!("{out}.toml");
-        if let Err(e) = std::fs::remove_file(&rule)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(format!("{rule}: {e}"));
-        }
+        forget(&rule)?;
         let map = map_of(&found, rom)?;
         if let Some(text) = map.as_ref().and_then(GhostMap::to_toml) {
             write(&rule, text.as_bytes())?;
@@ -196,6 +205,55 @@ mod lab {
 
     fn percent<T>(of: &[T], is: impl Fn(&T) -> bool) -> usize {
         of.iter().filter(|t| is(t)).count() * 100 / of.len().max(1)
+    }
+
+    /// "Mark my character" by somebody who clicks whom the search finds, a few pixels off,
+    /// and skips a frame in which it shows nobody. The search is no judge of who the player
+    /// is; what this measures is whether clicks lead to the same rule.
+    fn clicks(rec: &str, out: &str) -> Done<String> {
+        let sheet_at = format!("{out}.png");
+        // Of an earlier run, whatever comes of this one.
+        forget(&sheet_at)?;
+        let (played, rom) = unpack(&read(rec)?)?;
+        let found = played.candidates(&[], &[], &|| false).unwrap_or_default();
+        let Some(map) = map_of(&found, rom)? else {
+            return Ok("nobody to click".to_string());
+        };
+        let want = marks(&played.play, map.parts());
+        let played = Arc::new(played);
+        let mut marking = Marking::new(Arc::clone(&played)).ok_or("no frame to ask about")?;
+        let mut dice = 1u32;
+        let mut off = move || {
+            dice = dice.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (dice >> 16) as i32 % 11 - 5
+        };
+        let say = |f: usize| {
+            let tall = if played.tall[f] { 16 } else { 8 };
+            let at = outline(&played.play.shots[f].sprites, want[f], tall);
+            at.map_or(Answer::Skipped, |b| {
+                let x = b[0].midpoint(b[2]) + off();
+                let y = b[1].midpoint(b[3]) + off();
+                Answer::Here(x.clamp(0, 255) as u8, y.clamp(0, 239) as u8)
+            })
+        };
+        let ended = somebody::answers(&mut marking, &[], say);
+        let [here, _, skipped] = ended.said;
+        let said = format!(
+            "{here} clicks, {skipped} skipped, {} asked again",
+            ended.more
+        );
+        let Some(Outcome::Found(solution)) = ended.outcome else {
+            return Ok(format!("nothing fits; {said}"));
+        };
+        let mine = marks(&played.play, &[solution.part]);
+        write(sheet_at, &sheet(&[&solution.pictures])?)?;
+        let (both, same) = agree(&played.play, &want, &mine);
+        Ok(format!(
+            "shown {}%, by the search {}%; elsewhere than the search in {} of {both} frames; {said}",
+            solution.shown,
+            percent(&want, |m| *m != 0),
+            both - same,
+        ))
     }
 
     /// How a rule learnt on another recording compares with what this one says itself.
@@ -323,7 +381,7 @@ mod lab {
 
     /// The first bytes of a recording file. It is read only by the version of this tool
     /// that wrote it: record again after a change to what is recorded.
-    const MAGIC: &[u8; 8] = b"RNFIND02";
+    const MAGIC: &[u8; 8] = b"RNFIND03";
 
     fn pack(p: &Played, rom: &[u8; 32]) -> Vec<u8> {
         fn shot(out: &mut Vec<u8>, s: &Shot) {
@@ -343,8 +401,9 @@ mod lab {
         number(&mut out, p.from);
         number(&mut out, p.play.first);
         number(&mut out, p.play.shots.len());
-        for (s, tall) in p.play.shots.iter().zip(&p.tall) {
+        for ((s, tall), seen) in p.play.shots.iter().zip(&p.tall).zip(&p.seen) {
             out.push(u8::from(*tall));
+            out.extend(seen.to_le_bytes());
             shot(&mut out, s);
         }
         number(&mut out, p.play.tests.len());
@@ -418,6 +477,7 @@ mod lab {
         };
         for _ in 0..b.number()? {
             p.tall.push(b.array::<1>()? != [0]);
+            p.seen.push(u64::from_le_bytes(b.array()?));
             play.shots.push(b.shot()?);
         }
         for _ in 0..b.number()? {
@@ -478,6 +538,7 @@ mod lab {
                 },
                 from: 880,
                 tall: vec![true, false, true, false, false, true],
+                seen: vec![0, u64::MAX, 0x15, 1, 0, 1 << 63],
                 pictures: vec![(1, vec![5; PICTURE.0 * PICTURE.1 * 3].into())],
             }
         }
@@ -495,6 +556,20 @@ mod lab {
             let mut p = played();
             p.play.tests[0].at = 6;
             assert!(unpack(&pack(&p, &[9; 32])).is_err(), "a test past the end");
+        }
+
+        /// Nor does marking that comes to nothing leave the picture of an earlier one.
+        #[test]
+        fn clicks_that_lead_nowhere_take_the_old_picture_away() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let at = |name: &str| dir.path().join(name).display().to_string();
+            let mut nobody = played();
+            nobody.play.tests.clear();
+            write(at("a.rec"), &pack(&nobody, &[9; 32])).expect("written");
+            write(at("a.png"), b"of the last run").expect("written");
+            let said = clicks(&at("a.rec"), &at("a"));
+            assert_eq!(said, Ok("nobody to click".to_string()));
+            assert!(!Path::new(&at("a.png")).exists());
         }
 
         /// A search that finds nobody leaves no rule of an earlier one to be applied.

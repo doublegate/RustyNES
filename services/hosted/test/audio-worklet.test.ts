@@ -54,7 +54,7 @@ describe("the audio worklet", () => {
     const p = make();
     send(p, new Float32Array(5000).fill(0.5));
     play(p, 128);
-    send(p, "clear");
+    send(p, 7);
     send(p, Float32Array.of(-1, -2));
     expect(play(p, 4)).toEqual([-1, -2, 0, 0]);
   });
@@ -63,9 +63,9 @@ describe("the audio worklet", () => {
     const p = make();
     send(p, new Float32Array(RING + 700));
     play(p, 2048);
-    expect(p.port.sent.at(-1)).toEqual([RING - 2048, 0, 700]);
-    send(p, "clear");
+    expect(p.port.sent.at(-1)).toEqual([RING - 2048, 0, 700, 0]);
+    send(p, 7);
     play(p, 2048);
-    expect(p.port.sent.at(-1)).toEqual([0, 1, 0]);
+    expect(p.port.sent.at(-1)).toEqual([0, 1, 0, 7]);
   });
 });

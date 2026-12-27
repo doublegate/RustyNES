@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The browser's audio thread (`wasm_audio.rs`, which embeds this file and loads it
-// from a Blob URL). In: a Float32Array of samples to play, or "clear" to throw
+// from a Blob URL). In: a Float32Array of samples to play, or a number to throw
 // away what is waiting. Out, about every 2048 samples: [samples waiting,
-// callbacks that ran out, samples dropped because the ring was full].
+// callbacks that ran out, samples dropped because the ring was full, the last
+// such number or 0]. By that number the page knows a report from before it.
 class NesAudioProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.cap = Math.max(8192, Math.floor(sampleRate * 0.5));
     this.ring = new Float32Array(this.cap);
-    this.clear();
+    this.clear(0);
     this.sinceReport = 0;
     this.port.onmessage = (e) => {
       const d = e.data;
-      if (d === "clear") {
-        this.clear();
+      if (typeof d === "number") {
+        this.clear(d);
         return;
       }
       if (!(d instanceof Float32Array)) return;
@@ -29,7 +30,8 @@ class NesAudioProcessor extends AudioWorkletProcessor {
       }
     };
   }
-  clear() {
+  clear(generation) {
+    this.generation = generation;
     this.head = 0; this.tail = 0; this.count = 0;
     this.underruns = 0; this.dropped = 0;
   }
@@ -50,7 +52,7 @@ class NesAudioProcessor extends AudioWorkletProcessor {
     this.sinceReport += out.length;
     if (this.sinceReport >= 2048) {
       this.sinceReport = 0;
-      this.port.postMessage(Float64Array.of(this.count, this.underruns, this.dropped));
+      this.port.postMessage(Float64Array.of(this.count, this.underruns, this.dropped, this.generation));
     }
     return true;
   }

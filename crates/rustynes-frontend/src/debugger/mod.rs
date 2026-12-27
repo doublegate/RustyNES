@@ -159,6 +159,8 @@ pub mod race_panel;
 // v3.8.2 (ADR 0058) — the part of it that finds the player's character.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod find_view;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mark_view;
 mod replay_panel;
 // v2.8.0 Phase 0 — frame-pacing / audio-health instrumentation panel.
 mod audio_provenance_panel;
