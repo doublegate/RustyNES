@@ -1182,11 +1182,14 @@ every power-off (it was kept only in save states).
   `T-EEPROM-NO-BATTERY-BIT`).** An EEPROM needs no battery, and many dumps of these
   games have a header without the bit, so nothing they saved was kept. Wherever a
   board of mapper 16, 157 or 159 is built with an EEPROM, `Cartridge::has_battery`
-  is set: the hosts persist it and a Power Cycle keeps it. An NES 2.0 mapper 16 image
-  that declares no save memory, or submapper 4, is built without one and stays as it
-  was. An iNES 1.0 mapper 16 image cannot say, and is built with one; a game that
-  never writes it leaves it erased, and a host writes no file for contents that
-  have not changed.
+  is set: the hosts persist it and a Power Cycle keeps it. Two kinds of mapper 16
+  image are built without one and stay as they were: submapper 4, whose board has
+  none, and an NES 2.0 image of submapper 5 that declares no PRG-NVRAM and has no
+  battery bit. Every other mapper 16 image is built with a 24C02 that is kept. That
+  includes submapper 0, which an iNES 1.0 header always gives, and also where an
+  NES 2.0 header of submapper 0 declares no save memory. A game that never writes
+  the chip leaves it erased, and a host writes no file for contents that have not
+  changed.
 - **Save states are byte-identical to v3.3.0.** The blob still writes the
   main chip's 256 bytes where it always did and the cartridge chip's 128 in
   the mapper-157 tail; `eeprom_save_state_bytes_are_unchanged_since_v3_3_0`
@@ -1900,7 +1903,8 @@ changes are:
   save state; it is not in `HardwareOptions` and no frontend control sets it.
   The MMC5 save state is v9: four bytes for the timer after the v8 tail; a v7
   or v8 state loads with the timer stopped.
-- **16 (Bandai FCG), submapper 5 without an EEPROM** is a deferred defect: the
+- **16 (Bandai FCG), submapper 5 without an EEPROM** is a deferred defect
+  (fixed in v3.8.0, `BandaiFcg::without_eeprom`): the
   loader gives every submapper-5 image a 24C02, so a board whose NES 2.0
   header declares no PRG-NVRAM (*Crayon Shin-chan: Ora to Poi Poi*) gets a
   256-byte battery save. Pinned by an `#[ignore]`d red test; the fix would
