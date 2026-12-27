@@ -1227,6 +1227,10 @@ struct Inner {
     /// v3.7.0 — the player's "show the hardware's picture" setting (the
     /// desktop's `disable_game_corrections`). Kept across `load_rom`.
     corrections_disabled: bool,
+    /// v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — the player's chip revisions, kept
+    /// across `load_rom`: the late 2A03's repeated sample fetch, and the MMC5A.
+    late_2a03: bool,
+    mmc5a: bool,
 }
 
 /// The handle the mobile shells drive the emulator through.
@@ -1406,10 +1410,7 @@ impl NesController {
     /// hook, the frame, and the Lua and `RetroAchievements` hooks, as before,
     /// and counts down a held Vs. coin.
     fn tick_frame(&self, g: &mut Inner) {
-        // v3.7.0 — the player's correction setting, unless a movie or netplay
-        // holds the options (a setting changed during one lands here after).
-        extras::sync_idle_corrections(g);
-        settle_codes(g); // the same for the player's Game Genie codes
+        settle_player(g);
         if g.dual.is_some() {
             run_cabinet_frame(&self.masks, g);
             return;
@@ -1532,6 +1533,8 @@ impl NesController {
                 rom_crcs,
                 correction_listed,
                 corrections_disabled: false,
+                late_2a03: false,
+                mmc5a: false,
             }),
         }))
     }
@@ -1595,6 +1598,7 @@ impl NesController {
         // cleared), and the player's correction setting on the new console.
         g.eq.revoice(sample_rate);
         extras::sync_idle_corrections(&mut g);
+        extras::sync_idle_chips(&mut g);
         g.ra_game = None;
         g.codes_waiting = None;
         g.power_on = Some(moment(&g.nes));
@@ -2305,7 +2309,7 @@ impl NesController {
         // their options if a movie was playing, before they are captured.
         end_playback(&mut g);
         g.recorder = None; // over already, for the codes that waited for its end
-        settle_codes(&mut g);
+        settle_player(&mut g);
         rustynes_core::power_on_for_movie(&mut g.nes);
         // v3.4.0 — a hardcore recording captures no Game Genie code.
         drop_hardcore_codes(&mut g);
@@ -2326,7 +2330,7 @@ impl NesController {
         // included (the desktop's rule); the player's return at the next load.
         // Over a recording it is the player's machine, with the codes that waited.
         g.recorder = None;
-        settle_codes(&mut g);
+        settle_player(&mut g);
         g.playback = None;
         g.playback_player_options = None;
         drop_hardcore_codes(&mut g);
@@ -2338,7 +2342,7 @@ impl NesController {
     pub fn movie_stop_recording(&self) -> Vec<u8> {
         let mut g = self.lock();
         let rec = g.recorder.take();
-        settle_codes(&mut g);
+        settle_player(&mut g);
         drop(g);
         rec.map_or_default(|r| r.finish().serialize())
     }
@@ -2440,7 +2444,7 @@ impl NesController {
         let mut g = self.lock();
         g.recorder = None;
         end_playback(&mut g);
-        settle_codes(&mut g);
+        settle_player(&mut g);
         drop(g);
     }
 
@@ -2830,7 +2834,7 @@ impl NesController {
         let mut g = self.lock();
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = rustynes_netplay::SessionIdentity::of(&g.nes);
+        let rom_hash = next_session_identity(&mut g);
         let local = SocketAddr::from(([0, 0, 0, 0], local_port));
         let conn = NetplayConnection::host(local, rom_hash).map_err(|e| MobileError::Netplay {
             reason: format!("host bind failed: {e}"),
@@ -2880,7 +2884,7 @@ impl NesController {
         // movie can start in between (#583 review, CodeRabbit).
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = rustynes_netplay::SessionIdentity::of(&g.nes);
+        let rom_hash = next_session_identity(&mut g);
         let local = SocketAddr::from(([0, 0, 0, 0], 0));
         let conn = NetplayConnection::connect(local, remote, rom_hash).map_err(|e| {
             MobileError::Netplay {
@@ -2921,7 +2925,7 @@ impl NesController {
         let mut g = self.lock();
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = rustynes_netplay::SessionIdentity::of(&g.nes);
+        let rom_hash = next_session_identity(&mut g);
         let players = num_players.clamp(2, 4);
         // Seed the room-code + STUN-transaction PRNG from a non-deterministic
         // source so two concurrent hosts don't collide on a room code. This is
@@ -2960,7 +2964,7 @@ impl NesController {
         let mut g = self.lock();
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = rustynes_netplay::SessionIdentity::of(&g.nes);
+        let rom_hash = next_session_identity(&mut g);
         let seed = nondeterministic_seed();
         let nat = NatConnect::join(&room_code, rom_hash, nat_cfg, seed).map_err(|e| {
             MobileError::Netplay {
@@ -3033,7 +3037,7 @@ impl NesController {
         g.netplay_last_stalled = false;
         g.netplay_relayed = false;
         g.netplay_ended = None;
-        settle_codes(&mut g);
+        settle_player(&mut g);
         drop(g);
     }
 
@@ -4029,6 +4033,29 @@ fn change_codes(g: &mut Inner, change: impl FnOnce(&mut BTreeMap<u16, GenieCode>
     change(&mut codes);
     g.codes_waiting = Some(codes);
     settle_codes(g);
+}
+
+/// Put everything of the player's that waits on the console, unless a movie or a
+/// netplay session still holds its options: the picture corrections, the chip
+/// revisions and the Game Genie codes.
+///
+/// Asked before every frame, where something they wait for ends, and before a recorder
+/// or a netplay handshake takes the options as they are (v3.8.2, review on #845: a
+/// setting changed during a recording was missing from the next one if no frame ran in
+/// between).
+fn settle_player(g: &mut Inner) {
+    extras::sync_idle_corrections(g);
+    extras::sync_idle_chips(g);
+    settle_codes(g);
+}
+
+/// Make way for a new netplay session, and say who we are in it. The previous one is
+/// dropped first, so that what waited for it counts.
+fn next_session_identity(g: &mut Inner) -> rustynes_netplay::SessionIdentity {
+    g.netplay = None;
+    g.netplay_error = None;
+    settle_player(g);
+    rustynes_netplay::SessionIdentity::of(&g.nes)
 }
 
 /// Put the codes that wait into the console, if it may have them by now. Asked

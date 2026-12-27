@@ -647,6 +647,26 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Paleta" } }
       }
     },
+    "Late 2A03: repeated sample fetch" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "2A03 tardío: lectura de muestra repetida" } }
+      }
+    },
+    "MMC5A (mapper 5)" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "MMC5A (mapper 5)" } }
+      }
+    },
+    "Chip revisions" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Revisiones de chips" } }
+      }
+    },
+    "Late 2A03: a bug of later sound chips, a very short sample can be fetched and played twice (NTSC only). MMC5A: a later chip with a timer, for homebrew. A movie or netplay session keeps its own choice." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "2A03 tardío: un fallo de los chips de sonido posteriores; una muestra muy corta puede leerse y sonar dos veces (solo NTSC). MMC5A: un chip posterior con temporizador, para homebrew. Una película o una sesión de juego en red conserva su propia opción." } }
+      }
+    },
     "Per-game settings" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Ajustes por juego" } }

@@ -1747,7 +1747,7 @@ impl Nes {
     }
 
     /// The per-frame NTSC composite colour phase consumed by the `NES_NTSC`
-    /// filter (`0..=2` on NTSC; frame parity `0..=1` on PAL/Dendy). See
+    /// filter (`0..=2` on NTSC, always 0 on PAL/Dendy). See
     /// [`rustynes_ppu::Ppu::ntsc_phase`].
     #[must_use]
     pub const fn ntsc_phase(&self) -> u8 {

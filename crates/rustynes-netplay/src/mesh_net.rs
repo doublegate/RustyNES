@@ -436,9 +436,33 @@ pub struct MeshHost {
     /// v3.4.0 — the last identity refusal the host answered while it had
     /// joiners adopted (it then keeps gathering); reported by the timeout.
     refusal: Option<MeshError>,
+    /// v3.8.2 — whom the host has told why it refused them, and how often. An answer
+    /// is a `Sync` itself, so two gathering hosts that refuse each other would go on
+    /// answering for ever ([`Self::may_answer`]).
+    answered: Vec<(SocketAddr, u8)>,
 }
 
 impl MeshHost {
+    /// How many refusals of one address are answered. A joiner needs one, and repeats
+    /// its `Sync` ten times a second until it has it.
+    const ANSWERS_PER_ADDRESS: u8 = 8;
+    /// How many addresses are answered at all, which bounds the list. Anyone can make
+    /// up source addresses; past this a refused joiner ends at its time-out.
+    const ANSWERED_ADDRESSES: usize = 64;
+
+    /// Whether a refusal of `from` is still answered; counts it.
+    fn may_answer(answered: &mut Vec<(SocketAddr, u8)>, from: SocketAddr) -> bool {
+        if let Some((_, times)) = answered.iter_mut().find(|(to, _)| *to == from) {
+            *times = times.saturating_add(1);
+            return *times <= Self::ANSWERS_PER_ADDRESS;
+        }
+        let room = answered.len() < Self::ANSWERED_ADDRESSES;
+        if room {
+            answered.push((from, 1));
+        }
+        room
+    }
+
     /// Default time to wait for all joiners.
     const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
     /// Re-broadcast the roster this many times (loss tolerance).
@@ -479,6 +503,7 @@ impl MeshHost {
             last_roster_sent: None,
             joiner_silence: Self::JOINER_SILENCE,
             refusal: None,
+            answered: Vec::new(),
         })
     }
 
@@ -549,9 +574,9 @@ impl MeshHost {
         peers
     }
 
-    /// The host's zero-share `Sync`: its identity, with no key share. It is
-    /// both the answer to a refused joiner (which then names the mismatch)
-    /// and the "adopted, still gathering" answer to an accepted one.
+    /// The host's zero-share `Sync`: its identity, with no key share, the
+    /// "adopted, still gathering" answer to an accepted joiner. (A refused one
+    /// is answered with [`NetMessage::refusal`].)
     fn identity_sync(&self) -> Vec<u8> {
         NetMessage::Sync {
             magic: NetMessage::SYNC_MAGIC,
@@ -628,10 +653,15 @@ impl MeshHost {
                         // `Roster`, heard nothing and reported a bare timeout
                         // (Copilot on #586): the silent failure ADR 0045
                         // exists to remove. Its `pump` already refuses a
-                        // mismatched `Sync` with the reason. A peer older than
-                        // protocol 6 ignores this datagram's magic, so it is
-                        // no worse off than before.
-                        let _ = socket.send_to(&self.identity_sync(), from);
+                        // mismatched `Sync` with the reason. v3.8.2: in the
+                        // joiner's own protocol, since it ignores a newer
+                        // one's magic; one older than protocol 6 knows no
+                        // epoch and is not answered.
+                        if let Some(answer) = NetMessage::refusal(magic, self.identity)
+                            && Self::may_answer(&mut self.answered, from)
+                        {
+                            let _ = socket.send_to(&answer, from);
+                        }
                         // v3.4.0 (Antigravity on #613): a refusal ends the
                         // gathering only while nobody is adopted. After that
                         // one mismatched (or forged) `Sync` from any source
@@ -1350,6 +1380,108 @@ mod tests {
         assert!(
             matches!(joiner_err, Some(MeshError::EmulatorMismatch { .. })),
             "joiner names the epoch too, not a timeout: {joiner_err:?}"
+        );
+    }
+
+    /// The list of answered addresses is bounded, and one that is on it keeps its
+    /// answers when it is full.
+    #[test]
+    fn the_answers_to_refused_addresses_are_bounded() {
+        let mut answered = Vec::new();
+        let from = |port| SocketAddr::new(loopback().ip(), port);
+        for port in 1..=1000 {
+            let room = usize::from(port) <= MeshHost::ANSWERED_ADDRESSES;
+            assert_eq!(MeshHost::may_answer(&mut answered, from(port)), room);
+        }
+        assert_eq!(answered.len(), MeshHost::ANSWERED_ADDRESSES);
+        let more = (0..20).filter(|_| MeshHost::may_answer(&mut answered, from(1)));
+        assert_eq!(more.count() + 1, usize::from(MeshHost::ANSWERS_PER_ADDRESS));
+    }
+
+    /// Two hosts that both gather and refuse each other's identity do not answer each
+    /// other for ever: a refusal is a `Sync` too, and in protocol 8 it cannot be told
+    /// from a joiner's. The first datagram here is what a third party would send to
+    /// one host under the other's address.
+    #[test]
+    fn two_refusing_hosts_fall_silent() {
+        let ids = [0x69u8, 0x6A].map(|rom| SessionIdentity::new([rom; 32], [9; 32]));
+        for (magic, len) in [
+            (NetMessage::SYNC_MAGIC, 89),
+            (NetMessage::PROTOCOL_9_SYNC_MAGIC, 89),
+            (NetMessage::PROTOCOL_8_SYNC_MAGIC, 73),
+        ] {
+            let mut hosts = ids.map(|id| {
+                let mut host = MeshHost::bind(loopback(), loopback(), 3, id).unwrap();
+                let listen = host.local_addr().unwrap();
+                let mut one = vec![MeshJoiner::connect(loopback(), listen, 1, id).unwrap()];
+                pump_for(&mut host, &mut one, Duration::from_millis(50));
+                assert_eq!(host.joiners_ready(), 1, "each is gathering");
+                (host, one)
+            });
+            let at = [0, 1].map(|i: usize| hosts[i].0.local_addr().unwrap());
+            let mut first = NetMessage::Sync {
+                magic,
+                identity: ids[1],
+                key_share: [0; KEY_SHARE_LEN],
+            }
+            .to_bytes();
+            first.truncate(len);
+            let socket = hosts[1].0.socket.as_ref().unwrap();
+            socket.send_to(&first, at[0]).unwrap();
+            let mut last = 0;
+            for round in 1..=60 {
+                for i in [0, 1] {
+                    std::thread::sleep(Duration::from_millis(1));
+                    assert!(matches!(hosts[i].0.pump(), Ok(None)), "still gathering");
+                    std::thread::sleep(Duration::from_millis(1));
+                    let mut buf = [0u8; RECV_BUF_LEN];
+                    let other = hosts[1 - i].0.socket.as_ref().unwrap();
+                    if matches!(other.peek_from(&mut buf), Ok((_, from)) if from == at[i]) {
+                        last = round;
+                    }
+                }
+            }
+            assert!(last > 0, "{magic:08X}: fixture: a refusal was answered");
+            assert!(last < 30, "{magic:08X}: still answering in round {last}");
+        }
+    }
+
+    /// v3.8.2 -- a joiner of protocol 8 (v3.2.x, v3.3.x) is answered under its own
+    /// magic and at its own length, or it would ignore the answer.
+    #[test]
+    fn an_older_joiner_is_refused_in_its_own_protocol() {
+        let probe = UdpSocket::bind(loopback()).unwrap();
+        let port = probe.local_addr().unwrap();
+        drop(probe);
+        let ours = SessionIdentity::new([0x11u8; 32], [1; 32]);
+        let mut host = MeshHost::bind(port, port, 3, ours).unwrap();
+        let old = UdpSocket::bind(loopback()).unwrap();
+        old.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut hello = NetMessage::Sync {
+            magic: NetMessage::PROTOCOL_8_SYNC_MAGIC,
+            identity: SessionIdentity { epoch: 4, ..ours },
+            key_share: [0; KEY_SHARE_LEN],
+        }
+        .to_bytes();
+        hello.truncate(73);
+        old.send_to(&hello, port).unwrap();
+        for _ in 0..500 {
+            if host.pump().is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut buf = [0u8; 256];
+        let (len, _) = old.recv_from(&mut buf).expect("answered");
+        let Some(NetMessage::Sync {
+            magic, identity, ..
+        }) = NetMessage::from_bytes(&buf[..len])
+        else {
+            panic!("not a Sync: {:02X?}", &buf[..len]);
+        };
+        assert_eq!(
+            (len, magic, identity),
+            (73, NetMessage::PROTOCOL_8_SYNC_MAGIC, ours)
         );
     }
 

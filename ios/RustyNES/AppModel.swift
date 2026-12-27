@@ -92,6 +92,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// v3.8.2 (`T-MOBILE-CHIP-REVISIONS`) — the late 2A03's repeated sample fetch and the
+    /// MMC5A, both off by default as on the desktop. Hardware options: a movie or a
+    /// netplay session keeps its own until it ends (the bridge holds it). Not compiled
+    /// on this machine; CI's Simulator build compiles it.
+    @Published var late2A03: Bool = UserDefaults.standard.bool(forKey: "late2a03") {
+        didSet {
+            UserDefaults.standard.set(late2A03, forKey: "late2a03")
+            emulator?.setLate2A03(late2A03)
+        }
+    }
+    @Published var mmc5a: Bool = UserDefaults.standard.bool(forKey: "mmc5a") {
+        didSet {
+            UserDefaults.standard.set(mmc5a, forKey: "mmc5a")
+            emulator?.setMmc5a(mmc5a)
+        }
+    }
+
     @Published var muted: Bool = false {
         didSet {
             emulator?.isMuted = muted
@@ -395,6 +412,9 @@ final class AppModel: ObservableObject {
             applyAudioDepth()
             // v3.7.0: the player's correction setting on the new core.
             core.setGameCorrectionsEnabled(gameCorrections)
+            // v3.8.2: and the chip revisions.
+            core.setLate2A03(late2A03)
+            core.setMmc5a(mmc5a)
             loadFourScreens(core, sha: entry.sha)
             // v3.7.0 (D24 rows 1-2): the widget's last-played game, and the
             // external display's frame source.

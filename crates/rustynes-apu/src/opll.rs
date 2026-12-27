@@ -1474,6 +1474,14 @@ impl Opll {
         }
     }
 
+    /// The two LFOs' phases, vibrato and tremolo. For tests of the boards that hold
+    /// them.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn lfo_phases(&self) -> (u32, i32) {
+        (self.pm_phase, self.am_phase)
+    }
+
     /// Generate one modulator-slot sample. The modulator's own previous
     /// output is fed back into its phase index per emu2413.cpp:938-948.
     fn calc_slot_mod(&mut self, ch: usize) -> i16 {
@@ -2563,6 +2571,35 @@ mod tests {
         // Not exactly zero: the sine table starts half a step above zero.
         let rest = held.iter().map(|v| v.unsigned_abs()).max().unwrap();
         assert!(rest < 16, "silent, to the DAC's last steps: {rest}");
+    }
+
+    /// The other half of the sentence: the envelopes ran on, so with the bit clear
+    /// the waveform starts again from zero at the level a chip that was never held
+    /// has by then. The note decays, and is still heard.
+    #[test]
+    fn test_register_bit_2_lets_the_sound_go_on() {
+        let mut plain = custom_note([0x21, 0x21, 0x20, 0x00, 0xF3, 0xF3, 0xFF, 0xFF]);
+        let _ = peak(&mut plain, 1_000);
+        let mut held = plain.clone();
+        let before = plain.slot[1].eg_out;
+        held.write_reg(0x0F, 0x04);
+        for _ in 0..4_000 {
+            let _ = (plain.calc(), held.calc());
+        }
+        assert!(plain.slot[1].eg_out > before, "fixture: it decays");
+        assert_eq!((held.slot[0].pg_phase, held.slot[1].pg_phase), (0, 0));
+        held.write_reg(0x0F, 0x00);
+        let (heard, want) = (peak(&mut held.clone(), 500), peak(&mut plain.clone(), 500));
+        assert!(want > 100, "fixture: still sounds, {want}");
+        // The two are out of phase, so their loudest samples differ a little.
+        assert!(heard.abs_diff(want) * 20 <= want, "{heard} against {want}");
+        for tick in 0..2_000 {
+            let _ = (plain.calc(), held.calc());
+            for i in [0, 1] {
+                assert_eq!(held.slot[i].eg_out, plain.slot[i].eg_out, "tick {tick}");
+            }
+        }
+        assert!(held.slot[1].pg_phase != 0, "the waveform runs");
     }
 
     /// `$0F` "responds to the low 4 bits", and a save state keeps all four: the

@@ -1249,7 +1249,7 @@ pub struct Ppu {
     /// NTSC composite colour phase snapshotted at each frame boundary, the
     /// per-frame `videoPhase` consumed by the `NES_NTSC` filter (the shader
     /// derives the per-scanline / per-pixel phase from this base). `0..=2` on
-    /// NTSC; on PAL/Dendy (no 3-phase crawl) it is the frame parity (`0..=1`).
+    /// NTSC, always 0 on PAL/Dendy.
     /// Cosmetic; not part of the save-state.
     pub(crate) frame_ntsc_phase: u8,
 
@@ -2649,11 +2649,7 @@ impl Ppu {
     pub const fn drop_frame_end(&mut self) {
         if self.take_frame_complete() {
             self.frame = self.frame.wrapping_sub(1);
-            // On PAL and Dendy this is the count's parity. On NTSC it belongs to the
-            // picture that has begun, which goes on.
-            if !matches!(self.region, PpuRegion::Ntsc) {
-                self.snapshot_ntsc_phase();
-            }
+            // The colour phase belongs to the picture that has begun, which goes on.
         }
     }
 
@@ -2913,8 +2909,8 @@ impl Ppu {
     }
 
     /// The per-frame NTSC composite colour phase — the `videoPhase` the
-    /// `NES_NTSC` filter feeds its signal generator. `0..=2` on NTSC; on
-    /// PAL/Dendy it is the frame parity (`0..=1`). Snapshotted at the last frame
+    /// `NES_NTSC` filter feeds its signal generator. `0..=2` on NTSC, always 0 on
+    /// PAL/Dendy. Snapshotted at the last frame
     /// boundary. Cosmetic (drives only the optional filter's dot-crawl).
     #[must_use]
     pub const fn ntsc_phase(&self) -> u8 {
@@ -2923,13 +2919,16 @@ impl Ppu {
 
     /// Snapshot the per-frame NTSC colour phase from the master-cycle counter.
     /// NES NTSC steps the colour phase through 3 frame states (the source of the
-    /// dot-crawl); PAL/Dendy have no equivalent 3-phase crawl, so the frame
-    /// parity is exposed instead. Called at each frame boundary.
+    /// dot-crawl). PAL and Dendy "have an even number of color cycles per frame, so
+    /// the color phase alignment does not change from frame to frame"
+    /// (`nesdev_wiki/NTSC_video.xhtml`): it stays 0. Until v3.8.2 it was the frame's
+    /// parity, and the filter's colour edges flickered at half the frame rate.
+    /// Called at each frame boundary.
     const fn snapshot_ntsc_phase(&mut self) {
         self.frame_ntsc_phase = if matches!(self.region, PpuRegion::Ntsc) {
             (self.dot_counter % 3) as u8
         } else {
-            (self.frame & 1) as u8
+            0
         };
     }
 
@@ -9933,20 +9932,28 @@ mod tests {
         }
     }
 
-    /// The console's reset undoes a frame end; the phase of PAL and Dendy, which is
-    /// the count's parity, goes back with the count.
+    /// `T-PAL-FILTER-PHASE`: "PAL and Dendy instead have an even number of color
+    /// cycles per frame, so the color phase alignment does not change from frame to
+    /// frame" (`nesdev_wiki/NTSC_video.xhtml`). Undoing a frame end changes nothing
+    /// about it either.
     #[test]
-    fn an_undone_frame_end_takes_the_pal_phase_back() {
+    fn the_phase_of_pal_and_dendy_stands_still() {
         for region in [PpuRegion::Pal, PpuRegion::Dendy] {
-            for frame in [4, 5, 0] {
-                let mut p = Ppu::new(region);
-                p.frame = frame;
-                p.frame_complete = true;
-                p.snapshot_ntsc_phase();
-                p.drop_frame_end();
-                assert_eq!(p.frame, frame.wrapping_sub(1));
-                assert_eq!(u64::from(p.ntsc_phase()), p.frame & 1, "{region:?} {frame}");
+            let (_, mut b) = fresh_ppu();
+            let mut p = Ppu::new(region);
+            p.cpu_write_register(1, 0x08, &mut b);
+            let mut seen = [0u32; 3];
+            for _ in 0..(341 * 312 * 7) {
+                p.tick(&mut b);
+                if p.take_frame_complete() {
+                    seen[usize::from(p.ntsc_phase())] += 1;
+                }
             }
+            assert!(seen.iter().sum::<u32>() >= 6, "fixture: {seen:?}");
+            assert_eq!(seen[1..], [0, 0], "{region:?}: {seen:?}");
+            p.frame_complete = true;
+            p.drop_frame_end();
+            assert_eq!(p.ntsc_phase(), 0);
         }
     }
 

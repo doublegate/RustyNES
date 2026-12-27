@@ -849,9 +849,10 @@ pixel (unit test `index_framebuffer_mirrors_rgba_output`). The true composite NE
 filter (T-110-A1) uploads this as an `R16Uint` texture and reconstructs the analog
 signal in a shader.
 
-`ntsc_phase()` exposes the per-frame **`videoPhase`** (0..=2 on NTSC; the frame number's
-low bit on PAL/Dendy, which the chip does not do: `T-PAL-FILTER-PHASE`), snapshotted at each frame boundary from a free-running master-cycle
-counter. This is the source of the NTSC dot-crawl; the filter derives the per-scanline
+`ntsc_phase()` exposes the per-frame **`videoPhase`** (0..=2 on NTSC), snapshotted at each frame boundary from a free-running master-cycle
+counter. On PAL and Dendy it is always 0: they "have an even number of color cycles per
+frame, so the color phase alignment does not change from frame to frame" (nesdev
+"NTSC video"). Until v3.8.2 it alternated with the frame number there. This is the source of the NTSC dot-crawl; the filter derives the per-scanline
 (`videoPhase*4 + y*341*8`) and per-pixel (`x*8`) phase from it.
 
 Both are **output-only / cosmetic**: they carry no logical state and feed no emulation

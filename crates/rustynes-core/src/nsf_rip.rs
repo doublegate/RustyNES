@@ -66,6 +66,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
 
+use crate::stack_follow::{StackFollower, StackStep};
 use crate::{Nes, Region};
 
 /// The CPU registers a write in this range is an APU register write for the
@@ -115,18 +116,12 @@ pub struct ApuWrite {
 /// A running trace over one [`Nes`].
 pub struct Tracer {
     /// The live shadow stack: (index into `calls`, stack pointer before entry,
-    /// on [`Self::sp`]'s scale).
+    /// on [`StackFollower::sp`]'s scale).
     stack: Vec<(u32, i32)>,
     /// The stack pointer followed across its wrap: `S` is eight bits, so a
     /// program whose stack sits low in page 1 pushes from `$0100` to `$01FF`,
     /// where `S` grows although the stack got deeper. This goes on falling.
-    sp: i32,
-    /// The value the program last loaded `S` with while no call was on the
-    /// shadow stack: where its stack starts. Loading it again is a reset.
-    home: Option<u8>,
-    /// Where on [`Self::sp`]'s scale the stack was when `TSX` last read each
-    /// value of `S`.
-    saved: [Option<i32>; 256],
+    sp: StackFollower,
     calls: Vec<Call>,
     writes: Vec<ApuWrite>,
     frames: u64,
@@ -144,9 +139,7 @@ impl Tracer {
         nes.bus_mut().clear_accesses();
         Self {
             stack: Vec::new(),
-            sp: i32::from(nes.cpu().s),
-            home: None,
-            saved: [None; 256],
+            sp: StackFollower::new(nes.cpu().s),
             calls: Vec::new(),
             writes: Vec::new(),
             frames: 0,
@@ -178,7 +171,7 @@ impl Tracer {
     /// Step one instruction and record what it did.
     pub fn step(&mut self, nes: &mut Nes) {
         let pc = nes.cpu().pc;
-        let s_before = nes.cpu().s;
+        let (s_before, a_before, x) = (nes.cpu().s, nes.cpu().a, nes.cpu().x);
         let opcode = nes.cpu_bus_peek(pc);
         let jsr_target = (opcode == 0x20).then(|| {
             u16::from(nes.cpu_bus_peek(pc.wrapping_add(1)))
@@ -229,24 +222,29 @@ impl Tracer {
         };
         let called = if entered.is_none() { jsr_target } else { None };
 
-        // Follow `S` across its wrap. No instruction moves it by more than
-        // three bytes except those that load it (`TXS`, and the unofficial
-        // `$9B` and `$BB`; see `loaded_sp`). On an interrupt step the opcode at
-        // `pc` did not run.
-        let sp_before = self.sp;
-        if entered.is_none() && opcode == 0xBA {
-            self.saved[usize::from(s_before)] = Some(self.sp);
-        }
-        if entered.is_none() && matches!(opcode, 0x9A | 0x9B | 0xBB) {
-            self.sp = self.loaded_sp(s_after);
-        } else {
-            self.sp += i32::from(s_after.wrapping_sub(s_before).cast_signed());
-        }
+        // Follow `S` across its wrap. On an interrupt step the opcode at `pc`
+        // did not run.
+        let sp_before = self.sp.sp();
+        self.sp.step(
+            StackStep {
+                opcode,
+                interrupt: entered.is_some(),
+                s: (s_before, s_after),
+                a: (a_before, nes.cpu().a),
+                x,
+            },
+            // A call begins to run with its return address pushed, and an interrupt
+            // handler with P as well.
+            self.stack.last().map(|&(call, before)| {
+                let jsr = self.calls[call as usize].kind == CallKind::Jsr;
+                before - if jsr { 2 } else { 3 }
+            }),
+        );
 
         // Pop every call the stack pointer has climbed back past.
         if entered.is_none() {
             while let Some(&(_, sp_entry)) = self.stack.last() {
-                if self.sp >= sp_entry {
+                if self.sp.sp() >= sp_entry {
                     self.stack.pop();
                 } else {
                     break;
@@ -258,31 +256,6 @@ impl Tracer {
         } else if let Some(kind) = entered {
             self.push(kind, pc_after, frame, sp_before);
         }
-    }
-
-    /// Where on [`Self::sp`]'s scale the stack is once the program has loaded
-    /// `S` with `s`.
-    ///
-    /// Before any wrap that is `s` itself, however far the jump: a deep stack
-    /// abandoned for `$FF` is ordinary. After one, several places have the low
-    /// byte `s`. The value the stack started from is the start again, with every
-    /// call abandoned. One `TSX` read is that place again. Any other
-    /// was worked out from the stack, and is the place nearest to where it is.
-    fn loaded_sp(&mut self, s: u8) -> i32 {
-        let there = i32::from(s);
-        if self.stack.is_empty() {
-            self.home = Some(s);
-        }
-        if self.home == Some(s) {
-            // The places read so far were on the stack this one replaces.
-            self.saved = [None; 0x100];
-            return there;
-        }
-        if (0..0x100).contains(&self.sp) {
-            return there;
-        }
-        self.saved[usize::from(s)]
-            .unwrap_or_else(|| there + (self.sp - there + 0x80).div_euclid(0x100) * 0x100)
     }
 
     fn push(&mut self, kind: CallKind, target: u16, frame: u64, sp_entry: i32) {
@@ -1049,9 +1022,7 @@ mod tests {
     fn synthetic(calls: &[(CallKind, u16)], writes: &[(u64, &[u32])]) -> Tracer {
         Tracer {
             stack: Vec::new(),
-            sp: 0xFD,
-            home: None,
-            saved: [None; 256],
+            sp: StackFollower::new(0xFD),
             calls: calls
                 .iter()
                 .map(|&(kind, target)| Call {
@@ -1349,6 +1320,110 @@ mod tests {
                 (0x4002, vec![]),
             ]
         );
+    }
+
+    /// `T-NSFRIP-TXS-RESERVE`: a routine that reserves stack space across `$00` with
+    /// `TSX` / `DEX` / `TXS` is still running, though `S` reads `$FE`. The same `S`
+    /// from a constant is a stack set up afresh, with every call abandoned.
+    #[test]
+    fn stack_space_reserved_across_the_wrap_keeps_the_call() {
+        let reserve = [0xBAu8, 0xCA, 0xCA, 0xCA, 0xCA, 0x9A]; // TSX / DEX x4 / TXS
+        let reset = [0xBAu8, 0xA2, 0xFE, 0x9A, 0xEA, 0xEA]; // TSX / LDX #$FE / TXS
+        for (load, depth) in [(reserve, 1), (reset, 0)] {
+            #[rustfmt::skip]
+            let mut code = vec![
+                0xA2, 0x04, 0x9A,       // C000 LDX #4 / TXS
+                0x20, 0x10, 0xC0,       // C003 JSR $C010
+                0x8D, 0x02, 0x40,       // C006 STA $4002
+                0x4C, 0x09, 0xC0,       // C009 JMP $C009
+                0xEA, 0xEA, 0xEA, 0xEA,
+            ];
+            code.extend(load); //          C010                    (S = $02 to $FE)
+            #[rustfmt::skip]
+            code.extend([
+                0x8D, 0x00, 0x40,       // C016 STA $4000
+                0xBA, 0xE8, 0xE8, 0xE8, 0xE8, 0x9A, // C019 the space given back
+                0x60,                   // C01F RTS
+            ]);
+            let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+            rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+            rom[16..16 + code.len()].copy_from_slice(&code);
+            rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+            let mut nes = Nes::from_rom(&rom).expect("loads");
+            let t = trace(&mut nes, 1);
+            let depths: Vec<(u16, usize)> =
+                t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+            assert_eq!(depths[..2], [(0x4000, depth), (0x4002, 0)]);
+        }
+    }
+
+    /// A routine that takes 150 bytes with `SBC` and gives them back with `ADC` is
+    /// still running in between and has returned afterwards, with and without the wrap.
+    #[test]
+    fn a_large_reservation_is_given_back() {
+        for s in [0xF0u8, 0x20] {
+            #[rustfmt::skip]
+            let code = [
+                0xA2, s, 0x9A,          // C000 LDX #s / TXS
+                0x20, 0x10, 0xC0,       // C003 JSR $C010
+                0x8D, 0x02, 0x40,       // C006 STA $4002
+                0x4C, 0x09, 0xC0,       // C009 JMP $C009
+                0xEA, 0xEA, 0xEA, 0xEA,
+                0xBA, 0x8A, 0x38, 0xE9, 150, 0xAA, 0x9A, // C010 S - 150
+                0x8D, 0x00, 0x40,       // C017 STA $4000
+                0xBA, 0x8A, 0x18, 0x69, 150, 0xAA, 0x9A, // C01A S + 150
+                0x8D, 0x01, 0x40,       // C021 STA $4001
+                0x60,                   // C024 RTS
+            ];
+            let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+            rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+            rom[16..16 + code.len()].copy_from_slice(&code);
+            rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+            let mut nes = Nes::from_rom(&rom).expect("loads");
+            let t = trace(&mut nes, 1);
+            let depths: Vec<(u16, usize)> =
+                t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+            assert_eq!(
+                depths[..3],
+                [(0x4000, 1), (0x4001, 1), (0x4002, 0)],
+                "S = {s:02X}"
+            );
+        }
+    }
+
+    /// A routine that pushes four bytes and gives them back with `SBC #$FC` has
+    /// returned after its `RTS`, and an interrupt handler that does has after its
+    /// `RTI`: the writes that follow belong to nobody.
+    #[test]
+    fn a_return_closes_the_call_after_a_negative_sbc() {
+        let give_back = [0xBAu8, 0x8A, 0x38, 0xE9, 0xFC, 0xAA, 0x9A];
+        for by_irq in [false, true] {
+            let mut code = vec![0xA2, 0xFD, 0x9A]; // C000 LDX #$FD / TXS
+            if by_irq {
+                code.extend([0x00, 0xEA, 0xEA]); // C003 BRK, back at C005
+            } else {
+                code.extend([0x20, 0x10, 0xC0]); // C003 JSR $C010
+            }
+            #[rustfmt::skip]
+            code.extend([
+                0x8D, 0x02, 0x40,       // C006 STA $4002
+                0x4C, 0x09, 0xC0,       // C009 JMP $C009
+                0xEA, 0xEA, 0xEA, 0xEA,
+                0x48, 0x48, 0x48, 0x48, // C010 PHA x4
+                0x8D, 0x00, 0x40,       // C014 STA $4000
+            ]);
+            code.extend(give_back); //     C017
+            code.push(if by_irq { 0x40 } else { 0x60 });
+            let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+            rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+            rom[16..16 + code.len()].copy_from_slice(&code);
+            rom[16 + 0x3FFC..16 + 0x4000].copy_from_slice(&[0x00, 0xC0, 0x10, 0xC0]);
+            let mut nes = Nes::from_rom(&rom).expect("loads");
+            let t = trace(&mut nes, 1);
+            let depths: Vec<(u16, usize)> =
+                t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+            assert_eq!(depths, [(0x4000, 1), (0x4002, 0)], "by interrupt: {by_irq}");
+        }
     }
 
     /// Loading a saved `S` goes back to where it was saved, however much was

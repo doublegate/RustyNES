@@ -264,8 +264,8 @@ pub struct ScriptHost {
     cancel: Arc<AtomicBool>,
     /// The worker thread handle (joined, or detached after a grace, on drop).
     worker: Option<JoinHandle<()>>,
-    /// v3.5.0 (CR-01) — bytes of inbound WebSocket text sitting in
-    /// `result_rx`, not yet drained. The socket thread stops reading while it
+    /// v3.5.0 (CR-01) — what the inbound WebSocket messages sitting in
+    /// `result_rx` count for ([`ws_cost`]), not yet drained. The socket thread stops reading while it
     /// is over [`WS_INBOUND_BUDGET`], so a server that floods the socket
     /// pushes back on its own TCP window instead of growing this process.
     ws_pending: Arc<AtomicUsize>,
@@ -431,7 +431,7 @@ impl ScriptHost {
                 message: Some(m), ..
             } = &r
             {
-                released += m.len();
+                released += ws_cost(m);
             }
             out.push(r);
         }
@@ -520,6 +520,9 @@ fn worker_loop(
     // v3.5.0 (CR-01): the one open WebSocket (`ws_send` names no socket, so
     // there is at most one), run on its own thread.
     let mut ws: Option<WsLink> = None;
+    // The socket threads that have not ended, that one's and those of the ones
+    // it replaced (`WS_MAX_SOCKETS`).
+    let ws_live = Arc::new(());
 
     while let Ok(cmd) = job_rx.recv() {
         // NF-08: once the host is dropped, the backlog is abandoned, not run.
@@ -561,20 +564,28 @@ fn worker_loop(
                 // close (and reports `open = false` under ITS id) while the new
                 // one connects on a thread of its own, so the worker never
                 // waits on either handshake.
+                // So it is also when the new one is refused below or cannot connect:
+                // `ws_send` names no socket, and what the script sends next is meant
+                // for the new server, never for the old one.
                 if let Some(old) = ws.take() {
                     old.close();
                 }
-                ws = WsLink::spawn(
-                    id,
-                    url,
-                    allow.clone(),
-                    result_tx.clone(),
-                    Arc::clone(cancel),
-                    Arc::clone(ws_pending),
-                );
+                // One count is the worker's own.
+                if Arc::strong_count(&ws_live) <= WS_MAX_SOCKETS {
+                    ws = WsLink::spawn(
+                        id,
+                        url,
+                        allow.clone(),
+                        result_tx.clone(),
+                        Arc::clone(cancel),
+                        Arc::clone(ws_pending),
+                        Arc::clone(&ws_live),
+                    );
+                }
                 if ws.is_none() {
-                    // The OS would not start a thread: report the failure the
-                    // way every other transport failure is reported.
+                    // Too many threads, or the OS would not start one: report
+                    // the failure the way every other transport failure is
+                    // reported.
                     let _ = result_tx.send(CommResult::WsState {
                         id,
                         open: false,
@@ -886,6 +897,21 @@ const WS_MAX_MESSAGE: usize = 1024 * 1024;
 /// oldest); this bounds the step before it, the channel to the frame thread.
 const WS_INBOUND_BUDGET: usize = 4 * 1024 * 1024;
 
+/// What one inbound message counts for in [`WS_INBOUND_BUDGET`] besides its text: a
+/// message without any is still a result in the queue, with its text's allocation.
+const WS_MESSAGE_COST: usize = 64;
+
+/// What `message` counts for in [`WS_INBOUND_BUDGET`].
+const fn ws_cost(message: &str) -> usize {
+    message.len() + WS_MESSAGE_COST
+}
+
+/// How many sockets may be connecting, open or closing at once. A script has one
+/// (a second `ws_open` replaces the first), but the thread of the one replaced
+/// lives until its handshake or its close is over, up to [`WS_CONNECT_TIMEOUT`]
+/// each. Past this many, `ws_open` is refused with `open = false`.
+const WS_MAX_SOCKETS: usize = 8;
+
 /// v3.7.6 (`T-SCRIPT-WS-BOUNDS`) — how many outbound messages may wait for the
 /// socket thread. With [`WS_OUTBOUND_BUDGET`] it bounds what a script that
 /// sends faster than the peer reads can make this process hold; the count is
@@ -1002,8 +1028,8 @@ struct WsLink {
 impl WsLink {
     /// Start a socket thread for `url`. It connects, reports `open = true`
     /// (under `id`), then reports each inbound text message, and finally
-    /// `open = false` once, however it ends. `None` if the OS would not start
-    /// the thread.
+    /// `open = false` once, however it ends. The thread holds `live` until then.
+    /// `None` if the OS would not start the thread.
     fn spawn(
         id: u64,
         url: String,
@@ -1011,12 +1037,15 @@ impl WsLink {
         result_tx: Sender<CommResult>,
         cancel: Arc<AtomicBool>,
         pending: Arc<AtomicUsize>,
+        live: Arc<()>,
     ) -> Option<Self> {
         let (outbox, out_rx) = ws_outbox();
         std::thread::Builder::new()
             .name("script-ws".to_string())
             .spawn(move || {
                 ws_thread(id, &url, &allow, &out_rx, &result_tx, &cancel, &pending);
+                // Counted until here, or until the closure unwinds.
+                drop(live);
             })
             .ok()
             .map(|_detached| Self {
@@ -1235,7 +1264,7 @@ fn ws_thread(
         }
         // Counted before it is sent, so the drain's subtraction never runs
         // ahead of this addition.
-        pending.fetch_add(text.len(), Ordering::AcqRel);
+        pending.fetch_add(ws_cost(&text), Ordering::AcqRel);
         if result_tx
             .send(CommResult::WsState {
                 id,
@@ -1836,17 +1865,15 @@ mod tests {
         // Do not drain: let the socket thread run into the budget. Wait for
         // it rather than for a fixed time, so a loaded runner still reaches
         // the parked state the exact comparison below depends on.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while host.ws_pending.load(Ordering::Acquire) <= WS_INBOUND_BUDGET {
-            assert!(Instant::now() < deadline, "the budget was never reached");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_until("the budget was never reached", || {
+            host.ws_pending.load(Ordering::Acquire) > WS_INBOUND_BUDGET
+        });
         // Parked: give a read that would wrongly continue past the budget
         // the time to show up before measuring.
         std::thread::sleep(Duration::from_millis(200));
         let held = host.ws_pending.load(Ordering::Acquire);
         assert!(
-            held <= WS_INBOUND_BUDGET + 64 * 1024,
+            held <= WS_INBOUND_BUDGET + 64 * 1024 + WS_MESSAGE_COST,
             "{held} bytes undrained: the budget is {WS_INBOUND_BUDGET}"
         );
         assert!(held > 0, "the socket was read at all");
@@ -1857,7 +1884,7 @@ mod tests {
             .filter_map(|r| match r {
                 CommResult::WsState {
                     message: Some(m), ..
-                } => Some(m.len()),
+                } => Some(ws_cost(m)),
                 _ => None,
             })
             .sum();
@@ -1867,11 +1894,102 @@ mod tests {
         // back per message, this raced: a read resumed mid-drain was popped
         // too, one 64 KiB chunk over.
         assert_eq!(first, held);
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(
-            host.ws_pending.load(Ordering::Acquire) > 0,
-            "reading resumed"
+        wait_until("reading did not resume", || {
+            host.ws_pending.load(Ordering::Acquire) > 0
+        });
+    }
+
+    /// `T-FRONTEND-WS-BUDGET-FOLLOWUPS`: messages without text are held to the budget
+    /// too. Each used to add nothing to it, so a server could fill the results' queue
+    /// with them for as long as nobody drained it.
+    #[test]
+    fn empty_messages_are_held_to_the_inbound_budget() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let offered = 4 * WS_INBOUND_BUDGET / WS_MESSAGE_COST;
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            for _ in 0..offered {
+                if ws
+                    .send(tungstenite::Message::Text(String::new().into()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let host = ScriptHost::with_allowlist(vec!["127.0.0.1".into()]);
+        host.submit(CommCmd::WsOpen {
+            id: 1,
+            url: format!("ws://127.0.0.1:{port}/"),
+        })
+        .unwrap();
+        wait_until("the budget was never reached", || {
+            host.ws_pending.load(Ordering::Acquire) > WS_INBOUND_BUDGET
+        });
+        // Parked: give reads that would wrongly go on the time to show up.
+        std::thread::sleep(Duration::from_millis(200));
+        let messages = |results: Vec<CommResult>| {
+            let with_text = |r: &&CommResult| {
+                matches!(
+                    r,
+                    CommResult::WsState {
+                        message: Some(_),
+                        ..
+                    }
+                )
+            };
+            results.iter().filter(with_text).count()
+        };
+        assert_eq!(
+            messages(host.drain_results()),
+            WS_INBOUND_BUDGET / WS_MESSAGE_COST + 1
         );
+        wait_until("reading did not resume", || {
+            host.ws_pending.load(Ordering::Acquire) > 0
+        });
+    }
+
+    /// `T-FRONTEND-WS-BUDGET-FOLLOWUPS`: a second `ws_open` replaces the first, but a
+    /// socket that is still connecting or closing keeps its thread for up to ten
+    /// seconds each, so a script that opened one every frame collected threads.
+    /// The server here never answers the handshake.
+    #[test]
+    fn sockets_that_have_not_ended_are_limited() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let host = ScriptHost::with_allowlist(vec!["127.0.0.1".into()]);
+        for id in 0..=WS_MAX_SOCKETS as u64 {
+            host.submit(CommCmd::WsOpen {
+                id,
+                url: format!("ws://127.0.0.1:{port}/"),
+            })
+            .unwrap();
+        }
+        let mut seen = Vec::new();
+        assert!(wait_for(&host, &mut seen, |r| matches!(
+            r,
+            CommResult::WsState { open: false, .. }
+        )));
+        // The last one is refused, at once, and nothing else has ended.
+        assert!(
+            matches!(
+                seen[..],
+                [CommResult::WsState { id, open: false, .. }] if id == WS_MAX_SOCKETS as u64
+            ),
+            "{seen:?}"
+        );
+        drop(listener);
+    }
+
+    /// Wait for `done`, up to ten seconds.
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// A close requested while the inbound budget is full still completes
