@@ -106,6 +106,10 @@ number of ways to lose a save or a setting are closed.
   cartridge whose header lacks the mark can be given them on Android and iOS
   (Settings, "Four screens (this game)") and in RetroArch (the core option
   `rustynes_mirroring`), as on the desktop since v3.8.0.
+- **Phones: the late 2A03's repeated sample fetch and the MMC5A** (mapper 5) can be
+  switched on in the Android and iOS settings, as on the desktop and in RetroArch. Both
+  are off by default, and a movie or a netplay session keeps its own choice
+  (`T-MOBILE-CHIP-REVISIONS`, #845).
 - **Lua:** `tastudio:ongreenzoneinvalidated` and `tastudio:onbranchload` are called.
   They were documented and never were (`T-LUA-TAS-EVENTS`, #841).
 - **The performance log has columns for races**, the History Viewer and the race
@@ -254,6 +258,11 @@ number of ways to lose a save or a setting are closed.
 - **Recordings with standard settings carry their proof of authenticity again.** A
   reset, a power cycle or a loaded state inside one removes it, and RustyNES says so
   when you save (#841).
+- **The call stack holds** for a function with more than 240 bytes on the stack and for a
+  stack that wraps, so stepping out of it or over it stops where it should
+  (`T-DAP-STACK-DEPTH`). A 6502 breakpoint removed while a Lua script is stopped no
+  longer stops the machine once more (`T-DAP-DEFERRED-BP-RACE`), and the VRC7 row says so
+  when a build has no VRC7 sound (`T-VRC7-FOLLOWUPS`) (#845).
 - A video recording stays in step with its sound after rewind, fast-forward and a
   breakpoint. Without an audio device, sound no longer piles up in memory (#834).
 - A running Lua script and the debugger's windows no longer switch off each other's
@@ -265,6 +274,10 @@ number of ways to lose a save or a setting are closed.
 - **A Game Genie code changed during netplay changed the game on one side only.** The
   change now waits until netplay, a movie or TAStudio ends, on the desktop and on
   phones (#839).
+- **A player who is refused is told why.** Joining a two-player host with another
+  version, game or settings ended in a ten-second wait and a time-out. Both players now
+  see the reason, and for another version both emulation epochs. Versions from v3.0.0 on
+  show it too when they join a v3.8.2 host (#845).
 - Corrections are no longer added to the rewind history or heard twice (#835).
 - Watching through the relay is smooth, and jumping ahead no longer plays the sound of
   what was skipped (#841).
@@ -296,6 +309,18 @@ number of ways to lose a save or a setting are closed.
 #### Phones (#838)
 
 - iOS: a log message holding a file address could crash the app.
+
+#### Picture filter, music files, scripts and the Vs. System (#845)
+
+- **PAL and Dendy under the composite filter:** the colours no longer flicker between two
+  alignments. Only the filter's picture changes (`T-PAL-FILTER-PHASE`).
+- **The NSF ripper** keeps its place in the call trace when a sound routine reserves
+  stack space across the end of the stack page (`T-NSFRIP-TXS-RESERVE`).
+- **A WebSocket server can no longer fill memory with empty messages** sent to a script,
+  and a script can have at most eight sockets connecting, open or closing at once
+  (`T-FRONTEND-WS-BUDGET-FOLLOWUPS`).
+- **Vs. DualSystem:** a save state whose record of the shared memory's owner is damaged is
+  refused instead of loaded (`T-VS-RAM-FOLLOWUPS`).
 
 ### Security
 
@@ -385,8 +410,9 @@ not by playing.
 - **"Find my character" often finds nobody or somebody else**; it asks for that reason.
   Racing is on the desktop only, and the ghost is not drawn under the Bisqwit NTSC
   filter, shaders that read the console's colour numbers, or HD packs.
-- **A netplay joiner from another epoch** ends at its time-out without the reason; only
-  the host names it. A challenge made from a save state may not open in a later version.
+- **An older host stays silent.** A v3.8.2 player who joins a host on v3.8.1 or earlier
+  ends at a time-out, because only the host's version can answer. A challenge made from a
+  save state may not open in a later version; the refusal now names both epochs.
 - **An HD pack that names a tile by its contents** can miss it in a game that switches
   CHR banks inside a frame (`T-HDPACK-CONTENT-AT-FETCH`), and after a loaded state up to
   16 pixels of the top line are original for one picture (`T-HDPACK-RESTORE-PREFETCH`).
@@ -395,8 +421,7 @@ not by playing.
 - **Not tried by a person:** the phone apps on a device, and the web version's
   movie-saving messages and Settings note in a browser.
 - **Carried:** NSF2's timer interrupt and non-returning INIT; the Disk System's faster
-  envelopes; the DAP debugger's deep-stack case (`T-DAP-STACK-DEPTH`); the EPSM items of
-  v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
+  envelopes; the EPSM items of v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
 - **MiSTer:** KI-1 stays. A battery save in progress is cut short when a game is started
   before MiSTer's "Saving..." message has gone.
 
@@ -416,6 +441,7 @@ not by playing.
 - #840 (race rules, starts and controls: sprints S1 and S2)
 - #841 (controls that do what they say; HD-pack and EPSM cost)
 - #844 (the online race service refuses runs that declare help)
+- #845 (carried tickets: netplay reasons, debugger, NSF ripper, Vs. states, phones)
 
 ## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
 
