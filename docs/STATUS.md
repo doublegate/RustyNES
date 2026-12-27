@@ -1977,7 +1977,7 @@ starting another game while "Saving..." shows).
 | Gates in those totals run apart from the main run | 13 per build | none, and none skipped |
 | Mutants | 456, all caught | **550 rows in 17 tables, all caught** |
 | Disk System saves with the real BIOS | 16 runs on 15 disks, 0 failed | **16 runs on 15 disks, 0 failed**, in each of the two simulated memory configurations; of the shipped builds only the headline one runs disks |
-| Golden reproduction (`VERIFY=1`) | 339 of 339 stems, 1,583 artifacts | **345 of 345 stems, 1,613 artifacts**, at `be74e1b6`, the head of the epoch 15 branch then |
+| Golden reproduction (`VERIFY=1`) | 339 of 339 stems, 1,583 artifacts | **345 of 345 stems, 1,613 artifacts**, of this emulator's epoch 15; the sibling's pin is the v3.8.2 release commit |
 | Bitstreams | BUILD_DATE 261222: headline seed 1, +0.259 / +0.107 ns, 27,815 ALMs, 197 M10K, 52 DSP, md5 `99edaf2f…`; Lite seed 1, +0.326 / +0.102 ns, 24,334 ALMs, 476 M10K, 37 DSP, md5 `2f0e3bee…` | BUILD_DATE 261226, each compiled twice to the same bytes: headline seed 8, +0.327 / +0.116 ns, 28,481 ALMs, 197 M10K, 52 DSP, md5 `60d72f16…`; Lite seed 10, +0.279 / +0.117 ns, 24,274 ALMs, 476 M10K, 37 DSP, md5 `d4d2ee21…` |
 
 Update this table at each sibling release from the sibling's README, not from

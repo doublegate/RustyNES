@@ -193,8 +193,9 @@ none of the first three has changed since v3.8.0: `B9721255` off the die, `62B9C
 **Verification at v3.8.2:** ladders 412 passed, 0 failed, 2 expected failures on the
 die and 510, 0, 7 off it, no gate skipped, `fds-bios-save` among them with 16 runs on 15
 disks. All 550 rows of the 17 mutant tables are caught; three needed a change of the bench
-or the table first, none of the core. `VERIFY=1` against this repository at `be74e1b6`, the
-head of the epoch 15 branch then, reproduced all 345 stems, 1,613 artifacts, byte for byte.
+or the table first, none of the core. `VERIFY=1` against this repository's
+epoch 15 reproduced all 345 stems, 1,613 artifacts, byte for byte. The sibling's pin is the
+v3.8.2 release commit.
 Two of v3.8.1's 339 stems moved: `frame140mississippi221` (the sprite at x = 255, where the
 core had been right) and `mapper69s5btimed349` (the 5B's timing and noise). Both had been
 expected failures and are ordinary gates now.

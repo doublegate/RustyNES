@@ -410,12 +410,23 @@ Each follows a page of the NESdev wiki, and all are part of the epoch rise.
 
 ### Performance
 
-Instructions counted, not times: the machine was busy.
+Measured against v3.8.1 on one idle desktop (`docs/performance.md`, "v3.8.2 release").
+Where a row counts instructions, it says so.
+
+- **Ghost races:** 60 frames a second in every race, also beside 20 busy processes, where
+  v3.8.1 fell to 54 with up to 48 time drops and 18 gaps in the sound. v3.8.2 had no time
+  drop and at most one gap. Under that load the sound still broke off two or three times in
+  plain play, in both versions.
+- **Plain play in the desktop program** took 9.1 ms of processor time a frame, against 9.9.
+  An ordinary game costs the core 7 to 9% fewer instructions; a game with an HD pack loaded
+  7 to 8% more, in the core alone (#831).
+- **The RetroArch core** takes 0.4 to 2.4% more time a frame. Its instructions grow by 0.1
+  to 0.5%, all of it from the corrections of epoch 15 (#843), and by 0.9% on the Sunsoft 5B.
 
 - **HD-pack bookkeeping runs only with a pack loaded or the Builder recording.** It ran
   for every pixel of every frame, about 11% of a frame's time in a measurement before
   the change (#831).
-- A picture of an HD pack takes 70% fewer instructions in a synthetic full-screen test,
+- A picture of an HD pack takes 70% fewer instructions to draw in a synthetic full-screen test,
   and is drawn once for each frame of the game and not at every refresh of the display
   (#841).
 - A frame of an EPSM game takes 18.6% fewer, one of a Namco 163 test ROM 2.5%, with the
@@ -503,8 +514,8 @@ not by playing.
   M10K, 37 DSP, md5 `d4d2ee21e508ff04690000309adf3229`.
 - **Ladders:** 412 passed, 0 failed, 2 expected failures on the die (Lite), and 510, 0 and 7
   off it, no gate skipped; v3.8.1 had 399 / 0 / 4 and 497 / 0 / 9. All 550 rows of the 17
-  mutant tables are caught. `VERIFY=1` reproduced 345 golden stems, 1,613 artifacts, byte for
-  byte, at this repository's `be74e1b6`. Two of v3.8.1's 339 stems moved, both for faults of
+  mutant tables are caught. The core is held to 345 golden stems, 1,613 artifacts, of this
+  repository's epoch 15, and `VERIFY=1` made them again byte for byte. Two of v3.8.1's 339 stems moved, both for faults of
   this emulator that the epoch rise corrects, and six are new.
 - NSFe and the NSF2 features, more of the Vs. System and the EPSM are not built; they move
   to a later release.
