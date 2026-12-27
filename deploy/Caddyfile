@@ -5,8 +5,7 @@
 #   - proxies WebSocket upgrades to the plain-ws signaling relay so browsers can
 #     connect at wss://<DOMAIN>/;
 #   - proxies https://<DOMAIN>/ra/* to the casual-only RA auth proxy (ADR 0015),
-#     stripping the /ra prefix so the rcheevos request path reaches upstream RA
-#     verbatim. `RA_PROXY_BASE` in web/cheevos/ra_glue.js points at
+#     stripping the /ra prefix. `RA_PROXY_BASE` in web/cheevos/ra_glue.js points at
 #     https://<DOMAIN>/ra.
 # The {$DOMAIN} placeholder is substituted from the compose `DOMAIN` env var
 # (defaults to localhost, which uses Caddy's internal self-signed CA for a local
@@ -15,7 +14,7 @@
 {$DOMAIN} {
 	# Browser RetroAchievements auth proxy (ADR 0015). `handle_path` strips the
 	# `/ra` prefix, so a request to https://<DOMAIN>/ra/dorequest.php arrives at
-	# the proxy as /dorequest.php and is forwarded verbatim to upstream RA with
+	# the proxy as /dorequest.php and is sent to the same path of upstream RA with
 	# the identity User-Agent injected. The proxy itself answers the CORS
 	# preflight + refuses hardcore, so Caddy just forwards.
 	handle_path /ra/* {

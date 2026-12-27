@@ -530,6 +530,10 @@ jobs:
         run: python3 -B scripts/perf/test_race_bench.py
       - name: coverage runner tests
         run: python3 -B scripts/ci/test_coverage.py
+      # v3.8.2 (`T-RA-PROXY-PATH`): the example RetroAchievements proxy reaches one
+      # address of its upstream and no other. Local servers only.
+      - name: example RetroAchievements proxy
+        run: python3 -B scripts/cheevos/test_auth_proxy_stub.py
       # v3.8.2 (`T-WEB-BENCH-FOLLOWUPS`): the arithmetic, the probes and the result
       # endpoint of the web benchmarks. Nothing ran these tests before. ~15 s; no
       # browser.

@@ -84,6 +84,7 @@ gate citation-scan python3 -I scripts/provenance/citation_scan.py --check
 # The tools' own tests that ci.yml's lint job runs; no build, about a minute together.
 gate web-perf-tools-test python3 -B scripts/perf/test_web_perf_tools.py
 gate coverage-test python3 -B scripts/ci/test_coverage.py
+gate ra-proxy-test python3 -B scripts/cheevos/test_auth_proxy_stub.py
 gate bench-gate-selftest bash scripts/bench_relative_check-selftest.sh
 gate merge-ready-selftest bash scripts/ci/pr-merge-ready-selftest.sh
 gate fmt cargo fmt --all --check

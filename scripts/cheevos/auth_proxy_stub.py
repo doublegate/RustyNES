@@ -7,6 +7,10 @@ reference implementation of the auth-proxy contract documented in
 `User-Agent` problem: it injects the RA identity header server-side on every
 forwarded rcheevos request, so the browser frontend can be identified by RA.
 
+It answers `POST /dorequest.php` alone, the one address rcheevos calls, and sends it
+to that address of the configured upstream and nowhere else: nothing of the request's
+own target goes into the upstream URL, and a redirect is passed back, not followed.
+
 This is a STUB for local development + as a deployable starting point. Production
 hosting (TLS, a real domain, hardened CORS, rate limiting) is the maintainer's
 step. It deliberately enforces casual-only: it never forwards a hardcore award.
@@ -41,6 +45,7 @@ at this proxy's public origin (e.g. https://cheevos.example.com/ra).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import urllib.error
@@ -51,6 +56,18 @@ try:  # Python 3.11+ has tomllib in the stdlib.
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None
+
+
+RA_PATH = "/dorequest.php"
+MAX_BODY = 64 * 1024  # as the hosted proxy, services/hosted/src/ra.ts
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args) -> None:
+        return None  # urllib raises the answer as an HTTPError then
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _env_bool(value: str) -> bool:
@@ -137,45 +154,57 @@ def make_handler(cfg: Config):
             self._cors(self.headers.get("Origin"))
             self.end_headers()
 
+        def _refuse(self, status: int, message: str) -> None:
+            self.send_response(status)
+            self._cors(self.headers.get("Origin"))
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": message}).encode())
+
         def do_POST(self) -> None:  # noqa: N802 (http.server API)
             origin = self.headers.get("Origin")
-            length = int(self.headers.get("Content-Length", "0"))
+            # The target is compared, never used: it is whatever a client wrote, and
+            # `.evil.example/x` or `@evil.example/x` after the upstream's name is
+            # another host.
+            path, mark, _ = self.path.partition("?")
+            if path != RA_PATH:
+                return self._refuse(404, f"only {RA_PATH} is served")
+            if mark:
+                return self._refuse(400, "parameters belong in the body")
+            text = self.headers.get("Content-Length", "0").strip()
+            if not (text.isascii() and text.isdigit()):
+                return self._refuse(400, "bad Content-Length")
+            if len(text) > 9 or int(text) > MAX_BODY:
+                return self._refuse(413, "body too large")
+            length = int(text)
             body = self.rfile.read(length) if length else b""
 
             # Casual-only: refuse anything that asks for a hardcore award. This is
             # the proxy layer of the three-layer casual enforcement (ADR 0015).
             if cfg.enforce_casual_only and (b"h=1" in body or b'"hardcore":1' in body):
-                self.send_response(403)
-                self._cors(origin)
-                self.end_headers()
-                self.wfile.write(b'{"error":"hardcore is not available in the browser"}')
-                return
+                return self._refuse(403, "hardcore is not available in the browser")
 
             # Forward to RA with the identifying User-Agent injected server-side.
-            # The path after the proxy origin is forwarded verbatim to upstream.
-            url = cfg.upstream + self.path
             req = urllib.request.Request(
-                url, data=body, method="POST",
+                cfg.upstream + RA_PATH, data=body, method="POST",
                 headers={
                     "User-Agent": cfg.user_agent,
                     "Content-Type": self.headers.get("Content-Type", "application/x-www-form-urlencoded"),
                 },
             )
             try:
-                with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (trusted upstream)
+                with _OPENER.open(req, timeout=30) as resp:  # noqa: S310 (trusted upstream)
                     payload = resp.read()
                     status = resp.status
             except urllib.error.HTTPError as exc:
-                # Forward upstream HTTP errors (e.g. 401 for bad credentials)
-                # with their real status + body instead of masking as a 502.
+                # Forward upstream HTTP errors (e.g. 401 for bad credentials) and
+                # redirects with their real status + body instead of masking as a 502.
                 payload = exc.read()
                 status = exc.code
             except Exception as exc:  # noqa: BLE001 (report any transport failure)
-                self.send_response(502)
-                self._cors(origin)
-                self.end_headers()
-                self.wfile.write(f'{{"error":"upstream: {exc}"}}'.encode())
-                return
+                # The operator gets the reason; the client may be anybody.
+                print(f"upstream request failed: {exc!r}", file=sys.stderr, flush=True)
+                return self._refuse(502, "RetroAchievements could not be reached")
 
             self.send_response(status)
             self._cors(origin)
