@@ -575,7 +575,9 @@ has run it.
 - [ ] **S7**: the re-pin, `VERIFY=1`, both ladders, every mutant, the seed rule. At
       #107's head seed 1 closes both builds and misses the bar on-die by 0.079 ns of
       setup, so a sweep is needed.
-- [ ] **New features before the v3.9.0 freeze**: none was taken; a decision.
+- [ ] **New features** (NSFe and NSF2, the Vs. boards, gun and protection, the EPSM, the
+      hazard check through the RTL): moved to a later release (maintainer, 2026-12-26).
+      v3.9.0's freeze has to say where they go.
 - [ ] Left from S6.18: `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
       `T-MISTER-DIVIDERS`; and `T-MISTER-SYNC-COLUMN`.
 

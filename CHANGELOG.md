@@ -69,7 +69,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
-## [3.8.2] - DATE-FILL - "CODENAME-FILL" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, EPOCH-FILL, and THEME-MISTER-FILL)
+## [3.8.2] - DATE-FILL - "Fairlead" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, EPOCH-FILL, and THEME-MISTER-FILL)
 
 **In brief.** A release about promises. It began with a report that ghost racing was
 slow and showed a wrong ghost, and went on to an audit of both projects by two
@@ -151,6 +151,11 @@ number of ways to lose a save or a setting are closed.
 - **A challenge file says which machine it is for.** A copy of the game made for
   another region or board is refused with the reason. v3.8.1 cannot open these files
   (#840).
+- **The online race service refuses a run made with help** that the other racers did
+  not have: Game Genie codes, a CPU overclock or extra scanlines
+  (`T-RACE-ONLINE-BOARD`, #844). It says what to switch off. RustyNES refuses the same
+  three for its own challenges. The service reads what a run says of itself and cannot
+  replay it, so a listed time is still a claim until **Check** has replayed it.
 - **The web version offers what it can do** (#841). Volume and Mute work. Run-Ahead
   and the settings for display pacing, sample rate and audio latency, which had no
   effect in a browser, are gone, and every Settings tab says that a page keeps no
@@ -408,6 +413,7 @@ not by playing.
 - #839 (hardcore needs a login)
 - #840 (race rules, starts and controls: sprints S1 and S2)
 - #841 (controls that do what they say; HD-pack and EPSM cost)
+- #844 (the online race service refuses runs that declare help)
 
 ## [3.8.1] - 2026-12-23 - "Whetstone" (a remediation release: the web demo draws in Chrome, a slightly faster core with the same output, the handbook on Zensical with zoomable figures, figures that follow the page theme, and the MiSTer core's known defects of v3.8.0 fixed in two rebuilt bitstreams)
 
