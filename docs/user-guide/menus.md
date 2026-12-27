@@ -256,9 +256,10 @@ brightness.
   the end of the **Video** tab, in a build that has the recorder (`av-record`, part
   of the `full` build). Until v3.8.2 neither could be reached from the menus.
 
-The Video / Audio / Emulation tabs each have a **Reset to Defaults** button
-(two-click confirm) that restores that section's settings to their defaults and
-re-applies them live.
+The Video / Audio / Emulation tabs each end with a button (two-click confirm) that
+restores one section's settings to their defaults and re-applies them live. It names the
+section: **Reset graphics to Defaults**, **Reset audio to Defaults**, **Reset
+latency/rewind to Defaults**. The recorder's options and the FDS BIOS are not among them.
 
 Changes to the theme, pixel-aspect, FPS, volume/mute, per-channel mutes,
 overscan, and deadzone apply live; the rest note where a restart is needed.

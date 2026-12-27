@@ -1041,6 +1041,18 @@ mod tests {
         assert!(e.expect_err("old format").contains("format = 2"));
     }
 
+    /// A character that is always at one place of the screen, the world going by behind it:
+    /// neither coordinate is read anywhere.
+    #[test]
+    fn a_character_may_stand_still_on_the_screen() {
+        let body = "[[player]]\nx = { offset = 120 }\ny = { offset = 90 }\ncertain = [[1, 0]]\n";
+        let map = map2(body).expect("valid");
+        let place = |f: fn(&Part) -> player::Axis| f(&map.parts()[0]).offset;
+        assert_eq!((place(|p| p.x), place(|p| p.y)), (120, 90));
+        let again = GhostMap::parse(&map.clone().into_found().to_toml().expect("ours"));
+        assert_eq!(again.expect("valid").parts(), map.parts());
+    }
+
     /// What is written is what is read back, whatever is in it.
     #[test]
     fn a_found_map_is_written_and_read_back() {
@@ -1117,7 +1129,6 @@ mod tests {
             (good.repeat(9), "1 to 8"),
             (format!("{good}[sprites]\nslots = [1]\n"), "either"),
             (String::new(), "either"),
-            (part("x = {}\ny = {}\n", SURE), "needs `ram`"),
             (
                 part("x = { ram = [1] }\ny = { world = true }\n", SURE),
                 "player.y",

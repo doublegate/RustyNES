@@ -214,31 +214,38 @@ pub fn save_file_with_fallback(
     let mime = accept_mime.to_owned();
     let data = bytes;
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(e) = save_via_fs_access(&name, &desc, &ext, &mime, &data).await {
-            log(&format!("File System Access save failed/cancelled: {e:?}"));
-            // What the picker rejects with when it is closed without a choice.
-            let name = js_sys::Reflect::get(&e, &JsValue::from_str("name")).ok();
-            done(if name.is_some_and(|n| n == "AbortError") {
-                SaveOutcome::Cancelled
-            } else {
-                SaveOutcome::Failed
-            });
-        } else {
-            log(&format!("saved {name} ({} bytes) to disk", data.len()));
-            done(SaveOutcome::Saved);
-        }
+        done(
+            match save_via_fs_access(&name, &desc, &ext, &mime, &data).await {
+                Ok(true) => {
+                    log(&format!("saved {name} ({} bytes) to disk", data.len()));
+                    SaveOutcome::Saved
+                }
+                Ok(false) => {
+                    log(&format!(
+                        "File System Access: {name} was not saved, cancelled"
+                    ));
+                    SaveOutcome::Cancelled
+                }
+                Err(e) => {
+                    log(&format!("File System Access save failed: {e:?}"));
+                    SaveOutcome::Failed
+                }
+            },
+        );
     });
 }
 
 /// Async core of [`save_file_with_fallback`]: invoke the FS Access API entirely
-/// through dynamic reflection so no `web-sys` unstable binding is needed.
+/// through dynamic reflection so no `web-sys` unstable binding is needed. `false`: the
+/// player closed the dialog. Only the dialog can be cancelled; the writing after it can
+/// also end in an `AbortError` (the browser's own check refused the file), and has failed.
 async fn save_via_fs_access(
     suggested_name: &str,
     description: &str,
     accept_ext: &str,
     accept_mime: &str,
     bytes: &[u8],
-) -> Result<(), JsValue> {
+) -> Result<bool, JsValue> {
     use js_sys::{Array, Function, Object, Promise, Reflect};
     use wasm_bindgen_futures::JsFuture;
 
@@ -271,7 +278,17 @@ async fn save_via_fs_access(
     let picker: Function = Reflect::get(&window, &JsValue::from_str("showSaveFilePicker"))?
         .dyn_into()
         .map_err(|_| JsValue::from_str("showSaveFilePicker not a function"))?;
-    let handle = JsFuture::from(Promise::resolve(&picker.call1(&window, &opts)?)).await?;
+    let handle = match JsFuture::from(Promise::resolve(&picker.call1(&window, &opts)?)).await {
+        Ok(handle) => handle,
+        Err(e) => {
+            let name = Reflect::get(&e, &JsValue::from_str("name"));
+            return if name.is_ok_and(|n| n == "AbortError") {
+                Ok(false)
+            } else {
+                Err(e)
+            };
+        }
+    };
 
     // writable = await handle.createWritable()
     let create_writable: Function = Reflect::get(&handle, &JsValue::from_str("createWritable"))?
@@ -295,7 +312,7 @@ async fn save_via_fs_access(
         .map_err(|_| JsValue::from_str("close not a function"))?;
     JsFuture::from(Promise::resolve(&close.call0(&writable)?)).await?;
 
-    Ok(())
+    Ok(true)
 }
 
 /// Click a hidden `<input type="file">` by element id.

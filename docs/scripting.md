@@ -469,7 +469,7 @@ mutate state. **The desktop does not ask them yet**, so nothing they return is d
 | `tastudio:onqueryitemicon(fn)` | `fn(frame, column)` returns an icon key, or `nil`. |
 | `tastudio:clearIconCache()` | Ask the host to drop its cached cell icons. |
 | `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is called when an edit, a merge, a branch load or a project load makes a cached state stale. `firstFrame` is the frame after the edit: from there on, states are run again. Several edits at once are one call, with the earliest. |
-| `tastudio:onbranchload(fn)` | `fn(index)` is called for each branch loaded, by the player or a script, with the number `tastudio:getbranches()` gives it. |
+| `tastudio:onbranchload(fn)` | `fn(index)` is called for each branch loaded, by the player or a script, with the number `tastudio:getbranches()` gives it by then. A branch removed before the call is not told. |
 
 Both are called when the window is next redrawn, also while the game is paused, after the
 script's own callbacks and the `tastudio` commands they queued: a branch a frame callback

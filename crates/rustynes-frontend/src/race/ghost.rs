@@ -279,7 +279,8 @@ struct Work {
 impl Work {
     /// Bits of the log's number; of the count, a second's worth of frames many times
     /// over; and of the longest, 16 seconds. The sum has the other 26, over a minute.
-    /// What does not fit stays at the most there is.
+    /// What does not fit stays at the most there is; of more frames than can be counted the
+    /// first ones are, so that the mean is one.
     const LOG: u32 = 4;
     const COUNT: u32 = 10;
     const LONGEST: u32 = 24;
@@ -331,7 +332,12 @@ impl Work {
                 if now != log {
                     return spent;
                 }
-                Self::pack([log, count + 1, longest.max(took), sum.saturating_add(took)])
+                let longest = longest.max(took);
+                if count == Self::most(Self::COUNT) {
+                    // There is no room to count it, and its time alone would raise the mean.
+                    return Self::pack([log, count, longest, sum]);
+                }
+                Self::pack([log, count + 1, longest, sum.saturating_add(took)])
             });
     }
 
@@ -1012,6 +1018,21 @@ mod tests {
             assert!(begun.elapsed().as_secs() < 60, "it never ends");
             std::thread::yield_now();
         }
+    }
+
+    /// More frames between two rows than can be counted: the mean is of those that were.
+    #[test]
+    fn a_count_that_is_full_leaves_the_mean_alone() {
+        let work = Work::default();
+        work.set(true);
+        let log = work.log().expect("on");
+        for _ in 0..3000 {
+            work.add(log, Duration::from_micros(500));
+        }
+        work.add(log, Duration::from_micros(900));
+        let [_, count, longest, sum] = Work::unpack(work.spent.load(Ordering::Relaxed));
+        assert_eq!((count, sum / count), (Work::most(Work::COUNT), 500));
+        assert_eq!(longest, 900, "and the longest is of all");
     }
 
     /// The ghost's thread reads no clock unless a performance log is written; what was

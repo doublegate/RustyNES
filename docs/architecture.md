@@ -237,6 +237,8 @@ The core is single-threaded and owned by one host thread at a time.
   replays a recording on a `rustynes-find` thread (`race/find.rs`) with one to three
   helper threads, each with a console of its own. None of them holds the emulator lock
   or can reach the running game, and the answer does not depend on which is done first.
+  "Mark my character" plays the recording and works out the clicks on such a thread too,
+  with no helpers.
 - **Audio.** cpal's callback runs on its own thread and reads a lock-free
   single-producer, single-consumer ring the emulation thread fills; it never
   takes the emulator lock.

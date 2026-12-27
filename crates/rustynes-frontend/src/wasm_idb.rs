@@ -468,17 +468,17 @@ pub fn push_state_notice(ok: bool, text: String) {
     });
 }
 
-/// v3.8.2 — queue any other outcome for the status line. Its time starts now, however long
-/// ago the message was made.
+/// v3.8.2 — queue any other outcome for the status line.
 pub fn push_status(message: StatusMessage) {
-    let message = StatusMessage::new(message.text, message.color, message.duration);
     STATE_NOTICES.with(|q| q.borrow_mut().push(message));
 }
 
-/// v2.9.9 (NF-19) — take the save-state outcomes queued since the last call.
+/// v2.9.9 (NF-19) — take the save-state outcomes queued since the last call, to be shown
+/// now: a page that was in the background has not shown them, however long they waited.
 #[must_use]
 pub fn take_state_notices() -> Vec<StatusMessage> {
-    STATE_NOTICES.with(|q| core::mem::take(&mut *q.borrow_mut()))
+    let waiting = STATE_NOTICES.with(|q| core::mem::take(&mut *q.borrow_mut()));
+    waiting.into_iter().map(StatusMessage::from_now).collect()
 }
 
 #[cfg(test)]

@@ -600,7 +600,10 @@ rollback` cannot return to a version before `v2`, because that deploy created th
 
 **It does not verify runs.** It has no ROM. It checks the `.rnm` header (ROM,
 epoch, frame count, a power-on start) and the length, and says `"verified": false`
-on every board. The client replays a run on the player's own ROM before it calls
+on every board. A run that declares Game Genie codes, a CPU overclock or extra
+scanlines is answered 400 `not-stock` (v3.8.2): a race is run on the stock console.
+That reads what the run says of itself, so a file edited to hide its help still gets a
+place, until somebody replays it and it does not reach the goal. The client replays a run on the player's own ROM before it calls
 it checked.
 
 **Nothing is authenticated**, so a display name can be anyone's and a listed time
@@ -644,8 +647,9 @@ address could vouch for their own.
 | `CHALLENGE_MAX_STORED_MIB` | 256 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
 | `BOARD_BYTES` | 4 MiB | Runs stored per board; past it room is made as for a full board | `bounds the bytes of one board ...` |
 | `CHALLENGE_HIDDEN` | empty | Result ids to delete, comma-separated: an offensive name, a false time | `removes a result the operator names ...` |
-| `MAX_MOVIE` | 216,929 B | One run; the body is read only up to it, and must end exactly where its own lengths say (options at most 4 KiB, input events at most 32 KiB) | `refuses an oversized run ...`, `refuses a body that is not a run ...` |
+| `MAX_MOVIE` | 216,929 B | One run; the body is read only up to it, and must end exactly where its own lengths say (options 32 B to 4 KiB, input events at most 32 KiB) | `refuses an oversized run ...`, `refuses a body that is not a run ...` |
 | `MOVIE_FORMAT` | 10 | The one movie format taken. An older one (v3.7.6 and before) is answered 400 `old-version`, "recorded by an older version of RustyNES": a challenge is played on the current version, and the other players could not check the run. **A release that raises `MOVIE_FORMAT_VERSION` must raise this and be deployed with it** | `says that a run in an older file format ...` |
+| Options | stock | No Game Genie code, no CPU overclock, no extra scanlines. Their places in the options are those of `MOVIE_FORMAT` 10, and `test/vectors/declared.json`, written by RustyNES's own tests, holds them to it | `refuses a run that declares codes ...` |
 | `MAX_RACE_BODY` | 1 KiB | A new race's JSON | `refuses a malformed race` |
 | `MAX_LIMIT_FRAMES` | 36,000 | The longest run a board takes (ten minutes) | the same |
 | `BOARD_SIZE` | 50 | Results kept per board; a slower run is refused before it is counted | `keeps the best of a board ...` |

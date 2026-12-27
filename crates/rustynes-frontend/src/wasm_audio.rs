@@ -100,6 +100,8 @@ struct State {
     /// v3.8.2 — samples the worklet dropped because its own ring was full, as it
     /// reported them. Until then these were lost without being counted.
     worklet_dropped: u64,
+    /// v3.8.2 — how often the worklet's ring was cleared ([`clear_ring`]).
+    worklet_clears: u32,
     mode: Mode,
 }
 
@@ -115,6 +117,7 @@ impl State {
             overruns: 0,
             gain: 1.0,
             worklet_dropped: 0,
+            worklet_clears: 0,
             mode: Mode::Uninit,
         }
     }
@@ -234,10 +237,10 @@ fn attach_worklet_node(ctx: &AudioContext) -> bool {
     let Ok(node) = web_sys::AudioWorkletNode::new(base, "nes-audio") else {
         return false;
     };
-    // The worklet posts back `Float64Array[occupancy, underruns, dropped]`.
+    // The worklet posts back `Float64Array[occupancy, underruns, dropped, clear]`.
     let on_msg = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
         if let Ok(arr) = ev.data().dyn_into::<js_sys::Float64Array>()
-            && arr.length() >= 3
+            && arr.length() >= 4
         {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let occ = arr.get_index(0) as usize;
@@ -245,16 +248,23 @@ fn attach_worklet_node(ctx: &AudioContext) -> bool {
             let und = arr.get_index(1) as u64;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let dropped = arr.get_index(2) as u64;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let clears = arr.get_index(3) as u32;
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
+                // Of the last game: on its way when the ring was cleared.
+                if clears != s.worklet_clears {
+                    return;
+                }
                 s.occupancy = occ;
                 s.underruns = und;
                 s.worklet_dropped = dropped;
             });
         }
     });
-    if let Ok(p) = node.port() {
-        p.set_onmessage(Some(on_msg.as_ref().unchecked_ref()));
+    match node.port() {
+        Ok(p) => p.set_onmessage(Some(on_msg.as_ref().unchecked_ref())),
+        Err(e) => log(&format!("audio: no reports from the worklet: {e:?}")),
     }
     on_msg.forget();
 
@@ -426,12 +436,18 @@ fn push_to_staging(batch: &[f32]) {
 /// the new game posts is thrown away with it.
 pub fn clear_ring() {
     STAGING.with(|ring| ring.borrow_mut().clear());
-    WORKLET.with(|w| {
-        if let Some(port) = w.borrow().as_ref().and_then(|node| node.port().ok())
-            && let Err(e) = port.post_message(&JsValue::from_str("clear"))
-        {
-            crate::wasm_io::log(&format!("audio: the ring was not cleared: {e:?}"));
+    // Numbered, so that a report from before it is known for one. Counted only if it
+    // went out: the worklet's reports carry the last number it got.
+    let clears = STATE.with(|s| s.borrow().worklet_clears) + 1;
+    let cleared = WORKLET.with(|w| {
+        let sent = w.borrow().as_ref().map(|node| {
+            node.port()
+                .and_then(|port| port.post_message(&JsValue::from(clears)))
+        });
+        if let Some(Err(e)) = &sent {
+            log(&format!("audio: the ring was not cleared: {e:?}"));
         }
+        matches!(sent, Some(Ok(())))
     });
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -439,6 +455,9 @@ pub fn clear_ring() {
         s.underruns = 0;
         s.overruns = 0;
         s.worklet_dropped = 0;
+        if cleared {
+            s.worklet_clears = clears;
+        }
         if s.drc.is_some() {
             s.drc = Some(HermiteResampler::new());
         }

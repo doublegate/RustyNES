@@ -318,7 +318,11 @@ fn reset_to_defaults_button(ui: &mut egui::Ui, armed: &mut bool, section: &str) 
             *armed = false;
             return true;
         }
-    } else if ui.button(crate::t!(SetResetToDefaults)).clicked() {
+    } else if ui
+        // Not all that is on the tab: its section alone.
+        .button(crate::tf!(SetResetToDefaults, section))
+        .clicked()
+    {
         *armed = true;
     }
     false
@@ -365,24 +369,10 @@ pub fn tab_section(
 ) {
     use crate::ui_shell::SettingsTab;
     match tab {
-        SettingsTab::Video => {
-            video_section(ui, state, config);
-            #[cfg(all(feature = "av-record", not(target_arch = "wasm32")))]
-            {
-                ui.add_space(8.0);
-                recording_section(ui, config);
-            }
-        }
+        SettingsTab::Video => video_section(ui, state, config),
         SettingsTab::Shaders => shader_stack_section(ui, state, config),
         SettingsTab::Audio => audio_section(ui, state, config),
-        SettingsTab::Emulation => {
-            advanced_section(ui, state, config);
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                ui.add_space(8.0);
-                fds_section(ui, state, config);
-            }
-        }
+        SettingsTab::Emulation => advanced_section(ui, state, config),
         SettingsTab::Input => {}
     }
 }
@@ -393,7 +383,7 @@ pub fn tab_section(
 /// a file input).
 #[cfg(not(target_arch = "wasm32"))]
 fn fds_section(ui: &mut egui::Ui, state: &SettingsPanelState, config: &Config) {
-    egui::CollapsingHeader::new("Famicom Disk System (FDS BIOS)").show(ui, |ui| {
+    egui::CollapsingHeader::new(crate::t!(SetFdsHeader)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("disksys.rom:");
             let cur = config.fds.bios_path.as_ref().map_or_else(
@@ -685,6 +675,12 @@ pub fn video_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
     // supersede it. The actual file dialog runs in the app after the egui pass
     // (it must not block the render / hold the emu lock here). Presentation-only.
     palette_section(ui, state, config);
+
+    #[cfg(all(feature = "av-record", not(target_arch = "wasm32")))]
+    {
+        ui.add_space(8.0);
+        recording_section(ui, config);
+    }
 
     ui.add_space(4.0);
     // v1.0.0 — reset the Graphics section to its defaults (guarded by a
@@ -1904,7 +1900,7 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
             }
         }
 
-        // v1.7.0 H3 — per-context master volumes (master / game / menu). All
+        // v1.7.0 H3 — per-context master volumes (master / game). All
         // default to 1.0 (no-op → byte-identical).
         ui.add_space(6.0);
         ui.label(crate::t!(SetContextVolume));
@@ -1925,7 +1921,6 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
             };
             if vol_slider(ui, &mut config.audio.master_volume, crate::t!(SetMaster))
                 || vol_slider(ui, &mut config.audio.volume_game, crate::t!(SetGame))
-                || vol_slider(ui, &mut config.audio.volume_menu, crate::t!(SetMenu))
             {
                 state.apply.audio_gain = true;
                 save_config(config);
@@ -2198,6 +2193,12 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
 
     ui.add_space(8.0);
     enhancements_section(ui, state, config);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        ui.add_space(8.0);
+        fds_section(ui, state, config);
+    }
 
     ui.add_space(4.0);
     // v1.0.0 — reset run-ahead + rewind to defaults; re-arm the rewind ring.
@@ -2474,20 +2475,31 @@ mod tests {
     fn every_group_of_settings_is_on_a_tab() {
         use crate::ui_shell::SettingsTab;
         let ctx = egui::Context::default();
-        let on = |tab, group: &str| {
+        // Where it is, above the button that ends the tab, if it is there.
+        let on = |tab, group: &str, section: &str| {
             let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
-            find_text(&ctx, screen(vec![]), group, |ui| {
-                tab_section(ui, &mut state, &mut cfg, tab);
-            })
-            .is_some()
+            let mut at = |text: &str| {
+                find_text(&ctx, screen(vec![]), text, |ui| {
+                    tab_section(ui, &mut state, &mut cfg, tab);
+                })
+            };
+            // It says what it resets, which is not the group.
+            let reset = at(&crate::tf!(SetResetToDefaults, section)).expect("every tab has one");
+            at(group).map(|group| group.bottom() < reset.top())
         };
-        let recorder = on(SettingsTab::Video, crate::t!(SetRecordingHeader));
-        assert_eq!(
-            recorder,
-            cfg!(feature = "av-record"),
-            "with the recorder only"
+        let recorder = on(
+            SettingsTab::Video,
+            crate::t!(SetRecordingHeader),
+            crate::t!(SetSectionGraphics),
         );
-        assert!(on(SettingsTab::Emulation, "Famicom Disk System (FDS BIOS)"));
+        // With the recorder only.
+        assert_eq!(recorder, cfg!(feature = "av-record").then_some(true));
+        let disk = on(
+            SettingsTab::Emulation,
+            crate::t!(SetFdsHeader),
+            crate::t!(SetSectionLatencyRewind),
+        );
+        assert_eq!(disk, Some(true));
     }
 
     /// v3.7.5 — the audio page offers the rhythm ROM, unset by default.
