@@ -276,34 +276,32 @@ impl Part {
 ///
 /// There is no room for it.
 pub fn add(parts: &mut Vec<Part>, part: &Part) -> Result<(), String> {
-    let full = || Err("this game's ghost map is full; remove it and start again".to_string());
-    if part.kinds.len() > MAX_KINDS {
-        return full();
+    let mut with = parts.clone();
+    join(&mut with, part);
+    if with.len() > MAX_PARTS || with.iter().any(|p| p.kinds.len() > MAX_KINDS) {
+        return Err("this game's ghost map is full; remove it and start again".to_string());
     }
-    if let Some(same) = parts.iter_mut().find(|p| p.is_at(part)) {
-        let mut kinds = same.kinds.clone();
-        for (&kind, &mark) in &part.kinds {
-            let known = kinds.entry(kind).or_insert(mark);
-            *known = mark.max(*known);
-        }
-        if kinds.len() > MAX_KINDS {
-            return full();
-        }
-        same.kinds = kinds;
-        return Ok(());
-    }
-    if parts.len() >= MAX_PARTS {
-        return full();
-    }
-    parts.push(part.clone());
+    *parts = with;
     Ok(())
+}
+
+/// [`add`], also where a map has no room for it: to see what the two would draw.
+pub(super) fn join(parts: &mut Vec<Part>, part: &Part) {
+    let Some(same) = parts.iter_mut().find(|p| p.is_at(part)) else {
+        parts.push(part.clone());
+        return;
+    };
+    for (&kind, &mark) in &part.kinds {
+        let known = same.kinds.entry(kind).or_insert(mark);
+        *known = mark.max(*known);
+    }
 }
 
 /// Applies a rule's parts to one frame after another.
 #[derive(Clone, Debug, Default)]
 pub struct Follower {
     /// For each part, the last frame it held in and the place it had there.
-    last: [Option<(usize, (i32, i32))>; MAX_PARTS],
+    last: Vec<Option<(usize, (i32, i32))>>,
 }
 
 impl Follower {
@@ -323,9 +321,10 @@ impl Follower {
     ) -> u64 {
         // With no one scroll there is no playfield: another screen, or none.
         let Some(camera) = camera else {
-            self.last = [None; MAX_PARTS];
+            self.last.clear();
             return 0;
         };
+        self.last.resize(parts.len(), None);
         // How long ago a frame was, as far as that is a blink.
         let ago = |f: usize| frame.checked_sub(f).filter(|frames| *frames <= BLINK);
         let mut hits: Vec<u64> = Vec::new();

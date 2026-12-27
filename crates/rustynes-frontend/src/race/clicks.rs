@@ -252,6 +252,12 @@ impl Marking {
         true
     }
 
+    /// Whether [`Self::ask_more`] has a frame to ask about.
+    #[must_use]
+    pub fn can_ask_more(&self) -> bool {
+        self.more < MORE && self.another().is_some()
+    }
+
     /// Ask about one more frame of any kind: the player says that what was found is not
     /// them. False if there is none.
     pub fn ask_more(&mut self) -> bool {
@@ -451,16 +457,13 @@ pub fn solve(marking: &Marking, known: &[Part], stop: &dyn Fn() -> bool) -> Opti
     // What the map had stays if the two together still explain every answer.
     let mut parts = known.to_vec();
     let has_room = player::add(&mut parts, &best.part).is_ok();
+    if !has_room {
+        // Two parts that see somebody at different places draw nobody. So whether they go
+        // together is asked of what would draw them, with the part there is no room for.
+        player::join(&mut parts, &best.part);
+    }
     let both = (!known.is_empty())
-        .then(|| {
-            let mut marks = search::marks(&played.play, &parts);
-            if !has_room {
-                // What it would draw with the new part, which is not in it.
-                let new = best.marks.iter();
-                marks.iter_mut().zip(new).for_each(|(m, new)| *m |= new);
-            }
-            marks
-        })
+        .then(|| search::marks(&played.play, &parts))
         .filter(|m| Solver::new(played, marking.said.iter(), &copies, stop).explains(m));
     let replaces = both.is_none();
     if !has_room && !replaces {
@@ -1503,5 +1506,73 @@ pub(super) mod tests {
         // Once enough was asked it could not be asked about.
         marking.more = MORE;
         assert_eq!(solve(&marking, &[], &|| false), Some(Outcome::Nothing));
+    }
+
+    /// A full map with somebody else in it is contradicted by the clicks alone: where two
+    /// parts see somebody at different places a race draws nobody, and so not at the click.
+    #[test]
+    fn a_full_map_of_somebody_else_is_replaced() {
+        let mut p = two_ways();
+        for (shot, seen) in p.play.shots.iter_mut().zip(&mut p.seen) {
+            let mut ram = shot.ram.to_vec();
+            (ram[0x60], ram[0x61]) = (200, 200);
+            shot.ram = ram.into();
+            let slot = 5;
+            *seen |= 1 << slot;
+            shot.sprites.push(Sprite {
+                x: 200,
+                y: 200,
+                tile: 5,
+                attr: 0,
+                slot,
+            });
+        }
+        let p = Arc::new(p);
+        let marking = Marking {
+            said: [2, 8, 14, 20]
+                .map(|n| {
+                    let s = p.play.shots[n * 10].sprites[0];
+                    (n, Answer::Here(s.x + 8, s.y + 4))
+                })
+                .into(),
+            ..Marking::new(Arc::clone(&p)).expect("a frame")
+        };
+        let of = |known: &[Part]| solve(&marking, known, &|| false);
+        let enemy = Part {
+            x: search::axis((0x60, 0, false), 0),
+            y: search::axis((0x61, 0, false), 0),
+            kinds: [(
+                Kind {
+                    tile: 5,
+                    palette: 0,
+                },
+                Mark::Certain,
+            )]
+            .into(),
+        };
+        let max = player::MAX_PARTS as u16;
+        for parts in [1, max] {
+            let known: Vec<Part> = std::iter::once(enemy.clone())
+                .chain(nobody(parts - 1))
+                .collect();
+            let Some(Outcome::Found(s)) = of(&known) else {
+                panic!("{parts} parts: {:?}", of(&known))
+            };
+            assert!(s.replaces, "{parts} parts");
+        }
+        // The other way to have no room: the part for this place has all the kinds it can.
+        let Some(Outcome::Found(alone)) = of(&[]) else {
+            panic!("alone")
+        };
+        let many = (0..player::MAX_KINDS).map(|n| Kind {
+            tile: n as u8,
+            palette: 3 - (n / 256) as u8,
+        });
+        let known = Part {
+            kinds: many.map(|k| (k, Mark::Pose)).collect(),
+            ..alone.part
+        };
+        assert_eq!(known.kinds.len(), player::MAX_KINDS);
+        assert_eq!(of(&[known]), Some(Outcome::Full));
     }
 }

@@ -8084,10 +8084,6 @@ impl App {
                     }
                 }
                 self.script = Some(engine);
-                // What was edited before it ran is not its business.
-                if let Some(editor) = self.scripted_editor_mut() {
-                    editor.take_events();
-                }
                 // v1.7.0 "Forge" E1 — spawn the host-mediated IPC bridge that
                 // owns the `comm.*` connections (off the emu lock). The Lua
                 // sandbox never gets a socket; the host marshals plain values.

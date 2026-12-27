@@ -75,6 +75,8 @@ pub struct Marked {
     pub shown: u8,
     /// It takes the place of the answer the game has.
     pub replaces: bool,
+    /// Another frame can be asked about after a no.
+    pub more: bool,
 }
 
 impl FindView {
@@ -230,11 +232,11 @@ impl FindPanel {
                 ui.group(|ui| {
                     ui.set_max_width(room(ui));
                     ui.strong(if *saved {
-                        "Saved. Is this you too?"
+                        crate::t!(FindYouToo)
                     } else {
-                        "Is this you?"
+                        crate::t!(FindYou)
                     });
-                    ui.label("The ghost would show what is outlined in these frames.");
+                    ui.label(crate::t!(FindWouldShow));
                     if let Some(marked) = marked {
                         ui.label(crate::tf!(MarkShown, marked.shown));
                         if marked.replaces {
@@ -242,7 +244,7 @@ impl FindPanel {
                             ui.colored_label(color, crate::t!(MarkReplaces));
                         }
                     }
-                    let words = Words::of(*more, *saved, marked.is_some());
+                    let words = Words::of(*more, *saved, *marked);
                     // Under the pictures, except where they are a tall column that would
                     // push the answers out of sight.
                     let is_narrow = ui.available_width() < NARROW;
@@ -304,21 +306,31 @@ struct Words {
     leave: &'static str,
 }
 
-const ANOTHER: &str = "No, show another";
-
 impl Words {
-    fn of(more: bool, saved: bool, marked: bool) -> Self {
-        if marked {
+    fn of(more: bool, saved: bool, marked: Option<Marked>) -> Self {
+        if let Some(marked) = marked {
             return Self {
                 yes: crate::t!(RaceMapInstall),
-                no: crate::t!(MarkAnother),
+                no: if marked.more {
+                    crate::t!(MarkAnother)
+                } else {
+                    crate::t!(FindNo)
+                },
                 leave: crate::t!(ButtonCancel),
             };
         }
         Self {
-            yes: "Yes, that's me",
-            no: if more { ANOTHER } else { "No" },
-            leave: if saved { "Done" } else { "Cancel" },
+            yes: crate::t!(FindYes),
+            no: if more {
+                crate::t!(FindAnother)
+            } else {
+                crate::t!(FindNo)
+            },
+            leave: if saved {
+                crate::t!(FindDone)
+            } else {
+                crate::t!(ButtonCancel)
+            },
         }
     }
 }
@@ -331,7 +343,11 @@ fn answers(ui: &mut egui::Ui, words: &Words) -> Option<FindRequest> {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let widest = ui
         .painter()
-        .layout_no_wrap(ANOTHER.to_string(), font, egui::Color32::WHITE)
+        .layout_no_wrap(
+            crate::t!(FindAnother).to_string(),
+            font,
+            egui::Color32::WHITE,
+        )
         .size()
         .x
         + 2.0 * ui.spacing().button_padding.x;
@@ -547,6 +563,7 @@ mod tests {
         *marked = Some(Marked {
             shown: 41,
             replaces: true,
+            more: true,
         });
         let t = text(&view);
         for want in [
@@ -557,6 +574,16 @@ mod tests {
         ] {
             assert!(t.contains(want), "{want:?} not in {t}");
         }
+        // The button promises a frame only when there is one.
+        let FindView::Asking {
+            marked: Some(marked),
+            ..
+        } = &mut view
+        else {
+            unreachable!()
+        };
+        marked.more = false;
+        assert!(!text(&view).contains(crate::t!(MarkAnother)));
         let t = text(&FindView::OwnMap);
         assert!(t.contains(crate::t!(RaceMapRemove)), "{t}");
         assert!(text(&offer(None, false)).contains(crate::t!(MarkStart)));

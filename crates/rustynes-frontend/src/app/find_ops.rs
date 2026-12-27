@@ -269,7 +269,7 @@ impl RaceUi {
             return "";
         }
         self.find.mark = None;
-        crate::t!(MarkNothing)
+        crate::t!(MarkRefused)
     }
 
     /// Take what the player says to the frame on show. Returns what is left to do or to
@@ -278,7 +278,10 @@ impl RaceUi {
         let Some(mark) = &mut self.find.mark else {
             return Marks::Ask;
         };
-        // While something is worked out no frame is on show.
+        // While the result is asked about, or something is worked out, no frame is on show.
+        if self.find.asking.is_some() {
+            return Marks::Ask;
+        }
         let (Some(marking), None) = (&mut mark.marking, &mark.work) else {
             return Marks::Ask;
         };
@@ -330,6 +333,7 @@ impl RaceUi {
         let mark = self.find.mark.as_mut()?;
         mark.work = None;
         let marking = mark.marking.as_mut()?;
+        let more = marking.can_ask_more();
         let (again, note) = match outcome {
             Ok(Outcome::Found(found)) => {
                 let candidate = Candidate {
@@ -342,6 +346,7 @@ impl RaceUi {
                     asking.marked = Some(Marked {
                         shown: found.shown,
                         replaces: found.replaces,
+                        more,
                     });
                 }
                 return Some(crate::t!(MarkResult).to_string());
@@ -1292,12 +1297,13 @@ mod tests {
             asking.marked = Some(Marked {
                 shown: 90,
                 replaces,
+                more: true,
             });
             Some(asking)
         };
         ui.find.asking = from_clicks(false);
         // With no marking under it there is no frame left to ask about.
-        assert_eq!(ui.find_no().as_deref(), Some(crate::t!(MarkNothing)));
+        assert_eq!(ui.find_no().as_deref(), Some(crate::t!(MarkRefused)));
         assert!(ui.find.asking.is_none());
         ui.find.asking = from_clicks(true);
         ui.find.refused = vec![part(0x40, 1)];
@@ -1382,5 +1388,43 @@ mod tests {
             2,
             "beside the new one, which it does not contradict"
         );
+    }
+
+    /// While the result is asked about no frame is on show, and an answer to one changes
+    /// nothing. And the result says whether a no has another frame to go on with.
+    #[test]
+    fn a_result_is_not_a_frame_and_says_if_there_is_another() {
+        let (_dir, mut app) = recorded();
+        mark(&mut app, MarkRequest::Start);
+        until(&mut app, |v| matches!(v, FindView::Marking(_)));
+        let found = || {
+            Ok(Outcome::Found(clicks::Solution {
+                part: part(0x40, 1),
+                pictures: Vec::new(),
+                shown: 50,
+                replaces: false,
+            }))
+        };
+        let ui = &mut app.race_ui;
+        let more = |ui: &RaceUi| {
+            ui.find
+                .asking
+                .as_ref()
+                .and_then(|a| a.marked)
+                .map(|m| m.more)
+        };
+        ui.mark_solved(found()).expect("said");
+        assert_eq!(more(ui), Some(true));
+        assert!(matches!(ui.mark_answer(MarkRequest::Skip), Marks::Ask));
+        let marking = |ui: &mut RaceUi| ui.find.mark.as_mut().and_then(|m| m.marking.take());
+        let mut asked = marking(ui).expect("still there");
+        assert!(asked.said().is_empty(), "the frame was not on show");
+        // As many as there may be.
+        while asked.ask_about(1) {}
+        ui.find.mark.as_mut().expect("still there").marking = Some(asked);
+        ui.mark_solved(found()).expect("said");
+        assert_eq!(more(ui), Some(false));
+        assert_eq!(ui.find_no().as_deref(), Some(crate::t!(MarkRefused)));
+        assert!(ui.find.mark.is_none());
     }
 }

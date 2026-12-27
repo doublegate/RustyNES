@@ -560,6 +560,14 @@ catalog! {
     MarkDoubtful => "Your click in this frame does not go with the others. Click again, or skip it.", Some("Tu clic en este fotograma no concuerda con los demás. Haz clic otra vez o sáltalo.");
     MarkOneMore => "Then one more frame: click your character again.", Some("Entonces un fotograma más: haz clic otra vez en tu personaje.");
     MarkNothing => "Nothing in this game goes with all your clicks, so nothing was kept. Try a recording with more moving about, click the middle of the character, and mark one character only: not a vehicle, nor a map screen. Some games cannot be read this way.", Some("Nada en este juego concuerda con todos tus clics, así que no se guardó nada. Prueba con una grabación con más movimiento, haz clic en el centro del personaje y marca un solo personaje: ni un vehículo ni una pantalla de mapa. Algunos juegos no se pueden leer así.");
+    FindYou => "Is this you?", Some("¿Eres tú?");
+    FindYouToo => "Saved. Is this you too?", Some("Guardado. ¿También eres tú?");
+    FindWouldShow => "The ghost would show what is outlined in these frames.", Some("El fantasma mostraría lo que está marcado en estos fotogramas.");
+    FindYes => "Yes, that's me", Some("Sí, soy yo");
+    FindAnother => "No, show another", Some("No, mostrar otro");
+    FindNo => "No", Some("No");
+    FindDone => "Done", Some("Listo");
+    MarkRefused => "Nothing was kept, and there is no other frame to ask about. You can mark your character again, best in a longer recording.", Some("No se guardó nada y no queda otro fotograma por preguntar. Puedes marcar otra vez a tu personaje, mejor en una grabación más larga.");
     MarkFull => "Your clicks lead to one character, but this game's ghost map has no room for another, so nothing was changed. To start the map again, take your answers back with That's not me and mark again.", Some("Tus clics llevan a un personaje, pero en el mapa de fantasma de este juego no cabe otro, así que no se cambió nada. Para empezar el mapa de nuevo, retira tus respuestas con That's not me y vuelve a marcar.");
     MarkNoFrames => "There are not enough frames with your character in this recording. Record a longer run and try again.", Some("No hay suficientes fotogramas con tu personaje en esta grabación. Graba una partida más larga e inténtalo de nuevo.");
     MarkMapChanged => "The answer saved for this game has changed meanwhile, so your clicks are worked out again.", Some("La respuesta guardada para este juego ha cambiado entretanto, así que tus clics se vuelven a evaluar.");
