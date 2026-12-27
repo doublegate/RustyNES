@@ -211,7 +211,7 @@ deterministic frame-hash visual smoke (no input) in
 | `AccuracyCoin/sub-tests/frame-counter-irq.nes` | derived from `AccuracyCoin.asm` (suite 13 / test 2 — `TEST_FrameCounterIRQ`) | NROM (0) | derivative of Chris Siebert | MIT (inherits) |
 | `AccuracyCoin/sub-tests/apu-reg-activation.nes` | derived from `AccuracyCoin.asm` (suite 13 / test 6 — `TEST_APURegActivation`) | NROM (0) | derivative of Chris Siebert | MIT (inherits) |
 
-The sub-test ROMs under `AccuracyCoin/sub-tests/` (33 in total; the four
+The sub-test ROMs under `AccuracyCoin/sub-tests/` (34 in total; the four
 with dedicated Rust regression tests are tabulated above, and the rest follow
 the identical build + MIT-inheritance pattern) are derivative
 works produced by patching the upstream `AccuracyCoin.asm` source to
@@ -227,8 +227,8 @@ RustyNES (verified via `crates/rustynes-test-harness/src/bin/
 validate_sub_test_rom.rs`), unblocking the Session-22 Mesen2 wall-time
 oracle blocker for the v1.0.0-final Phase 3 / Phase 4 work.
 
-Source URL: <https://github.com/100thCoin/AccuracyCoin> (main branch,
-fetched 2026-05-10). Upstream `LICENSE` file is the MIT License
+Source URL: <https://github.com/100thCoin/AccuracyCoin>, commit `a4807f1`
+(taken 2026-12-10 for v3.7.3). The `LICENSE` file of that commit is the MIT License
 (<!-- REUSE-IgnoreStart -->"Copyright (c) 2025 Chris Siebert"<!-- REUSE-IgnoreEnd -->); the full text is vendored
 alongside the .nes file.
 
@@ -237,7 +237,14 @@ AccuracyCoin is a single-NROM-cartridge battery of NES accuracy tests. The ROM i
 plus hex error codes) with no `$6000` status protocol. The integration test in
 `crates/rustynes-test-harness/tests/accuracycoin.rs` decodes the per-test result
 state from RAM and asserts the measured pass rate, which RustyNES holds at
-**146/146 (100.00%)** at upstream `f5f41dc2` (see `docs/STATUS.md`).
+**147/147 (100.00%)** at upstream `a4807f1` (see `docs/STATUS.md`).
+
+**Kept at `a4807f1` (maintainer, 2026-12-26).** Upstream changed its licence on
+2026-12-24 (commit `8fcf360a`) to one named MITNC-1.0. RustyNES keeps the copy it has,
+which came under the MIT License with the notice above, and takes nothing newer: no ROM,
+no source and no test derived from a later commit. The sub-test ROMs, the mirror ROM and
+`SOURCE_CATALOG.tsv` are built from the same MIT source. `docs/STATUS.md` therefore counts
+against `a4807f1`, and a later upstream may hold tests that RustyNES has not been run on.
 
 ## "full palette" ROMs
 

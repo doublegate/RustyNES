@@ -345,6 +345,8 @@ Instructions counted, not times: the machine was busy.
 - `scripts/ci/pr-review-round.sh` lists everything a review round has left open, and
   `pr-thread-answer.sh` answers one thread.
 - `run_gates.sh` also builds the fuzz targets (#841).
+- AccuracyCoin stays at upstream commit `a4807f1`, under the MIT License it came with, and
+  is not re-synced: upstream has changed its licence since (`tests/roms/LICENSES.md`).
 
 ### The MiSTer core (`RustyNES_MiSTer`)
 

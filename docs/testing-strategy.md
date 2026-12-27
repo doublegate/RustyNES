@@ -75,7 +75,7 @@ The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` 
 | TASVideos / extended (C1) | `dpcmletterbox` (DMC-IRQ raster split, visual smoke) | Frame-hash sentinel; committable corpus only — see below |
 | Mapper coverage | `holy_mapperel`, `holy_diver_battery_test`; `vrc24test` → in-tree VRC2/4 unit tests + `m22` baseline (T-71-005) | Pass for implemented mappers |
 | Input | standard-controller strobe/read tests (T-71-004); DMC-conflict (`dmc_dma_during_read4`, `read_joy3`); the devices' unit and bus tests (`docs/input-devices.md`, `compatibility.md`) | Standard-pad path strict; the DMC conflict strict; the other devices pinned by unit tests (no public test ROM drives them) |
-| Accuracy battery | `AccuracyCoin` (single ROM) | **147/147** at upstream `a4807f1` since v3.7.3 (the v1.0 target was ≥ 90%); `docs/STATUS.md` |
+| Accuracy battery | `AccuracyCoin` (single ROM) | **147/147** at upstream `a4807f1` since v3.7.3 (the v1.0 target was ≥ 90%); `docs/STATUS.md`. The copy stays at that commit and is not re-synced (`tests/roms/LICENSES.md`) |
 | Battery save (v1.7.0 F1) | `battery_save.rs` (synthetic battery-backed NROM) | `$6000` PRG-RAM round-trips through `snapshot`/`restore`; restore is bit-identical |
 | Sub-v2.0 accuracy audit (v1.7.0 F2) | `f2_accuracy_audit.rs` | F2(a) length halt/reload race (`blargg_apu_2005/10`,`11`) strict; F2(b) DMC load even/odd defer (`dmc_tests/latency` audio sig + `sprdma_and_dmc_dma` strict) |
 | Extra-scanlines overclock (v1.7.0 F3) | `extra_scanlines.rs` | Byte-identical at `0`; first-frame image-invariant; CPU-cycle growth in band; deterministic |
