@@ -649,6 +649,8 @@ fn a_damaged_owner_list_is_refused() {
         let cycle =
             |n: usize| u64::from_le_bytes(state[at + 9 * n..at + 9 * n + 8].try_into().unwrap());
         assert!(cycle(0) > cycle(1), "fixture: main wrote its port twice");
+        let now = dual.main().cycle();
+        assert!(cycle(0) <= now);
         let mut padded = state.clone();
         padded.resize(state.len() + 64, 0);
         for good in [&state, &padded] {
@@ -666,6 +668,12 @@ fn a_damaged_owner_list_is_refused() {
             damaged("the newest level is not the port's", &|b| b[at + 8] ^= 1),
             damaged("a cycle later than the one after it", &|b| {
                 b[at + 9..at + 17].copy_from_slice(&(cycle(0) + 1).to_le_bytes());
+            }),
+            damaged("a write that has not happened yet", &|b| {
+                b[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+            }),
+            damaged("a write in the next cycle", &|b| {
+                b[at..at + 8].copy_from_slice(&(now + 1).to_le_bytes());
             }),
             damaged("bytes after the list", &|b| b.extend([0, 0, 1])),
         ];

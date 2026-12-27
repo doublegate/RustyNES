@@ -564,6 +564,9 @@ fn worker_loop(
                 // close (and reports `open = false` under ITS id) while the new
                 // one connects on a thread of its own, so the worker never
                 // waits on either handshake.
+                // So it is also when the new one is refused below or cannot connect:
+                // `ws_send` names no socket, and what the script sends next is meant
+                // for the new server, never for the old one.
                 if let Some(old) = ws.take() {
                     old.close();
                 }

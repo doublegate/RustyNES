@@ -5052,7 +5052,8 @@ impl SystemBus {
     fn vs_ram_answers(&self) -> bool {
         match &self.vs_ram {
             VsRamSite::Shared(owner) => owner.has_access(self.cycle, self.vs_is_sub),
-            VsRamSite::Board | VsRamSite::Bus(_) | VsRamSite::Elsewhere => true,
+            VsRamSite::Board | VsRamSite::Bus(_) => true,
+            VsRamSite::Elsewhere => false,
         }
     }
 

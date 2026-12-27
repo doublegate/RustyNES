@@ -587,7 +587,9 @@ already uses), and the script still never holds the socket:
   more than its text, so empty ones are held back too (v3.8.2). At most eight
   sockets may be connecting, open or closing at once: one that a second `ws_open`
   replaced counts until its handshake or its close is over, and past eight
-  `ws_open` answers `open=false` (v3.8.2). Outbound (since v3.7.6), at
+  `ws_open` answers `open=false` (v3.8.2). The socket that was open is closed in that case
+  too: `ws_send` names no socket, and what a script sends after a `ws_open` is not meant
+  for the server before it. Outbound (since v3.7.6), at
   most 1,024 messages and 4 MiB of text wait for the socket, also while it is
   still connecting. When either is reached `ws_send` drops the new message:
   the socket stays open, the messages already waiting go out in order, and

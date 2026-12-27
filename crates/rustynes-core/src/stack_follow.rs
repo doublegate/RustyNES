@@ -87,8 +87,11 @@ impl StackFollower {
         }
     }
 
-    /// Follow one step. `idle`: no call is open on the caller's shadow stack.
-    pub fn step(&mut self, step: StackStep, idle: bool) {
+    /// Follow one step. `open` is the depth at which the innermost call on the
+    /// caller's shadow stack began to run, its return address pushed; `None` when no
+    /// call is open.
+    pub fn step(&mut self, step: StackStep, open: Option<i32>) {
+        let idle = open.is_none();
         let (before, after) = step.s;
         if step.interrupt {
             self.sp += i32::from(after.wrapping_sub(before).cast_signed());
@@ -101,10 +104,12 @@ impl StackFollower {
                 self.x = Some(self.sp);
             }
             0x9A if step.x == after => self.sp = self.loaded(after, idle, self.x),
-            0x9B | 0xBB => self.sp = self.loaded(after, idle, None),
+            // Only if `S` moved: the opcode may have been read from another bank than
+            // the one it ran in.
+            0x9B | 0xBB if before != after => self.sp = self.loaded(after, idle, None),
             _ => self.sp += i32::from(after.wrapping_sub(before).cast_signed()),
         }
-        self.follow_registers(step);
+        self.follow_registers(step, open);
     }
 
     /// Where a load of `S` with `s` goes (the module docs' list).
@@ -132,7 +137,7 @@ impl StackFollower {
 
     /// Keep [`Self::x`] and [`Self::a`] while the instruction leaves them a place on
     /// the stack, and forget them where it does not.
-    fn follow_registers(&mut self, step: StackStep) {
+    fn follow_registers(&mut self, step: StackStep, open: Option<i32>) {
         let (x, a) = (self.x, self.a);
         match step.opcode {
             0xE8 => self.x = x.map(|p| p + 1), // INX
@@ -145,13 +150,26 @@ impl StackFollower {
         }
         self.a = match step.opcode {
             0x8A => x, // TXA
-            // SBC takes space, however much of it.
-            0xE1 | 0xE5 | 0xE9 | 0xED | 0xF1 | 0xF5 | 0xF9 | 0xFD => {
+            // SBC takes space, however much of it. `$EB` is the unofficial one.
+            0xE1 | 0xE5 | 0xE9 | 0xEB | 0xED | 0xF1 | 0xF5 | 0xF9 | 0xFD => {
                 a.map(|p| p - i32::from(step.a.0.wrapping_sub(step.a.1)))
             }
-            // ADC gives it back, or takes it by adding a negative number.
+            // ADC gives it back, or takes it by adding a negative number, and the byte
+            // does not say which: 200 more is 56 less. A routine can give back what it
+            // took and no more, so it ends no higher than it began, just below its own
+            // return address. A sum that fits under that is space given back; one that
+            // does not is the nearer of the two, and is above it only where the
+            // routine drops its return address.
             0x61 | 0x65 | 0x69 | 0x6D | 0x71 | 0x75 | 0x79 | 0x7D => {
-                a.map(|p| p + i32::from(step.a.1.wrapping_sub(step.a.0).cast_signed()))
+                let more = i32::from(step.a.1.wrapping_sub(step.a.0));
+                let top = open.or_else(|| self.home.map(i32::from)).unwrap_or(0xFF);
+                a.map(|p| {
+                    if more < 0x80 || p + more <= top {
+                        p + more
+                    } else {
+                        p + more - 0x100
+                    }
+                })
             }
             // What leaves A alone: the flags, the stores, PHA and PHP, INX, DEX,
             // INY, DEY, TAX, TAY, TSX, TXS, NOP.
@@ -194,6 +212,8 @@ mod tests {
         a: u8,
         x: u8,
         s: u8,
+        /// Where the routine that runs here began.
+        open: i32,
         f: StackFollower,
     }
 
@@ -201,7 +221,13 @@ mod tests {
         fn at(s: u8) -> Self {
             let mut f = StackFollower::new(0xFF);
             f.sp = i32::from(s);
-            Self { a: 0, x: 0, s, f }
+            Self {
+                a: 0,
+                x: 0,
+                s,
+                open: i32::from(s),
+                f,
+            }
         }
 
         fn run(&mut self, code: &[(u8, u8)]) -> i32 {
@@ -229,7 +255,7 @@ mod tests {
                     a: (a, self.a),
                     x,
                 };
-                self.f.step(step, false);
+                self.f.step(step, Some(self.open));
                 assert_eq!(self.f.sp().rem_euclid(256), i32::from(self.s));
             }
             self.f.sp()
@@ -258,6 +284,36 @@ mod tests {
         assert_eq!(
             Cpu::at(2).run(&[TSX, TXA, (0x38, 0), (0xE9, 200), TAX, TXS]),
             -198
+        );
+    }
+
+    /// Every amount from every place, taken and given back by a routine: it ends where
+    /// it began, and in between it is that much deeper. Where nothing wraps, that is
+    /// `S` itself, as the ripper has always had it.
+    #[test]
+    fn every_reservation_is_given_back() {
+        for s in 0..=255u8 {
+            for n in 0..=255u8 {
+                let deep = i32::from(s) - i32::from(n);
+                let taken = [TSX, TXA, (0x38, 0), (0xE9, n), TAX, TXS];
+                let given = [TSX, TXA, (0x18, 0), (0x69, n), TAX, TXS];
+                let mut c = Cpu::at(s);
+                assert_eq!(c.run(&taken), deep, "{s:02X} - {n}");
+                if s >= n {
+                    assert_eq!(c.f.sp(), i32::from(c.s), "no wrap, no correction");
+                }
+                assert_eq!(c.run(&given), i32::from(s), "{s:02X} - {n} + {n}");
+                // Up to half a page may also be taken by adding a negative number.
+                if (1..=128).contains(&n) {
+                    let taken = [TSX, TXA, (0x18, 0), (0x69, n.wrapping_neg()), TAX, TXS];
+                    assert_eq!(c.run(&taken), deep, "{s:02X} + -{n}");
+                }
+            }
+        }
+        // Two bytes above the entry: the routine drops its own return address.
+        assert_eq!(
+            Cpu::at(0x40).run(&[TSX, TXA, (0x18, 0), (0x69, 2), TAX, TXS]),
+            0x42
         );
     }
 

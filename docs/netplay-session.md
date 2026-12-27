@@ -301,6 +301,9 @@ completed on it. The answer uses the magic and length of the `Sync` it answers, 
 peer ignores a protocol newer than its own. Versions v3.0.0 and later therefore show both
 epochs on both screens; v2.9.9 and earlier have no epoch and still end at their time-out.
 A listening host has adopted no address at that point, which is why it used to be silent.
+The mesh host goes on gathering after a refusal, and an answer is a `Sync` too, so two such
+hosts could answer each other without end. It therefore answers an address eight times at
+most, and 64 addresses (`mesh_net::tests::two_refusing_hosts_fall_silent`).
 
 ### 2.5 Gates
 

@@ -233,7 +233,8 @@ impl Tracer {
                 a: (a_before, nes.cpu().a),
                 x,
             },
-            self.stack.is_empty(),
+            // A call begins to run with its return address pushed.
+            self.stack.last().map(|&(_, before)| before - 2),
         );
 
         // Pop every call the stack pointer has climbed back past.
@@ -1349,6 +1350,40 @@ mod tests {
             let depths: Vec<(u16, usize)> =
                 t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
             assert_eq!(depths[..2], [(0x4000, depth), (0x4002, 0)]);
+        }
+    }
+
+    /// A routine that takes 150 bytes with `SBC` and gives them back with `ADC` is
+    /// still running in between and has returned afterwards, with and without the wrap.
+    #[test]
+    fn a_large_reservation_is_given_back() {
+        for s in [0xF0u8, 0x20] {
+            #[rustfmt::skip]
+            let code = [
+                0xA2, s, 0x9A,          // C000 LDX #s / TXS
+                0x20, 0x10, 0xC0,       // C003 JSR $C010
+                0x8D, 0x02, 0x40,       // C006 STA $4002
+                0x4C, 0x09, 0xC0,       // C009 JMP $C009
+                0xEA, 0xEA, 0xEA, 0xEA,
+                0xBA, 0x8A, 0x38, 0xE9, 150, 0xAA, 0x9A, // C010 S - 150
+                0x8D, 0x00, 0x40,       // C017 STA $4000
+                0xBA, 0x8A, 0x18, 0x69, 150, 0xAA, 0x9A, // C01A S + 150
+                0x8D, 0x01, 0x40,       // C021 STA $4001
+                0x60,                   // C024 RTS
+            ];
+            let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+            rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+            rom[16..16 + code.len()].copy_from_slice(&code);
+            rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+            let mut nes = Nes::from_rom(&rom).expect("loads");
+            let t = trace(&mut nes, 1);
+            let depths: Vec<(u16, usize)> =
+                t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+            assert_eq!(
+                depths[..3],
+                [(0x4000, 1), (0x4001, 1), (0x4002, 0)],
+                "S = {s:02X}"
+            );
         }
     }
 

@@ -622,7 +622,20 @@ impl VsDualSystem {
             }
         };
         restore(&mut self.main, main_block)?;
-        if let Err(e) = restore(&mut self.sub, sub_block) {
+        // A write main has not made yet (v3.8.2): no cabinet lists one. Until main got
+        // there it would be passed over for an older level, and then stay in front of
+        // the real writes. Only the restored console knows its cycle, so this one check
+        // comes after it, and is undone as a rejected sub block is.
+        let early = out1.is_some_and(|out1| out1[0].0 > self.main.bus().cycle());
+        let restored = if early {
+            Err(SnapshotError::SectionInvalid {
+                tag: "OUT1".into(),
+                reason: "it lists a write that has not happened yet".into(),
+            })
+        } else {
+            restore(&mut self.sub, sub_block)
+        };
+        if let Err(e) = restored {
             let rolled_back = self.main.restore_quiet(&main_backup);
             debug_assert!(
                 rolled_back.is_ok(),

@@ -631,8 +631,11 @@ impl Engine {
                 a: (a, a_after),
                 x,
             },
-            self.frames.is_empty(),
+            self.frames.last().map(|f| f.depth),
         );
+        // A call that returned within a run is over before the next instruction: the
+        // stack may be deeper again by the time the run stops.
+        self.prune();
     }
 
     fn exec_one(&mut self) {
@@ -1067,6 +1070,29 @@ mod tests {
         }
     }
 
+    /// An engine about to run `LDX #s` / `TXS` / `JSR $C010`, where `$C010` pushes `n`
+    /// bytes, stops at `$C016`, pulls them again and returns to a loop at `$C006`.
+    fn pushing(s: u8, n: u8) -> Engine {
+        let mut bytes = rom();
+        #[rustfmt::skip]
+        let code = [
+            0xA2, s, 0x9A,          // C000 LDX #s / TXS
+            0x20, 0x10, 0xC0,       // C003 JSR $C010
+            0x4C, 0x06, 0xC0,       // C006 JMP $C006
+            0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+            0xA0, n,                // C010 LDY #n
+            0x48, 0x88, 0xD0, 0xFC, // C012 PHA / DEY / BNE $C012
+            0xA0, n,                // C016 LDY #n
+            0x68, 0x88, 0xD0, 0xFC, // C018 PLA / DEY / BNE $C018
+            0x60,                   // C01C RTS
+        ];
+        bytes[16..16 + code.len()].copy_from_slice(&code);
+        let mut e = Engine::new(Nes::from_rom(&bytes).expect("rom"), None);
+        e.entries.insert(0xC010, vec![0]);
+        e.set_address_breakpoints(&[0xC016]).expect("armed");
+        e
+    }
+
     /// `T-DAP-STACK-DEPTH`: a function that pushes `n` bytes and pulls them again
     /// keeps its caller's frame while it is that deep, and returns to it. 250 bytes
     /// from `$FD` do not wrap, and used to be taken for a wrap; 100 bytes from `$20`
@@ -1074,23 +1100,7 @@ mod tests {
     #[test]
     fn a_deep_function_keeps_its_caller() {
         for (s, n) in [(0xFDu8, 250u8), (0x20, 100), (0x20, 5), (0xFD, 5)] {
-            let mut bytes = rom();
-            #[rustfmt::skip]
-            let code = [
-                0xA2, s, 0x9A,          // C000 LDX #s / TXS
-                0x20, 0x10, 0xC0,       // C003 JSR $C010
-                0x4C, 0x06, 0xC0,       // C006 JMP $C006
-                0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
-                0xA0, n,                // C010 LDY #n
-                0x48, 0x88, 0xD0, 0xFC, // C012 PHA / DEY / BNE $C012
-                0xA0, n,                // C016 LDY #n
-                0x68, 0x88, 0xD0, 0xFC, // C018 PLA / DEY / BNE $C018
-                0x60,                   // C01C RTS
-            ];
-            bytes[16..16 + code.len()].copy_from_slice(&code);
-            let mut e = Engine::new(Nes::from_rom(&bytes).expect("rom"), None);
-            e.entries.insert(0xC010, vec![0]);
-            e.set_address_breakpoints(&[0xC016]).expect("armed");
+            let mut e = pushing(s, n);
             let what = format!("{n} bytes from {s:02X}");
             assert_eq!(e.proceed(&mut ten_frames()), Stop::Breakpoint, "{what}");
             e.prune();
@@ -1104,6 +1114,83 @@ mod tests {
             e.prune();
             assert!(e.frames.is_empty(), "{what}: returned");
         }
+    }
+
+    /// The profiler and the stack follower read the same trace ring: the profiler
+    /// from its own cursor, leaving it as it is, and the follower after it. Neither
+    /// takes records from the other. 100 bytes pushed across the wrap in a
+    /// whole-frame run need every one of them.
+    #[cfg(feature = "guest-profiler")]
+    #[test]
+    fn the_profiler_and_the_follower_share_the_ring() {
+        let run = |profile: bool| {
+            let mut e = pushing(0x20, 100);
+            if profile {
+                e.profiler_start();
+            }
+            assert_eq!(e.proceed(&mut ten_frames()), Stop::Breakpoint);
+            let totals = e
+                .profiler_report()
+                .map(rustynes_core::profiler::GuestProfiler::totals);
+            (e.depth.sp(), e.frames.len(), totals)
+        };
+        let (depth, frames, none) = run(false);
+        assert_eq!((depth, frames), (0x20 - 2 - 100, 1));
+        assert!(none.is_none());
+        let (with, frames, totals) = run(true);
+        assert_eq!((with, frames), (depth, 1));
+        let totals = totals.expect("profiled");
+        assert!(totals.attributed > 0, "fixture: something ran");
+        assert_eq!(totals.untraced, 0, "the profiler saw every instruction");
+    }
+
+    /// Single steps are followed once. `Nes::step_instruction` records nothing in the
+    /// ring, so the run after them has nothing old to replay: 150 bytes pushed step by
+    /// step from `$FD` stay 150 bytes.
+    #[test]
+    fn a_run_after_single_steps_follows_only_itself() {
+        let mut e = pushing(0xFD, 150);
+        while e.pc() != 0xC016 {
+            e.step_instruction();
+        }
+        let depth = 0xFD - 2 - 150;
+        assert_eq!((e.depth.sp(), e.nes.trace_len()), (depth, 0));
+        e.set_address_breakpoints(&[0xC01C]).expect("armed");
+        assert_eq!(e.resume(&mut ten_frames()), Stop::Breakpoint);
+        assert_eq!(e.depth.sp(), 0xFD - 2, "150 bytes pulled again");
+        e.prune();
+        assert_eq!(e.frames.len(), 1);
+    }
+
+    /// A function that returned within a run is off the call stack before the next
+    /// one is deeper than it was.
+    #[test]
+    fn a_return_inside_a_run_is_seen() {
+        let mut e = pushing(0x80, 5);
+        e.set_address_breakpoints(&[]).expect("none");
+        // Past the call's return, then on to the loop after it, in one run.
+        assert_eq!(e.run_to(0xC01C, None, &mut ten_frames()), Stop::Step);
+        assert_eq!(e.frames.len(), 1);
+        e.run_to(0xC006, None, &mut ten_frames());
+        assert_eq!(e.frames.len(), 0, "without a prune");
+    }
+
+    /// A frame is never longer than the ring: the follower may rely on having all of
+    /// it. The shortest instruction takes two cycles.
+    #[test]
+    fn the_ring_holds_a_whole_frame() {
+        let mut bytes = rom();
+        bytes[16 + 3..16 + 0x3FF0].fill(0xEA);
+        bytes[16..16 + 3].fill(0xEA);
+        bytes[16 + 0x3FF0..16 + 0x3FF3].copy_from_slice(&[0x4C, 0x00, 0xC0]);
+        let mut nes = Nes::from_rom(&bytes).expect("rom");
+        nes.set_trace_enabled(true);
+        for _ in 0..3 {
+            nes.clear_trace();
+            nes.run_frame();
+            assert!(nes.trace_len() * 3 < Nes::TRACE_CAP, "{}", nes.trace_len());
+        }
+        assert!(nes.trace_len() > 14_000, "fixture: a full frame");
     }
 
     /// Stepping over a call compares `S` with the caller's. With the stack at
