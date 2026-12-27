@@ -633,8 +633,10 @@ impl Sunsoft5BAudio {
         self.envelope.level = src[cur] & 0x1F;
         self.envelope.rising = src[cur + 1] != 0;
         self.envelope.holding = src[cur + 2] != 0;
-        // No counter reaches past its longest interval. One that a file made up
-        // would run for minutes, or off the end of the type.
+        // The counters count up and start again at the first multiple of 16 that is
+        // no less than their interval, so one that is too high ends there at once.
+        // The masks only keep a made-up one from running off the end of the type;
+        // each leaves every value of its counter alone.
         for t in [&mut self.tone_a, &mut self.tone_b, &mut self.tone_c] {
             t.counter &= 0xFFFF;
         }

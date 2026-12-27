@@ -1025,6 +1025,7 @@ pub mod test_support {
     ///
     /// If the forged CRC does not come out as `target_crc` (checked, not assumed).
     pub fn set_crc(image: &mut [u8], target_crc: u32) {
+        assert!(image.len() >= 20, "a header and the four bytes to set");
         let body = image.len() - 16;
         // The register after the prefix (everything but the last four bytes),
         // before the final inversion.

@@ -89,7 +89,7 @@ pub struct Namco118 {
 
     mirroring: Mirroring,
     fixed_4screen: bool,
-    /// [`Mapper::two_screens_of_the_state`]. Not state.
+    /// [`Mapper::take_two_screens_of_the_state`]. Not state.
     two_screens: Option<Mirroring>,
     board: Namco118Board,
 }
@@ -348,8 +348,8 @@ impl Mapper for Namco118 {
         out
     }
 
-    fn two_screens_of_the_state(&self) -> Option<Mirroring> {
-        self.two_screens
+    fn take_two_screens_of_the_state(&mut self) -> Option<Mirroring> {
+        self.two_screens.take()
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
@@ -747,7 +747,16 @@ mod tests {
             let pages = [0x2000, 0x2400, 0x2800, 0x2C00].map(|a| m.ppu_peek(a));
             assert_eq!(pages, shown, "{was:?}");
             assert_eq!(m.current_mirroring(), Mirroring::FourScreen);
-            assert_eq!(m.two_screens_of_the_state(), Some(was), "for the console's");
+            assert_eq!(
+                m.take_two_screens_of_the_state(),
+                Some(was),
+                "for the console's"
+            );
+            assert_eq!(
+                m.take_two_screens_of_the_state(),
+                None,
+                "for that restore only"
+            );
             assert_eq!((m.regs, m.bank_select), (old.regs, old.bank_select));
             // From here on each page is its own, and its states are its own.
             m.ppu_write(0x2800, 0x33);
@@ -755,7 +764,7 @@ mod tests {
             let mut again = build(Mirroring::FourScreen);
             again.load_state(&m.save_state()).expect("its own");
             m.load_state(&again.save_state()).expect("its own");
-            assert_eq!(m.two_screens_of_the_state(), None);
+            assert_eq!(m.take_two_screens_of_the_state(), None);
             // One this board could never have written is not taken for an old one.
             let before = m.save_state();
             let mut bad = old.save_state();

@@ -192,7 +192,7 @@ pub struct Mmc3 {
     /// header-mirrored board describes a state no register write produces).
     initial_mirroring: Mirroring,
     fixed_4screen: bool,
-    /// [`Mapper::two_screens_of_the_state`]. Not state.
+    /// [`Mapper::take_two_screens_of_the_state`]. Not state.
     two_screens: Option<Mirroring>,
 
     // PRG-RAM enable + protect ($A001 odd).
@@ -1468,8 +1468,8 @@ impl Mapper for Mmc3 {
         out
     }
 
-    fn two_screens_of_the_state(&self) -> Option<Mirroring> {
-        self.two_screens
+    fn take_two_screens_of_the_state(&mut self) -> Option<Mirroring> {
+        self.two_screens.take()
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
@@ -2073,7 +2073,15 @@ mod tests {
             let pages = [0x2000, 0x2400, 0x2800, 0x2C00].map(|a| m.ppu_peek(a));
             assert_eq!(pages, shown, "$A000 = {select}");
             assert_eq!(m.current_mirroring(), Mirroring::FourScreen);
-            assert!(m.two_screens_of_the_state().is_some(), "for the console's");
+            assert!(
+                m.take_two_screens_of_the_state().is_some(),
+                "for the console's"
+            );
+            assert_eq!(
+                m.take_two_screens_of_the_state(),
+                None,
+                "for that restore only"
+            );
             // The scalars, less the flag and the mirroring; the RAM; the tail.
             let (now, ram) = (m.save_state(), SAVE_REVISION_OFFSET + 1 + 8192);
             assert_eq!(now[..12], state[..12]);
@@ -2091,13 +2099,15 @@ mod tests {
             assert_eq!(m.save_state(), now, "refused, and unchanged");
             assert!(build(Mirroring::Vertical).load_state(&now).is_err());
             m.load_state(&now).expect("its own");
-            assert_eq!(m.two_screens_of_the_state(), None);
+            assert_eq!(m.take_two_screens_of_the_state(), None);
         }
     }
 
     /// The mirroring tag must agree with the construction-time
     /// `fixed_4screen`: a two-screen board can never restore `FourScreen`, and
-    /// a four-screen board can never restore a two-screen arrangement.
+    /// a four-screen board refuses a two-screen arrangement in a state of its own
+    /// length. A state from before its header said four screens is shorter and does
+    /// load (the test above).
     #[test]
     fn mirroring_tag_must_be_consistent_with_fixed_4screen() {
         let make = |mirroring| {

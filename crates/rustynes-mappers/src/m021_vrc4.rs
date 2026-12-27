@@ -600,6 +600,10 @@ impl Mapper for Vrc4 {
         if !(1..=341).contains(&irq_prescaler) {
             return Err(MapperError::Invalid(format!("prescaler {irq_prescaler}")));
         }
+        // Bits 2-7 mean nothing in this version, so one is not ours.
+        if version != 2 && data[3] > 3 {
+            return Err(MapperError::Invalid(format!("$9002 bits {:02X}", data[3])));
+        }
         self.prg_lo = data[1];
         self.prg_mid = data[2];
         if version == 2 {
@@ -851,6 +855,10 @@ mod tests {
             m.cpu_write(reg2, 0x01);
             m.load_state(&state).unwrap();
             assert!(m.cpu_read_unmapped(0x6000) && m.prg_swap, "{what}: v3");
+            let good = state[3];
+            state[3] = good | 4;
+            assert!(m.load_state(&state).is_err(), "{what}: a bit v3 has not");
+            assert!(m.cpu_read_unmapped(0x6000), "{what}: and nothing moved");
             (state[0], state[3]) = (2, 1);
             m.load_state(&state).unwrap();
             assert!(!m.cpu_read_unmapped(0x6000) && m.prg_swap, "{what}: v2");

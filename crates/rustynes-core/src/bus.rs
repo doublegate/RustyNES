@@ -5249,7 +5249,7 @@ impl SystemBus {
     ///
     /// The one mapper 206 game with four screens has states of two from v3.8.1 as
     /// well, from before the game database set its header bit. There the board says
-    /// how the two were arranged ([`Mapper::two_screens_of_the_state`]).
+    /// how the two were arranged ([`Mapper::take_two_screens_of_the_state`]).
     ///
     /// The section on a machine without the RAM is refused. The override is in the
     /// state, so the state is of another machine: the same game under a header with
@@ -5281,7 +5281,7 @@ impl SystemBus {
         }
         let then = self
             .nt_mirroring_override
-            .or_else(|| self.mapper.two_screens_of_the_state())
+            .or_else(|| self.mapper.take_two_screens_of_the_state())
             .unwrap_or(board);
         let ciram = self.ppu.vram_mut();
         let mut old = [0u8; 2 * PAGE];

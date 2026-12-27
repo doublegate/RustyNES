@@ -157,6 +157,6 @@ copy is rewritten to mapper 4 by the same row and keeps the bit.
 What it changes: the picture of that game from such a copy, and so its movies and
 ghosts, which record the board and refuse another. Its older save states load: they
 have two pages of nametables, and the four are filled as the two were shown, which is
-the picture the state was saved with (`Mapper::two_screens_of_the_state`). The other values of the 206 and 88 rows are still
+the picture the state was saved with (`Mapper::take_two_screens_of_the_state`). The other values of the 206 and 88 rows are still
 not used. Of the 71 local images under those numbers, eight would follow a value that
 differs from their header, and three of them lose text or scenery by it.
