@@ -380,17 +380,28 @@ jobs:
         run: python3 -B tests/web/test_harness.py
       # Playwright and, with it, the browser builds are pinned (by hash).
       - name: Install the pinned browser
+        id: browser
         run: |
           python3 -m pip install --require-hashes -r tests/web/requirements.txt
           python3 -m playwright install --with-deps \
             ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || 'firefox' }}
+      # Chromium brings its own software renderer. Firefox uses the machine's GL driver: Mesa's
+      # llvmpipe, on a runner without a graphics card. Even headless it finds that driver only
+      # with a display, hence `xvfb-run` below; without one the page gets no WebGL at all.
+      - name: Software graphics for Firefox
+        if: ${{ matrix.browser == 'firefox' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0 xauth xvfb
+          echo "LIBGL_ALWAYS_SOFTWARE=1" >> "$GITHUB_ENV"
       - name: The service worker
         run: python3 -B tests/web/test_service_worker.py
       - name: Battery saves
-        if: ${{ !cancelled() }}
-        run: python3 -B tests/web/test_saves.py
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: ${{ matrix.browser == 'firefox' && 'xvfb-run -a' || '' }} python3 -B tests/web/test_saves.py
       - name: The handbook's figure viewer
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: python3 -B tests/web/test_figure_viewer.py
       - name: Keep the screenshots of a failed test
         if: ${{ failure() }}

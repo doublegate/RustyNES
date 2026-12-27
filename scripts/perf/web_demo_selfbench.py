@@ -353,6 +353,8 @@ def make_writable(root: str) -> None:
     Symlinks are left alone: chmod would follow them out of ``root``, and a
     browser profile holds a dangling one (Firefox's ``lock``).
     """
+    if os.path.islink(root):
+        return
     # Before the walk, and each folder's own folders before it goes on: a folder that cannot be
     # listed is left out by `os.walk` without a word.
     os.chmod(root, os.lstat(root).st_mode | 0o700)

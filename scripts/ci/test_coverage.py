@@ -62,6 +62,9 @@ class Coverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             exe = self.binary(d, f'[ "$1 $2 $3 $4" = "--test-threads=1 --exact a b" ] && {ok}')
             self.assertEqual(cov.run_batch(exe, Path(d), ["a", "b"]), (2, ""))
+            # A test may print such a line itself; the harness's own is the last.
+            noisy = f'echo "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; "; {ok}'
+            self.assertEqual(cov.run_batch(self.binary(d, noisy), Path(d), ["a", "b"]), (2, ""))
             for body, why in (
                 (ok.replace("1 ignored", "0 ignored"), "1 of 2"),  # one was not run
                 (ok + "; exit 101", "exit 101"),

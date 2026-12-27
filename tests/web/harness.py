@@ -12,7 +12,8 @@ Environment:
   RUSTYNES_WEB_SW       another sw.js to test in place of the build's (for mutants)
 
 Each test has its own browser context, so nothing is shared with a user's profile or another test.
-No request leaves the machine: a page that asks for another host gets no answer.
+A page that asks for another host gets no answer: Chromium finds no other name or address, and
+Firefox looks no name up and sends the rest to a proxy that is not there.
 """
 
 from __future__ import annotations
@@ -46,6 +47,11 @@ CHROMIUM_ARGS = [
     "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1",
 ]
 FIREFOX_PREFS = {
+    "network.proxy.type": 1,
+    **{f"network.proxy.{kind}": "127.0.0.1" for kind in ("http", "ssl", "socks")},
+    **{f"network.proxy.{kind}_port": 9 for kind in ("http", "ssl", "socks")},
+    "network.proxy.no_proxies_on": "localhost, 127.0.0.1",
+    "network.dns.disabled": True,
     "media.autoplay.default": 0,
     "media.peerconnection.ice.obfuscate_host_addresses": False,
     "media.peerconnection.ice.loopback": True,
@@ -54,7 +60,7 @@ FIREFOX_PREFS = {
 
 
 def launch(playwright):
-    """The browser under test, headless."""
+    """The browser under test."""
     options = {"headless": True}
     if exe := os.environ.get("RUSTYNES_WEB_EXE"):
         options["executable_path"] = exe
@@ -116,12 +122,23 @@ class Faults:
     no_wasm: bool = False
     no_script: bool = False
     no_index: bool = False  # index.html by its own name, not as the bare address
+    index_status: int = 200  # the same
     shell_delay: float = 0.0  # seconds before the page is sent
     shell_status: int = 200
     redirect_to: str | None = None  # the bare address redirects to this name
-    odd_wasm: dict = field(
-        default_factory=dict
-    )  # {"times": n, "status": .., "type": .., "body": ..}
+    # {"times": n, "status": .., "type": .., "body": ..}, taken by `next_odd_wasm`.
+    odd_wasm: dict = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def next_odd_wasm(self) -> dict | None:
+        """The wrong answer to this request for the wasm, if one is still due. Requests are
+        answered in threads of their own, and a test may end the fault meanwhile."""
+        with self.lock:
+            odd = self.odd_wasm
+            if odd.get("times", 0) <= 0:
+                return None
+            odd["times"] -= 1
+            return odd
 
 
 class Site:
@@ -132,6 +149,7 @@ class Site:
         self.faults = Faults()
         self.extra = extra or {}
         self.requests: list[str] = []
+        self.headers: dict[str, str] = {}  # sent with every answer
         self.max_age = 600  # as GitHub Pages; 0 is a visit after that time
         site = self
 
@@ -174,6 +192,8 @@ class Site:
 
             def end_headers(self) -> None:
                 self.send_header("Cache-Control", f"max-age={site.max_age}")
+                for name, value in site.headers.items():
+                    self.send_header(name, value)
                 super().end_headers()
 
             def reply(self, status: int, headers: dict[str, str], body: bytes = b"") -> None:
@@ -205,13 +225,11 @@ class Site:
                     self.close_connection = True
                     self.connection.close()
                     return
-                if path.endswith(".wasm") and f.odd_wasm.get("times", 0) > 0:
-                    f.odd_wasm["times"] -= 1
-                    self.reply(
-                        f.odd_wasm["status"],
-                        {"Content-Type": f.odd_wasm["type"]},
-                        f.odd_wasm.get("body", b""),
-                    )
+                if path.endswith(".wasm") and (odd := f.next_odd_wasm()):
+                    self.reply(odd["status"], {"Content-Type": odd["type"]}, odd.get("body", b""))
+                    return
+                if f.index_status != 200 and path.endswith("/index.html"):
+                    self.reply(f.index_status, {"Content-Type": "text/html"}, b"<p>error</p>")
                     return
                 name = path.removeprefix(site.build.prefix)
                 if name in site.extra:

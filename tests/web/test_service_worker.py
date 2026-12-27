@@ -38,8 +38,9 @@ CACHES = """async (prefix) => {
 class ServiceWorker(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
-        root = Path(cls.tmp.name)
+        tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
         built = harness.read_build(harness.DIST)
         # A and B: two deploys. C: one after A that changed the script alone. OLD: A as it was
         # deployed with the worker from before v3.8.0.
@@ -48,23 +49,22 @@ class ServiceWorker(unittest.TestCase):
         cls.c = harness.version(built, root / "c", script=C)
         cls.old = harness.version(built, root / "old")
         shutil.copyfile(OLD_WORKER, cls.old.path / "sw.js")
-        cls.playwright = sync_playwright().start()
-        cls.browser = harness.launch(cls.playwright)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.browser.close()
-        cls.playwright.stop()
-        cls.tmp.cleanup()
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = harness.launch(playwright)
+        cls.addClassCleanup(cls.browser.close)
 
     def setUp(self) -> None:
-        self.site = harness.Site(self.a, {"moved.html": "<p>moved here</p>"})
-        self.context = self.browser.new_context()
-        self.page = self.context.new_page()
+        self.visitor()
 
-    def tearDown(self) -> None:
-        self.context.close()
-        self.site.close()
+    def visitor(self) -> None:
+        """A browser that was never here and a server without faults. Again in each `subTest`,
+        so that one that fails leaves nothing to the next; all are closed after the test."""
+        self.site = harness.Site(self.a, {"moved.html": "<p>moved here</p>"})
+        self.addCleanup(self.site.close)
+        self.context = self.browser.new_context()
+        self.addCleanup(self.context.close)
+        self.page = self.context.new_page()
 
     # --- what a scenario is made of ---------------------------------------------------------------
 
@@ -79,7 +79,10 @@ class ServiceWorker(unittest.TestCase):
     def shown(self, page=None) -> str | None:
         """The version of the page on screen, once the browser has read that far into it."""
         for _ in range(60):
-            html = (page or self.page).content()
+            try:
+                html = (page or self.page).content()
+            except Error:  # between two pages
+                html = ""
             for v in (self.a, self.b, self.c):
                 if f"rustynes-frontend-{v.script}.js" in html:
                     return v.script
@@ -235,9 +238,8 @@ class ServiceWorker(unittest.TestCase):
         page = {"status": 200, "type": "text/html", "body": b"<html>sign in</html>"}
         for times in (1, 99):
             with self.subTest(times=times):
+                self.visitor()
                 self.after_a_wrong_wasm(times, **page)
-                self.tearDown()
-                self.setUp()
 
     def test_an_empty_answer_in_place_of_the_wasm(self) -> None:
         # 204 is an `ok` status: kept under a name that never changes, it would stay for good.
@@ -291,6 +293,37 @@ class ServiceWorker(unittest.TestCase):
         self.site.faults.no_index = True
         self.sees(self.a)
 
+    def test_a_server_error_after_the_redirect_gets_the_kept_version(self) -> None:
+        self.site.max_age = 0
+        self.site.faults.redirect_to = "index.html"
+        self.first_visit()
+        for status in (503, 404):
+            self.site.faults.index_status = status
+            for query in ("", "index.html"):
+                with self.subTest(status=status, query=query):
+                    self.sees(self.a, query)
+
+    def test_a_redirected_page_is_kept_with_its_headers(self) -> None:
+        self.site.faults.redirect_to = "index.html"
+        self.site.headers["Referrer-Policy"] = "same-origin"
+        self.first_visit()
+        kept = self.page.evaluate(
+            """async (name) => {
+              const page = await (await caches.open(name)).match(location.origin + "/RustyNES/");
+              return ["referrer-policy", "content-type"].map((h) => page.headers.get(h)); }""",
+            CACHE,
+        )
+        self.assertEqual(kept, ["same-origin", "text/html"])
+
+    # --- the harness itself -------------------------------------------------------------------------
+
+    def test_no_other_host_is_reached(self) -> None:
+        # 192.0.2.1 is an address for documentation: if this broke, nobody would get the request.
+        want = {"chromium": "ERR_NAME_NOT_RESOLVED", "firefox": "PROXY_CONNECTION_REFUSED"}
+        for host in ("192.0.2.1", "rustynes.invalid"):
+            with self.assertRaisesRegex(Error, want[harness.BROWSER]):
+                self.page.goto(f"http://{host}/", timeout=60000)
+
     # --- from the worker before v3.8.0 ----------------------------------------------------------------
 
     def test_the_old_worker_is_replaced(self) -> None:
@@ -311,6 +344,7 @@ class ServiceWorker(unittest.TestCase):
     def test_the_old_cache_serves_until_the_new_one_is_complete(self) -> None:
         for query in ("", "index.html"):
             with self.subTest(query=query):
+                self.visitor()
                 self.visit_with_the_old_worker(query)
                 self.site.build = self.b
                 self.site.faults.no_wasm = self.site.faults.no_script = True
@@ -318,8 +352,6 @@ class ServiceWorker(unittest.TestCase):
                 self.page.wait_for_timeout(1500)
                 self.site.faults.down = True
                 self.sees(self.a, query)
-                self.tearDown()
-                self.setUp()
 
     def test_a_worker_whose_first_download_failed_catches_up(self) -> None:
         self.visit_with_the_old_worker()

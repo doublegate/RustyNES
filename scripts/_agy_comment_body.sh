@@ -46,11 +46,12 @@ agy_body_head() {
   local marker="$1"
   # Stops at the SECTION sentinel, not the start sentinel: the `<details>` wrapper lives
   # between the two, and capturing it here would append a stray opener to the newest round.
+  # Drops the CR of a body edited in a browser, or the marker's line would not be known below.
   # Reads to the end of its input either way: `exit` would kill a writer still writing (SIGPIPE).
   # Falls back to the start sentinel so a body written before the section sentinel existed
   # still splits correctly.
   awk -v s="$AGY_ARCHIVE_START" -v sec="$AGY_ARCHIVE_SECTION" \
-      'done { next } { l = $0; sub(/\r$/, "", l) } l == sec || l == s { done = 1; next } { print }' \
+      'done { next } { sub(/\r$/, "") } $0 == sec || $0 == s { done = 1; next } { print }' \
     | grep -v -F -x "$marker" || true
 }
 

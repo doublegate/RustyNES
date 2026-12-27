@@ -16,6 +16,7 @@ Beside `harness.py`'s settings:
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import socket
@@ -25,7 +26,7 @@ import unittest
 from pathlib import Path
 
 import harness
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, sync_playwright
 
 # Where things are drawn, in px from the canvas's corner, in a window of 1280 x 1000. The window is
 # egui's, drawn into the canvas, so there is no element to ask for. When a menu or this window
@@ -55,6 +56,18 @@ SAVES = """async () => {
 }"""
 
 
+# WebGL2 alone, which the software renderers of both browsers can show in a screenshot; and a
+# note when the page has got a context, for without one the program starts and plays nothing.
+WEBGL2_ONLY = """delete Navigator.prototype.gpu;
+const get = HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = function (kind) {
+  const context = get.apply(this, arguments);
+  if (kind === "webgl2" && context) window.__surface = true;
+  return context;
+};"""
+NO_GRAPHICS = "wgpu init failed"  # what the page logs, and then goes on without a picture
+
+
 class Player:
     """One visitor: a browser context of its own, with the game loaded or not."""
 
@@ -62,14 +75,15 @@ class Player:
         self.test, self.name, self.log = test, name, []
         self.context = test.browser.new_context(viewport={"width": 1280, "height": 1000})
         self.page = self.context.new_page()
-        # WebGL2, which the software renderers of both browsers can show in a screenshot.
-        self.page.add_init_script("delete Navigator.prototype.gpu")
+        self.page.add_init_script(WEBGL2_ONLY)
         self.page.on("console", lambda m: self.log.append(m.text))
         self.open()
 
     def open(self) -> None:
+        self.log.clear()  # what an earlier page said is not about this one
         self.page.goto(self.test.site.url)
         self.page.wait_for_function("() => !!window.wasmBindings", timeout=60000)
+        self.until(lambda: self.page.evaluate("() => !!window.__surface"), "a WebGL2 context")
         self.page.wait_for_timeout(1500)
 
     def load(self, rom: Path) -> None:
@@ -82,6 +96,8 @@ class Player:
         for _ in range(seconds * 4):
             if met():
                 return
+            if bad := [line for line in self.log if NO_GRAPHICS in line]:
+                self.test.fail(f"{self.name}: this browser has no graphics here: {bad[0]}")
             self.page.wait_for_timeout(250)
         self.test.fail(f"{self.name}: waited {seconds} s for {what}; console: {self.log[-12:]}")
 
@@ -151,11 +167,12 @@ def photographed(test):
     def run(self: Saves) -> None:
         try:
             test(self)
-        except AssertionError:
+        except Exception:
             if shots := os.environ.get("RUSTYNES_WEB_SHOTS"):
                 Path(shots).mkdir(parents=True, exist_ok=True)
                 for p in self.players:
-                    p.page.screenshot(path=f"{shots}/{test.__name__}-{p.name}.png")
+                    with contextlib.suppress(Error):  # the test's own failure is the news
+                        p.page.screenshot(path=f"{shots}/{test.__name__}-{p.name}.png")
             raise
 
     return run
@@ -164,19 +181,16 @@ def photographed(test):
 class Saves(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
-        cls.rom = Path(cls.tmp.name) / "game.nes"
+        tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.rom = Path(tmp.name) / "game.nes"
         cls.rom.write_bytes(harness.battery_rom())
         cls.site = harness.Site(harness.read_build(harness.DIST))
-        cls.playwright = sync_playwright().start()
-        cls.browser = harness.launch(cls.playwright)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.browser.close()
-        cls.playwright.stop()
-        cls.site.close()
-        cls.tmp.cleanup()
+        cls.addClassCleanup(cls.site.close)
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = harness.launch(playwright)
+        cls.addClassCleanup(cls.browser.close)
 
     def setUp(self) -> None:
         self.players: list[Player] = []

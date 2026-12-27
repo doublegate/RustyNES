@@ -17,20 +17,20 @@ from pathlib import Path
 
 import harness
 
-SECRET = b"not for the network"
+OUTSIDE = b"a file next to the build"
 
 
 class ServesOnlyTheBuild(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
         self.root = Path(self.tmp.name).resolve()
-        self.secret = self.root / "secret.txt"
-        self.secret.write_bytes(SECRET)
+        self.outside = self.root / "outside.txt"
+        self.outside.write_bytes(OUTSIDE)
         self.build = self.root / "build"
         (self.build / "sub").mkdir(parents=True)
         (self.build / "index.html").write_bytes(b"the page")
         (self.build / "sub" / "a b.txt").write_bytes(b"a file")
-        (self.build / "link.txt").symlink_to(self.secret)
+        (self.build / "link.txt").symlink_to(self.outside)
         (self.build / "inside.txt").symlink_to(self.build / "index.html")
         self.sites: list[harness.Site] = []
 
@@ -67,27 +67,27 @@ class ServesOnlyTheBuild(unittest.TestCase):
                 self.assertEqual(self.get(prefix + name, prefix), (200, body), prefix + name)
 
     def test_a_path_without_the_prefix_is_not_found(self) -> None:
-        for path in (str(self.secret), "/index.html", "/", "/RustyNES", "/etc/passwd"):
+        for path in (str(self.outside), "/index.html", "/", "/RustyNES", "/etc/passwd"):
             self.assertEqual(self.get(path)[0], 404, path)
 
     def test_no_path_leads_out_of_the_build(self) -> None:
-        secret = str(self.secret)
-        up = "../secret.txt"
+        outside = str(self.outside)
+        up = "../outside.txt"
         for prefix in ("/RustyNES/", "/"):
             for tail in (
-                secret,  # after the prefix's own slash: a double one, an absolute path
-                secret.replace("/", "%2f"),
+                outside,  # after the prefix's own slash: a double one, an absolute path
+                outside.replace("/", "%2f"),
                 up,
                 up.replace("../", "%2e%2e%2f"),
                 f"sub/../{up}",
-                f"sub/%2e%2e/%2e%2e/{self.secret.name}",
+                f"sub/%2e%2e/%2e%2e/{self.outside.name}",
                 "link.txt",  # a symlink that leaves the folder
                 "index.html%00",
                 "sub/",  # nor is a folder listed
             ):
                 status, body = self.get(prefix + tail, prefix)
                 self.assertEqual(status, 404, prefix + tail)
-                self.assertNotIn(SECRET, body, prefix + tail)
+                self.assertNotIn(OUTSIDE, body, prefix + tail)
 
     def test_only_a_request_to_this_machine_by_name_is_answered(self) -> None:
         # A page elsewhere can point its own host name at 127.0.0.1 and read the answers as its own.

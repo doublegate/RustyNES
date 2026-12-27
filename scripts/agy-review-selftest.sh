@@ -1517,6 +1517,8 @@ check "the newest-round reader drains a large piped archive (no SIGPIPE under pi
   "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$big_tail" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
 check "the newest round of a CRLF body stops at its archive" "1" \
   "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER" | grep -c 'agy-reviewed-sha')"
+check "the newest round of a CRLF body reads as the same body with LF" "$(agy_body_head "$MARKER" <<< "$body_b")" \
+  "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER")"
 check "sha marker: a short or non-hex value is refused" "" \
   "$(printf '%s\n%s%s -->\n' "$MARKER" "$AGY_REVIEWED_SHA_PREFIX" "66ed2dfc" | agy_body_reviewed_sha)"
 check "sha marker: agy-review.sh writes it right after the reviewed-at line" "yes" \

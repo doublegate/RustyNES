@@ -301,7 +301,13 @@ try:
         paths |= compiled(Path(tree).resolve(), package)
     # Against the files as they are, which is what the head is built from.
     diff = ["git", "-C", head, "diff", "--name-only", base_sha, "--", *sorted(paths)]
-    changed = subprocess.run(diff, check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
+    # And what git does not know yet, in a run by hand.
+    new = ["git", "-C", head, "ls-files", "--others", "--exclude-standard", "--", *sorted(paths)]
+    changed = [
+        name
+        for cmd in (diff, new)
+        for name in subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.splitlines()
+    ]
 except Exception as e:  # noqa: BLE001 - whatever it is, the set is timed
     print(f"cannot tell what its bench is built from ({type(e).__name__}: {e})")
 else:

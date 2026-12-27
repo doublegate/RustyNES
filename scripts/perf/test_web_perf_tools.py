@@ -464,6 +464,16 @@ class SelfBenchHelpers(unittest.TestCase):
             self_bench.remove_tree(root)
             self.assertFalse(os.path.exists(root))
 
+    def test_make_writable_does_not_follow_a_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d, "target")
+            target.mkdir()
+            target.chmod(0o500)
+            link = os.path.join(d, "link")
+            os.symlink(target, link)
+            self_bench.make_writable(link)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o500)
+
     def test_wait_for_waits_out_a_launcher_whose_child_runs_on(self):
         done = threading.Event()
         proc = subprocess.Popen(["sh", "-c", "sleep 0.6 & exit 0"], start_new_session=True)

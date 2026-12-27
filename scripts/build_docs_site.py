@@ -280,6 +280,20 @@ def _remote_host(url: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+def _srcset_urls(srcset: str) -> list[str]:
+    """The URLs of `a.png 1x,https://host/b.png 2x`, as a browser reads it: a URL runs to the next
+    white space, so it may hold commas (a data: URL does). One that ends in a comma stands alone;
+    after any other, its width or density runs to the next comma."""
+    urls, rest = [], srcset
+    while rest := rest.lstrip(", \t\n\f\r"):
+        url = rest.split(maxsplit=1)[0]
+        rest = rest[len(url) :]
+        if not url.endswith(","):
+            rest = rest.partition(",")[2]
+        urls.append(url.rstrip(","))
+    return urls
+
+
 def _css_hosts(css: str) -> list[str]:
     """The other hosts a stylesheet fetches from, comments aside."""
     urls = (
@@ -306,9 +320,7 @@ class _AssetFinder(HTMLParser):
             return
         for name in _FETCHING_ATTRS.get(tag, ()):
             value = values.get(name) or ""
-            # A srcset is a list: `a.png 1x, https://host/b.png 2x`. Its URLs may hold commas (a
-            # data: URL does), and one can only start after white space or at the beginning.
-            for url in re.split(r"(?:^|,)\s+|\s+", value) if name == "srcset" else [value]:
+            for url in _srcset_urls(value) if name == "srcset" else [value]:
                 if host := _remote_host(url):
                     self.hosts.append(host)
 

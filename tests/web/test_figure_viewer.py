@@ -42,8 +42,9 @@ PLACE = """() => { const i = document.querySelector(".rn-zoom__img").getBounding
 class FigureViewer(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
-        root = Path(cls.tmp.name)
+        tmp = tempfile.TemporaryDirectory(prefix="rustynes-web-")
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
         for name, size in (("images/wide", (400, 100)), ("images/tall", (100, 400))):
             (root / name).parent.mkdir(exist_ok=True)
             (root / f"{name}.svg").write_text(FIGURE.format(*size), encoding="utf-8")
@@ -53,18 +54,15 @@ class FigureViewer(unittest.TestCase):
         script = DOCS / "javascripts" / "figure-zoom.js"
         (root / "figure-zoom.js").write_bytes(script.read_bytes())
         sheets = sorted((DOCS / "stylesheets").glob("*.css"))
-        css = "\n".join(s.read_text(encoding="utf-8") for s in sheets if "rn-zoom" in s.read_text())
+        texts = [s.read_text(encoding="utf-8") for s in sheets]
+        css = "\n".join(text for text in texts if "rn-zoom" in text)
         (root / "zoom.css").write_text(css, encoding="utf-8")
         cls.site = harness.Site(harness.Build(root, "/", ""))
-        cls.playwright = sync_playwright().start()
-        cls.browser = harness.launch(cls.playwright)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.browser.close()
-        cls.playwright.stop()
-        cls.site.close()
-        cls.tmp.cleanup()
+        cls.addClassCleanup(cls.site.close)
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = harness.launch(playwright)
+        cls.addClassCleanup(cls.browser.close)
 
     def setUp(self) -> None:
         self.context = self.browser.new_context(viewport={"width": 1000, "height": 700})

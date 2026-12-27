@@ -216,8 +216,12 @@ async function fetchRedirectedShell() {
         return { resp, html: null };
     }
     const html = await resp.text();
-    const type = resp.headers.get("content-type") || "text/html";
-    return { resp: new Response(html, { headers: { "content-type": type } }), html };
+    // With the host's headers: a policy it sends is the offline page's too.
+    const headers = new Headers(resp.headers);
+    if (!headers.has("content-type")) {
+        headers.set("content-type", "text/html");
+    }
+    return { resp: new Response(html, { headers }), html };
 }
 
 // The version a fetched shell stands for, made ready for offline use.
@@ -246,7 +250,10 @@ async function visit(event) {
         // visit must not be sent there again.
         event.waitUntil(quietly(prepareFrom(fromNetwork)));
         try {
-            return await fetch(event.request);
+            const resp = await fetch(event.request);
+            // index.html itself answers here, and an error is no better than below.
+            const fine = resp.type === "opaqueredirect" || resp.status === 200;
+            return fine || cached === null ? resp : cached;
         } catch (err) {
             // The connection went between the two requests.
             return cached === null ? Response.error() : cached;

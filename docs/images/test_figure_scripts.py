@@ -576,7 +576,10 @@ class EmbeddedFont(unittest.TestCase):
             r"\n(?=\w)", "\n".join(re.sub(r"#.*", "", ln) for ln in text.split("\n"))
         )
         entries = [e for e in entries if "==" in e]
-        self.assertEqual(set(self.EF.requirement_pins(text)), {"fonttools", "brotli"})
+        pins = self.EF.requirement_pins(text)
+        self.assertEqual(set(pins), {"fonttools", "brotli"})
+        for version in pins.values():
+            self.assertRegex(version, r"^\d+(\.\d+)+$")  # not the line's trailing backslash
         self.assertEqual(len(entries), 2)
         for entry in entries:
             self.assertRegex(entry, r"--hash=sha256:[0-9a-f]{64}")

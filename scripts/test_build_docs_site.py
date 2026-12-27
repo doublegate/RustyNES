@@ -310,12 +310,26 @@ class ThirdPartyAssets(unittest.TestCase):
                 (site / name).write_text(text, encoding="utf-8")
             return BUILD.third_party_assets(site)
 
+    def test_a_srcset_is_read_as_a_browser_reads_it(self):
+        for srcset, urls in (
+            ("a.png", ["a.png"]),
+            ("a.png, b.png", ["a.png", "b.png"]),
+            ("a.png 1x,b.png 2x", ["a.png", "b.png"]),
+            ("a,b.png 1x,c 2x", ["a,b.png", "c"]),
+            ("a.png,,\n b.png 2x ,c", ["a.png", "b.png", "c"]),
+            ("data:x,y;AA==, z 2x", ["data:x,y;AA==", "z"]),
+            (" ,, ", []),
+        ):
+            self.assertEqual(BUILD._srcset_urls(srcset), urls, srcset)
+
     def test_every_way_a_page_can_fetch(self) -> None:
         for html in (
             "<img src='https://x.example/a.png'>",
             "<img src=https://x.example/a.png>",
             '<img src="a.png" srcset="a.png 1x, https://x.example/2.png 2x">',
             '<source srcset="//x.example/2.png">',
+            '<img srcset="a.png 1x,https://x.example/2.png 2x">',
+            '<img srcset="data:image/png;base64,AA//BB== 1x, https://x.example/2.png 2x">',
             '<video poster="https://x.example/p.jpg"></video>',
             '<object data="https://x.example/o.svg"></object>',
             '<svg><image href="https://x.example/i.png"/></svg>',
@@ -334,6 +348,8 @@ class ThirdPartyAssets(unittest.TestCase):
             '<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>',
             "<code>&lt;img src=&quot;https://x.example/a.png&quot;&gt;</code>",
             '<!-- <img src="https://x.example/a.png"> -->',
+            '<img srcset="a.png,https://x.example/2.png">',  # to a browser one name, of our own
+            '<img srcset="data:image/png;base64,AA//x.example/BB== 1x, b.png 2x">',
             '<img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22">',
         ):
             self.assertEqual(self.hosts({"p.html": html}), [], html)

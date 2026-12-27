@@ -80,8 +80,9 @@ def run_batch(exe: Path, cwd: Path, names: list[str]) -> tuple[int, str]:
         cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False
     )
     text = done.stdout.decode("utf-8", errors="replace")
-    m = RESULT.search(text)
-    seen = sum(map(int, m.groups())) if m else 0
+    # The last one: a test may print such a line itself.
+    results = RESULT.findall(text)
+    seen = sum(map(int, results[-1])) if results else 0
     if done.returncode == 0 and seen == len(names):
         return seen, ""
     return (
@@ -92,7 +93,14 @@ def run_batch(exe: Path, cwd: Path, names: list[str]) -> tuple[int, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    ap.add_argument("-p", "--package", action="append", default=[], help="instead of the workspace")
+    ap.add_argument(
+        "-p",
+        "--package",
+        action="append",
+        default=[],
+        help="instead of the workspace; the percentage "
+        "still counts every test binary an earlier run left in the target directory",
+    )
     ap.add_argument("--fail-under-lines", default="0", help="percent of lines; below it, exit 1")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes at a time")
     a = ap.parse_args()

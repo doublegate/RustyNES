@@ -329,6 +329,8 @@ source_case an_unreadable_manifest_is_timed 1 4 "${slower}" docs/guide.md "more"
 # The caller's tree is what gets built: an edit not committed yet counts.
 in_src revert --no-edit HEAD~1 > /dev/null
 source_case a_mended_manifest_is_read_again 0 0 "${same}" docs/guide.md "more"
+AFTER_COMMIT=crates/data/src/new.rs source_case a_file_git_does_not_know_is_timed 1 4 "${slower}" docs/guide.md "more"
+rm "${src}/crates/data/src/new.rs"
 AFTER_COMMIT=crates/chip/src/lib.rs source_case an_uncommitted_edit_is_timed 1 4 "${slower}" docs/guide.md "more"
 
 # Each side is built into a target directory of its own.
