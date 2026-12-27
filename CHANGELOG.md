@@ -69,7 +69,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
-## [3.8.2] - DATE-FILL - "Fairlead" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and THEME-MISTER-FILL)
+## [3.8.2] - DATE-FILL - "Fairlead" (ghost races that keep their speed and never show a wrong ghost, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 
 **In brief.** A release about promises. It began with a report that ghost racing was
 slow and showed a wrong ghost, and went on to an audit of both projects by two
@@ -487,9 +487,27 @@ not by playing.
 - **The save-state keys** no longer load instead of save, or save instead of load, after
   an Alt key was used in the menu.
 - **The KS-7058 board** (mapper 1, submapper 7) loads.
+- **As in this emulator:** Bandai games with a serial EEPROM keep their saves when the
+  header has no battery mark (mappers 16 and 159, headline build), the VRC4's RAM switch
+  works on every mapper 21 image, and the Sunsoft 5B starts in the same state. The core was
+  right about the sprite at the right edge. A mapper 206 game with four screens shows them
+  only if its header says so.
 - **SDRAM:** a read made on the clock of a write to the same address no longer returns
   the old byte.
-- Bitstreams, ladders and timing: MISTER-PAIR-FILL.
+- **Save states of v3.8.0 and v3.8.1 load**, each in the same build. The layout's
+  fingerprint has not changed (`rtl/ss_fingerprint.sv` there: `B9721255` off the die,
+  `62B9C798` on it).
+- **Bitstreams**, build date 261226, each compiled twice to the same bytes. Headline: Fitter
+  seed 8, +0.327 / +0.116 ns setup / hold, 28,481 ALMs, 197 M10K, 52 DSP, md5
+  `60d72f1664d86e1f0085353b04250208`. Lite: seed 10, +0.279 / +0.117 ns, 24,274 ALMs, 476
+  M10K, 37 DSP, md5 `d4d2ee21e508ff04690000309adf3229`.
+- **Ladders:** 412 passed, 0 failed, 2 expected failures on the die (Lite), and 510, 0 and 7
+  off it, no gate skipped; v3.8.1 had 399 / 0 / 4 and 497 / 0 / 9. All 550 rows of the 17
+  mutant tables are caught. `VERIFY=1` reproduced 345 golden stems, 1,613 artifacts, byte for
+  byte, at this repository's `be74e1b6`. Two of v3.8.1's 339 stems moved, both for faults of
+  this emulator that the epoch rise corrects, and six are new.
+- NSFe and the NSF2 features, more of the Vs. System and the EPSM are not built; they move
+  to a later release.
 
 ### Known issues
 

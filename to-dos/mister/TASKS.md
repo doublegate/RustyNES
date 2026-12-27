@@ -3,10 +3,10 @@
 Legend: `[ ]` open · `[~]` in progress (built on a sibling branch, gates
 passing, not released) · `[x]` done
 
-> **Summary (v3.8.1, 2026-12-23).** Rungs 0 to 5 are closed, rung 7's banking
+> **Summary (v3.8.2).** Rungs 0 to 5 are closed, rung 7's banking
 > half is green, and rung 6 (hardware) is open: **no board has run any
-> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1, below,
-> fixes the defects review found in it. What is next: the v3.9.0 freeze (M29) and
+> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1 and v3.8.2,
+> below, fix the defects review found in it and before it. What is next: the v3.9.0 freeze (M29) and
 > the board session (M16). Sprint
 > order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
 
@@ -557,7 +557,7 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
-## v3.8.2 — saves, resets and loads (in progress)
+## v3.8.2 "Fairlead" — saves, resets and loads
 
 The plan is the oracle's `to-dos/plans/v3.8.2-plan.md`, sprints S6, S7 and S8.3; its
 "Outcome" table and the tickets' rows in `to-dos/ROADMAP.md` have the detail. No board
@@ -570,11 +570,14 @@ has run it.
       S8.3; sibling #107): memory cleared at every load, the console's Reset button,
       mapper 1 submapper 7, the older headers' RAM at `$6000`; ladders 406 / 0 / 4 and
       504 / 0 / 9 at its head, 558 mutants in the tables, not all of them run there.
-- [ ] **The oracle's epoch 15**: the core follows or is shown to be right already; it
-      lands with the re-pin.
-- [ ] **S7**: the re-pin, `VERIFY=1`, both ladders, every mutant, the seed rule. At
-      #107's head seed 1 closes both builds and misses the bar on-die by 0.079 ns of
-      setup, so a sweep is needed.
+- [x] **The oracle's epoch 15** (on the re-pin's branch): the VRC4's RAM switch, the
+      EEPROM saves without a battery bit and the 5B's start state followed; the sprite at
+      x = 255 had been right. A mapper 206 game with four screens needs its header bit.
+- [~] **S7**, against the head of the oracle's epoch 15 branch (`be74e1b6`): 345 stems,
+      1,613 artifacts by `VERIFY=1`, two moved and six new; ladders 412 / 0 / 2 and
+      510 / 0 / 7; 550 mutant rows in 17 tables, all caught; seed 10 on the die and 8 off
+      it, each compiled twice to the same bytes. **Left:** the pin to the release commit
+      with a last `VERIFY=1`, the tag and the uploads.
 - [ ] **New features** (NSFe and NSF2, the Vs. boards, gun and protection, the EPSM, the
       hazard check through the RTL): moved to a later release (maintainer, 2026-12-26).
       v3.9.0's freeze has to say where they go.

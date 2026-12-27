@@ -1960,25 +1960,25 @@ No real YMF288 or EPSM has been compared. A v3.7.4 state loads, with
 the chip at power-on until the game sets it up; states older than v3.7.4 follow
 their own sections' rules, as before.
 
-### MiSTer core (sibling `RustyNES_MiSTer`), v3.8.1
+### MiSTer core (sibling `RustyNES_MiSTer`), v3.8.2
 
 The FPGA core is verified against this emulator in simulation; **no hardware has
 run any of its bitstreams** (ADR 0043). The sibling's README and `CHANGELOG.md`
-are the authority for MiSTer numbers. v3.8.1 changes no feature: it fixes v3.8.0's
-three known issues (the Disk System's same-cycle races, an FDS BIOS load during an
-NSF tune, the band-limited option's remainder) and six smaller RTL defects, and
-rebuilds both bitstreams. **Known limit:** KI-1 (a battery save cut short by
+are the authority for MiSTer numbers. v3.8.2 adds no feature: a reset, a save and a load
+no longer spoil one another, every load starts with clean memory, a file cut short is
+refused, and the core follows epoch 15. Both bitstreams are new, and save states of
+v3.8.0 and v3.8.1 load. **Known limit:** KI-1 (a battery save cut short by
 starting another game while "Saving..." shows).
 
-| Measure | v3.8.0 | v3.8.1 (current) |
+| Measure | v3.8.1 | v3.8.2 (current) |
 |---|---|---|
-| Co-simulation ladder, on-die (`RustyNES_Lite`), passed / failed / expected failures | 398 / 0 / 4 | **399 / 0 / 4** |
-| Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | 496 / 0 / 9 | **497 / 0 / 9** |
-| Gates in those totals run apart from the main run | | 13 per build: `golden-provenance` again (a fresh clone runs it before its inputs exist), the 11 blargg interrupt and MMC3 ROMs, `fds-bios-save` |
-| Mutants | 433, all caught | **456, all caught** (374 in 14 `run_mutants.py` tables, 82 in the APU catalog) |
-| Disk System saves with the real BIOS | 15 disks | **16 runs on 15 disks, 0 failed**, in each of the two simulated memory configurations; of the shipped builds only the headline one runs disks |
-| Golden reproduction (`VERIFY=1`) | 339 of 339 stems | **339 of 339 stems, 1,583 artifacts**, identical at `5f08ed9d`, whose emulator code is the release's |
-| Bitstreams | BUILD_DATE 261220: headline seed 8, +0.240 / +0.101 ns, 29,245 ALMs, 197 M10K, 52 DSP, md5 `d7489409…`; Lite seed 3, +0.400 / +0.108 ns, 24,730 ALMs, 476 M10K, 37 DSP, md5 `8304497e…` | BUILD_DATE 261222, each compiled twice to the same bytes: headline seed 1, +0.259 / +0.107 ns, 27,815 ALMs, 197 M10K, 52 DSP, md5 `99edaf2f…`; Lite seed 1, +0.326 / +0.102 ns, 24,334 ALMs, 476 M10K, 37 DSP, md5 `2f0e3bee…` |
+| Co-simulation ladder, on-die (`RustyNES_Lite`), passed / failed / expected failures | 399 / 0 / 4 | **412 / 0 / 2** |
+| Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | 497 / 0 / 9 | **510 / 0 / 7** |
+| Gates in those totals run apart from the main run | 13 per build | none, and none skipped |
+| Mutants | 456, all caught | **550 rows in 17 tables, all caught** |
+| Disk System saves with the real BIOS | 16 runs on 15 disks, 0 failed | **16 runs on 15 disks, 0 failed**, in each of the two simulated memory configurations; of the shipped builds only the headline one runs disks |
+| Golden reproduction (`VERIFY=1`) | 339 of 339 stems, 1,583 artifacts | **345 of 345 stems, 1,613 artifacts**, at `be74e1b6`, the head of the epoch 15 branch then |
+| Bitstreams | BUILD_DATE 261222: headline seed 1, +0.259 / +0.107 ns, 27,815 ALMs, 197 M10K, 52 DSP, md5 `99edaf2f…`; Lite seed 1, +0.326 / +0.102 ns, 24,334 ALMs, 476 M10K, 37 DSP, md5 `2f0e3bee…` | BUILD_DATE 261226, each compiled twice to the same bytes: headline seed 8, +0.327 / +0.116 ns, 28,481 ALMs, 197 M10K, 52 DSP, md5 `60d72f16…`; Lite seed 10, +0.279 / +0.117 ns, 24,274 ALMs, 476 M10K, 37 DSP, md5 `d4d2ee21…` |
 
 Update this table at each sibling release from the sibling's README, not from
 memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.
