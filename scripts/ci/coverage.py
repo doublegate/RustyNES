@@ -48,6 +48,12 @@ def coverage_env(listing: str) -> dict[str, str]:
     return out
 
 
+def target_dir(given: str | None) -> Path:
+    """The folder `cargo llvm-cov` itself builds in. CI's cache holds the dependencies built there,
+    and cleaning it leaves an ordinary build alone."""
+    return ROOT / (given or "target") / "llvm-cov-target"
+
+
 def test_binaries(messages: str) -> list[tuple[Path, Path]]:
     """(executable, its package's directory) of each test binary cargo built, in order."""
     out = []
@@ -93,14 +99,7 @@ def run_batch(exe: Path, cwd: Path, names: list[str]) -> tuple[int, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    ap.add_argument(
-        "-p",
-        "--package",
-        action="append",
-        default=[],
-        help="instead of the workspace; the percentage "
-        "still counts every test binary an earlier run left in the target directory",
-    )
+    ap.add_argument("-p", "--package", action="append", default=[], help="instead of the workspace")
     ap.add_argument("--fail-under-lines", default="0", help="percent of lines; below it, exit 1")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes at a time")
     a = ap.parse_args()
@@ -109,11 +108,11 @@ def main() -> int:
     def cargo(*args: str, **kw) -> subprocess.CompletedProcess:
         return subprocess.run(["cargo", *args], cwd=ROOT, text=True, check=True, **kw)
 
+    os.environ["CARGO_TARGET_DIR"] = str(target_dir(os.environ.get("CARGO_TARGET_DIR")))
     os.environ.update(coverage_env(cargo("llvm-cov", "show-env", stdout=subprocess.PIPE).stdout))
-    # An earlier run's counts would be added to this one's. (`cargo llvm-cov clean` would also
-    # drop every build, and refuses a target directory that does not exist yet.)
-    for old in Path(os.environ["LLVM_PROFILE_FILE"]).parent.glob("*.profraw"):
-        old.unlink()
+    # An earlier run's counts would be added to this one's, and the report counts every test
+    # binary it finds: one that is no longer built would stand there as code no test runs.
+    cargo("llvm-cov", "clean", "--workspace")
     built = cargo(
         "test", *what, "--lib", "--no-run", "--message-format=json-render-diagnostics",
         stdout=subprocess.PIPE,

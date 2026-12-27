@@ -216,8 +216,12 @@ async function fetchRedirectedShell() {
         return { resp, html: null };
     }
     const html = await resp.text();
-    // With the host's headers: a policy it sends is the offline page's too.
+    // With the host's headers: a policy it sends is the offline page's too. Not those
+    // about the bytes on the way, which were unpacked above.
     const headers = new Headers(resp.headers);
+    for (const name of ["content-encoding", "content-length", "transfer-encoding"]) {
+        headers.delete(name);
+    }
     if (!headers.has("content-type")) {
         headers.set("content-type", "text/html");
     }
@@ -230,18 +234,21 @@ async function prepareFrom(fromNetwork) {
     await prepare(got.resp.type === "opaqueredirect" ? await fetchRedirectedShell() : got);
 }
 
+// The answer, or null if it takes longer than a visitor should wait.
+function soon(answer) {
+    return Promise.race([
+        answer,
+        new Promise((resolve) => setTimeout(resolve, SHELL_WAIT_MS, null)),
+    ]);
+}
+
 async function visit(event) {
     const fromNetwork = fetchShell();
     fromNetwork.catch(() => {}); // Awaited below, after the cache has been read.
     const cached = (await quietly(tidyAndFindShell())) || null;
     let got = null;
     try {
-        got = await (cached === null
-            ? fromNetwork
-            : Promise.race([
-                  fromNetwork,
-                  new Promise((resolve) => setTimeout(resolve, SHELL_WAIT_MS, null)),
-              ]));
+        got = await (cached === null ? fromNetwork : soon(fromNetwork));
     } catch (err) {
         // Offline.
     }
@@ -250,10 +257,14 @@ async function visit(event) {
         // visit must not be sent there again.
         event.waitUntil(quietly(prepareFrom(fromNetwork)));
         try {
-            const resp = await fetch(event.request);
-            // index.html itself answers here, and an error is no better than below.
-            const fine = resp.type === "opaqueredirect" || resp.status === 200;
-            return fine || cached === null ? resp : cached;
+            const asked = fetch(event.request);
+            if (cached === null) {
+                return await asked;
+            }
+            // index.html itself answers here: too slow or an error is as below.
+            const resp = await soon(asked);
+            const fine = resp !== null && (resp.type === "opaqueredirect" || resp.status === 200);
+            return fine ? resp : cached;
         } catch (err) {
             // The connection went between the two requests.
             return cached === null ? Response.error() : cached;

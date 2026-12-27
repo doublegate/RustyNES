@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -303,17 +304,33 @@ class ServiceWorker(unittest.TestCase):
                 with self.subTest(status=status, query=query):
                     self.sees(self.a, query)
 
+    def test_a_stalled_page_after_the_redirect_gets_the_kept_version(self) -> None:
+        self.site.max_age = 0
+        self.site.faults.redirect_to = "index.html"
+        self.first_visit()
+        self.site.faults.index_delay = 40
+        for query in ("", "index.html"):
+            began = time.monotonic()
+            self.sees(self.a, query)
+            self.assertLess(time.monotonic() - began, 30, "it waited for the server")
+
     def test_a_redirected_page_is_kept_with_its_headers(self) -> None:
+        # Compressed, as most hosts send it: what is kept is not.
+        self.site.gzip = True
         self.site.faults.redirect_to = "index.html"
         self.site.headers["Referrer-Policy"] = "same-origin"
         self.first_visit()
         kept = self.page.evaluate(
-            """async (name) => {
-              const page = await (await caches.open(name)).match(location.origin + "/RustyNES/");
-              return ["referrer-policy", "content-type"].map((h) => page.headers.get(h)); }""",
-            CACHE,
+            """async ([name, prefix]) => {
+              const page = await (await caches.open(name)).match(location.origin + prefix);
+              return ["referrer-policy", "content-type", "content-encoding", "content-length"]
+                .map((h) => page.headers.get(h)); }""",
+            [CACHE, self.site.build.prefix],
         )
-        self.assertEqual(kept, ["same-origin", "text/html"])
+        self.site.faults.down = True
+        for query in ("", "index.html"):
+            self.sees(self.a, query)
+        self.assertEqual(kept, ["same-origin", "text/html", None, None])
 
     # --- the harness itself -------------------------------------------------------------------------
 

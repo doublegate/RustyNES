@@ -389,6 +389,7 @@ jobs:
       # llvmpipe, on a runner without a graphics card. Even headless it finds that driver only
       # with a display, hence `xvfb-run` below; without one the page gets no WebGL at all.
       - name: Software graphics for Firefox
+        id: graphics
         if: ${{ matrix.browser == 'firefox' }}
         run: |
           sudo apt-get update
@@ -398,7 +399,7 @@ jobs:
       - name: The service worker
         run: python3 -B tests/web/test_service_worker.py
       - name: Battery saves
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' && steps.graphics.outcome != 'failure' }}
         run: ${{ matrix.browser == 'firefox' && 'xvfb-run -a' || '' }} python3 -B tests/web/test_saves.py
       - name: The handbook's figure viewer
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}

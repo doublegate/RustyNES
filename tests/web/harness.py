@@ -18,6 +18,7 @@ Firefox looks no name up and sends the rest to a proxy that is not there.
 
 from __future__ import annotations
 
+import gzip
 import http.server
 import os
 import re
@@ -61,6 +62,8 @@ FIREFOX_PREFS = {
 
 def launch(playwright):
     """The browser under test."""
+    if BROWSER not in ("chromium", "firefox"):
+        raise SystemExit(f"RUSTYNES_WEB_BROWSER is {BROWSER!r}: chromium or firefox")
     options = {"headless": True}
     if exe := os.environ.get("RUSTYNES_WEB_EXE"):
         options["executable_path"] = exe
@@ -123,6 +126,7 @@ class Faults:
     no_script: bool = False
     no_index: bool = False  # index.html by its own name, not as the bare address
     index_status: int = 200  # the same
+    index_delay: float = 0.0  # the same; seconds
     shell_delay: float = 0.0  # seconds before the page is sent
     shell_status: int = 200
     redirect_to: str | None = None  # the bare address redirects to this name
@@ -150,6 +154,7 @@ class Site:
         self.extra = extra or {}
         self.requests: list[str] = []
         self.headers: dict[str, str] = {}  # sent with every answer
+        self.gzip = False  # index.html by its own name is sent compressed
         self.max_age = 600  # as GitHub Pages; 0 is a visit after that time
         site = self
 
@@ -231,6 +236,13 @@ class Site:
                 if f.index_status != 200 and path.endswith("/index.html"):
                     self.reply(f.index_status, {"Content-Type": "text/html"}, b"<p>error</p>")
                     return
+                if path.endswith("/index.html"):
+                    time.sleep(f.index_delay)
+                    if site.gzip:
+                        head = {"Content-Type": "text/html", "Content-Encoding": "gzip"}
+                        page = (site.build.path / "index.html").read_bytes()
+                        self.reply(200, head, gzip.compress(page))
+                        return
                 name = path.removeprefix(site.build.prefix)
                 if name in site.extra:
                     self.reply(200, {"Content-Type": "text/html"}, site.extra[name].encode())

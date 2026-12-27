@@ -30,6 +30,10 @@ class Coverage(unittest.TestCase):
         env = cov.coverage_env("A='x y'\nB=1\nC='it'\\''s=2'\nno pair\nD=\n")
         self.assertEqual(env, {"A": "x y", "B": "1", "C": "it's=2", "D": ""})
 
+    def test_it_builds_in_a_folder_of_its_own(self) -> None:
+        self.assertEqual(cov.target_dir(None), cov.ROOT / "target" / "llvm-cov-target")
+        self.assertEqual(cov.target_dir("/x"), Path("/x/llvm-cov-target"))
+
     def test_only_test_binaries_count(self) -> None:
         def line(**kw) -> str:
             return json.dumps(
