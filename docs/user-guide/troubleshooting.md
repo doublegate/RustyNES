@@ -292,8 +292,8 @@ picture you see. There are three usual reasons why it is not there:
   Ghost Race window, or **Mark my character** if that finds nobody, load a map, or tick **Show its whole screen**.
 - **A filter or an HD pack.** The Bisqwit NTSC filter, shaders that read the
   console's colour numbers, and HD packs build the image from the console's own
-  picture data, so the ghost does not appear under them: switch the filter off or
-  unload the HD pack while racing. The window says so.
+  picture data, so the ghost does not appear under them: switch the filter off,
+  take the shader out under **Settings → Shaders**, or unload the HD pack while racing. The window says so.
 - **The computer is busy.** A ghost picture that is late is left out, and the
   ghost comes back when it has caught up.
 

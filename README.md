@@ -491,13 +491,14 @@ changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
-v3.8.2 makes ghost races keep their speed and never show a wrong ghost, lets save
-states, rewind and cheats work without a RetroAchievements account, brings your save
-back after a movie, and makes breakpoints and HD packs do what they say. The emulation
-epoch is 15, so movies and netplay partners of v3.8.0 and v3.8.1 are refused with a
-reason; saves and save states load. v3.8.0 brought ghost racing with same-seed and daily
-challenges, 43 more mapper families (265), the VRC7's FM sound and four-screen
-cartridges, and put the whole under the GNU GPL, version 3 only
+v3.8.2 makes ghost races keep their speed and draw a ghost only when something says
+who the player is, lets save states, rewind and cheats work without a
+RetroAchievements account, brings your save back after a movie, and makes breakpoints
+and HD packs do what they say. The emulation epoch is 15, so movies and netplay
+partners of v3.8.0 and v3.8.1 are refused with a reason (a player who joins one of
+those hosts sees a time-out); saves and save states load. v3.8.0 brought ghost racing
+with same-seed and daily challenges, 43 more mapper families (265), the VRC7's FM
+sound and four-screen cartridges, and put the whole under the GNU GPL, version 3 only
 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
 
 **Compatibility.** `.rnm` movies and netplay sessions carry the emulation
