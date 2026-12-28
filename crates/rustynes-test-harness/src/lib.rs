@@ -17,6 +17,7 @@ pub mod baseline_id;
 mod blargg;
 mod nes_runner;
 mod nestest;
+mod outcome;
 
 /// Shared commercial-ROM boot-coverage primitives.
 ///
@@ -29,11 +30,12 @@ pub mod coverage;
 
 pub use blargg::{BlarggBus, BlarggResult, run_blargg_until_complete};
 pub use nes_runner::{
-    CodeTestResult, CodeVerdict, NesTestResult, ScreenTestResult, ScreenVerdict, run_nes_blargg,
-    run_nes_blargg_pal, run_nes_blargg_reset, run_nes_blargg_with, run_nes_result_code,
-    run_nes_screen,
+    CodeTestResult, CodeVerdict, CrcTestResult, NesTestResult, NoVerdict, ScreenTestResult,
+    ScreenVerdict, run_nes_blargg, run_nes_blargg_with, run_nes_result_code, run_nes_screen,
+    run_nes_screen_crc, run_nes_screen_with,
 };
 pub use nestest::{LogLine, NestestBus, NestestRunner, format_log_line, parse_log_line};
+pub use outcome::{Outcome, stores_to_6000};
 
 use rustynes_core::rustynes_cpu::Cpu;
 

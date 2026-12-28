@@ -52,14 +52,15 @@ Aim: > 90% line coverage on the chip crates.
 
 The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` (third-party ROMs, most from `christopherpow/nes-test-roms`; per-file licences, or the fact that none was stated, in `REUSE.toml` and `tests/roms/LICENSES.md`). Each ROM is run by `rustynes-test-harness::run_until_complete()`, which:
 
-1. Steps until `$6000` reads `$80→$00..$7F` (test complete) or `$81` (needs reset) — automated reset on `$81`.
-2. Reads the result code at `$6000` and the message string at `$6004` onward.
-3. Compares result code against expected (usually 0); fails the test with the message on mismatch.
+1. Waits for the signature `$DE $B0 $61` at `$6001-$6003`; nothing at `$6000` counts before it. A ROM that holds no store to `$6000` is refused.
+2. Steps until `$6000` reads `$80→$00..$7F` (test complete) or `$81` (needs reset) — automated reset on `$81`.
+3. Reads the result code at `$6000` and the message string at `$6004` onward.
+4. Compares result code against expected (usually 0); fails the test with the message on mismatch.
 
 | Category | ROMs | Pass target |
 |----------|------|-------------|
 | CPU instruction | `instr_test_v5/*` (16 sub-ROMs) | All |
-| CPU reset/power | `cpu_reset` (2) | **Closed (Phase 7 T-71-002):** power-on register dump asserted strictly; full interactive reset protocol `#[ignore]`'d (not headlessly driveable); semantics covered by `Cpu::power_on`/`Nes::reset` unit tests |
+| CPU reset/power | `cpu_reset` (2) | Both, with the reset they ask for (v3.8.3); the power-on register dump besides |
 | CPU timing | `cpu_timing_test6`, `instr_timing` (2) | **`instr_timing` closed (Phase 7 T-71-003):** both sub-ROMs strict-pass on the full `Nes` |
 | CPU branches | `branch_timing_tests/*` (3) | All |
 | CPU interrupts | `cpu_interrupts_v2/*` (5) | All, strictly, since v1.0.0 (`cpu_interrupts_v2.rs`; until v3.8.0 this row still listed three `#[ignore]`'d C1-axis residuals, which the master-clock scheduler closed) |
@@ -70,11 +71,11 @@ The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` 
 | APU | `apu_test/*` (8), `apu_mixer/*` (4) | All |
 | APU PAL (v2.1.5) | `pal_apu_tests/*` (10, forced PAL, on-screen verdict via `run_nes_screen`) | 10/10 strict-pass: `01`/`02`/`03` (region-independent length/table/IRQ-flag) + `04`-`08` (PAL frame-counter-timing, passing since the v2.1.5 region-gated PAL step positions) + `10`/`11` (length halt/reload timing, passing since the v2.1.5 deferred halt/reload write-ordering fix in `length.rs`). Corrects a prior `$6000` false oracle (these NROM ROMs have no PRG-RAM). NTSC byte-identity preserved. Documented in `docs/apu-2a03.md` + `docs/accuracy-ledger.md` |
 | APU NTSC (v2.6.2) | `blargg_apu_2005.07.30/*` (11, on-screen **numeric result code** via `run_nes_result_code`) | 11/11 strict-pass. **The verdict was read wrongly twice before this.** (1) The suite asserted `$6000 == 0` through `run_nes_blargg`; these NROM ROMs have no PRG-RAM, so `$6000` reads `0` forever and `0` is blargg's *success* code — eleven vacuous assertions, the same false oracle corrected for the PAL half in v2.1.5 and never migrated here. (2) `run_nes_screen` is also wrong for this corpus: these ROMs never print `PASSED`/`FAILED`, so it returns `Unresolved` for all eleven while the screen reads `$01`. Their `tests.txt` states the convention — *"a result code of 1 always indicates that all tests were passed"*. Demonstrated to fail: half-frame 14913→14914 caught by 2 ROMs, frame IRQ 29828→29827 by 7; the quarter clock is **not** caught and `tests.txt` says why (the corpus does not test envelope, sweep or linear-counter clocking). `vacuity_of_the_6000_protocol_on_this_corpus` pins reason (1) executably |
-| DMC DMA | `dmc_dma_during_read4/*` (4) | All |
+| DMC DMA | `dmc_dma_during_read4/*` (5) | 2 pass; 3 fail, `T-DMC-DMA-READ-ALIGNMENT` |
 | MMC3 | `mmc3_test_2/*` (6), `mmc3_irq_tests/*` (6), `mmc3_test` v1 (6) | `mmc3_test_2` 1-5 strict, including `4-scanline_timing` (all 13 sub-tests since v3.0.0, T-MMC3-BG-A12), and `mmc3_test` v1 1-5 strict; v1 `6-MMC6` fails only at its alternate-revision assertion and `mmc3_test_2/6-MMC3_alt` tests the NEC revision, both by design (the project models the Sharp MMC3) |
 | TASVideos / extended (C1) | `dpcmletterbox` (DMC-IRQ raster split, visual smoke) | Frame-hash sentinel; committable corpus only — see below |
 | Mapper coverage | `holy_mapperel`, `holy_diver_battery_test`; `vrc24test` → in-tree VRC2/4 unit tests + `m22` baseline (T-71-005) | Pass for implemented mappers |
-| Input | standard-controller strobe/read tests (T-71-004); DMC-conflict (`dmc_dma_during_read4`, `read_joy3`); the devices' unit and bus tests (`docs/input-devices.md`, `compatibility.md`) | Standard-pad path strict; the DMC conflict strict; the other devices pinned by unit tests (no public test ROM drives them) |
+| Input | standard-controller strobe/read tests (T-71-004); DMC-conflict (`read_joy3`; `dmc_dma_during_read4/dma_4016_read` fails, `T-DMC-DMA-READ-ALIGNMENT`); the devices' unit and bus tests (`docs/input-devices.md`, `compatibility.md`) | Standard-pad path strict; the DMC conflict not exact; the other devices pinned by unit tests (no public test ROM drives them) |
 | Accuracy battery | `AccuracyCoin` (single ROM) | **147/147** at upstream `a4807f1` since v3.7.3 (the v1.0 target was ≥ 90%); `docs/STATUS.md`. The copy stays at that commit and is not re-synced (`tests/roms/LICENSES.md`) |
 | Battery save (v1.7.0 F1) | `battery_save.rs` (synthetic battery-backed NROM) | `$6000` PRG-RAM round-trips through `snapshot`/`restore`; restore is bit-identical |
 | Sub-v2.0 accuracy audit (v1.7.0 F2) | `f2_accuracy_audit.rs` | F2(a) length halt/reload race (`blargg_apu_2005/10`,`11`) strict; F2(b) DMC load even/odd defer (`dmc_tests/latency` audio sig + `sprdma_and_dmc_dma` strict) |
@@ -316,11 +317,7 @@ coverage checklist rather than the current repository contents. Gap status
 
 - `instr_misc` (5) and `instr_timing` (2) — **CLOSED (T-71-003):** vendored
   (blargg PD) and strict-passing on the full `Nes`.
-- `cpu_reset` (2) — **CLOSED (T-71-002):** wired; power-on register dump
-  asserted strictly. The full interactive reset protocol is `#[ignore]`'d
-  because the headless harness cannot supply an externally-timed reset; the
-  reset register/RAM semantics are guarded by `Cpu::power_on` / `Nes::reset`
-  unit tests.
+- `cpu_reset` (2) — **CLOSED (T-71-002, v3.8.3):** both pass their full protocol.
 - `vrc24test` — **REPLACED (T-71-005):** the original forum attachment link is
   permanently rotted (auth-walled; no mirror). Replaced by in-tree VRC2/VRC4
   register/wiring unit tests in `crates/rustynes-mappers` plus the `m22` baseline

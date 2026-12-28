@@ -3,16 +3,18 @@
 //! Companion suite to `ppu_vbl_nmi` covering the precise PPU-clock timing of
 //! the frame structure, VBL set/clear, NMI suppression and disable, the
 //! even/odd-frame dot skip, and NMI assertion timing. All NROM (mapper 0),
-//! driven through the full lockstep `Nes` via the `$6000` status protocol.
+//! driven through the full lockstep `Nes`. The ROMs print `PASSED` or
+//! `FAILED: #n` on screen and never write `$6000`: until v3.8.3 this file read
+//! `$6000` all the same, found the 0 of untouched RAM there, and could not fail.
 //!
 //! Per `docs/testing-strategy.md` §Layer 3.
 //!
-//! Observed status (v2.1.0 coverage wiring, R1 master-clock default build):
-//! all seven PASS.
+//! Observed status (v3.8.3, the first time their verdict was read): all seven
+//! PASS.
 //!
 //! v1.7.0 "Forge" F1 note: the v1.7.0 plan flags `5.nmi_suppression.nes` as a
 //! v2.0 (`$2002` NMI-suppression race) item and asks for it to be `#[ignore]`d.
-//! On THIS cycle-accurate core it already PASSES strictly (status 0) — the
+//! On THIS cycle-accurate core it already PASSES (read from the screen since v3.8.3) — the
 //! suppression race is closed on the current dot-lockstep scheduler — so per the
 //! hard contract (never reduce passing oracle coverage; "make MORE pass") it is
 //! kept as a live, asserting pin rather than ignored. If a future timebase
@@ -23,7 +25,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{ScreenVerdict, run_nes_screen};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -36,11 +38,11 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
+fn run(name: &str, max_frames: u64) -> (ScreenVerdict, String, u64) {
     let path = rom_path(&format!("nes-test-roms/vbl_nmi_timing/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_blargg(&bytes, max_frames).expect("rom must parse + run");
-    (r.status, r.message, r.frames)
+    let r = run_nes_screen(&bytes, max_frames, false).expect("rom must parse + run");
+    (r.verdict, r.text, r.frames)
 }
 
 macro_rules! vbl_nmi_timing_test {
@@ -48,8 +50,8 @@ macro_rules! vbl_nmi_timing_test {
         #[test]
         fn $name() {
             let (s, m, f) = run($rom, 1000);
-            eprintln!("{}: status={s:#x} frames={f} msg={m:?}", $rom);
-            assert_eq!(s, 0, "{} failed: {m}", $rom);
+            eprintln!("{}: {s:?} frames={f} screen={m:?}", $rom);
+            assert_eq!(s, ScreenVerdict::Passed, "{} failed: {m}", $rom);
         }
     };
 }

@@ -19,7 +19,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{Outcome, run_nes_blargg};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -32,11 +32,11 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
+fn run(name: &str, max_frames: u64) -> (Outcome, String, u64) {
     let path = rom_path(&format!("blargg/cpu_interrupts_v2/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
     let r = run_nes_blargg(&bytes, max_frames).expect("rom must parse + run");
-    (r.status, r.message, r.frames)
+    (r.outcome, r.message, r.frames)
 }
 
 // ============================================================================
@@ -46,7 +46,7 @@ fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
 #[test]
 fn cpu_interrupts_v2_1_cli_latency() {
     let (s, m, _) = run("1-cli_latency.nes", 1500);
-    assert_eq!(s, 0, "1-cli_latency failed: {m}");
+    assert_eq!(s, Outcome::PASS, "1-cli_latency failed: {m}");
 }
 
 // ============================================================================
@@ -57,7 +57,7 @@ fn cpu_interrupts_v2_1_cli_latency() {
 #[test]
 fn cpu_interrupts_v2_2_nmi_and_brk_strict() {
     let (s, m, _) = run("2-nmi_and_brk.nes", 1500);
-    assert_eq!(s, 0, "2-nmi_and_brk: {m}");
+    assert_eq!(s, Outcome::PASS, "2-nmi_and_brk: {m}");
 }
 
 // ============================================================================
@@ -68,7 +68,7 @@ fn cpu_interrupts_v2_2_nmi_and_brk_strict() {
 #[test]
 fn cpu_interrupts_v2_3_nmi_and_irq_strict() {
     let (s, m, _) = run("3-nmi_and_irq.nes", 1500);
-    assert_eq!(s, 0, "3-nmi_and_irq: {m}");
+    assert_eq!(s, Outcome::PASS, "3-nmi_and_irq: {m}");
 }
 
 // ============================================================================
@@ -82,7 +82,7 @@ fn cpu_interrupts_v2_3_nmi_and_irq_strict() {
 #[test]
 fn cpu_interrupts_v2_4_irq_and_dma_strict() {
     let (s, m, _) = run("4-irq_and_dma.nes", 1500);
-    assert_eq!(s, 0, "4-irq_and_dma: {m}");
+    assert_eq!(s, Outcome::PASS, "4-irq_and_dma: {m}");
 }
 
 // ============================================================================
@@ -94,5 +94,5 @@ fn cpu_interrupts_v2_4_irq_and_dma_strict() {
 #[test]
 fn cpu_interrupts_v2_5_branch_delays_irq_strict() {
     let (s, m, _) = run("5-branch_delays_irq.nes", 1500);
-    assert_eq!(s, 0, "5-branch_delays_irq: {m}");
+    assert_eq!(s, Outcome::PASS, "5-branch_delays_irq: {m}");
 }
