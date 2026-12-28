@@ -287,7 +287,7 @@ not been tried with a GDB or LLDB build that has MOS support.
   `s`, write refusals, interrupt, and the non-loopback refusal.
 
 CI's `dap-fixtures` job rebuilds the fixtures with pinned toolchains (cc65
-`034f73a9e1`, llvm-mos SDK v23.3.0) and runs these tests against that build
+`568b49d479`, llvm-mos SDK v23.5.0) and runs these tests against that build
 (`RUSTYNES_DAP_FIXTURES`), so the gate covers what the toolchains produce
 today, not only what was committed.
 
