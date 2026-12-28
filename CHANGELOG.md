@@ -71,6 +71,13 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Internal
 
+- Every dependency at its newest compatible release: Rust 1.101.0 (also the minimum), lz4_flex 1.0
+  (no `unsafe` left in it), wasm-bindgen 0.2.131, rmcp 3.17.1 and about 35 smaller crates; wrangler
+  4.177.0, Mermaid 12.4.1, Zensical 0.1.8. wgpu 31 waits for egui (`docs/agents/dependencies.md`).
+- The web page calls into the program only once it has started. trunk 0.22.3 names the program's
+  functions before it has loaded, which would have stopped gamepad input for the whole visit; a
+  browser test holds the page to it.
+- The macOS app is built on GitHub's macOS 26 image. It still runs from macOS 11.
 - The speed check in CI no longer times a commit that changes only the workspace's version.
   v3.8.2's merge failed it on an AMD EPYC 9V45, where identical copies of one program run at
   different speeds (`T-CI-BENCH-ZEN5-PLACEMENT`, `docs/performance.md`).
