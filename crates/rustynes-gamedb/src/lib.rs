@@ -512,6 +512,22 @@ fn serialize_row(e: &GameDbEntry) -> String {
     )
 }
 
+/// Make an iNES 1.0 header NES 2.0, for a mapper number iNES 1.0 has no room for
+/// (v3.8.3). Its RAM bytes are what iNES 1.0 implies, 8 KiB, kept if there is a battery: a
+/// header that states none would take the board's save away. `false` if it was NES 2.0.
+fn make_nes2(bytes: &mut [u8]) -> bool {
+    if (bytes[7] & 0x0C) == 0x08 {
+        return false;
+    }
+    bytes[7] = (bytes[7] & 0xF0) | 0x08;
+    bytes[8..16].fill(0);
+    bytes[10] = if bytes[6] & 0x02 != 0 { 0x70 } else { 0x07 };
+    if bytes[5] == 0 {
+        bytes[11] = 0x07;
+    }
+    true
+}
+
 /// Apply a database entry's `region` / `mapper` / `submapper` corrections.
 ///
 /// Rewrites the iNES (or NES 2.0) header bytes of `bytes` in place, *before* the
@@ -543,8 +559,9 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
     if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
         return false;
     }
+    let past_ines1 = entry.mapper.is_some_and(|m| m > 0xFF);
+    let mut changed = past_ines1 && make_nes2(bytes);
     let mut is_nes2 = (bytes[7] & 0x0C) == 0x08;
-    let mut changed = false;
 
     if let Some(mapper) = entry.mapper {
         // iNES: low nibble in flags6[7:4], high nibble in flags7[7:4].
@@ -1078,18 +1095,7 @@ pub mod test_support {
 /// sizes.
 #[must_use]
 pub fn rom_crc32(bytes: &[u8]) -> Option<u32> {
-    if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
-        return None;
-    }
-    let prg = (bytes[4] as usize) * 16 * 1024;
-    let chr = (bytes[5] as usize) * 8 * 1024;
-    let trainer: usize = if bytes[6] & 0x04 != 0 { 512 } else { 0 };
-    let start = 16 + trainer;
-    let end = start.checked_add(prg)?.checked_add(chr)?;
-    if prg == 0 || end > bytes.len() {
-        return None;
-    }
-    Some(crc32(&bytes[start..end]))
+    Some(crc32(&bytes[rom_extent(bytes)?]))
 }
 
 /// v2.1.3 — compute the **full-file** CRC32 of an iNES image: the CRC32 of the
@@ -1107,17 +1113,18 @@ pub fn rom_crc32(bytes: &[u8]) -> Option<u32> {
 /// cheat database.
 #[must_use]
 pub fn rom_crc32_full(bytes: &[u8]) -> Option<u32> {
-    if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
-        return None;
-    }
-    let prg = (bytes[4] as usize) * 16 * 1024;
-    let chr = (bytes[5] as usize) * 8 * 1024;
-    let trainer: usize = if bytes[6] & 0x04 != 0 { 512 } else { 0 };
-    let end = (16 + trainer).checked_add(prg)?.checked_add(chr)?;
-    if prg == 0 || end > bytes.len() {
-        return None;
-    }
+    rom_extent(bytes)?;
     Some(crc32(bytes))
+}
+
+/// Where PRG-ROM and CHR-ROM lie in an iNES / NES 2.0 image, or `None` for a file that is
+/// neither, has no PRG-ROM or is shorter than its header says. The sizes are the header
+/// parser's: NES 2.0 keeps their high bits elsewhere (v3.8.3).
+fn rom_extent(bytes: &[u8]) -> Option<core::ops::Range<usize>> {
+    let h = rustynes_core::rustynes_mappers::parse_header(bytes).ok()?;
+    let start: usize = 16 + if h.has_trainer { 512 } else { 0 };
+    let end = start.checked_add(h.prg_size)?.checked_add(h.chr_size)?;
+    (h.prg_size != 0 && end <= bytes.len()).then_some(start..end)
 }
 
 /// IEEE CRC-32 (reflected, polynomial `0xEDB8_8320`) — the zip/PNG CRC, matching
@@ -1822,6 +1829,69 @@ mod tests {
             title: String::new(),
         };
         assert!(!apply_header_overrides(&mut not_a_rom, &entry));
+    }
+
+    /// v3.8.3: NES 2.0 keeps the high bits of both sizes in byte 9, or a size of another
+    /// kind altogether. Read from bytes 4 and 5 alone, a 4 MiB image had no checksum and
+    /// a 4 MiB + 16 KiB one the checksum of its first bank.
+    #[test]
+    fn the_checksums_cover_what_an_nes_2_0_header_declares() {
+        let image = |b4: u8, b9: u8, len: usize| {
+            let mut rom = vec![0u8; 16 + len];
+            rom[..4].copy_from_slice(b"NES\x1A");
+            rom[4] = b4;
+            rom[7] = 0x08;
+            rom[9] = b9;
+            for (i, b) in rom[16..].iter_mut().enumerate() {
+                *b = u8::try_from(i % 251).unwrap();
+            }
+            rom
+        };
+        for (what, b4, b9, len) in [
+            ("4 MiB", 0u8, 1u8, 4 << 20),
+            ("4 MiB and a bank", 1, 1, (4 << 20) + (16 << 10)),
+            // Exponent 15, multiplier 1: 2^15 x 3 bytes.
+            ("an exponent", (15 << 2) | 1, 0x0F, 3 << 15),
+        ] {
+            let mut rom = image(b4, b9, len);
+            rom.extend_from_slice(b"after the image");
+            assert_eq!(rom_crc32(&rom), Some(crc32(&rom[16..16 + len])), "{what}");
+            assert_eq!(rom_crc32_full(&rom), Some(crc32(&rom)), "{what}");
+            assert_eq!(rom_crc32(&rom[..16 + len - 1]), None, "{what}: cut");
+            assert_eq!(rom_crc32_full(&rom[..16 + len - 1]), None, "{what}: cut");
+        }
+    }
+
+    /// v3.8.3: an iNES 1.0 header has eight bits for the mapper. A correction to a
+    /// larger number makes the header NES 2.0, with the 8 KiB of RAM iNES 1.0 implies;
+    /// it used to write the number's low byte, another board.
+    #[test]
+    fn a_mapper_past_255_makes_the_header_nes_2_0() {
+        for battery in [false, true] {
+            for submapper in [None, Some(3)] {
+                let mut rom = vec![0u8; 16 + 0x4000];
+                rom[..4].copy_from_slice(b"NES\x1A");
+                rom[4] = 1;
+                rom[6] = 0x11 | u8::from(battery) << 1;
+                rom[8..16].copy_from_slice(b"garbage!");
+                let entry = GameDbEntry {
+                    mapper: Some(268),
+                    submapper,
+                    crc: 0,
+                    region: None,
+                    mirroring: None,
+                    title: String::new(),
+                };
+                assert!(apply_header_overrides(&mut rom, &entry));
+                let h = rustynes_core::rustynes_mappers::parse_header(&rom).unwrap();
+                assert!(h.is_nes2);
+                assert_eq!(h.mapper_id, 268);
+                assert_eq!(h.submapper, submapper.unwrap_or(0));
+                assert_eq!(h.prg_ram_window(), 8192);
+                assert_eq!(h.prg_nvram_size != 0, battery);
+                assert!(!apply_header_overrides(&mut rom, &entry), "once");
+            }
+        }
     }
 
     #[test]

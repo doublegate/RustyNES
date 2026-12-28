@@ -513,7 +513,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // it never re-enters this branch.
     if bytes.len() >= 4 && &bytes[0..4] == unif::UNIF_MAGIC {
         let img = unif::parse_unif(bytes).map_err(|e| RomError::InvalidConfig(e.to_string()))?;
-        return parse(&unif::unif_to_ines(&img));
+        return parse(&unif::unif_to_ines(&img)?);
     }
 
     let h = parse_header(bytes)?;
