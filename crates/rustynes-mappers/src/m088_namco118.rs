@@ -396,7 +396,9 @@ impl Mapper for Namco118 {
                 Mirroring::Vertical
             };
             let (head, rest) = data.split_at(11);
-            let (vram, chr) = rest.split_at(2 * NAMETABLE_SIZE);
+            let Some((vram, chr)) = rest.split_first_chunk() else {
+                return Err(MapperError::Invalid("no nametables".into()));
+            };
             let mut four = head.to_vec();
             four[10] = 4;
             four.extend_from_slice(&was.as_four_screens(vram));

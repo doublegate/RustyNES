@@ -2306,7 +2306,7 @@ impl EmuCore {
     /// v1.8.9 — peek the HD-pack HD-audio register file `$4100..=$4106`
     /// (side-effect-free) into the array `apply_registers` expects.
     #[cfg(feature = "hd-pack")]
-    fn peek_hd_audio_regs(nes: &mut Nes) -> [u8; 7] {
+    pub fn peek_hd_audio_regs(nes: &mut Nes) -> [u8; 7] {
         core::array::from_fn(|i| {
             nes.cpu_bus_peek(crate::hd_audio::HD_AUDIO_CONTROL + u16::try_from(i).unwrap_or(0))
         })

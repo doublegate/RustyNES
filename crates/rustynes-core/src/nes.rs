@@ -3305,7 +3305,7 @@ impl Nes {
         applied?;
         #[cfg(feature = "debug-hooks")]
         self.forget_replaced_history();
-        #[cfg(feature = "hd-pack")]
+        #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
         self.bus.name_the_fetched_tiles();
         // Loading invalidates the rewind ring (the new state is unrelated
         // to what was buffered before).
@@ -3690,9 +3690,9 @@ impl Nes {
         self.rewind_capture_enabled = false;
         self.run_frame();
         look(self);
-        let saved_ring = self.rewind.take();
-        let re = self.restore(&bytes);
-        self.rewind = saved_ring;
+        // Quietly: this is the way back to where the load above put the console, not a
+        // second jump (v3.8.3).
+        let re = self.restore_quiet(&bytes);
         self.rewind_capture_enabled = saved_capture;
         re.is_ok()
     }

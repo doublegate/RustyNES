@@ -98,3 +98,22 @@ fn a_tape_recording_from_cycle_zero_to_nowhere_is_refused() {
     bad[at..at + 8].copy_from_slice(&10_000_000_000u64.to_le_bytes());
     refused(&mut nes, &bad, "a recording with an hour still to store");
 }
+
+/// v3.8.3: a step back is one jump in time, for whoever counts them.
+#[test]
+fn a_step_back_is_one_jump() {
+    let mut nes = console();
+    nes.enable_rewind();
+    for _ in 0..5 {
+        nes.run_frame();
+    }
+    let before = nes.timeline_generation();
+    let mut looked = 0;
+    let mut at = 0;
+    assert!(nes.rewind_step_back_with(|nes| {
+        looked += 1;
+        at = nes.frame();
+    }));
+    assert_eq!(nes.timeline_generation(), before + 1);
+    assert_eq!((looked, at), (1, nes.frame() + 1), "at the picture's end");
+}

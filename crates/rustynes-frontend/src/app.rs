@@ -9346,15 +9346,16 @@ impl App {
             crate::emu::EmuCore::capture_hd(&mut emu.hd_seen, &emu.hd_watched, emu.hd_capture, nes);
             let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             if let Some(audio) = &mut self.audio {
-                // v1.6.0 H — HD-pack HD audio: peek `$4100` (side-effect-free)
+                // v1.6.0 H — HD-pack HD audio: peek `$4100` to `$4106` (side-effect-free;
+                // `$4100` alone until v3.8.3, so a pack's volume and effects were lost)
                 // and mix the selected OGG track into the drained buffer in
                 // place before the DRC stage. Output-only; skipped when no audio
                 // pack is loaded. Disjoint field borrows: `nes` is `emu.nes`,
                 // the mixer + buffer are other `emu` fields.
                 #[cfg(feature = "hd-pack")]
                 if let Some(mixer) = emu.hd_audio.as_mut() {
-                    let control = nes.cpu_bus_peek(crate::hd_audio::HD_AUDIO_CONTROL);
-                    mixer.mix(&mut emu.audio_buf[..n], control);
+                    let regs = crate::emu::EmuCore::peek_hd_audio_regs(nes);
+                    mixer.mix_registers(&mut emu.audio_buf[..n], regs);
                 }
                 // v2.8.0 Phase 1 — through the DRC resampler stage.
                 audio.push_samples(&emu.audio_buf[..n]);

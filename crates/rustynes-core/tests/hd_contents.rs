@@ -95,3 +95,41 @@ fn both_records_name_the_same_tile_and_row() {
         "{compared} {scrolls:?}"
     );
 }
+
+/// v3.8.3: after a load the debugger's record names the tiles that were fetched before it,
+/// not those of the moment that was left.
+#[test]
+fn the_debugger_names_the_waiting_tiles_after_a_load() {
+    let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/roms/ghost/ghost_demo.nes");
+    let mut nes = Nes::from_rom(&std::fs::read(rom).expect("the demo")).expect("loads");
+    nes.set_hd_tile_telemetry(false);
+    nes.set_pixel_provenance(true);
+    for _ in 0..12 {
+        nes.run_frame();
+    }
+    for column in 0..32 {
+        nes.debug_poke_ppu(0x2000 + column, 2 + u8::try_from(column).unwrap() % 4);
+    }
+    while nes.bus().ppu().scanline() != 261 || nes.bus().ppu().dot() <= 336 {
+        nes.step_instruction();
+    }
+    let state = nes.snapshot();
+    let line = |nes: &mut Nes| {
+        while nes.bus().ppu().scanline() != 1 {
+            nes.step_instruction();
+        }
+        let prov = nes.pixel_provenance().expect("armed");
+        (0..256)
+            .map(|x| {
+                prov.get(x, 0)
+                    .map(|p| (p.nt_addr, p.at_addr, p.pattern_addr))
+            })
+            .collect::<Vec<_>>()
+    };
+    let whole = line(&mut nes);
+    while nes.bus().ppu().scanline() != 100 {
+        nes.step_instruction();
+    }
+    nes.restore(&state).expect("its own state");
+    assert_eq!(line(&mut nes), whole);
+}

@@ -20,7 +20,7 @@ in `docs/STATUS.md`):
 | 4. Golden framebuffers and audio | `insta` snapshots; the expansion-audio decibel oracle | CI |
 | 4.5. Commercial-ROM oracle | 60 ROMs plus the coverage sweep of every staged dump | local only (dumps are never committed) |
 | 4.7. Co-simulation | the MiSTer core's RTL against RustyNES's goldens | by hand, in the sibling repository |
-| 5. Fuzzing | eleven `cargo-fuzz` targets | CI, 20,000 inputs each |
+| 5. Fuzzing | twelve `cargo-fuzz` targets | CI, 20,000 inputs each (400 for `dual_save_state`) |
 | 6. Gating | fmt, clippy, rustdoc, coverage floor, provenance citations | CI |
 
 Homebrew authors get the same machinery for their own ROMs since v3.8.0:
@@ -217,7 +217,11 @@ nightly-only because libFuzzer needs it):
 - **`netplay_message`**: the netplay message and signalling parsers (untrusted
   network input).
 - **`save_state`** / **`movie`**: the `.rns` and `.rnm` deserialisers (untrusted
-  file input).
+  file input). Since v3.8.3 a case of `save_state` can also attach a recording tape and
+  ask for a reset or a power cycle after the load, and its program strobes `$4016`: four
+  kinds of state that hung or panicked did so only there.
+- **`dual_save_state`** (v3.8.3): the state of a Vs. `DualSystem` cabinet, patched over a
+  real one, then a frame of both consoles.
 - **`movie_import`** (v3.2.0): the five foreign-movie importers (`.fm2`, `.bk2`,
   `.fcm`, `.fmv`, `.vmv`), selected by the first input byte. Promoted from a
   v2.9.9 probe that pushed 200,000 mutated inputs through them; clean over 2,000,000

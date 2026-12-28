@@ -3007,12 +3007,21 @@ impl Ppu {
     /// hand to [`Self::set_fetched_tiles`]. `None` where nothing waits, or `v` does not
     /// name it: outside the end of the line before the picture and its first line, in an
     /// MMC5 split, with extended attributes.
-    #[cfg(feature = "hd-pack")]
+    #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
     #[must_use]
     pub fn fetched_tiles(&self) -> Option<[(u16, u16); 3]> {
         let prefetched = self.scanline == self.region.prerender_line() && self.dot > 336
             || self.scanline == 0 && self.dot <= 240;
-        if !self.hd_armed
+        let mut wanted = [false; 2];
+        #[cfg(feature = "hd-pack")]
+        {
+            wanted[0] = self.hd_armed;
+        }
+        #[cfg(feature = "debug-hooks")]
+        {
+            wanted[1] = self.prov_armed;
+        }
+        if wanted == [false; 2]
             || !prefetched
             || !self.mask.contains(PpuMask::SHOW_BG)
             || self.ex_attr_latch.is_some()
@@ -3042,6 +3051,23 @@ impl Ppu {
             }
             (0x2000 | (v & 0x0FFF), table | ((v >> 12) & 7))
         }))
+    }
+
+    /// See [`Self::fetched_tiles`]: each tile's nametable address and its pattern address
+    /// with the row, for the debugger's record of each pixel, whose tiles were those of
+    /// the moment before the load.
+    #[cfg(feature = "debug-hooks")]
+    pub const fn set_fetched_addresses(&mut self, tiles: [(u16, u16); 3]) {
+        const fn addrs((nt, pattern): (u16, u16)) -> ProvBgAddrs {
+            ProvBgAddrs {
+                nt,
+                at: 0x23C0 | (nt & 0x0C00) | ((nt >> 4) & 0x38) | ((nt >> 2) & 7),
+                pattern,
+            }
+        }
+        self.prov_bg_cur = addrs(tiles[0]);
+        self.prov_bg_next = addrs(tiles[1]);
+        self.prov_bg_latch = addrs(tiles[2]);
     }
 
     /// See [`Self::fetched_tiles`]: each tile's pattern address with the row, its number
@@ -3313,6 +3339,15 @@ impl Ppu {
         self.owner_slot = [SPRITE_OWNER_UNKNOWN; 8];
         self.owner_extra = [SPRITE_OWNER_UNKNOWN; MAX_EXTRA_SPRITES];
         self.prov_extra_addr = [PATTERN_ADDR_NONE; MAX_EXTRA_SPRITES];
+        // The tiles and sprites being drawn too (v3.8.3).
+        let unknown = ProvBgAddrs {
+            pattern: PATTERN_ADDR_NONE,
+            ..ProvBgAddrs::default()
+        };
+        self.prov_bg_latch = unknown;
+        self.prov_bg_cur = unknown;
+        self.prov_bg_next = unknown;
+        self.prov_spr_addr = [PATTERN_ADDR_NONE; 8];
         self.owner_cut = false;
         let nothing_missed = self.no_sprite_pixel_drawn_yet();
         if let Some(capture) = self.owner_capture.as_mut() {

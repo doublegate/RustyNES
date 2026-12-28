@@ -3829,13 +3829,19 @@ impl SystemBus {
 
     /// After a load: tell the HD records which background tiles wait in the shifters
     /// (v3.8.3, `T-HDPACK-RESTORE-PREFETCH`; [`rustynes_ppu::Ppu::fetched_tiles`]).
-    #[cfg(feature = "hd-pack")]
+    #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
     pub(crate) fn name_the_fetched_tiles(&mut self) {
         let Some(tiles) = self.ppu.fetched_tiles() else {
             return;
         };
-        let named = tiles.map(|(nt, table_and_row)| {
-            let addr = table_and_row | (u16::from(self.debug_peek_ppu(nt)) << 4);
+        let tiles = tiles.map(|(nt, table_and_row)| {
+            let number = u16::from(self.debug_peek_ppu(nt));
+            (nt, table_and_row | (number << 4))
+        });
+        #[cfg(feature = "debug-hooks")]
+        self.ppu.set_fetched_addresses(tiles);
+        #[cfg(feature = "hd-pack")]
+        self.ppu.set_fetched_tiles(tiles.map(|(_, addr)| {
             let index = self.mapper.chr_phys(addr);
             let bytes = core::array::from_fn(|i| {
                 self.mapper
@@ -3846,8 +3852,7 @@ impl SystemBus {
                 index.map_or(rustynes_ppu::HD_CHR_RAM, |o| o / 16),
                 bytes,
             )
-        });
-        self.ppu.set_fetched_tiles(named);
+        }));
     }
 
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU
@@ -5317,6 +5322,8 @@ impl SystemBus {
         use rustynes_mappers::Mirroring;
         const PAGE: usize = 0x0400;
         self.four_screen_ram.fill(0);
+        // Taken in every case, or the next state of this board would find it (v3.8.3).
+        let two_screens = self.mapper.take_two_screens_of_the_state();
         if !self.has_four_screen_ram() {
             return match section {
                 None => Ok(()),
@@ -5335,10 +5342,7 @@ impl SystemBus {
         if self.nt_arrangement.unwrap_or(board) != Mirroring::FourScreen {
             return Ok(());
         }
-        let then = self
-            .nt_mirroring_override
-            .or_else(|| self.mapper.take_two_screens_of_the_state())
-            .unwrap_or(board);
+        let then = self.nt_mirroring_override.or(two_screens).unwrap_or(board);
         let ciram = self.ppu.vram_mut();
         let mut old = [0u8; 2 * PAGE];
         old.copy_from_slice(ciram);
