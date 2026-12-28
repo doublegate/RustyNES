@@ -15,7 +15,7 @@ comment=${2:?$usage}
 text=${3:?$usage}
 repo=${4:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 [[ $repo == ?*/?* ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
-[[ $pr =~ ^[0-9]+$ && $comment =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
+[[ $pr =~ ^[0-9]+$ && $comment =~ ^[1-9][0-9]*$ ]] || { echo "$usage" >&2; exit 2; }
 
 # shellcheck disable=SC2016 # GraphQL variables, not the shell's
 thread=$(gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
