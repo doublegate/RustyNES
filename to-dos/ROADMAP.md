@@ -46,9 +46,9 @@ The full open list is every row below whose slot is not marked done, and
 [`images/make_roadmap_figures.py`](images/make_roadmap_figures.py); the data is
 [`images/release-timeline.csv`](images/release-timeline.csv).*
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 99 of 104 done, v3.8 148 of 148, and 44 rows are unscheduled, 7 of them closed."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 99 of 104 done, v3.8 148 of 148, and 45 rows are unscheduled, 7 of them closed."></picture>
 
-*The 384 ticket rows in this file's tables, by slot, counted by the same
+*The 385 ticket rows in this file's tables, by slot, counted by the same
 script ([`images/ticket-slots.csv`](images/ticket-slots.csv)). A row counts as
 done when it says so; the tickets kept as headed sections (`T-ORACLE-001` and
 the others above the tables) are not in the count.*

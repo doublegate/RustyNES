@@ -16,6 +16,7 @@ set -euo pipefail
 pr=${1:?usage: pr-review-round.sh <pr> [owner/repo] [minutes]}
 repo=${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 minutes=${3:-25}
+[[ $repo == ?*/?* ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
 [[ $pr =~ ^[0-9]+$ && $minutes =~ ^[0-9]+$ ]] || { echo "the pull request and the minutes are numbers" >&2; exit 2; }
 
 reviews() {
@@ -26,14 +27,16 @@ reviews() {
 # The newest round alone. A finding may quote the archive's sentinel; the real one is a
 # line of its own with the archive's <details> on the next (docs/agents/review-bots.md).
 newest_round() {
-    awk 'held != "" { if ($0 == "<details>") { held = ""; exit } print held; held = "" }
+    tr -d '\r' | awk 'held != "" { if ($0 == "<details>") { held = ""; exit } print held; held = "" }
          $0 == "<!-- agy-archive-section -->" { held = $0; next }
          { print }
          END { if (held != "") print held }'
 }
 
 # The head is asked for each time, and it is the printed round that has to name it: a
-# push while this waits must not pass off the round before it as the current one.
+# push while this waits must not pass off the round before it as the current one. The
+# first question stands outside the loop: a wrong name or login ends here, not in a wait.
+gh pr view "$pr" -R "$repo" --json headRefOid >/dev/null
 end=$((SECONDS + minutes * 60))
 until head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid) \
     && body=$(reviews) && round=$(newest_round <<<"$body") \

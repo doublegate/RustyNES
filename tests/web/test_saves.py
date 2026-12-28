@@ -171,7 +171,8 @@ class Player:
         itself, so no press can make up for a count that was lost."""
         found = None
         for _ in range(80):
-            found = (self.save() or [0, 0, 0])[2]
+            save = self.save() or []
+            found = save[2] if len(save) > 2 else None
             if found == saved:
                 return
             self.page.wait_for_timeout(250)
@@ -306,8 +307,9 @@ class Saves(unittest.TestCase):
             # Each player's own game was switched on again with its save, and noted what it found.
             host.starts_with(host_saved)
             guest.starts_with(guest_saved)
-            counts = [player.save()[:2] for player in (host, guest)]
-            self.assertEqual(counts, [save[:2] for save in before], "after leaving it")
+            # That note is the one byte that may differ from the save before the session.
+            noted = [[*save[:2], save[1], *save[3:]] for save in before]
+            self.assertEqual([host.save(), guest.save()], noted, "after leaving it")
             # Saving goes on from there.
             host.goes_on_from(host_saved)
             guest.goes_on_from(guest_saved)

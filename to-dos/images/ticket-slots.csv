@@ -359,6 +359,7 @@ T-SAVES-HOSTS-FOLLOWUPS,unscheduled,False
 T-FINDER-FOLLOWUPS,unscheduled,False
 T-RACE-BENCH-FOLLOWUPS,unscheduled,False
 T-RACE-ONLINE-BOARD,v3.8,True
+T-RACE-ONLINE-MACHINE,unscheduled,False
 T-GHOST-SILENT,v3.8,True
 T-HDPACK-CONTENT-AT-FETCH,unscheduled,False
 T-HDPACK-RESTORE-PREFETCH,unscheduled,False
