@@ -1903,12 +1903,11 @@ changes are:
   save state; it is not in `HardwareOptions` and no frontend control sets it.
   The MMC5 save state is v9: four bytes for the timer after the v8 tail; a v7
   or v8 state loads with the timer stopped.
-- **16 (Bandai FCG), submapper 5 without an EEPROM** is a deferred defect
-  (fixed in v3.8.0, `BandaiFcg::without_eeprom`): the
-  loader gives every submapper-5 image a 24C02, so a board whose NES 2.0
-  header declares no PRG-NVRAM (*Crayon Shin-chan: Ora to Poi Poi*) gets a
-  256-byte battery save. Pinned by an `#[ignore]`d red test; the fix would
-  change that title's save layout, so it waits for the maintainer.
+- **16 (Bandai FCG), submapper 5 without an EEPROM** was a deferred defect: the
+  loader gave every submapper-5 image a 24C02, so a board whose NES 2.0
+  header declares no PRG-NVRAM (*Crayon Shin-chan: Ora to Poi Poi*) got a
+  256-byte battery save. Fixed in v3.8.0 (`BandaiFcg::without_eeprom`, #782): such a
+  board has no EEPROM and writes no save.
 
 ### v3.8.0 batch A: twenty page-written boards (BestEffort), and six more UNIF names
 

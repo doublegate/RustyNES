@@ -286,7 +286,7 @@ fails if any job it aggregates failed):
 - **Browser tests (v3.8.2, `T-TOOLS-PUBLIC-HARNESSES`):** `web.yml` runs `tests/web/`
   against the demo it has just built, in Chromium and in Firefox, on every pull
   request that reaches the web version, and publishes only when they pass. The
-  service worker (19 scenarios: a deploy, offline, a slow or failing server, wrong
+  service worker (23 scenarios: a deploy, offline, a slow or failing server, wrong
   answers, redirects, the worker before v3.8.0), battery saves (kept over a reload,
   and left alone by a netplay session between two pages), and the handbook's figure
   viewer. Locally, after `trunk build --release` in `crates/rustynes-frontend/web/`:

@@ -23,10 +23,10 @@ after the original batch. The recipe, so the next one does not have to be
 rediscovered:
 
 ```bash
-# Fetch the upstream source into a scratch dir...
+# Fetch the upstream source, at the commit we keep (see "Source"), into a scratch dir...
 mkdir -p /tmp/accoin-src && cd /tmp/accoin-src
 for f in AccuracyCoin.asm nesasm.exe Tiles.pcx Sprites.pcx; do
-  curl -sLO "https://raw.githubusercontent.com/100thCoin/AccuracyCoin/main/$f"
+  curl -sLO "https://raw.githubusercontent.com/100thCoin/AccuracyCoin/a4807f1/$f"
 done
 
 # ...then come BACK. Both the builder path and `--out` are repo-relative, and

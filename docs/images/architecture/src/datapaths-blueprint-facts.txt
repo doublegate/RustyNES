@@ -1,7 +1,7 @@
 # Fact sheet: RustyNES v3.8.2 data paths and the epoch guard (the only text for the drawing)
 
 Title: STATES, MOVIES, NETPLAY AND THE EPOCH
-Subtitle: v3.8.0 "Slipstream" - what is kept, what is checked, what is refused
+Subtitle: v3.8.2 "Fairlead" - what is kept, what is checked, what is refused
 
 ## The emulation epoch
 - EMULATION_EPOCH = 15 since v3.8.2

@@ -452,7 +452,7 @@ Where a row counts instructions, it says so.
   defects of the core, 5 are images altered for another board, and 12 stay open
   (`docs/compatibility.md`, `T-KNOWN-BLANK`, #838).
 - **The web version is tested in Chromium and Firefox before it is published**
-  (`tests/web/`, #846): 22 scenarios of the offline copy, battery saves over a reload and
+  (`tests/web/`, #846): 32 scenarios of the offline copy, battery saves over a reload and
   beside a netplay session, and the handbook's figure viewer. v3.8.0's browser fixes had
   been tried in Chromium only.
 - The speed check does not time two commits that compile the same files for a benchmark.
@@ -512,7 +512,7 @@ not by playing.
   seed 8, +0.327 / +0.116 ns setup / hold, 28,481 ALMs, 197 M10K, 52 DSP, md5
   `60d72f1664d86e1f0085353b04250208`. Lite: seed 10, +0.279 / +0.117 ns, 24,274 ALMs, 476
   M10K, 37 DSP, md5 `d4d2ee21e508ff04690000309adf3229`.
-- **Ladders:** 412 passed, 0 failed, 2 expected failures on the die (Lite), and 510, 0 and 7
+- **Ladders** ([STATUS.md](docs/STATUS.md#mister-core-sibling-rustynes_mister-v382)): 412 passed, 0 failed, 2 expected failures on the die (Lite), and 510, 0 and 7
   off it, no gate skipped; v3.8.1 had 399 / 0 / 4 and 497 / 0 / 9. All 550 rows of the 17
   mutant tables are caught. The core is held to 345 golden stems, 1,613 artifacts, of this
   repository's epoch 15, and `VERIFY=1` made them again byte for byte. Two of v3.8.1's 339 stems moved, both for faults of
