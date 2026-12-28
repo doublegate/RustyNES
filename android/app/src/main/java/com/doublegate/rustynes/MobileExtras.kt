@@ -85,6 +85,21 @@ object CheatPicks {
         val c = code.trim().uppercase()
         return if (on) current + c else current - c
     }
+
+    /**
+     * The set to save after [code] was switched [on] or off, or `null` to leave the saved
+     * one as it is (v3.8.3). [active] is what the bridge lists afterwards, `null` when it
+     * could not say. A code it [refused] changes nothing, and neither does a list that
+     * could not be read. In RetroAchievements hardcore the list is empty while the codes
+     * wait for casual play, so an empty one never clears more than the code switched off.
+     */
+    fun toSave(saved: Set<String>, code: String, on: Boolean, refused: Boolean, active: Set<String>?): Set<String>? =
+        when {
+            refused || active == null -> null
+            active.isNotEmpty() -> active
+            on -> null
+            else -> toggle(saved, code, false)
+        }
 }
 
 /**

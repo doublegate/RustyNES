@@ -124,4 +124,21 @@ class MobileExtrasTest {
         assertEquals(setOf("SXIOPO"), a)
         assertEquals(emptySet<String>(), CheatPicks.toggle(a, "SXIOPO", false))
     }
+
+    /** v3.8.3: a refused code, or a list that could not be read, cleared the saved ticks. */
+    @Test
+    fun a_refused_change_keeps_the_saved_picks() {
+        val saved = setOf("SXIOPO", "AEKPTZGA")
+        val add = { refused: Boolean, now: Set<String>? -> CheatPicks.toSave(saved, "GZSXPO", true, refused, now) }
+        assertEquals(null, add(true, emptySet()))
+        assertEquals(null, add(true, saved))
+        assertEquals(null, add(false, null))
+        assertEquals("hidden in hardcore", null, add(false, emptySet()))
+        assertEquals(saved + "GZSXPO", add(false, saved + "GZSXPO"))
+        val drop = { now: Set<String>? -> CheatPicks.toSave(saved, "SXIOPO", false, false, now) }
+        assertEquals(null, drop(null))
+        assertEquals(setOf("AEKPTZGA"), drop(setOf("AEKPTZGA")))
+        assertEquals("hidden in hardcore", setOf("AEKPTZGA"), drop(emptySet()))
+        assertEquals("the last one goes", emptySet<String>(), CheatPicks.toSave(setOf("SXIOPO"), "SXIOPO", false, false, emptySet()))
+    }
 }

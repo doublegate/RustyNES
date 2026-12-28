@@ -69,23 +69,21 @@ fun CheatsSheet(
             ?: emptySet()
     }
 
-    fun persist() {
-        val c = controller ?: return
-        val sha = romSha ?: return
-        val now = runCatching { c.cheatGenieCodes().map { it.code }.toSet() }.getOrDefault(emptySet())
-        CheatStore.save(context, sha, now)
-        version++
-    }
-
     fun setCode(code: String, on: Boolean) {
         val c = controller ?: return
-        if (on) {
-            runCatching { c.cheatAddGenie(code) }
-                .onFailure { onStatus(context.getString(R.string.cheats_refused, it.message ?: code)) }
+        val refusal = if (on) {
+            runCatching { c.cheatAddGenie(code) }.exceptionOrNull()
         } else {
             c.cheatRemoveGenie(code)
+            null
         }
-        persist()
+        refusal?.let { onStatus(context.getString(R.string.cheats_refused, it.message ?: code)) }
+        romSha?.let { sha ->
+            val now = runCatching { c.cheatGenieCodes().map { it.code }.toSet() }.getOrNull()
+            CheatPicks.toSave(CheatStore.picks(context, sha), code, on, refusal != null, now)
+                ?.let { CheatStore.save(context, sha, it) }
+        }
+        version++
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
