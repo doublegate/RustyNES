@@ -72,7 +72,7 @@ class ServiceWorker(unittest.TestCase):
     def runs(self, page=None, timeout: int = 60000) -> bool:
         """Whether the program in the page starts (the script and the wasm both arrived)."""
         try:
-            (page or self.page).wait_for_function("() => !!window.wasmBindings", timeout=timeout)
+            (page or self.page).wait_for_function("() => window.rustynesStarted === true", timeout=timeout)
         except Error:
             return False
         return True
@@ -174,6 +174,17 @@ class ServiceWorker(unittest.TestCase):
             self.caches()[CACHE][1],
             sorted(["", *(f.name for f in self.a.path.glob("rustynes-frontend-*"))]),
         )
+
+    def test_the_page_leaves_the_program_alone_until_it_has_started(self) -> None:
+        # trunk 0.22.3 sets `window.wasmBindings` before the wasm has arrived. A call through it
+        # then throws, and the gamepad poll, which asks for its next frame last, stops for good.
+        errors: list[str] = []
+        self.page.on("pageerror", lambda e: errors.append(str(e)))
+        self.site.faults.wasm_delay = 3.0
+        self.visit()
+        self.assertTrue(self.runs())
+        self.page.wait_for_timeout(500)
+        self.assertEqual(errors, [])
 
     # --- offline, slow, broken off ----------------------------------------------------------------
 

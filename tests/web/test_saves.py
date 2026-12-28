@@ -82,7 +82,7 @@ class Player:
     def open(self) -> None:
         self.log.clear()  # what an earlier page said is not about this one
         self.page.goto(self.test.site.url)
-        self.page.wait_for_function("() => !!window.wasmBindings", timeout=60000)
+        self.page.wait_for_function("() => window.rustynesStarted === true", timeout=60000)
         self.until(lambda: self.page.evaluate("() => !!window.__surface"), "a WebGL2 context")
         self.page.wait_for_timeout(1500)
 

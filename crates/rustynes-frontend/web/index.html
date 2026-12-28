@@ -457,6 +457,20 @@
     </p>
 
     <!--
+        v3.8.3: when the program has started, for the two scripts below. Trunk
+        0.22.3 sets `window.wasmBindings` BEFORE the wasm has arrived (0.22.2
+        set it after), and a call through it then throws; the gamepad poll asks
+        for its next frame last, so one throw ended it for the whole visit.
+        Trunk sends this event once the program runs, in every version.
+    -->
+    <script>
+        window.rustynesStarted = false;
+        window.addEventListener("TrunkApplicationStarted", function () {
+            window.rustynesStarted = true;
+        });
+    </script>
+
+    <!--
         v1.2.0 Workstream F1/F2 — touch overlay -> wasm bridge.
 
         Trunk's wasm-bindgen glue exposes the crate's `#[wasm_bindgen]`
@@ -480,7 +494,7 @@
             var held = new Map(); // element -> Set<pointerId>
 
             function bindings() {
-                return window.wasmBindings || null;
+                return (window.rustynesStarted && window.wasmBindings) || null;
             }
 
             function pushButtons() {
@@ -607,7 +621,7 @@
         (function () {
             "use strict";
 
-            function bindings() { return window.wasmBindings || null; }
+            function bindings() { return (window.rustynesStarted && window.wasmBindings) || null; }
 
             // --- PWA: register the service worker (offline app shell). ---
             if ("serviceWorker" in navigator) {
