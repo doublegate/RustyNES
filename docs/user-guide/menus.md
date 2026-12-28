@@ -105,7 +105,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 |------|-----|-------|
 | Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel. During a movie, netplay or `TAStudio`, a change to a Game Genie code takes effect when it ends. RAM cheats are off during a movie or netplay; in `TAStudio` they stay on while the game runs, and a change to them takes effect at once, but they are not applied while it seeks to a frame |
 | Movies & Recording ▸ | `F6` / `F7` / `F8` | Record / Play / Branch a TAS movie; import & export `.fm2` / `.bk2` and `.srt` subtitles; TAStudio; Replay / TAS; Record A/V…; Export Last 30s (`.rnm`) |
-| Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race, Turn Ghost Off, End Run, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
+| Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race (`[`), Turn Ghost Off (`]`), End Run, Find My Character, Mark my character, That's Not Me, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
 | Audio ▸ | | NSF Player (NSF / NSFe playback), Audio Mixer (per-channel balance, scopes, VU) |
 | Input ▸ | | Input Display (pads + every expansion peripheral), Virtual Pad (on-screen controller, native only) |
 | Game Data ▸ | | ROM Info (read-only browser), ROM Database (per-game override editor) |
@@ -125,8 +125,16 @@ everything the menu does, plus:
 
 - **Race last run**, **Save last run…** and **Keep last run**; **Kept runs**
   lists the runs kept for this game, each with a **Race** button.
-- **Load map…** for a ghost map. Without one, every sprite of the ghost is
-  drawn.
+- **Load map…** for a ghost map. A game without one shows no ghost (v3.8.2;
+  until then every sprite of the ghost's screen was drawn); the race, its clock
+  and its result work as ever. **Show its whole screen** draws all of it, which
+  suits only a game that does not scroll.
+- **Find my character** (v3.8.2), for a game with no map: RustyNES searches a
+  recording, outlines a character and asks whether it is you. **That's not me**,
+  here and in the menu, takes the answer back.
+- **Mark my character** (v3.8.2), when that finds nobody or somebody else: click your
+  character in a few frames of a recording
+  ([how it works](../ghost-racing.md#mark-my-character)).
 - **Same-seed challenge**: a **Seed** and a **Goal**, then **Start from seed**
   or **Start from here**; **Open challenge…** and **Save challenge…** read and
   write a `.rnchallenge` file you can give to someone else, so both of you start

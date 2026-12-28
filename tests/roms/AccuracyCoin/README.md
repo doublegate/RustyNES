@@ -23,10 +23,10 @@ after the original batch. The recipe, so the next one does not have to be
 rediscovered:
 
 ```bash
-# Fetch the upstream source into a scratch dir...
+# Fetch the upstream source, at the commit we keep (see "Source"), into a scratch dir...
 mkdir -p /tmp/accoin-src && cd /tmp/accoin-src
 for f in AccuracyCoin.asm nesasm.exe Tiles.pcx Sprites.pcx; do
-  curl -sLO "https://raw.githubusercontent.com/100thCoin/AccuracyCoin/main/$f"
+  curl -sLO "https://raw.githubusercontent.com/100thCoin/AccuracyCoin/a4807f1/$f"
 done
 
 # ...then come BACK. Both the builder path and `--out` are repo-relative, and
@@ -160,10 +160,13 @@ pass / fail breakdowns.
 
 ## Source
 
-`https://github.com/100thCoin/AccuracyCoin` (main branch; re-synced to
-upstream commit `a4807f1` on 2026-12-10 for v3.7.3; previously `66e87112`
-(2026-11-05, v3.6.2), `f5f41dc2` (2026-10-07, v3.1.0), `46199ae4`,
-2026-09-19, `69c8860`, 2026-09-11, and `71f57fb` in v2.0.1). The `46199ae4`
+`https://github.com/100thCoin/AccuracyCoin`, **kept at commit `a4807f1`** (MIT;
+re-synced to it on 2026-12-10 for v3.7.3). No later commit is taken (maintainer,
+2026-12-26): upstream has changed its licence since, see
+[`../LICENSES.md`](../LICENSES.md). The scripts below are for the source of that commit
+or an earlier one. The commits before it were `66e87112` (2026-11-05, v3.6.2),
+`f5f41dc2` (2026-10-07, v3.1.0), `46199ae4` (2026-09-19), `69c8860` (2026-09-11) and
+`71f57fb` (v2.0.1). The `46199ae4`
 re-sync left this catalog
 **byte-identical** — re-running `extract_catalog.py` against the new
 `AccuracyCoin.asm` reproduces the committed TSV exactly, because the two

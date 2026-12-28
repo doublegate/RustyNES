@@ -1,7 +1,7 @@
 # Fact sheet: RustyNES release lines (for one blueprint drawing)
 
 Title: RustyNES release lines
-Subtitle: v1.0.0 to v3.8.1 "Whetstone", and the plan to v4.x
+Subtitle: v1.0.0 to v3.8.2 "Fairlead", and the plan to v4.x
 
 ## Shipped lines (counts are versions with a CHANGELOG heading)
 
@@ -24,17 +24,17 @@ Subtitle: v1.0.0 to v3.8.1 "Whetstone", and the plan to v4.x
 
 ### v3.x line
 
-- 22 versions, v3.0.0 "Cornerstone" (2026-10-06) to v3.8.1 "Whetstone" (2026-12-23)
+- 23 versions, v3.0.0 "Cornerstone" (2026-10-06) to v3.8.2 "Fairlead" (2026-12-27)
 - v3.0.0 "Cornerstone": the API major, a release-candidate FPGA core
-- v3.1.0 to v3.8.1: oracle themes beside MiSTer phases F1 to F4
+- v3.1.0 to v3.8.2: oracle themes beside MiSTer phases F1 to F4
 - v3.7.5 "Sideband": the EPSM (YMF288) sound board
-- v3.8.1 "Whetstone" (CURRENT): remediation, no output moved; the web demo draws in Chrome, the MiSTer core's v3.8.0 defects fixed
+- v3.8.2 "Fairlead" (CURRENT): ghost races keep their speed; save states, rewind and cheats work without an achievements login
 
-## v3.8.1 at a glance
+## v3.8.2 at a glance
 
 - AccuracyCoin 147/147
 - 265 mapper families
-- emulation epoch 14
+- emulation epoch 15
 - movie format 10, netplay protocol 10
 - licence: GPL-3.0-only
 
@@ -43,7 +43,7 @@ Subtitle: v1.0.0 to v3.8.1 "Whetstone", and the plan to v4.x
 - rungs 0 to 5 closed
 - rung 6 (hardware) open: no hardware has run any bitstream
 - rung 7: banking green, SDRAM not run on a board
-- MiSTer v3.8.1: built, released after the RustyNES v3.8.1 release
+- MiSTer v3.8.2: built, released after the RustyNES v3.8.2 release
 
 ## Planned (no dates)
 

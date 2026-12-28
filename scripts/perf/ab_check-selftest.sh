@@ -7,8 +7,9 @@
 # HOW. The script runs in a scratch repository that has the real benches' sources
 # (it reads the row names from them) and a stub for `cargo` in front of the PATH.
 # The stub prints a criterion-like result for every row of the bench asked for that
-# matches the filter, and what each bench prints whatever the filter. ~1 s; no
-# benchmark runs. Run with `bash`.
+# matches the filter, and what each bench prints whatever the filter. A `--no-run`
+# call prints nothing and is logged apart: every set has to be compiled, both sides,
+# before it is measured. ~1 s; no benchmark runs. Run with `bash`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -31,17 +32,23 @@ git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.
 
 cat > "${scratch}/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
-# `cargo bench -p PACKAGE [--features F] --bench BENCH -- [FILTER] --warm-up-time ...`
+# `cargo bench -p PACKAGE [--features F] --bench BENCH -- [FILTER] --warm-up-time ...`,
+# or the same with `--no-run` in place of `--` and what follows: compile only.
 set -euo pipefail
-package=""; bench=""; features="-"
-while [[ "$1" != "--" ]]; do
+package=""; bench=""; features="-"; compile_only=0
+while (( $# > 0 )) && [[ "$1" != "--" ]]; do
     case "$1" in
         -p) package="$2"; shift ;;
         --bench) bench="$2"; shift ;;
         --features) features="$2"; shift ;;
+        --no-run) compile_only=1 ;;
     esac
     shift
 done
+if (( compile_only )); then
+    echo "${package} ${bench} ${features}" >> "${STUB_LOG}.compiled"
+    exit 0
+fi
 shift
 filter="."
 [[ "$1" == --* ]] || filter="$1"
@@ -70,17 +77,20 @@ check() {
     local name="$1" want_rc="$2" want="$3" text="$4" rc
     shift 4
     : > "${scratch}/log"
+    : > "${scratch}/log.compiled"
     set +e
-    PATH="${scratch}/bin:${PATH}" STUB_LOG="${scratch}/log" \
+    PATH="${scratch}/bin:${PATH}" STUB_LOG="${scratch}/log" AB_SETTLE_TIME=0 \
         bash "${repo}/scripts/perf/ab_check.sh" "$@" > "${scratch}/out" 2>&1
     rc=$?
     set -e
     if [[ "${rc}" == "${want_rc}" ]] && grep -qF -- "${text}" "${scratch}/out" \
-        && [[ "$(uniq "${scratch}/log" | tr '\n' ';')" == "${want}" ]]; then
+        && [[ "$(uniq "${scratch}/log" | tr '\n' ';')" == "${want}" ]] \
+        && [[ "$(uniq -c "${scratch}/log.compiled" | sed 's/^ *//' | tr '\n' ';')" \
+            == "$(uniq "${scratch}/log" | sed 's/^/2 /' | tr '\n' ';')" ]]; then
         echo "ok   ${name}"
         pass=$((pass + 1))
     else
-        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${text}\", measured $(uniq "${scratch}/log" | tr '\n' ';')"
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), text \"${text}\", measured $(uniq "${scratch}/log" | tr '\n' ';') compiled $(uniq -c "${scratch}/log.compiled" | tr '\n' ';')"
         sed 's/^/     | /' "${scratch}/out"
         fail=$((fail + 1))
     fi

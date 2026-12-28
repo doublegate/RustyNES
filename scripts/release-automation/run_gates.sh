@@ -87,6 +87,16 @@ gate coverage-test python3 -B scripts/ci/test_coverage.py
 gate ra-proxy-test python3 -B scripts/cheevos/test_auth_proxy_stub.py
 gate bench-gate-selftest bash scripts/bench_relative_check-selftest.sh
 gate merge-ready-selftest bash scripts/ci/pr-merge-ready-selftest.sh
+gate ab-check-selftest bash scripts/perf/ab_check-selftest.sh
+gate agy-review-selftest bash scripts/agy-review-selftest.sh
+gate homebrew-ci-selftest bash scripts/ci/homebrew-ci-selftest.sh
+gate race-bench-test python3 -B scripts/perf/test_race_bench.py
+gate coverage-tool-test python3 -I scripts/coverage/test_coverage.py
+gate citation-scan-test python3 -I scripts/provenance/test_citation_scan.py
+gate docs-site-test python3 -B scripts/test_build_docs_site.py
+gate rustdoc-theme-test python3 -B scripts/test_rustdoc_theme.py
+gate wiki-fetch-test python3 -I scripts/test_download_missing_nesdev_pages.py
+gate web-harness-test python3 -B tests/web/test_harness.py
 gate fmt cargo fmt --all --check
 gate fmt-cosim cargo fmt --manifest-path "$cosim" --check
 gate clippy-workspace cargo clippy --workspace --all-targets -- -D warnings

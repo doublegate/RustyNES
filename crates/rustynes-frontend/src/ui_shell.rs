@@ -2232,6 +2232,13 @@ impl UiShell {
                     );
                 });
                 ui.separator();
+                // Above the tab's content and not below it: the scroll area takes all the
+                // height there is, so a line after it ends up past the edge of the page.
+                #[cfg(target_arch = "wasm32")]
+                {
+                    ui.weak(crate::t!(SetWebNoSave));
+                    ui.separator();
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| match *tab {
@@ -2364,8 +2371,6 @@ impl UiShell {
                         SettingsTab::Emulation => settings_body(ui, config, SettingsTab::Emulation),
                         SettingsTab::Input => input_body(ui, config),
                     });
-                #[cfg(target_arch = "wasm32")]
-                ui.weak(crate::t!(SetWebNoSave));
             });
         // v1.3.0 auto-save — persist once if any tab mutated the config. The
         // per-control `save_config` calls in the panel sections remain (harmless

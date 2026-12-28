@@ -1,6 +1,6 @@
 # RustyNES MiSTer core — implementation plan
 
-> **Summary (v3.8.1, 2026-12-23).**
+> **Summary (v3.8.2).**
 >
 > | Phase | Slot | Status |
 > |---|---|---|
@@ -8,7 +8,7 @@
 > | F1 (cheap breadth) | v3.2.0 | Released (sibling v3.2.0) |
 > | F2 (memory platform) | v3.3.0 | Released in sibling v3.4.0 |
 > | F3 (big boards, audio) | v3.4.0-v3.5.0 | Released (sibling v3.4.0, v3.5.0); the VRC7's FM moved to F4c |
-> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c released (sibling v3.8.0, dated 2026-12-20, published 2026-12-21); v3.8.1 fixes the defects review found in it |
+> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c released (sibling v3.8.0, dated 2026-12-20, published 2026-12-21); v3.8.1 and v3.8.2 fix the defects review found in it and before it |
 > | Freeze | v3.9.0 | Next |
 > | H (hardware) | the last v3.9.x | Planned; no board has run any bitstream |
 > | Parity | v4.0.0 | Planned |
@@ -37,12 +37,12 @@ the end of v3.9.x**, after every feature phase, so the board verifies the most
 complete core; the phase table below is in the new order. The narrative for the hardware release is
 [`v3.x-hardware-verification-plan.md`](../plans/v3.x-hardware-verification-plan.md).
 
-### Where the core actually is (v3.8.1; the features are v3.8.0's)
+### Where the core actually is (v3.8.2; the features are v3.8.0's)
 
 <!-- Present tense, so it goes stale silently. Update it in the same change as
      the thing it describes, or delete the row. Source for every row: the
      sibling README's Status section at v3.8.0 (released 2026-12-20), the
-     sibling CHANGELOG for v3.8.1 (fixes only), and the T-MISTER-* rows of to-dos/ROADMAP.md. -->
+     sibling CHANGELOG for v3.8.1 and v3.8.2 (fixes only), and the T-MISTER-* rows of to-dos/ROADMAP.md. -->
 
 | Component | State |
 |---|---|
@@ -54,7 +54,8 @@ complete core; the phase table below is in the new order. The narrative for the 
 | Platform | DDR3 save states (four slots) and rewind; NTSC, PAL and Dendy; battery saves and FDS disk writes to `.sav` |
 | Input | Two pads, the Four Score, the Zapper, the Arkanoid controller, the Family BASIC keyboard, the Power Pad, the microphone; Game Genie cheats |
 | New in v3.8.0 | NSF playback, the Vs. UniSystem, the band-limited output option, the VRC7's FM, four-screen boards, Disk System saves that answer `00`, the power-on frame and what Reset leaves the PPU (Phase F4c and the carried fixes; `TASKS.md`, "v3.8.0") |
-| Absent | NSFe and the NSF2 playback features (`T-MISTER-NSFE-NSF2`), the Vs. boards and guns beyond FB-15 (`T-MISTER-VS-BOARDS`, `-VS-GUN`, `-VS-PROTECTION`), the EPSM |
+| Since v3.8.2 | A reset, a save and a load wait for one another; every load starts with clean memory; a file cut short is refused; the Reset button leaves the CPU and the APU as a console's does |
+| Absent | NSFe and the NSF2 playback features (`T-MISTER-NSFE-NSF2`), the Vs. boards and guns beyond FB-15 (`T-MISTER-VS-BOARDS`, `-VS-GUN`, `-VS-PROTECTION`), the EPSM. Optional in v3.8.2's plan and moved to a later release (maintainer, 2026-12-26); the freeze at v3.9.0 has to say where they go |
 | CI | The module gates and the pinned-oracle rung-1 gates in CI; the full ladder runs from a frozen worktree, pooled (`T-MISTER-LADDER-PARALLEL`) |
 
 <details>

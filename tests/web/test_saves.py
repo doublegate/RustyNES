@@ -133,32 +133,65 @@ class Player:
         save = self.save()
         return save[1] if save else None
 
-    def play_until(self, count: int) -> None:
-        """Press A until the save on disk counts it. The game waits a moment before it saves, and a
-        press can fall between two slow frames, so each one is waited for before the next."""
-        for _ in range(count * 3):
+    def play_until(self, count: int) -> int:
+        """Press A until the save on disk counts at least `count`, and return what it counts.
+
+        A press can fall between two slow frames, so each one is waited for and then repeated.
+        On a slow machine the save of the first can also come after the second was made, and
+        then both count: the number may go past `count`."""
+        presses = 0
+        while (self.count() or 0) < count and presses < count * 3:
             have = self.count() or 0
-            if have >= count:
-                break
             self.press_a(1)
-            for _ in range(24):
-                if (self.count() or 0) > have:
-                    break
-                self.page.wait_for_timeout(250)
-        self.test.assertEqual(self.count(), count, f"{self.name}; console: {self.log[-12:]}")
+            presses += 1
+            self.changes_from(have)
+        self.settle(presses)
+        reached = self.count() or 0
+        self.test.assertTrue(
+            count <= reached <= presses,
+            f"{self.name}: {reached} after {presses} presses; console: {self.log[-12:]}",
+        )
+        return reached
+
+    def changes_from(self, have: int | None, seconds: int = 6) -> bool:
+        """Whether the save counts something else than `have` within `seconds`."""
+        for _ in range(seconds * 4):
+            if (self.count() or 0) != (have or 0):
+                return True
+            self.page.wait_for_timeout(250)
+        return False
+
+    def settle(self, presses: int) -> None:
+        """Wait for the save of a press that has not counted yet, unless it never will."""
+        while (have := self.count() or 0) < presses and self.changes_from(have, 8):
+            pass
+
+    def starts_with(self, saved: int) -> None:
+        """The game found exactly `saved` in its save when it was switched on. It notes that by
+        itself, so no press can make up for a count that was lost."""
+        found = None
+        for _ in range(80):
+            save = self.save() or []
+            found = save[2] if len(save) > 2 else None
+            if found == saved:
+                return
+            self.page.wait_for_timeout(250)
+        self.test.fail(f"{self.name}: started with {found}, not {saved}; console: {self.log[-12:]}")
 
     def goes_on_from(self, saved: int) -> None:
-        """The game has its save back: the next save it writes counts one more. A game that lost
-        it would start again at 1, and pressing on until the old number would hide that."""
-        for _ in range(4):
+        """The game has its save back: the next one it writes counts more than `saved`. A game
+        that lost it starts again at 1 and counts the presses, so with no more presses than
+        `saved` it cannot get past it."""
+        presses = 0
+        while self.count() == saved and presses < min(saved, 4):
             self.press_a(1)
-            for _ in range(24):
-                if self.count() != saved:
-                    break
-                self.page.wait_for_timeout(250)
-            if self.count() != saved:
-                break
-        self.test.assertEqual(self.count(), saved + 1, f"{self.name}; console: {self.log[-12:]}")
+            presses += 1
+            self.changes_from(saved)
+        now = self.count() or 0
+        self.test.assertTrue(
+            saved < now <= saved + presses,
+            f"{self.name}: {now} after {saved} and {presses} presses; console: {self.log[-12:]}",
+        )
 
     def lobby(self, url: str, room: str, join: bool) -> None:
         self.click(TOOLS_MENU)
@@ -221,12 +254,13 @@ class Saves(unittest.TestCase):
     def test_a_save_is_written_and_is_there_after_a_reload(self) -> None:
         p = self.player("solo")
         p.load(self.rom)
-        p.play_until(3)
-        self.assertEqual(p.save()[:2], [0x5A, 3])
+        saved = p.play_until(3)
+        self.assertEqual(p.save()[:2], [0x5A, saved])
         self.assertEqual(len(p.save()), 8192)
         p.open()
         p.load(self.rom)
-        p.goes_on_from(3)
+        p.starts_with(saved)
+        p.goes_on_from(saved)
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
         """Bring both into one session. A machine busy enough to draw two pictures a second can
@@ -256,9 +290,10 @@ class Saves(unittest.TestCase):
         signalling = subprocess.Popen([server, address], stdout=subprocess.DEVNULL)
         try:
             host, guest = self.player("host"), self.player("guest")
-            for p, count in ((host, 5), (guest, 3)):
-                p.load(self.rom)
-                p.play_until(count)
+            guest.load(self.rom)
+            guest_saved = guest.play_until(3)
+            host.load(self.rom)
+            host_saved = host.play_until(guest_saved + 2)  # never the same number
             before = [host.save(), guest.save()]
             self.meet(host, guest, f"ws://{address}/")
             host.press_a(3)
@@ -269,10 +304,15 @@ class Saves(unittest.TestCase):
             guest.click(LEAVE)
             guest.click(LEAVE_LOWER)  # the host's leaving may have reached it first
             host.page.wait_for_timeout(4000)
-            self.assertEqual([host.save(), guest.save()], before, "after leaving it")
-            # Each player is back in their own game, and saving goes on from there.
-            host.goes_on_from(5)
-            guest.goes_on_from(3)
+            # Each player's own game was switched on again with its save, and noted what it found.
+            host.starts_with(host_saved)
+            guest.starts_with(guest_saved)
+            # That note is the one byte that may differ from the save before the session.
+            noted = [[*save[:2], save[1], *save[3:]] for save in before]
+            self.assertEqual([host.save(), guest.save()], noted, "after leaving it")
+            # Saving goes on from there.
+            host.goes_on_from(host_saved)
+            guest.goes_on_from(guest_saved)
         finally:
             signalling.kill()
             signalling.wait()

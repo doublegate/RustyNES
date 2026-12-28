@@ -13,7 +13,9 @@ Set quantitative performance targets, identify expected hot paths, and lay out t
 
 <a id="where-it-stands-at-v380"></a>
 
-## Where it stands at v3.8.1
+<a id="where-it-stands-at-v381"></a>
+
+## Where it stands at v3.8.2
 
 ![Blueprint of RustyNES performance at v3.8.0: frame cost from the v2.7.0 table (nestest 3.950 ms fast and 4.458 ms exact, flowing_palette 2.654 and 2.672 ms) against a 16.639 ms NTSC frame and the 10 ms CI ceiling; where a frame goes at v2.3.1 (PPU 52.1%, APU 18.7%, CPU 10.1%, bus 9.9%, std 6.7%, mappers 2.5%); the five measurement rules; v3.8.0 instructions +0.30% to +0.78%; the CI gates](images/performance/performance-blueprint.png)
 
@@ -37,9 +39,11 @@ not in absolute time:
 | v3.8.0 | the window's wait for the emulator lock (#799) | longest wait 20.1 s in v3.7.6 in fast-forward; one to four turns with the hand-over | [v3.8.0, #799](#v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted) |
 | v3.8.0 | `ab_check.sh` against v3.7.6, twice, on an idle host | `flowing_palette_fast` reproduces at +1.83% and +1.70%; no result on the other three | [v3.8.1 S4.14](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) |
 | v3.8.1 | two byte-identical core changes against their base commit, twice | `full_frame` 0.6% to 3.5% faster natively; the core alone 3.6% to 3.9% faster in WebAssembly under node; no difference a browser could show | [v3.8.1 hot paths](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) |
+| v3.8.2 | the release against v3.8.1 on an idle machine, twice; ghost races in the real program | races hold 60 fps under load, where v3.8.1 fell to 54; the core as RetroArch runs it +0.4% to +2.4% time; in the desktop program an ordinary game costs the core 7% to 9% fewer instructions, one with an HD pack 7% to 8% more | [v3.8.2 release](#v382-release-against-v381) |
 
 v3.8.1 as a whole has not been timed against v3.8.0 or v3.7.6; those are the
-increments, not a sum.
+increments, not a sum. v3.8.2 is the first release since v3.7.5 that was timed as a whole
+against the one before it on an idle machine.
 
 So the core's frame cost is the v2.7.0 figure plus a few percent of growth: about
 4 ms a frame on that desktop, about a quarter of an NTSC frame.
@@ -177,6 +181,7 @@ noted; its text is left as recorded.
 | v3.8.1 | [v3.8.1 — the core's hot paths, for the browser build (T-CORE-HOTPATH-V381, decision: two ADOPTED, seven REJECTED)](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) | two adopted | the core under V8 3.6-3.9% faster a frame; native `full_frame` 0.6-3.5% faster; `debug-hooks` costs 4.2-5.0% of the shipped build's instructions | idle host (load 0.7-2.2 at start) |
 | v3.8.1 | [v3.8.1 — web Run-Ahead 1 against 0 on an idle host (T-WEB-IDLE-BASELINE, decision: the default stays 1)](#v381-web-run-ahead-1-against-0-on-an-idle-host-t-web-idle-baseline-decision-default-stays-1) | **corrected in v3.8.2** | 60 Hz emulated, 119 Hz presented; both builds were the same program, as the browser has no run-ahead | load 1.4-3.0 |
 | v3.8.1 | [v3.8.1 S4.14 — v3.8.0 against v3.7.6 (T-PERF-WALLCLOCK-380, decision: one reproduced slowdown)](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) | measured | `flowing_palette_fast` 1.1-1.8% slower; the other three flip sign | load 1.85-2.16 |
+| v3.8.2 | [v3.8.2 release — against v3.8.1 on an idle machine (races, frames, instructions, the browser)](#v382-release-against-v381) | races PASS; `-ocimfs 300` rejected; three web tickets closed | races 60.1 fps under load (v3.8.1: 53.6 to 54.4); `core` +0.4% to +2.4% time; the desktop's core work -7% to -9%, with an HD pack +7% to +8% | load under 1.5 before each step |
 | v3.8.2 | [v3.8.2 S3.8 — what rewind and the history viewer cost (instruction counts)](#v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts) | adopted | a ring pop -48%, a whole rewind step -0.35% / -1.35%, a history anchor without its thumbnail | counts, not time |
 | v3.8.2 | [v3.8.2 S3.9 — HD packs: one picture for each frame, and a third of its cost (instruction counts)](#v382-s39-hd-packs-one-picture-for-each-frame) | adopted | a composite -70%, with a content condition -74%; no composite for a redraw with nothing new | counts, not time |
 | v3.8.2 | [v3.8.2 S3.10 — the EPSM reads its registers when they change (instruction counts)](#v382-s310-the-epsm-reads-its-registers-when-they-change) | adopted | a frame of an EPSM game -18.6%, output identical | counts, not time |
@@ -440,6 +445,11 @@ release), not per-PR-push.
    were what their name says and panic at none. The CI gate builds that set
    without LTO, to stay within an hour; `ab_check.sh` uses the release profile.
    `BENCH_SETS` and `--set` pick sets.
+
+   **What the `shipped` rows leave out.** They run with the per-pixel record for HD packs
+   on, and the programs switch it off while nothing reads it, so in v3.8.2 they are the
+   cost of a game with an HD pack, not of an ordinary one
+   ([the release's figures](#v382-release-against-v381), `T-BENCH-SHIPPED-TELEMETRY`).
 
    **The same code is not timed (v3.8.2, `T-CI-BENCH-IDENTICAL-CODE`).** The CI
    gate failed #840 for `core`'s `flowing_palette`: +74.2%, and +58.7% on the
@@ -2523,8 +2533,8 @@ not decide it.
 (`-ocimfs 300`) on top of `tick_general` cut the core module's instructions
 by another 1.0% (88.51 G against 89.49 G, 1,500 frames, `ghost_demo` with
 `debug-hooks`; 1000 and 2000 gave the same). It is a flag of the whole
-page's build, egui and wgpu included, and was not timed. Ticket
-`T-WEB-WASM-OPT-INLINE`.
+page's build, egui and wgpu included, and was not timed then. Timed and rejected in
+v3.8.2 (`T-WEB-WASM-OPT-INLINE`, [the release's figures](#v382-release-against-v381)).
 
 **A trap.** Two `trunk build`s of two trees that shared one
 `CARGO_TARGET_DIR` produced a byte-identical `.wasm`, with the same content
@@ -2678,6 +2688,159 @@ ends in it. It says that the game keeps its speed, not that the ghost is right (
 tests do) or that input feels immediate. The Linux archive's extra profile-guided step is
 left out. A driver that looks at the race five times a second takes the emulator lock that
 often, in both builds alike.
+
+<a id="v382-release-against-v381"></a>
+
+### v3.8.2 release — against v3.8.1 on an idle machine (races, frames, instructions, the browser)
+
+2026-12-27, on the reference desktop (i9-10850K, RTX 3090, Linux, a 120 Hz display), with
+nothing else running: load 0.8 at the first step and at most 1.5 before each of the others.
+Everything was built beforehand. The builds are `b88c1958` (v3.8.1) and `abbc4f33`, the head
+of the release branch then; what followed it changes documents and `ab_check.sh`, no
+program. Times are Criterion medians on four pinned processors, the reference, the candidate
+and the reference again as the control; each set twice.
+
+#### Ghost races in the real program: PASS
+
+`race_bench.py`, four runs in the order v3.8.1, v3.8.2, v3.8.2, v3.8.1, half of each with 20
+busy processes. Speed and cost are the mean of a build's two runs, drops and gaps its worse
+run.
+
+| Phase | Frames a second | Time drops | Sound gaps | Cost of a frame (ms) |
+| --- | --- | --- | --- | --- |
+| Plain play | 60.1 → 60.2 | 0 → 0 | 0 → 0 | 9.85 → 9.09 |
+| Plain play, load | 59.3 → 59.6 | 8 → 0 | 3 → 2 | 8.73 → 8.22 |
+| Race, window closed | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 10.18 → 4.57 |
+| Race, window closed, load | 54.4 → 60.1 | 48 → 0 | 17 → 1 | 18.06 → 8.24 |
+| Race, window docked | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 10.14 → 4.57 |
+| Race, window docked, load | 54.3 → 60.1 | 47 → 0 | 17 → 0 | 18.06 → 8.24 |
+| Race, window popped out | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 10.27 → 4.58 |
+| Race, window popped out, load | 53.6 → 60.1 | 48 → 0 | 18 → 0 | 18.06 → 8.24 |
+
+A race costs the emulation thread half of what it did, because the ghost's console is on a
+thread of its own (ADR 0056); the ghost was never hidden for being late. A race is cheaper
+than plain play because run-ahead, on by default, is off in a race. **Under load the sound
+still broke off two or three times in plain play, in both versions**, and once in a race in
+v3.8.2. v3.8.2 kept to the display's own rhythm in some phases and fell back to the clock in
+others; v3.8.1 fell back in all.
+
+#### The desktop program's turns
+
+`frontend` set, feature `full`. No v3.8.1 row exists, because the bench is younger. The
+references are `63e1177c`, the commit of #835's branch that added it, and `7d9a1adc`, main
+before #842, #845, #846 and #843.
+
+| Row | `63e1177c` | v3.8.2 | Control | `7d9a1adc` | v3.8.2 | Control |
+| --- | --- | --- | --- | --- | --- | --- |
+| `turn_plain` | 4.60 and 4.59 ms | -1.7% and -1.5% | -0.2%, -0.0% | 4.57 and 4.59 ms | -0.9% and -1.4% | -0.1%, -0.2% |
+| `turn_run_ahead_1` | 9.22 and 9.22 ms | -1.8% and -1.7% | -0.2%, -0.2% | 9.16 and 9.17 ms | -1.0% and -1.1% | -0.2%, +0.0% |
+| `turn_race` | 4.64 and 4.63 ms | -2.3% and -2.0% | -0.2%, +0.1% | 4.60 and 4.60 ms | -1.2% and -1.5% | -0.3%, +0.5% |
+| `race_ghost_block` | 139.5 and 139.7 ms | -9.5% and -9.5% | +0.1%, -0.2% | 128.9 and 128.4 ms | -1.7% and -1.5% | -0.0%, +0.5% |
+
+The hosted runs of #843 and #845 had shown about 2 to 5% more on these rows. That does not
+reproduce here.
+
+#### The core
+
+| Row | `core` set: v3.8.1 | v3.8.2 | Control | `shipped` set: v3.8.1 | v3.8.2 | Control |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nestest` | 4.68 and 4.69 ms | +1.3% and +1.9% | +0.1%, +0.1% | 5.54 and 5.55 ms | +2.3% and +2.5% | -0.0%, -0.2% |
+| `flowing_palette` | 2.72 and 2.74 ms | +2.4% and +1.7% | +0.2%, -0.5% | 3.42 and 3.42 ms | +7.2% and +7.9% | +0.6%, +0.5% |
+| `nestest_fast` | 4.04 and 4.07 ms | +0.8% and +0.4% | -0.1%, -0.6% | 4.82 and 4.78 ms | +3.9% and +4.9% | -0.5%, +0.1% |
+| `flowing_palette_fast` | 2.70 and 2.73 ms | +2.3% and +1.8% | +0.5%, -0.9% | 3.40 and 3.40 ms | +8.3% and +8.6% | +0.6%, +0.5% |
+
+**The `core` set** is what the RetroArch core and the headless tools run. It takes 0.4 to
+2.4% more time. Its instructions grow by 0.1 to 0.5%, and all of that came with the picture
+and sound corrections of epoch 15 (#843): the commit before it counts the same as v3.8.1 to
+within 0.01%.
+
+**The `shipped` set is slower, and is not what the desktop program runs in an ordinary
+game.** Its bench leaves the per-pixel record for HD packs on. Since #831 that record also
+says which OAM entry drew the pixel, which costs more; and since the same change the
+programs switch it off when nobody reads it, which the bench does not. Instructions a frame,
+in millions:
+
+| Build | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| `core`, v3.8.1 | 49.98 | 37.45 | 42.20 | 37.37 |
+| `core`, before #843 (`75b4552c`) | +0.00% | -0.00% | -0.00% | +0.00% |
+| `core`, v3.8.2 | +0.42% | +0.48% | +0.13% | +0.45% |
+| `shipped`, v3.8.1 | 57.81 | 45.01 | 50.04 | 44.94 |
+| `shipped`, before #831 (`391fa196`) | +0.00% | -0.00% | +0.00% | +0.00% |
+| `shipped`, #831, record on | +6.35% | +7.51% | +8.59% | +7.63% |
+| `shipped`, v3.8.2, record on | +6.62% | +8.31% | +7.73% | +8.35% |
+| `shipped`, v3.8.2, **record off** | **-7.01%** | **-8.69%** | **-8.02%** | **-8.68%** |
+
+When the record is on, read from the code:
+
+- **Desktop** (builds with `hd-pack`, the released programs among them): while an HD pack is
+  loaded or the HD-Pack Builder records (`App::hd_in_use`, `EmuCore::set_hd_capture`). The
+  ghost and the tools' consoles never have it (`hdpack_off::console`).
+- **Android and iOS:** while an HD pack is loaded (`sync_hd_telemetry`).
+- **The browser, the RetroArch core and a desktop build without `hd-pack`:** never; the code
+  is not compiled in.
+
+So an ordinary game in the desktop program costs the core 7 to 9% fewer instructions than in
+v3.8.1, and a game with an HD pack 7 to 8% more, in the core. An HD pack costs more than the
+core, and #841 made drawing its picture 70% cheaper; the two were not measured together, so
+nothing is claimed for HD packs as a whole. `T-BENCH-SHIPPED-TELEMETRY` is to give the bench
+both states.
+
+**Twelve committed cartridge images**, two for each of six boards, fast dot path. Work is
+instructions, counted as above; time is the best of five runs of 400 frames.
+
+| Mapper | Image | `core`: work | time | `shipped`, record off: work | time |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `AccuracyCoin-mirror.nes` | +0.13% | -0.70% | -7.96% | -8.58% |
+| 0 | `advanced-sprite-eval-frozen-oam2-increment.nes` | +0.18% | -0.86% | -7.90% | -7.80% |
+| 1 | `instr_misc.nes` | +0.33% | +1.09% | -8.27% | -8.95% |
+| 1 | `all_instrs.nes` | +0.38% | +0.67% | -8.36% | -9.07% |
+| 4 | `1.Clocking.nes` | +0.17% | +0.13% | -7.59% | -8.22% |
+| 4 | `2.Details.nes` | +0.17% | +0.31% | -7.65% | -7.91% |
+| 5 | `db_mmc5.nes` | +0.51% | +3.59% | -8.90% | -10.08% |
+| 5 | `mapper_mmc5exram.nes` | +0.11% | +1.53% | -6.95% | -8.14% |
+| 34 | `mapper_holymapperel_34_P128K_H.nes` | +0.26% | +1.95% | -7.63% | -8.42% |
+| 34 | `M34_P128K_CR8K_H.nes` | +0.26% | +1.64% | -7.64% | -8.83% |
+| 69 | `clip_5b.nes` | +0.90% | +4.69% | -8.53% | -9.15% |
+| 69 | `db_5b.nes` | +0.90% | +4.30% | -8.53% | -8.72% |
+
+Mapper 69 has the most, because its sound chip, the Sunsoft 5B, now runs its noise and
+envelopes at the documented speed.
+
+**How the instructions were counted, and how not.** A loop of a fixed number of frames was
+counted with `perf stat -e instructions:u` for 360 and for 60 frames, and the difference
+divided by 300, which leaves the start-up out. A first count put `perf stat` around the
+Criterion bench. That includes its untimed set-up, which differs between the versions, and
+gave +14% where the truth is about +8%.
+
+**Two benches that cannot be compared across these versions.** `mapper_dispatch` (+18 to
++19% for MMC1, +12% for MMC3, -3 to +6% for the others) and `ppu_throughput`'s
+`ppu_tick_one_frame` (+14 to +16%) were themselves changed between the two versions (S3.4),
+so the rows time different things. The twelve images are the check on the boards.
+
+#### The browser
+
+| Browser | Graphics | Runs | Emulated Hz | Pictures a second | Load at the start |
+| --- | --- | --- | --- | --- | --- |
+| Chromium 159 | WebGPU | 4 | 60.1 | 118.8 to 119.3 | 1.4 to 1.6 |
+| Mozilla's Firefox 162 | WebGL2 | 3 | 60.1 | 115.3 to 115.6 | 1.4 to 2.6 |
+| Mozilla's Firefox 162 | WebGPU | 3 | 60.1 | 117.1 to 117.2 | 1.5 to 2.6 |
+| Mozilla's Firefox 162 | WebGL2, once more, 30 s each | 5 | 60.1 | 114.7 to 117.0 | 1.4 to 2.4 |
+
+- **`T-WEB-IDLE-BASELINE`: measured.** Chromium's renderer used 9.5 to 9.6 ms of processor
+  time a frame, and the first surface stood after 0.27 to 0.29 s. The load passed 2 in some
+  of the Firefox runs, by the runs themselves; their figures do not differ from the others.
+- **`T-WEB-FIREFOX-WEBGL-CADENCE`: no fault.** The 31 to 44 callbacks a second seen in
+  v3.8.1 were the busy machine.
+- **`T-WEB-WASM-OPT-INLINE`: rejected.** With `-ocimfs 300` the core took -0.2, +0.5, -0.2
+  and -0.2% of the time in four comparisons. In the page the renderer used 9.8 to 10.1 ms a
+  frame against 9.6 to 9.7 without the flag, at the same 60 Hz and the same 119 pictures a
+  second. The compressed page is 1.4% smaller, and its first surface came 10 to 39 ms sooner
+  in each pair, which nobody would see.
+
+**What this does not show.** One machine. No phone, no Windows or macOS. The race is one
+small demo game with default settings, and nobody played it: a person's own race is still
+to be run.
 
 <a id="v382-s38-what-rewind-and-the-history-viewer-cost-instruction-counts"></a>
 

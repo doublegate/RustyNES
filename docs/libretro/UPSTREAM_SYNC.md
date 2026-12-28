@@ -168,12 +168,14 @@ At this point, you can safely navigate to your repository settings on GitHub and
 
 ---
 
-## Sync for v3.8.0: the licence (opened, not merged)
+## Sync for v3.8.0: the licence (merged 2026-12-24)
 
-**Submitted, waiting for review** (checked with `gh pr view` on 2026-12-23: both
-open): `libretro/libretro-super` [#2291](https://github.com/libretro/libretro-super/pull/2291)
+**Merged on 2026-12-24** (checked with `gh pr view` on 2026-12-26):
+`libretro/libretro-super` [#2291](https://github.com/libretro/libretro-super/pull/2291)
 and `libretro/docs` [#1271](https://github.com/libretro/docs/pull/1271). v3.8.1
 changes only `display_version` in the `.info`, so it opens no sync of its own.
+v3.8.2 changes that field too, and adds the core option `rustynes_mirroring`
+(#838): the options table in `libretro/docs` has to gain it at the next sync.
 What follows is the measurement of 2026-12-20 they were made from. v3.8.0 made RustyNES GPL-3.0-only (ADR 0054), and a
 licence change syncs immediately (rule 1 above). Diffing upstream
 `libretro-super` `master`'s `dist/info/rustynes_libretro.info` against this

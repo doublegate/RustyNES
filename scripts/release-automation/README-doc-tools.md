@@ -79,7 +79,7 @@ next cut does not have to rebuild them.
 
 | script | needs | what it does |
 | --- | --- | --- |
-| `run_gates.sh` | the repo's toolchain, `cargo-deny`, the wasm32 and thumbv7em targets | Runs the lint, build and test gates `.github/workflows/ci.yml` runs (not `bench`, `fuzz`, `coverage` or `libretro-cross`), one cargo job at a time, and prints one PASS / FAIL / SKIP line per gate with a log per gate. `--only <regex>` selects gates, `--no-roms` skips the ROM suites. The commercial suite is SKIP, never PASS, when no dumps are staged. |
+| `run_gates.sh` | the repo's toolchain, `cargo-deny`, the wasm32 and thumbv7em targets | Runs the lint, build and test gates `.github/workflows/ci.yml` runs (not `bench`, `coverage` or `libretro-cross`, and of `fuzz` only that its targets build), one cargo job at a time, and prints one PASS / FAIL / SKIP line per gate with a log per gate. `--only <regex>` selects gates, `--no-roms` skips the ROM suites. The commercial suite is SKIP, never PASS, when no dumps are staged. |
 | `branch_contained.py` | stdlib only | Before deleting a squash-merged branch or a worktree: checks that every line the branch added (committed from the merge base, plus a worktree's uncommitted lines) equals a line of the same file on `main`, that every binary file it changed matches `main`'s, and that a worktree's untracked files exist on `main` with the same contents. Exit 1 lists what is missing. |
 
 `run_gates.sh` is a transcription, so it drifts: when `ci.yml` gains a gate, add
