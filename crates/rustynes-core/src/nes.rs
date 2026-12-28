@@ -439,6 +439,14 @@ impl Nes {
         self.bus.load_save_data(bytes)
     }
 
+    /// v3.8.3 — how many bytes at the start of [`Self::save_data`] belong to an adapter
+    /// that several games share, and not to this one: the 256 of the Datach main unit, 0 on
+    /// everything else. What a host does with them: [`crate::shared_save`].
+    #[must_use]
+    pub fn shared_save_len(&self) -> usize {
+        self.bus.shared_save_len()
+    }
+
     /// v2.9.6 — return the save data to a never-saved cartridge: zeroed RAM,
     /// or the flash image as loaded.
     pub fn clear_save_data(&mut self) {

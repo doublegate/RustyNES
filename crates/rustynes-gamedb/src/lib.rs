@@ -985,6 +985,8 @@ pub fn takes_four_screens(nes: &rustynes_core::Nes) -> bool {
         && !nes.mapper_serves_nametables()
 }
 
+pub mod shared_save;
+
 /// Test support for the hosts' load-path tests (feature `test-support`):
 /// build an iNES image whose header-excluded CRC32 is a chosen database key.
 ///

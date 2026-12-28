@@ -41,8 +41,12 @@ final class BatterySaver: @unchecked Sendable {
     private var disabled = false
     private let queue = DispatchQueue(label: "com.doublegate.rustynes.battery")
 
-    init(url: URL) {
+    /// How much of the save goes to the file the Datach's games share as well (v3.8.3).
+    private let shared: UInt32
+
+    init(url: URL, shared: UInt32 = 0) {
         self.url = url
+        self.shared = shared
     }
 
     /// The `.sav` URL for the ROM with SHA-256 `sha`.
@@ -115,7 +119,8 @@ final class BatterySaver: @unchecked Sendable {
                 withIntermediateDirectories: true
             )
             try DurableWrite.write(current, to: url)
-            last = current
+            // If the shared part fails, the next flush does both again.
+            if giveOutSharedSave(path: url.path, ram: current, len: shared) { last = current }
         } catch {
             NSLog("%@", "RustyNES: battery save failed: \(error)")
         }

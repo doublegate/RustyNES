@@ -1132,7 +1132,9 @@ final class AppModel: ObservableObject {
         batteryTimer?.invalidate()
         batteryTimer = nil
         guard core.hasBattery else { return nil }
-        let saver = BatterySaver(url: BatterySaver.url(forSha: sha))
+        let url = BatterySaver.url(forSha: sha)
+        // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
+        let saver = BatterySaver(url: url, shared: core.takeInSharedSave(url.path))
         var notice: String?
         // v3.4.0: the bridge names the sizes the cartridge takes (a board
         // whose save grew still loads its earlier file).

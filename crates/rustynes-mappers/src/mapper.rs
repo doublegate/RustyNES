@@ -982,6 +982,12 @@ pub trait Mapper: Send {
         len == self.save_data().len()
     }
 
+    /// How many bytes at the start of [`Self::save_data`] are an adapter's that several
+    /// cartridges share, and not this cartridge's own (v3.8.3): the Datach main unit's.
+    fn shared_save_len(&self) -> usize {
+        0
+    }
+
     /// Load a battery file into [`Self::save_data`]. Returns `false`, and
     /// changes nothing, when [`Self::accepts_save_len`] refuses its length.
     /// The default copies an exact-length file ([`load_save_data_exact`]); a

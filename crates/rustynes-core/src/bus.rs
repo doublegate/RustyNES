@@ -5195,6 +5195,11 @@ impl SystemBus {
         }
     }
 
+    /// See [`crate::Nes::shared_save_len`].
+    pub(crate) fn shared_save_len(&self) -> usize {
+        self.mapper.shared_save_len()
+    }
+
     pub(crate) fn load_save_data(&mut self, bytes: &[u8]) -> bool {
         match &mut self.vs_ram {
             VsRamSite::Bus(ram) => bytes.try_into().map(|saved| **ram = saved).is_ok(),

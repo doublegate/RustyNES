@@ -135,7 +135,7 @@ sealed interface SavedBattery {
  * the late flush sees RAM at least as new as the final flush did, and finds it
  * unchanged.
  */
-class BatterySaver(private val file: File) {
+class BatterySaver(private val file: File, private val written: (ByteArray) -> Boolean = { true }) {
     private var last: ByteArray? = null
 
     /**
@@ -212,7 +212,9 @@ class BatterySaver(private val file: File) {
             if (current.isEmpty()) return false
             if (last?.contentEquals(current) == true) return false
             writeAtomic(file, current)
-            last = current.copyOf()
+            // The part several games share goes to its own file; if that fails, the next
+            // flush does both again (v3.8.3).
+            if (written(current)) last = current.copyOf()
             return true
         }
     }

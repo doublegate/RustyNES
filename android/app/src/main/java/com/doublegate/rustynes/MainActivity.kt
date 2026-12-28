@@ -1088,7 +1088,10 @@ private fun attachBattery(
     sha: String,
 ): Pair<BatterySaver?, String?> {
     if (!ctrl.hasBattery()) return null to null
-    val saver = BatterySaver(BatteryStore.file(context, sha))
+    val file = BatteryStore.file(context, sha)
+    // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
+    val shared = ctrl.takeInSharedSave(file.path)
+    val saver = BatterySaver(file) { ram -> uniffi.rustynes_mobile.giveOutSharedSave(file.path, ram, shared) }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     val notice = when (

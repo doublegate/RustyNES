@@ -1161,21 +1161,25 @@ every power-off (it was kept only in save states).
   every board. The next write after a change stores the full 384 bytes.
   libretro needs nothing: RetroArch copies a shorter `.srm` into the start of
   the buffer (`content_load_ram_file` in its `save.c`), which is the 24C02.
-- **Why one image and not two files.** The page asks emulators to save each
-  EEPROM to its own file, the main unit's shared among all Datach games, as
-  the hardware shares it. That needs a second, per-console store on all four
-  hosts (desktop, browser, libretro, Android / iOS) and a key that is not the
-  ROM's hash; RetroArch exposes one save buffer per content. One image with a
-  fixed layout persists both chips everywhere today, and splitting it later
-  is a slice at `$100`. The main unit's EEPROM is therefore still saved per
-  game, not shared between Datach games (`T-DATACH-SHARED-MAIN-UNIT`, open;
-  moved past v3.8.2 on 2026-12-24).
-  **Known limit, what a player sees:** what one Datach game stored in the add-on
-  is not there when another Datach game is loaded, as it would be on the
-  hardware. Keeping them apart loses nothing: each game's file holds all 256
-  bytes as that game left them, and no game writes another's. Since
-  v3.8.2 that holds for a dump whose header has no battery bit too
-  (`T-EEPROM-NO-BATTERY-BIT`, below).
+- **The main unit's memory is shared** (v3.8.3, `T-DATACH-SHARED-MAIN-UNIT`), as the page
+  asks and the hardware has it: what one Datach game stores in the adapter the next one
+  finds. The board says how much of its save that is (`Mapper::shared_save_len`: the
+  first 256 bytes), and every host keeps those in one record beside the games' own:
+  `datach-main-unit.sav` in the desktop's and the phones' `battery` directory and in the
+  libretro core's `RustyNES` save directory, `datach-main-unit:battery` in a browser.
+- **A game's own file stays whole**, both chips, so an older RustyNES and another
+  emulator read it as before.
+- **Which copy wins the first time.** Until v3.8.3 each game had a copy, and they may
+  differ. The first game opened whose copy was ever used founds the shared record; from
+  then on every game gets the shared one. A game that comes to it with another, used copy
+  has its whole save kept first, once and never overwritten: `<its .sav>.before-shared`
+  (`<hash>.srm.before-shared` for libretro). To go back to that copy, put it in the
+  shared file's place. If a file cannot be read or written, the session goes on with the
+  game's own copy and leaves the shared one alone; a browser, which could not say so in
+  time, does not save.
+- **libretro** joins the two before the game's first frame, or before the first state it is
+  given: the frontend fills the save buffer after `retro_load_game`, and a state brings the
+  memory of the machine it is from.
 - **Movies and netplay start from erased chips.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). Every chip of mappers 16, 157
   and 159 clears to `$FF`, the contents of a board nobody has saved to, so such a

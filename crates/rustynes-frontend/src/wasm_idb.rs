@@ -334,12 +334,46 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 ///
 /// The IndexedDB request failed, or neither IndexedDB nor `localStorage` is
 /// available, or a `localStorage` record is not valid base64.
-pub async fn get_battery(rom_sha256: [u8; 32]) -> Result<Option<Vec<u8>>, String> {
-    let key = crate::web_battery::battery_key(&rom_sha256);
+///
+/// `shared` is the cartridge's `Nes::shared_save_len`: a Datach game gets what the adapter
+/// holds, by the rules of [`rustynes_core::shared_save`] (v3.8.3). If the shared record
+/// cannot be read, or a copy that has to be set aside cannot be stored, the read fails as
+/// a whole, and the session does not save: with no way to tell which copy is the newer,
+/// writing either would lose the other.
+pub async fn get_battery(rom_sha256: [u8; 32], shared: usize) -> Result<Option<Vec<u8>>, String> {
+    use crate::web_battery::{SHARED_KEY, battery_key, localstorage_battery_key, set_aside_key};
+    let (key, ls_key) = (
+        battery_key(&rom_sha256),
+        localstorage_battery_key(&rom_sha256),
+    );
+    let own = get_record(&key, &ls_key).await?;
+    if shared == 0 {
+        return Ok(own);
+    }
+    let unit = get_record(SHARED_KEY, SHARED_KEY).await?;
+    if unit.as_ref().is_some_and(|u| u.len() != shared) {
+        return Err("the Datach's shared record has another size".to_string());
+    }
+    let joined = rustynes_core::shared_save::join(own.as_deref(), unit.as_deref(), shared);
+    if let Some(own) = own.as_deref() {
+        let (kept, ls_kept) = (set_aside_key(&key), set_aside_key(&ls_key));
+        let store = joined.set_aside && get_record(&kept, &ls_kept).await?.is_none();
+        if store && !put_record(&kept, &ls_kept, own).await {
+            return Err("the game's own copy of the shared memory could not be kept".to_string());
+        }
+        if joined.found && !put_record(SHARED_KEY, SHARED_KEY, &own[..shared]).await {
+            return Err("the Datach's shared memory could not be stored".to_string());
+        }
+    }
+    Ok(joined.image)
+}
+
+/// One battery record, from whichever store the browser has.
+async fn get_record(key: &str, ls_key: &str) -> Result<Option<Vec<u8>>, String> {
     if let Some(db) = open_db().await {
         let store = readonly_store(&db).ok_or("IndexedDB transaction failed")?;
         let req = store
-            .get(&JsValue::from_str(&key))
+            .get(&JsValue::from_str(key))
             .map_err(|_| "IndexedDB get failed")?;
         let value = JsFuture::from(request_to_promise(&req))
             .await
@@ -354,8 +388,7 @@ pub async fn get_battery(rom_sha256: [u8; 32]) -> Result<Option<Vec<u8>>, String
     }
     let storage =
         crate::wasm_io::local_storage().ok_or("neither IndexedDB nor localStorage is available")?;
-    let ls_key = crate::web_battery::localstorage_battery_key(&rom_sha256);
-    match storage.get_item(&ls_key) {
+    match storage.get_item(ls_key) {
         Ok(Some(encoded)) => crate::wasm_io::base64_decode(&encoded)
             .map(Some)
             .ok_or_else(|| "the localStorage record is corrupt".to_string()),
@@ -371,22 +404,34 @@ pub async fn get_battery(rom_sha256: [u8; 32]) -> Result<Option<Vec<u8>>, String
 /// baseline only on success, so a rejected write (a full quota) is retried at
 /// the next comparison.
 pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
+    use crate::web_battery::{SHARED_KEY, localstorage_battery_key};
+    let ls_key = localstorage_battery_key(write.rom_sha256());
+    if !put_record(&write.key(), &ls_key, write.bytes()).await {
+        return false;
+    }
+    match write.shared() {
+        Some(shared) => put_record(SHARED_KEY, SHARED_KEY, shared).await,
+        None => true,
+    }
+}
+
+/// One battery record, into whichever store the browser has.
+async fn put_record(key: &str, ls_key: &str, bytes: &[u8]) -> bool {
     let Some(db) = open_db().await else {
         let Some(storage) = crate::wasm_io::local_storage() else {
             log("battery save: no browser storage available");
             return false;
         };
-        let key = crate::web_battery::localstorage_battery_key(write.rom_sha256());
-        let encoded = crate::wasm_io::base64_encode(write.bytes());
+        let encoded = crate::wasm_io::base64_encode(bytes);
         // `base64_encode` returns "" when `btoa` is unavailable. Storing that
         // would report success, move the baseline so no retry follows, and
         // restore next load as a wrong-sized save that switches persistence
         // off (CodeRabbit on #577).
-        if encoded.is_empty() && !write.bytes().is_empty() {
+        if encoded.is_empty() && !bytes.is_empty() {
             log("battery save: base64 encoding failed");
             return false;
         }
-        return storage.set_item(&key, &encoded).is_ok();
+        return storage.set_item(ls_key, &encoded).is_ok();
     };
     let Ok(tx) = db.transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite) else {
         log("battery save: IndexedDB transaction failed");
@@ -396,8 +441,8 @@ pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
         log("battery save: IndexedDB object store missing");
         return false;
     };
-    let value = js_sys::Uint8Array::from(write.bytes());
-    let Ok(_request) = store.put_with_key(value.as_ref(), &JsValue::from_str(&write.key())) else {
+    let value = js_sys::Uint8Array::from(bytes);
+    let Ok(_request) = store.put_with_key(value.as_ref(), &JsValue::from_str(key)) else {
         log("battery save: IndexedDB put failed");
         return false;
     };

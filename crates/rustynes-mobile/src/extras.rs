@@ -188,6 +188,23 @@ pub fn equalizer_band_frequencies() -> Vec<f32> {
     crate::eq::EQ20_FREQS.to_vec()
 }
 
+/// v3.8.3 — after the host wrote `ram` to the `.sav` at `path`: store the first `len`
+/// bytes, what `NesController::take_in_shared_save` returned, where the other games find
+/// them. True for 0. `false` if it could not be written; the host tries again with its next
+/// write. A free function, because a host writes on a thread of its own.
+#[uniffi::export]
+#[must_use]
+pub fn give_out_shared_save(path: String, ram: Vec<u8>, len: u32) -> bool {
+    len == 0
+        || rustynes_gamedb::shared_save::give_out(
+            std::path::Path::new(&path),
+            &ram,
+            len as usize,
+            rustynes_gamedb::shared_save::write,
+        )
+        .is_ok()
+}
+
 /// The database entry for a Game Genie code the player typed, if the catalog
 /// knows it: the reverse lookup that names a pasted code's game and effect.
 /// `None` for an unknown or malformed code.

@@ -92,6 +92,7 @@ use std::ffi::{CStr, CString};
 
 mod notices;
 mod options;
+mod shared_unit;
 
 /// Test-only switch: the next `retro_run` panics inside the frame, so the
 /// C-ABI harness can drive a real panic through [`RustyNesLibretro::contained`].
@@ -482,6 +483,10 @@ pub struct RustyNesLibretro {
     /// NL-03; see [`Self::persist_fds_disk`]).
     fds_save_path: Option<std::path::PathBuf>,
 
+    /// The memory a Datach game shares with the others (v3.8.3); `None` for every other
+    /// game, without a save directory, and after its file could not be used.
+    shared_unit: Option<shared_unit::SharedUnit>,
+
     /// Frames left before a dirty FDS disk is written (see
     /// [`Self::tick_fds_flush`]); 0 while the disk is clean.
     fds_flush_countdown: u32,
@@ -544,6 +549,7 @@ impl Default for RustyNesLibretro {
             options: options::OptionValues::STOCK,
             options_declared: false,
             fds_save_path: None,
+            shared_unit: None,
             fds_flush_countdown: 0,
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
@@ -1376,6 +1382,7 @@ impl RustyNesLibretro {
     }
 
     /// `retro_load_game`, run inside [`Self::contained`] by `on_load_game`.
+    #[allow(clippy::too_many_lines)] // one step of the load after another
     fn load_game(
         &mut self,
         game: Option<retro_game_info>,
@@ -1386,6 +1393,8 @@ impl RustyNesLibretro {
         // keeps the previous game's disk saves.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
+        self.store_shared_unit();
+        self.shared_unit = None;
         // We use `GET_GAME_INFO_EXT` directly via the raw environment callback.
         //
         // Split into the smallest unsafe regions the type system allows, so the
@@ -1395,6 +1404,9 @@ impl RustyNesLibretro {
         // `unsafe fn`, so it needs a block of its own. Trying it is what
         // established that, and the suggestion is right about the shape.)
         let generic_ctx: GenericContext = (&*ctx).into();
+        let cart_save_dir = generic_ctx
+            .get_save_directory()
+            .map(std::path::Path::to_path_buf);
 
         // SAFETY: `ctx` is the live `LoadGameContext` the frontend passed into
         // this call, so the environment callback it carries is the frontend's own
@@ -1544,6 +1556,10 @@ impl RustyNesLibretro {
         self.register_memory_maps(ctx);
         self.memory_maps_registered = true;
         self.fds_save_path = fds_save;
+        self.shared_unit = self
+            .nes
+            .as_ref()
+            .and_then(|nes| shared_unit::SharedUnit::new(cart_save_dir.as_deref(), nes));
         self.fds_flush_countdown = 0;
         self.vs_panel = VsPanel::default();
         let vs_table: Option<&'static [retro_input_descriptor]> = if self.dual.is_some() {
@@ -1667,6 +1683,7 @@ impl RustyNesLibretro {
     /// and the machine are both put back. A state without a record (every
     /// state from before v3.6.0) restores exactly as it did.
     fn unserialize(&mut self, slice: &[u8]) -> bool {
+        self.put_shared_unit_together();
         let (state, recorded) = match options::split_state(slice) {
             Ok(split) => split,
             Err(why) => {
@@ -1931,6 +1948,40 @@ impl RustyNesLibretro {
                 );
                 (pristine, copy.is_ok())
             }
+        }
+    }
+
+    /// Before a Datach game first runs or takes a state: the adapter's memory, shared
+    /// with the other games, and the game's own save become one ([`shared_unit`]).
+    fn put_shared_unit_together(&mut self) {
+        let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_mut()) else {
+            return;
+        };
+        if unit.waits()
+            && let Err(e) = unit.put_together(nes, write_file_atomically)
+        {
+            self.shared_unit = None;
+            self.log(
+                retro_log_level::RETRO_LOG_ERROR,
+                &format!("the Datach's shared memory is not used this session: {e}"),
+            );
+        }
+    }
+
+    /// Store the shared memory now, for a game that goes. Guarded as the disk's last write
+    /// is: it runs on a poisoned core too, and outside [`Self::contained`].
+    fn store_shared_unit(&mut self) {
+        let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_ref()) else {
+            return;
+        };
+        let stored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unit.store(nes, write_file_atomically)
+        }));
+        if !matches!(stored, Ok(Ok(()))) {
+            self.log(
+                retro_log_level::RETRO_LOG_ERROR,
+                "could not save the Datach's shared memory",
+            );
         }
     }
 
@@ -2221,6 +2272,14 @@ impl RustyNesLibretro {
         }
         // An FDS disk the game has written to is saved a second later.
         self.tick_fds_flush();
+        if let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_ref())
+            && let Err(e) = unit.tick(nes, write_file_atomically)
+        {
+            self.log(
+                retro_log_level::RETRO_LOG_ERROR,
+                &format!("could not save the Datach's shared memory: {e}"),
+            );
+        }
         self.video_buffer.clear();
         let Some(nes) = self.nes.as_ref() else {
             return;
@@ -3173,6 +3232,7 @@ impl Core for RustyNesLibretro {
             if core.dual.is_some() {
                 core.run_dual(ctx);
             } else if core.nes.is_some() {
+                core.put_shared_unit_together();
                 core.run_single(ctx);
             }
         });
@@ -3265,6 +3325,8 @@ impl Core for RustyNesLibretro {
         // saves.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
+        self.store_shared_unit();
+        self.shared_unit = None;
         self.nes = None;
         self.dual = None;
         self.poisoned = false;
@@ -3319,6 +3381,8 @@ impl Core for RustyNesLibretro {
         // save was lost when the game closed.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
+        self.store_shared_unit();
+        self.shared_unit = None;
         self.nes = None;
         self.dual = None;
         self.genie_cheats.clear();
@@ -3606,6 +3670,7 @@ retro_core!(RustyNesLibretro {
     options: options::OptionValues::STOCK,
     options_declared: false,
     fds_save_path: None,
+    shared_unit: None,
     fds_flush_countdown: 0,
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],

@@ -84,12 +84,24 @@ pub fn localstorage_battery_key(rom_sha256: &[u8; 32]) -> String {
     format!("rustynes-battery-{}", hex_sha256(rom_sha256))
 }
 
+/// The key of the memory the Datach's games share (v3.8.3), in either store. No ROM's key:
+/// those begin with a hash.
+pub const SHARED_KEY: &str = "datach-main-unit:battery";
+
+/// The key a game's record is kept under from before it shared that memory.
+#[must_use]
+pub fn set_aside_key(own: &str) -> String {
+    format!("{own}:before-shared")
+}
+
 /// A battery write taken by [`WebBattery::due`]: the ROM it belongs to and a
 /// copy of the save RAM, so it can be stored without holding the emulator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebBatteryWrite {
     sha: [u8; 32],
     bytes: Vec<u8>,
+    /// See [`Self::shared`].
+    shared: usize,
 }
 
 impl WebBatteryWrite {
@@ -103,6 +115,13 @@ impl WebBatteryWrite {
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// The bytes that belong to an adapter its games share (the Datach's, v3.8.3) and go
+    /// into [`SHARED_KEY`]'s record as well; `None` for every other game.
+    #[must_use]
+    pub fn shared(&self) -> Option<&[u8]> {
+        self.bytes.get(..self.shared).filter(|s| !s.is_empty())
     }
 
     /// The `IndexedDB` key to store them under ([`battery_key`]).
@@ -186,6 +205,8 @@ enum State {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WebBattery {
     state: State,
+    /// The bound cartridge's [`Nes::shared_save_len`].
+    shared: usize,
     /// Last saves of games that are gone, or whose save RAM a session has, and
     /// that the browser has not said it stored. Written again until it does, and
     /// taken back by the game if it is loaded before that.
@@ -263,6 +284,7 @@ impl WebBattery {
     pub const fn new() -> Self {
         Self {
             state: State::Off,
+            shared: 0,
             unstored: Vec::new(),
             retry_calls: 0,
         }
@@ -276,6 +298,7 @@ impl WebBattery {
     pub fn begin(&mut self, nes: &Nes) -> Option<[u8; 32]> {
         self.let_go();
         if persists(nes) {
+            self.shared = nes.shared_save_len();
             let sha = *nes.rom_sha256();
             let mine = self.unstored.iter().position(|u| u.write.sha == sha);
             let newest = mine.map(|i| self.unstored.remove(i).write.bytes);
@@ -405,7 +428,11 @@ impl WebBattery {
             None => policy.due_and_mark_clean(nes, force)?,
         };
         *in_flight = Some(bytes.clone());
-        Some(WebBatteryWrite { sha: *sha, bytes })
+        Some(WebBatteryWrite {
+            sha: *sha,
+            bytes,
+            shared: nes.shared_save_len(),
+        })
     }
 
     /// Record a finished [`WebBatteryWrite`]. On success its bytes become the
@@ -467,16 +494,17 @@ impl WebBattery {
 
     /// Unbind, and hold on to a save that is not known to be stored.
     fn let_go(&mut self) {
+        let shared = self.shared;
         let (write, in_flight) = match core::mem::take(&mut self.state) {
             State::Armed {
                 sha,
                 in_flight: Some(bytes),
                 ..
-            } => (WebBatteryWrite { sha, bytes }, true),
+            } => (WebBatteryWrite { sha, bytes, shared }, true),
             State::Pending {
                 sha,
                 newest: Some(bytes),
-            } => (WebBatteryWrite { sha, bytes }, false),
+            } => (WebBatteryWrite { sha, bytes, shared }, false),
             _ => return,
         };
         self.unstored.retain(|u| u.write.sha != write.sha);

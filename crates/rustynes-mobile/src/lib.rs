@@ -1878,6 +1878,33 @@ impl NesController {
         out
     }
 
+    /// v3.8.3 (`T-DATACH-SHARED-MAIN-UNIT`) — make the `.sav` at `path` what this game
+    /// should find, before the host reads it. Only a Datach game has anything to do: the
+    /// adapter's memory lies in one file for all of them beside their own, and a copy of
+    /// its own that a game still had is kept as `<path>.before-shared`. Returns how many
+    /// bytes the session shares, for [`extras::give_out_shared_save`]: 0 for every other game, and
+    /// when a file could not be read or written, in which case the game's own is untouched
+    /// and it saves as it always did.
+    pub fn take_in_shared_save(&self, path: String) -> u32 {
+        let (len, max) = {
+            let g = self.lock();
+            (g.nes.shared_save_len(), g.nes.save_data().len())
+        };
+        let taken = len > 0
+            && rustynes_gamedb::shared_save::take_in(
+                std::path::Path::new(&path),
+                len,
+                max,
+                rustynes_gamedb::shared_save::write,
+            )
+            .is_ok();
+        if taken {
+            u32::try_from(len).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
     /// v3.4.0 — whether a `.sav` of `len` bytes is one
     /// [`Self::load_battery_ram`] takes, for the host to ask BEFORE it reads
     /// the file (so a file of a refused size is never read into memory). The

@@ -11773,8 +11773,9 @@ impl App {
     #[cfg(target_arch = "wasm32")]
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
         let emu = self.emu.clone();
+        let shared = emu.lock().nes.as_ref().map_or(0, Nes::shared_save_len);
         wasm_bindgen_futures::spawn_local(async move {
-            let stored = crate::wasm_idb::get_battery(sha).await;
+            let stored = crate::wasm_idb::get_battery(sha, shared).await;
             let notice = emu.lock().restore_web_battery(sha, stored);
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
