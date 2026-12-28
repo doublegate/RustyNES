@@ -69,6 +69,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Internal
+
+- The speed check in CI no longer times a commit that changes only the workspace's version.
+  v3.8.2's merge failed it on an AMD EPYC 9V45, where identical copies of one program run at
+  different speeds (`T-CI-BENCH-ZEN5-PLACEMENT`, `docs/performance.md`).
+- `scripts/ci/pr-review-round.sh` no longer waits for a review that is there when the comment
+  with its older rounds is long, and `pr-thread-answer.sh` takes no number with a leading zero.
+
 ## [3.8.2] - 2026-12-27 - "Fairlead" (ghost races that keep their speed and draw a ghost only when something says who the player is, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 
 **In brief.** A release about promises. It began with a report that ghost racing was

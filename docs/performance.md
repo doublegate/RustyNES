@@ -467,6 +467,18 @@ release), not per-PR-push.
    instruction (`rep movsb`) can copy more bytes. `cycles:u` in interleaved
    pairs settles it (`docs/agents/perf-and-panels.md`).
 
+   **What it was (2026-12-28, `T-CI-BENCH-ZEN5-PLACEMENT`).** The merge of v3.8.2
+   failed the same row by +140%, and +124% on the repeat, on the same processor,
+   with a new version number as the only difference. On that processor the speed
+   belongs to the *copy* of the program. 32 copies of one binary, byte for byte the
+   same, were timed in turn, three rounds: 12 took about 2.2 ms a frame in every
+   round and 20 took 3.2 to 5.1 ms. A copy keeps its physical pages in the page
+   cache from one process to the next, which is why a repeat repeats the fault. Two
+   EPYC 9V74 and a Xeon 6975P-C showed no such copies. Which part of the processor
+   minds, and whether a desktop Zen 5 does, is not known. The gate no longer counts
+   the workspace's own version as a change; a real change to the core can still draw
+   a slow copy there, so read the `cpu:` line before believing a failure.
+
    **Until v3.8.2 it compared the base with itself.** Both commits were built
    into one target directory. Cargo names a workspace member's files by its path
    within the workspace, which is the same in both checkouts, and judges them by

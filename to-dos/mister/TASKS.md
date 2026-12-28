@@ -573,11 +573,11 @@ has run it.
 - [x] **The oracle's epoch 15** (on the re-pin's branch): the VRC4's RAM switch, the
       EEPROM saves without a battery bit and the 5B's start state followed; the sprite at
       x = 255 had been right. A mapper 206 game with four screens needs its header bit.
-- [~] **S7**, against the oracle's epoch 15 before its release commit: 345 stems,
+- [x] **S7**, at the oracle's release commit `d26bd97e` (2026-12-28): 345 stems,
       1,613 artifacts by `VERIFY=1`, two moved and six new; ladders 412 / 0 / 2 and
       510 / 0 / 7; 550 mutant rows in 17 tables, all caught; seed 10 on the die and 8 off
-      it, each compiled twice to the same bytes. **Left:** the pin to the v3.8.2 release commit
-      with a last `VERIFY=1`, the tag and the uploads.
+      it, each compiled three times to the same bytes. Released, with the pair on both
+      repositories' releases and the four downloads checked by hash.
 - [ ] **New features** (NSFe and NSF2, the Vs. boards, gun and protection, the EPSM, the
       hazard check through the RTL): moved to a later release (maintainer, 2026-12-26).
       v3.9.0's freeze has to say where they go.

@@ -26,8 +26,12 @@ reviews() {
 }
 # The newest round alone. A finding may quote the archive's sentinel; the real one is a
 # line of its own with the archive's <details> on the next (docs/agents/review-bots.md).
+# It reads to the end of its input: leaving early kills the writer once the archive is
+# longer than a pipe holds, and under pipefail that reads as "no review yet".
 newest_round() {
-    tr -d '\r' | awk 'held != "" { if ($0 == "<details>") { held = ""; exit } print held; held = "" }
+    awk '{ sub(/\r$/, "") }
+         done { next }
+         held != "" { if ($0 == "<details>") { held = ""; done = 1; next } print held; held = "" }
          $0 == "<!-- agy-archive-section -->" { held = $0; next }
          { print }
          END { if (held != "") print held }'
