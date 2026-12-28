@@ -211,7 +211,7 @@ const OUTPUT_CYCLE: u64 = 8 * BIT;
 
 /// The ROM switches the DMC on and, six cycles later, off again. By then one byte
 /// (`$55`) is in the sample buffer. Switching off sets the bytes remaining to 0
-/// and leaves the buffer alone (NESdev `APU_DMC`), so that byte, and only that
+/// and leaves the buffer alone (`NESdev` `APU_DMC`), so that byte, and only that
 /// one, must still play: eight bits, up and down by 2 in turn.
 #[test]
 fn dmc_tests_buffer_retained_plays_exactly_one_byte() {
@@ -229,7 +229,7 @@ fn dmc_tests_buffer_retained_plays_exactly_one_byte() {
 
 /// The ROM writes `$24` to `$4011` and switches the DMC on, four times. "The DPCM
 /// unit can only transition from silent to playing at the end of an output cycle"
-/// (NESdev `APU_DMC`), and the output cycles run on in silence, so each time the
+/// (`NESdev` `APU_DMC`), and the output cycles run on in silence, so each time the
 /// first bit must come one bit time after the next boundary of one and the same
 /// 3,424-cycle grid, not at a fixed distance from the write.
 #[test]
