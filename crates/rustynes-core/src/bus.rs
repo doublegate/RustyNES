@@ -941,6 +941,18 @@ impl SystemBus {
                 ),
             });
         }
+        // v3.8.3: both start at 0 with the clock, and a cycle takes several master
+        // clocks at the least, a frame many more. The counters are plain additions, so
+        // one near 2^64 overflows, and what is timed by a difference of cycles (the
+        // tape) sees thousands of years go by.
+        for (what, count) in [("cycle", self.cycle), ("frame", self.ppu.frame())] {
+            if count > master_clock {
+                return Err(SnapshotError::SectionInvalid {
+                    tag: "BUS ".into(),
+                    reason: format!("{what} {count} is past its master clock {master_clock}"),
+                });
+            }
+        }
         let skew = master_clock.abs_diff(self.ppu_clock);
         if skew > Self::RESTORED_CLOCK_SKEW_MAX {
             return Err(SnapshotError::SectionInvalid {
@@ -1605,13 +1617,20 @@ impl SystemBus {
         self.ppu.extra_scanlines()
     }
 
-    /// v3.1.0 (`T-CPU-OVERCLOCK`) — set the CPU-multiplier overclock. The
-    /// caller ([`crate::Nes::set_cpu_overclock`]) has already clamped `k` to
-    /// `1..=MAX_CPU_OVERCLOCK`. Switching it ON re-bases the stock-rate
+    /// v3.1.0 (`T-CPU-OVERCLOCK`) — set the CPU-multiplier overclock, clamped to
+    /// `1..=MAX_CPU_OVERCLOCK` as [`crate::Nes::set_cpu_overclock`] clamps it (v3.8.3:
+    /// here too, because a cycle's length is a division by it). Switching it ON re-bases the stock-rate
     /// domain's cycle counter on the CPU's, so the APU's put/get phase
     /// continues across the switch; switching it OFF hands the APU the CPU
     /// counter again, as stock does.
     pub const fn set_cpu_overclock(&mut self, k: u8) {
+        let k = if k == 0 {
+            1
+        } else if k > crate::nes::MAX_CPU_OVERCLOCK {
+            crate::nes::MAX_CPU_OVERCLOCK
+        } else {
+            k
+        };
         if k == self.cpu_overclock {
             return;
         }
@@ -3836,6 +3855,8 @@ impl SystemBus {
         let mut backup = Vec::new();
         self.snapshot_into(&mut backup, [0; save_state::ROM_HASH_TAG_LEN]);
         let pending_audio = self.apu.take_pending_audio();
+        // v3.8.3: as `Nes::restore` keeps it.
+        let disk_refusal = self.disk_refusal();
         let applied = self.restore_sections(data);
         if applied.is_err() {
             // The bus's own fresh snapshot always restores (the round-trip
@@ -3847,6 +3868,7 @@ impl SystemBus {
                 "rolling the bus back to its own snapshot failed: {rolled_back:?}"
             );
             self.apu.put_pending_audio(pending_audio);
+            self.set_disk_refusal(disk_refusal);
         }
         applied
     }

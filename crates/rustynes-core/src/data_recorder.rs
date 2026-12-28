@@ -250,15 +250,26 @@ impl DataRecorder {
         if self.bits.len() < need {
             self.bits.resize(need, 0);
         }
-        for i in from..to {
-            #[allow(clippy::cast_possible_truncation)] // i < TAPE_MAX_SAMPLES
-            let byte = (i / 8) as usize;
-            let mask = 1u8 << (i % 8);
+        // The bits below `from` in its byte and those from `to` on in its own stay; the
+        // bytes between are written whole, so an hour of silence is a fill of 20 MB
+        // and not 158 million steps (v3.8.3).
+        #[allow(clippy::cast_possible_truncation)] // both < TAPE_MAX_SAMPLES / 8
+        let (first, last) = ((from / 8) as usize, ((to - 1) / 8) as usize);
+        let head = 0xFFu8 << (from % 8);
+        let tail = 0xFFu8 >> (7 - (to - 1) % 8);
+        let mut write = |byte: usize, mask: u8| {
             if level {
                 self.bits[byte] |= mask;
             } else {
                 self.bits[byte] &= !mask;
             }
+        };
+        if first == last {
+            write(first, head & tail);
+        } else {
+            write(first, head);
+            write(last, tail);
+            self.bits[first + 1..last].fill(if level { 0xFF } else { 0 });
         }
         self.len = self.len.max(to);
     }
@@ -616,6 +627,32 @@ mod tests {
         assert_eq!(r.read_4016(10), 0b10, "playing and enabled");
         r.write_4016(0x00, 20);
         assert_eq!(r.read_4016(30), 0, "disabled again");
+    }
+
+    /// v3.8.3: whole bytes at a time, and the same bits as one at a time.
+    #[test]
+    fn a_stretch_of_tape_is_the_same_filled_by_bytes() {
+        for from in 0..20u64 {
+            for to in from..44 {
+                for level in [false, true] {
+                    let old = |i: u64| i.is_multiple_of(3) || i == 40;
+                    let mut r = recorder();
+                    r.load_samples(&(0..42).map(old).collect::<Vec<_>>(), 0)
+                        .unwrap();
+                    r.fill(from, to, level);
+                    let len = if from < to { to.max(42) } else { 42 };
+                    assert_eq!(r.len(), len);
+                    for i in 0..len {
+                        let want = if (from..to).contains(&i) {
+                            level
+                        } else {
+                            i < 42 && old(i)
+                        };
+                        assert_eq!(r.bit(i), want, "{from}..{to} {level}: {i}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

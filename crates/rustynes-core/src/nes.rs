@@ -347,6 +347,20 @@ pub struct Nes {
     tape_rewound_this_frame: bool,
 }
 
+/// See [`Nes::take_unsaved`].
+pub struct Unsaved {
+    audio: Vec<f32>,
+    disk_refusal: rustynes_mappers::DiskRefusal,
+    #[cfg(feature = "debug-hooks")]
+    provenance: rustynes_ppu::ProvenanceStash,
+    #[cfg(feature = "debug-hooks")]
+    audio_provenance: rustynes_apu::provenance::AudioProvenanceStash,
+    #[cfg(feature = "debug-hooks")]
+    trace: alloc::collections::VecDeque<TraceRec>,
+    #[cfg(feature = "debug-hooks")]
+    logs_mid_frame: bool,
+}
+
 impl Nes {
     /// The current timeline generation — see the field's documentation.
     ///
@@ -806,6 +820,7 @@ impl Nes {
         #[cfg(feature = "debug-hooks")]
         {
             self.logs_mid_frame = false;
+            self.skip_breakpoint_at = None;
         }
         let resets_ppu = self.console_model().resets_ppu();
         self.bus.reset();
@@ -880,6 +895,7 @@ impl Nes {
         #[cfg(feature = "debug-hooks")]
         {
             self.logs_mid_frame = false;
+            self.skip_breakpoint_at = None;
         }
         self.bus.power_cycle();
         // What the old run did is not this one's history. The accesses of the
@@ -3271,19 +3287,30 @@ impl Nes {
         }
         self.restore_backup = backup;
         applied?;
+        #[cfg(feature = "debug-hooks")]
+        self.forget_replaced_history();
+        // Loading invalidates the rewind ring (the new state is unrelated
+        // to what was buffered before).
+        // A breakpoint is stepped past once, for the "continue" that follows its stop;
+        // a load that lands on it is not one (v3.8.3).
+        #[cfg(feature = "debug-hooks")]
+        if clear_rewind {
+            self.skip_breakpoint_at = None;
+        }
+        if clear_rewind && let Some(r) = &mut self.rewind {
+            r.clear();
+        }
+        Ok(())
+    }
+
+    /// What the debugger recorded of a run the restored state replaces, dropped.
+    #[cfg(feature = "debug-hooks")]
+    fn forget_replaced_history(&mut self) {
         // v3.7.4 DB-4 — a restore that succeeded (loud or quiet: a rewind is
         // quiet) leaves any frame a debugger had split, so the next run or
         // step starts a fresh log. A refused one leaves the machine, and its
         // open frame, as they were.
-        #[cfg(feature = "debug-hooks")]
-        {
-            self.logs_mid_frame = false;
-        }
-        // Loading invalidates the rewind ring (the new state is unrelated
-        // to what was buffered before).
-        if clear_rewind && let Some(r) = &mut self.rewind {
-            r.clear();
-        }
+        self.logs_mid_frame = false;
         // v2.3.2 "Lucid" — and it invalidates write attribution for the same
         // reason, on BOTH restore paths. The restored bytes were not written by
         // any instruction this session executed, so the PCs recorded against
@@ -3310,26 +3337,23 @@ impl Nes {
         // state, while this frame is not. A restore landing mid-frame would
         // otherwise leave pre-restore tile and palette addresses for every pixel
         // above the current scanline, unmarked. (Review catch on PR #356.)
-        #[cfg(feature = "debug-hooks")]
-        {
-            self.bus.ppu.clear_write_attribution();
-            self.bus.ppu.clear_pixel_provenance();
-            // v2.3.7 — the audio register attribution is the same kind of claim
-            // about the same replaced timeline: a restored state's APU registers
-            // were not written by any instruction this session executed, so
-            // keeping their PCs would report a timeline that no longer exists.
-            //
-            // This was MISSING when audio provenance first landed, while
-            // `docs/audio-provenance.md` already asserted that "save-state loads
-            // and netplay rollback still clear" — prose describing behaviour the
-            // code did not have, which is the exact failure that let Pixel
-            // Provenance ship broken for four releases. Caught in review.
-            //
-            // Harmless for run-ahead: `RunAhead::finish` TAKES the store before
-            // `restore_quiet` and puts it back after, so `audio_prov` is `None`
-            // here and this call is a no-op on that path.
-            self.bus.apu.clear_audio_provenance_history();
-        }
+        self.bus.ppu.clear_write_attribution();
+        self.bus.ppu.clear_pixel_provenance();
+        // v2.3.7 — the audio register attribution is the same kind of claim
+        // about the same replaced timeline: a restored state's APU registers
+        // were not written by any instruction this session executed, so
+        // keeping their PCs would report a timeline that no longer exists.
+        //
+        // This was MISSING when audio provenance first landed, while
+        // `docs/audio-provenance.md` already asserted that "save-state loads
+        // and netplay rollback still clear" — prose describing behaviour the
+        // code did not have, which is the exact failure that let Pixel
+        // Provenance ship broken for four releases. Caught in review.
+        //
+        // Harmless for run-ahead: `RunAhead::finish` TAKES the store before
+        // `restore_quiet` and puts it back after, so `audio_prov` is `None`
+        // here and this call is a no-op on that path.
+        self.bus.apu.clear_audio_provenance_history();
         // v3.7.4 DB-3: drop the instruction-trace records from the future the
         // restore abandoned (everything that started at or after the restored
         // cycle). Run-ahead's rollback and netplay's resimulation are quiet
@@ -3337,14 +3361,78 @@ impl Nes {
         // this the ring would hold a discarded future above the records that
         // replace it, out of cycle order. Debug telemetry only; emulation
         // never reads the ring.
+        let now = self.cpu.cycles;
+        while self.trace.back().is_some_and(|r| r.cycle >= now) {
+            self.trace.pop_back();
+        }
+    }
+
+    /// v3.8.3 — lift out everything a restore changes that no snapshot holds: the sound
+    /// and the disk drive's refusal that wait for the host, and the debugger's records.
+    /// For a caller whose own transaction is larger than one [`Self::restore_quiet`],
+    /// and which puts it back ([`Self::put_unsaved`]) when that fails.
+    pub(crate) fn take_unsaved(&mut self) -> Unsaved {
+        Unsaved {
+            audio: self.bus.apu.take_pending_audio(),
+            disk_refusal: self.bus.disk_refusal(),
+            #[cfg(feature = "debug-hooks")]
+            provenance: self.bus.ppu.take_provenance(),
+            #[cfg(feature = "debug-hooks")]
+            audio_provenance: self.bus.apu.take_audio_provenance(),
+            #[cfg(feature = "debug-hooks")]
+            trace: core::mem::take(&mut self.trace),
+            #[cfg(feature = "debug-hooks")]
+            logs_mid_frame: self.logs_mid_frame,
+        }
+    }
+
+    /// Put back what [`Self::take_unsaved`] took: the transaction failed and the
+    /// console stands where it did.
+    pub(crate) fn put_unsaved(&mut self, unsaved: Unsaved) {
+        self.bus.apu.put_pending_audio(unsaved.audio);
+        self.bus.set_disk_refusal(unsaved.disk_refusal);
         #[cfg(feature = "debug-hooks")]
         {
-            let now = self.cpu.cycles;
-            while self.trace.back().is_some_and(|r| r.cycle >= now) {
-                self.trace.pop_back();
-            }
+            self.bus.ppu.put_provenance(unsaved.provenance);
+            self.bus.apu.put_audio_provenance(unsaved.audio_provenance);
+            self.trace = unsaved.trace;
+            self.logs_mid_frame = unsaved.logs_mid_frame;
         }
-        Ok(())
+    }
+
+    /// The transaction succeeded: the host hears the new state, and the debugger's
+    /// stores stay armed but forget the run that was replaced, as
+    /// [`Self::restore_quiet`] leaves them.
+    #[cfg_attr(
+        not(feature = "debug-hooks"),
+        allow(clippy::needless_pass_by_ref_mut, clippy::unused_self)
+    )]
+    #[allow(clippy::needless_pass_by_value)] // consumed: what was taken is gone
+    pub(crate) fn drop_unsaved(&mut self, unsaved: Unsaved) {
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.bus.ppu.put_provenance(unsaved.provenance);
+            self.bus.apu.put_audio_provenance(unsaved.audio_provenance);
+            self.trace = unsaved.trace;
+            self.bus.ppu.clear_sprite_owners();
+            self.forget_replaced_history();
+        }
+        #[cfg(not(feature = "debug-hooks"))]
+        let _ = unsaved;
+    }
+
+    /// What a loud restore does beside a quiet one ([`Self::restore`]): another run
+    /// begins here, so the rewind history and a breakpoint's "continue" do not
+    /// carry over.
+    pub(crate) fn begin_another_run(&mut self) {
+        self.timeline_generation = self.timeline_generation.wrapping_add(1);
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.skip_breakpoint_at = None;
+        }
+        if let Some(r) = &mut self.rewind {
+            r.clear();
+        }
     }
 
     /// The mutating stages of a restore: the bus sections, then the CPU

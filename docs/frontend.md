@@ -3324,6 +3324,18 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   22 µs against about 850 µs for the restore itself, well under 1% of a
   frame. `restore` and `restore_quiet` now differ only in the rewind ring and
   the timeline generation.
+- **What a load checks across sections** (v3.8.3). The CPU cycle and the frame
+  number may not be past the master clock, which starts with them and runs
+  several times as fast; the APU's two copies of the sample rate must agree and
+  be one the region's clock can feed; the frame counter must stand inside its
+  sequence. A Vs. DualSystem's two consoles must be within a frame of each
+  other, unless one has jammed. Each value on its own is well formed, and each
+  accepted one stalled the emulator or panicked later.
+- **What waits for the host survives a refused load** (v3.8.3) whoever started
+  it: `Nes::restore`, `SystemBus::restore`, a movie that cannot start, and both
+  consoles of a DualSystem, whose timeline numbers and debugger records stay as
+  well. `HardwareOptions::restore_after_playback`, which goes through a state of
+  the console's own, keeps it too.
 - **`SystemBus::restore` is all-or-nothing by itself too** (v3.7.4). It
   applies the BUS, PPU and APU sections as it walks them, and the mapper's
   `load_state` can refuse the MAP section only afterwards, so a direct caller

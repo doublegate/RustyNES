@@ -715,6 +715,18 @@ impl Ppu {
         w.buf
     }
 
+    /// The frame counter in a [`Ppu::snapshot`]ed blob, without decoding the rest
+    /// (v3.8.3). `None` for a blob too short to hold one. The blob is not checked.
+    #[must_use]
+    pub fn frame_in_snapshot(data: &[u8]) -> Option<u64> {
+        // What `snapshot_with` writes before it: version and region, five registers,
+        // OAM address and read buffer, `v`, `t`, `x`, `w`, the memories, the open bus
+        // and its decay, three flags, dot and scanline.
+        const AT: usize = 15 + CIRAM_LEN + OAM_LEN + SEC_OAM_LEN + PAL_LEN + 1 + 4 * 3 + 3 + 4;
+        let bytes = data.get(AT..)?.first_chunk()?;
+        Some(u64::from_le_bytes(*bytes))
+    }
+
     /// Decode a previously [`Ppu::snapshot`]ed blob.
     ///
     /// # Errors
@@ -1078,6 +1090,17 @@ impl Ppu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.3: read in place, whatever the blob's kind.
+    #[test]
+    fn the_frame_counter_is_where_the_snapshot_writes_it() {
+        let mut ppu = Ppu::new(PpuRegion::Ntsc);
+        ppu.frame = 0x0123_4567_89AB_CDEF;
+        for blob in [ppu.snapshot(), ppu.snapshot_slim()] {
+            assert_eq!(Ppu::frame_in_snapshot(&blob), Some(ppu.frame));
+            assert_eq!(Ppu::frame_in_snapshot(&blob[..1000]), None);
+        }
+    }
 
     // Per-version tail sizes, in bytes. The synthesis tests below build an OLD
     // blob by truncating a CURRENT one, so every schema bump has to be
