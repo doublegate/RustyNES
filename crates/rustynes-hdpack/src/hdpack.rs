@@ -921,10 +921,18 @@ fn read_zip_entry<R: std::io::Read + std::io::Seek>(
     if e.size() > MAX_HD_ENTRY_BYTES {
         return None;
     }
-    let cap = usize::try_from(e.size()).unwrap_or(0);
-    let mut buf = Vec::with_capacity(cap);
-    e.take(MAX_HD_ENTRY_BYTES).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    let claimed = e.size();
+    read_entry(e, claimed, MAX_HD_ENTRY_BYTES)
+}
+
+/// Read a stream of at most `max` bytes that says it has `claimed`. The claim reserves
+/// 4 MiB at the most, so that a forged one costs no memory, and one byte past the limit
+/// is read to tell a stream that is too long from one that ends there (v3.8.3).
+fn read_entry(r: impl std::io::Read, claimed: u64, max: u64) -> Option<Vec<u8>> {
+    let reserve = usize::try_from(claimed.min(max).min(4 << 20)).unwrap_or(0);
+    let mut buf = Vec::with_capacity(reserve);
+    r.take(max + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= max).then_some(buf)
 }
 
 /// The largest side an HD-pack image may declare. 16384 is the common GPU
@@ -964,7 +972,10 @@ const fn png_dimensions_allowed(width: u32, height: u32) -> bool {
 /// before the pixels are decoded, so an image that then fails to decode is
 /// refunded (v2.7.5): a corrupt image must not spend budget a valid one needs.
 fn decode_png(bytes: &[u8], budget: &mut u64) -> Option<ReplacementImage> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    // Eight bits a sample, palettes and packed grays expanded: what the arms below read
+    // and what the budget charges (v3.8.3).
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
     let reader = decoder.read_info().ok()?;
     let header = reader.info();
     if !png_dimensions_allowed(header.width, header.height) {
@@ -1019,7 +1030,8 @@ fn decode_png_pixels<R: std::io::BufRead + std::io::Seek>(
         }
         png::ColorType::Indexed => return None, // unexpanded palette; skip.
     };
-    Some(ReplacementImage {
+    // The compositor indexes by the dimensions.
+    (rgba.len() == rgba_len).then_some(ReplacementImage {
         width: w,
         height: h,
         rgba,
@@ -2800,6 +2812,74 @@ mod tests {
                 .unwrap();
         }
         out
+    }
+
+    /// v3.8.3: every colour type and depth PNG has becomes eight-bit RGBA of the size
+    /// the header says and the budget was charged. A 16-bit image came out twice as
+    /// large, each half of a sample a pixel of its own.
+    #[test]
+    fn an_image_of_any_depth_is_eight_bit_rgba() {
+        use png::{BitDepth as D, ColorType as C};
+        // 5 x 3: rows that end inside a byte. All samples at their maximum.
+        for (color, depth) in [
+            (C::Grayscale, D::One),
+            (C::Grayscale, D::Two),
+            (C::Grayscale, D::Four),
+            (C::Grayscale, D::Eight),
+            (C::Grayscale, D::Sixteen),
+            (C::GrayscaleAlpha, D::Eight),
+            (C::GrayscaleAlpha, D::Sixteen),
+            (C::Rgb, D::Eight),
+            (C::Rgb, D::Sixteen),
+            (C::Rgba, D::Eight),
+            (C::Rgba, D::Sixteen),
+            (C::Indexed, D::One),
+            (C::Indexed, D::Eight),
+        ] {
+            let bits = 5 * color.samples() * depth as usize;
+            let mut data = vec![0xFFu8; bits.div_ceil(8) * 3];
+            let mut out = Vec::new();
+            {
+                let mut enc = png::Encoder::new(&mut out, 5, 3);
+                enc.set_color(color);
+                enc.set_depth(depth);
+                if color == C::Indexed {
+                    enc.set_palette(vec![0xFF; 6]);
+                    data.fill(0);
+                }
+                enc.write_header().unwrap().write_image_data(&data).unwrap();
+            }
+            let mut budget = 5 * 3 * 4;
+            let image = decode_png(&out, &mut budget).expect("a valid image");
+            assert_eq!(budget, 0);
+            assert_eq!(image.rgba, [0xFF; 5 * 3 * 4], "{color:?} {depth:?}");
+        }
+        // And the value, not only the size: 16-bit $1234 is $12.
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, 1, 1);
+            enc.set_color(C::Grayscale);
+            enc.set_depth(D::Sixteen);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&[0x12, 0x34])
+                .unwrap();
+        }
+        let image = decode_png(&out, &mut 4).unwrap();
+        assert_eq!(image.rgba, [0x12, 0x12, 0x12, 0xFF]);
+    }
+
+    /// v3.8.3: an archive entry's size is a claim. A large one reserves no memory by
+    /// itself, and a stream longer than the limit is refused, not cut.
+    #[test]
+    fn an_archive_entry_is_read_by_what_it_holds() {
+        assert!(read_entry(&[7u8; 100][..], u64::MAX, 99).is_none());
+        for claimed in [0, 100, 1 << 40] {
+            let got = read_entry(&[7u8; 100][..], claimed, 100).expect("fits");
+            assert_eq!(got, [7; 100]);
+        }
+        let got = read_entry(&[7u8; 100][..], u64::MAX, MAX_HD_ENTRY_BYTES).expect("fits");
+        assert!(got.capacity() <= 4 << 20, "{}", got.capacity());
     }
 
     /// A tile rule's place in its image comes from the pack's text and may be any

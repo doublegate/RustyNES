@@ -40,7 +40,7 @@ fn reserve_hint(claimed: u64) -> usize {
 }
 
 /// The entry extensions the desktop loads from an archive.
-pub const DESKTOP_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "nsf", "unf", "unif"];
+pub const DESKTOP_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "nsf", "nsfe", "unf", "unif"];
 
 /// The entry extensions the browser builds load from an archive: the
 /// desktop's less `.nsf`, which the browser load path does not play (the same
@@ -131,6 +131,17 @@ pub fn unpack_for_web(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<String>), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.3: every kind of file the desktop opens is one it takes from an archive.
+    #[test]
+    fn a_zipped_nsfe_is_found() {
+        let zip = archive(
+            &[("notes.txt", b"x"), ("tune.nsfe", b"NSFE")],
+            zip::CompressionMethod::Stored,
+        );
+        let (name, bytes) = extract_rom(&zip, DESKTOP_ROM_EXTENSIONS).expect("found");
+        assert_eq!((name.as_str(), &bytes[..]), ("tune.nsfe", &b"NSFE"[..]));
+    }
     use std::io::Write as _;
 
     /// A header's size claim reserves at most `RESERVE_HINT_BYTES` (Antigravity

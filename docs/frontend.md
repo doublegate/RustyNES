@@ -671,6 +671,13 @@ The picture is composed once for a frame, whatever the display's rate, and not a
 while nothing it depends on changes (`HdShown`). A `frameRange` condition counts the
 game's frames; before v3.8.2 it counted redraws.
 
+### HD-pack images and archives (v3.8.3)
+
+Every image is decoded to eight-bit RGBA, whatever its depth, and must have the size
+its header says. An archive's claims reserve 4 MiB at the most, and an entry past
+64 MiB is refused, not cut. The HD-Pack Builder writes 32,768 tiles to a sheet, the
+tallest image the loader takes, and further sheets after it (`tiles1.png`, ...).
+
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
 
 A pack belongs to its game, picture and music together (v3.8.2,

@@ -36,6 +36,19 @@ const TILE: usize = 8;
 /// bounds its width regardless of how many distinct tiles a game uses.
 const SHEET_COLS: usize = 16;
 
+/// The tiles of one sheet: 2,048 rows, the 16,384 pixels the loader takes at the most.
+/// A longer recording has more sheets (v3.8.3).
+const SHEET_TILES: usize = SHEET_COLS * 2048;
+
+/// The file name of sheet `index`.
+fn sheet_name(index: usize) -> String {
+    if index == 0 {
+        "tiles.png".into()
+    } else {
+        format!("tiles{index}.png")
+    }
+}
+
 /// A captured distinct tile: its native 8x8 RGBA pixels and the slot it occupies
 /// in the emitted sheet.
 struct CapturedTile {
@@ -228,18 +241,18 @@ impl HdPackBuilder {
         })
     }
 
-    /// Render the captured tiles into a packed RGBA8 sheet, returning
+    /// Render one sheet's tiles into a packed RGBA8 sheet, returning
     /// `(width, height, rgba)`. Tiles are laid out in insertion order across
     /// [`SHEET_COLS`] columns. Empty slots (none, since every index is filled)
     /// would be transparent. Each tile occupies an 8x8 cell at native scale.
     #[must_use]
-    fn render_sheet(&self) -> (u32, u32, Vec<u8>) {
-        let n = self.tiles.len();
+    fn render_sheet(tiles: &[CapturedTile]) -> (u32, u32, Vec<u8>) {
+        let n = tiles.len();
         let rows = n.div_ceil(SHEET_COLS).max(1);
         let w = SHEET_COLS * TILE;
         let h = rows * TILE;
         let mut sheet = vec![0u8; w * h * 4];
-        for (index, tile) in self.tiles.iter().enumerate() {
+        for (index, tile) in tiles.iter().enumerate() {
             let col = index % SHEET_COLS;
             let row = index / SHEET_COLS;
             let ox = col * TILE;
@@ -266,7 +279,7 @@ impl HdPackBuilder {
     /// [`crate::hdpack`]'s loader reads and what real Mesen tooling consumes:
     /// `<tile>bitmapIndex,tileData,palette,x,y,brightness,defaultTile`.
     ///
-    /// `bitmapIndex` is `0` (the single `<img>tiles.png` declaration). `palette`
+    /// `bitmapIndex` is the sheet, in the order of the `<img>` declarations. `palette`
     /// is an all-zero placeholder and `defaultTile` is `Y`, which keys each rule
     /// under the palette WILDCARD: both match keys are palette-discriminated, so a
     /// palette-agnostic `defaultTile=Y` rule is what matches the running game's
@@ -278,8 +291,10 @@ impl HdPackBuilder {
         // `<ver>106` is the real Mesen HD-pack format this builder + loader speak.
         out.push_str("<ver>106\n");
         let _ = writeln!(out, "<scale>{}", self.scale);
-        // A single tile sheet, referenced as bitmap index 0 by the rules below.
-        out.push_str("<img>tiles.png\n");
+        // The sheets, referenced by their place in this list in the rules below.
+        for sheet in 0..self.tiles.len().div_ceil(SHEET_TILES) {
+            let _ = writeln!(out, "<img>{}", sheet_name(sheet));
+        }
         // A friendly provenance comment (ignored by the parser, which skips
         // non-`<...>` lines). RustyNES emits the observed frame count.
         let _ = writeln!(
@@ -293,6 +308,7 @@ impl HdPackBuilder {
         // once per tile.
         let mut tile_data = String::with_capacity(32);
         for (index, tile) in self.tiles.iter().enumerate() {
+            let (sheet, index) = (index / SHEET_TILES, index % SHEET_TILES);
             let x = index % SHEET_COLS * TILE;
             let y = index / SHEET_COLS * TILE;
             tile_data.clear();
@@ -312,7 +328,7 @@ impl HdPackBuilder {
             // palette-discriminated (`CalculateHash(palette ++ data)`), so a
             // `defaultTile=N` rule with the `00000000` palette placeholder would
             // never match the running game's real palette. (v1.8.9.)
-            let _ = writeln!(out, "<tile>0,{tile_data},00000000,{x},{y},1,Y");
+            let _ = writeln!(out, "<tile>{sheet},{tile_data},00000000,{x},{y},1,Y");
         }
         out
     }
@@ -329,9 +345,11 @@ impl HdPackBuilder {
             return Err(BuilderError::Empty);
         }
         std::fs::create_dir_all(dir)?;
-        let (w, h, rgba) = self.render_sheet();
-        let png_bytes = encode_png(w, h, &rgba)?;
-        crate::atomic_write::write_atomic(&dir.join("tiles.png"), &png_bytes)?;
+        for (index, tiles) in self.tiles.chunks(SHEET_TILES).enumerate() {
+            let (w, h, rgba) = Self::render_sheet(tiles);
+            let png_bytes = encode_png(w, h, &rgba)?;
+            crate::atomic_write::write_atomic(&dir.join(sheet_name(index)), &png_bytes)?;
+        }
         crate::atomic_write::write_atomic(&dir.join("hires.txt"), self.manifest_text().as_bytes())?;
         Ok(self.tiles.len())
     }
@@ -437,7 +455,7 @@ mod tests {
             t.color_mask = 0x20;
         }
         b.observe(&red, &ts, chr_for);
-        let (w, _, sheet) = b.render_sheet();
+        let (w, _, sheet) = HdPackBuilder::render_sheet(&b.tiles);
         let texel = |x: usize| &sheet[x * 4..x * 4 + 4];
         assert!(w >= 8);
         assert_eq!(texel(0), [10, 20, 30, 255]);
@@ -446,7 +464,10 @@ mod tests {
             t.color_mask = 0;
         }
         b.observe(&fb, &ts, chr_for);
-        assert_eq!(b.render_sheet().2[7 * 4..8 * 4], [10, 20, 30, 255]);
+        assert_eq!(
+            HdPackBuilder::render_sheet(&b.tiles).2[7 * 4..8 * 4],
+            [10, 20, 30, 255]
+        );
     }
 
     #[test]
@@ -483,6 +504,30 @@ mod tests {
             assert_eq!(fields[5], "1", "brightness");
             assert_eq!(fields[6], "Y", "defaultTile (palette wildcard)");
         }
+    }
+
+    /// v3.8.3: one sheet for everything grew past the tallest image the loader takes, at
+    /// 32,769 tiles, and the capture was thrown away with the pack written.
+    #[test]
+    fn a_pack_of_more_tiles_than_one_image_holds_loads_back() {
+        let mut b = HdPackBuilder::new([0; 32]);
+        for index in 0..32_769u32 {
+            b.tiles.push(CapturedTile {
+                rgba: core::array::from_fn(|i| if i % 4 == 3 { 255 } else { 1 }),
+                palette_colors: 0,
+                color_mask: 0,
+                id: TileId::Rom(index),
+            });
+        }
+        let text = b.manifest_text();
+        assert!(text.contains("<img>tiles.png\n<img>tiles1.png\n"));
+        assert!(
+            text.contains("<tile>0,7FFF,00000000,120,16376,1,Y\n<tile>1,8000,00000000,0,0,1,Y")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(b.write_pack(dir.path()).expect("written"), 32_769);
+        let pack = crate::hdpack::HdPack::load(dir.path()).expect("loads");
+        assert_eq!(pack.rule_count(), 32_769);
     }
 
     #[test]
