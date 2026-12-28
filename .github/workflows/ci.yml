@@ -866,9 +866,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15, not macos-14: the 14 image is deprecated (runner-images
-        # #13518, brownouts from 2026-10-05, unsupported from 2026-11-02).
-        os: [macos-15, windows-latest]
+        # The macOS image release.yml builds the shipped app on.
+        os: [macos-26, windows-latest]
     env:
       # On Windows `build.rs` must embed the icon pack's `RustyNES.ico`; a
       # resource-compiler failure is fatal (see the build step). Job-level so
