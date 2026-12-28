@@ -72,7 +72,9 @@ class ServiceWorker(unittest.TestCase):
     def runs(self, page=None, timeout: int = 60000) -> bool:
         """Whether the program in the page starts (the script and the wasm both arrived)."""
         try:
-            (page or self.page).wait_for_function("() => window.rustynesStarted === true", timeout=timeout)
+            (page or self.page).wait_for_function(
+                "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=timeout
+            )
         except Error:
             return False
         return True

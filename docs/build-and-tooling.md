@@ -163,7 +163,7 @@ See `Cargo.toml` files per crate. Key choices:
 - **`thiserror`** 2.x for typed error enums. Derives `core::error::Error` (Rust 1.81+) — works in `no_std`. Workspace pin: `default-features = false` so the chip stack stays no_std-clean; `rustynes-frontend` and `rustynes-core`'s `std` feature opt back in to `thiserror/std`.
 - **`libm`** 0.2 (no_std soft-float math) — pulled by `rustynes-apu` for `expf` when the `rustynes-apu/std` feature is off.
 - **`serde`** (optional, behind `rustynes-core`'s `serde` feature). Save states are the core's own `.rns` section container, not a serde format.
-- **`lz4_flex`** 1.0 (save-state / rewind delta compression).
+- **`lz4_flex`** 1.0 (compresses the rewind history in memory; no file format holds its output).
 - **`winit`** 0.30 + **`wgpu`** 30 + **`naga`** 30 + **`cpal`** 0.18 + **`egui`** / **`egui-wgpu`** 0.38 + **`rfd`** 0.18 + **`gilrs`** 0.11 for the frontend (versions as `Cargo.toml` declares them at v3.8.0).
 - **`mlua`** 0.12 (vendored Lua 5.4, native scripting) / **`piccolo`** 0.3.3 (pure-Rust wasm Lua backend, ADR 0012) — mutually exclusive.
 - **`zip`** 9, **`sha1`** / **`md-5`** 0.11 (movie / interchange hashing).
