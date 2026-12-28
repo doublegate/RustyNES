@@ -19,13 +19,15 @@
 //!
 //! - `dmc_tests/` (4 ROMs: `buffer_retained`, `latency`, `status`,
 //!   `status_irq`) — these exercise the DMC channel buffer / fetch latency /
-//!   `$4015` DMC-status + DMC IRQ. **They have no verdict.** Read from the ROM
+//!   `$4015` DMC-status + DMC IRQ. **They have no verdict of their own.** Read from the ROM
 //!   bytes: each runs its DMC sequence between `$4011` writes, then plays a tone
 //!   and loops for ever; the only branches on hardware state wait for the DMC to
 //!   end. The result is a waveform for a listener or an oscilloscope, over a
 //!   blank picture. So they are pinned as audio FNV-1a hashes (the four hashes
 //!   are distinct and deterministic). **A hash says the output did not change,
-//!   never that it was right.** Suspect subsystem on drift: the rustynes-apu DMC
+//!   never that it was right**, so `buffer_retained` and `latency` have a second
+//!   test each, which holds the DMC's output level against the documentation.
+//!   Suspect subsystem on drift: the rustynes-apu DMC
 //!   channel (`apu.rs` DMC buffer + sample-fetch timing + `$4015` status).
 //!
 //! ## Three of the five `dmc_dma_during_read4` ROMs FAIL (found in v3.8.3)
@@ -33,9 +35,8 @@
 //! The five print on screen and never write `$6000`. Until v3.8.3 this file read
 //! `$6000` all the same, found the 0 of untouched RAM there, and reported five
 //! passes from v1.0.0 on. The three failures are ticket
-//! `T-DMC-DMA-READ-ALIGNMENT`; each has an `#[ignore]`d test that asks for the
-//! right result and a live one that pins the wrong output, so that a change of
-//! either kind is seen.
+//! `T-DMC-DMA-READ-ALIGNMENT`; each has a test that asserts its wrong output, so
+//! that a change of it is seen.
 
 #![cfg(feature = "test-roms")]
 
@@ -72,6 +73,15 @@ fn printed(name: &str) -> (u32, String) {
     (crc, r.text)
 }
 
+/// The screen's rows, joined by " / ".
+fn rows(screen: &str) -> String {
+    screen
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 #[test]
 fn dmc_dma_2007_write() {
     let (verdict, screen) = judged("dma_2007_write.nes");
@@ -84,49 +94,41 @@ fn dmc_read_write_2007() {
     assert_eq!(verdict, ScreenVerdict::Passed, "{screen}");
 }
 
-/// `source/dma_2007_read.s`: "11 22 / 11 22 / 33 44 or 44 55 / 11 22 / 11 22",
-/// "159A7A8F or 5E3DF9C4".
-const DMA_2007_READ: [u32; 2] = [0x159A_7A8F, 0x5E3D_F9C4];
+// The three below FAIL (`T-DMC-DMA-READ-ALIGNMENT`). Each test runs and asserts
+// today's wrong output exactly, so it turns red when that output changes. When
+// it does, compare the new output with the right ones named here: if it is among
+// them, the test must ask for those from then on; if not, it went wrong in a new
+// way.
 
+/// `source/dma_2007_read.s`: "11 22 / 11 22 / 33 44 or 44 55 / 11 22 / 11 22",
+/// "159A7A8F or 5E3DF9C4". Ours: the second line is wrong.
 #[test]
-#[ignore = "T-DMC-DMA-READ-ALIGNMENT: prints 11 22 / 22 33 / 44 55 / 11 22 / 11 22 (94D63A20); \
-            the second line must be 11 22"]
-fn dmc_dma_2007_read() {
+fn dmc_dma_2007_read_expected_failure() {
     let (crc, screen) = printed("dma_2007_read.nes");
-    assert!(DMA_2007_READ.contains(&crc), "{screen}");
+    assert_eq!(crc, 0x94D6_3A20, "T-DMC-DMA-READ-ALIGNMENT\n{screen}");
+    assert!(rows(&screen).starts_with("11 22 / 22 33 / 44 55 / 11 22 / 11 22"));
 }
 
-/// `source/dma_4016_read.s`: "08 08 07 08 08".
+/// `source/dma_4016_read.s`: "08 08 07 08 08". Ours: the second count is wrong.
 #[test]
-#[ignore = "T-DMC-DMA-READ-ALIGNMENT: prints 08 07 07 08 08 (A8C890DA) and Failed; \
-            the second count must be 08"]
-fn dmc_dma_4016_read() {
+fn dmc_dma_4016_read_expected_failure() {
     let (verdict, screen) = judged("dma_4016_read.nes");
-    assert_eq!(verdict, ScreenVerdict::Passed, "{screen}");
+    assert_eq!(
+        verdict,
+        ScreenVerdict::Failed(1),
+        "T-DMC-DMA-READ-ALIGNMENT\n{screen}"
+    );
+    assert!(rows(&screen).starts_with("08 07 07 08 08"), "{screen}");
 }
 
 /// `source/double_2007_read.s`: "22 33 44 55 66", then one of "22 44 55 66 77",
-/// "22 33 44 55 66", "02 44 55 66 77" and "32 44 55 66 77".
-const DOUBLE_2007_READ: [u32; 4] = [0x85CF_D627, 0xF018_C287, 0x440E_F923, 0xE52F_41A5];
-
+/// "22 33 44 55 66", "02 44 55 66 77" and "32 44 55 66 77" (85CFD627, F018C287,
+/// 440EF923, E52F41A5). Ours: the second line begins with 33.
 #[test]
-#[ignore = "T-DMC-DMA-READ-ALIGNMENT: prints 22 33 44 55 66 / 33 44 55 66 77 (D84F6815); \
-            the second line must not begin with 33"]
-fn dmc_double_2007_read() {
+fn dmc_double_2007_read_expected_failure() {
     let (crc, screen) = printed("double_2007_read.nes");
-    assert!(DOUBLE_2007_READ.contains(&crc), "{screen}");
-}
-
-/// The wrong output of the three, pinned. If this fails, a ROM's output moved:
-/// look whether the `#[ignore]`d test beside it passes now (then make it live
-/// and drop the row here) or whether it went wrong in a new way.
-#[test]
-fn dmc_dma_known_failures_are_unchanged() {
-    assert_eq!(printed("dma_2007_read.nes").0, 0x94D6_3A20);
-    assert_eq!(printed("double_2007_read.nes").0, 0xD84F_6815);
-    let (verdict, screen) = judged("dma_4016_read.nes");
-    assert_eq!(verdict, ScreenVerdict::Failed(1), "{screen}");
-    assert!(screen.contains("08 07 07 08 08"), "{screen}");
+    assert_eq!(crc, 0xD84F_6815, "T-DMC-DMA-READ-ALIGNMENT\n{screen}");
+    assert!(rows(&screen).starts_with("22 33 44 55 66 / 33 44 55 66 77"));
 }
 
 // ============================================================================
@@ -182,6 +184,80 @@ fn dmc_audio_hash(name: &str, frames: u64) -> String {
         samples.len(),
         fnv1a64(&audio_bytes)
     )
+}
+
+/// The DMC's output level at every change, with the CPU cycle, from power-on until
+/// the ROM reaches `stop`, its final tone.
+fn dmc_level_changes(name: &str, stop: u16) -> Vec<(u64, u8)> {
+    let path = rom_path(&format!("nes-test-roms/dmc_tests/{name}"));
+    let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+    let mut nes = Nes::from_rom(&bytes).unwrap_or_else(|e| panic!("parse {name}: {e}"));
+    let mut changes = vec![(0, nes.bus().apu().dmc_out())];
+    while nes.cpu().pc != stop {
+        nes.step_instruction();
+        let level = nes.bus().apu().dmc_out();
+        if changes.last().is_some_and(|c| c.1 != level) {
+            changes.push((nes.cycle(), level));
+        }
+        assert!(nes.cycle() < 2_000_000, "{name} never reached its end");
+    }
+    changes
+}
+
+/// CPU cycles from one output bit to the next at rate 0, and in one output cycle
+/// of eight bits (NTSC).
+const BIT: u64 = 428;
+const OUTPUT_CYCLE: u64 = 8 * BIT;
+
+/// The ROM switches the DMC on and, six cycles later, off again. By then one byte
+/// (`$55`) is in the sample buffer. Switching off sets the bytes remaining to 0
+/// and leaves the buffer alone (NESdev `APU_DMC`), so that byte, and only that
+/// one, must still play: eight bits, up and down by 2 in turn.
+#[test]
+fn dmc_tests_buffer_retained_plays_exactly_one_byte() {
+    let changes = dmc_level_changes("buffer_retained.nes", 0xE12E);
+    // Power-on, then the ROM's own `$4011` write of `$20`.
+    let steps = &changes[2..];
+    let levels: Vec<u8> = steps.iter().map(|c| c.1).collect();
+    assert_eq!(levels, [0x22, 0x20].repeat(4), "{changes:?}");
+    for pair in steps.windows(2) {
+        // The level is looked at after each instruction, hence the slack.
+        let gap = pair[1].0 - pair[0].0;
+        assert!(gap.abs_diff(BIT) <= 8, "{gap} cycles between two bits");
+    }
+}
+
+/// The ROM writes `$24` to `$4011` and switches the DMC on, four times. "The DPCM
+/// unit can only transition from silent to playing at the end of an output cycle"
+/// (NESdev `APU_DMC`), and the output cycles run on in silence, so each time the
+/// first bit must come one bit time after the next boundary of one and the same
+/// 3,424-cycle grid, not at a fixed distance from the write.
+#[test]
+fn dmc_tests_latency_waits_for_the_output_cycle() {
+    let changes = dmc_level_changes("latency.nes", 0xE147);
+    // The write that starts a round is the only change to `$24` from below it.
+    let rounds: Vec<(u64, (u64, u8))> = changes
+        .windows(3)
+        .filter(|w| w[0].1 < 0x24 && w[1].1 == 0x24)
+        .map(|w| (w[1].0, w[2]))
+        .collect();
+    assert_eq!(rounds.len(), 4, "{changes:?}");
+    let grid = rounds[0].1.0;
+    let mut waits = Vec::new();
+    for (write, (first, level)) in rounds {
+        assert_eq!(level, 0x26, "the sample's first bit is a 1");
+        let off = (first - grid) % OUTPUT_CYCLE;
+        assert!(
+            off.min(OUTPUT_CYCLE - off) <= 8,
+            "{off} cycles off the grid"
+        );
+        let wait = first - write;
+        assert!((BIT..=OUTPUT_CYCLE + BIT + 16).contains(&wait), "{wait}");
+        waits.push(wait);
+    }
+    // The four rounds do meet the grid at four different places.
+    waits.sort_unstable();
+    assert!(waits.windows(2).all(|w| w[1] - w[0] > BIT), "{waits:?}");
 }
 
 #[test]
