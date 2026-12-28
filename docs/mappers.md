@@ -532,6 +532,13 @@ watchdog step consumes the previous cycle's classification: the watchdog runs
 one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
+**A peek is not a read.** `cpu_peek` is what the debugger, the disassembler and an
+HD pack's watched memory look through, some of them every frame. A board whose reads
+do something answers it without doing it: mapper 19 (`$4800` steps the sound address,
+`$5000` / `$5800` acknowledge the interrupt), 303 (`$4030`), 234 (its two latches), an
+NSF with a Namco 163, and the FFE boards. `peek_changes_nothing.rs` asks every board
+(v3.8.3).
+
 **Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the
 wire tail, is above). A v4 blob still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no

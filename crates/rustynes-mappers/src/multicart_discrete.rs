@@ -2465,6 +2465,14 @@ impl Mapper for Maxi15M234 {
         MapperCaps::NONE
     }
 
+    /// Reading a latch's address sets it (v3.8.3): put both back.
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        let latches = (self.reg0, self.reg1);
+        let value = self.cpu_read(addr);
+        (self.reg0, self.reg1) = latches;
+        value
+    }
+
     fn cpu_read(&mut self, addr: u16) -> u8 {
         if (0x8000..=0xFFFF).contains(&addr) {
             let count = (self.prg_rom.len() / PRG_BANK_32K).max(1);
