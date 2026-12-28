@@ -101,7 +101,11 @@ pub fn encode_bus(bus: &SystemBus) -> Vec<u8> {
     w.u8(s.open_bus);
     w.u16(s.last_read_addr);
     w.u8(u8::from(s.in_dmc_dma));
-    w.u16(s.deferred_dma_replay_addr);
+    // The byte a `$2007` read in the very next cycle would get again, behind a
+    // `$01`, or 0. `LDA $2007` ends with that read, so a state taken there has it.
+    // Until v3.8.3 these two bytes held a register address (`$2002` to `$4017`)
+    // or 0, which reads back as "none".
+    w.u16(s.ppudata_held.map_or(0, |b| 0x0100 | u16::from(b)));
     // The deferred controller-strobe write (Session-24 / Phase 3).
     w.u8(s.controller_write_pending);
     w.u8(s.controller_write_value);
@@ -468,7 +472,10 @@ pub fn decode_bus(bus: &mut SystemBus, data: &[u8]) -> Result<(), SnapshotError>
     let open_bus = r.u8()?;
     let last_read_addr = r.u16()?;
     let in_dmc_dma = r.bool()?;
-    let deferred_dma_replay_addr = r.u16()?;
+    let ppudata_held = match r.u16()?.to_be_bytes() {
+        [1, byte] => Some(byte),
+        _ => None,
+    };
     let controller_write_pending = r.u8()?;
     let controller_write_value = r.u8()?;
     let four_score = r.bool()?;
@@ -546,10 +553,10 @@ pub fn decode_bus(bus: &mut SystemBus, data: &[u8]) -> Result<(), SnapshotError>
         dma_byte,
         dma_page,
         dma_halt_addr,
-        deferred_dma_replay_addr,
         open_bus,
         internal_data_bus,
         last_read_addr,
+        ppudata_held,
         in_dmc_dma,
         controller_write_pending,
         controller_write_value,
@@ -597,8 +604,6 @@ pub struct BusMiscState {
     pub dma_page: u8,
     /// CPU read address repeated while OAM DMA has the CPU halted.
     pub dma_halt_addr: u16,
-    /// Deferred DMC readout side-effect target for absolute register reads.
-    pub deferred_dma_replay_addr: u16,
     /// Open-bus latch (the EXTERNAL data bus).
     pub open_bus: u8,
     /// The 2A03's INTERNAL data bus, which a DMC DMA fetch does not drive;
@@ -606,6 +611,9 @@ pub struct BusMiscState {
     pub internal_data_bus: u8,
     /// Most recent CPU read address (for the DMC-DMA readout-bug emulation).
     pub last_read_addr: u16,
+    /// What the PPU's read buffer held for a `$2007` read in the cycle this
+    /// state was taken after, if there was one.
+    pub ppudata_held: Option<u8>,
     /// `true` while servicing a DMC DMA fetch.
     pub in_dmc_dma: bool,
     /// Session-24 / Phase 3 (Controller Strobing) deferred-write

@@ -170,9 +170,9 @@ A DMC fetch on its own, and the two reload cases after an implicit stop:
 
 The committed oracle floor for this engine (both `sprdma_and_dmc_dma` variants,
 and `dma_timing_pin`: AccuracyCoin's `CheckDMATiming` reload span of 4 and the
-`$50-$5F` DMC-during-OAM landing sweep) is green. Of the five
-`dmc_dma_during_read4` ROMs two pass and three fail
-(`T-DMC-DMA-READ-ALIGNMENT`); this page counted all five as green until v3.8.3.
+`$50-$5F` DMC-during-OAM landing sweep) is green. The five
+`dmc_dma_during_read4` ROMs pass since v3.8.3; before, three failed and their
+tests could not say so (`T-DMC-DMA-READ-ALIGNMENT`).
 
 ### Unexpected DMA (2A03 die revision, the documented frontier)
 

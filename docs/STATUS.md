@@ -723,7 +723,7 @@
 > DMC↔OAM collision, OAM alignment, aborted DMC-DMA, and the `$2007`/`$4015`/`$4016`/`$4017`
 > DMC-glitch register corruption all stay green (the five `dmc_dma_during_read4` ROMs, both
 > `sprdma_and_dmc_dma` variants, and `dma_timing_pin` all `Pass`; **corrected 2026-12-28:** three
-> of the five fail, see "Correction" below the suite table). The RP2A03G-vs-RP2A03H revision
+> of the five failed until v3.8.3, see "Correction" below the suite table). The RP2A03G-vs-RP2A03H revision
 > is modeled by **no** public reference emulator and verified by **no** test ROM; on this engine
 > the revision gate fires but is a **documented no-op on every committed oracle** (`Rp2A03H` is
 > byte-identical to `Rp2A03G` today — a mechanism-level model whose direction is an unverified
@@ -1877,7 +1877,7 @@ without panicking (no `$6000` status protocol).
 | `pal_apu_tests` | 10 | 10 | 0 | — | **PAL-region APU oracle (v2.1.5).** blargg's PAL-calibrated APU length/frame-IRQ/timing rebuild, forced to PAL region. These 2005-era ROMs predate the `$6000` protocol (plain NROM, no PRG-RAM → `$6000` reads 0 forever), so the suite decodes the **on-screen** `PASSED`/`FAILED: #<n>` verdict via the `run_nes_screen` harness runner — correcting a prior *false* `$6000`-based oracle that vacuously reported all 10 as passing. **All 10 strict pass**: the three region-independent checks (`01.len_ctr`, `02.len_table`, `03.irq_flag`); the five PAL frame-counter-timing checks (`04.clock_jitter`, `05`/`06.len_timing_mode0`/`1`, `07.irq_flag_timing`, `08.irq_timing`) that flipped to PASS in v2.1.5 when the frame counter gained **region-gated PAL step positions** (2A07 sequencer at 8313/16627/24939/33252-33254 4-step, 8313/16627/24939/41565-41566 5-step); and `10.len_halt_timing` / `11.len_reload_timing` (were `FAILED: #3` / `#4`), closed in v2.1.5 by the **length halt/reload write-ordering** fix — the length counter now defers the halt (`new_halt`) and reload (`reload_val` + `previous_count`), promoted per CPU cycle in `Apu::tick_with_external` after the half-frame clock and before the mixer sample (mirrors `TetaNES`/Mesen2; see `docs/apu-2a03.md` + `docs/accuracy-ledger.md`). NTSC byte-identity preserved: the PAL positions are `Region::Pal`-only and the ordering fix settles in-cycle on non-coincident writes (NTSC/Dendy unchanged; AccuracyCoin 141/141, `apu_test` 8/8, `blargg_apu_2005` 11/11 exact). |
 | `apu_frame_clock_coincidence` | 10 | 10 | — | — | **v2.9.5.** blargg's `extra/apu/apu_test_{1..10}`: ten one-cycle probes of a `$4017` clock against the frame sequencer's step, in both modes. A mode-1 write whose clock lands in the same APU cycle as the step is one pulse, not two. 1, 2, 5 and 6 failed before v2.9.5. Each ROM's pass branch is decoded from its own code. |
 | `unreferenced_corpus` | 49 | 36 | — | 13 | **v2.9.5.** The committed ROMs no test ran. 13 pass blargg's `$6000` protocol (the `extra/ppu` sprite-hit set, `instr_test-v3` singles 11-15). 23 Holy Mapperel variants report detail `0000`. One data report (`cpu_flag_concurrency`) is pinned. 12 visual or audio ROMs are pinned by hash: regression pins, not verdicts (counted under Smoke). |
-| `dmc_dma_during_read4` | 5 | **2** | **3** (run, wrong output asserted) | — | **Corrected 2026-12-28 (v3.8.3): this row said 5 of 5 from v1.0.0 to v3.8.2, and the tests could not fail.** `dma_2007_write` and `read_write_2007` pass. `dma_2007_read`, `dma_4016_read` and `double_2007_read` FAIL: ticket `T-DMC-DMA-READ-ALIGNMENT`, outputs in `docs/accuracy-ledger.md`. |
+| `dmc_dma_during_read4` | 5 | 5 | — | — | All five, read from the screen, since v3.8.3. **This row said 5 of 5 from v1.0.0 to v3.8.2 while `dma_2007_read`, `dma_4016_read` and `double_2007_read` failed; the tests could not fail** (`T-DMC-DMA-READ-ALIGNMENT`, closed). |
 | `mmc3_test_2` | 6 | 5 | 1 | — | `1-clocking`, `2-details`, `3-A12_clocking`, `4-scanline_timing`, `5-MMC3` strict. `4-scanline_timing` passes all 13 sub-tests since T-MMC3-BG-A12 (v3.0.0): the background fetches report A12 at the MMC3 page's dot 324, and a visible line's dot 0 drives the background CHR address except where the odd-frame skip replaced scanline 0's (NESdev PPU rendering, "Cycle 0"). Before it, it failed at sub-test 9 from v2.9.9 (T-ORACLE-001) and at sub-test 3 from 2026-05-14 to v2.9.8 (ADR 0002). The v1 suite (`mmc3_test/`) moved the same way: `4-scanline_timing` now passes, `5-MMC3` passes strict, `6-MMC6` fails only at its alternate-revision assertion. `6-MMC3_alt` `#[ignore]` by design (NEC rev B; project defaults to Sharp rev A). |
 | `mmc3_irq_tests` | 6 | 6 | — | — | Read from the screen since v3.8.3; before that only run "without panicking". 1 to 4 pass at the default. 5 (`MMC3_rev_A`) passes under the alternate-revision override and fails at the default, 6 (`MMC3_rev_B`) the other way round, as its readme says it must. |
 | `rambo1` | 6 | 6 | — | — | **Since v3.7.4 (#710).** Chris Teague's Tengen RAMBO-1 hardware suite (`tests/roms/rambo1/`, MIT, which passes on a real 337006): `G1` to `G6`, each a strict pass on its status byte (`$0300` = `$00`, with the `DE B0 61` signature at `$0301-$0303`; this suite's protocol, not `$6000`), with the 65 sub-tests decoded from each ROM's verdict lines, every one PASS (`crates/rustynes-test-harness/tests/rambo1.rs`; `rambo1_suite_decodes_65_tests` pins the inventory). 33 of 65 before #710. The research's `hdl/` tree was never opened. |
@@ -1901,16 +1901,16 @@ whatever `$6000` held. A ROM that never writes there leaves 0, and 0 means "pass
 | `nes_blargg.rs` (CPU timing, branch timing, dummy reads) | 5 | 5 pass |
 | `f2_accuracy_audit.rs` (length halt and reload) | 2 | 2 pass |
 | `blargg_ppu_2005.rs` | 5 | 4 pass; `power_up_palette` compares with its author's own console, and passes with the option that loads that palette |
-| `dmc_dma.rs` (`dmc_dma_during_read4`) | 5 | 2 pass, **3 fail** (`T-DMC-DMA-READ-ALIGNMENT`) |
+| `dmc_dma.rs` (`dmc_dma_during_read4`) | 5 | 2 passed, **3 failed** and were fixed in the same release (`T-DMC-DMA-READ-ALIGNMENT`) |
 
 - **Since when.** The tests and the claim are in the first release of this engine, v1.0.0, and in
   every release up to v3.8.2; the two in `f2_accuracy_audit.rs` came with v1.7.0 and the one in
   `sprite_limit.rs` with v3.1.0. Whether the three ROMs failed in every one of those releases was
   not measured. A fourth ROM did, see the next point.
 - **One more failure, pinned as a picture.** `read_joy3/thorough_test` puts the same collision at
-  every possible point of a careful controller routine. It prints `Failed`, and its test compared
-  the hash of that screen, unchanged since v1.0.0, without reading it. Same ticket; the test
-  reads the verdict now.
+  every possible point of a careful controller routine. It printed `Failed`, and its test compared
+  the hash of that screen, unchanged since v1.0.0, without reading it. Same ticket, fixed with the
+  others; the test reads the verdict now.
 - **Nothing else is hidden this way.** All 361 committed ROMs were run and their screens searched
   for a verdict. Twelve show a failure: two of the ROMs above, three that test the other MMC3
   revision, and seven of the PAL suite run as NTSC, which their own test does not do.
@@ -1939,8 +1939,8 @@ whatever `$6000` held. A ROM that never writes there leaves 0, and 0 means "pass
   `docs/accuracy-ledger.md` (v3.8.2's run ignores 26: added since are cost probes,
   tests that need a running service, and the held-back Vs. row of
   `T-PROV-VSDB-PENDING`) — **none is an open accuracy gap**, which was true of the list
-  and not of the emulator: four ROMs that no list named fail (`T-DMC-DMA-READ-ALIGNMENT`);
-  their tests run and assert the wrong output. v3.8.3 also un-ignored the two `cpu_reset` runs. The 7 permanent
+  and not of the emulator: four ROMs that no list named failed until v3.8.3
+  (`T-DMC-DMA-READ-ALIGNMENT`). v3.8.3 also un-ignored the two `cpu_reset` runs. The 7 permanent
   historical pins of the pre-master-clock scheduler (the APU `$4015`-load / reload-arm /
   `put_cycle`, three CPU interrupt-dispatch and one PPU BG-shifter assertions) were
   deleted at v2.9.8 with ADR 0042's removals; they could never be un-ignored. The 14 are

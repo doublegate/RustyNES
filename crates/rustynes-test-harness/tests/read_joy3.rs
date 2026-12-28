@@ -60,13 +60,14 @@
 //! compensation (halting at "Failed") would change the hash and trip the test.
 //! No chip change was made for Item 1.
 //!
-//! **v3.8.3: the model is not right, and one of these ROMs had been saying so.**
-//! `thorough_test` prints `Failed`, and its hash pinned that screen from v1.0.0 on
+//! **v3.8.3: the model was not right, and one of these ROMs had been saying so.**
+//! `thorough_test` printed `Failed`, and its hash pinned that screen from v1.0.0 on
 //! without anyone reading it. It puts a DMC DMA at every possible point of a
 //! routine that reads the controller four times, and requires that "no more than
-//! one corruption can occur out of the four". Ours has more, for the reason of
-//! `T-DMC-DMA-READ-ALIGNMENT` (`dmc_dma.rs`). The test below reads the verdict.
-//! The counts of the two `count_errors` ROMs are too high for the same reason.
+//! one corruption can occur out of the four". Ours had more, because a DMA
+//! corrupted a read in two neighbouring positions instead of one
+//! (`T-DMC-DMA-READ-ALIGNMENT`). It passes now, and the two counts fell by more
+//! than half: 134 to 58 conflicts, 61 to 16 errors, of 1000.
 //!
 //! Per `docs/testing-strategy.md` §Layer 4 (visual regression corpus).
 
@@ -110,13 +111,11 @@ fn read_joy3_thorough_test() {
     insta::assert_snapshot!("read_joy3_thorough_test_f240", snap);
 }
 
-/// An expected failure (`T-DMC-DMA-READ-ALIGNMENT`): it asserts today's wrong
-/// verdict, so it turns red when that changes. Then it must ask for `Passed`.
 #[test]
-fn read_joy3_thorough_test_expected_failure() {
+fn read_joy3_thorough_test_passes() {
     let bytes = fs::read(rom_path("nes-test-roms/read_joy3/thorough_test.nes")).expect("read ROM");
     let r = run_nes_screen(&bytes, 1200, false).expect("rom must parse + run");
-    assert_eq!(r.verdict, ScreenVerdict::Failed(1), "{}", r.text);
+    assert_eq!(r.verdict, ScreenVerdict::Passed, "{}", r.text);
 }
 
 #[test]

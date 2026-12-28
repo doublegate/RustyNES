@@ -3550,9 +3550,33 @@ impl Ppu {
         }
     }
 
+    /// The `$2007` read buffer as it stands.
+    #[must_use]
+    pub const fn ppudata_buffer(&self) -> u8 {
+        self.data_buffer
+    }
+
     /// CPU register read at `$2000-$3FFF` (only the low 3 bits matter).
-    #[allow(clippy::too_many_lines)]
     pub fn cpu_read_register<B: PpuBus>(&mut self, reg: u8, bus: &mut B) -> u8 {
+        self.cpu_read_register_held(reg, None, bus)
+    }
+
+    /// [`Self::cpu_read_register`], for a `$2007` read in the CPU cycle right
+    /// after another one.
+    ///
+    /// `held` is what the read buffer held for that earlier read. The PPU's own
+    /// memory read for it is not done yet, so outside rendering this read
+    /// returns the same byte again; the address moves and the buffer is
+    /// refilled as ever, so one byte is lost. Source: `double_2007_read.s` of
+    /// blargg's `dmc_dma_during_read4` ("22 44 55 66 77"). A palette read
+    /// bypasses the buffer, and one during rendering has its own delay.
+    #[allow(clippy::too_many_lines)]
+    pub fn cpu_read_register_held<B: PpuBus>(
+        &mut self,
+        reg: u8,
+        held: Option<u8>,
+        bus: &mut B,
+    ) -> u8 {
         // 2C05 swaps $2000<->$2001 (no-op on every other PPU).
         match self.map_register(reg) {
             // $2000 / $2001 / $2003 / $2005 / $2006 are write-only; reads
@@ -3742,7 +3766,7 @@ impl Ppu {
                     self.data_buffer = self.read_vram(bus, addr & 0x2FFF);
                     v_with_open_bus
                 } else {
-                    let r = self.data_buffer;
+                    let mut r = self.data_buffer;
                     // During rendering the buffer is NOT loaded from a read at
                     // `v`. TriCNES (`Emulator.cs` `PPU_DATA_StateMachine` +
                     // the `$2007` CPU read): the read-END arms a latch cascade
@@ -3789,6 +3813,7 @@ impl Ppu {
                         // read palette RAM; memory there mirrors `$2F00`.
                         let addr = if addr >= 0x3F00 { addr & 0x2FFF } else { addr };
                         self.data_buffer = self.read_vram(bus, addr);
+                        r = held.unwrap_or(r);
                     }
                     r
                 };
@@ -9787,6 +9812,24 @@ mod tests {
         assert_eq!(r2, 0xAB);
         let r3 = p.cpu_read_register(7, &mut b);
         assert_eq!(r3, 0xCD);
+    }
+
+    /// The second of two reads in successive CPU cycles: the old byte again, and
+    /// the next read finds the byte after the one that was lost.
+    #[test]
+    fn ppudata_read_in_the_next_cycle_returns_the_held_byte() {
+        let (mut p, mut b) = fresh_ppu();
+        p.ciram[..4].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+        p.v = 0x2001;
+        let _ = p.cpu_read_register(7, &mut b);
+        let held = p.ppudata_buffer();
+        assert_eq!(p.cpu_read_register(7, &mut b), 0x22);
+        assert_eq!(p.cpu_read_register_held(7, Some(held), &mut b), 0x22);
+        assert_eq!(p.cpu_read_register(7, &mut b), 0x44);
+        // A palette read does not come from the buffer.
+        p.palette_ram[1] = 0x15;
+        p.v = 0x3F01;
+        assert_eq!(p.cpu_read_register_held(7, Some(0x2A), &mut b) & 0x3F, 0x15);
     }
 
     #[test]

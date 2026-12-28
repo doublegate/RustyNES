@@ -726,9 +726,10 @@ pub struct SystemBus {
     /// emulation. (Address only; some bug variants need the address, the
     /// bus value is the open-bus latch above.)
     last_read_addr: u16,
-    /// Side-effect register read whose absolute high-byte operand was
-    /// halted by DMC DMA one CPU read before the actual register access.
-    deferred_dma_replay_addr: u16,
+    /// CPU cycle of the last `$2007` read (`u64::MAX` = none), and what the PPU's
+    /// read buffer held for it ([`Self::ppudata_held_byte`]).
+    ppudata_read_cycle: u64,
+    ppudata_held: u8,
     /// True while we're servicing a DMC DMA fetch — used to suppress
     /// recursion / re-entrancy when the DMA controller invokes `raw_cpu_read`.
     in_dmc_dma: bool,
@@ -1154,7 +1155,8 @@ impl SystemBus {
             open_bus: 0,
             internal_data_bus: 0,
             last_read_addr: 0,
-            deferred_dma_replay_addr: 0,
+            ppudata_read_cycle: u64::MAX,
+            ppudata_held: 0,
             in_dmc_dma: false,
             uni_oam_active: false,
             uni_oam_halt: false,
@@ -1279,7 +1281,6 @@ impl SystemBus {
         }
         self.dma_pending = None;
         self.dma_halt_addr = 0;
-        self.deferred_dma_replay_addr = 0;
         self.unified_dma_clear();
         if let Some(port) = self.epsm.as_deref_mut() {
             port.reset();
@@ -1403,7 +1404,6 @@ impl SystemBus {
         self.dma_halt_addr = 0;
         self.open_bus = 0;
         self.internal_data_bus = 0;
-        self.deferred_dma_replay_addr = 0;
         #[cfg(feature = "irq-timing-trace")]
         {
             self.irq_snapshot_apu_at_low = false;
@@ -1437,6 +1437,7 @@ impl SystemBus {
         // principle, read as "continues a run" against the new clock). A
         // fresh bus has never read either port.
         self.port_read_cycle = [u64::MAX; 2];
+        self.ppudata_read_cycle = u64::MAX;
         // Rebuild the mapper to its power-on state (fresh bank registers, cleared
         // CHR-RAM + volatile PRG-RAM), so a power-cycle is a true cold boot for
         // mapper-stateful games (MMC1/MMC3/…) too — without this, a stateful
@@ -3573,7 +3574,11 @@ impl SystemBus {
             open_bus: self.open_bus,
             internal_data_bus: self.internal_data_bus,
             last_read_addr: self.last_read_addr,
-            deferred_dma_replay_addr: self.deferred_dma_replay_addr,
+            ppudata_held: if self.ppudata_read_cycle == self.cycle {
+                Some(self.ppudata_held)
+            } else {
+                None
+            },
             in_dmc_dma: self.in_dmc_dma,
             controller_write_pending: self.controller_write_pending,
             controller_write_value: self.controller_write_value,
@@ -3605,7 +3610,11 @@ impl SystemBus {
         self.open_bus = s.open_bus;
         self.internal_data_bus = s.internal_data_bus;
         self.last_read_addr = s.last_read_addr;
-        self.deferred_dma_replay_addr = s.deferred_dma_replay_addr;
+        // The cycle counter is restored before this block.
+        (self.ppudata_read_cycle, self.ppudata_held) = match s.ppudata_held {
+            Some(byte) => (self.cycle, byte),
+            None => (u64::MAX, 0),
+        };
         self.in_dmc_dma = s.in_dmc_dma;
         self.controller_write_pending = s.controller_write_pending;
         self.controller_write_value = s.controller_write_value;
@@ -4198,17 +4207,6 @@ impl SystemBus {
         self.trace_bus_data = data;
     }
 
-    const fn capture_deferred_dma_replay(&mut self) {
-        self.deferred_dma_replay_addr = match self.open_bus {
-            0x02 => 0x2002,
-            0x07 => 0x2007,
-            0x15 => 0x4015,
-            0x16 => 0x4016,
-            0x17 => 0x4017,
-            _ => 0,
-        };
-    }
-
     /// Re-execute the side-effect of the most recent CPU read for the
     /// 2A03 DMC-DMA readout bug. Replays side effects of reads from
     /// `$2002`, `$2007`, `$4015`, `$4016` and `$4017`. Per `AccuracyCoin`
@@ -4235,6 +4233,7 @@ impl SystemBus {
                 let _ = self.ppu.cpu_read_register(2, &mut adapter);
             }
             0x2007 => {
+                let held = self.ppudata_held_byte();
                 let mut adapter = PpuBusAdapter {
                     mapper: self.mapper.as_mut(),
                     nt_override: self.nt_arrangement,
@@ -4253,7 +4252,7 @@ impl SystemBus {
                 // the mapper hears it bracketed like `ppu_register_read`'s
                 // (`Mapper::notify_ppu_data_read`; mapper 185 counts them).
                 adapter.mapper.notify_ppu_data_read(true);
-                let _ = self.ppu.cpu_read_register(7, &mut adapter);
+                let _ = self.ppu.cpu_read_register_held(7, held, &mut adapter);
                 adapter.mapper.notify_ppu_data_read(false);
             }
             0x4015 => {
@@ -4420,7 +4419,6 @@ impl SystemBus {
                 self.in_dmc_dma = true;
                 self.dmc_halt = true;
                 self.dmc_load_write_delayed = false;
-                self.capture_deferred_dma_replay();
             }
         }
 
@@ -4680,6 +4678,21 @@ impl SystemBus {
         v
     }
 
+    /// Called for every `$2007` read, before it: the byte the read buffer held for
+    /// the read in the cycle before, if there was one, and `None` otherwise.
+    ///
+    /// Two such reads come from an indexed read that crosses a page, and from a DMC
+    /// DMA that holds the CPU on `$2007`.
+    fn ppudata_held_byte(&mut self) -> Option<u8> {
+        let last = self.ppudata_read_cycle;
+        let follows = last != u64::MAX && self.cycle == last.wrapping_add(1);
+        if !follows {
+            self.ppudata_held = self.ppu.ppudata_buffer();
+        }
+        self.ppudata_read_cycle = self.cycle;
+        follows.then_some(self.ppudata_held)
+    }
+
     /// PPU register read with side effects.
     fn ppu_register_read(&mut self, addr: u16) -> u8 {
         let reg = (addr & 7) as u8;
@@ -4687,9 +4700,12 @@ impl SystemBus {
         // memory read for it from a rendering fetch (mapper 185's
         // submapper-0 rule; `Mapper::notify_ppu_data_read`).
         let data_read = reg == 7;
-        if data_read {
+        let held = if data_read {
             self.mapper.notify_ppu_data_read(true);
-        }
+            self.ppudata_held_byte()
+        } else {
+            None
+        };
         let mut adapter = PpuBusAdapter {
             mapper: self.mapper.as_mut(),
             nt_override: self.nt_arrangement,
@@ -4702,7 +4718,7 @@ impl SystemBus {
             // CPU bus access happens during φ2 → sub_dot 2 (M2-high).
             sub_dot: 2,
         };
-        let value = self.ppu.cpu_read_register(reg, &mut adapter);
+        let value = self.ppu.cpu_read_register_held(reg, held, &mut adapter);
         if data_read {
             self.mapper.notify_ppu_data_read(false);
         }
@@ -5353,14 +5369,6 @@ impl SystemBus {
 
 impl Bus for SystemBus {
     fn cpu_read(&mut self, addr: u16) -> u8 {
-        if self.deferred_dma_replay_addr != 0
-            && self.open_bus == (self.deferred_dma_replay_addr >> 8) as u8
-        {
-            if self.deferred_dma_replay_addr == addr {
-                self.replay_dma_noop_read(addr);
-            }
-            self.deferred_dma_replay_addr = 0;
-        }
         #[cfg(feature = "debug-hooks")]
         let value = if self.open_bus_flip == 0 {
             self.raw_cpu_read(addr)
@@ -7587,6 +7595,60 @@ mod partial_drive_tests {
             0x02 ^ 0x5A,
             "fetch 3 ($0002) from CHR"
         );
+    }
+
+    /// Two `$2007` reads in successive cycles return the same byte, also with a
+    /// save state between them.
+    #[test]
+    fn successive_2007_reads_return_the_held_byte_across_a_save_state() {
+        let mut rom = b"NES\x1A\x02\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        rom.resize(16 + 0x8000, 0xEA);
+        rom.extend((0x10u8..=0xFF).cycle().take(0x2000));
+        let fresh = || {
+            let (cart, mapper) = rustynes_mappers::parse(&rom).expect("NROM parses");
+            SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE)
+        };
+        let mut bus = fresh();
+        bus.set_cycle(1000);
+        let _ = bus.raw_cpu_read(0x2007); // from $0000: the buffer holds $10
+        bus.set_cycle(1010);
+        assert_eq!(bus.raw_cpu_read(0x2007), 0x10);
+        let state = crate::bus_snapshot::encode_bus(&bus);
+        let mut other = fresh();
+        crate::bus_snapshot::decode_bus(&mut other, &state).expect("decodes");
+        other
+            .ppu
+            .restore(&bus.ppu.snapshot())
+            .expect("PPU state restores");
+        for b in [&mut bus, &mut other] {
+            b.set_cycle(1011);
+            assert_eq!(b.raw_cpu_read(0x2007), 0x10, "the next cycle");
+            b.set_cycle(1013);
+            assert_eq!(b.raw_cpu_read(0x2007), 0x12, "$11 was lost");
+        }
+    }
+
+    /// A read the halted CPU repeats counts as a read: an aborted DMA halts it for
+    /// one cycle only, so the real read follows directly. And in a run of three the
+    /// byte is still the first one's; that part is this model's reading of "the
+    /// memory read is not done yet", as no test ROM makes such a run.
+    #[test]
+    fn a_2007_read_repeated_by_a_dma_holds_the_byte_too() {
+        let mut rom = b"NES\x1A\x02\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        rom.resize(16 + 0x8000, 0xEA);
+        rom.extend((0x10u8..=0xFF).cycle().take(0x2000));
+        for repeats in 1..=2 {
+            let (cart, mapper) = rustynes_mappers::parse(&rom).expect("NROM parses");
+            let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+            bus.set_cycle(1000);
+            let _ = bus.raw_cpu_read(0x2007);
+            for i in 0..repeats {
+                bus.set_cycle(1010 + i);
+                bus.replay_dma_noop_read(0x2007);
+            }
+            bus.set_cycle(1010 + repeats);
+            assert_eq!(bus.raw_cpu_read(0x2007), 0x10, "after {repeats}");
+        }
     }
 
     /// Negative control for the cached `may_drive_partial_prg` gate: a board
