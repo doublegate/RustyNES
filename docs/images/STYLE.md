@@ -542,7 +542,7 @@ read).
   labels, group backgrounds and the canvas all take it, so no label box shows on the dark page. Its
   pairs are in the Contrast table (`mermaid dark:`).
 - **The renderer is pinned** in [`mermaid-cli/package-lock.json`](mermaid-cli/package-lock.json):
-  `@mermaid-js/mermaid-cli` 12.2.0 with Mermaid 12.3.0 (an `overrides` entry), and the headless
+  `@mermaid-js/mermaid-cli` 12.2.0 with Mermaid 12.4.1 (an `overrides` entry), and the headless
   Chrome its Puppeteer 25.19.0 pins (158.0.8127.88). Install with `npm ci --prefix
   docs/images/mermaid-cli --ignore-scripts` and `docs/images/mermaid-cli/node_modules/.bin/puppeteer
   browsers install chrome-headless-shell`; `render_mermaid.py` refuses another Mermaid version. The

@@ -1593,7 +1593,7 @@ jobs:
   # a <picture> like the plots, because GitHub draws an inline ```mermaid block
   # in its own frame and ignores the diagram's background. This job renders
   # every source again with the PINNED renderer (docs/images/mermaid-cli/
-  # package-lock.json: @mermaid-js/mermaid-cli 12.2.0, Mermaid 12.3.0, and the
+  # package-lock.json: @mermaid-js/mermaid-cli 12.2.0, Mermaid 12.4.1, and the
   # headless Chrome its Puppeteer pins) and fails if a committed SVG differs
   # byte for byte, a source has no <picture>, or a living Markdown file still
   # holds an inline block, or a render is wider than GitHub's column (830 px)

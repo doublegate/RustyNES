@@ -9,6 +9,6 @@
     "puppeteer": "25.19.0"
   },
   "overrides": {
-    "mermaid": "12.3.0"
+    "mermaid": "12.4.1"
   }
 }
