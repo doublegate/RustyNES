@@ -424,7 +424,7 @@ impl ShaderPresetBank {
     /// config that genuinely round-trips byte-identically rather than gaining an
     /// empty `[graphics.shader_presets]` table on their first save.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.presets.is_empty()
     }
 

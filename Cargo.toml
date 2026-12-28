@@ -81,11 +81,11 @@ default-members = ["crates/rustynes-libretro"]
 # bearing, not decoration.
 version = "3.8.2"
 edition = "2024"
-# The toolchain is 1.100.1 (rust-toolchain.toml); the floor below is 1.100,
+# The toolchain is 1.101.0 (rust-toolchain.toml); the floor below is 1.101,
 # and every crate inherits this floor, the libretro path included: the libretro buildbot follows the same pin
 # (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`, which CI's `libretro-cross` checks
 # against rust-toolchain.toml). v3.0.1 held seven crates at "1.96" for a day.
-rust-version = "1.100"
+rust-version = "1.101"
 # The whole, and every crate that contains or links files credited to GeraNES
 # (ADR 0054, ADR 0055), or the Game Genie tables (CC BY-SA 4.0, GPLv3 only). Crates that do neither state GPL-3.0-or-later themselves.
 license = "GPL-3.0-only"

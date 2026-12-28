@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.2-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.2-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.101.0-orange.svg" alt="Rust: 1.101.0"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-265-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -113,7 +113,7 @@ Settings > Privacy & Security, or run
 
 ### Build from source
 
-You need **Rust 1.100.1** (pinned in `rust-toolchain.toml`; [rustup](https://rustup.rs)
+You need **Rust 1.101.0** (pinned in `rust-toolchain.toml`; [rustup](https://rustup.rs)
 installs it) and Git.
 
 ```bash

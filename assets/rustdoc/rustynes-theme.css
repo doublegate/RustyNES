@@ -26,7 +26,7 @@
  * primary indigo, accent red; the `default` scheme for light and `slate`,
  * hue 225deg, for dark), read from its built stylesheets. Each rustdoc item
  * kind keeps a colour of its own, taken from the handbook's code-highlight
- * palette. The selectors below are rustdoc 1.100.1's own; a toolchain move
+ * palette. The selectors below are rustdoc 1.101.0's own; a toolchain move
  * that renames one is caught by `scripts/rustdoc_theme.py check` (web.yml).
  */
 

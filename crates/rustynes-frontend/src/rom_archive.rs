@@ -12,7 +12,7 @@
 //!
 //! The browser has no file name to go on once a `FileReader` has finished
 //! (the bytes arrive alone), so an archive is recognised by its signature
-//! ([`is_zip`](crate::rom_archive::is_zip)) rather than its extension; the desktop keeps keying on the
+//! ([`is_zip`]) rather than its extension; the desktop keeps keying on the
 //! `.zip` extension it has always used.
 //!
 //! The `zip` crate is built with `default-features = false` and `deflate`

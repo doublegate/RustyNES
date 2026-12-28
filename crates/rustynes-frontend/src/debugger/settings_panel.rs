@@ -1149,8 +1149,8 @@ fn resolve_active_base_palette(config: &Config) -> [[u8; 3]; 64] {
         .active_palette
         .as_ref()
         .and_then(|name| config.graphics.palettes.palettes.get(name))
-        .map_or_else(
-            || rustynes_core::rustynes_ppu::NES_PALETTE,
+        .map_or(
+            rustynes_core::rustynes_ppu::NES_PALETTE,
             crate::config::CustomPalette::to_base,
         )
 }

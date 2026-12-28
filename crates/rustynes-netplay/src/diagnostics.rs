@@ -282,7 +282,7 @@ impl DesyncDiagnostics {
 
     /// Number of entries currently in the rolling history ring.
     #[must_use]
-    pub fn history_len(&self) -> usize {
+    pub const fn history_len(&self) -> usize {
         self.history.len()
     }
 }

@@ -11,10 +11,12 @@
 # reach it. Pair with a STUN/TURN server (coturn) for NAT traversal.
 
 # --- build stage ---------------------------------------------------------------
-# Match the workspace toolchain (rust-toolchain.toml channel = 1.100.1; the `1.100` tag tracks the patch).
+# One release behind the workspace toolchain (rust-toolchain.toml channel =
+# 1.101.0): on 2026-12-28 Docker Hub had no `rust:1.101-trixie` yet.
+# Move it to `1.101-trixie` when that tag exists.
 # rustup inside the image reads that file from the copied workspace and
 # installs the pinned channel regardless, so this tag mainly saves the
-# download; keep the two equal. (It said 1.86 for two years after the pin
+# download; keep the two equal when both exist. (It said 1.86 for two years after the pin
 # moved to 1.96; the build was still correct only because of that override.)
 FROM rust:1.100-trixie AS build
 WORKDIR /src

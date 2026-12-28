@@ -1261,7 +1261,7 @@ impl Nes {
     /// Number of records currently in the trace ring.
     #[cfg(feature = "debug-hooks")]
     #[must_use]
-    pub fn trace_len(&self) -> usize {
+    pub const fn trace_len(&self) -> usize {
         self.trace.len()
     }
 
