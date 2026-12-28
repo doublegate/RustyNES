@@ -16,30 +16,43 @@ set -euo pipefail
 pr=${1:?usage: pr-review-round.sh <pr> [owner/repo] [minutes]}
 repo=${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 minutes=${3:-25}
+[[ $pr =~ ^[0-9]+$ && $minutes =~ ^[0-9]+$ ]] || { echo "the pull request and the minutes are numbers" >&2; exit 2; }
 
-head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid)
 reviews() {
     gh pr view "$pr" -R "$repo" --json comments \
-        --jq '.comments[] | select(.author.login == "github-actions") | .body'
+        --jq '.comments[] | select(.author.login == "github-actions") | .body
+              | select(startswith("<!-- antigravity-pr-review -->"))'
+}
+# The newest round alone. A finding may quote the archive's sentinel; the real one is a
+# line of its own with the archive's <details> on the next (docs/agents/review-bots.md).
+newest_round() {
+    awk 'held != "" { if ($0 == "<details>") { held = ""; exit } print held; held = "" }
+         $0 == "<!-- agy-archive-section -->" { held = $0; next }
+         { print }
+         END { if (held != "") print held }'
 }
 
+# The head is asked for each time, and it is the printed round that has to name it: a
+# push while this waits must not pass off the round before it as the current one.
 end=$((SECONDS + minutes * 60))
-until body=$(reviews) && grep -q "$head" <<<"$body"; do
+until head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid) \
+    && body=$(reviews) && round=$(newest_round <<<"$body") \
+    && grep -qxF "<!-- agy-reviewed-sha: $head -->" <<<"$round"; do
     if ((SECONDS >= end)); then
-        echo "no review of $head after $minutes minutes" >&2
+        echo "no review of ${head:-the head} after $minutes minutes" >&2
         exit 1
     fi
     sleep 30
 done
-awk '/reviewed-at/ && n++ { exit } /agy-archive-section/ { exit } { print }' <<<"$body"
+printf '%s\n' "$round"
 
 echo "--- open threads (id, file, first line) ---"
 # shellcheck disable=SC2016 # GraphQL variables, not the shell's
-gh api graphql -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
-  query($owner: String!, $name: String!, $pr: Int!) {
+gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
+  query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-      reviewThreads(first: 100) { nodes {
+      reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
         isResolved comments(first: 1) { nodes { databaseId path body } } } } } } }' \
     --jq '.data.repository.pullRequest.reviewThreads.nodes[]
-          | select(.isResolved | not) | .comments.nodes[0]
+          | select(.isResolved | not) | .comments.nodes[0] | select(. != null)
           | "\(.databaseId) \(.path): \([.body | split("\n")[] | select(test("^\\*\\*[^<]"))][0] // "(no title)")"'

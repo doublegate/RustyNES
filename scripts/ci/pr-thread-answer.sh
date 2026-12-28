@@ -14,13 +14,13 @@ pr=${1:?$usage}
 comment=${2:?$usage}
 text=${3:?$usage}
 repo=${4:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-[[ $comment =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
+[[ $pr =~ ^[0-9]+$ && $comment =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
 
 # shellcheck disable=SC2016 # GraphQL variables, not the shell's
-thread=$(gh api graphql -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
-  query($owner: String!, $name: String!, $pr: Int!) {
+thread=$(gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
+  query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-      reviewThreads(first: 100) { nodes {
+      reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
         id isResolved comments(first: 1) { nodes { databaseId } } } } } } }' \
     --jq ".data.repository.pullRequest.reviewThreads.nodes[]
           | select(.comments.nodes[0].databaseId == $comment and (.isResolved | not)) | .id")
