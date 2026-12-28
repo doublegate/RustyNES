@@ -321,6 +321,31 @@ source_case an_included_file_changed 1 4 "${slower}" docs/table.txt "more"
 source_case the_benchs_rom_changed 1 4 "${slower}" tests/roms/a.nes "more"
 source_case the_profile_changed 1 4 "${slower}" Cargo.toml "[profile.release]"
 source_case the_lock_file_changed 1 4 "${slower}" Cargo.lock "version = 4"
+# A release changes the workspace's version and no code (T-CI-BENCH-ZEN5-PLACEMENT). The
+# version of a package from elsewhere is another matter.
+set_lock() {
+    printf 'version = 4\n[[package]]\nname = "chip"\nversion = "%s"\n[[package]]\nname = "libm"\nversion = "%s"\nsource = "registry"\n' \
+        "$1" "$2" > "${src}/Cargo.lock"
+}
+set_version() {
+    python3 - "${src}/Cargo.toml" "$1" <<'PY'
+import re, sys
+path, version = sys.argv[1:]
+text = re.sub(r'\n\[workspace\.package\]\nversion = "[^"]*"\n', "", open(path).read())
+open(path, "w").write(text + f'\n[workspace.package]\nversion = "{version}"\n')
+PY
+}
+set_lock 1.0.0 0.1.0
+set_version 1.0.0
+in_src add -A
+in_src commit -q -m "a workspace with a version"
+set_lock 1.0.1 0.1.0
+set_version 1.0.1
+source_case only_our_version_changed 0 0 "${same}" docs/guide.md "more"
+set_lock 1.0.1 0.2.0
+source_case the_version_of_a_dependency_changed 1 4 "${slower}" docs/guide.md "more"
+set_version 1.0.2
+source_case our_version_and_a_dependency_changed 1 4 "${slower}" crates/chip/src/lib.rs "// more"
 # What cannot be read is not called equal: a manifest with an error in it, unchanged
 # by the commit that is timed.
 echo "[broken" >> "${src}/crates/chip/Cargo.toml"

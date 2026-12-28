@@ -294,6 +294,28 @@ def compiled(root, package):
     return {str(p.relative_to(root)) for p in seen | named}
 
 
+def only_our_version(base, head, name):
+    """Whether the root manifest or the lock file differs in this workspace's own version
+    alone. A release changes that and no code, and was timed for it (T-CI-BENCH-ZEN5-PLACEMENT)."""
+    import tomllib
+
+    def read(root):
+        data = tomllib.loads((Path(root) / name).read_text(encoding="utf-8"))
+        if name == "Cargo.toml":
+            data.get("workspace", {}).get("package", {}).pop("version", None)
+        else:
+            # A package without a source is one of ours.
+            for ours in (p for p in data.get("package", []) if "source" not in p):
+                ours.pop("version", None)
+        return data
+
+    if name not in ("Cargo.toml", "Cargo.lock"):
+        return False
+    if not all((Path(root) / name).is_file() for root in (base, head)):
+        return False
+    return read(base) == read(head)
+
+
 base, head, base_sha, package = sys.argv[1:]
 try:
     paths = set(BUILD)
@@ -307,6 +329,7 @@ try:
         name
         for cmd in (diff, new)
         for name in subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.splitlines()
+        if not only_our_version(base, head, name)
     ]
 except Exception as e:  # noqa: BLE001 - whatever it is, the set is timed
     print(f"cannot tell what its bench is built from ({type(e).__name__}: {e})")
