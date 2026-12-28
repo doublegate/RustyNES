@@ -6,7 +6,8 @@ This is the entry point for project planning. Each phase below links to its over
 
 **Shipped:** 159 versions from v1.0.0 (2026-06-13) to **v3.8.2 "Fairlead"**
 (2026-12-27), the ghost race made right and the audit of both projects acted on
-([`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md)). **Next:** the v3.9.x line, then
+([`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md)). **Next:** v3.8.3
+([`plans/v3.8.3-plan.md`](plans/v3.8.3-plan.md)), the v3.9.x line, then
 v4.0.0, then the v4.x lines. **Not established:** no hardware has run any MiSTer
 bitstream (ADR 0043). Every forward item below carries a stable ticket ID; the Status
 section further down is the release-by-release record.
