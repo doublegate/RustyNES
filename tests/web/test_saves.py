@@ -166,6 +166,17 @@ class Player:
         while (have := self.count() or 0) < presses and self.changes_from(have, 8):
             pass
 
+    def starts_with(self, saved: int) -> None:
+        """The game found exactly `saved` in its save when it was switched on. It notes that by
+        itself, so no press can make up for a count that was lost."""
+        found = None
+        for _ in range(80):
+            found = (self.save() or [0, 0, 0])[2]
+            if found == saved:
+                return
+            self.page.wait_for_timeout(250)
+        self.test.fail(f"{self.name}: started with {found}, not {saved}; console: {self.log[-12:]}")
+
     def goes_on_from(self, saved: int) -> None:
         """The game has its save back: the next one it writes counts more than `saved`. A game
         that lost it starts again at 1 and counts the presses, so with no more presses than
@@ -247,6 +258,7 @@ class Saves(unittest.TestCase):
         self.assertEqual(len(p.save()), 8192)
         p.open()
         p.load(self.rom)
+        p.starts_with(saved)
         p.goes_on_from(saved)
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
@@ -291,8 +303,12 @@ class Saves(unittest.TestCase):
             guest.click(LEAVE)
             guest.click(LEAVE_LOWER)  # the host's leaving may have reached it first
             host.page.wait_for_timeout(4000)
-            self.assertEqual([host.save(), guest.save()], before, "after leaving it")
-            # Each player is back in their own game, and saving goes on from there.
+            # Each player's own game was switched on again with its save, and noted what it found.
+            host.starts_with(host_saved)
+            guest.starts_with(guest_saved)
+            counts = [player.save()[:2] for player in (host, guest)]
+            self.assertEqual(counts, [save[:2] for save in before], "after leaving it")
+            # Saving goes on from there.
             host.goes_on_from(host_saved)
             guest.goes_on_from(guest_saved)
         finally:

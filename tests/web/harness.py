@@ -289,7 +289,8 @@ class Site:
 
 
 def battery_rom(pad: int = 1) -> bytes:
-    """A home-made cartridge with save memory: $6000 = $5A marks a save, $6001 counts presses of A.
+    """A home-made cartridge with save memory: $6000 = $5A marks a save, $6001 counts presses of A,
+    and $6002 is the count it found when it was switched on.
 
     NROM with the battery bit, 16 KiB of program and 8 KiB of blank pictures. `pad` makes another
     game of it (another hash, so another save).
@@ -301,6 +302,7 @@ def battery_rom(pad: int = 1) -> bytes:
         0xAD, 0x00, 0x60, 0xC9, 0x5A, 0xF0, 0x0A,  # a save already there: keep it
         0xA9, 0x5A, 0x8D, 0x00, 0x60,              # else mark one,
         0xA9, 0x00, 0x8D, 0x01, 0x60,              # with a count of 0
+        0xAD, 0x01, 0x60, 0x8D, 0x02, 0x60,        # note the count it starts with
     ])
     loop = 0xC000 + len(reset)
     frame = bytes([
