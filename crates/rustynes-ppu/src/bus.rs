@@ -42,6 +42,12 @@ pub trait PpuBus {
         None
     }
 
+    /// The 16 bytes of the tile at `base` as a fetch would find them now, changing
+    /// nothing (v3.8.3). Only asked for on the HD-pack fetch path.
+    fn peek_chr_tile(&mut self, _base: u16) -> [u8; 16] {
+        [0; 16]
+    }
+
     /// v3.1.0 (`T-SPRITE-LIMIT`) — whether a CHR read through
     /// [`Self::ppu_read`] / [`Self::ppu_read_sprite`] has no effect beyond
     /// returning the byte. The "disable sprite limit" option makes extra,

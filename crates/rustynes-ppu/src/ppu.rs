@@ -93,6 +93,9 @@ pub struct HdTileSource {
     /// data)` for CHR-RAM (Mesen `HdTileKey`). Captured at fetch (the only point
     /// with mapper access). Output-only.
     pub chr_tile_index: u32,
+    /// Which of [`Ppu::hd_tile_contents`] the tile's 16 bytes are, as they were when it
+    /// was fetched (v3.8.3). Means nothing where `chr_addr` is [`HD_TILE_NONE`].
+    pub content: u16,
     /// v1.8.9 — the `$2001` grayscale + emphasis bits at this pixel
     /// (`mask.bits() & 0xE1`: bit 0 = grayscale, bits 5-7 = R/G/B emphasis). The
     /// HD compositor re-applies them to the replacement texel (Mesen
@@ -141,6 +144,7 @@ impl Default for HdTileSource {
             offset_x: 0,
             offset_y: 0,
             chr_tile_index: HD_CHR_RAM,
+            content: 0,
             color_mask: 0,
             sprites: [HdSprite::default(); 4],
             sprite_count: 0,
@@ -181,17 +185,22 @@ struct HdSlot {
     /// The tile row, flip-V already applied.
     offset_y: u8,
     chr_tile_index: u32,
+    content: u16,
 }
 
 /// Sentinel `chr_addr` for a transparent / universal-background HD-pack pixel.
 #[cfg(feature = "hd-pack")]
 pub const HD_TILE_NONE: u16 = 0xFFFF;
 
-/// Diagnostic: capture the (frame, scanline, dot, mask) of `$2007` reads to
-/// pin where the `$2007 Stress` test's per-dot reads land vs the visible
-/// scanline they target. Gated; default build unaffected.
+/// Diagnostic: the (frame, scanline, dot, mask) of `$2007` reads.
+///
+/// It pins where the `$2007 Stress` test's per-dot reads land vs the visible scanline they
+/// target. Off until a tool sets [`ON`](read2007_diag::ON): the log is one for the whole
+/// process, and a game of more than 73 seconds used to write to it in every build (v3.8.3).
 pub mod read2007_diag {
-    use core::sync::atomic::AtomicU32;
+    use core::sync::atomic::{AtomicBool, AtomicU32};
+    /// Whether `$2007` reads are logged.
+    pub static ON: AtomicBool = AtomicBool::new(false);
     /// Next free slot (count of captured `$2007` reads).
     pub static IDX: AtomicU32 = AtomicU32::new(0);
     /// Packed: `((scanline+1)<<18) | (dot<<5) | (rendering_enabled<<1) | is_render`.
@@ -1442,6 +1451,22 @@ pub struct Ppu {
     /// CHR-ROM tile index of the next BG tile (shifters' low byte).
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_bg_idx_next: u32,
+    /// Where each stage's tile is in [`Self::hd_contents`]: the latch, the tile shown and
+    /// the one after it, and the sprites (v3.8.3).
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_bg_con_latch: u16,
+    /// See [`Self::hd_bg_con_latch`].
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_bg_con_cur: u16,
+    /// See [`Self::hd_bg_con_latch`].
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_bg_con_next: u16,
+    /// See [`Self::hd_bg_con_latch`].
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_spr_con: [u16; 8],
+    /// The bytes of the tiles fetched lately. Boxed: a console is moved about by value.
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_contents: Box<crate::hd_contents::HdContents>,
     /// Absolute CHR-ROM tile index per sprite slot (or [`HD_CHR_RAM`]).
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_spr_idx: [u32; 8],
@@ -1451,7 +1476,7 @@ pub struct Ppu {
     /// for the size of this struct: consoles are built on the stack. It has room
     /// for a full line from the start, so filling it never allocates.
     #[cfg(feature = "hd-pack")]
-    pub(crate) hd_extra: alloc::vec::Vec<(u16, u32)>,
+    pub(crate) hd_extra: alloc::vec::Vec<(u16, u32, u16)>,
 
     /// v2.3.2 "Lucid" — per-byte write attribution for CIRAM / OAM / palette RAM.
     ///
@@ -1969,6 +1994,16 @@ impl Ppu {
             hd_bg_idx_cur: HD_CHR_RAM,
             #[cfg(feature = "hd-pack")]
             hd_bg_idx_next: HD_CHR_RAM,
+            #[cfg(feature = "hd-pack")]
+            hd_bg_con_latch: 0,
+            #[cfg(feature = "hd-pack")]
+            hd_bg_con_cur: 0,
+            #[cfg(feature = "hd-pack")]
+            hd_bg_con_next: 0,
+            #[cfg(feature = "hd-pack")]
+            hd_spr_con: [0; 8],
+            #[cfg(feature = "hd-pack")]
+            hd_contents: Box::new(crate::hd_contents::HdContents::new()),
             #[cfg(feature = "hd-pack")]
             hd_spr_idx: [HD_CHR_RAM; 8],
             #[cfg(feature = "hd-pack")]
@@ -2499,6 +2534,26 @@ impl Ppu {
             / 3
     }
 
+    /// After a load: the palette indices of the picture that came with it, found from its
+    /// colours (v3.8.3). They are in no state, and the NTSC filter and the phones showed
+    /// the picture from before the load until the next frame. Two indices of one colour
+    /// are one to whoever draws them; a colour this palette does not have, from a state
+    /// saved under another, becomes black.
+    pub fn index_the_picture(&mut self) {
+        let known: alloc::collections::BTreeMap<[u8; 4], u16> = (0..512)
+            .rev()
+            .map(|i| (self.rgba_lut[usize::from(i)], i))
+            .collect();
+        let mut last = ([0; 4], 0x0F);
+        let (pixels, _) = self.framebuffer.as_chunks::<4>();
+        for (index, rgba) in self.index_framebuffer.iter_mut().zip(pixels) {
+            if *rgba != last.0 {
+                last = (*rgba, known.get(rgba).copied().unwrap_or(0x0F));
+            }
+            *index = last.1;
+        }
+    }
+
     /// Rebuild [`Self::rgba_lut`] from the custom palette when one is loaded,
     /// otherwise from the active built-in [`crate::palette::PpuPalette`].
     const fn rebuild_rgba_lut(&mut self) {
@@ -2904,6 +2959,110 @@ impl Ppu {
         self.hd_extra.clear();
         self.hd_spr_x = [0; 8];
         self.hd_spr_off_y = [0; 8];
+    }
+
+    /// The place among [`Self::hd_tile_contents`] of the tile at `addr`, `index` in CHR-ROM.
+    #[cfg(feature = "hd-pack")]
+    fn hd_place<B: PpuBus>(&mut self, bus: &mut B, addr: u16, index: u32) -> u16 {
+        self.hd_contents
+            .place(addr & 0x1FF0, index, || bus.peek_chr_tile(addr & 0x1FF0))
+    }
+
+    /// v3.8.3 (`T-HDPACK-CONTENT-AT-FETCH`) — the 16 bytes of each tile the records of
+    /// [`Self::hd_tile_source`] name by [`HdTileSource::content`], as they were when the
+    /// PPU fetched it. Goes with the records: a load leaves both, for the picture it leaves.
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn hd_tile_contents(&self) -> &[crate::HdTileBytes] {
+        self.hd_contents.tiles()
+    }
+
+    /// Once a frame: drop the tiles nothing shows, if there are many.
+    #[cfg(feature = "hd-pack")]
+    fn compact_hd_contents(&mut self) {
+        if !self.hd_contents.is_full() {
+            return;
+        }
+        self.hd_contents.compact(
+            self.hd_tile_source
+                .iter_mut()
+                .map(|rec| &mut rec.content)
+                .chain([
+                    &mut self.hd_bg_con_latch,
+                    &mut self.hd_bg_con_cur,
+                    &mut self.hd_bg_con_next,
+                ])
+                .chain(&mut self.hd_spr_con)
+                .chain(self.hd_extra.iter_mut().map(|(_, _, content)| content)),
+        );
+    }
+
+    /// v3.8.3 (`T-HDPACK-RESTORE-PREFETCH`) — after a load: name the background tiles that
+    /// had been fetched and not drawn yet. No save state holds their identities, only their
+    /// pixels, so up to the first 16 pixels were drawn in the original graphics for one
+    /// picture. `v` stands a known number of tiles past them.
+    ///
+    /// Returns the nametable address, the pattern table and the row of the tile shown on
+    /// the left, the one after it and the one being fetched, for the bus to look up and
+    /// hand to [`Self::set_fetched_tiles`]. `None` where nothing waits, or `v` does not
+    /// name it: outside the end of the line before the picture and its first line, in an
+    /// MMC5 split, with extended attributes.
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn fetched_tiles(&self) -> Option<[(u16, u16); 3]> {
+        let prefetched = self.scanline == self.region.prerender_line() && self.dot > 336
+            || self.scanline == 0 && self.dot <= 240;
+        if !self.hd_armed
+            || !prefetched
+            || !self.mask.contains(PpuMask::SHOW_BG)
+            || self.ex_attr_latch.is_some()
+            || self.bg_split_latch.is_some()
+        {
+            return None;
+        }
+        // The line before fetched tiles 0 and 1 and left `v` at 2. On this one `v` steps at
+        // each eighth dot and the shifters are reloaded at dots 1, 9, 17 and on. `dot` is
+        // the last that ran.
+        let dot = if self.scanline == 0 { self.dot } else { 0 };
+        let at = 2 + dot / 8;
+        let reloads = dot.div_ceil(8);
+        let waiting = match reloads {
+            0 => [0, 0, 1],
+            n => [n - 1, n, n + 1],
+        };
+        let table = u16::from(self.ctrl.contains(PpuCtrl::BG_PATTERN_HIGH)) << 12;
+        Some(waiting.map(|tile| {
+            let mut v = self.v;
+            for _ in tile..at {
+                v = if v.is_multiple_of(0x20) {
+                    (v | 0x001F) ^ 0x0400
+                } else {
+                    v - 1
+                };
+            }
+            (0x2000 | (v & 0x0FFF), table | ((v >> 12) & 7))
+        }))
+    }
+
+    /// See [`Self::fetched_tiles`]: each tile's pattern address with the row, its number
+    /// in CHR-ROM or [`HD_CHR_RAM`], and its bytes.
+    #[cfg(feature = "hd-pack")]
+    pub fn set_fetched_tiles(&mut self, tiles: [(u16, u32, crate::HdTileBytes); 3]) {
+        let [cur, next, latch] = tiles.map(|(addr, index, bytes)| {
+            let place = self.hd_contents.place(addr & 0x1FF0, index, || bytes);
+            (addr, index, place)
+        });
+        (self.hd_bg_addr_cur, self.hd_bg_idx_cur, self.hd_bg_con_cur) = cur;
+        (
+            self.hd_bg_addr_next,
+            self.hd_bg_idx_next,
+            self.hd_bg_con_next,
+        ) = next;
+        (
+            self.hd_bg_addr_latch,
+            self.hd_bg_idx_latch,
+            self.hd_bg_con_latch,
+        ) = latch;
     }
 
     /// v3.8.2 — whether the HD-pack telemetry runs.
@@ -3708,7 +3867,9 @@ impl Ppu {
             }
             7 => {
                 // Diagnostic: log where each $2007 read lands (scanline/dot/mask).
-                if (4400..6200).contains(&self.frame) {
+                if (4400..6200).contains(&self.frame)
+                    && read2007_diag::ON.load(core::sync::atomic::Ordering::Relaxed)
+                {
                     use core::sync::atomic::Ordering::Relaxed;
                     let i = read2007_diag::IDX.fetch_add(1, Relaxed) as usize;
                     if i < 1024 {
@@ -5639,15 +5800,16 @@ impl Ppu {
             };
         }
         self.ale_drive_data(self.bg_lo_latch);
-        // v1.2.0 C3 (hd-pack): latch the 16-byte tile base (fine-Y masked off)
-        // for this fetch group. Promoted into the `hd_bg_addr_*` queue at the
+        // v1.2.0 C3 (hd-pack): latch the tile's address for this fetch group, the
+        // row in its low bits (v3.8.3). Promoted into the `hd_bg_addr_*` queue at the
         // next shifter reload so it tracks the BG pattern shifters tile-for-tile.
         // Output-only; no new VRAM read, no A12.
         #[cfg(feature = "hd-pack")]
         if self.hd_armed {
-            self.hd_bg_addr_latch = addr & 0x1FF0;
+            self.hd_bg_addr_latch = addr;
             // CHR-ROM absolute tile index (offset/16), or the CHR-RAM sentinel.
             self.hd_bg_idx_latch = bus.chr_phys(addr).map_or(HD_CHR_RAM, |o| o / 16);
+            self.hd_bg_con_latch = self.hd_place(bus, addr, self.hd_bg_idx_latch);
         }
     }
 
@@ -5855,6 +6017,7 @@ impl Ppu {
         if self.hd_armed {
             self.hd_bg_addr_cur = self.hd_bg_addr_next;
             self.hd_bg_idx_cur = self.hd_bg_idx_next;
+            self.hd_bg_con_cur = self.hd_bg_con_next;
         }
         // v2.3.2 "Lucid": same promotion for the provenance cascade.
         //
@@ -5905,7 +6068,9 @@ impl Ppu {
             self.hd_bg_addr_cur = self.hd_bg_addr_next;
             self.hd_bg_addr_next = self.hd_bg_addr_latch;
             self.hd_bg_idx_cur = self.hd_bg_idx_next;
+            self.hd_bg_con_cur = self.hd_bg_con_next;
             self.hd_bg_idx_next = self.hd_bg_idx_latch;
+            self.hd_bg_con_next = self.hd_bg_con_latch;
         }
         // v2.3.2 "Lucid": same promotion for the provenance address cascade —
         // one struct copy per stage, so the three addresses cannot drift apart.
@@ -6265,6 +6430,13 @@ impl Ppu {
             } else {
                 PixelLayer::Backdrop
             };
+            // The tile this pixel is of: fine X past the shown one's last column is in the
+            // next (v3.8.3; the HD records always chose so).
+            let shown = if (pixel_x & 7) + u16::from(fx) < 8 {
+                self.prov_bg_cur
+            } else {
+                self.prov_bg_next
+            };
             let rec = PixelProvenance {
                 scanline: self.scanline,
                 dot: self.dot,
@@ -6275,12 +6447,12 @@ impl Ppu {
                 color_mask: self.mask.bits() & 0xE1,
                 // The DISPLAYED tile's addresses, from the cascade — `v` has
                 // already advanced two tiles past this pixel.
-                nt_addr: self.prov_bg_cur.nt,
-                at_addr: self.prov_bg_cur.at,
+                nt_addr: shown.nt,
+                at_addr: shown.at,
                 pattern_addr: match layer {
                     PixelLayer::Sprite if spr_slot < 8 => self.prov_spr_addr[spr_slot],
                     PixelLayer::Sprite => self.prov_extra_addr[spr_slot - 8],
-                    PixelLayer::Background => self.prov_bg_cur.pattern,
+                    PixelLayer::Background => shown.pattern,
                     PixelLayer::Backdrop => PATTERN_ADDR_NONE,
                 },
                 bg_idx,
@@ -6295,7 +6467,8 @@ impl Ppu {
                 sprite_front: spr_priority_front,
                 sprite_zero: spr_zero_pixel,
                 fine_x: fx,
-                fine_y: u8::try_from((self.v >> 12) & 7).unwrap_or(0),
+                // The row that was fetched, as in the HD records (v3.8.3).
+                fine_y: (shown.pattern & 7) as u8,
             };
             let owner = if shows_sprite {
                 self.sprite_owner(spr_slot)
@@ -6361,17 +6534,19 @@ impl Ppu {
                 chr_addr: self.hd_spr_addr[slot],
                 offset_y: self.hd_spr_off_y[slot],
                 chr_tile_index: self.hd_spr_idx[slot],
+                content: self.hd_spr_con[slot],
             },
             |extra| {
                 // None if the line was fetched before the telemetry was armed.
                 let known = self.hd_extra.get(extra).copied();
-                let (addr, chr_tile_index) = known.unwrap_or((0, HD_CHR_RAM));
+                let (addr, chr_tile_index, content) = known.unwrap_or((0, HD_CHR_RAM, 0));
                 HdSlot {
                     attr: self.spr_extra_attr[extra],
                     x: self.spr_extra_x[extra],
                     chr_addr: known.map_or(HD_TILE_NONE, |_| addr & 0x1FF0),
                     offset_y: (addr & 7) as u8,
                     chr_tile_index,
+                    content,
                 }
             },
         )
@@ -6430,6 +6605,7 @@ impl Ppu {
                 offset_x: u8::try_from(off_x).unwrap_or(0),
                 offset_y: sprite.offset_y, // already flip-baked at fetch
                 chr_tile_index: sprite.chr_tile_index,
+                content: sprite.content,
                 color_mask: self.mask.bits() & 0xE1,
                 sprites: hd_sprite_list,
                 sprite_count: hd_sprite_n,
@@ -6438,25 +6614,32 @@ impl Ppu {
             // Fine-X picks which of the two shifter tiles this pixel shows +
             // the column within it (Mesen usePrev / OffsetX); fine-Y is the row.
             let pos = u16::from(self.x) + (p.x & 7);
-            let chr = if pos < 8 {
-                self.hd_bg_addr_cur
+            let (chr, chr_tile_index, content) = if pos < 8 {
+                (self.hd_bg_addr_cur, self.hd_bg_idx_cur, self.hd_bg_con_cur)
             } else {
-                self.hd_bg_addr_next
+                (
+                    self.hd_bg_addr_next,
+                    self.hd_bg_idx_next,
+                    self.hd_bg_con_next,
+                )
             };
             HdTileSource {
-                chr_addr: chr,
+                chr_addr: if chr == HD_TILE_NONE {
+                    chr
+                } else {
+                    chr & 0x1FF0
+                },
                 palette: p.bg_pal,
                 is_sprite: false,
                 flip_h: false,
                 flip_v: false,
                 palette_colors: self.hd_bg_palette_colors(p.bg_pal),
                 offset_x: u8::try_from(pos & 7).unwrap_or(0),
-                offset_y: u8::try_from((self.v >> 12) & 7).unwrap_or(0),
-                chr_tile_index: if pos < 8 {
-                    self.hd_bg_idx_cur
-                } else {
-                    self.hd_bg_idx_next
-                },
+                // The row that was fetched (v3.8.3). `v` has the next line's by the last
+                // pixel, and an MMC5 split takes its row from elsewhere.
+                offset_y: (chr & 7) as u8,
+                chr_tile_index,
+                content,
                 color_mask: self.mask.bits() & 0xE1,
                 sprites: hd_sprite_list,
                 sprite_count: hd_sprite_n,
@@ -6472,6 +6655,7 @@ impl Ppu {
                 offset_x: 0,
                 offset_y: 0,
                 chr_tile_index: HD_CHR_RAM,
+                content: 0,
                 palette_colors: 0,
                 color_mask: 0,
                 sprites: hd_sprite_list,
@@ -7462,6 +7646,7 @@ impl Ppu {
                 // CHR-ROM absolute tile index for the sprite, or the CHR-RAM
                 // sentinel (the common mappers share BG/sprite CHR banking).
                 self.hd_spr_idx[slot] = bus.chr_phys(addr_lo).map_or(HD_CHR_RAM, |o| o / 16);
+                self.hd_spr_con[slot] = self.hd_place(bus, addr_lo, self.hd_spr_idx[slot]);
             }
             // v2.3.2 "Lucid": the sprite's pattern ROW address (in-tile row
             // KEPT, unlike the `hd-pack` tile base above). Captured separately
@@ -7574,7 +7759,8 @@ impl Ppu {
             #[cfg(feature = "hd-pack")]
             if self.hd_armed {
                 let tile = bus.chr_phys(addr).map_or(HD_CHR_RAM, |o| o / 16);
-                self.hd_extra.push((addr, tile));
+                let content = self.hd_place(bus, addr, tile);
+                self.hd_extra.push((addr, tile, content));
             }
             #[cfg(feature = "debug-hooks")]
             {
@@ -7660,6 +7846,8 @@ impl Ppu {
                 self.odd_frame = !self.odd_frame;
                 self.frame_complete = true;
                 self.snapshot_ntsc_phase();
+                #[cfg(feature = "hd-pack")]
+                self.compact_hd_contents();
                 #[cfg(feature = "debug-hooks")]
                 self.finish_owner_frame();
             } else if self.extra_scanlines != 0 && self.scanline + 1 == self.region.prerender_line()
@@ -9361,7 +9549,7 @@ mod tests {
         p.hd_spr_addr = [0x0040; 8];
         p.hd_spr_idx = [4; 8];
         p.hd_bg_idx_cur = 2;
-        p.hd_extra.push((0x0050, 5));
+        p.hd_extra.push((0x0050, 5, 0));
         p.hd_tile_source[7].chr_addr = 0x0060;
         p.restore(&state).unwrap();
         let bg = [p.hd_bg_addr_latch, p.hd_bg_addr_cur, p.hd_bg_addr_next];
@@ -9369,7 +9557,7 @@ mod tests {
         assert_eq!(p.hd_spr_addr, [HD_TILE_NONE; 8]);
         assert_eq!(p.hd_spr_idx, [HD_CHR_RAM; 8]);
         assert_eq!(p.hd_bg_idx_cur, HD_CHR_RAM);
-        assert_eq!(p.hd_extra, [] as [(u16, u32); 0]);
+        assert_eq!(p.hd_extra, [] as [(u16, u32, u16); 0]);
         assert_eq!(p.hd_tile_source[7].chr_addr, 0x0060);
     }
 
@@ -9932,6 +10120,53 @@ mod tests {
             }
         }
         assert!(frames_seen >= 2);
+    }
+
+    /// v3.8.3: a loaded picture's indices are its own, and draw it again.
+    #[test]
+    fn a_loaded_picture_has_its_own_indices() {
+        let mut a = Ppu::new(PpuRegion::Ntsc);
+        for (i, px) in a.framebuffer.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *px = a.rgba_lut[i * 7 % 512];
+        }
+        let mut b = Ppu::new(PpuRegion::Ntsc);
+        b.index_framebuffer.fill(0x21);
+        b.restore(&a.snapshot()).unwrap();
+        b.index_the_picture();
+        for (index, px) in b
+            .index_framebuffer
+            .iter()
+            .zip(b.framebuffer.as_chunks::<4>().0)
+        {
+            assert_eq!(b.rgba_lut[usize::from(*index)], *px);
+        }
+        b.framebuffer[..4].copy_from_slice(&[1, 2, 3, 4]);
+        b.index_the_picture();
+        assert_eq!(b.index_framebuffer[0], 0x0F, "a colour of no palette");
+    }
+
+    /// v3.8.3: a long list of tiles is gone through, and what is shown keeps its bytes.
+    #[cfg(feature = "hd-pack")]
+    #[test]
+    fn a_long_list_of_tiles_is_cut_to_those_shown() {
+        let mut p = Ppu::new(PpuRegion::Ntsc);
+        let mut bytes = |n: u16| {
+            let mut tile = [0xAA; 16];
+            tile[..2].copy_from_slice(&n.to_le_bytes());
+            p.hd_contents.place(0, HD_CHR_RAM, || tile)
+        };
+        let places: alloc::vec::Vec<u16> = (0..45_000).map(&mut bytes).collect();
+        p.hd_tile_source[7].content = places[44_000];
+        p.hd_spr_con[3] = places[5];
+        p.compact_hd_contents();
+        assert!(
+            p.hd_tile_contents().len() <= 3,
+            "{}",
+            p.hd_tile_contents().len()
+        );
+        let named = |place: u16| p.hd_tile_contents()[usize::from(place)][..2].to_vec();
+        assert_eq!(named(p.hd_tile_source[7].content), 44_000u16.to_le_bytes());
+        assert_eq!(named(p.hd_spr_con[3]), 5u16.to_le_bytes());
     }
 
     #[test]

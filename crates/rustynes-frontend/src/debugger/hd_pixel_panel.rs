@@ -125,7 +125,7 @@ pub fn show(
                 return;
             }
 
-            let chr_peek = |addr: u16| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0);
+            let chr_peek = |addr: u32| chr.get(addr as usize).copied().unwrap_or(0);
             let Some(rep) = comp.inspect_pixel(
                 state.px,
                 state.py,

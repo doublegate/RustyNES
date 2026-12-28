@@ -2940,7 +2940,7 @@ impl App {
         // sources, so run-ahead doesn't flicker animated tiles; a live peek before the
         // first capture lands. v1.3.0 E1 — and the watched memory, of the same frame.
         let seen = &emu.hd_seen;
-        if seen.chr.len() == 0x2000 {
+        if seen.captured {
             // Whatever is captured is shown, so the inputs, 3.4 MB of them, need no
             // comparing: this runs under the emulator lock.
             shown.new |= core::mem::replace(&mut shown.taken, seen.taken) != seen.taken;
@@ -2948,7 +2948,7 @@ impl App {
                 return;
             }
             shown.frame = seen.frame;
-            *scroll = now;
+            *scroll = seen.scroll;
             chr.clone_from(&seen.chr);
             watched.clone_from(&seen.watched);
             tiles.clear();
@@ -3016,7 +3016,7 @@ impl App {
         comp.set_frame_number(shown.frame as u32);
         comp.set_frame_scroll(scroll.0, scroll.1);
         comp.composite(picture, tiles, watched, |addr| {
-            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+            chr.get(addr as usize).copied().unwrap_or(0)
         });
         Some(comp.dimensions())
     }
@@ -13330,7 +13330,7 @@ impl ApplicationHandler<AppEvent> for App {
                     if let Some(builder) = self.hd_pack_builder.as_mut() {
                         let chr = &self.present_chr_snapshot;
                         builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
-                            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+                            chr.get(addr as usize).copied().unwrap_or(0)
                         });
                     }
                     // v2.3.0 "Datum II" (perf) — the emulator lock is NOT taken here.
@@ -13744,7 +13744,7 @@ impl ApplicationHandler<AppEvent> for App {
                     if let Some(builder) = self.hd_pack_builder.as_mut() {
                         let chr = &self.present_chr_snapshot;
                         builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
-                            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+                            chr.get(addr as usize).copied().unwrap_or(0)
                         });
                     }
                     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
@@ -15477,7 +15477,7 @@ mod tests {
         if let Some(builder) = app.hd_pack_builder.as_mut() {
             let chr = &app.present_chr_snapshot;
             builder.observe(&app.present_staging, &app.present_hd_tiles, |addr| {
-                chr[usize::from(addr)]
+                chr[addr as usize]
             });
         }
         super::App::composite_hd_frame(
@@ -15550,7 +15550,9 @@ mod tests {
         let mut app = test_app(None);
         app.load_rom_at(&nestest_path(), 0);
         app.hd_pack_builder_start();
-        app.produce_one_frame();
+        for _ in 0..10 {
+            app.produce_one_frame();
+        }
         assert_eq!(hd_redraw(&mut app), None, "no pack");
         assert_eq!(app.present_hd_tiles.len(), 256 * 240);
         app.present_chr_snapshot[0] ^= 0xFF;
@@ -15648,7 +15650,7 @@ mod tests {
         assert_eq!(shown[0], app.present_staging[0]);
         // Without a frame's own capture the tiles are read here: the first redraw may
         // find another picture's, the next ones find the same.
-        app.emu.lock().hd_seen.chr.clear();
+        app.emu.lock().hd_seen.captured = false;
         hd_redraw(&mut app);
         let drawn = app.hd_shown.pictures;
         for _ in 0..3 {

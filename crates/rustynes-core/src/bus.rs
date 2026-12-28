@@ -3827,6 +3827,29 @@ impl SystemBus {
         }
     }
 
+    /// After a load: tell the HD records which background tiles wait in the shifters
+    /// (v3.8.3, `T-HDPACK-RESTORE-PREFETCH`; [`rustynes_ppu::Ppu::fetched_tiles`]).
+    #[cfg(feature = "hd-pack")]
+    pub(crate) fn name_the_fetched_tiles(&mut self) {
+        let Some(tiles) = self.ppu.fetched_tiles() else {
+            return;
+        };
+        let named = tiles.map(|(nt, table_and_row)| {
+            let addr = table_and_row | (u16::from(self.debug_peek_ppu(nt)) << 4);
+            let index = self.mapper.chr_phys(addr);
+            let bytes = core::array::from_fn(|i| {
+                self.mapper
+                    .ppu_peek((addr & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+            });
+            (
+                addr,
+                index.map_or(rustynes_ppu::HD_CHR_RAM, |o| o / 16),
+                bytes,
+            )
+        });
+        self.ppu.set_fetched_tiles(named);
+    }
+
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU
     /// is restored separately by [`crate::Nes::restore`].
     ///
@@ -4937,6 +4960,12 @@ impl PpuBus for PpuBusAdapter<'_> {
     }
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         self.mapper.chr_phys(addr & 0x1FFF)
+    }
+    fn peek_chr_tile(&mut self, base: u16) -> [u8; 16] {
+        core::array::from_fn(|i| {
+            self.mapper
+                .ppu_peek((base & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+        })
     }
     fn ppu_write(&mut self, addr: u16, value: u8) {
         self.mapper.ppu_write(addr & 0x1FFF, value);

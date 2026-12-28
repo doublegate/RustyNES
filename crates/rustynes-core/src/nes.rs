@@ -1738,6 +1738,14 @@ impl Nes {
         self.bus.hd_tile_source()
     }
 
+    /// v3.8.3 — the bytes of the tiles the records of [`Self::hd_tile_source`] name; see
+    /// [`rustynes_ppu::Ppu::hd_tile_contents`].
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn hd_tile_contents(&self) -> &[rustynes_ppu::HdTileBytes] {
+        self.bus.ppu().hd_tile_contents()
+    }
+
     /// v3.8.2 (S3.1) — turn the HD-pack telemetry behind
     /// [`Self::hd_tile_source`] off, or on again. It is ON in a new console, so
     /// a host that never calls this has what it always had.
@@ -3297,6 +3305,8 @@ impl Nes {
         applied?;
         #[cfg(feature = "debug-hooks")]
         self.forget_replaced_history();
+        #[cfg(feature = "hd-pack")]
+        self.bus.name_the_fetched_tiles();
         // Loading invalidates the rewind ring (the new state is unrelated
         // to what was buffered before).
         // A breakpoint is stepped past once, for the "continue" that follows its stop;
@@ -3304,6 +3314,10 @@ impl Nes {
         #[cfg(feature = "debug-hooks")]
         if clear_rewind {
             self.skip_breakpoint_at = None;
+        }
+        // Run-ahead and netplay load to run on at once, and pay for no picture.
+        if clear_rewind {
+            self.bus.ppu.index_the_picture();
         }
         if clear_rewind && let Some(r) = &mut self.rewind {
             r.clear();
@@ -3627,6 +3641,14 @@ impl Nes {
     /// Pop the most recent rewind entry and restore it. Returns `true` on
     /// success, `false` if the ring is empty (or rewind is disabled).
     pub fn rewind_step_back(&mut self) -> bool {
+        self.rewind_step_back_with(|_| {})
+    }
+
+    /// v3.8.3 — [`Self::rewind_step_back`], with `look` called on the console while it
+    /// stands at the end of the picture it leaves on the screen. That picture is the one
+    /// the restored state goes on to draw, so the console handed back is a frame earlier:
+    /// what belongs to the picture (scroll, watched memory) is only there to be read now.
+    pub fn rewind_step_back_with(&mut self, look: impl FnOnce(&mut Self)) -> bool {
         let Some(ring) = self.rewind.as_mut() else {
             return false;
         };
@@ -3667,6 +3689,7 @@ impl Nes {
         let saved_capture = self.rewind_capture_enabled;
         self.rewind_capture_enabled = false;
         self.run_frame();
+        look(self);
         let saved_ring = self.rewind.take();
         let re = self.restore(&bytes);
         self.rewind = saved_ring;

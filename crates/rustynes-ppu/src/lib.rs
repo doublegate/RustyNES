@@ -36,6 +36,8 @@ mod emphasis;
 mod emphasis_delta_table;
 #[cfg(feature = "ppu-fetch-trace")]
 pub mod fetch_trace;
+#[cfg(feature = "hd-pack")]
+mod hd_contents;
 mod palette;
 mod palette_decoder;
 mod palette_gen;
@@ -50,6 +52,8 @@ pub mod state_trace;
 
 pub use bus::{BgSplitState, ExAttribute, PpuBus};
 pub use composite_board::{BOARD_FIR_TAPS, BoardStage, COMPOSITE_SAMPLE_HZ, NTSC_SUBCARRIER_HZ};
+#[cfg(feature = "hd-pack")]
+pub use hd_contents::HdTileBytes;
 pub use palette::{
     NES_PALETTE, PpuPalette, build_rgba_lut, build_rgba_lut_from_base, nes_color_to_rgba,
     palette_color_to_rgba,

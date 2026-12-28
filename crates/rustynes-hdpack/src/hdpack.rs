@@ -1830,7 +1830,7 @@ pub struct HdCompositor {
     out: Vec<u8>,
     out_w: u32,
     out_h: u32,
-    /// The keys of each tile identity `(chr_addr, chr_tile_index,
+    /// The keys of each tile identity `(content, chr_tile_index,
     /// palette_colors)`, refreshed per frame. Avoids re-reading + re-hashing 16
     /// CHR bytes for repeated tiles. v3.8.2: the tile index is part of it, or
     /// two CHR-ROM banks shown at one address in one frame shared the keys of
@@ -1948,16 +1948,17 @@ impl HdCompositor {
     /// `framebuffer` is the NES RGBA8 image (256x240x4). `tile_source` is the
     /// PPU's per-pixel [`HdTileSource`] telemetry (256x240). `watched` is the
     /// per-frame snapshot of the watched memory addresses (captured under the emu
-    /// lock at produce time). `chr_peek(addr)` returns the CHR byte at a PPU
-    /// pattern-space address — used to hash a tile's 16 CHR bytes for the
-    /// replacement lookup. Returns the upscaled RGBA8 buffer.
+    /// lock at produce time). `chr_peek(at)` returns byte `at` of the
+    /// tiles the records name, 16 a tile, in the order of
+    /// `rustynes_ppu::Ppu::hd_tile_contents` — used to hash a tile's 16 CHR bytes
+    /// for the replacement lookup. Returns the upscaled RGBA8 buffer.
     #[allow(clippy::too_many_lines)] // upscale + under-bgs + per-pixel tiles + over-bgs.
     pub fn composite(
         &mut self,
         framebuffer: &[u8],
         tile_source: &[HdTileSource],
         watched: &WatchedMemory,
-        mut chr_peek: impl FnMut(u16) -> u8,
+        mut chr_peek: impl FnMut(u32) -> u8,
     ) -> &[u8] {
         debug_assert_eq!(framebuffer.len(), (NES_W * NES_H * 4) as usize);
         debug_assert_eq!(tile_source.len(), (NES_W * NES_H) as usize);
@@ -2059,30 +2060,19 @@ impl HdCompositor {
                 }
             )
         });
-        // Read through the banks of the frame's end, like the content key of a
-        // CHR-RAM tile ([`tile_keys`]): `chr_peek` knows no others.
         // The last frame's list, filled again.
         let mut content_hashes = core::mem::take(&mut self.content_hashes);
         content_hashes.clear();
         if needs_content {
-            // v3.8.2 (S3.9) — each address once a picture, not once a pixel. There are
-            // 512 tile addresses in pattern space.
-            let mut known = [None; 512];
+            // Each tile once a picture, not once a pixel.
+            let mut known = std::collections::HashMap::new();
             content_hashes.extend(tile_source.iter().map(|rec| {
                 if rec.chr_addr == HD_TILE_NONE {
                     return 0;
                 }
-                let mut hash = || {
-                    let mut td = [0u8; 16];
-                    for (j, b) in (0..).zip(&mut td) {
-                        *b = chr_peek(rec.chr_addr.wrapping_add(j));
-                    }
-                    calculate_hash(&td)
-                };
-                match known.get_mut(usize::from(rec.chr_addr >> 4)) {
-                    Some(slot) if rec.chr_addr.is_multiple_of(16) => *slot.get_or_insert_with(hash),
-                    _ => hash(),
-                }
+                *known
+                    .entry(rec.content)
+                    .or_insert_with(|| calculate_hash(&tile_bytes(*rec, &mut chr_peek)))
             }));
         }
         // v3.8.2 (S3.9) — the last pixel's tile and its rules. A tile spans up to eight
@@ -2097,7 +2087,7 @@ impl HdCompositor {
                     continue;
                 }
                 // Tile identity (incl. palette) -> (exact, wildcard) keys, cached.
-                let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
+                let cache_key = (rec.content, rec.chr_tile_index, rec.palette_colors);
                 let rules = match last {
                     Some((key, rules)) if key == cache_key => rules,
                     _ => {
@@ -2221,7 +2211,7 @@ impl HdCompositor {
         content_hashes: &[u32],
         watched: &WatchedMemory,
         frame: u32,
-        chr_peek: &mut impl FnMut(u16) -> u8,
+        chr_peek: &mut impl FnMut(u32) -> u8,
     ) {
         let scale = self.pack.scale as usize;
         let out_w = self.out_w as usize;
@@ -2230,16 +2220,17 @@ impl HdCompositor {
         let ov_top = self.ov_top as usize;
         let crop_w = self.crop_w as usize;
         let crop_h = self.crop_h as usize;
-        // Few additions; clone to a local so the loop body can borrow self.out /
-        // self.hash_cache / self.pack disjointly.
-        let additions = self.pack.additions.clone();
+        // Taken out for the loop, which borrows self.out / self.hash_cache /
+        // self.pack beside them.
+        let additions = core::mem::take(&mut self.pack.additions);
+        let mut matched = HashMap::new();
         for y in ov_top..ov_top + crop_h {
             for x in ov_left..ov_left + crop_w {
                 let rec = tile_source[y * NES_W as usize + x];
                 if rec.chr_addr == HD_TILE_NONE {
                     continue;
                 }
-                let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
+                let cache_key = (rec.content, rec.chr_tile_index, rec.palette_colors);
                 let (exact, wild) = if let Some(&kw) = self.hash_cache.get(&cache_key) {
                     kw
                 } else {
@@ -2247,15 +2238,14 @@ impl HdCompositor {
                     self.hash_cache.insert(cache_key, kw);
                     kw
                 };
-                for add in &additions {
-                    let matched = if add.ignore_palette {
-                        wild == add.orig_key
-                    } else {
-                        exact == add.orig_key
+                // v3.8.3: looked for once a tile and picture, not once a pixel.
+                let of_this = matched.entry(cache_key).or_insert_with(|| {
+                    let of_this = |add: &&HdAddition| {
+                        add.orig_key == if add.ignore_palette { wild } else { exact }
                     };
-                    if !matched {
-                        continue;
-                    }
+                    additions.iter().filter(of_this).collect::<Vec<_>>()
+                });
+                for add in of_this.iter().copied() {
                     // Target (mirror-adjusted), bounds-checked to the crop window.
                     let tx = x as i32
                         + if rec.flip_h {
@@ -2338,6 +2328,8 @@ impl HdCompositor {
                 }
             }
         }
+        drop(matched);
+        self.pack.additions = additions;
     }
 
     /// v1.5.0 "Lens" Workstream A4 — per-pixel HD-pack composition trace.
@@ -2358,7 +2350,7 @@ impl HdCompositor {
         framebuffer: &[u8],
         tile_source: &[HdTileSource],
         watched: &WatchedMemory,
-        mut chr_peek: impl FnMut(u16) -> u8,
+        mut chr_peek: impl FnMut(u32) -> u8,
     ) -> Option<PixelInspection> {
         if px >= NES_W || py >= NES_H {
             return None;
@@ -2762,12 +2754,18 @@ fn chr_ram_key(palette_colors: u32, tile_data: &[u8; 16]) -> u32 {
     calculate_hash(&buf)
 }
 
+/// The tile's 16 bytes as the PPU fetched them: [`HdTileSource::content`]'s of the list the
+/// host captured with the records, which `chr_peek` reads as one run of bytes.
+fn tile_bytes(rec: HdTileSource, chr_peek: &mut impl FnMut(u32) -> u8) -> [u8; 16] {
+    core::array::from_fn(|i| chr_peek(u32::from(rec.content) * 16 + u32::try_from(i).unwrap_or(0)))
+}
+
 /// The live tile's `(exact_key, default_key)` for the two-stage lookup: the
 /// exact key uses the pixel's actual palette, the default key uses the
 /// `0xFFFFFFFF` palette wildcard (matching pack tiles flagged `defaultTile`).
 /// Reads the raw, *unflipped* CHR bytes (flips are applied later by the
 /// renderer, so a flipped sprite keys to the same tile dump).
-fn tile_keys(rec: HdTileSource, chr_peek: &mut impl FnMut(u16) -> u8) -> (u32, u32) {
+fn tile_keys(rec: HdTileSource, chr_peek: &mut impl FnMut(u32) -> u8) -> (u32, u32) {
     // CHR-ROM tiles are keyed by their absolute tile index (Mesen `TileIndex ^
     // PaletteColors`), not by content — the pack stores the index, not 16 bytes.
     if rec.chr_tile_index != HD_CHR_RAM {
@@ -2776,11 +2774,7 @@ fn tile_keys(rec: HdTileSource, chr_peek: &mut impl FnMut(u16) -> u8) -> (u32, u
             chr_rom_key(rec.chr_tile_index, 0xFFFF_FFFF),
         );
     }
-    let base = rec.chr_addr & 0x1FF0;
-    let mut bytes = [0u8; 16];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = chr_peek(base + u16::try_from(i).unwrap_or(0));
-    }
+    let bytes = tile_bytes(rec, chr_peek);
     (
         chr_ram_key(rec.palette_colors, &bytes),
         chr_ram_key(0xFFFF_FFFF, &bytes),
@@ -3217,7 +3211,7 @@ mod tests {
             chr_tile_index: 42,
             ..HdTileSource::default()
         };
-        let mut peek = |_a: u16| panic!("CHR-ROM must not read CHR content");
+        let mut peek = |_a: u32| panic!("CHR-ROM must not read CHR content");
         let (exact, wild) = tile_keys(rec, &mut peek);
         assert_eq!(exact, chr_rom_key(42, 0x0F16_2736));
         assert_eq!(wild, chr_rom_key(42, 0xFFFF_FFFF));
@@ -3865,6 +3859,7 @@ mod tests {
             offset_x: 0,
             offset_y: 0,
             chr_tile_index: HD_CHR_RAM,
+            content: chr_addr >> 4,
             color_mask: 0,
             sprites: [rustynes_ppu::HdSprite::default(); 4],
             sprite_count: 0,
@@ -3952,6 +3947,8 @@ mod tests {
         let (fb, ts) = rom_tile_scene(&[(0, 0xA), (8, 0xC)]);
         let watched = WatchedMemory::new();
         for (byte, held) in [(0, true), (1, false)] {
+            comp.composite(&fb, &ts, &watched, |_| byte);
+            // The second picture has them too (v3.8.3).
             let out = comp.composite(&fb, &ts, &watched, |_| byte);
             let or_black = |color| if held { color } else { [0; 4] };
             assert_eq!(pixel(out, 0), or_black(RED), "the tile, {byte}");
@@ -3972,6 +3969,7 @@ mod tests {
                 HdTileSource {
                     chr_addr: u16::try_from(tile * 16).unwrap(),
                     chr_tile_index: u32::try_from(tile).unwrap(),
+                    content: u16::try_from(tile).unwrap(),
                     offset_x: i.to_le_bytes()[0] % 8,
                     offset_y: (i / 256).to_le_bytes()[0] % 8,
                     ..HdTileSource::default()
@@ -4024,7 +4022,7 @@ mod tests {
         let chr: Vec<u8> = (0..0x2000_u16).map(|a| a.to_le_bytes()[0]).collect();
         let chr = std::hint::black_box(chr);
         for _ in 0..pictures {
-            let peek = |a: u16| chr.get(usize::from(a & 0x1FFF)).copied().unwrap_or(0);
+            let peek = |a: u32| chr.get(a as usize).copied().unwrap_or(0);
             std::hint::black_box(comp.composite(&fb, &ts, &WatchedMemory::new(), peek));
         }
     }
@@ -4323,7 +4321,7 @@ mod tests {
             palette_colors: palette,
             ..HdTileSource::default()
         };
-        let mut chr_peek = |a: u16| chr[usize::from(a & 0x0F)];
+        let mut chr_peek = |a: u32| chr[a as usize];
         let (runtime_key, _) = tile_keys(rec, &mut chr_peek);
         assert_eq!(loader_key, runtime_key);
     }
@@ -4379,9 +4377,8 @@ mod tests {
         };
         let mut comp = HdCompositor::new(pack);
 
-        // The top-left cell shows the tile at CHR base 0x0040 (a non-zero address,
-        // so the `& 0x1FF0` masking + `chr_peek` offset are exercised, not a
-        // degenerate 0x0000 case). A `let` (not a `const` item) keeps clippy's
+        // The top-left cell shows tile 4 of the list (not 0, so the offset is
+        // exercised). A `let` (not a `const` item) keeps clippy's
         // `items_after_statements` happy now that statements precede it.
         let base: u16 = 0x0040;
         let (fb, ts) = one_tile_scene(base);
@@ -4389,7 +4386,7 @@ mod tests {
         // A CHR snapshot that holds `chr_bytes` exactly at [base..base+16].
         let mut chr = vec![0u8; 0x2000];
         chr[base as usize..base as usize + 16].copy_from_slice(&chr_bytes);
-        let peek = |addr: u16| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0);
+        let peek = |at: u32| chr.get(at as usize).copied().unwrap_or(0);
 
         // Matching CHR -> the rule substitutes (top-left pixel becomes red).
         let out = comp.composite(&fb, &ts, &WatchedMemory::new(), peek);
@@ -4403,7 +4400,7 @@ mod tests {
         // rule key, so the cell falls through to the (black) original.
         let chr2 = vec![0u8; 0x2000];
         // (chr2 already all-zero -> a different CRC than `key`.)
-        let peek2 = |addr: u16| chr2.get((addr & 0x1FFF) as usize).copied().unwrap_or(0);
+        let peek2 = |at: u32| chr2.get(at as usize).copied().unwrap_or(0);
         let out = comp.composite(&fb, &ts, &WatchedMemory::new(), peek2);
         assert_eq!(
             &out[0..4],

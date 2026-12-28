@@ -3617,11 +3617,6 @@ fn composite_hd_locked(g: &mut Inner) -> Vec<u8> {
     // Does nothing when the call sites did their work; it is here because the
     // compositor indexes the records, and an unarmed console has none.
     sync_hd_telemetry(g);
-    // Snapshot the per-pixel tile source, the CHR (0x0000..0x2000), and the frame.
-    let mut chr = [0u8; 0x2000];
-    for (addr, slot) in (0u16..0x2000).zip(chr.iter_mut()) {
-        *slot = g.nes.peek_ppu(addr);
-    }
     // Snapshot the pack's watched memory (PPU bus or CPU bus per the tag bit).
     let watched_addrs = g
         .hd_pack
@@ -3644,8 +3639,9 @@ fn composite_hd_locked(g: &mut Inner) -> Vec<u8> {
     injected_frame_fault();
     let hd_tiles = g.nes.hd_tile_source();
     let framebuffer = g.nes.framebuffer();
-    comp.composite(framebuffer, hd_tiles, &watched, |addr| {
-        chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
+    let contents = g.nes.hd_tile_contents().as_flattened();
+    comp.composite(framebuffer, hd_tiles, &watched, |at| {
+        contents.get(at as usize).copied().unwrap_or(0)
     })
     .to_vec()
 }

@@ -831,9 +831,14 @@ pub(crate) fn without_breakpoints<R>(nes: &mut Nes, replay: impl FnOnce(&mut Nes
 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
 #[derive(Debug, Default)]
 pub struct HdSeen {
-    /// The CHR pattern space, `$0000`-`$1FFF`; empty if no frame was captured, and then
-    /// the rest means nothing.
+    /// Whether a frame was captured; if not, the rest means nothing.
+    pub captured: bool,
+    /// The bytes of the tiles the pixel records name, 16 a tile
+    /// ([`Nes::hd_tile_contents`]).
     pub chr: Vec<u8>,
+    /// Where the background was scrolled to ([`Nes::hd_bg_scroll`]). Read from the console
+    /// after a rollback or a step back, it was another frame's (v3.8.3).
+    pub scroll: (i32, i32),
     /// The memory the pack's conditions watch ([`EmuCore::hd_watched`]).
     pub watched: crate::hdpack::WatchedMemory,
     /// The frame's number.
@@ -1427,6 +1432,7 @@ impl EmuCore {
     pub fn set_hd_capture(&mut self, wanted: bool) {
         self.hd_capture = wanted;
         if !wanted {
+            self.hd_seen.captured = false;
             self.hd_seen.chr.clear();
         }
         if let Some(nes) = self.nes.as_mut() {
@@ -2306,11 +2312,9 @@ impl EmuCore {
         })
     }
 
-    /// v1.8.9 — snapshot the 8 KiB CHR pattern space from the VISIBLE frame at
-    /// produce time, so the HD-pack composite hashes tiles against the same frame
-    /// it presents (`present_fb`). Without this, run-ahead rolls `nes` back after
-    /// the visible frame is harvested and a present-time CHR peek would be stale,
-    /// flickering animated HD tiles. No-op unless a pack is loaded (`hd_capture`).
+    /// v1.8.9 — what an HD pack needs beside the picture, taken from the VISIBLE frame as
+    /// it is made: run-ahead rolls `nes` back afterwards, and read at present time the
+    /// tiles flickered. No-op unless a pack is loaded (`hd_capture`).
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     pub(crate) fn capture_hd(seen: &mut HdSeen, watched: &[u32], capture: bool, nes: &mut Nes) {
         if !capture {
@@ -2318,22 +2322,23 @@ impl EmuCore {
         }
         Self::peek_chr(&mut seen.chr, nes);
         Self::peek_watched(watched, &mut seen.watched, nes);
+        seen.scroll = nes.hd_bg_scroll();
+        seen.captured = true;
         seen.frame = nes.frame();
         seen.taken += 1;
     }
 
-    /// Read the 8 KiB CHR pattern space, free of side effects; whether it was not what
+    /// Copy the bytes of the tiles the pixel records name; whether they were not what
     /// `chr` held.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    pub(crate) fn peek_chr(chr: &mut Vec<u8>, nes: &mut Nes) -> bool {
-        let mut new = chr.len() != 0x2000;
-        chr.resize(0x2000, 0);
-        for (addr, slot) in (0u16..0x2000).zip(chr.iter_mut()) {
-            let byte = nes.peek_ppu(addr);
-            new |= *slot != byte;
-            *slot = byte;
+    pub(crate) fn peek_chr(chr: &mut Vec<u8>, nes: &Nes) -> bool {
+        let tiles = nes.hd_tile_contents().as_flattened();
+        if chr == tiles {
+            return false;
         }
-        new
+        chr.clear();
+        chr.extend_from_slice(tiles);
+        true
     }
 
     /// Read a pack's watched addresses (Mesen's `WatchedAddressValues`). Bit 31
@@ -2670,17 +2675,22 @@ impl EmuCore {
             // and `Movie::verify` would report `Mismatch` on an honest
             // recording. Drop the attestation instead: "not attested" is the
             // truthful outcome. (Review catch on PR #356.)
-            if nes.rewind_step_back() {
+            // v3.8.3 — an HD pack goes by the picture that is shown, and that is the one
+            // the console draws from the state it is put back to. So it is looked at while
+            // the console stands at that picture's end.
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            let stepped = nes.rewind_step_back_with(|nes| {
+                Self::capture_hd(&mut self.hd_seen, &self.hd_watched, self.hd_capture, nes);
+            });
+            #[cfg(not(all(feature = "hd-pack", not(target_arch = "wasm32"))))]
+            let stepped = nes.rewind_step_back();
+            if stepped {
                 self.movie.invalidate_attestation();
                 // v3.8.2 — a frame a breakpoint split is left behind. (With nothing
                 // to step back to, the machine is still in it.)
                 self.split_frame = None;
                 #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
                 self.av_split_audio.clear();
-                // v3.8.2 — an HD pack's tiles and conditions go by the machine
-                // stepped back to, not by the last frame played.
-                #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                Self::capture_hd(&mut self.hd_seen, &self.hd_watched, self.hd_capture, nes);
                 // v2.9.9 (NF-13) — and the history viewer's timeline, whose
                 // input log no longer describes the machine's past.
                 self.history.clear();
@@ -4708,8 +4718,9 @@ pub(crate) mod tests {
                 shown(0, 20 + ahead)
             );
         }
-        // Loading the pack captures at once, and a rewound picture goes by the
-        // machine it was made from, not by the last frame played.
+        // Loading the pack captures at once, and a rewound picture goes by its own
+        // moment, as a played one does: the console is back at the frame's start by then
+        // (v3.8.3; v3.8.2 read the console).
         let mut core = EmuCore::new();
         let mut nes = Nes::from_rom(&rom).unwrap();
         nes.enable_rewind();
@@ -4725,7 +4736,7 @@ pub(crate) mod tests {
         for _ in 0..5 {
             core.produce_one_frame(&rewind, &mut no_sinks());
             let now = core.nes.as_mut().unwrap().cpu_bus_peek(0x10);
-            assert_eq!(core.hd_seen.watched.get(0x10), now, "rewound");
+            assert_eq!(core.hd_seen.watched.get(0x10), now + 1, "rewound");
         }
         assert!(core.hd_seen.watched.get(0x10) < played);
         core.drop_hd_pack();

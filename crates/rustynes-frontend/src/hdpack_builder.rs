@@ -173,7 +173,7 @@ impl HdPackBuilder {
     /// Observe one presented frame. `framebuffer` is the stock 256x240 RGBA8 NES
     /// image (NOT the HD-composited output — we want the native pixels). `tiles`
     /// is the per-pixel [`HdTileSource`] telemetry (parallel to `framebuffer`),
-    /// and `chr_peek` reads a CHR byte from the per-frame `$0000..=$1FFF` snapshot
+    /// and `chr_peek` reads a byte of the tiles they name, 16 a tile
     /// (exactly the closure [`crate::hdpack::HdCompositor::composite`] is fed).
     ///
     /// Every pixel that shows a tile gives the texel of that tile it samples, so a
@@ -185,7 +185,7 @@ impl HdPackBuilder {
         &mut self,
         framebuffer: &[u8],
         tiles: &[HdTileSource],
-        mut chr_peek: impl FnMut(u16) -> u8,
+        mut chr_peek: impl FnMut(u32) -> u8,
     ) {
         // Guard against a short/missing buffer (e.g. a black no-ROM frame).
         let want = NES_W as usize * NES_H as usize;
@@ -221,11 +221,11 @@ impl HdPackBuilder {
     }
 
     /// The captured tile `rec` shows, a new one if it was not seen before.
-    fn slot_for(&mut self, rec: &HdTileSource, chr_peek: &mut impl FnMut(u16) -> u8) -> usize {
+    fn slot_for(&mut self, rec: &HdTileSource, chr_peek: &mut impl FnMut(u32) -> u8) -> usize {
         let id = if rec.chr_tile_index == HD_CHR_RAM {
-            let base = rec.chr_addr & 0x1FF0;
+            let base = u32::from(rec.content) * 16;
             TileId::Ram(core::array::from_fn(|i| {
-                chr_peek(base + u16::try_from(i).unwrap_or(0))
+                chr_peek(base + u32::try_from(i).unwrap_or(0))
             }))
         } else {
             TileId::Rom(rec.chr_tile_index)
@@ -393,6 +393,7 @@ mod tests {
                     let px = (cy * TILE + ty) * NES_W as usize + (cx * TILE + tx);
                     fb[px * 4..px * 4 + 4].copy_from_slice(&colour);
                     ts[px].chr_addr = chr;
+                    ts[px].content = chr >> 4;
                     ts[px].chr_tile_index = HD_CHR_RAM;
                     ts[px].offset_x = u8::try_from(tx).unwrap();
                     ts[px].offset_y = u8::try_from(ty).unwrap();
@@ -404,7 +405,7 @@ mod tests {
 
     /// CHR peek where each 16-byte tile slot holds bytes derived from its index,
     /// so two different `chr_addr`s are different tiles.
-    fn chr_for(addr: u16) -> u8 {
+    fn chr_for(addr: u32) -> u8 {
         let tile = ((addr >> 4) & 0xFF) as u8;
         let byte = (addr & 0xF) as u8;
         tile.wrapping_mul(31).wrapping_add(byte)

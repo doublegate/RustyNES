@@ -20,8 +20,8 @@ mod common;
 use std::path::PathBuf;
 
 use common::{Scene, sprite_rom};
-use rustynes_core::Nes;
-use rustynes_core::rustynes_ppu::{HD_TILE_NONE, HdTileSource};
+use rustynes_core::rustynes_ppu::{HD_TILE_NONE, HdTileBytes, HdTileSource};
+use rustynes_core::{Buttons, Nes};
 
 const FRAMES: usize = 60;
 
@@ -45,7 +45,11 @@ fn crowded() -> Vec<u8> {
 
 /// `(ROM, sprite limit disabled, hash)`: the buffer after each of the first
 /// [`FRAMES`] frames that draw, folded into one FNV-1a value, measured at `bec6e221`
-/// (v3.8.1 plus its closing documents), where the telemetry always ran.
+/// (v3.8.1 plus its closing documents), where the telemetry always ran. All moved in
+/// v3.8.3, by the row (`offset_y`) of a background pixel alone: it is the one that was
+/// fetched, which in the last column was a row too far, and wherever a program writes the
+/// scroll in mid-line, as `scanline.nes` does. With the last column's row put back, the
+/// other six are what they were.
 const PINNED: &[(&str, bool, u64)] = &[
     ("ghost/ghost_demo.nes", false, 0x074b_c769_9819_2ba9),
     (
@@ -61,12 +65,12 @@ const PINNED: &[(&str, bool, u64)] = &[
     (
         "nes-test-roms/scanline/scanline.nes",
         false,
-        0x14ed_4881_7370_0b05,
+        0x73e3_eb56_36aa_6b5d,
     ),
     (
         "holy_mapperel/M9_P128K_C64K.nes",
         false,
-        0x546e_69e7_e263_82ec,
+        0xbc22_3678_fb9d_15bf,
     ),
     (CROWDED, false, 0x3f34_bc21_5bae_7b9f),
     // Moved by v3.8.2 S4.5 and nothing else here did: the sprites past the eighth
@@ -90,6 +94,20 @@ fn fold(mut h: u64, bytes: &[u8]) -> u64 {
         h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
     }
     h
+}
+
+/// The records with the bytes they name in place of where those are, which is each
+/// console's own affair.
+fn resolved(nes: &Nes) -> Vec<(HdTileSource, HdTileBytes)> {
+    let tiles = nes.hd_tile_contents();
+    let named = |rec: &HdTileSource| {
+        let bytes = match rec.chr_addr {
+            HD_TILE_NONE => HdTileBytes::default(),
+            _ => tiles[usize::from(rec.content)],
+        };
+        (HdTileSource { content: 0, ..*rec }, bytes)
+    };
+    nes.hd_tile_source().iter().map(named).collect()
 }
 
 /// Every field of every record, so no part of one can change unseen.
@@ -209,9 +227,9 @@ fn arming_mid_game_is_blank_then_whole() {
         for frame in 0..5 {
             always.run_frame();
             late.run_frame();
-            let (want, got) = (always.hd_tile_source(), late.hd_tile_source());
-            for (i, (w, g)) in want.iter().zip(got).enumerate() {
-                let undrawn = frame == 0 && i < 32 && g.chr_addr == HD_TILE_NONE;
+            let (want, got) = (resolved(&always), resolved(&late));
+            for (i, (w, g)) in want.iter().zip(&got).enumerate() {
+                let undrawn = frame == 0 && i < 32 && g.0.chr_addr == HD_TILE_NONE;
                 assert!(w == g || undrawn, "{rom}: frame {frame}, pixel {i}: {g:?}");
             }
         }
@@ -270,28 +288,79 @@ fn the_setting_survives_a_power_cycle_and_a_restore() {
     assert!(!nes.hd_tile_telemetry() && nes.hd_tile_source().is_empty());
 }
 
-/// `T-HDPACK-RESTORE-PREFETCH`: no save state holds the tile identities, so the
-/// background tiles fetched ahead of a restore have none: at most the first two of
-/// the top line, in the one picture after it.
+/// `T-HDPACK-RESTORE-PREFETCH` (v3.8.3): no save state holds the tile identities, and the
+/// background tiles fetched ahead of a restore are named again from the scroll. A state is
+/// taken at every instruction from the end of the line before the picture to the end of
+/// its first line.
 #[test]
-fn a_restored_picture_lacks_only_its_prefetched_tiles() {
-    let mut lacking = 0;
+fn a_restored_picture_has_its_prefetched_tiles() {
     for (rom, _, _) in PINNED {
         let mut nes = load(rom);
         for _ in 0..FRAMES {
             nes.run_frame();
         }
-        let state = nes.snapshot();
-        nes.run_frame();
-        let whole = nes.hd_tile_source().to_vec();
-        nes.restore(&state).expect("its own state");
-        nes.run_frame();
-        let shown = nes.hd_tile_source();
-        let differ: Vec<usize> = (0..whole.len()).filter(|&i| shown[i] != whole[i]).collect();
-        assert!(differ.iter().all(|&i| i < 16), "{rom}: {differ:?}");
-        lacking += differ.len();
+        check_prefetched(&mut nes, rom);
     }
-    assert!(lacking > 0, "the limit is met by one of them");
+    // The demo's camera, over the seam between its two screens.
+    let mut nes = load("ghost/ghost_demo.nes");
+    let mut scrolls = std::collections::BTreeSet::new();
+    while scrolls.len() < 24 {
+        nes.set_buttons(0, Buttons::RIGHT);
+        nes.run_frame();
+        let (x, _) = nes.hd_bg_scroll();
+        if (232..264).contains(&x) && scrolls.insert(x) {
+            // The top row of the two screens in tiles of its own each.
+            for column in 0..32 {
+                nes.debug_poke_ppu(0x2000 + column, 2);
+                nes.debug_poke_ppu(0x2400 + column, 4);
+            }
+            check_prefetched(&mut nes, "the seam");
+        }
+    }
+}
+
+fn check_prefetched(nes: &mut Nes, rom: &str) {
+    // To the last line of the next frame's vertical blank, then on by instructions.
+    while nes.bus().ppu().scanline() != 261 {
+        nes.step_instruction();
+    }
+    let mut states = Vec::new();
+    while nes.bus().ppu().scanline() != 1 {
+        if nes.bus().ppu().dot() <= 240
+            || nes.bus().ppu().scanline() == 261 && nes.bus().ppu().dot() > 336
+        {
+            states.push(nes.snapshot());
+        }
+        nes.step_instruction();
+    }
+    while nes.bus().ppu().scanline() != 240 {
+        nes.step_instruction();
+    }
+    let whole = nes.hd_tile_source().to_vec();
+    assert!(states.len() > 10, "{rom}: {}", states.len());
+    let first = states.len();
+    for (n, state) in states.iter().enumerate() {
+        nes.restore(state).expect("its own state");
+        // What the state had already drawn is still there from before; blank it.
+        nes.set_hd_tile_telemetry(false);
+        nes.set_hd_tile_telemetry(true);
+        nes.restore(state).expect("its own state");
+        let drawn = match nes.bus().ppu() {
+            p if p.scanline() == 0 => usize::from(p.dot()),
+            _ => 0,
+        };
+        while nes.bus().ppu().scanline() != 240 {
+            nes.step_instruction();
+        }
+        let shown = nes.hd_tile_source();
+        let wrong: Vec<usize> = (drawn..whole.len())
+            .filter(|&i| shown[i] != whole[i] && !(i < 256 && whole[i].is_sprite))
+            .collect();
+        assert_eq!(
+            wrong, [0usize; 0],
+            "{rom}: state {n} of {first}, drawn {drawn}"
+        );
+    }
 }
 
 /// Turned on inside a picture, by a debugger that stepped into it: the next
@@ -319,7 +388,7 @@ fn arming_inside_a_picture_leaves_its_top_blank() {
     assert!(top.iter().all(|t| t.chr_addr == HD_TILE_NONE));
     always.run_frame();
     late.run_frame();
-    assert_eq!(always.hd_tile_source(), late.hd_tile_source());
+    assert_eq!(resolved(&always), resolved(&late));
 }
 
 /// A sprite past the eighth on its line, shown with the sprite limit off, has the
@@ -355,14 +424,12 @@ fn a_ninth_sprite_reports_its_own_tile() {
             };
             let (alone, ninth) = (scene(0), scene(8));
             let mut shown = 0;
+            let (want, got) = (resolved(&alone), resolved(&ninth));
             for y in 101..117 {
                 for x in X..X + 8 {
-                    let (want, got) = (
-                        &alone.hd_tile_source()[y * 256 + x],
-                        &ninth.hd_tile_source()[y * 256 + x],
-                    );
+                    let (want, got) = (&want[y * 256 + x], &got[y * 256 + x]);
                     assert_eq!(got, want, "{ctrl:#x}, {tile}, {attr:#x}: {x},{y}");
-                    shown += u32::from(got.is_sprite);
+                    shown += u32::from(got.0.is_sprite);
                 }
             }
             assert!(shown >= 8, "{ctrl:#x}, {tile}, {attr:#x}: {shown} pixels");
