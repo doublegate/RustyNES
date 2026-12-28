@@ -76,9 +76,10 @@ Each release section opens with a theme in its heading, and the longest ones wit
   looked for the answer in the wrong place, where an untouched 0 means "passed". The answers
   are read from the screen now: 37 of the 41 are really passes, one compares colours
   with its author's own console, and three are failures that every release from v1.0.0 to v3.8.2
-  listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`).
+  listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`). A fourth
+  program, `read_joy3/thorough_test`, says "Failed" too; we compared its picture and never read it.
   **What it means for you:** no game changed, better or worse; only what we say about the emulator
-  did. The three concern a rare moment: a game reads the controller or the picture memory in the
+  did. The four concern a rare moment: a game reads the controller or the picture memory in the
   same instant in which the console fetches a piece of sampled sound. A real console can then
   read a wrong value too, but RustyNES does so in one position too many, or reads another one. The fault is ticket
   `T-DMC-DMA-READ-ALIGNMENT`; the full account is in `docs/STATUS.md`.

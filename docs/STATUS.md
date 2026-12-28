@@ -1906,7 +1906,14 @@ whatever `$6000` held. A ROM that never writes there leaves 0, and 0 means "pass
 - **Since when.** The tests and the claim are in the first release of this engine, v1.0.0, and in
   every release up to v3.8.2; the two in `f2_accuracy_audit.rs` came with v1.7.0 and the one in
   `sprite_limit.rs` with v3.1.0. Whether the three ROMs failed in every one of those releases was
-  not measured.
+  not measured. A fourth ROM did, see the next point.
+- **One more failure, pinned as a picture.** `read_joy3/thorough_test` puts the same collision at
+  every possible point of a careful controller routine. It prints `Failed`, and its test compared
+  the hash of that screen, unchanged since v1.0.0, without reading it. Same ticket; the test
+  reads the verdict now.
+- **Nothing else is hidden this way.** All 361 committed ROMs were run and their screens searched
+  for a verdict. Twelve show a failure: two of the ROMs above, three that test the other MMC3
+  revision, and seven of the PAL suite run as NTSC, which their own test does not do.
 - **Twice before.** The same mistake was found in `pal_apu_tests` (v2.1.5) and in
   `blargg_apu_2005` (v2.6.2), and corrected there only.
 - **What was not affected.** The suites that do report at `$6000` (`instr_test_v5`, `apu_test`,
