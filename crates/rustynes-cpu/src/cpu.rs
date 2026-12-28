@@ -439,6 +439,18 @@ impl Cpu {
         self.armed_irq = false;
         self.nmi_first_tick = u8::MAX;
         self.irq_first_tick = u8::MAX;
+        // What was latched before Reset is dropped too (v3.8.3): these are what
+        // `step` goes by, and an interrupt taken before the first instruction of the
+        // reset handler ran the old game's handler. I is set, so no IRQ is sampled
+        // until that instruction. The NMI pin's last level stays: a Famicom's PPU runs
+        // on, and a line that was low before is not a new edge.
+        self.irq_sample_i_flag = true;
+        self.skip_irq_sample = false;
+        self.skip_irq_sample_q = false;
+        self.mc_need_nmi = false;
+        self.mc_prev_need_nmi = false;
+        self.mc_run_irq = false;
+        self.mc_prev_run_irq = false;
         // R1/R3 cold-boot: advance master_clock by one CPU divider BEFORE the
         // 8-cycle reset loop (Mesen `NesCpu::Reset()` `_masterClock += cpuDivider
         // + cpuOffset`). Without it the first start_cycle's `run_ppu_to(mc-1)`

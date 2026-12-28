@@ -1293,6 +1293,12 @@ impl SystemBus {
         self.dma_halt_addr = 0;
         self.deferred_dma_replay_addr = 0;
         self.unified_dma_clear();
+        // A DMC DMA that was cut short stays in progress across instructions, and after a
+        // Reset nothing would end it (v3.8.3).
+        self.in_dmc_dma = false;
+        self.dmc_halt = false;
+        self.dmc_load_write_delayed = false;
+        self.controller_write_pending = 0;
         if let Some(port) = self.epsm.as_deref_mut() {
             port.reset();
         }
@@ -1508,7 +1514,7 @@ impl SystemBus {
 
     /// Developer-mode power-on randomization (Phase 7 / T-72-005).
     ///
-    /// Fills the 2 KiB CPU work RAM and the external open-bus latch from a
+    /// Fills the 2 KiB CPU work RAM from a
     /// deterministic `xorshift64` PRNG. Real hardware powers up with
     /// unreliable RAM (see nesdev "CPU power up state"); games that depend on
     /// a particular post-power-on RAM pattern are buggy, and this option
@@ -1546,7 +1552,6 @@ impl SystemBus {
         for byte in &mut *self.ram {
             *byte = next();
         }
-        self.open_bus = next();
     }
 
     /// Assert or release the injected /NMI pin. See [`crate::Nes::inject_nmi`].
@@ -1623,14 +1628,8 @@ impl SystemBus {
     /// domain's cycle counter on the CPU's, so the APU's put/get phase
     /// continues across the switch; switching it OFF hands the APU the CPU
     /// counter again, as stock does.
-    pub const fn set_cpu_overclock(&mut self, k: u8) {
-        let k = if k == 0 {
-            1
-        } else if k > crate::nes::MAX_CPU_OVERCLOCK {
-            crate::nes::MAX_CPU_OVERCLOCK
-        } else {
-            k
-        };
+    pub fn set_cpu_overclock(&mut self, k: u8) {
+        let k = k.clamp(1, crate::nes::MAX_CPU_OVERCLOCK);
         if k == self.cpu_overclock {
             return;
         }
@@ -1638,6 +1637,9 @@ impl SystemBus {
             self.apu_cycle = self.cycle;
         }
         self.cpu_overclock = k;
+        if let Some(r) = &mut self.data_recorder {
+            r.set_overclock(k, self.cycle);
+        }
         self.overclock_phase = 0;
         self.cpu_div_effective = overclock_cycle_len(self.cpu_div_cached, k, 0);
         self.stock_step = true;
@@ -1796,20 +1798,22 @@ impl SystemBus {
     }
 
     /// v2.1.7 P5 — apply the stored [`Self::power_on_ram`] selection to the 2 KiB
-    /// work RAM (and the open-bus latch). Called by [`Self::set_power_on_ram`]
+    /// work RAM. Called by [`Self::set_power_on_ram`]
     /// and re-applied by [`Self::power_cycle`] after it zeroes RAM. RAM is not
     /// consulted during the reset sequence (only the `$FFFC/D` vector is), so
     /// applying it here is correct. Deterministic: no wall-clock / OS RNG.
+    ///
+    /// The bus keeps what is on it. The reads of the reset vector come after any
+    /// fill, so a console never starts with the fill there. Until v3.8.3 one built
+    /// with a fill did, and one power cycled with it did not.
     fn apply_power_on_ram(&mut self) {
         match self.power_on_ram {
             crate::nes::PowerOnRam::Zeroed => {
                 self.ram.fill(0);
-                self.open_bus = 0;
             }
             crate::nes::PowerOnRam::Seeded(seed) => self.randomize_power_on_ram(seed),
             crate::nes::PowerOnRam::Filled(byte) => {
                 self.ram.fill(byte);
-                self.open_bus = byte;
             }
         }
     }
@@ -2575,6 +2579,7 @@ impl SystemBus {
             };
             let mut r = crate::data_recorder::DataRecorder::new(num, den);
             r.rebase(0, self.cycle);
+            r.set_overclock(self.cpu_overclock, self.cycle);
             self.data_recorder = Some(Box::new(r));
         }
     }
@@ -2856,18 +2861,19 @@ impl SystemBus {
         self.controller_polled
     }
 
+    pub(crate) fn has_zapper(&self) -> bool {
+        self.expansion_device
+            .iter()
+            .any(|d| matches!(d, Some(crate::input_device::InputDevice::Zapper(_))))
+    }
+
     /// Sample the framebuffer luminance at each attached Zapper's aim point.
     /// Called once per frame (only does work when a Zapper is attached, so the
     /// no-device path is byte-identical).
     pub fn sample_zapper_light(&mut self) {
-        let has_zapper = self
-            .expansion_device
-            .iter()
-            .any(|d| matches!(d, Some(crate::input_device::InputDevice::Zapper(_))));
-        if !has_zapper {
+        if !self.has_zapper() {
             return;
         }
-        // Borrow the framebuffer once; copy the per-port aim sample.
         for port in 0..2 {
             if let Some(crate::input_device::InputDevice::Zapper(_)) = &self.expansion_device[port]
             {
@@ -2875,7 +2881,7 @@ impl SystemBus {
                 // conflict, sample, then put it back.
                 let mut dev = self.expansion_device[port].take();
                 if let Some(crate::input_device::InputDevice::Zapper(z)) = &mut dev {
-                    z.sample_light(self.ppu.framebuffer());
+                    z.sample_light_by(|at| self.ppu.light_at(at));
                 }
                 self.expansion_device[port] = dev;
             }
@@ -3482,10 +3488,10 @@ impl SystemBus {
             // pre-render), the correct answer is "no light yet" —
             // `read_before_visible` — rather than the row-0 fold a bare
             // `unwrap_or(0)` would give.
-            return match u16::try_from(self.ppu.scanline()) {
-                Ok(sl) => z.read_at_scanline(self.ppu.framebuffer(), sl),
-                Err(_) => z.read_before_visible(),
-            };
+            return u16::try_from(self.ppu.scanline()).map_or_else(
+                |_| z.read_before_visible(),
+                |sl| z.read_at_scanline_by(|at| self.ppu.light_at(at), sl),
+            );
         }
         // v3.7.4 (IN-2 / IN-4): a device that answers on D1 beside the pad
         // (Hori Track, Network Controller) is read, then the standard D0 path
@@ -3550,7 +3556,7 @@ impl SystemBus {
         {
             return u16::try_from(self.ppu.scanline()).map_or_else(
                 |_| z.read_before_visible(),
-                |sl| z.read_at_scanline(self.ppu.framebuffer(), sl),
+                |sl| z.read_at_scanline_by(|at| self.ppu.light_at(at), sl),
             );
         }
         let shared_bits = if let Some(d) = &self.expansion_device[port] {
@@ -3798,7 +3804,7 @@ impl SystemBus {
                 out,
                 save_state::tag::TAPE,
                 crate::data_recorder::TAPE_SECTION_VERSION,
-                &r.encode(),
+                &r.encode_at(self.cycle),
             );
         }
         // v3.8.0: likewise the second half of a four-screen board's nametables.
@@ -4023,6 +4029,10 @@ impl SystemBus {
         // state saved with none detaches one, as an empty port unplugs a
         // device.
         self.data_recorder = tape;
+        // The multiplier is the host's and in no state.
+        if let Some(r) = &mut self.data_recorder {
+            r.set_overclock(self.cpu_overclock, self.cycle);
+        }
         self.adopt_four_screen_ram(four_screen)?;
         self.adopt_vs_ram(vs_ram)?;
         let epsm = self.decode_epsm(epsm_section)?;

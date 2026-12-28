@@ -2114,7 +2114,9 @@ the default (no-device) input path stays byte-identical:
   light only when ≥2 pixels cross the luma threshold (`ZAPPER_APERTURE_*`). This
   hardens detection against sub-pixel aim error and PPU edge noise while
   remaining a deterministic, pure function of the presented framebuffer (no
-  save-state change). The finer ~19-26-scanline photodiode temporal hold is
+  save-state change). A palette file is what the player looks through: the gun sees the
+  chip's own colours (`Ppu::light_at`, v3.8.3), so one cannot blind it or change how a
+  movie plays. The finer ~19-26-scanline photodiode temporal hold is
   below the per-frame sample resolution of the frame-granular model, which is
   why that model is no longer the default (below).
 
@@ -3775,7 +3777,7 @@ compared.
 | `set_open_bus_decay_cycles` (v3.7.4) | yes: how long a PPU open-bus read returns the last value | option (`.rnm` format 9) |
 | `set_dmc_unexpected_reload` (v3.8.0) | yes: a second DMC fetch at one alignment in 216 | option (`.rnm` format 10) |
 | `set_mmc5_revision` (recorded since v3.8.0) | yes: `$5010` bit 0 and the `$5209` / `$520A` timer IRQ, on mapper 5 | option (`.rnm` format 10) |
-| `set_power_on_ram` (Zeroed / Seeded / Filled) | yes: work RAM and open bus at power-on | option |
+| `set_power_on_ram` (Zeroed / Seeded / Filled) | yes: work RAM at power-on | option |
 | `set_power_up_palette` | yes: palette RAM at power-on, readable by games | option |
 | `set_extra_scanlines` (overclock) | yes: CPU time per frame | option |
 | `set_four_score` | yes: `$4016` / `$4017` reads 9-24 | option |

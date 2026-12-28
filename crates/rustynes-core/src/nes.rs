@@ -3315,8 +3315,9 @@ impl Nes {
         if clear_rewind {
             self.skip_breakpoint_at = None;
         }
-        // Run-ahead and netplay load to run on at once, and pay for no picture.
-        if clear_rewind {
+        // Run-ahead and netplay load to run on at once, and pay for no picture, unless a
+        // light gun looks at it through these ([`rustynes_ppu::Ppu::light_at`]).
+        if clear_rewind || (self.bus.has_zapper() && self.custom_palette().is_some()) {
             self.bus.ppu.index_the_picture();
         }
         if clear_rewind && let Some(r) = &mut self.rewind {
@@ -3975,14 +3976,8 @@ impl Nes {
     /// clamp to it. Configuration, not save-state: the host re-applies it,
     /// and movies and netplay carry it in [`crate::HardwareOptions`]. Not
     /// hardware behaviour: no real console runs its CPU faster than its APU.
-    pub const fn set_cpu_overclock(&mut self, k: u8) {
-        let k = if k == 0 {
-            1
-        } else if k > MAX_CPU_OVERCLOCK {
-            MAX_CPU_OVERCLOCK
-        } else {
-            k
-        };
+    pub fn set_cpu_overclock(&mut self, k: u8) {
+        let k = k.clamp(1, MAX_CPU_OVERCLOCK);
         self.bus.set_cpu_overclock(k);
     }
 

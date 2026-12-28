@@ -84,7 +84,7 @@
 use alloc::vec::Vec;
 
 use rustynes_apu::provenance::MixRecord;
-use rustynes_apu::{BlipBuf, CPU_HZ_NTSC, CPU_HZ_PAL, FilterModel, Mixer};
+use rustynes_apu::{BlipBuf, CPU_HZ_DENDY, CPU_HZ_NTSC, CPU_HZ_PAL, FilterModel, Mixer};
 
 use crate::{Nes, Region};
 
@@ -179,11 +179,11 @@ const MAX_PRE_CYCLES: u64 = 64;
 /// One output pipeline: a band-limited buffer with its filter, as the APU
 /// builds its own.
 fn pipeline(sample_rate: u32, region: Region, filter: FilterModel) -> BlipBuf {
-    // Mirrors `Apu::new`: only true PAL runs the PAL CPU clock; NTSC, Dendy
-    // and the treated-as-NTSC "Multi" all build at the NTSC rate.
+    // Mirrors `Apu::new`; the treated-as-NTSC "Multi" builds at the NTSC rate.
     let cpu_rate = match region {
         Region::Pal => CPU_HZ_PAL,
-        _ => CPU_HZ_NTSC,
+        Region::Dendy => CPU_HZ_DENDY,
+        Region::Ntsc => CPU_HZ_NTSC,
     };
     let mut b = BlipBuf::new(sample_rate, cpu_rate);
     b.set_filter_model(filter);

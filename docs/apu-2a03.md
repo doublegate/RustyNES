@@ -74,7 +74,7 @@ considered but never wired in production — the polling shape is simpler
 and avoids the trait-object indirection on the DMA-read hot path. The trait
 itself survived, unimplemented, until v2.9.8 removed it (ADR 0042).
 
-The APU is clocked by the master scheduler at CPU cadence (once per CPU cycle: every third PPU dot on NTSC and Dendy, every 3.2 on PAL). The triangle wave timer runs at CPU clock; pulses, noise, and DMC timer-divide at half CPU clock. The frame counter divides further to ~240 Hz.
+The APU is clocked by the master scheduler at CPU cadence (once per CPU cycle: every third PPU dot on NTSC and Dendy, every 3.2 on PAL). The triangle wave timer runs at CPU clock; pulses, noise, and DMC timer-divide at half CPU clock. The frame counter divides further to ~240 Hz. The band-limited resampler is built at the region's CPU rate: 1,789,773 Hz (NTSC), 1,662,607 Hz (PAL) and 1,773,447.5 Hz (Dendy, v3.8.3; its sound was made at the NTSC rate until then, 0.9 % short).
 
 ## State
 
@@ -97,7 +97,7 @@ would hang or poison the audio, with a typed `ApuSnapshotError`:
 | triangle `step` | 0..=31 | `FieldOutOfRange` |
 | DMC `rate_index` / `bits_remaining` / `dac` | 0..=15 / 0..=8 / 0..=127 | `FieldOutOfRange` |
 | resampler `sample_rate` | non-zero | `InvalidResampler` |
-| resampler `cpu_rate` | finite, positive | `InvalidResampler` |
+| resampler `cpu_rate` | finite, positive (a Dendy's NTSC rate, from before v3.8.3, becomes its own) | `InvalidResampler` |
 | `sample_rate / cpu_rate` | at most one host sample per CPU cycle | `InvalidResampler` |
 | resampler `phase` | `[0, 1)` | `InvalidResampler` |
 | filter `coeff` | finite, `[0, 1]` | `InvalidResampler` |
@@ -286,7 +286,9 @@ its 3/4-cycle maturation window, and SCHEDULES a re-write of
 clocked cycles into the CPU's 8-cycle reset sequence. The re-write flows
 through the normal `$4017` write path (the 3/4-cycle aligned delay + the
 mode-1 immediate quarter/half clock), so execution resumes ~9–12 cycles after
-the effective write — blargg `4017_timing` measures 8 (its accept window is
+the effective write (v3.8.3: a save state does not hold the value itself, but the mode of
+the last write, which is all that is written again; until then a loaded state came out of
+the next reset in the four-step sequence) — blargg `4017_timing` measures 8 (its accept window is
 6..=12; hardware-typical is 9). `$4015` is cleared at reset (channels
 disabled); the channel registers — including the halt/duty bits — survive.
 This closes plan-residual R4 (`apu_reset/4017_written`): all six blargg
