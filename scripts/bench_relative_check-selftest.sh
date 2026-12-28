@@ -345,7 +345,12 @@ source_case only_our_version_changed 0 0 "${same}" docs/guide.md "more"
 set_lock 1.0.1 0.2.0
 source_case the_version_of_a_dependency_changed 1 4 "${slower}" docs/guide.md "more"
 set_version 1.0.2
-source_case our_version_and_a_dependency_changed 1 4 "${slower}" crates/chip/src/lib.rs "// more"
+source_case our_version_and_a_crate_changed 1 4 "${slower}" crates/chip/src/lib.rs "// more"
+set_version 1.0.3
+source_case our_version_and_a_profile_changed 1 4 "${slower}" Cargo.toml $'[profile.bench]\ndebug = 1'
+sed 's/^debug = 1$/debug = true/' "${src}/Cargo.toml" > "${scratch}/Cargo.toml"
+cp "${scratch}/Cargo.toml" "${src}/Cargo.toml"
+source_case one_is_not_true 1 4 "${slower}" docs/guide.md "more"
 # What cannot be read is not called equal: a manifest with an error in it, unchanged
 # by the commit that is timed.
 echo "[broken" >> "${src}/crates/chip/Cargo.toml"

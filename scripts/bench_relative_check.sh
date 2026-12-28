@@ -248,6 +248,7 @@ for bench_set in "${SETS[@]}"; do set_line "${bench_set}" >/dev/null || exit 2; 
 # built. When any of that cannot be read, the answer is "time it".
 why_timed() {
     python3 - "${work_dir}/base" "${repo_root}" "${base_sha}" "$1" <<'PY'
+import json
 import re
 import subprocess
 import sys
@@ -307,7 +308,8 @@ def only_our_version(base, head, name):
             # A package without a source is one of ours.
             for ours in (p for p in data.get("package", []) if "source" not in p):
                 ours.pop("version", None)
-        return data
+        # As text: to Python 1 == True, and `debug = 1` is not `debug = true`.
+        return json.dumps(data, sort_keys=True, default=str)
 
     if name not in ("Cargo.toml", "Cargo.lock"):
         return False
