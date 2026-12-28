@@ -260,8 +260,9 @@ echo
 # to run what is built. It matters beyond this run, too: a compile cache such as
 # sccache starts its server from the first compile it is asked for, the server
 # keeps the pin of whatever started it, and every later build on the machine
-# then compiles on four cores until that server ends. A feature-flag comparison has both sides in one target
-# directory and builds them in turn, so it keeps compiling where it measures.
+# then compiles on four cores until that server ends. A feature-flag comparison
+# has both sides in one target directory and builds them in turn, so it keeps
+# compiling where it measures.
 if [[ -z "${FEATURES}" ]]; then
     echo "==> Compiling both sides"
     (
