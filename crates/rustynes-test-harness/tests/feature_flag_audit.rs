@@ -43,6 +43,10 @@ const UNTABLED: &[(&str, &str)] = &[
     ("help-tui", "frontend help viewer, default ON"),
     ("gpu-timing", "frontend GPU timing queries, default ON"),
     ("full", "frontend aggregate alias over the native opt-ins"),
+    (
+        "frame-texture",
+        "gfx-shaders: the picture's wgpu texture, which the two phone renderers turn on",
+    ),
     // Opt-in user features. Deliberately off; documented where the feature is.
     (
         "retroachievements",
