@@ -93,7 +93,9 @@ listings instead of a list of titles::
 
 Every page is first fetched into ``<backup-dir>/staged`` and nothing in the
 mirror changes until that is complete, so an interrupted run is continued
-by giving the same command again. ``nesdev_wiki/REFRESHED.md`` records the
+by giving the same command again. If the wiki refuses a listing, the run ends
+and names the address; ``--listing FILE`` then takes the titles from a file
+(``load_listings`` gives its form) and requests no ``Special:`` page. ``nesdev_wiki/REFRESHED.md`` records the
 date, the counts and each page's last edit.
 
 What the site allows
@@ -103,7 +105,9 @@ What the site allows
 except ``/w/load.php?``. So this script asks only for ``/wiki/`` addresses,
 never for ``api.php``, ``index.php`` or ``/w/images/``, and ``fetch``
 refuses any other. It sends one request at a time, at least 1.5 s apart,
-backs off on 429 and 503, and stops at 401 and 403. A template that changed
+waits on 503, and stops at the first 401, 403 or 429, keeping the answer in
+``<backup-dir>/refused.txt``. On 2026-12-29 ``Special:AncientPages`` answered
+403 while article pages were served as before. A template that changed
 without an edit of the page using it is not noticed by any of the modes.
 """
 
@@ -162,12 +166,28 @@ USER_AGENT = "wiki-mirror-refresh/1.0 (personal offline copy; one request at a t
 
 # Seconds between two requests, whatever `--delay-ms` says.
 MIN_INTERVAL = 1.5
-# Waits after a 429/503 when the answer names none (`Retry-After`).
+# Waits after a 503 when the answer names none (`Retry-After`).
 BACKOFF_SECONDS = (60.0, 180.0, 600.0)
+# Answers that mean "no": the run ends at the first one.
+REFUSALS = (401, 403, 429)
 
 
 class StopFetching(Exception):
-    """The site refused, or stayed overloaded: make no further request."""
+    """The site refused, or stayed overloaded: make no further request.
+
+    ``evidence`` is the start of the answer that ended the run.
+    """
+
+    def __init__(self, message: str, evidence: str = "") -> None:
+        super().__init__(message)
+        self.evidence = evidence
+
+
+def _evidence(url: str, status: int, headers: object, body: bytes) -> str:
+    """What a refusal looked like: address, status, headers, first 1 KiB."""
+    lines = [f"{url}", f"HTTP {status}", ""]
+    lines += [f"{k}: {v}" for k, v in headers.items()] if hasattr(headers, "items") else []
+    return "\n".join([*lines, "", body[:1024].decode("utf-8", errors="replace"), ""])
 
 
 def split_namespace(stem: str) -> tuple[str | None, str]:
@@ -256,8 +276,8 @@ _interval = MIN_INTERVAL
 _last_request = float("-inf")
 
 
-def _get_once(url: str) -> tuple[int, bytes, str | None]:
-    """One paced HTTP GET: (status, body, ``Retry-After``)."""
+def _get_once(url: str) -> tuple[int, bytes, object]:
+    """One paced HTTP GET: (status, body, headers)."""
     global _last_request
     wait = _last_request + _interval - time.monotonic()
     if wait > 0:
@@ -265,13 +285,13 @@ def _get_once(url: str) -> tuple[int, bytes, str | None]:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with _opener.open(req, timeout=30) as resp:
-            return resp.status, resp.read(), None
+            return resp.status, resp.read(), resp.headers
     except urllib.error.HTTPError as e:
         try:
             body = e.read()
         except Exception:
             body = b""
-        return e.code, body, e.headers.get("Retry-After")
+        return e.code, body, e.headers
     except Exception as e:
         print(f"  fetch error {url}: {e}", file=sys.stderr)
         return 0, b"", None
@@ -287,27 +307,36 @@ def fetch(url: str) -> tuple[int, bytes]:
     fully-rendered page that says "this page doesn't exist", which is the
     correct content for a missing-subpage placeholder.
 
-    Paced to one request per `MIN_INTERVAL` at most. 429 and 503 are waited
-    out; still refused after the last wait, or refused outright (401, 403),
-    it raises `StopFetching`.
+    Paced to one request per `MIN_INTERVAL` at most. A refusal (401, 403,
+    429) raises `StopFetching` at once: asking again, or asking in another
+    way, would be getting round it. A 503 is waited out, up to a limit.
     """
     check_allowed(url)
     for pause in (*BACKOFF_SECONDS, None):
-        status, body, retry_after = _get_once(url)
-        if status in (401, 403):
-            raise StopFetching(f"HTTP {status} from {url}")
-        if status not in (429, 503):
+        status, body, headers = _get_once(url)
+        if status in REFUSALS:
+            raise StopFetching(
+                f"HTTP {status} from {url}", _evidence(url, status, headers, body)
+            )
+        if status != 503:
             return status, body
         if pause is None:
             break
-        if retry_after and retry_after.strip().isdigit():
-            asked = float(retry_after)
+        asked_text = (headers.get("Retry-After") or "").strip() if headers else ""
+        if asked_text.isdigit():
+            asked = float(asked_text)
             if asked > BACKOFF_SECONDS[-1]:
-                raise StopFetching(f"HTTP {status} from {url}: asked to wait {asked:.0f} s")
+                raise StopFetching(
+                    f"HTTP 503 from {url}: asked to wait {asked:.0f} s",
+                    _evidence(url, status, headers, body),
+                )
             pause = max(pause, asked)
-        print(f"  HTTP {status}: waiting {pause:.0f} s", file=sys.stderr)
+        print(f"  HTTP 503: waiting {pause:.0f} s", file=sys.stderr)
         time.sleep(pause)
-    raise StopFetching(f"HTTP {status} from {url}, after {len(BACKOFF_SECONDS)} waits")
+    raise StopFetching(
+        f"HTTP 503 from {url}, after {len(BACKOFF_SECONDS)} waits",
+        _evidence(url, status, headers, body),
+    )
 
 
 # --- reading a page ---------------------------------------------------------
@@ -362,8 +391,15 @@ def redirect_stub(title: str, body: bytes) -> bytes | None:
     goal = page_config(text, "wgInternalRedirectTargetUrl")
     if page_config(text, "wgRedirectedFrom") is None or not isinstance(goal, str):
         return None
-    path, _, fragment = goal.removeprefix("/wiki/").partition("#")
-    target_title = urllib.parse.unquote(path).replace("_", " ")
+    path, _, fragment = goal.partition("#")
+    if path.startswith("/w/index.php?"):
+        # A redirect to a redirect names its target in the query.
+        path = urllib.parse.parse_qs(path.partition("?")[2]).get("title", [""])[0]
+    else:
+        path = urllib.parse.unquote(path.removeprefix("/wiki/"))
+    if not path:
+        return None
+    target_title = path.replace("_", " ")
     href = title_to_local_filename(target_title) + (f"#{fragment}" if fragment else "")
     title = title.strip().replace("_", " ")
     url = html.escape(page_url(title))
@@ -1010,6 +1046,8 @@ def plan_changes(
         text = dest.read_text(encoding="utf-8", errors="replace")
         stub = STUB_RE.search(text)
         namespace = namespace_of(title)
+        if titles[title] and title_to_local_filename(redirects.get(title, "")) == name:
+            continue  # another spelling of the page this file already holds
         if titles[title]:
             goal = redirects.get(title)
             if goal is None:
@@ -1062,6 +1100,11 @@ def stage_pages(stage: Path, wanted: dict[str, str], names: dict[str, str]) -> l
     for i, name in enumerate(todo, 1):
         url = page_url(names[name])
         status, body = fetch(url)
+        if status == 200 and b'"wgPageName"' not in body:
+            # No page of this wiki at all: a challenge or a login wall.
+            raise StopFetching(
+                f"an answer from {url} that is no wiki page", _evidence(url, status, None, body)
+            )
         why = page_problem(status, body)
         if why:
             failed.append(f"{name} ({why}) from {url}")
@@ -1130,6 +1173,77 @@ def _md(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+def read_listings(since: datetime.date) -> dict:
+    """Ask the wiki what it holds and what changed."""
+    edits = list_last_edits()
+    titles: dict[str, bool] = {}
+    for namespace in NAMESPACES:
+        titles.update(list_titles(namespace))
+    redirects = list_redirects()
+    recent = None
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    if since >= today - datetime.timedelta(days=RECENT_DAYS - 1):
+        recent = list_recent_changes()
+    return {
+        "complete": True,
+        "titles": titles,
+        "edits": edits,
+        "redirects": redirects,
+        "recent": recent,
+        "uploads": list_uploads(),
+    }
+
+
+def save_listings(path: Path, listings: dict) -> None:
+    """Keep the listings, so that a later run need not ask for them."""
+    data = {
+        **listings,
+        "edits": {t: d.isoformat() for t, d in listings["edits"].items()},
+        "uploads": {t: d.isoformat() for t, d in listings["uploads"].items()},
+        "recent": None if listings["recent"] is None else sorted(listings["recent"]),
+    }
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1).encode())
+
+
+def load_listings(path: Path) -> dict:
+    """Read a ``--listing`` file. Every key is optional.
+
+    ``edits`` {title: ISO time of the last edit}, ``redirects`` {title:
+    target}, ``recent`` [titles of other namespaces known to have changed],
+    ``uploads`` {file: ISO time}, ``titles`` {title: is it a redirect}.
+    Without ``titles`` the file is a part of the wiki: only what it names
+    is fetched, and nothing is said about pages it does not name.
+    Raises ``ValueError`` if the file is no such thing.
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    try:
+        edits = {t: datetime.datetime.fromisoformat(d) for t, d in data.get("edits", {}).items()}
+        uploads = {t: datetime.datetime.fromisoformat(d) for t, d in data.get("uploads", {}).items()}
+        redirects = {str(a): str(b) for a, b in data.get("redirects", {}).items()}
+        recent = None if data.get("recent") is None else {str(t) for t in data["recent"]}
+        titles = {str(t): bool(r) for t, r in data.get("titles", {}).items()}
+    except (AttributeError, TypeError) as exc:
+        raise ValueError(str(exc)) from exc
+    complete = bool(titles) and bool(data.get("complete"))
+    if not complete:
+        titles = {**dict.fromkeys(edits, False), **dict.fromkeys(recent or (), False), **titles}
+        titles.update(dict.fromkeys(redirects, True))
+        recent = recent or set()
+    bad = [t for t in titles if re.search(r"[#?<>\[\]{}|\x00-\x1f\x7f]", t) or t.startswith("Special:")]
+    if bad:
+        raise ValueError(f"not a page title: {bad[0]!r}")
+    return {
+        "complete": complete,
+        "titles": titles,
+        "edits": edits,
+        "redirects": redirects,
+        "recent": recent,
+        "uploads": uploads,
+    }
+
+
 def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     """``--changed-since`` mode; see the module docstring."""
     since: datetime.date = args.changed_since
@@ -1145,16 +1259,31 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
         print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
         return 2
 
-    print("Reading the wiki's listings ...", flush=True)
-    edits = list_last_edits()
-    titles: dict[str, bool] = {}
-    for namespace in NAMESPACES:
-        titles.update(list_titles(namespace))
-    redirects = list_redirects()
-    recent = None
-    if since >= today - datetime.timedelta(days=RECENT_DAYS - 1):
-        recent = list_recent_changes()
-    uploads = list_uploads()
+    if args.listing:
+        try:
+            listings = load_listings(Path(args.listing))
+        except (OSError, ValueError) as exc:
+            print(f"error: --listing {args.listing}: {exc}", file=sys.stderr)
+            return 2
+    else:
+        print("Reading the wiki's listings ...", flush=True)
+        try:
+            listings = read_listings(since)
+        except StopFetching as exc:
+            print(f"error: stopped: {exc}", file=sys.stderr)
+            print(exc.evidence, file=sys.stderr)
+            print(
+                "The wiki would not give this listing; nothing was changed. If you have the "
+                "titles from elsewhere, put them in a file and give it with --listing.",
+                file=sys.stderr,
+            )
+            return 3
+    titles: dict[str, bool] = listings["titles"]
+    edits: dict[str, datetime.datetime] = listings["edits"]
+    redirects: dict[str, str] = listings["redirects"]
+    recent: set[str] | None = listings["recent"]
+    uploads: dict[str, datetime.datetime] = listings["uploads"]
+    complete: bool = listings["complete"]
 
     names, left_out = pick_filenames(titles, target)
     wanted, uncovered = plan_changes(
@@ -1163,17 +1292,21 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     local = {p.name for p in target.glob("*.xhtml")}
     kept = sorted(
         n
-        for n in local - set(names) - OWN_FILES
+        for n in (local - set(names) - OWN_FILES if complete else ())
         if not n.startswith(tuple(f"{p}_" for p in INTERWIKI_PREFIXES))
     )
     files = {p.name.casefold() for p in target.iterdir() if p.is_file()}
-    new_images = sorted(t for t in uploads if t.casefold() not in files)
+    held = {t: t.replace(" ", "_").casefold() in files for t in uploads}
+    new_images = sorted(t for t in uploads if not held[t])
     old_images = sorted(
-        t for t, when in uploads.items() if t.casefold() in files and when.date() >= since
+        t for t, when in uploads.items() if held[t] and when.date() >= since
     )
 
     reasons = Counter(wanted.values())
-    print(f"The wiki lists {len(titles)} pages; the mirror holds {len(local)}.")
+    print(
+        f"The {'wiki' if complete else 'saved listing'} names {len(titles)} pages; "
+        f"the mirror holds {len(local)}."
+    )
     for reason, count in reasons.most_common():
         print(f"  {count:>5}  {reason}")
     print(f"  {len(kept):>5}  in the mirror only (kept)")
@@ -1189,10 +1322,15 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     except OSError as exc:
         print(f"error: cannot create {stage}: {exc}", file=sys.stderr)
         return 2
+    if not args.listing:
+        save_listings(backup_dir / "listing.json", listings)
     try:
         failed = stage_pages(stage, wanted, names)
     except StopFetching as exc:
         print(f"error: stopped: {exc}", file=sys.stderr)
+        if exc.evidence:
+            (backup_dir / "refused.txt").write_text(exc.evidence, encoding="utf-8")
+            print(f"The answer is in {backup_dir / 'refused.txt'}", file=sys.stderr)
         print("Nothing in the mirror was changed; the same command goes on from here.")
         return 3
 
@@ -1228,8 +1366,15 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
         f"- Pages: {totals}.",
         *(f"  - {n} because: {reason}" for reason, n in reasons.most_common()),
         f"- New entries in `Special_AllPages.xhtml`: {indexed}.",
-        "- Not covered (too many pages, no list of last edits): "
-        + (", ".join(NAMESPACES[n] for n in uncovered) or "none")
+        "- Not covered: "
+        + (
+            (
+                ", ".join(NAMESPACES[n] for n in uncovered)
+                + (" (too many pages, no list of last edits)" if uncovered else "nothing")
+            )
+            if complete
+            else "every page a saved listing did not name (see the end)"
+        )
         + ".",
         "- Images are not fetched: the site's `robots.txt` disallows `/w/images/`.",
         "",
@@ -1251,6 +1396,10 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     for name, title in sorted(names.items(), key=lambda kv: kv[1].casefold()):
         edited = "redirect" if titles[title] else dates.get(title, "not known")
         lines.append(f"| {_md(title)} | `{name}` | {edited} | {outcome.get(name, 'unchanged')} |")
+    if not complete:
+        unnamed = sorted(local - set(names) - OWN_FILES)
+        lines += ["", f"## Not compared with the wiki ({len(unnamed)})", ""]
+        lines += [f"- `{n}`" for n in unnamed]
     atomic_write(target / "REFRESHED.md", ("\n".join(lines) + "\n").encode())
 
     print(f"\nPages: {totals}")
@@ -1305,6 +1454,13 @@ def main(argv: list[str] | None = None) -> int:
         "every page the mirror lacks (see 'Refreshing everything that changed').",
     )
     parser.add_argument(
+        "--listing",
+        metavar="FILE",
+        help="With --changed-since: take the titles and dates from this JSON file "
+        "and request no Special: page. A run that read the listings leaves one "
+        "in <backup-dir>/listing.json.",
+    )
+    parser.add_argument(
         "--refetch-limit",
         type=int,
         default=700,
@@ -1327,6 +1483,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--backup-dir is only meaningful with --pages or --changed-since")
     if args.changed_since and not args.backup_dir:
         parser.error("--changed-since needs --backup-dir")
+    if args.listing and not args.changed_since:
+        parser.error("--listing is only meaningful with --changed-since")
     if args.changed_since and args.report:
         parser.error("--changed-since writes REFRESHED.md; --report is not used")
     global _interval
