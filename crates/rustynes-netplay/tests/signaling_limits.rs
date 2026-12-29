@@ -47,12 +47,16 @@ fn join(room: &str) -> Message {
 
 /// The next message that `wanted` says yes to; `None` when the connection ends.
 async fn next(ws: &mut Ws, wanted: impl Fn(&SignalMessage) -> bool) -> Option<SignalMessage> {
+    // For all of it: pings come for as long as the connection stands.
+    let end = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let frame = timeout(Duration::from_secs(20), ws.next())
+        let frame = tokio::time::timeout_at(end, ws.next())
             .await
             .expect("in time");
-        let Some(Ok(Message::Text(text))) = frame else {
-            return None;
+        let text = match frame {
+            Some(Ok(Message::Text(text))) => text,
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            _ => return None,
         };
         if let Some(msg) = SignalMessage::parse(text.as_str()).filter(&wanted) {
             return Some(msg);
@@ -127,6 +131,25 @@ async fn a_flood_and_a_huge_frame_end_the_connection() {
     let (mut huge, mut peer) = pair(addr, "huge").await;
     let _ = huge.send(offer(17 * 1024)).await;
     assert!(next(&mut peer, left).await.is_some(), "a frame of 17 KiB");
+}
+
+/// Waiting for a guest has no end for a client that is there, and one for a client that
+/// is not: only the pings tell them apart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_is_not_there_any_more_is_let_go() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("bound");
+    let idle = Duration::from_millis(1500);
+    tokio::spawn(signaling_server::serve_with(listener, idle));
+    let left = |m: &SignalMessage| matches!(m, SignalMessage::PeerLeft { .. });
+    // Reading answers the pings; `silent` is held open and does not.
+    let (mut there, silent) = pair(addr, "idle").await;
+    let began = std::time::Instant::now();
+    assert!(next(&mut there, left).await.is_some(), "it is told");
+    assert!(began.elapsed() >= idle / 2);
+    let still = timeout(idle * 3, next(&mut there, |_| true)).await;
+    assert!(still.is_err(), "and stays itself: {still:?}");
+    drop(silent);
 }
 
 /// A connection that never finishes the upgrade does not stay.

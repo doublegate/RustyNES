@@ -51,6 +51,8 @@ at this proxy's public origin (e.g. https://cheevos.example.com/ra).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import http.client
 import json
 import os
 import re
@@ -96,7 +98,38 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # urllib raises the answer as an HTTPError then
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+# The upstream sockets of this thread's request, for `Server` to end them with it.
+_REQUEST = threading.local()
+
+
+def _end(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):  # it is closed already
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+class _Http(http.client.HTTPConnection):
+    def connect(self) -> None:
+        super().connect()
+        _REQUEST.upstream.append(self.sock)
+
+
+class _Https(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        super().connect()
+        _REQUEST.upstream.append(self.sock)
+
+
+class _HttpHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_Http, req)
+
+
+class _HttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Https, req, context=self._context)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect, _HttpHandler, _HttpsHandler)
 
 
 class Refused(Exception):
@@ -264,7 +297,9 @@ def make_handler(cfg: Config):
         def _forward(self, body: bytes) -> None:
             # Forward to RA with the identifying User-Agent injected server-side.
             req = urllib.request.Request(
-                cfg.upstream + RA_PATH, data=body, method="POST",
+                cfg.upstream + RA_PATH,
+                data=body,
+                method="POST",
                 headers={
                     "User-Agent": cfg.user_agent,
                     "Content-Type": FORM,
@@ -283,7 +318,7 @@ def make_handler(cfg: Config):
                     raise ValueError("the answer is too large")
                 # A read with a limit does not say that the answer was cut short.
                 told = resp.headers.get("Content-Length")
-                if told is not None and told.strip() != str(len(payload)):
+                if told is not None and int(told) != len(payload):
                     raise ValueError(f"{len(payload)} of {told} bytes")
             except Exception as exc:  # noqa: BLE001 (report any transport failure)
                 # The operator gets the reason; the client may be anybody.
@@ -318,10 +353,17 @@ class Server(ThreadingHTTPServer):
         if not self._free.acquire(blocking=False):
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # no thread to be had; the caller closes the connection
+            self._free.release()
+            raise
 
     def process_request_thread(self, request, client_address) -> None:
-        end = threading.Timer(REQUEST_SECONDS, self._end, [request])
+        # The upstream may be the slow one, and holds this place as well.
+        sockets = [request]
+        _REQUEST.upstream = sockets
+        end = threading.Timer(REQUEST_SECONDS, lambda: [_end(s) for s in sockets])
         end.daemon = True
         end.start()
         try:
@@ -329,13 +371,6 @@ class Server(ThreadingHTTPServer):
         finally:
             end.cancel()
             self._free.release()
-
-    @staticmethod
-    def _end(request: socket.socket) -> None:
-        try:
-            request.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass  # it is closed already
 
     def handle_error(self, _request, _client_address) -> None:
         exc = sys.exc_info()[1]
@@ -368,7 +403,9 @@ def main() -> None:
     print(f"  upstream   = {cfg.upstream}")
     print(f"  User-Agent = {cfg.user_agent}")
     print(f"  casual-only enforced = {cfg.enforce_casual_only}")
-    print(f"  pages served = {', '.join(sorted(cfg.allowed_origins)) or 'none: set RA_ALLOWED_ORIGINS'}")
+    print(
+        f"  pages served = {', '.join(sorted(cfg.allowed_origins)) or 'none: set RA_ALLOWED_ORIGINS'}"
+    )
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

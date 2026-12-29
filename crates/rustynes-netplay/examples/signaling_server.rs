@@ -38,6 +38,8 @@
 //! lobby's figures (`services/hosted/src/lobby.ts`) where it has one: a frame of 16 KiB,
 //! 60 messages at once and 20 a second, [`QUEUE`] messages waiting for a peer that does
 //! not read them, [`WRITE_SECONDS`] for one of them to go out, [`MAX_CONNECTIONS`] in all.
+//! A client may wait for a guest as long as it likes, but it has to be there: it is pinged,
+//! and one that has not answered for [`IDLE`] is let go.
 //! Who goes past one is disconnected, by the way every disconnection takes, so its peer
 //! is told and its room is cleaned up. Until v3.8.3 a peer that stopped reading kept its
 //! messages in this server's memory for as long as others wrote to it.
@@ -68,6 +70,8 @@ const WRITE_SECONDS: u64 = 10;
 const UPGRADE_SECONDS: u64 = 10;
 /// Connections at once.
 const MAX_CONNECTIONS: usize = 4096;
+/// A client that has said nothing for so long, not even to three pings, is gone.
+const IDLE: Duration = Duration::from_secs(90);
 /// Messages a client may send at once, and a second after that.
 const BURST: f64 = 60.0;
 const PER_SECOND: f64 = 20.0;
@@ -129,6 +133,11 @@ async fn main() {
 
 /// Serve every connection to `listener`, for ever.
 pub async fn serve(listener: TcpListener) {
+    serve_with(listener, IDLE).await;
+}
+
+/// [`serve`], where a client is let go after `idle`.
+pub async fn serve_with(listener: TcpListener, idle: Duration) {
     let server = Arc::new(Server {
         relay: Mutex::new(Relay::new()),
         outbound: Mutex::new(HashMap::new()),
@@ -154,7 +163,7 @@ pub async fn serve(listener: TcpListener) {
         next_id += 1;
         let server = Arc::clone(&server);
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(server, stream, id, peer).await {
+            if let Err(e) = handle_connection(server, stream, id, peer, idle).await {
                 eprintln!("client {id} ({peer}) ended: {e}");
             }
             drop(place);
@@ -169,6 +178,7 @@ async fn handle_connection(
     stream: TcpStream,
     id: ClientId,
     peer: SocketAddr,
+    idle: Duration,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME_BYTES))
@@ -193,9 +203,15 @@ async fn handle_connection(
     let stuck = Arc::clone(&gone);
     let mut forward = tokio::spawn(async move {
         let patience = Duration::from_secs(WRITE_SECONDS);
-        while let Some(msg) = waiting.recv().await {
-            // tungstenite 0.29: `Message::Text` wraps `Utf8Bytes`, not `String`.
-            let sent = write.send(Message::Text(msg.to_json().into()));
+        loop {
+            let message = match timeout(idle / 3, waiting.recv()).await {
+                // tungstenite 0.29: `Message::Text` wraps `Utf8Bytes`, not `String`.
+                Ok(Some(msg)) => Message::Text(msg.to_json().into()),
+                Ok(None) => break,
+                // Nothing to say for a while: ask whether it is there.
+                Err(_) => Message::Ping(Vec::new().into()),
+            };
+            let sent = write.send(message);
             if !matches!(timeout(patience, sent).await, Ok(Ok(()))) {
                 stuck.notify_one();
                 return;
@@ -208,11 +224,15 @@ async fn handle_connection(
     let mut pace = Pace::new(Instant::now());
     loop {
         let frame = tokio::select! {
-            frame = read.next() => frame,
+            frame = timeout(idle, read.next()) => frame,
             () = gone.notified() => {
-                eprintln!("client {id} does not read what it is sent");
+                eprintln!("client {id} is let go");
                 break;
             }
+        };
+        let Ok(frame) = frame else {
+            eprintln!("client {id} does not answer");
+            break;
         };
         let Some(Ok(frame)) = frame else { break };
         if !pace.allows(Instant::now()) {
@@ -264,8 +284,11 @@ async fn dispatch(server: &Arc<Server>, actions: Vec<Action>) {
             }
             Action::Close { who } => {
                 // Dropping the sender closes the receiver in the forwarder task,
-                // which closes the socket.
-                outbound.remove(&who);
+                // which sends what is left and closes the socket. Its reader is told as
+                // well: a client need not answer the close.
+                if let Some(client) = outbound.remove(&who) {
+                    client.gone.notify_one();
+                }
             }
         }
     }
@@ -274,7 +297,7 @@ async fn dispatch(server: &Arc<Server>, actions: Vec<Action>) {
 #[cfg(test)]
 mod tests {
     use super::{Action, Client, HashMap, Mutex, Notify, QUEUE, Relay, Server, SignalMessage};
-    use super::{Arc, dispatch, mpsc};
+    use super::{Arc, Duration, dispatch, mpsc, timeout};
 
     /// What waits for a client has a limit of its own, whatever the socket takes, and
     /// one client's does not touch another's.
@@ -282,7 +305,7 @@ mod tests {
     async fn a_full_queue_ends_the_connection() {
         let (queue, mut waiting) = mpsc::channel(QUEUE);
         let (other, mut others) = mpsc::channel(QUEUE);
-        let gone = Arc::new(Notify::new());
+        let (gone, theirs) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let client = |queue, gone: &Arc<Notify>| Client {
             queue,
             gone: Arc::clone(gone),
@@ -291,7 +314,7 @@ mod tests {
             relay: Mutex::new(Relay::new()),
             outbound: Mutex::new(HashMap::from([
                 (1, client(queue, &gone)),
-                (2, client(other, &Arc::default())),
+                (2, client(other, &theirs)),
             ])),
         });
         let send = |to| Action::Send {
@@ -314,5 +337,11 @@ mod tests {
             assert!(waiting.recv().await.is_some());
         }
         assert!(waiting.recv().await.is_none());
+        // One that the relay closes is told to go as well.
+        dispatch(&server, vec![Action::Close { who: 2 }]).await;
+        assert!(server.outbound.lock().await.is_empty());
+        timeout(Duration::from_secs(5), theirs.notified())
+            .await
+            .expect("told");
     }
 }

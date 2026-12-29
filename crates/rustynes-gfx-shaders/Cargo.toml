@@ -29,3 +29,8 @@ wgpu = "30"
 
 [lints]
 workspace = true
+
+# Draws off screen; needs the texture type.
+[[test]]
+name = "frame_colours"
+required-features = ["frame-texture"]

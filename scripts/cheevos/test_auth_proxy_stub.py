@@ -10,6 +10,7 @@ every host name resolves to a local server here, and each name asked for is note
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import socket
@@ -249,6 +250,39 @@ class Proxy(unittest.TestCase):
                 self.assertTrue(ended)
                 self.assertLess(time.monotonic() - began, 5)
 
+    def test_a_slow_upstream_holds_no_place_after_the_time(self) -> None:
+        class Drips(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    for _ in range(200):
+                        self.wfile.write(b" ")
+                        time.sleep(0.05)
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        whole, self.elsewhere = self.elsewhere, self.serve(Drips)
+        with (
+            mock.patch.object(stub, "REQUEST_SECONDS", 1),
+            mock.patch.object(stub, "MAX_CONNECTIONS", 1),
+            mock.patch("sys.stderr"),
+        ):
+            cfg = stub.Config(
+                {"proxy": {"upstream": f"http://{UPSTREAM}", "allowed_origins": [ORIGIN]}}
+            )
+            self.port = self.serve(stub.make_handler(cfg), stub.Server)
+            with self.assertRaises((OSError, http.client.HTTPException)):
+                self.ask("/dorequest.php")
+            time.sleep(0.5)
+            self.elsewhere = whole
+            self.assertEqual(self.ask("/dorequest.php")[0], 200, "the only place is free")
+
+    def test_a_length_is_a_number(self) -> None:
+        self.answer = (200, {"Content-Length": "0005"}, b"hello")
+        self.assertEqual(self.ask("/dorequest.php")[::2], (200, b"hello"))
+
     def test_there_is_a_limit_of_connections(self) -> None:
         with mock.patch.object(stub, "MAX_CONNECTIONS", 2):
             handler = stub.make_handler(stub.Config({}))
@@ -261,6 +295,27 @@ class Proxy(unittest.TestCase):
         held[1].settimeout(0.3)
         with self.assertRaises(TimeoutError):
             held[1].recv(1)  # one of the two still has its place
+
+    def test_a_thread_that_does_not_start_keeps_no_place(self) -> None:
+        with mock.patch.object(stub, "MAX_CONNECTIONS", 2):
+            port = self.serve(stub.make_handler(stub.Config({})), stub.Server)
+        real = threading.Thread.start
+        refused = 0
+
+        def start(thread) -> None:
+            nonlocal refused
+            if refused < 4 and "process_request_thread" in repr(thread._target):
+                refused += 1
+                raise RuntimeError("can't start new thread")
+            real(thread)
+
+        with mock.patch.object(threading.Thread, "start", start), mock.patch("sys.stderr"):
+            for _ in range(4):
+                with socket.create_connection(("127.0.0.1", port)) as s:
+                    s.settimeout(5)
+                    self.assertEqual(s.recv(1), b"")
+        self.port = port
+        self.assertEqual(self.ask("/x")[0], 404)
 
     def test_the_documented_check_of_a_deployment_works(self) -> None:
         for target in ("/", "/dorequest.php"):

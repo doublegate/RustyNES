@@ -134,6 +134,7 @@ gate deny cargo deny check
 gate test-workspace cargo test --workspace
 gate test-cosim cargo test --manifest-path "$cosim"
 gate test-mappers-noaudio cargo test -p rustynes-mappers --no-default-features
+gate test-frame-colours cargo test -p rustynes-gfx-shaders --features frame-texture --test frame_colours
 gate test-netplay-signaling cargo test -p rustynes-netplay --features signaling-server --test signaling_limits
 gate test-frontend-full cargo test -p rustynes-frontend --lib --features full
 gate test-core-features cargo test -p rustynes-core --features debug-hooks,hd-pack

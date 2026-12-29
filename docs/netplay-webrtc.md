@@ -436,6 +436,7 @@ carries no gameplay traffic.
 **Limits** (v3.8.3; `tests/signaling_limits.rs`, over real sockets): a message is at most
 16 KiB; a client may send 60 at once and 20 a second; 128 may wait for one that does not
 read them, and one of them may take 10 seconds to go out; the upgrade may take 10 seconds;
+a client that has not answered a ping for 90 seconds is gone;
 there are 4,096 connections. Who goes past one of these is disconnected, and its peers are
 told. Nobody waits for somebody else's connection.
 
