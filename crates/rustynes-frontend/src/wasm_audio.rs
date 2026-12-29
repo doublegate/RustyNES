@@ -151,9 +151,17 @@ fn ctx_sample_rate(ctx: &AudioContext) -> u32 {
 fn resume_if_silent() {
     AUDIO.with(|slot| {
         if let Some(ctx) = &*slot.borrow()
-            && ctx.state() != web_sys::AudioContextState::Running
+            // Not `== Suspended`: a call or another program leaves a state of its own.
+            && !matches!(
+                ctx.state(),
+                web_sys::AudioContextState::Running | web_sys::AudioContextState::Closed
+            )
+            && let Ok(resumed) = ctx.resume()
         {
-            let _ = ctx.resume();
+            // The browser may say no, which is no error of the page: the next key asks again.
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = wasm_bindgen_futures::JsFuture::from(resumed).await;
+            });
         }
     });
 }

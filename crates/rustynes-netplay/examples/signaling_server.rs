@@ -205,13 +205,18 @@ async fn handle_connection(
         let patience = Duration::from_secs(WRITE_SECONDS);
         // Not zero, which would ask without a pause.
         let quiet = (idle / 3).max(Duration::from_millis(1));
+        // Now and then ask whether it is there, also while there is much to say to it: what
+        // it is sent says nothing about whether it answers.
+        let mut ask = tokio::time::interval_at(tokio::time::Instant::now() + quiet, quiet);
+        ask.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let message = match timeout(quiet, waiting.recv()).await {
-                // tungstenite 0.29: `Message::Text` wraps `Utf8Bytes`, not `String`.
-                Ok(Some(msg)) => Message::Text(msg.to_json().into()),
-                Ok(None) => break,
-                // Nothing to say for a while: ask whether it is there.
-                Err(_) => Message::Ping(Vec::new().into()),
+            let message = tokio::select! {
+                message = waiting.recv() => match message {
+                    // tungstenite 0.29: `Message::Text` wraps `Utf8Bytes`, not `String`.
+                    Some(msg) => Message::Text(msg.to_json().into()),
+                    None => break,
+                },
+                _ = ask.tick() => Message::Ping(Vec::new().into()),
             };
             let sent = write.send(message);
             if !matches!(timeout(patience, sent).await, Ok(Ok(()))) {

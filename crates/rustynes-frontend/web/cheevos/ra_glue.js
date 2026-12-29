@@ -196,7 +196,7 @@ export function readMemory(m, _readByte, address, buffer, numBytes) {
     const addr = (address >>> 0) + i;
     if (addr > 0xffff) break;
     const byte = _readByte(addr) & 0xff;
-    m.HEAPU8[buffer + i] = byte;
+    m.HEAPU8[(buffer >>> 0) + i] = byte;
     written++;
   }
   return written;

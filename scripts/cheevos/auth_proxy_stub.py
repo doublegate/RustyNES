@@ -289,7 +289,7 @@ def make_handler(cfg: Config):
             kind = self.headers.get("Content-Type", "").partition(";")[0]
             if kind.strip().lower() != FORM:
                 raise Refused(415, "expected a form body")
-            text = self.headers.get("Content-Length")
+            text = ",".join(self.headers.get_all("Content-Length", [])) or None
             if text is None:
                 raise Refused(411, "Content-Length is required")
             text = text.strip()
@@ -375,7 +375,7 @@ class Server(ThreadingHTTPServer):
 
         def expire() -> None:
             expired.set()  # before the sockets: one that comes now ends itself
-            for sock in sockets:
+            for sock in tuple(sockets):
                 _end(sock)
 
         end = threading.Timer(REQUEST_SECONDS, expire)

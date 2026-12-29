@@ -313,6 +313,12 @@ class Proxy(unittest.TestCase):
         self.answer = (200, {"Content-Length": "0005"}, b"hello")
         self.assertEqual(self.ask("/dorequest.php")[::2], (200, b"hello"))
 
+    def test_a_body_has_one_length(self) -> None:
+        head = f"POST /dorequest.php HTTP/1.1\r\nOrigin: {ORIGIN}\r\nContent-Type: {stub.FORM}\r\n"
+        with socket.create_connection(("127.0.0.1", self.port)) as s:
+            s.sendall(f"{head}Content-Length: 6\r\nContent-Length: 6\r\n\r\nr=ping".encode())
+            self.assertIn(b" 400 ", s.makefile("rb").readline())
+
     def test_there_is_a_limit_of_connections(self) -> None:
         with mock.patch.object(stub, "MAX_CONNECTIONS", 2):
             handler = stub.make_handler(stub.Config({}))
