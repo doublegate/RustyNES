@@ -485,6 +485,12 @@ pub struct RustyNesLibretro {
     /// Frames left before a dirty FDS disk is written (see
     /// [`Self::tick_fds_flush`]); 0 while the disk is clean.
     fds_flush_countdown: u32,
+    /// What the disk's save file has held since the game was loaded, the present
+    /// content last (v3.8.3; [`Self::persist_fds_disk`]). It begins with the disk that
+    /// was booted, whether or not there is a file.
+    fds_filed: Vec<Vec<u8>>,
+    /// A state was loaded since the disk was last compared with its file.
+    fds_restored: bool,
 
     /// The Vs. System coin and service inputs (libretro re-audit NL-08).
     vs_panel: VsPanel,
@@ -545,6 +551,8 @@ impl Default for RustyNesLibretro {
             options_declared: false,
             fds_save_path: None,
             fds_flush_countdown: 0,
+            fds_filed: Vec::new(),
+            fds_restored: false,
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
             correction_base: false,
@@ -1544,7 +1552,7 @@ impl RustyNesLibretro {
         self.register_memory_maps(ctx);
         self.memory_maps_registered = true;
         self.fds_save_path = fds_save;
-        self.fds_flush_countdown = 0;
+        self.watch_fds_file();
         self.vs_panel = VsPanel::default();
         let vs_table: Option<&'static [retro_input_descriptor]> = if self.dual.is_some() {
             Some(&VS_DUAL_DESCRIPTORS.0)
@@ -1712,6 +1720,7 @@ impl RustyNesLibretro {
             );
             self.options = recorded;
         }
+        self.fds_restored = self.fds_save_path.is_some();
         true
     }
 
@@ -1943,6 +1952,17 @@ impl RustyNesLibretro {
     /// write is retried at the next opportunity. A no-op for a cartridge or
     /// a clean disk.
     ///
+    /// # A timeline that is taken back (v3.8.3)
+    ///
+    /// Run-ahead, rewind and netplay run frames and then load an earlier state. A
+    /// write that was made in such frames is not the game's any more, and the state,
+    /// whose disk is clean, does not say that a file differs from it: until v3.8.3 the
+    /// file kept the abandoned write. So after a state was loaded the disk is compared
+    /// with what the file has held in this session. If it is one of the earlier
+    /// contents, the console is back before the later write, and the file goes back
+    /// too. If it is none of them, the state is from another time or place, and the
+    /// file stays until the game writes to the disk.
+    ///
     /// Runs even on a poisoned core, like the battery RAM the frontend still
     /// reads after a contained panic (libretro audit L-1.1): the disk image
     /// is the player's save. The read is itself guarded, because this runs
@@ -1955,22 +1975,34 @@ impl RustyNesLibretro {
         let Some(nes) = self.nes.as_ref() else {
             return;
         };
-        let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            nes.disk_is_dirty().then(|| nes.disk_image_bytes())
+        let restored = std::mem::take(&mut self.fds_restored);
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let dirty = nes.disk_is_dirty();
+            (dirty || restored).then(|| (nes.disk_image_bytes(), dirty))
         }));
-        let Ok(Some(image)) = image else {
+        let Ok(Some((image, dirty))) = read else {
             return;
         };
-        match write_file_atomically(&path, &image) {
-            Ok(()) => {
-                if let Some(nes) = self.nes.as_mut() {
-                    nes.clear_disk_dirty();
-                }
+        let known = self.fds_filed.iter().position(|filed| *filed == image);
+        let is_filed = known.is_some_and(|at| at + 1 == self.fds_filed.len());
+        if !is_filed && (dirty || known.is_some()) {
+            if let Err(e) = write_file_atomically(&path, &image) {
+                self.fds_restored = restored;
+                self.log(
+                    retro_log_level::RETRO_LOG_ERROR,
+                    &format!("could not save the disk to {}: {e}", path.display()),
+                );
+                return;
             }
-            Err(e) => self.log(
-                retro_log_level::RETRO_LOG_ERROR,
-                &format!("could not save the disk to {}: {e}", path.display()),
-            ),
+            if let Some(at) = known {
+                self.fds_filed.truncate(at);
+            } else if self.fds_filed.len() == FDS_FILED {
+                self.fds_filed.remove(0);
+            }
+            self.fds_filed.push(image);
+        }
+        if dirty && let Some(nes) = self.nes.as_mut() {
+            nes.clear_disk_dirty();
         }
     }
 
@@ -2003,10 +2035,21 @@ impl RustyNesLibretro {
         }
     }
 
-    /// Once a frame: write the FDS disk [`FDS_FLUSH_FRAMES`] frames after
+    /// The disk of the game that has just been loaded is what its file begins with.
+    fn watch_fds_file(&mut self) {
+        self.fds_flush_countdown = 0;
+        self.fds_restored = false;
+        let booted = self.nes.as_ref().filter(|_| self.fds_save_path.is_some());
+        self.fds_filed = booted.map(Nes::disk_image_bytes).into_iter().collect();
+    }
+
+    /// Before every frame: write the FDS disk [`FDS_FLUSH_FRAMES`] frames after
     /// the game first dirties it, so a save survives a crash or a frontend
     /// that never unloads, without writing the file on every frame of a
     /// disk-write sequence (which spans many frames).
+    ///
+    /// Before and not after it (v3.8.3): what the frame does may be taken back, and
+    /// where run-ahead has done so, the console now stands where the game does.
     fn tick_fds_flush(&mut self) {
         if self.fds_save_path.is_none() {
             return;
@@ -2014,7 +2057,7 @@ impl RustyNesLibretro {
         let refusal = self.nes.as_mut().and_then(Nes::take_disk_save_refusal);
         self.log_disk_refusal(refusal);
         let dirty = self.nes.as_ref().is_some_and(Nes::disk_is_dirty);
-        if !dirty {
+        if !dirty && !self.fds_restored {
             self.fds_flush_countdown = 0;
             return;
         }
@@ -2157,6 +2200,8 @@ impl RustyNesLibretro {
 
     /// The classic single-console present path: 256x240 XRGB8888 + one audio stream.
     fn run_single(&mut self, ctx: &mut RunContext) {
+        // An FDS disk the game has written to is saved a second later.
+        self.tick_fds_flush();
         // No `poll_input` here: `rust-libretro`'s `retro_run` has already
         // polled the frontend before calling `on_run`, and a second poll per
         // frame was pure overhead (libretro audit §2.5).
@@ -2219,8 +2264,6 @@ impl RustyNesLibretro {
             // video copy disjoint from the audio drain.
             nes.run_frame();
         }
-        // An FDS disk the game has written to is saved a second later.
-        self.tick_fds_flush();
         self.video_buffer.clear();
         let Some(nes) = self.nes.as_ref() else {
             return;
@@ -2335,6 +2378,10 @@ impl RustyNesLibretro {
 /// spans many frames, so writing on every dirty frame would rewrite the
 /// whole image dozens of times per in-game save.
 const FDS_FLUSH_FRAMES: u32 = 60;
+
+/// How many contents of the disk's save file are remembered. Each is a disk image, about
+/// 64 KiB a side.
+const FDS_FILED: usize = 8;
 
 /// The save file for the FDS disk whose ORIGINAL image hashes to `sha256`:
 /// `<save directory>/RustyNES/<sha256 in hex>.fds.sav`. `None` without a
@@ -3607,6 +3654,8 @@ retro_core!(RustyNesLibretro {
     options_declared: false,
     fds_save_path: None,
     fds_flush_countdown: 0,
+    fds_filed: Vec::new(),
+    fds_restored: false,
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],
     correction_base: false,
