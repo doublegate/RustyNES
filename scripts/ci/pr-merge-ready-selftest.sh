@@ -409,6 +409,12 @@ check "the repository is the one agy-review.sh is in" \
   '[[ "$(own_settings DEFAULT_REPO)" == doublegate/RustyNES* ]] && [[ "$(own_settings EVERY_CHECK)" == [01] ]]'
 check "the workflow rule 6 leaves out is the reviewer's" \
   'grep -qxF "name: Antigravity PR Review" "$HERE/../../.github/workflows/antigravity-review.yml" && grep -qF "\"Antigravity PR Review\"" "$SUT"'
+# What `acks=` looks for is what agy-review.sh writes, word for word, or no ack would count again.
+check "agy-review.sh sets the status that an ack is known by" \
+  'grep -qF "agy_set_status \"\$head\" success \"acknowledged: " "$HERE/../agy-review.sh" && grep -qF "startswith(\"acknowledged:\")" "$SUT"'
+# The reply of agy-review.sh with this fixture's names in it, against the one the cases use.
+check "agy-review.sh writes the reply that an ack is known by" \
+  '[ "$(sed -n "s/^ *agy_ack_reply \"\$pr\" \"\(Acknowledged: .*\)\" || true\$/\1/p" "$HERE/../agy-review.sh" | tr -d "\\\\" | sed "s/\${head}/$HEAD_SHA/; s/\${who}/doublegate/")" = "$(reset_fixtures; said_yes doublegate 2026-12-12T10:20:00Z; jq -r "last.body" "$STUB_DIR/ic.json")" ]'
 check "the reviewer's login is the one agy-review.sh edits its comment as" \
   '[ "$(grep -cF ".user.login == \"github-actions[bot]\"" "$HERE/../agy-review.sh")" -ge 1 ] && grep -qF ".user.login == \"github-actions[bot]\"" "$SUT"'
 
@@ -630,6 +636,18 @@ merged
 fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-12T11:00:00Z"}'
 run 7
 check "a check that ran green after the merge says nothing about it" '[ "$RC" = 1 ] && has "testbench is NOT FINISHED BEFORE THE MERGE"'
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SKIPPED", completedAt: "0001-01-01T00:00:00Z"}'
+run 7
+check "a skipped check without a time does not fail a merged PR" '[ "$RC" = 0 ] && ! has FAIL'
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SKIPPED", startedAt: "2026-12-12T11:00:00Z", completedAt: null}'
+run 7
+check "a check skipped after the merge says nothing about it, though it has no end" '[ "$RC" = 1 ] && has "testbench is NOT FINISHED BEFORE THE MERGE"'
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "NEUTRAL", completedAt: null}'
+run 7
+check "a neutral check ran, so without a time it is not known to be from before" '[ "$RC" = 1 ] && has "testbench is WITHOUT A TIME"'
 settings 0
 reset_fixtures
 

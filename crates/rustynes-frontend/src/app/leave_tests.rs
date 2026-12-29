@@ -99,6 +99,26 @@ impl Desk {
         }
     }
 
+    /// An encode that runs until what is returned is dropped.
+    #[cfg(feature = "av-record")]
+    fn encode(&mut self) -> std::sync::mpsc::Sender<()> {
+        let out = self.dir.path().join("a.gif");
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            let _ = wait.recv();
+            Ok(crate::av_record::Saved {
+                path: out,
+                lost: None,
+            })
+        });
+        self.app.av_finalize.push(super::AvFinalize {
+            handle,
+            frames: 1,
+            broke_off: None,
+        });
+        stop
+    }
+
     /// One turn of the event loop after the player asked to quit.
     fn quit(&mut self) -> bool {
         self.app.ask_to_quit();
@@ -254,6 +274,36 @@ fn the_game_stands_still_while_it_is_replaced() {
     d.block_saves("battery", true);
     assert!(d.app.may_leave_game(&Leave::CloseRom).is_none());
     assert!(turn(&d.app));
+}
+
+/// So it does when the program ends: a frame between the last look at its save and the end
+/// could write into a save that then fails, and nobody would be asked. When the quit does
+/// not come about, the game goes on.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn no_frame_runs_between_the_last_save_and_the_end() {
+    use crate::emu_thread::EmuThread;
+    let mut d = Desk::new();
+    d.play();
+    d.app.emu_thread = Some(EmuThread::without_thread());
+    let turn = |app: &App| {
+        let thread = app.emu_thread.as_ref();
+        thread.is_some_and(|t| t.turn(&app.emu))
+    };
+    assert!(turn(&d.app));
+    d.save_in_game(9);
+    d.block_saves("battery", true);
+    assert!(!d.quit());
+    assert!(turn(&d.app), "it goes on behind the question");
+    d.app.answer_leaving(LeaveAnswer::Stay);
+    d.block_saves("battery", false);
+    // The quit takes the hold and gives it back, which clears one that was there.
+    let control = std::sync::Arc::clone(d.app.emu_thread.as_ref().unwrap().control());
+    control.set_changing_game(true);
+    assert!(d.quit());
+    assert!(!control.is_changing_game(), "the game was not held");
+    assert!(!turn(&d.app), "a frame after the save");
+    assert!(d.saved("battery").iter().any(|f| f[7] == 9));
 }
 
 /// A quit during a movie recording asks. The recording goes on until it is saved, and a
@@ -630,20 +680,7 @@ fn a_quit_waits_for_an_encode_in_sight() {
     let mut d = Desk::new();
     d.play();
     d.record(4);
-    let out = d.dir.path().join("a.gif");
-    let (stop, wait) = std::sync::mpsc::channel::<()>();
-    let handle = std::thread::spawn(move || {
-        let _ = wait.recv();
-        Ok(crate::av_record::Saved {
-            path: out,
-            lost: None,
-        })
-    });
-    d.app.av_finalize.push(super::AvFinalize {
-        handle,
-        frames: 1,
-        broke_off: None,
-    });
+    let stop = d.encode();
     assert!(!d.quit());
     assert_eq!(d.rows(), [row(4, None), LeaveRow::Encoding]);
     d.app.answer_leaving(LeaveAnswer::GoOn);
@@ -652,4 +689,61 @@ fn a_quit_waits_for_an_encode_in_sight() {
     drop(stop);
     d.app.poll_av_finalize(true);
     assert!(d.app.about_to_quit(), "{:?}", d.rows());
+}
+
+/// While a quit waits for an encode the game goes on. What was let go of for it is not let
+/// go of for another leave, nor after "keep playing", nor if the program ends in some other
+/// way meanwhile, nor is a movie begun since.
+#[cfg(feature = "av-record")]
+#[test]
+fn what_happens_during_the_encode_is_not_let_go_of() {
+    type Then = fn(&mut Desk);
+    let project = |d: &mut Desk| {
+        let nes = d.app.emu.lock().nes.take().unwrap();
+        let mut ed = crate::tastudio::TasEditor::new(&nes, 1 << 20, 10);
+        d.app.emu.lock().nes = Some(nes);
+        ed.stamp_macro(0, &[rustynes_core::FrameInput::default(); 3]);
+        d.app.editor_in_test = Some(ed);
+    };
+    let cases: [(&str, Then); 4] = [
+        ("closes the game", |d| {
+            d.app.close_rom();
+            assert_eq!(d.rows(), [LeaveRow::Project]);
+        }),
+        ("keeps playing", |d| {
+            d.app.answer_leaving(LeaveAnswer::Stay);
+            assert!(!d.quit());
+            assert_eq!(
+                d.rows(),
+                [LeaveRow::Project, row(8, None), LeaveRow::Encoding]
+            );
+        }),
+        ("records another", |d| {
+            drop(d.app.emu.lock().finish_recording());
+            d.record(3);
+            assert!(!d.quit());
+            assert_eq!(
+                d.rows(),
+                [LeaveRow::Project, row(3, None), LeaveRow::Encoding]
+            );
+        }),
+        ("is ended", |d| {
+            d.app.shut_down();
+            assert_eq!(d.saved("recovered").len(), 2);
+        }),
+    ];
+    for (name, then) in cases {
+        println!("{name}");
+        let mut d = Desk::new();
+        d.play();
+        d.record(8);
+        project(&mut d);
+        let stop = d.encode();
+        assert!(!d.quit());
+        d.app.answer_leaving(LeaveAnswer::GoOn);
+        assert!(!d.app.about_to_quit());
+        assert_eq!(d.rows(), [LeaveRow::Encoding]);
+        drop(stop);
+        then(&mut d);
+    }
 }

@@ -346,7 +346,7 @@ def main() -> int:
     p.add_argument("--name", type=str, required=True,
                    help="Human label for the test (for diagnostic only)")
     p.add_argument(
-        "--build-dir", type=Path, default=Path("/tmp/accuracycoin-build"),
+        "--build-dir", type=Path, default=Path(__file__).resolve().parents[2] / "target/accuracycoin-build",
         help="Scratch directory for patched source + intermediate ROM"
     )
     p.add_argument(

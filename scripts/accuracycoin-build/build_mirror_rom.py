@@ -294,7 +294,7 @@ def main():
                         "vendored ROM's hash to prove the toolchain here is "
                         "upstream's before trusting a patched build from it.")
     p.add_argument("--build-dir", type=Path,
-                   default=Path("/tmp/accuracycoin-mirror-build"),
+                   default=Path(__file__).resolve().parents[2] / "target/accuracycoin-mirror-build",
                    help="Scratch directory")
     p.add_argument("--wine", type=Path, default=None,
                    help="Absolute path to a real wine. PATH is deliberately "

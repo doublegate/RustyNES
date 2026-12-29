@@ -16,7 +16,7 @@
 --
 -- ENV VARS:
 --   MESEN2_CTRL_TRACE_OUT       : output CSV path
---                                 (default /tmp/mesen2_controller_trace.csv)
+--                                 (default $XDG_RUNTIME_DIR/mesen2_controller_trace.csv)
 --   MESEN2_CTRL_TRACE_MAX_FRAMES: stop after this many frames (default 60)
 --   MESEN2_CTRL_TRACE_RESULT_ADDR: stop when this addr becomes non-zero
 --                                 (default 0x045F == result_ControllerStrobing)
@@ -33,7 +33,7 @@
 -- emulators' writes, not the absolute phase label.
 
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_CTRL_TRACE_OUT") or "/tmp/mesen2_controller_trace.csv",
+    OUT_PATH    = os.getenv("MESEN2_CTRL_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_controller_trace.csv",
     MAX_FRAMES  = tonumber(os.getenv("MESEN2_CTRL_TRACE_MAX_FRAMES") or "60"),
     RESULT_ADDR = tonumber(os.getenv("MESEN2_CTRL_TRACE_RESULT_ADDR") or "0x045F"),
 }

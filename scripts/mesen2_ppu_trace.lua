@@ -96,7 +96,7 @@
 --   loses the locator.
 
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_PPU_TRACE_OUT") or "/tmp/mesen2_ppu_trace.bin",
+    OUT_PATH    = os.getenv("MESEN2_PPU_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_ppu_trace.bin",
     -- Frames to capture (inclusive). AccuracyCoin's test runner
     -- starts around frame 306 (after a 300-frame splash + menu
     -- + 6-frame Start press), so 310..=350 is a typical

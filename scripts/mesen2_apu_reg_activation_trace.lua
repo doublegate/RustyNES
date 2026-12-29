@@ -23,7 +23,7 @@
 --
 -- ENV VARS:
 --   MESEN2_AREG_TRACE_OUT       : output CSV path
---                                  (default /tmp/mesen2_apu_reg_activation_trace.csv)
+--                                  (default $XDG_RUNTIME_DIR/mesen2_apu_reg_activation_trace.csv)
 --   MESEN2_AREG_TRACE_MAX_FRAMES: stop after this many frames (default 60)
 --   MESEN2_AREG_TRACE_RESULT_ADDR: stop when this addr becomes non-zero
 --                                   (default 0x045C == result_APURegActivation)
@@ -43,7 +43,7 @@
 -- pre-clear value.
 
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_AREG_TRACE_OUT") or "/tmp/mesen2_apu_reg_activation_trace.csv",
+    OUT_PATH    = os.getenv("MESEN2_AREG_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_apu_reg_activation_trace.csv",
     MAX_FRAMES  = tonumber(os.getenv("MESEN2_AREG_TRACE_MAX_FRAMES") or "120"),
     RESULT_ADDR = tonumber(os.getenv("MESEN2_AREG_TRACE_RESULT_ADDR") or "0x045C"),
 }

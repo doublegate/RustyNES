@@ -357,7 +357,7 @@ pub fn wait_for_accepted(limit: Duration) -> usize {
 #[must_use]
 pub fn choose_file(filter: &str, extensions: &[&str]) -> Option<PathBuf> {
     not_in_a_pass("a file chooser was opened");
-    let path = rfd::FileDialog::new()
+    let path = crate::dialogs::FileDialog::new()
         .add_filter(filter, extensions)
         .pick_file()?;
     accepted();
@@ -373,7 +373,7 @@ pub fn choose_where_to_save(
     name: &str,
 ) -> Option<PathBuf> {
     not_in_a_pass("a file chooser was opened");
-    let mut dialog = rfd::FileDialog::new()
+    let mut dialog = crate::dialogs::FileDialog::new()
         .add_filter(filter, extensions)
         .set_file_name(name);
     if let Some(title) = title {
@@ -657,6 +657,7 @@ mod tests {
                 if [
                     "OpenOptions::new(",
                     "rfd::",
+                    "dialogs::",
                     "config.save()",
                     "fs::write(",
                     "File::create(",

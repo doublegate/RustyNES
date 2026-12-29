@@ -1,7 +1,13 @@
+import os
+# The captures and the report: not a fixed name under /tmp, which any local user can
+# create first.
+DIAG = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"), "rustynes-diag"
+)
 import collections
 # Mesen schema: cpu_cycle,mc,scanline,cycle(dot),pc,value,vbl,sprite0,overflow
 rows=[]
-with open('/tmp/RustyNES/mesen_2002.csv') as f:
+with open(os.path.join(DIAG,'mesen_2002.csv')) as f:
     h=f.readline()
     for line in f:
         x=line.strip().split(',')
@@ -22,5 +28,5 @@ out.append("reads with sprite0 set: %d"%len(spr))
 # their scanline distribution
 slc=collections.Counter(r[2] for r in spr)
 out.append("sprite0-set reads by scanline (top): %s"%slc.most_common(10))
-open('/tmp/RustyNES/mesen_test_out.txt','w').write("\n".join(out)+"\n")
+open(os.path.join(DIAG,'mesen_test_out.txt'),'w').write("\n".join(out)+"\n")
 print("done")

@@ -1,6 +1,12 @@
+import os
+# The captures and the report: not a fixed name under /tmp, which any local user can
+# create first.
+DIAG = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"), "rustynes-diag"
+)
 import collections
 rows=[]
-with open('/tmp/RustyNES_dmaloop_seed1.csv') as f:
+with open(os.path.join(DIAG,'dmaloop_seed1.csv')) as f:
     hdr=f.readline()
     for l in f:
         p=l.strip().split(',')

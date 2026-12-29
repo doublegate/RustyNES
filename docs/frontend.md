@@ -3596,7 +3596,11 @@ or the program, goes by itself.
   rows that were on the list. Another leave drops it. If something new is in the way when
   the leave is tried again, a save that fails only then, the whole list is shown again. Only
   a quit keeps it beyond that one try, because it ends the program or waits, in sight, for
-  an A/V recording to be finished.
+  an A/V recording to be finished. If the loop ends in some other way during that wait,
+  everything unsaved is recovered: the game went on behind it.
+- **A quit holds the game from its last look at the save until the thread has ended**
+  (`App::about_to_quit`, which shuts down itself). A frame in between could write into a
+  save that then fails, with nobody left to ask.
 - F7 and F8 are refused while a movie records, as the menu greys them: they threw the
   recording away.
 

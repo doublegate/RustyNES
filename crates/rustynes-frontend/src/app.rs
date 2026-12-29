@@ -2030,7 +2030,7 @@ impl App {
     /// Sprint 1.3. This function is a no-op on wasm32.
     #[cfg(not(target_arch = "wasm32"))]
     fn open_rom_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("NES / FDS / UNIF image", &["nes", "fds", "unf", "unif"])
             // v3.5.0 (`FE-04`) — a Multi-Disk bundle opens like a ROM.
             .add_filter("Multi-Disk bundle", &[crate::bundle::BUNDLE_EXTENSION])
@@ -2070,7 +2070,7 @@ impl App {
     /// unless both dialogs complete.
     #[cfg(not(target_arch = "wasm32"))]
     fn new_bundle_dialog(&mut self) {
-        let Some(images) = rfd::FileDialog::new()
+        let Some(images) = crate::dialogs::FileDialog::new()
             .set_title("Choose the disks or cartridges, in order")
             .add_filter("FDS disk / NES cartridge", &["fds", "nes", "unf", "unif"])
             .pick_files()
@@ -2084,7 +2084,7 @@ impl App {
         let stem = first
             .file_stem()
             .map_or_else(|| "bundle".to_owned(), |s| s.to_string_lossy().into_owned());
-        let Some(manifest) = rfd::FileDialog::new()
+        let Some(manifest) = crate::dialogs::FileDialog::new()
             .set_title("Save the Multi-Disk bundle")
             .set_directory(&dir)
             .set_file_name(format!("{stem}.{}", crate::bundle::BUNDLE_EXTENSION))
@@ -3172,12 +3172,12 @@ impl App {
             return;
         }
         // Accept either a pack folder (containing hires.txt) or a .zip archive.
-        let picked = rfd::FileDialog::new()
+        let picked = crate::dialogs::FileDialog::new()
             .set_title("Select HD-pack folder or .zip")
             .add_filter("HD pack archive", &["zip"])
             .pick_folder()
             .or_else(|| {
-                rfd::FileDialog::new()
+                crate::dialogs::FileDialog::new()
                     .set_title("Select HD-pack .zip")
                     .add_filter("HD pack archive", &["zip"])
                     .pick_file()
@@ -3316,7 +3316,7 @@ impl App {
             ));
             return;
         }
-        let mut dialog = rfd::FileDialog::new().set_file_name("MyHdPack");
+        let mut dialog = crate::dialogs::FileDialog::new().set_file_name("MyHdPack");
         if let Some(d) = self.data_dir.clone() {
             dialog = dialog.set_directory(d);
         }
@@ -3324,12 +3324,12 @@ impl App {
         // v3.8.2 — a cancelled save asks before it throws the capture away. Where
         // no such dialog can be shown the answer is "no".
         let discard = dir.is_none()
-            && rfd::MessageDialog::new()
+            && crate::dialogs::MessageDialog::new()
                 .set_title("HD-Pack Builder")
                 .set_description(format!("Discard the {tiles} captured tile(s)?"))
-                .set_buttons(rfd::MessageButtons::YesNo)
+                .set_buttons(crate::dialogs::MessageButtons::YesNo)
                 .show()
-                == rfd::MessageDialogResult::Yes;
+                == crate::dialogs::MessageDialogResult::Yes;
         self.finish_hd_pack(dir.as_deref(), discard);
     }
 
@@ -3411,7 +3411,7 @@ impl App {
         }
 
         // 2) Prompt for it.
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .set_title("Select Famicom Disk System BIOS (disksys.rom)")
             .add_filter("FDS BIOS", &["rom", "bin"])
             .pick_file()
@@ -3652,7 +3652,7 @@ impl App {
     /// recorder). A file the loader cannot read is reported, never half-loaded.
     #[cfg(not(target_arch = "wasm32"))]
     fn tape_load_wav(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("WAV tape", &["wav"])
             .pick_file()
         else {
@@ -3691,7 +3691,7 @@ impl App {
         let Some(wav) = wav else {
             return;
         };
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("WAV tape", &["wav"])
             .set_file_name("tape.wav")
             .save_file()
@@ -4170,7 +4170,7 @@ impl App {
         // v2.1.9 — GIF (animated, video-only) and WAV (audio-only) join the A/V
         // containers; the chosen extension selects the pipeline in
         // `av_record::ffmpeg_args` (Container::from_path).
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = crate::dialogs::FileDialog::new()
             .add_filter("Video (MP4/MKV)", &["mp4", "mkv"])
             .add_filter("Animated GIF", &["gif"])
             .add_filter("Audio (WAV)", &["wav"])
@@ -4333,7 +4333,7 @@ impl App {
         if self.refuse_hardcore(HardcoreFeature::MoviePlayback) {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("RustyNES movie", &["rnm"])
             .set_directory(self.movies_dir().unwrap_or_else(|| PathBuf::from(".")))
             .pick_file()
@@ -4577,7 +4577,7 @@ impl App {
             // Best-effort: create the movies dir so the dialog opens there.
             let _ = std::fs::create_dir_all(d);
         }
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = crate::dialogs::FileDialog::new()
             .add_filter("RustyNES movie", &["rnm"])
             .set_file_name("movie.rnm");
         if let Some(d) = dir {
@@ -4612,7 +4612,7 @@ impl App {
         if self.refuse_hardcore(HardcoreFeature::MoviePlayback) {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("TAS movie", &["fm2", "bk2", "fcm", "fmv", "vmv"])
             .set_directory(self.movies_dir().unwrap_or_else(|| PathBuf::from(".")))
             .pick_file()
@@ -4804,7 +4804,7 @@ impl App {
         if let Some(d) = dir.as_ref() {
             let _ = std::fs::create_dir_all(d);
         }
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = crate::dialogs::FileDialog::new()
             .add_filter("TAS movie (FCEUX/BizHawk)", &["fm2", "bk2"])
             .set_file_name("movie.bk2");
         if let Some(d) = dir {
@@ -4874,7 +4874,7 @@ impl App {
         if let Some(d) = dir.as_ref() {
             let _ = std::fs::create_dir_all(d);
         }
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = crate::dialogs::FileDialog::new()
             .add_filter("SubRip subtitles", &["srt"])
             .set_file_name("movie.srt");
         if let Some(d) = dir {
@@ -4951,7 +4951,7 @@ impl App {
         if let Some(d) = dir.as_ref() {
             let _ = std::fs::create_dir_all(d);
         }
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = crate::dialogs::FileDialog::new()
             .add_filter("RustyNES movie", &["rnm"])
             .set_file_name("clip.rnm");
         if let Some(d) = dir {
@@ -5346,7 +5346,7 @@ impl App {
             eprintln!("rustynes: TAStudio project not saved: {e}");
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("TAStudio project", &["rnmproj"])
             .set_file_name("project.rnmproj")
             .save_file()
@@ -5373,7 +5373,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn load_tas_project(&mut self) {
         use crate::debugger::DebuggerOverlay;
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("TAStudio project", &["rnmproj"])
             .pick_file()
         else {
@@ -7590,7 +7590,7 @@ impl App {
     /// native-only (it reads a picked file). No-op if the debugger isn't built.
     #[cfg(not(target_arch = "wasm32"))]
     fn load_symbols_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("Symbol / source-map files", &["sym", "mlb", "nl", "dbg"])
             .add_filter("All files", &["*"])
             .pick_file()
@@ -8326,7 +8326,7 @@ impl App {
         use crate::debugger::ScriptAction;
         match action {
             ScriptAction::Load => {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::dialogs::FileDialog::new()
                     .add_filter("Lua script", &["lua"])
                     .pick_file()
                 {
@@ -9042,7 +9042,7 @@ impl App {
     /// core + persist the path. Native-only (rfd's native picker).
     #[cfg(not(target_arch = "wasm32"))]
     fn pick_palette_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("NES palette", &["pal"])
             .pick_file()
         else {
@@ -10846,7 +10846,7 @@ impl App {
         let stem = std::path::Path::new(&self.rom_label)
             .file_stem()
             .map_or_else(|| "patch".to_string(), |s| s.to_string_lossy().into_owned());
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::FileDialog::new()
             .add_filter("BPS patch", &["bps"])
             .set_file_name(format!("{stem}.bps"))
             .save_file()
@@ -14798,7 +14798,6 @@ impl ApplicationHandler<AppEvent> for App {
         self.run_after_ui();
         #[cfg(not(target_arch = "wasm32"))]
         if self.about_to_quit() {
-            self.shut_down();
             event_loop.exit();
             return;
         }
@@ -16760,12 +16759,12 @@ mod tests {
             (
                 "handle_movie_play_toggle",
                 "MoviePlayback",
-                "rfd::FileDialog::new()",
+                "crate::dialogs::FileDialog::new()",
             ),
             (
                 "handle_movie_import",
                 "MoviePlayback",
-                "rfd::FileDialog::new()",
+                "crate::dialogs::FileDialog::new()",
             ),
             (
                 "load_script_from_path",

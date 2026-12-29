@@ -492,7 +492,7 @@ impl NetplayUi {
             let NetplayState::EdgeSpectating { viewer, .. } = &self.state else {
                 unreachable!("nothing above changes the state");
             };
-            let received = viewer.current_frame() + viewer.behind();
+            let received = viewer.current_frame().saturating_add(viewer.behind());
             self.end_a_silent_watch(received, ran > 0, crate::t!(NpNoSuchMatch));
         }
         NetplayTick {

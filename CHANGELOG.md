@@ -69,15 +69,6 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
-### Security
-
-- A save state made to hang or crash the emulator is refused: a sample rate, a frame-counter
-  position or clocks no console could have, a tape that fills for hours. The two consoles of a Vs.
-  cabinet can no longer hang it by standing far apart. A movie file cannot ask for more than 1 GiB
-  when it is opened.
-- HD packs: an archive entry past its limit is refused and not cut short, and an image takes the
-  memory that was reckoned for it, whatever its colour type.
-
 ### Added
 
 - The Netplay window shows the time to the furthest player and back.
@@ -112,6 +103,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
   Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
 - Lua's `emu:setScreenBuffer` is shown on the desktop.
 - `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
+- **Quitting** holds the game from the last write of its save until the program has ended. If the
+  program is ended while a quit waits for an A/V recording, unsaved work is recovered.
+- `rustynes nsf-rip` finds an init routine that is called from an interrupt.
 - HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
   a picture; the first tiles after a load are not missing; the row is right in the last column;
   parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
@@ -128,6 +122,17 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
   list. The header editor cannot write numbers the format has no room for.
 - Android: a cheat that is refused no longer deletes the ones saved.
+
+### Security
+
+- A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
+  could be the one with the RetroAchievements login.
+- A save state made to hang or crash the emulator is refused: a sample rate, a frame-counter
+  position or clocks no console could have, a tape that fills for hours. The two consoles of a Vs.
+  cabinet can no longer hang it by standing far apart. A movie file cannot ask for more than 1 GiB
+  when it is opened.
+- HD packs: an archive entry past its limit is refused and not cut short, and an image takes the
+  memory that was reckoned for it, whatever its colour type.
 
 ### Accuracy
 
