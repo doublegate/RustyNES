@@ -271,6 +271,11 @@ sets it, and the bus consults it in two places:
 | Warm reset | `Ppu::reset` (table above): registers and picture | PPU untouched and running on; APU, DMA and cartridge reset as on the NES |
 | Selecting the model | Stored; applies from the next reset | Stored, and any window in progress ends now |
 
+A warm reset also drops what was latched for a fetch that will not come (v3.8.3): the
+stale pattern address, secondary OAM's overflow and freeze, and an MMC5's extended
+attribute and split of the tile in progress. No page says what the chip does with them;
+at power-on there are none (`BestEffort`).
+
 The last row is what gives a host the Famicom power-on: the frontend applies
 its configuration straight after building or power-cycling the machine.
 

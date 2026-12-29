@@ -98,12 +98,20 @@ pub enum AttachError {
         /// The cartridge's `sram()` length.
         expected: usize,
     },
+    /// The `.sav` is one of an earlier version, longer than this one writes, and could not
+    /// be copied first ([`shared_save::keep_longer`]).
+    NotCopied(PathBuf, io::Error),
 }
 
 impl core::fmt::Display for AttachError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Unreadable(p, e) => write!(f, "{} is unreadable ({e})", p.display()),
+            Self::NotCopied(p, e) => write!(
+                f,
+                "{} is a save of an earlier version and could not be copied ({e})",
+                p.display()
+            ),
             Self::WrongSize {
                 path,
                 found,
@@ -200,8 +208,17 @@ impl BatterySave {
         // full would let a huge or corrupt `.sav` allocate without bound
         // before being refused (review on #551). v3.4.0: "the right size" is
         // the board's to say (`Nes::accepts_save_len`): mapper 157 with the
-        // cartridge's X24C01 also takes the shorter file v3.3.0 wrote. Every
-        // accepted length is at most `expected`, the current layout's.
+        // cartridge's X24C01 also takes the shorter file v3.3.0 wrote, and an
+        // MMC1 board with two RAM chips the longer one of up to v3.8.2, which
+        // is kept as it was.
+        let mut longest = expected;
+        if let Some(longer) = nes.longer_save_len() {
+            longest = longer;
+            let write = crate::atomic_write::write_atomic;
+            if let Err(e) = shared_save::keep_longer(&path, longer, write) {
+                return Err(AttachError::NotCopied(path, e));
+            }
+        }
         // v3.8.3: a Datach game's file is first made what the adapter holds. If that
         // cannot be done, the game runs and saves with its own copy, as before.
         let (mut share, mut trouble) = (None, None);
@@ -226,13 +243,13 @@ impl BatterySave {
                     expected,
                 });
             }
-            // Read through `take(expected + 1)`: a file that grows between the
+            // Read through `take(longest + 1)`: a file that grows between the
             // metadata check and the read cannot allocate past one byte over,
             // and that byte is what shows it changed (agy round 3 on #551).
             // The board loads it (`Nes::load_save_data`), refusing a length it
             // does not take, so a file that changed size in between is caught
             // there.
-            Ok(_) => match read_at_most(&path, expected as u64 + 1) {
+            Ok(_) => match read_at_most(&path, longest as u64 + 1) {
                 Ok(bytes) if nes.load_save_data(&bytes) => {}
                 // Changed size between the two calls.
                 Ok(bytes) => {
@@ -594,6 +611,54 @@ mod tests {
         let written = std::fs::read(&path).unwrap();
         assert_eq!(written, nes.save_data());
         assert_ne!(written[1], count);
+    }
+
+    /// An MMC1 SOROM saves the second of its two RAM chips (v3.8.3). A file with both,
+    /// from v3.8.2, gives its second half and is kept; the next write is 8 KiB.
+    #[test]
+    fn a_v3_8_2_save_of_two_ram_chips_loads_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = rom(true);
+        (bytes[6], bytes[7], bytes[10]) = (0x12, 0x08, 0x77);
+        let mut nes = Nes::from_rom(&bytes).unwrap();
+        let path = sav_path(dir.path(), nes.rom_sha256());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let v382 = [[0x11u8; 0x2000], [0x22; 0x2000]].concat();
+        std::fs::write(&path, &v382).unwrap();
+        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+        assert_eq!(nes.save_data(), [0x22; 0x2000]);
+        assert_eq!(nes.sram()[..0x2000], [0; 0x2000], "chip 1 has no battery");
+        let kept = shared_save::longer_path(&path, 0);
+        assert_eq!(std::fs::read(&kept).unwrap(), v382);
+        assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
+        nes.save_data_mut()[7] = 0x33;
+        assert!(save.flush(&mut nes, true).unwrap());
+        let written = std::fs::read(&path).unwrap();
+        assert_eq!((written.len(), written[7]), (0x2000, 0x33));
+        // The next session finds its own file, and touches the copy no more.
+        let mut again = Nes::from_rom(&bytes).unwrap();
+        BatterySave::attach(&mut again, dir.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.save_data(), written);
+        std::fs::write(&path, [0x44; 0x4000]).unwrap();
+        BatterySave::attach(&mut again, dir.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), v382, "the first copy stays");
+        let second = std::fs::read(shared_save::longer_path(&path, 1)).unwrap();
+        assert_eq!(
+            second, [0x44; 0x4000],
+            "and a file put there later has its own"
+        );
+        // With no name left the file is not touched, and the session does not save.
+        for n in 2..rustynes_core::shared_save::COPIES {
+            std::fs::write(shared_save::longer_path(&path, n), [0]).unwrap();
+        }
+        std::fs::write(&path, [0x55; 0x4000]).unwrap();
+        let refused = BatterySave::attach(&mut again, dir.path());
+        assert!(matches!(refused, Err(AttachError::NotCopied(..))));
+        assert_eq!(std::fs::read(&path).unwrap(), [0x55; 0x4000]);
     }
 
     /// Both EEPROMs reach the `.sav` and come back in the next session:

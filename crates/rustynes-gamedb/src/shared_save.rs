@@ -67,15 +67,72 @@ fn beside(own: &Path, suffix: &str) -> PathBuf {
 /// copy, from 0.
 #[must_use]
 pub fn set_aside_path(own: &Path, n: usize) -> PathBuf {
+    copy_path(own, ".before-shared", n)
+}
+
+fn copy_path(own: &Path, suffix: &str, n: usize) -> PathBuf {
     match n {
-        0 => beside(own, ".before-shared"),
-        n => beside(own, &format!(".before-shared.{}", n + 1)),
+        0 => beside(own, suffix),
+        n => beside(own, &format!("{suffix}.{}", n + 1)),
     }
+}
+
+/// Keep `mine` under the first of its [`COPIES`] names that is free, unless one of them has
+/// it already.
+fn keep_copy(
+    mine: &[u8],
+    name: impl Fn(usize) -> PathBuf,
+    write: &impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let names = (0..COPIES).map(|n| match read(&name(n), mine.len()) {
+        Ok(None) => Kept::Free,
+        Ok(Some(bytes)) => Kept::Of(bytes),
+        Err(_) => Kept::Unknown,
+    });
+    if let Some(n) = place_for(mine, names).map_err(io::Error::other)? {
+        write(&name(n), mine)?;
+    }
+    Ok(())
 }
 
 /// The shared bytes a game last had.
 fn had_path(own: &Path) -> PathBuf {
     beside(own, ".shared")
+}
+
+/// Where a `.sav` is kept that an earlier release wrote longer than this one does: the
+/// `n`th copy, from 0.
+#[must_use]
+pub fn longer_path(own: &Path, n: usize) -> PathBuf {
+    copy_path(own, ".before-v3.8.3", n)
+}
+
+/// Keep a copy of a `.sav` of `longer` bytes, before the game reads it.
+///
+/// For a game whose saves were once that long ([`rustynes_core::Nes::longer_save_len`]): the
+/// board loads its part of the file, and the next write is shorter. The copy goes under the
+/// first name that is free, and the same bytes are kept once ([`place_for`]). A file of
+/// another length is left alone.
+///
+/// # Errors
+///
+/// The file could not be read, the copy not written, or every name for one is taken. The
+/// file is as it was, and the session must not write over it.
+pub fn keep_longer(
+    own: &Path,
+    longer: usize,
+    write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    match std::fs::metadata(own) {
+        Ok(meta) if meta.len() == longer as u64 => {}
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    let Some(mine) = read(own, longer)? else {
+        return Ok(());
+    };
+    keep_copy(&mine, |n| longer_path(own, n), &write)
 }
 
 /// Replace a file whole or not at all: a temporary one beside it, synced and renamed. For
@@ -183,14 +240,7 @@ fn settle_locked(
         return Ok((joined.image, shares));
     };
     if joined.set_aside {
-        let names = (0..COPIES).map(|n| match read(&set_aside_path(own, n), mine.len()) {
-            Ok(None) => Kept::Free,
-            Ok(Some(bytes)) => Kept::Of(bytes),
-            Err(_) => Kept::Unknown,
-        });
-        if let Some(n) = place_for(mine, names).map_err(io::Error::other)? {
-            write(&set_aside_path(own, n), mine)?;
-        }
+        keep_copy(mine, |n| set_aside_path(own, n), write)?;
     }
     if joined.found {
         write(&shared_path(own), &mine[..len])?;
@@ -325,6 +375,39 @@ mod tests {
     /// Two games with a different copy each, opened in turn: the first founds the shared
     /// memory, the second gets it and its own file is kept, and what either writes the
     /// other finds.
+    #[test]
+    fn every_longer_save_is_kept_and_none_in_anothers_place() {
+        let dir = Dir::new("longer-saves");
+        let own = dir.0.join("game.sav");
+        let kept = |n| std::fs::read(longer_path(&own, n)).ok();
+        assert!(keep_longer(&own, 4, put).is_ok(), "no file");
+        std::fs::write(&own, [9; 2]).unwrap();
+        keep_longer(&own, 4, put).unwrap();
+        assert_eq!(kept(0), None, "one of today's");
+        // The player puts another one there later. The same one twice is kept once.
+        for (save, copies) in [(1u8, 1), (1, 1), (2, 2), (1, 2), (3, 3)] {
+            std::fs::write(&own, [save; 4]).unwrap();
+            keep_longer(&own, 4, put).unwrap();
+            let there = (0..COPIES).filter_map(kept).count();
+            assert_eq!(there, copies, "save {save}");
+        }
+        assert_eq!((kept(0), kept(1)), (Some(vec![1; 4]), Some(vec![2; 4])));
+        // A name taken by something else is passed over, and with none left it says so.
+        std::fs::create_dir(longer_path(&own, 3)).unwrap();
+        for save in 4..=8 {
+            std::fs::write(&own, [save; 4]).unwrap();
+            keep_longer(&own, 4, put).unwrap();
+        }
+        assert_eq!(kept(4), Some(vec![4; 4]));
+        std::fs::write(&own, [9; 4]).unwrap();
+        assert!(keep_longer(&own, 4, put).is_err());
+        assert_eq!(kept(8), Some(vec![8; 4]));
+        // As when the copy cannot be written.
+        std::fs::remove_file(longer_path(&own, 0)).unwrap();
+        assert!(keep_longer(&own, 4, |_, _| Err(io::Error::other("full"))).is_err());
+        assert_eq!(std::fs::read(&own).unwrap(), [9; 4], "as it was");
+    }
+
     #[test]
     fn two_games_share_the_unit_and_neither_loses_its_copy() {
         let dir = Dir::new("datach-two");

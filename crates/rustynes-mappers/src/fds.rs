@@ -115,8 +115,8 @@ pub const FDS_SIDE_LEN: usize = 65500;
 /// How the disk-info block of a side opens: its block code and the signature.
 const SIDE_SIGNATURE: &[u8] = b"\x01*NINTENDO-HVC*";
 
-/// QD-file side length (65536). Detected so QD images degrade gracefully to the
-/// 65500-byte read window rather than mis-parsing.
+/// QD-file side length (65536), with a CRC after each block ([`qd_side`]) or
+/// else cut to the 65500-byte read window.
 const QD_SIDE_LEN: usize = 65536;
 
 /// fwNES optional header length.
@@ -582,6 +582,11 @@ fn side_wire_len(blocks: &[(usize, usize)]) -> usize {
 /// A mark counts after a whole block at any distance, and elsewhere only after
 /// the shortest gap the format allows. A data block takes its length from the
 /// header right before it, never from one on the other side of damage.
+///
+/// One without a header there, an orphan, is its code byte alone. It stays on the track
+/// when what was before it is overwritten, so it counts (v3.8.3), but for one case: if the
+/// last whole block before it is a header, that one's data is lost, and in a file without
+/// gaps the orphan would be taken for them.
 fn whole_wire_blocks(wire: &[u8]) -> Vec<(usize, usize)> {
     let mut blocks = Vec::new();
     let (mut pos, mut raw_len, mut zeros, mut gap_needed) = (0usize, 0usize, 0usize, 0usize);
@@ -594,10 +599,10 @@ fn whole_wire_blocks(wire: &[u8]) -> Vec<(usize, usize)> {
         }
         let start = pos + 1;
         let mut size = pending_file_size;
-        // After damage a data block has lost its header, and so its length. (On an
-        // undamaged side a headerless one is how that disk was made.)
-        let orphan = gap_needed > 0 && size.is_none() && wire.get(start) == Some(&0x04);
-        let declared = if byte == WIRE_START_MARK && zeros >= gap_needed && !orphan {
+        let mispaired = size.is_none()
+            && wire.get(start) == Some(&0x04)
+            && blocks.last().is_some_and(|&(at, _)| wire[at] == 0x03);
+        let declared = if byte == WIRE_START_MARK && zeros >= gap_needed && !mispaired {
             fds_block_len(&wire[start..], &mut size)
         } else {
             None
@@ -639,9 +644,22 @@ fn in_disk_order(codes: &[u8]) -> bool {
     codes.strip_prefix(&[0x01, 0x02]).is_some_and(are_files)
 }
 
-/// Whether block codes are those of whole files: pairs of a header and its data.
+/// Whether block codes are those of whole files: pairs of a header and its data. Data
+/// without a header may lie among them, left by a file that is gone.
 fn are_files(codes: &[u8]) -> bool {
-    codes.len().is_multiple_of(2) && codes.chunks(2).all(|pair| pair == [0x03, 0x04])
+    let mut rest = codes;
+    while let Some(next) = rest
+        .strip_prefix(&[0x03, 0x04])
+        .or_else(|| rest.strip_prefix(&[0x04]))
+    {
+        rest = next;
+    }
+    rest.is_empty()
+}
+
+/// How many whole files block codes have.
+fn whole_files(codes: &[u8]) -> usize {
+    codes.windows(2).filter(|w| *w == [0x03, 0x04]).count()
 }
 
 /// Move a wire position saved by v4 or v5 (shorter gaps, [`LEGACY_WIRE_GAPS`])
@@ -778,8 +796,8 @@ impl FdsDisk {
 /// - The headerless raw form: 1+ concatenated sides, the first of which opens
 ///   with `\x01*NINTENDO-HVC*` (the disk-info block).
 ///
-/// QD-style 65536-byte sides are accepted and truncated to the 65500-byte read
-/// window (Stage 1 does not consume CRC/gap bytes).
+/// A QD-style side of 65536 bytes "contains CRCs, but no gaps" (`FDS_disk_format`), two
+/// bytes after each block, which are taken out (`qd_side`).
 ///
 /// # Errors
 ///
@@ -801,6 +819,30 @@ pub fn parse_fds(bytes: &[u8]) -> Result<FdsDisk, RomError> {
     }
 
     Err(RomError::BadMagic)
+}
+
+/// The blocks of a QD side without the CRC after each, as a `.fds` side has them. `None`
+/// if the first block's is not one: 65536 bytes a side, but laid out as a `.fds` side, whose
+/// first 65500 are taken.
+///
+/// Until v3.8.3 they were always taken, and a reader found one block and then no more.
+fn qd_side(qd: &[u8]) -> Option<Box<[u8]>> {
+    let mut side = Vec::with_capacity(FDS_SIDE_LEN);
+    let mut pos = 0;
+    let mut pending_file_size = None;
+    while let Some(len) = fds_block_len(&qd[pos..], &mut pending_file_size) {
+        let Some(block) = qd.get(pos..pos + len) else {
+            break;
+        };
+        let crc = qd.get(pos + len..pos + len + 2);
+        if pos == 0 && crc != Some(&fds_block_crc(WIRE_START_MARK, block).to_le_bytes()[..]) {
+            return None;
+        }
+        side.extend_from_slice(block);
+        pos += len + 2;
+    }
+    side.resize(FDS_SIDE_LEN, 0);
+    Some(side.into_boxed_slice())
 }
 
 /// Split the side region into fixed-size sides.
@@ -847,6 +889,12 @@ fn parse_sides(body: &[u8], declared: u8, has_header: bool) -> Result<FdsDisk, R
     let mut sides = Vec::with_capacity(side_count);
     for i in 0..side_count {
         let start = i * stride;
+        if stride == QD_SIDE_LEN
+            && let Some(side) = qd_side(&body[start..start + QD_SIDE_LEN])
+        {
+            sides.push(side);
+            continue;
+        }
         let mut side = vec![0u8; FDS_SIDE_LEN].into_boxed_slice();
         let end = (start + FDS_SIDE_LEN).min(body.len());
         let copy_len = end.saturating_sub(start);
@@ -892,8 +940,9 @@ pub(crate) struct FdsAudio {
     // --- Frequency ($4082/$4083) ---
     /// 12-bit wave (carrier) pitch.
     wave_pitch: u16,
-    /// $4083 bit 7 — disable channel: halts the wave unit + resets its
-    /// accumulator (output holds the `$4040` value).
+    /// $4083 bit 7: holds the wave accumulator at 0 (the output is the
+    /// `$4040` value), stops the mod accumulator, and runs both envelopes four
+    /// times as fast ([`Self::clock_envelopes`]).
     wave_halt: bool,
     /// $4083 bit 6 — disable volume + mod envelopes (envelopes do not tick).
     env_halt: bool,
@@ -1173,9 +1222,8 @@ impl FdsAudio {
 
     /// CPU clocks between volume-envelope ticks: `c = 8 * (e + 1) * (m + 1)`
     /// where `e` is the volume envelope speed and `m` the master multiplier
-    /// (`$408A`). Halved (4x faster) when `$4083` bit 7 is set — wait, that is
-    /// the wave-halt path; per the wiki the 4x speed-up is governed by the same
-    /// bit. We keep envelopes at the base rate here (see [`Self::clock_env`]).
+    /// (`$408A`). A quarter of it while `$4083` bit 7 is set, which
+    /// [`Self::clock_envelopes`] sees to.
     fn vol_env_period(&self) -> u32 {
         8 * (u32::from(self.vol_env_speed) + 1) * (u32::from(self.env_speed_mult) + 1)
     }
@@ -1236,12 +1284,13 @@ impl FdsAudio {
     /// Advance the modulation unit by one CPU cycle. On the unit's `tick`,
     /// every 16 cycles, the mod pitch goes into the accumulator. A carry out of
     /// bit 11 steps the table and applies the next entry, and `$4087.6` forces
-    /// that carry: "Force a carry out from bit 11 of mod accumulator. Step every
+    /// that carry, and `$4083.7` stops the accumulator (loopy, as below):
+    /// "Force a carry out from bit 11 of mod accumulator. Step every
     /// clock." Loopy, whose measurements the page follows, calls the 16-cycle
     /// tick "every 16 M2 clocks" in the same post, so a clock is one CPU cycle.
     #[cfg(feature = "mapper-audio")]
     fn clock_mod(&mut self, tick: bool) {
-        if self.mod_halt {
+        if self.mod_halt || self.wave_halt {
             return;
         }
         let pitch = if tick { u32::from(self.mod_pitch) } else { 0 };
@@ -1276,19 +1325,25 @@ impl FdsAudio {
         }
     }
 
-    /// Advance a single envelope (volume or mod) by one CPU cycle. Returns the
-    /// updated `(timer, gain)`. The envelope ticks when its timer reaches 0,
-    /// then reloads. Disabled envelopes (mode bit set) or a zero master speed
+    /// Advance a single envelope (volume or mod) by `steps` CPU cycles of its
+    /// period. The envelope ticks when its timer reaches 0, then reloads. Disabled envelopes (mode bit set) or a zero master speed
     /// hold the gain.
     #[cfg(feature = "mapper-audio")]
-    fn clock_one_env(timer: &mut u32, gain: &mut u8, disabled: bool, increase: bool, period: u32) {
+    fn clock_one_env(
+        timer: &mut u32,
+        gain: &mut u8,
+        disabled: bool,
+        increase: bool,
+        period: u32,
+        steps: u32,
+    ) {
         if disabled || period == 0 {
             return;
         }
         if *timer == 0 {
             *timer = period;
         }
-        *timer -= 1;
+        *timer = timer.saturating_sub(steps);
         if *timer == 0 {
             *timer = period;
             if increase {
@@ -1302,13 +1357,21 @@ impl FdsAudio {
     }
 
     /// Tick the volume + mod envelopes for one CPU cycle.
+    ///
+    /// "When 4083.7=1, envelopes run 4x faster (envelopes are NOT disabled)" (loopy,
+    /// NESdev forum thread 10233, 22 January 2019, measured with the test registers and
+    /// an oscilloscope). **`BestEffort`**: the *FDS audio* page has both this and the
+    /// older "not ticked while the waveform is halted" (rainwarrior, 2013, by ear), and
+    /// no recording of ours decides (`docs/accuracy-ledger.md`). How a period under way
+    /// changes its speed is not said; here its remaining part runs four times as fast.
     #[cfg(feature = "mapper-audio")]
     fn clock_envelopes(&mut self) {
-        // Envelopes are halted while the waveform is halted or via $4083 bit 6,
-        // and disabled when the master envelope speed ($408A) is 0.
-        if self.env_halt || self.wave_halt || self.env_speed_mult == 0 {
+        // Halted via $4083 bit 6, and disabled when the master envelope speed
+        // ($408A) is 0.
+        if self.env_halt || self.env_speed_mult == 0 {
             return;
         }
+        let steps = if self.wave_halt { 4 } else { 1 };
         let vol_period = self.vol_env_period();
         Self::clock_one_env(
             &mut self.vol_timer,
@@ -1316,6 +1379,7 @@ impl FdsAudio {
             self.vol_env_disabled,
             self.vol_env_increase,
             vol_period,
+            steps,
         );
         let mod_period = self.mod_env_period();
         Self::clock_one_env(
@@ -1324,6 +1388,7 @@ impl FdsAudio {
             self.mod_env_disabled,
             self.mod_env_increase,
             mod_period,
+            steps,
         );
     }
 
@@ -2007,7 +2072,8 @@ impl Fds {
     ///   [`parse_fds`] looks for, or the saved file would not load;
     /// - its blocks come in the documented order (the disk-info block first, the
     ///   file-amount block, then pairs of 3 and 4). A disk with an order of its
-    ///   own may keep it, and add files after it;
+    ///   own may keep it, and add files after it. Data without a header, which a
+    ///   grown file leaves of the one it ran into, may lie among the files;
     /// - every block is complete and passes its CRC ([`whole_wire_blocks`]);
     /// - the files the file-amount block promises are there, unless the old
     ///   image lacked them too.
@@ -2049,10 +2115,12 @@ impl Fds {
             Some(&(at, _)) if codes[1] == 0x02 => usize::from(self.wire[at + 1]),
             _ => 0,
         };
-        let files = |blocks: &[(usize, usize)], from: &[u8]| {
-            blocks.iter().filter(|b| from[b.0] == 0x04).count()
-        };
-        if files(&blocks, &self.wire) < promised.min(files(&old_blocks, old)) {
+        // Data without a header is no file, but a disk of its own order may count it.
+        let data =
+            |codes: &[u8]| -> usize { codes.iter().map(|&code| usize::from(code == 0x04)).sum() };
+        if whole_files(&codes) < promised.min(whole_files(&old_codes))
+            || data(&codes) < promised.min(data(&old_codes))
+        {
             return Err("a file the disk promises is damaged or missing");
         }
         let mut side = old.to_vec();
@@ -2156,7 +2224,12 @@ impl Fds {
     fn note_block_byte(&mut self, byte: u8, is_crc: bool) {
         self.block_write = match (is_crc, self.block_write) {
             (true, BlockWrite::Open) => BlockWrite::HalfCrc,
-            (true, BlockWrite::HalfCrc) => BlockWrite::Closed,
+            (true, BlockWrite::HalfCrc) => {
+                // The program may go on in write mode, and be cut off in the next one.
+                self.block_write = BlockWrite::Closed;
+                let _ = self.take_side();
+                return;
+            }
             // Zeros before a start mark are gap, and inside a block change nothing.
             (false, now) if byte == 0x00 => now,
             (false, _) => BlockWrite::Open,
@@ -2177,6 +2250,17 @@ impl Fds {
             BlockWrite::Open | BlockWrite::HalfCrc => BlockWrite::Broken,
             now => now,
         };
+    }
+
+    /// A start mark is about to be written, with `register` the CRC before it. If a program
+    /// sends its CRCs as data and never leaves write mode, only this ends its last block:
+    /// the register is 0 there, and through the zeros of the gap. It can be 0 inside a block
+    /// as well, whose bytes then are no whole block, and nothing is taken.
+    fn close_before_a_mark(&mut self, register: u16) {
+        if self.block_write == BlockWrite::Open && register == 0 {
+            self.block_write = BlockWrite::Closed;
+            let _ = self.take_side();
+        }
     }
 
     /// Advance the disk-write engine by one byte: send a byte to the medium and
@@ -2202,6 +2286,7 @@ impl Fds {
     /// disk holds: the block's length, and which blocks after it are still whole.
     fn store_byte(&mut self) {
         let is_crc = self.control & 0x10 != 0;
+        let register = self.crc;
         let finishing = is_crc && self.motor_on && self.block_write == BlockWrite::Open;
         if finishing && !self.write_protected && !self.has_room() {
             self.run_to_the_end();
@@ -2217,6 +2302,9 @@ impl Fds {
         // With the motor off the flag and its IRQ still run ("motor state is
         // irrelevant"; some programs time frames with them), but the disk does
         // not turn, so nothing reaches it.
+        if self.motor_on && !is_crc && byte == WIRE_START_MARK {
+            self.close_before_a_mark(register);
+        }
         if self.motor_on && self.put_wire_byte(byte) {
             self.note_block_byte(byte, is_crc);
         }
@@ -3020,6 +3108,34 @@ const FDS_V5_TAIL_LEN: usize = 1 + 2 + 1;
 const FDS_V6_FIXED_LEN: usize = 2 + 1 + 4 + 4;
 
 impl Mapper for Fds {
+    /// The drive and the RAM adapter as at power-on; the disk stays in the drive as it is,
+    /// what is written on it and not saved yet too, and the host's settings (v3.8.3; the
+    /// bus keeps the device, and all of it went on as before).
+    fn power_cycle(&mut self) {
+        self.commit_wire();
+        let none = FdsDisk {
+            sides: Vec::new(),
+            declared_side_count: 0,
+        };
+        let Ok(fresh) = Self::new(core::mem::replace(&mut self.disk, none), &self.bios) else {
+            return; // the BIOS was the right size before
+        };
+        let was = core::mem::replace(self, fresh);
+        self.inserted_side = was.inserted_side;
+        self.wire = was.wire;
+        self.wire_edited = was.wire_edited;
+        self.wire_state_len = was.wire_state_len;
+        self.wire_uncommitted = was.wire_uncommitted;
+        self.disk_dirty = was.disk_dirty;
+        self.refusal = was.refusal;
+        self.refusal_recorded = was.refusal_recorded;
+        self.write_protected = was.write_protected;
+        self.quirk = was.quirk;
+        self.analog_head_seek = was.analog_head_seek;
+        self.trace_on = was.trace_on;
+        self.trace = was.trace;
+    }
+
     fn sram(&self) -> &[u8] {
         &self.prg_ram
     }
@@ -6066,6 +6182,68 @@ mod tests {
         assert_eq!(fds.audio.mod_acc & 0x0FFF, 5 * 0x21);
     }
 
+    /// `$4083.7`: "envelopes run 4x faster (envelopes are NOT disabled). 4083.7 also
+    /// stops the mod table accumulator" (loopy, on hardware).
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn the_wave_halt_runs_both_envelopes_four_times_as_fast() {
+        // Speed 1 and master speed 1: a tick every 8 * 2 * 2 = 32 cycles.
+        for (gain, direction, start, step) in
+            [(0x4090, 0x40u8, 0x40u8, 1i16), (0x4092, 0x00, 0x60, -1)]
+        {
+            let write = gain - 0x10 + if gain == 0x4092 { 2 } else { 0 };
+            let mut fds = make_device(1);
+            enable_sound_io(&mut fds);
+            fds.cpu_write(0x408A, 0x01);
+            let gain_after = |fds: &mut Fds, control: u8, cycles: u32| {
+                fds.cpu_write(write, 0x80 | (start & 0x3F));
+                fds.cpu_write(0x4083, control);
+                fds.cpu_write(write, direction | 0x01);
+                run_cycles(fds, cycles);
+                (i16::from(fds.cpu_read(gain)) - i16::from(start)) * step
+            };
+            assert_eq!(gain_after(&mut fds, 0x00, 31), 0, "{gain:04X}");
+            assert_eq!(gain_after(&mut fds, 0x00, 128), 4, "{gain:04X}");
+            assert_eq!(gain_after(&mut fds, 0x80, 7), 0, "{gain:04X} halted");
+            assert_eq!(gain_after(&mut fds, 0x80, 8), 1, "{gain:04X} halted");
+            assert_eq!(gain_after(&mut fds, 0x80, 128), 16, "{gain:04X} halted");
+            // Bit 6 stops them all the same, and so does a master speed of 0.
+            assert_eq!(gain_after(&mut fds, 0xC0, 128), 0, "{gain:04X} bit 6");
+            fds.cpu_write(0x408A, 0x00);
+            assert_eq!(gain_after(&mut fds, 0x80, 128), 0, "{gain:04X} $408A");
+            // Half a period at the usual speed leaves the other half: 16 cycles, or 4.
+            fds.cpu_write(0x408A, 0x01);
+            assert_eq!(gain_after(&mut fds, 0x00, 16), 0);
+            fds.cpu_write(0x4083, 0x80);
+            run_cycles(&mut fds, 3);
+            assert_eq!(fds.cpu_read(gain), start, "{gain:04X}");
+            run_cycles(&mut fds, 1);
+            assert_ne!(fds.cpu_read(gain), start, "{gain:04X}");
+        }
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn the_wave_halt_stops_the_mod_accumulator() {
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        fds.cpu_write(0x4087, 0x80);
+        for _ in 0..32 {
+            fds.cpu_write(0x4088, 0x01); // every entry: +1
+        }
+        fds.cpu_write(0x4086, 0x21);
+        for forced in [0x00, 0x40] {
+            fds.cpu_write(0x4087, forced);
+            fds.cpu_write(0x4083, 0x80);
+            let before = (fds.audio.mod_acc, fds.cpu_read(0x4097));
+            run_cycles(&mut fds, 64);
+            assert_eq!((fds.audio.mod_acc, fds.cpu_read(0x4097)), before);
+            fds.cpu_write(0x4083, 0x00);
+            run_cycles(&mut fds, 64);
+            assert_ne!(fds.audio.mod_acc, before.0, "{forced:02X}");
+        }
+    }
+
     #[cfg(feature = "mapper-audio")]
     #[test]
     fn a_held_wave_runs_on_underneath() {
@@ -6467,7 +6645,7 @@ mod tests {
             let codes: Vec<u8> = blocks.iter().map(|&(at, _)| side[at]).collect();
             proptest::prop_assert!(in_disk_order(&codes) && blocks[0].1 == 56);
             let count = usize::from(side[57]);
-            proptest::prop_assert!((codes.len() - 2) / 2 >= count.min(6));
+            proptest::prop_assert!(whole_files(&codes) >= count.min(6));
             proptest::prop_assert_eq!(payloads(&side, &blocks), payloads(&damaged, &whole_wire_blocks(&damaged)));
             let whole = whole_wire_blocks(&build_side_wire(&side));
             proptest::prop_assert_eq!(whole.len(), blocks.len());
@@ -6737,6 +6915,21 @@ mod tests {
             assert_eq!(side[at + 1..at + len], [0xE5; 9], "{next:02X}");
             assert_eq!(side[at + len], if next == 0x02 { 0 } else { next });
         }
+    }
+
+    #[test]
+    fn a_disk_that_counts_data_without_a_header_does_not_lose_it() {
+        // One file by its count, and that is a data block alone. Damaged, it is a loss,
+        // though what is left has the documented order.
+        let mut side = make_files_device(&[], &[]).disk.side(0)[..56].to_vec();
+        side.extend_from_slice(&[0x02, 0x01, 0x04]);
+        side.resize(FDS_SIDE_LEN, 0x00);
+        let mut fds = Fds::new(parse_fds(&side).unwrap(), &dummy_bios()).unwrap();
+        assert_eq!(fds.side_from_wire().as_deref(), Ok(&side[..]));
+        let lone = whole_wire_blocks(&fds.wire)[2].0;
+        fds.wire[lone] = 0x00;
+        assert_eq!(whole_wire_blocks(&fds.wire).len(), 2, "fixture");
+        assert!(fds.side_from_wire().is_err());
     }
 
     #[test]
@@ -7361,6 +7554,149 @@ mod tests {
         fds.cpu_write(0x4025, 0x21);
         delay_ms(&mut fds, 12); // over the next header
         assert_eq!(fds.disk_image_bytes()[57], 0x00);
+    }
+
+    /// Send `blocks` one after the other without leaving write mode: the gap and the marks
+    /// go out as data. The CRC comes from the controller (`$4025.D4`), or, with `own_crc`,
+    /// from the program, as data too. Stops after the last byte sent.
+    fn send_blocks_in_one_go(fds: &mut Fds, blocks: &[&[u8]], own_crc: bool, stop: usize) {
+        fds.cpu_write(0x4025, 0x21);
+        delay_ms(fds, 10);
+        fds.cpu_write(0x4024, 0x00);
+        fds.cpu_write(0x4025, 0x61);
+        let send = |fds: &mut Fds, byte| {
+            wait_flag(fds);
+            fds.cpu_write(0x4024, byte);
+        };
+        for (n, block) in blocks.iter().enumerate() {
+            let last = n + 1 == blocks.len();
+            for _ in 0..if n == 0 { 0 } else { WIRE_BLOCK_GAP } {
+                send(fds, 0x00);
+            }
+            let end = if last { stop } else { block.len() };
+            for &b in core::iter::once(&WIRE_START_MARK).chain(&block[..end]) {
+                send(fds, b);
+            }
+            if last {
+                break;
+            }
+            if own_crc {
+                for b in fds_block_crc(WIRE_START_MARK, block).to_le_bytes() {
+                    send(fds, b);
+                }
+            } else {
+                wait_flag(fds);
+                fds.cpu_write(0x4024, 0x00);
+                fds.cpu_write(0x4025, 0x71);
+                run_cycles(fds, 2 * DISK_BYTE_CYCLES);
+                fds.cpu_write(0x4025, 0x61);
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_that_never_leaves_write_mode_keeps_the_blocks_it_finished() {
+        // `T-FDS-WRITE-CORNERS`: what was written is on the track, whatever comes after.
+        // The file is written again, and a second one is cut off at each of its bytes.
+        let data = [[0x04].as_slice(), &[0xE5; 20]].concat();
+        let (first, second) = (file_header(7, 20), file_header(8, 3));
+        for own_crc in [false, true] {
+            for stop in 0..second.len() {
+                let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+                let want = make_files_device(&[&[0xE5; 20]], &[]);
+                let mut want = want.disk_image_bytes();
+                want[58..74].copy_from_slice(&first);
+                bios_start(&mut fds);
+                bios_read_block(&mut fds, 56);
+                bios_read_block(&mut fds, 2);
+                send_blocks_in_one_go(&mut fds, &[&first, &data, &second], own_crc, stop);
+                fds.cpu_write(0x4025, 0x26);
+                let what = format!("own CRC {own_crc}, {stop} bytes");
+                assert!(fds.disk_image_bytes() == want, "{what}");
+                assert!(
+                    fds.take_disk_save_refusal().is_some() || stop == 0,
+                    "{what}"
+                );
+            }
+        }
+    }
+
+    /// The codes and lengths of the blocks in side A of the disk image.
+    fn image_blocks(fds: &Fds) -> Vec<(u8, usize)> {
+        let side = fds.disk.side(0);
+        let blocks = parse_side_blocks(side).into_iter();
+        blocks.map(|(at, len)| (side[at], len)).collect()
+    }
+
+    #[test]
+    fn a_shorter_rewrite_leaves_a_data_block_without_a_header() {
+        // A disk of its own order ends in a data block with no header. The file before it
+        // is written again, shorter: its old end stays behind it, and so does the block.
+        let mut side = make_files_device(&[&[0xB2; 900]], &[])
+            .disk
+            .side(0)
+            .to_vec();
+        let end = 58 + 16 + 901;
+        side[end] = 0x04;
+        let mut fds = Fds::new(parse_fds(&side).unwrap(), &dummy_bios()).unwrap();
+        let before = [(1, 56), (2, 2), (3, 16), (4, 901), (4, 1)];
+        assert_eq!(image_blocks(&fds), before, "fixture");
+        assert_eq!(rewrite_file(&mut fds, 0, 9, 121), (true, false));
+        assert_eq!(fds.take_disk_save_refusal(), None);
+        assert_eq!(
+            image_blocks(&fds),
+            [(1, 56), (2, 2), (3, 16), (4, 10), (4, 1)]
+        );
+        // Put in again, the track still has it.
+        fds.set_disk_side(None);
+        fds.set_disk_side(Some(0));
+        assert_eq!(whole_wire_blocks(&fds.wire).len(), 5);
+    }
+
+    #[test]
+    fn a_file_grows_into_the_gap_before_a_data_block_without_a_header() {
+        // Two files, the second empty. The first one grows over the second one's header:
+        // short of the empty data block, into it, and past it.
+        let device = || {
+            let mut fds = make_files_device(&[&[0xA1; 20], &[]], &[]);
+            // One file is to be left, as the BIOS counts before it writes.
+            bios_start(&mut fds);
+            bios_read_block(&mut fds, 56);
+            bios_write_block(&mut fds, &[0x02, 0x01]);
+            assert_eq!(fds.take_disk_save_refusal(), None);
+            fds
+        };
+        // From the end of the file as it is to the mark of the empty block.
+        let blocks = whole_wire_blocks(&device().wire);
+        let room = blocks[5].0 - 1 - (blocks[3].0 + 21 + 2);
+        for (more, orphan) in [
+            (room - WIRE_BLOCK_GAP + 1, true),
+            (room - 10, true),
+            // The BIOS lets the write run on for half a millisecond, four zeros after the
+            // CRC: that is enough for the mark.
+            (room - 1, false),
+            (room, false),
+            (room + 4, false),
+            (room + 40, false),
+        ] {
+            let mut fds = device();
+            let size = 20 + more;
+            assert!(rewrite_file(&mut fds, 0, size, 121).0, "{more}");
+            assert_eq!(fds.take_disk_save_refusal(), None, "{more} of {room}");
+            let mut want = vec![(1, 56), (2, 2), (3, 16), (4, 1 + size)];
+            if orphan {
+                want.push((4, 1));
+            }
+            assert_eq!(image_blocks(&fds), want, "{more} of {room}");
+            let side = fds.disk.side(0);
+            assert!(side[75..75 + size].iter().all(|&b| b == 0xE5), "{more}");
+        }
+        // With the second file still promised, its loss is no save.
+        let mut fds = make_files_device(&[&[0xA1; 20], &[]], &[]);
+        let before = fds.disk_image_bytes();
+        rewrite_file(&mut fds, 0, 20 + room - 1, 121);
+        assert!(fds.take_disk_save_refusal().is_some());
+        assert!(fds.disk_image_bytes() == before);
     }
 
     #[test]

@@ -42,7 +42,7 @@ disposition under the v2.1.0 "Fathom" accuracy-remediation line
 | NTSC generated palette (F1.4) | Optional composite-model base palette synthesized in-core (`rustynes_ppu::generate_base_palette`) in place of the hand table | `full_palette` visual corpus + Mesen2/ares baselines (visual only) | **Shipped** (v2.1.2) — **default-off**, golden-locked cross-target; select via Settings → Palette → "Generated NTSC". Default build byte-identical |
 | NTSC composite shader ladder (F2.2) | Display-only GPU post-passes: simplified blur (`Ntsc`) → LMP88959 composite → Bisqwit per-dot (`CompositeRt`) | No pass/fail ROM (visual only); `visual_regression` stays byte-identical with any filter active | **Shipped** (v2.1.2) — three-rung ladder verified end-to-end, live emulator-synced dot-crawl now on both composite passes (`Lmp88959` phase wired), palette↔pass split documented; no separable-kernel rung (LMP covers that tier). See `docs/frontend.md` |
 | Vs. `DualSystem` second screen | Core modeled + `sub_framebuffer()` exposed; desktop frontend now presents both screens (side-by-side / stacked), routes P1-P4 + coin, plays the main console's audio | Synth harness + boot of the 4 DualSystem titles (real-cabinet boot stays fixture-limited — see below) | **Shipped** (v2.1.2 F2.1, desktop) — netplay / TAS scoped out in dual mode per ADR 0032; dual save-state since v2.9.7, rewind and run-ahead since v3.1.0 (the ADR's amendments). Since v2.9.7 the browser's wasm-winit build runs the cabinet and presents both screens (the `wasm-canvas` embed too since v3.5.0, side by side through the same compositor; the browser runs are a manual check), and the mobile bridge carries the cabinet since v2.9.7, with a screen switch rather than two screens; its on-device rows (run sheet T8-T10) are NOT RUN and the Swift half is uncompiled |
-| NSF non-60 Hz playback + NSFe | **Done** (F4.1/F4.2): the play-speed divider (`$6E-$6F`/`$78-$79`) is parsed and a non-standard rate (PAL 50 Hz / custom µs) drives `play`. Since v3.8.0 every rate is counted in CPU cycles without interrupts, a PAL tune runs on the PAL console, and the RAM, the sound registers and the banks are set up before INIT as `nesdev_wiki/NSF.xhtml` lists them (`docs/mappers.md`, "NSF player"). `NSFE` chunked container parsed (INFO/DATA/BANK/auth). | `nsf` unit + core integration tests | **Done** (F4.1/F4.2) |
+| NSF non-60 Hz playback + NSFe | **Done** (F4.1/F4.2): the play-speed divider (`$6E-$6F`/`$78-$79`) is parsed and a non-standard rate (PAL 50 Hz / custom µs) drives `play`. Since v3.8.0 every rate is counted in CPU cycles without interrupts, a PAL tune runs on the PAL console, and the RAM, the sound registers and the banks are set up before INIT as `nesdev_wiki/NSF.xhtml` lists them (`docs/mappers.md`, "NSF player"). `NSFE` chunked container parsed (INFO, DATA, BANK, RATE, NSF2, auth); a file that needs a chunk this player cannot read is refused by name (v3.8.3). | `nsf` unit + core integration tests | **Done** (F4.1/F4.2) |
 | FDS medium model (F4.3) | Byte-stream wire medium: gap / `$80` mark / block / **CRC-16-KERMIT** per block, with the controller's **CRC register sent on write** (v3.7.6; re-emitted by `resynth_block_crc` before) and an opt-in **continuous belt-velocity head-seek** model (distance-proportional re-seek, default-off) replacing the fixed-cycle window | **CI-verifiable (synthetic):** `medium_write_verify` BIOS-free oracle — write via the register path, re-walk the wire, assert every block's CRC-16 + gap/mark framing round-trips (`fds::tests::synthetic_write_verify_*`). **Local-only:** the real-BIOS write-CRC path needs a copyright `disksys.rom`, kept in gitignored `tests/roms/external/` and out of CI | **Shipped (v2.2.0 "Capstone")** — additive: default (model-off, non-writing) `.fds` run is **byte-identical**; new state round-trips the **v4** save-state tail. AccuracyCoin has no FDS ROM, so 141/141 is unaffected |
 | Famicom microphone ($4016.2) | Not modeled | Built-in controller-2 mic bit surfaced on `$4016` D2 (`Nes::set_microphone`); `famicom_microphone_drives_4016_bit2` bus unit test | **Shipped (v2.2.0)** — additive / default-off (mic released ⇒ `$4016` byte-identical); a `$4016`-only signal (never touches `$4017`). No pass/fail mic ROM exists (real-cart local test only) |
 | FDS DRAM-refresh-watchdog IRQ (`$4030.D1`) | **Modeled (v3.7.4, ACC-05).** The 2C33 keeps a 7-bit DRAM refresh counter (increments on CPU cycles that access memory outside PRG-RAM, pauses on cycles that access PRG-RAM `$6000-$DFFF`) and a 12-bit CPU-cycle timer that reloads to 3245 when the refresh counter overflows and otherwise decrements; the IRQ is asserted when the timer underflows **while `$4023.D7 = 1`**, and both counters keep running while it is asserted. **While `$4023.D0 = 0`** (disk registers disabled) the watchdog does not run: the refresh counter is held at 0 and the timer at 4095, and the IRQ source is disabled and acknowledged. Clearing `$4023.D7` also acknowledges it (counters untouched), as does reading `$4030` (`nesdev_wiki/User_TakuikaNinja_FDS_Registers.xhtml`, "DRAM Refresh Watchdog" and "Disk I/O reset"; corrected v3.7.4: this row previously said the IRQs are raised *while* `$4023.D0=0`, which inverts the condition). The device classifies each cycle from its own address decode, so the step runs one CPU cycle behind the access stream (`docs/mappers.md`, "FDS DRAM-refresh watchdog"). The analog DRAM decay when the watchdog is ignored is **not modeled** (it varies by RAM adapter and DRAM part) | `fds::tests::watchdog_*` (reset values, 3245 reload, PRG-RAM pause, D7 gate, the three acknowledge paths, counting while asserted, v5/v4 save state), each run against a mutant reverting its rule; `TakuikaNinja`'s `FDS-4030D1-Addr` probe (gitignored, `tests/roms/external/fds-takuikaninja/`, no permissive license — see `tests/roms/external/README.md`), consumed by the `RUSTYNES_FDS_BIOS`-gated `fds_4030d1_addr_with_real_bios` test and the `fds_takuikaninja_4030d1_addr_fds` coverage snapshot | **Implemented, partly verified** — the unit tests pin the wiki rules; the gated probe test asserts that the probe prints real PRG-RAM return addresses (`$67FF`, `$6E25` at 600 frames) and no `XXXX` (watchdog absent). Those addresses are this core's output, not a hardware capture, so they are recorded, not pinned; the one-cycle lag and the exact IRQ edge are not verified against hardware |
@@ -649,15 +649,107 @@ FDS-Mirroring-Test now passes all three lines (it passed one).
 `fds_mirroring_test_with_real_bios` and `fds_4023_test_with_real_bios` assert the
 screens.
 
-**Open: `$4083.7` and the envelopes.** The wiki gives three answers on one page:
-the register table says the bit makes the envelopes "run 4x faster", the text
-above it asks "which ones?", and the same section says "The envelopes are not
-ticked while the waveform is halted", under a note asking whether to remove that.
-The 4x comes from loopy's 2019 measurements, the halt from rainwarrior's of 2013,
-and the editor who last touched the section (revision 23770) says it "leaves more
-unanswered questions". No test ROM reaches it. Games set this bit for rests, so a
-wrong choice would be heard widely; the model keeps the halt. A recording of
-`$4090` and `$4092` with the bit set, on hardware, would settle it.
+**`$4083.7` and the envelopes: changed in v3.8.3, `BestEffort`.** The *FDS audio* page
+contradicts itself: the register table says the bit makes "envelopes run 4x faster", the
+text above it asks "which ones?", and the same section keeps "The envelopes are not ticked
+while the waveform is halted", under a note asking whether to remove that.
+
+The two are not equal evidence. The first is loopy's (forum thread 10233, 22 January 2019),
+who read the chip's test registers and used an oscilloscope: "When 4083.7=1, envelopes run
+4x faster (envelopes are NOT disabled). 4083.7 also stops the mod table accumulator." The
+second is rainwarrior's of July 2013, from recordings and hedged: "Volume envelopes seem to
+be disabled when $4083 bit 7 is set". He answered the later post without disputing it. No
+later measurement was found: TakuikaNinja's test programs leave the bit alone, and no
+published trace of the die covers the sound unit.
+
+So both envelopes run on, at a quarter of their period, and the modulation accumulator
+stops. Bit 6 and a master speed of 0 stop the envelopes all the same.
+
+- **No recording of ours confirms it.** One of `$4090` and `$4092` with the bit set would.
+- What is not said: how a period under way changes its speed. Here its remaining part runs
+  four times as fast.
+- Not built: "I'm guessing there's a 4-bit free running counter, held in reset by 4083.7
+  (haven't fully analyzed this yet)", which would move the first tick after a rest by up to
+  16 cycles.
+
+Games set the bit for rests, so it is heard. Over the 24 staged disk images, a minute each
+with button presses, five change their sound and none its picture. Four of them keep their
+level within 1 dB in every tenth of a second; three of those by less than 0.0001 RMS.
+`9a523757` differs most: 0.0123 RMS beside 0.0219, from 11 to 15 seconds in, mostly another
+phase and depth of the same notes, and 1 dB louder in three tenths of 89.
+
+### The Namco 163's `$5800` bit 7, read (v3.8.3)
+
+**DEFECT-FIXED.** v2.9.8 made bit 7 of `$5800` the IRQ enable, which it is when written, and
+had a read give it back; the test `namco163_5800_bit7_is_the_irq_enable` held both. The write
+came from a game that turns its raster interrupt off with `$00`. The read came from the page
+alone: *INES Mapper 019* as it was then, one drawing `EIII IIII` under a heading that ends in
+"r/w". No program or recording was behind it.
+
+The page of today draws the two apart. "Note that the bit 7 of $5800 has completely different
+meaning when reading. In all commercial boards, pin 22 is wired to GND, therefore this bit
+always returns 0 regardless of the current value of $E000.7." Its ground is a die shot by
+Quietust (17 November 2026), after which pin 22 is an I/O pin with `$E000` bit 7 as its
+direction: an input with 0, and an output that always gives 0 with 1. So 0 either way, unless
+a board of someone's own wires the pin.
+
+The renamed test holds the enable on the write and 0 on the read.
+
+**DEFECT-FIXED beside it (`T-N163-IRQ-READ-ACK`): a read of `$5000-$5FFF` acknowledged the
+interrupt.** The page: "Writes to $5000 or $5800 will acknowledge any pending IRQs, but not
+reads from these registers. Scroll/CHR bankswitch splits will frequently fail and cause
+flickering in games [...] if emulated incorrectly." Only writes do now, held by
+`namco163_irq_is_acknowledged_by_writes_and_not_by_reads`. The four staged mapper 19 images
+do not move, over 1,800 frames each with button presses. The fault was small: the counter
+rests at `$7FFF` and, still enabled, raised the interrupt again on the next CPU cycle, so a
+read dropped the line for one cycle. A program sees that only if the CPU looks at the line in
+that cycle. The page is the only source.
+
+### The corners of a disk write (`T-FDS-WRITE-CORNERS`, v3.8.3)
+
+What a program gets that does not write as the BIOS does, or that damages the disk. Brad
+Taylor's *FDS technical reference* (nesdev.org) says enough of what the drive does to decide
+it: the pulses are recorded as they come; "there is no size limit to any GAP period", and a
+gap ends at the first 1 bit; "there really is no mechanism implemented" that marks where a
+block's data end, so its length comes from the block itself; the adapter "always ignores the
+first 488 bits (aprox.)" after a block, because a write starts and ends between two pulses;
+and nothing removes what lies behind the last write.
+
+| Corner | The track | Now | Before |
+| --- | --- | --- | --- |
+| A program stays in write mode from block to block and is cut off in one | has the blocks it finished | the side is taken as each block ends: at the second byte of a CRC the controller sends, or, if the program sends its own, at the next start mark | the blocks written since write mode began were lost with the last one |
+| A shorter rewrite before a data block without a header | still has that block | it stays in the image | dropped, if damage lay before it |
+| A file grows over the next one's header, into the gap before its empty data block | has the file, and that block if the write stopped short of it | both are in the image, or the file alone. The BIOS writes on for 0.5 ms after a block, four zeros past the CRC, which counts as reaching it | the whole save was refused |
+| `disk_dirty` is set before the image changes | (a host's matter) | unchanged: it makes a host try again when a game is closed inside a write | the same |
+| `$4023.D1` = 0 sets the volume envelope's disable bit | (not the disk) | unchanged; see below | the same |
+
+Each has a red test in `fds.rs`: `a_program_that_never_leaves_write_mode_keeps_the_blocks_it_finished`,
+`a_shorter_rewrite_leaves_a_data_block_without_a_header` and
+`a_file_grows_into_the_gap_before_a_data_block_without_a_header`.
+
+**What a `.fds` image cannot hold.** It has no gaps, marks or CRCs: a reader finds each block
+from the ones before it.
+
+- **Leftover bytes** of a block that was partly overwritten are not in the image. On the track
+  a reader meets them and fails there; after the disk is put in again it finds the next whole
+  block instead. That is kinder than the disk, and stays: the files behind were not harmed.
+- **A header whose data are damaged**, with a data block of no header behind it: in a file the
+  two would make a pair. That data block alone is left out, and since the header then has no
+  data the side is refused, as before.
+- **A block inside the 488 ignored bits.** The adapter would miss its mark. Here a block
+  counts at any distance from a whole one, as it did, because the disk does hold it.
+
+A disk that cannot be stored still never overwrites the save of before.
+
+**`$4023.D1` clear and the volume envelope.** TakuikaNinja's FDS-Audio-Registers on a Twin
+Famicom (forum thread 26313, April 2026) shows `$4090` at 0 while the bit is clear, and a note
+that stays silent when it is set again after more than about 1/20 s. That supports the gain of
+0 and that no envelope brings it back. That it is the disable bit of `$4080` which does this
+is the author's guess ("being forced to $80 or some other value"), which the wiki repeats with
+"likely". The model keeps it: with the gain at 0 the two differ only for an envelope that
+rises, and none was tried. The thread "Copy protection methods on FDS disks" and the drive's
+pinout page (`$4025.D0` "seems to forcefully [...] disable the write logic", marked TODO by its
+editor) were not used.
 
 ### EEPROM battery round trip (Datach / 24C02)
 

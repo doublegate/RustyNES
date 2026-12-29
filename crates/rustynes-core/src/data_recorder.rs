@@ -159,6 +159,9 @@ pub struct DataRecorder {
     /// CPU clock in Hz as `clock_num / clock_den`.
     clock_num: u64,
     clock_den: u64,
+    /// How many times faster than that the bus counts: the tape runs in the time of the
+    /// console, not of an overclocked CPU (v3.8.3). The host's setting, in no state.
+    overclock: u8,
 }
 
 impl DataRecorder {
@@ -184,6 +187,7 @@ impl DataRecorder {
             enabled: false,
             clock_num,
             clock_den,
+            overclock: 1,
         }
     }
 
@@ -197,7 +201,8 @@ impl DataRecorder {
             .checked_mul(u128::from(TAPE_SAMPLE_RATE))
             .and_then(|v| v.checked_mul(u128::from(self.clock_den)))
             .map_or(u64::MAX, |v| {
-                u64::try_from(v / u128::from(self.clock_num)).unwrap_or(u64::MAX)
+                let hz = u128::from(self.clock_num) * u128::from(self.overclock);
+                u64::try_from(v / hz).unwrap_or(u64::MAX)
             })
     }
 
@@ -272,6 +277,15 @@ impl DataRecorder {
             self.bits[first + 1..last].fill(if level { 0xFF } else { 0 });
         }
         self.len = self.len.max(to);
+    }
+
+    /// From `cycle` on the bus counts `overclock` cycles for each of the console's.
+    pub fn set_overclock(&mut self, overclock: u8, cycle: u64) {
+        let overclock = overclock.max(1);
+        if overclock != self.overclock {
+            self.commit(cycle);
+            self.overclock = overclock;
+        }
     }
 
     /// Bring the transport up to `cycle`: store what was recorded since the
@@ -414,6 +428,18 @@ impl DataRecorder {
         w.into_vec()
     }
 
+    /// [`Self::encode`] as of `cycle`. The multiplier is in no state, so an overclocked
+    /// recorder's place is brought up to now, where no cycles are left to count by it.
+    #[must_use]
+    pub fn encode_at(&self, cycle: u64) -> Vec<u8> {
+        if self.overclock == 1 {
+            return self.encode();
+        }
+        let mut now = self.clone();
+        now.commit(cycle);
+        now.encode()
+    }
+
     /// Decode a `TAPE` section body (inverse of [`Self::encode`]).
     ///
     /// # Errors
@@ -464,6 +490,7 @@ impl DataRecorder {
             enabled,
             clock_num,
             clock_den,
+            overclock: 1,
         }))
     }
 }

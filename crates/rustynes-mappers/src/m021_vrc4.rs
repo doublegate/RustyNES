@@ -266,9 +266,17 @@ impl Vrc4 {
         self
     }
 
+    /// A board without work RAM (v3.8.3): an NES 2.0 header that states none, and no
+    /// battery. The W bit then has nothing to put on the bus.
+    #[must_use]
+    pub(crate) fn without_wram(mut self) -> Self {
+        self.prg_ram = Box::new([]);
+        self
+    }
+
     /// Whether the RAM at `$6000-$7FFF` is on the bus.
     const fn wram_answers(&self) -> bool {
-        self.wram_enabled || !self.wram_control
+        !self.prg_ram.is_empty() && (self.wram_enabled || !self.wram_control)
     }
 
     fn chr_offset(&self, addr: u16) -> usize {
@@ -572,6 +580,12 @@ impl Mapper for Vrc4 {
         // The whole length is validated before the first field is written.
         let core_len = scalar_len + self.vram.len();
         let expected = core_len + ram_len;
+        // A board without RAM had 8 KiB in a state from before v3.8.3.
+        if self.prg_ram.is_empty() && data.len() == expected + 0x2000 {
+            let mut without = data[..core_len].to_vec();
+            without.extend_from_slice(&data[core_len + 0x2000..]);
+            return self.load_state(&without);
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,

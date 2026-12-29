@@ -303,6 +303,11 @@ length was `div / k` rounded down, exact on NTSC and not elsewhere (PAL `x3` ran
 3.2x, Dendy `x4` 5x). The APU is handed its own counter (`apu_cycle`) instead of
 the CPU's, so its put/get phase advances once per stock step. DMA follows that
 phase, so a DMA takes about `k` times as many CPU cycles and the same real time.
+Since v3.8.3 the Data Recorder's tape runs in console time as well, and a frame of a
+Vs. DualSystem may take `k` times the cycles before the cabinet gives up on it.
+
+The other overclock, `Nes::set_extra_scanlines(n)`, runs the idle line before the
+pre-render line `n` times more (v3.8.3; it ran it `n - 1` times more until then).
 
 At `k = 1` the branch is never taken: every cycle is a stock step and the APU gets
 the CPU counter, so the output is byte-identical (the epoch fingerprint gate's

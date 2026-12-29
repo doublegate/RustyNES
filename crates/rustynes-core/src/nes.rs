@@ -441,6 +441,14 @@ impl Nes {
         self.bus.load_save_data(bytes)
     }
 
+    /// v3.8.3 — the length of an earlier release's save, longer than [`Self::save_data`],
+    /// that [`Self::load_save_data`] takes its part of. A host that finds such a file keeps
+    /// it as it was beside the one it writes. See `Mapper::longer_save_len`.
+    #[must_use]
+    pub fn longer_save_len(&self) -> Option<usize> {
+        self.bus.longer_save_len()
+    }
+
     /// v3.8.3 — how many bytes at the start of [`Self::save_data`] belong to an adapter
     /// that several games share, and not to this one: the 256 of the Datach main unit, 0 on
     /// everything else. What a host does with them: [`crate::shared_save`].
@@ -833,6 +841,7 @@ impl Nes {
             self.skip_breakpoint_at = None;
         }
         let resets_ppu = self.console_model().resets_ppu();
+        self.bus.pace_the_tape();
         self.bus.reset();
         if resets_ppu {
             self.bus.restart_ppu_clock(self.cpu.master_clock());
@@ -949,6 +958,7 @@ impl Nes {
         // movie recorder that was going to see it (see the field).
         self.barcode_this_frame = None;
         self.tape_rewound_this_frame = false;
+        self.bus.pace_the_tape();
         let start = self.bus.cycle();
         // v2.3.7 "Overtone" — anchor this frame's mix trace. The trace is
         // per-frame (the index IS the cycle offset from here); the REGISTER
@@ -1179,6 +1189,7 @@ impl Nes {
         self.bus
             .apu
             .set_attrib_context(self.cpu.pc, self.cpu.cycles);
+        self.bus.pace_the_tape();
         let cycles = self.cpu.step(&mut self.bus);
         #[cfg(feature = "debug-hooks")]
         if self.frame() != frame_before {
@@ -3325,8 +3336,9 @@ impl Nes {
         if clear_rewind {
             self.skip_breakpoint_at = None;
         }
-        // Run-ahead and netplay load to run on at once, and pay for no picture.
-        if clear_rewind {
+        // Run-ahead and netplay load to run on at once, and pay for no picture, unless a
+        // light gun looks at it through these ([`rustynes_ppu::Ppu::light_at`]).
+        if clear_rewind || (self.bus.has_zapper() && self.custom_palette().is_some()) {
             self.bus.ppu.index_the_picture();
         }
         if clear_rewind && let Some(r) = &mut self.rewind {
@@ -4004,13 +4016,6 @@ impl Nes {
     /// and movies and netplay carry it in [`crate::HardwareOptions`]. Not
     /// hardware behaviour: no real console runs its CPU faster than its APU.
     pub const fn set_cpu_overclock(&mut self, k: u8) {
-        let k = if k == 0 {
-            1
-        } else if k > MAX_CPU_OVERCLOCK {
-            MAX_CPU_OVERCLOCK
-        } else {
-            k
-        };
         self.bus.set_cpu_overclock(k);
     }
 

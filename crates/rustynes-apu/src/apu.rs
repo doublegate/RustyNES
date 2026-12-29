@@ -10,7 +10,7 @@
 //! cycle.
 
 use crate::Region;
-use crate::blip::{BlipBuf, CPU_HZ_NTSC, CPU_HZ_PAL};
+use crate::blip::{BlipBuf, CPU_HZ_DENDY, CPU_HZ_NTSC, CPU_HZ_PAL};
 use crate::dmc::Dmc;
 use crate::frame_counter::{FrameCounter, FrameEvents};
 use crate::mixer::Mixer;
@@ -347,7 +347,8 @@ pub const CHANNEL_GAIN_UNITY: [f32; 6] = [1.0; 6];
 pub const fn cpu_hz(region: Region) -> f64 {
     match region {
         Region::Pal => CPU_HZ_PAL,
-        Region::Ntsc | Region::Dendy => CPU_HZ_NTSC,
+        Region::Dendy => CPU_HZ_DENDY,
+        Region::Ntsc => CPU_HZ_NTSC,
     }
 }
 
@@ -627,6 +628,7 @@ impl Apu {
             p.reg_attrib.record_reset(0x4015, p.attrib_cycle, 0x00);
         }
         self.pending_dmc_dma = false;
+        self.pending_dmc_dma_next = false;
         self.dmc_dma_is_load = false;
         self.dmc_dma_short = false;
         self.defer_dmc_reload_once = false;

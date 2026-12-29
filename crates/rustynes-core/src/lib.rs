@@ -115,7 +115,8 @@ pub use debug::{
 };
 pub use genie::{GenieCode, GenieError};
 pub use hardware_options::{
-    BoardDescription, EMULATION_EPOCH, HardwareOptions, OptionsDecodeError, config_digest,
+    BoardDescription, EMULATION_EPOCH, HardwareOptions, HeaderFormat, OptionsDecodeError,
+    config_digest,
 };
 pub use host_warning::HostWarning;
 pub use input_device::{

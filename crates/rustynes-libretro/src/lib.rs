@@ -93,6 +93,7 @@ use std::ffi::{CStr, CString};
 mod notices;
 mod options;
 mod shared_unit;
+mod two_chips;
 
 /// Test-only switch: the next `retro_run` panics inside the frame, so the
 /// C-ABI harness can drive a real panic through [`RustyNesLibretro::contained`].
@@ -489,6 +490,9 @@ pub struct RustyNesLibretro {
     /// What the player has to be told, for the next frame to put on the screen: not every
     /// call has a way to.
     message: Option<String>,
+    /// The frontend may still be loading the save of a board with two RAM chips
+    /// ([`two_chips`]).
+    chips_wait: bool,
 
     /// Frames left before a dirty FDS disk is written (see
     /// [`Self::tick_fds_flush`]); 0 while the disk is clean.
@@ -554,6 +558,7 @@ impl Default for RustyNesLibretro {
             fds_save_path: None,
             shared_unit: None,
             message: None,
+            chips_wait: false,
             fds_flush_countdown: 0,
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
@@ -1564,6 +1569,7 @@ impl RustyNesLibretro {
             .nes
             .as_ref()
             .and_then(|nes| shared_unit::SharedUnit::new(cart_save_dir.as_deref(), nes));
+        self.chips_wait = self.nes.as_mut().is_some_and(two_chips::mark);
         self.fds_flush_countdown = 0;
         self.vs_panel = VsPanel::default();
         let vs_table: Option<&'static [retro_input_descriptor]> = if self.dual.is_some() {
@@ -1687,7 +1693,7 @@ impl RustyNesLibretro {
     /// and the machine are both put back. A state without a record (every
     /// state from before v3.6.0) restores exactly as it did.
     fn unserialize(&mut self, slice: &[u8]) -> bool {
-        self.put_shared_unit_together();
+        self.put_save_together();
         let (state, recorded) = match options::split_state(slice) {
             Ok(split) => split,
             Err(why) => {
@@ -1956,8 +1962,15 @@ impl RustyNesLibretro {
     }
 
     /// Before a Datach game first runs, or takes or gives a state: the adapter's memory, shared
-    /// with the other games, and the game's own save become one ([`shared_unit`]).
-    fn put_shared_unit_together(&mut self) {
+    /// with the other games, and the game's own save become one ([`shared_unit`]). Likewise
+    /// a board with two RAM chips gets its save out of what the frontend loaded
+    /// ([`two_chips`]).
+    fn put_save_together(&mut self) {
+        if std::mem::take(&mut self.chips_wait)
+            && let Some(nes) = self.nes.as_mut()
+        {
+            two_chips::take(nes);
+        }
         let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_mut()) else {
             return;
         };
@@ -3234,7 +3247,7 @@ impl Core for RustyNesLibretro {
             if core.dual.is_some() {
                 core.run_dual(ctx);
             } else if core.nes.is_some() {
-                core.put_shared_unit_together();
+                core.put_save_together();
                 core.run_single(ctx);
             }
             if let Some(message) = core.message.take() {
@@ -3443,8 +3456,13 @@ impl Core for RustyNesLibretro {
                 }
                 // v2.9.6: `save_data`, which is the flash image on a
                 // self-flashable board (GTROM, UNROM 512); the `$6000` RAM
-                // the memory map describes stays `sram()`.
-                let sram = nes.save_data_mut();
+                // the memory map describes stays `sram()`. An MMC1 board with
+                // two RAM chips shows both (`two_chips`).
+                let sram = if two_chips::is_board(nes) {
+                    nes.sram_mut()
+                } else {
+                    nes.save_data_mut()
+                };
                 if sram.is_empty() {
                     std::ptr::null_mut()
                 } else {
@@ -3469,6 +3487,7 @@ impl Core for RustyNesLibretro {
         match id {
             // Battery-backed RAM only; see `get_memory_data`. Without a
             // battery this falls through to the `_ => 0` arm.
+            RETRO_MEMORY_SAVE_RAM if two_chips::is_board(nes) => nes.sram().len(),
             RETRO_MEMORY_SAVE_RAM if nes.has_battery() => nes.save_data().len(),
             RETRO_MEMORY_SYSTEM_RAM => nes.wram().len(),
             RETRO_MEMORY_VIDEO_RAM => nes.vram().len(),
@@ -3494,7 +3513,7 @@ impl Core for RustyNesLibretro {
             }
             // Before the first state too: one made of the game's own save would put that
             // back over the shared memory (review on #859).
-            core.put_shared_unit_together();
+            core.put_save_together();
             // Generates the deterministic binary blob representing the console hardware
             // state. Single console → `snapshot_core_into`; a Vs. DualSystem cabinet →
             // `VsDualSystem::snapshot_into` (a self-describing blob of BOTH consoles,
@@ -3687,6 +3706,7 @@ retro_core!(RustyNesLibretro {
     fds_save_path: None,
     shared_unit: None,
     message: None,
+    chips_wait: false,
     fds_flush_countdown: 0,
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],

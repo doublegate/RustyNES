@@ -344,12 +344,31 @@ pub async fn get_battery(
     sharing: crate::web_battery::Sharing,
 ) -> Result<(Option<Vec<u8>>, Option<String>), String> {
     use crate::web_battery::Record;
-    use rustynes_core::shared_save::Copy;
+    use rustynes_core::shared_save::{COPIES, Copy, place_for};
     let get = async |record: Record| {
         let (key, ls_key) = record.keys(&rom_sha256);
         get_record(&key, &ls_key).await
     };
     let own = get(Record::Own).await?;
+    // What the names for a copy hold.
+    let held = async |name: fn(usize) -> Record| {
+        let mut held = Vec::new();
+        for n in 0..COPIES {
+            held.push(match get(name(n)).await {
+                Ok(None) => Copy::Free,
+                Ok(Some(bytes)) => Copy::Of(bytes),
+                // Not to be written over; another name may be free.
+                Err(_) => Copy::Unknown,
+            });
+        }
+        held
+    };
+    if let Some(own) = own.as_deref().filter(|own| sharing.is_longer(own))
+        && let Some(n) = place_for(own, held(Record::Longer).await)?
+        && !put_records(&rom_sha256, &[(Record::Longer(n), own)]).await
+    {
+        return Err("the save of an earlier version could not be copied".to_string());
+    }
     if !sharing.applies(own.as_deref()) {
         return Ok((own, None));
     }
@@ -357,17 +376,11 @@ pub async fn get_battery(
         let shared = get(Record::Shared).await?;
         let had = get(Record::Had).await.unwrap_or(None);
         let (mine, unit, had) = (own.as_deref(), shared.as_deref(), had.as_deref());
-        let mut set_aside = Vec::new();
-        if sharing.copies(mine, unit, had) {
-            for n in 0..rustynes_core::shared_save::COPIES {
-                set_aside.push(match get(Record::SetAside(n)).await {
-                    Ok(None) => Copy::Free,
-                    Ok(Some(bytes)) => Copy::Of(bytes),
-                    // Not to be written over, and no reason not to share.
-                    Err(_) => Copy::Unknown,
-                });
-            }
-        }
+        let set_aside = if sharing.copies(mine, unit, had) {
+            held(Record::SetAside).await
+        } else {
+            Vec::new()
+        };
         let settled = sharing.settle(mine, unit, had, set_aside)?;
         let records: Vec<_> = settled
             .store

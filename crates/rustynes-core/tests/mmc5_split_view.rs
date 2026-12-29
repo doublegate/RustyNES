@@ -15,7 +15,7 @@ const SPLIT: usize = 10;
 /// The first split column compared. The PPU fetches a line's columns 0 and 1 at
 /// the end of the line before, and the emulation answers those two fetches with
 /// the split row of the line they are made on, so the picture has them one line
-/// late. Whether the chip does the same is `T-MMC5-SPLIT-PREFETCH-ROW`; it is
+/// late, as the chip does (`the_first_two_columns_of_a_split_are_a_line_late`). It is
 /// not a property of the view, which draws the table as it is stored.
 const FIRST: usize = 2;
 
@@ -121,6 +121,33 @@ fn the_views_show_the_bytes_the_ppu_fetched() {
         tiles(&views[0].0, 0..SPLIT) != tiles(&views[0].1, 0..SPLIT),
         "the fixture must tell the two apart"
     );
+}
+
+/// `T-MMC5-SPLIT-PREFETCH-ROW`: a line's columns 0 and 1 are fetched at the end of the line
+/// before, and the split's line counter goes up after that. The wiki's analysis of the chip
+/// (`Talk:MMC5`, pin 30) puts it at PPU cycle 336, "Incrementing the V-Split Scanline
+/// Counter". So the two columns show the split's row of the line before.
+#[test]
+fn the_first_two_columns_of_a_split_are_a_line_late() {
+    let mut nes = Nes::from_rom(&rom()).expect("loads");
+    for _ in 0..8 {
+        nes.run_frame();
+    }
+    let drawn = nes.framebuffer().to_vec();
+    let split = nes.split_nametable_rgba().expect("a split is on");
+    let row = |picture: &[u8], y: usize, x: std::ops::Range<usize>| {
+        picture[(y * 256 + x.start) * 4..(y * 256 + x.end) * 4].to_vec()
+    };
+    let mut told_apart = 0;
+    for y in 1..240 {
+        assert!(
+            row(&drawn, y, 0..16) == row(&split, y - 1, 0..16),
+            "line {y}"
+        );
+        assert!(row(&drawn, y, 16..80) == row(&split, y, 16..80), "line {y}");
+        told_apart += usize::from(row(&split, y, 0..16) != row(&split, y - 1, 0..16));
+    }
+    assert!(told_apart > 200, "the fixture must tell the lines apart");
 }
 
 /// Without a split there is nothing to draw.

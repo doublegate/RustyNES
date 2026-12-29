@@ -343,6 +343,18 @@ impl Fk23c {
         banks[slot & 0x07]
     }
 
+    /// The CHR-RAM the header states, where there is any. All of it can be reached
+    /// through the bank registers; more of a bank number than it has wraps (v3.8.3; the
+    /// registers were not looked at, and only the first 8 KiB could be).
+    pub(crate) fn with_chr_ram(mut self, said: Option<usize>) -> Self {
+        if self.chr_is_ram
+            && let Some(bytes) = said
+        {
+            self.chr_count_1k = (bytes.min(self.chr.len()) / CHR_BANK_1K).max(8);
+        }
+        self
+    }
+
     fn resolve_chr(&self, slot: usize) -> usize {
         let bank = if self.mmc3_chr_mode {
             let outer = (self.chr_base as usize) << 3;
@@ -571,7 +583,7 @@ impl Mapper for Fk23c {
                 if self.chr_bank_is_ram(b) {
                     return self.chr_ram[b * CHR_BANK_1K + (addr as usize & 0x3FF)];
                 }
-                if self.chr_is_ram || self.select_chr_ram {
+                if !self.chr_is_ram && self.select_chr_ram {
                     return self.chr[addr as usize & (self.chr.len() - 1)];
                 }
                 self.chr[b * CHR_BANK_1K + (addr as usize & 0x3FF)]
@@ -592,7 +604,13 @@ impl Mapper for Fk23c {
             // `chr_is_ram`) would not round-trip across a save-state. Gate
             // the write on `chr_is_ram` so behaviour + serialization agree.
             0x0000..=0x1FFF if self.chr_is_ram => {
-                self.chr[addr as usize & (self.chr.len() - 1)] = value;
+                let bank = self.resolve_chr(usize::from(addr) / CHR_BANK_1K);
+                let at = bank * CHR_BANK_1K + (usize::from(addr) & 0x3FF);
+                if self.chr_bank_is_ram(bank) {
+                    self.chr_ram[at] = value;
+                } else {
+                    self.chr[at] = value;
+                }
             }
             // FS005 mixed CHR-ROM/CHR-RAM: a bank the RAM Configuration Register
             // has redirected into the overlay IS writable even on a CHR-ROM cart,

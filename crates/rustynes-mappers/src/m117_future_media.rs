@@ -13,7 +13,7 @@
 //!   $C002        IRQ acknowledge
 //!   $C003        load the counter from the latch and start it
 //!   $D000        D0: mirroring (0: vertical, 1: horizontal)
-//!   $E000        D0: IRQ enable
+//!   $E000        D0: IRQ enable; any write acknowledges the IRQ (v3.8.3)
 //! ```
 //!
 //! **The IRQ registers and `$D000` come from the local dumps.** The page gives one
@@ -193,7 +193,8 @@ impl Mapper for FutureMedia117 {
             0xD000 => self.horizontal = value & 1 != 0,
             0xE000 => {
                 self.irq_enabled = value & 1 != 0;
-                self.irq_pending &= self.irq_enabled;
+                // "Writing to this register also acknowledges the current pending IRQ."
+                self.irq_pending = false;
             }
             _ => {}
         }
@@ -405,6 +406,15 @@ mod tests {
         assert_eq!(lines_to_irq(&mut m, 5), Some(1));
         m.cpu_write(0xE000, 6);
         assert!(!m.irq_pending());
+        // "Writing to this register also acknowledges the current pending IRQ", with the
+        // IRQ left on too.
+        m.cpu_write(0xE000, 7);
+        m.cpu_write(0xC003, 1);
+        assert_eq!(lines_to_irq(&mut m, 5), Some(1));
+        m.cpu_write(0xE000, 7);
+        assert!(!m.irq_pending());
+        m.cpu_write(0xC003, 1);
+        assert_eq!(lines_to_irq(&mut m, 5), Some(1), "and it is still on");
     }
 
     #[test]

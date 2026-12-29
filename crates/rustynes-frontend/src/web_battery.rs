@@ -101,6 +101,9 @@ pub enum Record {
     Had,
     /// A save of the game's own that was set aside: the `n`th, from 0.
     SetAside(usize),
+    /// A save that an earlier version made longer than this one does
+    /// ([`Nes::longer_save_len`]): the `n`th, from 0.
+    Longer(usize),
 }
 
 impl Record {
@@ -113,6 +116,8 @@ impl Record {
             Self::Had => ":shared".into(),
             Self::SetAside(0) => ":before-shared".into(),
             Self::SetAside(n) => format!(":before-shared.{}", n + 1),
+            Self::Longer(0) => ":before-v3.8.3".into(),
+            Self::Longer(n) => format!(":before-v3.8.3.{}", n + 1),
         };
         (
             battery_key(rom_sha256) + &suffix,
@@ -136,10 +141,11 @@ pub struct Settled {
 pub struct Sharing {
     len: usize,
     accepted: Vec<usize>,
+    longer: Option<usize>,
 }
 
 impl Sharing {
-    /// `nes`'s; nothing for all but a Datach game.
+    /// `nes`'s; nothing for most games.
     #[must_use]
     pub fn of(nes: &Nes) -> Self {
         let len = nes.shared_save_len();
@@ -147,7 +153,15 @@ impl Sharing {
         Self {
             len,
             accepted: (1..=longest).filter(|&n| nes.accepts_save_len(n)).collect(),
+            longer: nes.longer_save_len(),
         }
+    }
+
+    /// Whether `own` is a save of an earlier version that has to be copied, as
+    /// [`Record::Longer`], before the game reads it: its next write is shorter.
+    #[must_use]
+    pub fn is_longer(&self, own: &[u8]) -> bool {
+        self.longer == Some(own.len())
     }
 
     /// Whether `own`'s other records are to be read. Not for a game that shares nothing,

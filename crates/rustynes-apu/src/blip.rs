@@ -91,6 +91,9 @@ const DRAIN_ALL_KEEP_CAPACITY: usize = 4096;
 pub const CPU_HZ_NTSC: f64 = 1_789_773.0;
 /// CPU cycles per second, PAL (slightly slower).
 pub const CPU_HZ_PAL: f64 = 1_662_607.0;
+/// Dendy CPU rate in Hz: PAL's crystal, 26.6017125 MHz, divided by 15 (v3.8.3; its audio
+/// was made at the NTSC rate until then, 0.9 % too few samples a second).
+pub const CPU_HZ_DENDY: f64 = 1_773_447.5;
 
 /// Size of the host-rate delta ring buffer. Must be a power of two for
 /// the modulo via bitmask. Held large enough to comfortably absorb a

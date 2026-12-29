@@ -233,6 +233,12 @@ pub(crate) const ZAPPER_APERTURE_MIN_BRIGHT: u32 = 2;
 /// values inside it.
 pub(crate) const ZAPPER_LIGHT_HOLD_SCANLINES: u16 = 22;
 
+/// The pixels of an RGBA8 framebuffer, for the light gun.
+fn pixels_of(framebuffer: &[u8]) -> impl Fn(usize) -> Option<[u8; 3]> + '_ {
+    let (pixels, _) = framebuffer.as_chunks::<4>();
+    move |at| pixels.get(at).map(|&[r, g, b, _]| [r, g, b])
+}
+
 impl ZapperState {
     /// New zapper aimed off-screen, trigger released, no light.
     #[must_use]
@@ -275,7 +281,12 @@ impl ZapperState {
     /// against the beam position is a documented future refinement — see
     /// `docs/frontend.md`.
     pub fn sample_light(&mut self, framebuffer: &[u8]) {
-        self.light_seen = Self::aperture_is_bright(framebuffer, self.x, self.y);
+        self.sample_light_by(pixels_of(framebuffer));
+    }
+
+    /// [`Self::sample_light`] of a screen whose pixel `at` (row by row) is `pixel(at)`.
+    pub(crate) fn sample_light_by(&mut self, pixel: impl Fn(usize) -> Option<[u8; 3]>) {
+        self.light_seen = Self::aperture_is_bright(pixel, self.x, self.y);
     }
 
     /// Shared aperture test: is the `(2r+1)x(2r+1)` photodiode field of view at
@@ -285,8 +296,8 @@ impl ZapperState {
     /// frame-granular and beam-relative models cannot drift apart — the
     /// temporal model differs from the frame model ONLY in *when* it samples,
     /// never in what counts as light.
-    fn aperture_is_bright(framebuffer: &[u8], x: u16, y: u16) -> bool {
-        Self::aperture_is_bright_painted(framebuffer, x, y, None)
+    fn aperture_is_bright(pixel: impl Fn(usize) -> Option<[u8; 3]>, x: u16, y: u16) -> bool {
+        Self::aperture_is_bright_painted(pixel, x, y, None)
     }
 
     /// [`Self::aperture_is_bright`], restricted to rows the CRT beam has
@@ -311,7 +322,7 @@ impl ZapperState {
     /// one frame before it will accept a shot, so a false positive here discards
     /// every shot: the gun fires and nothing can ever be hit (v2.3.6).
     fn aperture_is_bright_painted(
-        framebuffer: &[u8],
+        pixel: impl Fn(usize) -> Option<[u8; 3]>,
         x: u16,
         y: u16,
         painted_before: Option<u16>,
@@ -338,15 +349,13 @@ impl ZapperState {
                 }
                 // px/py are now bounded to the screen, so the linear index is
                 // non-negative and fits a usize.
-                let Ok(idx) = usize::try_from((py * W + px) * 4) else {
+                let Ok(at) = usize::try_from(py * W + px) else {
                     continue;
                 };
-                if idx + 2 >= framebuffer.len() {
+                let Some(rgb) = pixel(at) else {
                     continue; // guard against a partial framebuffer
-                }
-                let cr = u16::from(framebuffer[idx]);
-                let cg = u16::from(framebuffer[idx + 1]);
-                let cb = u16::from(framebuffer[idx + 2]);
+                };
+                let [cr, cg, cb] = rgb.map(u16::from);
                 // Rec.601 luma approximation (integer): (77*R + 150*G + 29*B) >> 8.
                 let luma = (77 * cr + 150 * cg + 29 * cb) >> 8;
                 if luma >= ZAPPER_LUMA_THRESHOLD {
@@ -406,6 +415,10 @@ impl ZapperState {
     /// wrong reasoning is what made the defect look intentional.
     #[must_use]
     pub fn light_at_scanline(&self, framebuffer: &[u8], scanline: u16) -> bool {
+        self.light_at_scanline_by(pixels_of(framebuffer), scanline)
+    }
+
+    fn light_at_scanline_by(self, pixel: impl Fn(usize) -> Option<[u8; 3]>, scanline: u16) -> bool {
         let y = self.y;
         if scanline < y {
             return false; // beam has not painted the aim row yet this frame
@@ -415,14 +428,23 @@ impl ZapperState {
         }
         // Only rows the beam has FINISHED this frame can have emitted light —
         // see `aperture_is_bright_painted` for what goes wrong without this.
-        Self::aperture_is_bright_painted(framebuffer, self.x, y, Some(scanline))
+        Self::aperture_is_bright_painted(pixel, self.x, y, Some(scanline))
     }
 
     /// The device byte as [`Self::read`] would return it, but using the
     /// beam-relative light state from [`Self::light_at_scanline`].
     #[must_use]
     pub fn read_at_scanline(&self, framebuffer: &[u8], scanline: u16) -> u8 {
-        let light_not_detected = u8::from(!self.light_at_scanline(framebuffer, scanline));
+        self.read_at_scanline_by(pixels_of(framebuffer), scanline)
+    }
+
+    /// [`Self::read_at_scanline`] of a screen given as [`Self::sample_light_by`]'s.
+    pub(crate) fn read_at_scanline_by(
+        self,
+        pixel: impl Fn(usize) -> Option<[u8; 3]>,
+        scanline: u16,
+    ) -> u8 {
+        let light_not_detected = u8::from(!self.light_at_scanline_by(pixel, scanline));
         let trigger = u8::from(self.trigger);
         (trigger << 4) | (light_not_detected << 3)
     }

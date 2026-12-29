@@ -2582,6 +2582,28 @@ impl Ppu {
         }
     }
 
+    /// Pixel `at` of the picture as a light gun sees it: in the colours of the chip,
+    /// whatever palette the player looks at it through (v3.8.3). A palette file that is
+    /// dark or bright throughout decided whether a gun saw light, and a movie recorded
+    /// without it played differently with it.
+    #[must_use]
+    pub fn light_at(&self, at: usize) -> Option<[u8; 3]> {
+        if self.custom_palette.is_none() {
+            let (pixels, _) = self.framebuffer.as_chunks::<4>();
+            return pixels.get(at).map(|&[r, g, b, _]| [r, g, b]);
+        }
+        let index = *self.index_framebuffer.get(at)?;
+        let tint = |bit: u16| index & (0x40 << bit) != 0;
+        let [r, g, b, _] = crate::palette::palette_color_to_rgba(
+            self.active_palette,
+            index.to_le_bytes()[0] & 0x3F,
+            tint(0),
+            tint(1),
+            tint(2),
+        );
+        Some([r, g, b])
+    }
+
     /// Rebuild [`Self::rgba_lut`] from the custom palette when one is loaded,
     /// otherwise from the active built-in [`crate::palette::PpuPalette`].
     const fn rebuild_rgba_lut(&mut self) {
@@ -2702,6 +2724,12 @@ impl Ppu {
         self.spr_count = 0;
         self.spr_extra_count = 0;
         self.spr_zero_in_line = false;
+        // The address of the first tile was made of a byte latched before Reset (v3.8.3).
+        self.pattern_latch_stale = false;
+        self.oam2_overflowed = false;
+        self.oam2_fetch_frozen = false;
+        self.ex_attr_latch = None;
+        self.bg_split_latch = None;
 
         // v2.1.4 F2.3 — mark every OAM row freshly refreshed at reset, matching
         // Mesen2's `NesPpu::Reset` (which stamps `_oamDecayCycles` with the current
@@ -8033,10 +8061,14 @@ impl Ppu {
                 // we fall through to the pre-render line as usual. This whole
                 // branch is unreachable while `extra_scanlines == 0`, so the
                 // default build is byte-identical.
+                //
+                // The line has run once by the time this is reached, so the first time
+                // counts nothing off (v3.8.3; there was one line fewer than asked for).
                 if self.extra_lines_remaining == 0 {
                     self.extra_lines_remaining = self.extra_scanlines;
+                } else {
+                    self.extra_lines_remaining -= 1;
                 }
-                self.extra_lines_remaining -= 1;
                 if self.extra_lines_remaining == 0 {
                     // Done inserting: advance to pre-render as normal.
                     self.scanline += 1;
@@ -8579,8 +8611,13 @@ mod tests {
         ppu.extra_lines_remaining = 4;
         ppu.dot0_replaced = true;
         ppu.spr_count = 3;
+        ppu.pattern_latch_stale = true;
+        (ppu.oam2_overflowed, ppu.oam2_fetch_frozen) = (true, true);
 
         ppu.reset();
+
+        assert!(!ppu.pattern_latch_stale, "the next address is whole");
+        assert!(!ppu.oam2_overflowed && !ppu.oam2_fetch_frozen);
 
         assert!(ppu.ctrl.is_empty() && ppu.mask.is_empty());
         assert_eq!((ppu.t, ppu.x, ppu.w), (0, 0, false), "PPUSCROLL, latch");

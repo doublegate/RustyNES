@@ -23,6 +23,7 @@
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
+use crate::mmc3_boards::mirror_bank;
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
 
@@ -43,6 +44,8 @@ pub struct UxRom {
     bank_offset: usize,
     last_bank_offset: usize,
     mirroring: Mirroring,
+    /// Whether the ROM and the CPU drive the bus together on a write. Not state.
+    bus_conflicts: bool,
 }
 
 impl UxRom {
@@ -88,7 +91,17 @@ impl UxRom {
             bank_offset: 0,
             last_bank_offset,
             mirroring,
+            bus_conflicts: false,
         })
+    }
+
+    /// NES 2.0 submappers 1 and 2 (`NES_2_0_submappers.xhtml`): bus conflicts "do not
+    /// occur", or do, "producing the bitwise AND of the written value and the value in
+    /// ROM" (v3.8.3).
+    #[must_use]
+    pub const fn with_bus_conflicts(mut self, on: bool) -> Self {
+        self.bus_conflicts = on;
+        self
     }
 
     const fn nametable_offset(&self, addr: u16) -> usize {
@@ -100,7 +113,7 @@ impl UxRom {
     #[inline]
     fn update_bank_offsets(&mut self) {
         let bank_count = (self.prg_rom.len() / PRG_BANK_16K).max(1);
-        self.bank_offset = ((self.bank as usize) % bank_count) * PRG_BANK_16K;
+        self.bank_offset = mirror_bank(self.bank.into(), bank_count) * PRG_BANK_16K;
         self.last_bank_offset = (bank_count - 1) * PRG_BANK_16K;
     }
 }
@@ -136,6 +149,11 @@ impl Mapper for UxRom {
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
         if let 0x8000..=0xFFFF = addr {
+            let value = if self.bus_conflicts {
+                value & self.cpu_read(addr)
+            } else {
+                value
+            };
             // Standard UxROM uses the low 4 bits (16-bank max). UOROM uses
             // 5 bits (32-bank max). Submapper 2 specifies this exactly,
             // but for our purposes masking to a power of two derived from
@@ -143,7 +161,7 @@ impl Mapper for UxRom {
             let bank_count = (self.prg_rom.len() / PRG_BANK_16K).max(1);
             // Find bit width that fits bank_count; saturate at 8 bits since
             // the bank register is u8.
-            let mask = u8::try_from((bank_count - 1) | 0x0F).unwrap_or(u8::MAX);
+            let mask = u8::try_from((bank_count.next_power_of_two() - 1) | 0x0F).unwrap_or(u8::MAX);
             self.bank = value & mask;
             self.update_bank_offsets();
         }

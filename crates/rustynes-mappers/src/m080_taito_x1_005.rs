@@ -20,6 +20,7 @@
 //!   $7EF4 [CCCC CCCC]  1 KiB CHR bank -> PPU $1800-$1BFF
 //!   $7EF5 [CCCC CCCC]  1 KiB CHR bank -> PPU $1C00-$1FFF
 //!   $7EF6 [.... ...M]  M = mirroring (0 = Horizontal, 1 = Vertical)
+//!   $7EF7              nothing known; not a mirror of $7EF6
 //!   $7EF8 [VVVV VVVV]  RAM enable port A (write $A3 to enable)
 //!   $7EF9 [VVVV VVVV]  RAM enable port B (write $A3 to enable)
 //!   $7EFA/$7EFB [PPPP PPPP]  8 KiB PRG bank -> $8000-$9FFF
@@ -28,6 +29,9 @@
 //!   $7F00-$7FFF        128-byte battery RAM (mirrored every $80) — enabled by
 //!                      writing $A3 to BOTH $7EF8 and $7EF9.
 //! ```
+//!
+//! "All registers exist at $7EFx and mirrored at $7E7x because the CPU A7 line is
+//! ignored. All registers are write-only." (`Taito_X1_005`, v3.8.3.)
 //!
 //! The two 2 KiB CHR registers ($7EF0/$7EF1) carry the CHR bank in the upper
 //! seven bits; the standard board ignores the low "nametable" bit and uses the
@@ -49,8 +53,7 @@
 //! (bit 7, which is CHR A17 of the 2 KiB bank) selecting the CIRAM page for
 //! the top (`$7EF0`: `$2000`, `$2400`) and bottom (`$7EF1`: `$2800`,
 //! `$2C00`) nametable rows, "thus [achieving] 1scA/1scB/H controllable
-//! mirroring". `$7EF6-$7EF7`, the "old mirroring control register", is
-//! ignored. Everything else is mapper 80's. The variant is a construction-time
+//! mirroring". `$7EF6`, the "old mirroring control register", is ignored. Everything else is mapper 80's. The variant is a construction-time
 //! property, not state, so the save-state layout is unchanged.
 
 #![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
@@ -232,6 +235,12 @@ impl Mapper for TaitoX1005 {
     }
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
+        // The registers do not decode A7, so $7E7x is $7EFx.
+        let addr = if matches!(addr, 0x7E70..=0x7E7F) {
+            addr | 0x80
+        } else {
+            addr
+        };
         match addr {
             // Register window. The chip decodes $7EF0-$7EFF; the 128-byte RAM
             // occupies $7F00-$7FFF. The two 2 KiB registers each drive a pair
@@ -252,8 +261,9 @@ impl Mapper for TaitoX1005 {
             0x7EF4 => self.chr_1k[6] = value,
             0x7EF5 => self.chr_1k[7] = value,
             // Mapper 207: the old mirroring register is ignored.
-            0x7EF6 | 0x7EF7 if self.ciram_from_chr_a17 => {}
-            0x7EF6 | 0x7EF7 => {
+            0x7EF6 if self.ciram_from_chr_a17 => {}
+            // "This register is not mirrored at $7EF7", which does nothing known.
+            0x7EF6 => {
                 // $7EF6 bit 0: 0 = Horizontal, 1 = Vertical (nesdev mapper 080;
                 // Mesen2 TaitoX1005).
                 self.mirroring = if (value & 0x01) != 0 {
