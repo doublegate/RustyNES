@@ -107,16 +107,22 @@ def _end(sock: socket.socket) -> None:
         sock.shutdown(socket.SHUT_RDWR)
 
 
+def _connected(sock: socket.socket) -> None:
+    _REQUEST.upstream.append(sock)
+    if _REQUEST.expired.is_set():  # the time ran out while it was connecting
+        _end(sock)
+
+
 class _Http(http.client.HTTPConnection):
     def connect(self) -> None:
         super().connect()
-        _REQUEST.upstream.append(self.sock)
+        _connected(self.sock)
 
 
 class _Https(http.client.HTTPSConnection):
     def connect(self) -> None:
         super().connect()
-        _REQUEST.upstream.append(self.sock)
+        _connected(self.sock)
 
 
 class _HttpHandler(urllib.request.HTTPHandler):
@@ -365,7 +371,14 @@ class Server(ThreadingHTTPServer):
         # The upstream may be the slow one, and holds this place as well.
         sockets = [request]
         _REQUEST.upstream = sockets
-        end = threading.Timer(REQUEST_SECONDS, lambda: [_end(s) for s in sockets])
+        expired = _REQUEST.expired = threading.Event()
+
+        def expire() -> None:
+            expired.set()  # before the sockets: one that comes now ends itself
+            for sock in sockets:
+                _end(sock)
+
+        end = threading.Timer(REQUEST_SECONDS, expire)
         end.daemon = True
         end.start()
         try:

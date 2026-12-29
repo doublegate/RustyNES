@@ -462,8 +462,8 @@ impl RaceStore {
             .map(Arc::new)
             .collect();
         found.sort_by(|a, b| {
-            let rest = |c: &Challenge| (c.print.clone(), c.goal.clone());
-            b.id.cmp(&a.id).then_with(|| rest(a).cmp(&rest(b)))
+            b.id.cmp(&a.id)
+                .then_with(|| (&a.print, &a.goal).cmp(&(&b.print, &b.goal)))
         });
         found
     }

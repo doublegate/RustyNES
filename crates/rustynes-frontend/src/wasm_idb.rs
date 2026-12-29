@@ -445,16 +445,18 @@ pub async fn get_battery(
         log("battery save: localStorage holds another save of this game; it is left there");
     }
     let (bytes, session) = pick(indexed, local)?;
+    let session = SESSIONS.with(|s| {
+        let mut s = s.borrow_mut();
+        let earlier = s.get(&rom_sha256).copied().filter(|_| goes_on);
+        let session = session.going_on_from(earlier);
+        s.insert(rom_sha256, session);
+        session
+    });
     if session.missed() {
         push_battery_notice(
             "The browser's save store did not open: this session saves in its other store".into(),
         );
     }
-    SESSIONS.with(|s| {
-        let mut s = s.borrow_mut();
-        let earlier = s.get(&rom_sha256).copied().filter(|_| goes_on);
-        s.insert(rom_sha256, session.going_on_from(earlier));
-    });
     Ok(bytes)
 }
 

@@ -428,6 +428,12 @@ impl BrowserNetplay {
         if !ready {
             return;
         }
+        if slot >= players {
+            // The server's word, and the session takes it for granted.
+            let why = "the server gave this player a place that the room does not have";
+            self.shared.borrow_mut().end(why.into());
+            return;
+        }
         // Take the open channels in slot order (deterministic ordering is
         // irrelevant — each NetMessage carries its own player field).
         let channels: Vec<RtcDataChannel> = {

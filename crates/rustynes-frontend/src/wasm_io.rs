@@ -98,8 +98,8 @@ pub fn local_read(
 
 /// Remove `key` from `localStorage`: `IndexedDB` has something later.
 pub fn local_remove(key: &str) {
-    if let Some(storage) = local_storage() {
-        let _ = storage.remove_item(key);
+    if let Some(Err(e)) = local_storage().map(|s| s.remove_item(key)) {
+        log(&format!("localStorage: {key} could not be removed: {e:?}"));
     }
 }
 

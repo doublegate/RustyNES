@@ -293,6 +293,22 @@ class Proxy(unittest.TestCase):
             self.elsewhere = whole
             self.assertEqual(self.ask("/dorequest.php")[0], 200, "the only place is free")
 
+    def test_an_upstream_that_answers_too_late_to_be_ended_ends_itself(self) -> None:
+        for expired in (False, True):
+            ours, theirs = socket.socketpair()
+            with self.subTest(expired=expired), ours, theirs:
+                stub._REQUEST.upstream = []
+                stub._REQUEST.expired = threading.Event()
+                if expired:
+                    stub._REQUEST.expired.set()
+                stub._connected(ours)
+                self.assertEqual(stub._REQUEST.upstream, [ours])
+                theirs.settimeout(0.2)
+                if expired:
+                    self.assertEqual(theirs.recv(1), b"")
+                else:
+                    self.assertRaises(TimeoutError, theirs.recv, 1)
+
     def test_a_length_is_a_number(self) -> None:
         self.answer = (200, {"Content-Length": "0005"}, b"hello")
         self.assertEqual(self.ask("/dorequest.php")[::2], (200, b"hello"))

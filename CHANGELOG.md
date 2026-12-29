@@ -71,9 +71,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Security
 
-- **For those who host the example servers themselves:** the RetroAchievements proxy and the
-  signalling server refuse requests from other pages, kinds of request they do not know, every
-  hardcore request, and connections or messages past their limits. The proxy serves nobody until
+- **For those who host the example servers themselves:** the RetroAchievements proxy refuses
+  requests from other pages, kinds of request it does not know and every hardcore request, and
+  it and the signalling server refuse connections and messages past their limits. The proxy serves nobody until
   `RA_ALLOWED_ORIGINS` names your page; the compose file sets it.
   The casual flag is forwarded as it was checked.
 
@@ -91,7 +91,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a
   TAStudio project or a save would be lost, and quitting also for a movie or an HD pack being built.
   Closing a game or opening another ends a movie, which is then offered for saving.
-- **Disk games:** opening the disk that is running no longer brings back an older save.
+- **Disk games:** opening the disk that is running no longer brings back an older save. After a
+  loaded state or a rewind the save file follows the disk in the drive, as a battery save does; on
+  the desktop it kept what had been taken back, on the phones after a rewind.
 - **A/V recordings** no longer share files, end with their game, and are kept when writing or
   encoding fails.
 - **Races:** "That's not me" no longer deletes a newer answer, and a run whose saving was not
