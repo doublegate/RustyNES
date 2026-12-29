@@ -388,9 +388,13 @@ export class Spectate extends DurableObject<Env> {
     }
   }
 
+  private idle(): number {
+    return intVar(this.env.SPECTATE_IDLE_SECONDS, 3600, 60, 86_400) * 1000;
+  }
+
   /** Keep the match for SPECTATE_IDLE_SECONDS after the publisher's last word. */
   private async touch(now: number): Promise<void> {
-    const idle = intVar(this.env.SPECTATE_IDLE_SECONDS, 3600, 60, 86_400) * 1000;
+    const idle = this.idle();
     const alarm = await this.ctx.storage.getAlarm();
     // Re-armed at most once a minute, not per frame.
     if (alarm === null || alarm < now + idle - 60_000) await this.ctx.storage.setAlarm(now + idle);
@@ -422,6 +426,21 @@ export class Spectate extends DurableObject<Env> {
     } catch {
       // already closed
     }
+    await this.left(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.left(ws);
+  }
+
+  /** The match is kept for SPECTATE_IDLE_SECONDS from when its publisher leaves
+   * (v3.8.3). The timer ran from its last input, and one who paused for most of that
+   * time and then left took the match along. It only ever moves later, so an old
+   * socket's late close cannot shorten a new publisher's. */
+  private async left(ws: WebSocket): Promise<void> {
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (att?.role !== "publish" || this.meta === undefined) return;
+    await this.ctx.storage.setAlarm(Date.now() + this.idle());
   }
 
   /** Test hook: the log's extent and how many frames were dropped. */

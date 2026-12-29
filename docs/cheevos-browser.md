@@ -93,7 +93,11 @@ the browser is routed through a small proxy that injects the header server-side.
   job is to send that body on to upstream RA and inject the identifying
   `User-Agent` header. The one path rcheevos asks for is `/dorequest.php`, and
   the reference stub serves no other: it never builds the upstream address from
-  the request's own (`scripts/cheevos/test_auth_proxy_stub.py`). rcheevos itself drives the login (`rc_client_begin_login_with_*`)
+  the request's own (`scripts/cheevos/test_auth_proxy_stub.py`). Since v3.8.3 it
+  takes what the hosted one takes (the table below): a form from an allowed page, with one
+  of the eight request types and no hardcore, however that is spelled. It reads the form,
+  and sends on what it read. It has limits on the size of a request and of an answer, on the
+  time a connection may take (45 seconds in all) and on their number (64). rcheevos itself drives the login (`rc_client_begin_login_with_*`)
   through this same path; the glue never sends a password anywhere except as part
   of the rcheevos login request body, and only the returned token is persisted.
 

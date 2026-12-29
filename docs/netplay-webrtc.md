@@ -339,6 +339,16 @@ treated identically (loop and retransmit, never fail).
 > devices**, which CI/offline cannot reproduce (see §5). Cone NAT (the common
 > home/CGNAT-cone case) does not need the relay and works end-to-end regardless.
 
+**Three and four players on a phone (v3.8.3).** `np_host` takes two to four players and
+gathers them as the desktop does (`MeshHost` / `MeshJoiner`, §2.4), on the local network or
+by address; `np_join` learns the number from the host. A room code is for two players, and
+`np_host_room` refuses more. Checked over loopback in the bridge's tests; two real phones
+are still to show it.
+
+**A session replaces another one only once it can begin (v3.8.3).** The room code is read
+and the port is opened first, so a mistyped code or a port in use leaves the running match
+as it was.
+
 **Bridge + Android surface.** The mobile bridge (`rustynes-mobile`) exposes
 `np_host_room(num_players, NpNetConfig) -> room code` and
 `np_join_room(room_code, NpNetConfig)`. `NpNetConfig { stun_servers, turn_url,
@@ -422,6 +432,18 @@ It is stateless apart from its in-memory rooms, so run a single instance or a
 room-affinity load balancer. Pair it with a **STUN/TURN** server (`coturn`) for
 the actual NAT traversal; the signaling server only brokers the handshake and
 carries no gameplay traffic.
+
+**Limits** (v3.8.3; `tests/signaling_limits.rs`, over real sockets): a message is at most
+16 KiB; a client may send 60 at once and 20 a second; 128 may wait for one that does not
+read them, and one of them may take 10 seconds to go out; the upgrade may take 10 seconds;
+there are 4,096 connections. Who goes past one of these is disconnected, and its peers are
+told. Nobody waits for somebody else's connection.
+
+**Once a match has begun** (v3.8.3) a browser no longer needs the server: that its
+connection there ends, or that the server says a player has left, changes nothing. A player
+is gone when the connection to that player is. Before the match, a server that ends the
+connection is an error the lobby shows. How many players a match has is what the room says,
+which is its first player's choice.
 
 **Wire format** (JSON over WebSocket text frames). This is generalized from
 2 peers to an **N-peer mesh** (2..=4): `join` carries the room's `max_players`,

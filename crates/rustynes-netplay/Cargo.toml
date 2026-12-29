@@ -84,6 +84,11 @@ web-sys = { workspace = true, features = [
 name = "signaling_server"
 required-features = ["signaling-server"]
 
+# The limits of that server, over real sockets (it takes the example's source).
+[[test]]
+name = "signaling_limits"
+required-features = ["signaling-server"]
+
 [dev-dependencies]
 criterion.workspace = true
 

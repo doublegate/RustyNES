@@ -787,8 +787,21 @@ jobs:
       # `scripts/ci/isolated-home.sh`: HOME / XDG_CONFIG_HOME / XDG_DATA_HOME
       # point at $RUNNER_TEMP, so no test can reach a real home's config.
       # `shell: bash` so Windows runs Git Bash, not whichever `bash` pwsh finds.
+      #
+      # v3.8.3 — `rustynes-gfx-shaders` draws off screen to see that red stays red.
+      # On Linux Mesa's software Vulkan driver does it (`rust-setup` installs it), and
+      # there the test may not skip itself.
       - shell: bash
+        env:
+          RUSTYNES_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
         run: bash scripts/ci/isolated-home.sh cargo test --workspace
+      # v3.8.3 — the limits of the self-hosted signalling server, over real sockets.
+      # A feature of its own, so the run above does not have it.
+      - name: Signalling server limits
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          cargo clippy -p rustynes-netplay --all-targets --features signaling-server -- -D warnings
+          cargo test -p rustynes-netplay --features signaling-server --test signaling_limits
       # v2.3.7 — the default-feature run cannot see a `mapper-audio`-off defect.
       # `rustynes-mappers` compiles two shapes: with the on-cart synthesizers
       # (default) and without, and only the second is what the `no_std`

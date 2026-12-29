@@ -118,6 +118,7 @@ gate clippy-harness-roms cargo clippy -p rustynes-test-harness --all-targets --f
 gate clippy-wasm cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --lib --bins -- -D warnings
 gate clippy-wasm-canvas cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --no-default-features --features wasm-canvas --lib --bins -- -D warnings
 gate clippy-wasm-browser-cheevos cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --features browser-cheevos --lib --bins -- -D warnings
+gate clippy-netplay-signaling cargo clippy -p rustynes-netplay --all-targets --features signaling-server -- -D warnings
 gate rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 gate rustdoc-cosim env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --manifest-path "$cosim"
 # The fuzz targets run on nightly (CI's `fuzz` job), but they compile on the pinned
@@ -133,6 +134,7 @@ gate deny cargo deny check
 gate test-workspace cargo test --workspace
 gate test-cosim cargo test --manifest-path "$cosim"
 gate test-mappers-noaudio cargo test -p rustynes-mappers --no-default-features
+gate test-netplay-signaling cargo test -p rustynes-netplay --features signaling-server --test signaling_limits
 gate test-frontend-full cargo test -p rustynes-frontend --lib --features full
 gate test-core-features cargo test -p rustynes-core --features debug-hooks,hd-pack
 gate test-ppu-features cargo test -p rustynes-ppu --features debug-hooks,hd-pack
