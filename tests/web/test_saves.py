@@ -369,6 +369,40 @@ class Saves(unittest.TestCase):
         note.wait_for(state="visible", timeout=60000)
         self.assertIn("WebGL", note.inner_text())
 
+    def test_one_failed_look_at_the_gamepads_is_not_the_last(self) -> None:
+        p = self.player("solo")
+        p.page.evaluate("""() => {
+            window.__looks = 0;
+            navigator.getGamepads = () => {
+                if (++window.__looks === 1) throw new Error("ordered by the test");
+                return [];
+            };
+        }""")
+        p.until(lambda: p.page.evaluate("() => window.__looks") > 3, "another look", 10)
+
+    def test_the_touch_controls_reach_a_program_that_has_just_started(self) -> None:
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        # Ahead of the page's own listener, so what the page then calls is written down; and
+        # behind it, so what it has called by the end of that very event is counted.
+        page.add_init_script("""const started = "TrunkApplicationStarted", said = [];
+            window.addEventListener(started, () => {
+                const real = window.wasmBindings;
+                window.wasmBindings = new Proxy(real, { get: (b, name) =>
+                    !String(name).startsWith("rustynes_touch_set") ? b[name]
+                        : (...args) => { said.push(`${String(name)} ${args}`); return b[name](...args); } });
+            });
+            window.addEventListener("DOMContentLoaded", () => {
+                document.getElementById("touch-powerpad").click();
+                window.addEventListener(started, () => { window.__said = [...said]; });
+            });""")
+        page.goto(self.site.url)
+        page.wait_for_function("() => window.__said", timeout=60000)
+        self.assertIn(
+            "rustynes_touch_set_power_pad_active true", page.evaluate("() => window.__said")
+        )
+
     def signalling(self, server: str) -> tuple[subprocess.Popen, str]:
         """The server, listening. Another program can take the free port first, so three tries."""
         for _ in range(3):

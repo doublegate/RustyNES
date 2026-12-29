@@ -464,8 +464,8 @@
     <!--
         v3.8.3: when the program has started, for the two scripts below. Trunk
         0.22.3 sets `window.wasmBindings` BEFORE the wasm has arrived (0.22.2
-        set it after), and a call through it then throws; the gamepad poll asks
-        for its next frame last, so one throw ended it for the whole visit.
+        set it after), and a call through it then throws. (One throw also ended
+        the gamepad poll for the whole visit; it asks for its next frame first now.)
         Trunk sends this event once the program runs, in every version.
     -->
     <script>
@@ -602,13 +602,11 @@
                 pushPadActive();
             });
 
-            // Re-push the full state once the wasm bindings are live (they
-            // load after this script runs), then keep it fresh — a cheap
-            // poll until ready avoids racing trunk's async init.
-            (function awaitBindings() {
-                if (bindings()) { pushAll(); return; }
-                setTimeout(awaitBindings, 100);
-            })();
+            // Push the full state again when the program starts: what was pressed or
+            // chosen before that was dropped. On the event itself (v3.8.3) and not by
+            // looking every tenth of a second, so no frame is played without it. The
+            // listener that sets `rustynesStarted` is the page's first.
+            window.addEventListener("TrunkApplicationStarted", pushAll);
         })();
     </script>
 
@@ -646,6 +644,8 @@
             // Hoisted out of the per-pad loop so it is allocated once, not 60x/sec.
             function down(bt, idx) { return bt[idx] && (bt[idx].pressed || bt[idx].value > 0.5); }
             function pollGamepads() {
+                // First, so that whatever throws below ends this look and not the poll.
+                requestAnimationFrame(pollGamepads);
                 var b = bindings();
                 if (b && b.rustynes_gamepad_set_buttons) {
                     var pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -673,7 +673,6 @@
                     }
                     b.rustynes_gamepad_set_buttons(mask & 0xff);
                 }
-                requestAnimationFrame(pollGamepads);
             }
             requestAnimationFrame(pollGamepads);
 
