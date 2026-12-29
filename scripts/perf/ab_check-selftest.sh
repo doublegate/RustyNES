@@ -48,8 +48,11 @@ while (( $# > 0 )) && [[ "$1" != "--" ]]; do
 done
 source="crates/${package}/benches/${bench}.rs"
 if (( compile_only )); then
-    # A bench that uses what only the working tree has.
+    # A bench that uses what only the working tree has, always or with one feature.
     if [[ -e IS_THE_REFERENCE ]] && grep -q "NEWER THAN THE REFERENCE" "${source}"; then exit 101; fi
+    if [[ -e IS_THE_REFERENCE && "${features}" == *hd-pack* ]] && grep -q "NEWER WITH HD" "${source}"; then
+        exit 101
+    fi
     grep -o "MARK [A-Z]*" "${source}" >> "${STUB_LOG}.source" || true
     echo "${RUSTUP_TOOLCHAIN:-own $(sed 's/[^0-9.]//g' rust-toolchain.toml)}" >> "${STUB_LOG}.rust"
     echo "${package} ${bench} ${features}" >> "${STUB_LOG}.compiled"
@@ -61,8 +64,9 @@ filter="."
 echo "${package} ${bench} ${features}" >> "${STUB_LOG}"
 echo "reached: this line comes with any filter"
 case "${bench}" in
-    full_frame) rows="nes_run_frame_nestest nes_run_frame_nestest_fast"
-        [[ "${features}" != *hd-pack* ]] || rows+=" nes_run_frame_nestest_fast_hd" ;;
+    # Every name in the file, however the call that has it is written.
+    full_frame) rows="$(grep -oE '"nes_run_frame_[a-z_]+"' "${source}" | tr -d '"')"
+        [[ "${features}" == *hd-pack* ]] || rows="$(grep -v '_hd$' <<<"${rows}")" ;;
     *) rows="frontend/turn_plain frontend/turn_run_ahead_1 frontend/turn_race frontend/race_ghost_block" ;;
 esac
 for row in ${rows}; do
@@ -106,6 +110,15 @@ check no_option_measures_all_three 0 "${core}${shipped}${frontend}" "ADOPTION RU
 check a_ghost_row_is_the_frontends 0 "${frontend}" "race_ghost_block" --bench ghost
 check a_core_row_is_not_the_frontends 0 "${core}${shipped}" "nestest" --bench nestest_fast
 check the_row_with_the_hd_record_is_the_shipped_sets 0 "${shipped}" "nestest_fast_hd" --bench fast_hd
+# Every row can be asked for by its name, wherever and however the benches write it.
+for row in $(grep -ohE '"(nes_run_frame|turn|race)_[a-z0-9_]+"' "${repo}"/crates/*/benches/*.rs | tr -d '"' | sort -u); do
+    case "${row}" in
+        *_hd) want="${shipped}" ;;
+        nes_*) want="${core}${shipped}" ;;
+        *) want="${frontend}" ;;
+    esac
+    check "the_row_${row}_is_found" 0 "${want}" "${row}" --bench "${row}\$"
+done
 check a_filter_can_match_every_set 0 "${core}${shipped}${frontend}" "turn_run_ahead_1" --bench run
 check a_filter_is_a_regular_expression 0 "${frontend}" "turn_race" --bench '^frontend/turn_(plain|race)$'
 check a_filter_nothing_matches_is_refused 2 "" "matches no row of any set" --bench nonsense
@@ -122,11 +135,12 @@ git -C "${repo}" add -A
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
     -c core.hooksPath=/dev/null commit -q -m "a bench with a mark"
 rm "${repo}/IS_THE_REFERENCE"
+# Two sets each time, `core` and `shipped`: what one of them needed is not the other's.
 bench_case() { # NAME, the line that replaces the mark, the marks compiled
     sed -i.bak "s|^// MARK.*|// $2|" "${core_bench}"
     : > "${scratch}/log.source"
     if PATH="${scratch}/bin:${PATH}" STUB_LOG="${scratch}/log" AB_SETTLE_TIME=0 \
-        bash "${repo}/scripts/perf/ab_check.sh" --set core > "${scratch}/out" 2>&1 \
+        bash "${repo}/scripts/perf/ab_check.sh" --bench 'nestest$' > "${scratch}/out" 2>&1 \
         && [[ "$(tr '\n' ';' < "${scratch}/log.source")" == "$3" ]]; then
         echo "ok   $1"
         pass=$((pass + 1))
@@ -136,8 +150,10 @@ bench_case() { # NAME, the line that replaces the mark, the marks compiled
         fail=$((fail + 1))
     fi
 }
-bench_case both_sides_have_one_bench "MARK NEW" "MARK NEW;MARK NEW;"
-bench_case a_reference_that_cannot_build_it_has_its_own "MARK NEW, NEWER THAN THE REFERENCE" "MARK OLD;MARK NEW;"
+bench_case both_sides_have_one_bench "MARK NEW" "MARK NEW;MARK NEW;MARK NEW;MARK NEW;"
+bench_case a_reference_that_cannot_build_it_has_its_own "MARK NEW, NEWER THAN THE REFERENCE" \
+    "MARK OLD;MARK NEW;MARK OLD;MARK NEW;"
+bench_case each_set_is_asked_for_itself "MARK NEW, NEWER WITH HD" "MARK NEW;MARK NEW;MARK OLD;MARK NEW;"
 
 # Both sides are built by one compiler, the working tree's; or each by its own, if asked.
 echo 'channel = "4.5.6"' > "${repo}/rust-toolchain.toml"

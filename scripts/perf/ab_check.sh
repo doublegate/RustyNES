@@ -152,8 +152,10 @@ set_rows() {
         prefix="frontend/"
         bench=crates/rustynes-frontend/benches/frame_turn.rs
     fi
+    # A call can stand on several lines, so the file is read as one.
     # The row with the HD record exists only where the `hd-pack` feature is on.
-    sed -nE "s/.*bench_(function\\(|row\\(c, )\"([^\"]+)\".*/${prefix//\//\\/}\\2/p" "${bench}" |
+    tr '\n' ' ' < "${bench}" | grep -oE 'bench_(function\( *|row\( *c, *)"[^"]+"' |
+        sed -E "s/.*\"([^\"]+)\"/${prefix//\//\\/}\\1/" |
         if [[ "$1" == core ]]; then grep -v '_hd$'; else cat; fi
 }
 SETS=()
@@ -302,8 +304,10 @@ if [[ -z "${FEATURES}" ]]; then
         ( cd "${work}/base" && CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
             cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" --no-run )
     }
-    if [[ -f "${source}" ]] && ! cmp -s "${source}" "${work}/base/${source}"; then
-        cp "${work}/base/${source}" "${work}/own-bench"
+    # Asked for each set, from the reference's own file: another set's features may need
+    # what the reference lacks.
+    git -C "${work}/base" show "HEAD:${source}" > "${work}/own-bench"
+    if [[ -f "${source}" ]] && ! cmp -s "${source}" "${work}/own-bench"; then
         cp "${source}" "${work}/base/${source}"
         if ! compile_reference; then
             echo "    NOTE: the reference does not build this tree's bench; it is measured by its own."

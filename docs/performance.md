@@ -7102,7 +7102,7 @@ instrumented build → headless training sweep (`pgo_trainer` runs the
 committed ROM corpus + any user dumps in `tests/roms/external/PGOGames/`
 uncapped with scripted Start-button input, ~3600 frames each) →
 `cargo pgo optimize build` of the frontend **and** the training program, with the same
-selection of packages and features in every step. Prereqs: `cargo install
+selection of packages, features **and programs** in every step. Prereqs: `cargo install
 cargo-pgo` + `rustup component add llvm-tools-preview`. The training corpus is
 the seven committed CC0/MIT ROMs (`nestest`, `flowing_palette`, `oam_stress`,
 `db_apu`, `AccuracyCoin`, the MMC1/MMC3 `holy_mapperel` boards) — see the
@@ -7137,9 +7137,8 @@ tag.
 
 Its stages:
 
-1. **Builds** (`scripts/pgo/run.sh`): the training program plain, then instrumented;
-   the training; then the shipped `rustynes` and the training program, both with the
-   profile. `gate.py profile` then looks up the emulator's symbols of the shipped
+1. **Builds** (`scripts/pgo/run.sh`): the shipped `rustynes` and the training program,
+   each time both: plain, instrumented, and after the training with the profile. `gate.py profile` then looks up the emulator's symbols of the shipped
    program in the profile and stops the run if they are not there.
 2. **The same output** (`scripts/pgo/gate.py same`): the plain and the optimized
    training program print a hash of every picture, sample and cycle count of the
@@ -7150,13 +7149,19 @@ Its stages:
 
 > **Until v3.8.3 the profile never reached the emulator.** LLVM applies a profile by
 > symbol name. Rust's symbol names hold a hash in which cargo counts the features a
-> whole build selects. The training program was built alone, with other features than
+> whole build selects, and how a crate takes part in LTO. The training program was built alone, with other features than
 > the program that ships, so no function of the emulator had the name under which the
 > training had recorded it. The build went through without a word, because rustc warns
 > of a missing profile only when asked. The bench and the test-ROM run of the gate were
 > built in ways of their own again, so neither judged the program that would ship. A
 > trial on the real programs shows it: of the 8,171 emulator functions in the shipped one,
-> 0 were in a profile made the old way and 6,960 in one made with the shared selection. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
+> 0 were in a profile made the old way and 6,960 in one made with the shared selection,
+> without LTO. The release has fat LTO, and there both **programs** have to be asked for
+> as well: the frontend's library is a shared library too, so its dependencies are
+> compiled in another form than for the training program alone (`rustynes_cpu`: metadata
+> `75280fd9` alone, `988dddd0` with the frontend). The first hosted run of v3.8.3 found
+> that, with 0 of 3,157; with both programs in every step it is 3,825 of 3,873, in the
+> release's own profile. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
 > measurement of PGO on the emulator, the 1.00% of v3.7.4 included.
 
 **Promotion gate — both conditions (AND):**
@@ -7164,7 +7169,9 @@ Its stages:
 - **Faster** — on `nestest`, which renders as a game does, the optimized program must
   beat the plain one by **more than 3.0%** (`PGO_MIN_SPEEDUP_PCT`), and
   `flowing_palette`, which does not render, may not lose more than 1%. This is a
-  *relative* A/B on one runner — distinct from the `ci.yml` bench job's *absolute*
+  *relative* A/B on one runner, by the medians and by the fastest copies, whichever says
+  less; when the median copy of either lies more than 10% behind its fastest, nothing is
+  decided — distinct from the `ci.yml` bench job's *absolute*
   10 ms ceiling, which does not apply here.
 - **Byte-identical** — stage 2 must find no difference. PGO changes inlining + code layout, not FP semantics (Rust emits
   no fast-math), but the gate **proves** it rather than assuming it: any

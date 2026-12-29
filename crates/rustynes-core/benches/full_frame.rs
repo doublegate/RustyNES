@@ -71,12 +71,15 @@ impl Mode {
         hd_record: true,
     };
 
+    // `const` without the feature and not with it, so it is not made so.
+    #[cfg_attr(not(feature = "hd-pack"), allow(clippy::missing_const_for_fn))]
     fn apply(self, nes: &mut Nes) {
         nes.set_fast_dotloop(self.fast_dotloop);
         #[cfg(feature = "hd-pack")]
         nes.set_hd_tile_telemetry(self.hd_record);
+        // Without the feature there is no record to switch.
         #[cfg(not(feature = "hd-pack"))]
-        let _ = self.hd_record;
+        assert!(!self.hd_record);
     }
 }
 

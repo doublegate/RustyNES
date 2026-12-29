@@ -524,16 +524,20 @@ for bench_set in "${SETS[@]}"; do
     # counterpart there is left out.
     source="crates/${package}/benches/${bench}.rs"
     own_bench=0
-    if [[ -f "${repo_root}/${source}" ]] && ! cmp -s "${repo_root}/${source}" "${work_dir}/base/${source}"; then
-        cp "${work_dir}/base/${source}" "${work_dir}/own-bench"
+    base_exe=""
+    # Asked for each set, from the base's own file: another set's features may need what
+    # the base lacks.
+    if git -C "${work_dir}/base" show "HEAD:${source}" > "${work_dir}/own-bench" 2>/dev/null \
+        && [[ -f "${repo_root}/${source}" ]] && ! cmp -s "${repo_root}/${source}" "${work_dir}/own-bench"; then
         cp "${repo_root}/${source}" "${work_dir}/base/${source}"
         if ! base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"; then
             echo "NOTE: ${bench_set}: the base does not build this commit's bench; it is measured by its own."
             cp "${work_dir}/own-bench" "${work_dir}/base/${source}"
             own_bench=1
+            base_exe=""
         fi
     fi
-    base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"
+    [[ -n "${base_exe}" ]] || base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"
     echo "==> Building ${bench_set}: HEAD (${head_sha:0:12})"
     head_exe="$(build_bench "${repo_root}" "${head_target}" "${bench_set}")"
     check_two_builds "${bench_set}" "${package}" "${base_exe}" "${head_exe}"
@@ -815,6 +819,9 @@ fi
 # Time one row ("SET:criterion id") on fresh copies of both binaries, and print
 # `fail`, `pass` or `unclear` and the figures (see the header).
 judge_by_copies() {
+    # It runs in a command substitution, and there bash switches this off: a copy that
+    # fails would be passed over.
+    set -e
     local id="$1" name="${1%%:*}" i j side exe suffix pattern
     pattern="^${id#*:}\$"
     for (( i = 0; i < ${#RUN_SETS[@]}; i++ )); do
@@ -882,7 +889,16 @@ if (( rc != 0 && ! missing && COPIES )); then
         note="${id}: ${verdict#* }"
         case "${verdict%% *}" in
             fail) echo "FAIL: ${note}"; rc=1 ;;
-            unclear) echo "NO VERDICT: ${note}"; unclear+=("${id}") ;;
+            # After a rerun that was too noisy, copies that disagree are more of the same
+            # noise, and the first, quiet A/B stands.
+            unclear)
+                if (( rerun_noisy )); then
+                    echo "FAIL: ${note}; the first A/B stands"
+                    rc=1
+                else
+                    echo "NO VERDICT: ${note}"
+                    unclear+=("${id}")
+                fi ;;
             pass)
                 echo "NOTE: ${note}: not the change, but the copy that was timed."
                 echo "::warning title=Relative frame-time gate::${note}"

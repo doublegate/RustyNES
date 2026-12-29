@@ -50,4 +50,8 @@ for bad in '' '{"mean":{"point_est' '{}' '{"mean":{}}' '{"mean":{"point_estimate
     '{"mean":{"point_estimate":NaN}}' '{"mean":{"point_estimate":true}}' '[]' NONE; do
     check "no_result: ${bad:-an empty file}" 1 "no usable estimate" flowing_palette_fast "${bad}"
 done
+# A ceiling that is no number is none, and everything is under it.
+for bad in nan inf 0 -1 abc; do
+    NESTEST_CEILING_NS="${bad}" check "no_ceiling: ${bad}" 1 "" nestest '{"mean":{"point_estimate":4000000}}'
+done
 exit "${fail}"

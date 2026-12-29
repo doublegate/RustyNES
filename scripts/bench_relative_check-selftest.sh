@@ -120,6 +120,7 @@ for id in ${ids}; do
         printf '[0,1,100000000000,100000000000]\n' > "${d}/tukey.json"
     fi
 done
+if [[ "${name}" == "${STUB_COPY_CRASH:-}" ]]; then echo "stub: a copy crashed" >&2; exit 134; fi
 STUB
 cat > "${stub}" <<'STUB'
 #!/usr/bin/env bash
@@ -140,7 +141,8 @@ for (( i = 1; i <= $#; i++ )); do
 done
 # A bench that uses what only the head has does not build in the base's worktree.
 source="crates/${package}/benches/${bench}.rs"
-if [[ -f "${source}" ]] && grep -q "NEEDS THE HEAD" "${source}" && [[ "$(pwd -P)" == */base ]]; then exit 101; fi
+if [[ -f "${source}" ]] && grep -q "NEEDS THE HEAD" "${source}" && [[ "$(pwd -P)" == */base ]] \
+    && { [[ "${features}" == *hd-pack* ]] || ! grep -q "WITH HD" "${source}"; }; then exit 101; fi
 [[ -z "${STUB_SOURCES:-}" || ! -f "${source}" ]] || grep -o "MARK [A-Z]*" "${source}" >> "${STUB_SOURCES}" || true
 [[ -z "${STUB_BUILDS:-}" ]] || echo "${package} ${bench} ${features}" >> "${STUB_BUILDS}"
 exe="${CARGO_TARGET_DIR}/${bench}-stub-${features//,/_}"
@@ -238,6 +240,12 @@ STUB_COPIES="4000000 4100000 4500000 4600000" check copies_that_agree_on_a_slowd
     "Relative frame-time gate FAILED"
 STUB_COPIES="4000000 4000000 4000000 MISSING" check a_copy_without_a_result_fails 1 5000000 5000000 8 \
     "a copy wrote no estimate"
+# The first A/B was quiet and the rerun was not. Copies that disagree are the same noise.
+STUB_COPIES="2200000 4000000 4000000 2200000" check noisy_copies_do_not_clear_a_quiet_failure 1 4500000 4500000 12 \
+    "the first A/B stands" 1 1 "NO VERDICT on"
+# A copy that fails after it wrote its result is no result.
+STUB_COPIES="4000000 4000000 4000000 4000000" STUB_COPY_CRASH=relgate_head_core_copy2 \
+    check a_copy_that_crashes_fails 134 5000000 5000000 8 "stub: a copy crashed" 1 0 "gate passed"
 BENCH_COPIES=0 check no_copies_leaves_it_to_the_rerun 1 5000000 5000000 4 \
     "and the rerun of both commits failed too"
 BENCH_COPIES=1 check one_copy_is_no_comparison 2 5000000 5000000 0 "BENCH_COPIES must be 0 or 2 to 99"
@@ -475,7 +483,7 @@ sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
 # and a row that its own does not have is left out, by name.
 bench_file="${repo}/crates/rustynes-core/benches/full_frame.rs"
 mkdir -p "${bench_file%/*}"
-bench_case() { # NAME, the head's bench, WANT_TEXT, the marks built from, in order
+bench_case() { # NAME, the head's bench, WANT_TEXT, the marks built from, in order, the sets
     local name="$1" rc
     printf '// MARK OLD\n"nes_run_frame_nestest_fast" "nes_run_frame_flowing_palette_fast"\n' > "${bench_file}"
     git -C "${repo}" add -A
@@ -486,7 +494,7 @@ bench_case() { # NAME, the head's bench, WANT_TEXT, the marks built from, in ord
         -c core.hooksPath=/dev/null commit -qam "${name}"
     rm -rf "${scratch}/target"; : > "${scratch}/${name}.sources"
     set +e
-    env BENCH_SETS=shipped STUB_SOURCES="${scratch}/${name}.sources" CARGO_TARGET_DIR="${scratch}/target" \
+    env BENCH_SETS="${5:-shipped}" STUB_SOURCES="${scratch}/${name}.sources" CARGO_TARGET_DIR="${scratch}/target" \
         BENCH_STUB_CARGO="${stub}" BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
         STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
         bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
@@ -505,6 +513,10 @@ bench_case() { # NAME, the head's bench, WANT_TEXT, the marks built from, in ord
 bench_case both_commits_have_one_bench "// MARK NEW" "^shipped:nes_run_frame_nestest_fast_hd +4.000" "MARK NEW;"
 bench_case a_base_that_cannot_build_it_has_its_own "// MARK NEW, NEEDS THE HEAD" \
     "PARTIAL: shipped:nes_run_frame_nestest_fast_hd: the base's bench has no such row" "MARK OLD;MARK NEW;"
+# With two sets, the second one is asked for itself.
+bench_case each_set_is_asked_for_itself "// MARK NEW, NEEDS THE HEAD WITH HD" \
+    "PARTIAL: shipped:nes_run_frame_nestest_fast_hd: the base's bench has no such row" \
+    "MARK NEW;MARK OLD;MARK NEW;" "core shipped"
 # One slow first run of one row, a quiet rerun of it, and noise on another row: the
 # noise is not on the row on trial, so the rerun clears it. Noise on that row does not.
 noise_case() {

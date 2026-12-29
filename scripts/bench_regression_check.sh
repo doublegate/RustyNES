@@ -36,8 +36,11 @@ import json
 import math
 import sys
 
-name, ceiling, path = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+name, path = sys.argv[1], sys.argv[3]
 try:
+    ceiling = float(sys.argv[2])
+    if not math.isfinite(ceiling) or ceiling <= 0:
+        raise ValueError(f"the ceiling is {sys.argv[2]!r}")
     with open(path, encoding="utf-8") as f:
         mean = json.load(f)["mean"]["point_estimate"]
     if isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean) or mean <= 0:
