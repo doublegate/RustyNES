@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# What the TestFlight job installs (.github/workflows/ios.yml). Gemfile.lock pins every gem
+# below it by version and SHA-256. To move it: change the version here, then
+#   bundle lock --add-checksums --update fastlane
+source "https://rubygems.org"
+
+gem "fastlane", "2.243.0"

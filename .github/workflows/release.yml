@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build (e.g. v1.0.0). Used only on workflow_dispatch."
+        description: "Tag to build (e.g. v1.0.0; refs/tags/v1.0.0 is taken too)."
         required: true
         type: string
   # Invoked by `release-auto.yml` after a new version goes final-green on main.
@@ -38,12 +38,11 @@ on:
         type: string
 
 # Don't kill a release mid-build if a second tag lands on the same ref.
-# Keyed on the bare tag name: a tag push's `github.ref_name` and a dispatch's
-# `inputs.tag` are both `vX.Y.Z`, so two runs for one release share a group
-# and cannot `--clobber` each other's assets (CodeRabbit on #609). Give a
-# dispatch the bare tag, as the input's description says.
+# Keyed on the full ref of the tag, whichever way the run was given it (`v1.0.0`, or
+# `refs/tags/v1.0.0` by hand), so two runs for one release share a group and cannot
+# `--clobber` each other's assets (CodeRabbit on #609).
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ startsWith(inputs.tag, 'refs/tags/') && inputs.tag || format('refs/tags/{0}', inputs.tag || github.ref_name) }}
   cancel-in-progress: false
 
 permissions:
@@ -75,16 +74,38 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      # The bare name (`v1.0.0`), checked. Every job below takes the tag from here:
+      # until v3.8.3 each worked it out again, and the checkouts, which came first,
+      # asked for `refs/tags/refs/tags/v1.0.0` when a dispatch gave the full ref.
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - name: Create the release if this tag has none
+      - name: Resolve and check the tag
+        id: tag
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
+          # `inputs.tag` is set for workflow_dispatch AND workflow_call; on a tag
+          # push it is empty, so the pushed ref.
           tag="${INPUT_TAG:-$GITHUB_REF}"
           tag="${tag#refs/tags/}"
+          # It becomes a file name and an argument, and names what is published. A
+          # candidate (v1.0.1-rc1) is allowed.
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::not a release tag (vX.Y.Z or vX.Y.Z-rc1): $tag"
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag: ${tag}"
+      - name: Create the release if this tag has none
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ steps.tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
           # Only "not found" means absent. Any other failure (rate limit, 5xx,
           # token) stops here with its own message instead of falling through
           # to a create that would fail with a misleading second error.
@@ -145,14 +166,12 @@ jobs:
       # Check out the TAG, not the triggering ref. On workflow_dispatch the
       # ref is the branch the run was started from (main), so without this a
       # re-build of an existing tag compiled main's HEAD and attached it
-      # under the tag's name. On a tag push `inputs.tag` is empty and
-      # `github.ref` is the tag; on workflow_call it is the tag Auto Release
-      # just created. Qualified as `refs/tags/`, so a branch of the same name
-      # can never be checked out instead (CodeRabbit on #609); give a
-      # dispatch the bare tag.
+      # under the tag's name. On workflow_call it is the tag Auto Release just
+      # created. Qualified as `refs/tags/`, so a branch of the same name can
+      # never be checked out instead (CodeRabbit on #609).
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          ref: refs/tags/${{ needs.ensure-release.outputs.tag }}
           persist-credentials: false
 
       # Shared toolchain + Linux deps (no-op on macOS/Windows), and NO cargo
@@ -164,22 +183,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
           cache: "false"
-
-      - name: Resolve release tag
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        shell: bash
-        run: |
-          # `inputs.tag` is set for workflow_dispatch AND workflow_call; on a
-          # tag push it is empty, so fall back to the pushed ref. Read through
-          # `env`, not interpolated into the script, and stripped of a
-          # `refs/tags/` prefix either way, so a dispatch given the full ref
-          # names its archive and its upload by the bare tag (agy on #609).
-          tag="${INPUT_TAG:-$GITHUB_REF}"
-          tag="${tag#refs/tags/}"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "Resolved tag: ${tag}"
 
       # v2.9.7 (maintainer decision, 2026-09-30): the release binary is the
       # `full` build -- RetroAchievements, Lua scripting (+ IPC), HD packs,
@@ -229,9 +232,11 @@ jobs:
         run: strip "target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
 
       - name: Stage archive contents
+        env:
+          TAG: ${{ needs.ensure-release.outputs.tag }}
         shell: bash
         run: |
-          stage="rustynes-${{ steps.tag.outputs.tag }}-${{ matrix.target }}"
+          stage="rustynes-${TAG}-${{ matrix.target }}"
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "$stage/"
           cp README.md LICENSE NOTICE CHANGELOG.md "$stage/"
@@ -258,10 +263,12 @@ jobs:
       # step on a malformed bundle.
       - name: Stage RustyNES.app (macOS)
         if: runner.os == 'macOS'
+        env:
+          TAG: ${{ needs.ensure-release.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
-          scripts/package/macos-app.sh "$stage/${{ matrix.bin_name }}" "${{ steps.tag.outputs.tag }}" "$stage"
+          scripts/package/macos-app.sh "$stage/${{ matrix.bin_name }}" "$TAG" "$stage"
 
       - name: Create archive (tar.gz)
         if: matrix.archive_ext == 'tar.gz'
@@ -298,7 +305,7 @@ jobs:
       - name: Upload release asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.ensure-release.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -309,8 +316,8 @@ jobs:
   # PGO build + promotion gate (linux x86_64 only).
   #
   # Runs the full instrument -> train -> optimized-rebuild cycle and its two
-  # gates (>3% faster on `full_frame` AND byte-identical across the whole
-  # `--features test-roms` oracle). Before v2.2.3 this ran on the same tag push
+  # gates (>3% faster on the path players run AND byte-identical output for every
+  # committed ROM, scripts/pgo/gate.py). Before v2.2.3 this ran on the same tag push
   # as the release but nothing consumed the result — a promoted binary was
   # computed and discarded. Now `pgo-linux-asset` below ships it.
   #
@@ -318,8 +325,8 @@ jobs:
   # reusable-workflow `uses:` job — actionlint rejects it — so the tolerance
   # lives inside pgo.yml instead):
   #
-  #   * A GATE verdict (slower than the 3% bar, or an oracle divergence) is not
-  #     a failure at all. pgo.yml's determinism step carries a step-level
+  #   * A GATE verdict (slower than the 3% bar, or a different output) is not
+  #     a failure at all. pgo.yml's two gate steps carry a step-level
   #     `continue-on-error`, so the gate simply reports promotable=false, this
   #     job stays green, and `pgo-linux-asset` below is skipped.
   #   * An INFRASTRUCTURE failure (runner died, cargo-pgo unavailable) does mark
@@ -369,7 +376,7 @@ jobs:
   # checksums-by-name do not change shape.
   pgo-linux-asset:
     name: Ship PGO binary as the linux asset
-    needs: [build, pgo]
+    needs: [ensure-release, build, pgo]
     if: needs.pgo.outputs.promotable == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -379,27 +386,13 @@ jobs:
       # Check out the TAG, not the triggering ref. On workflow_dispatch the
       # ref is the branch the run was started from (main), so without this a
       # re-build of an existing tag compiled main's HEAD and attached it
-      # under the tag's name. On a tag push `inputs.tag` is empty and
-      # `github.ref` is the tag; on workflow_call it is the tag Auto Release
-      # just created. Qualified as `refs/tags/`, so a branch of the same name
-      # can never be checked out instead (CodeRabbit on #609); give a
-      # dispatch the bare tag.
+      # under the tag's name. On workflow_call it is the tag Auto Release just
+      # created. Qualified as `refs/tags/`, so a branch of the same name can
+      # never be checked out instead (CodeRabbit on #609).
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          ref: refs/tags/${{ needs.ensure-release.outputs.tag }}
           persist-credentials: false
-
-      - name: Resolve release tag
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        shell: bash
-        run: |
-          # Same resolution as the `build` job: `inputs.tag` on
-          # workflow_dispatch / workflow_call, else the pushed ref.
-          tag="${INPUT_TAG:-$GITHUB_REF}"
-          tag="${tag#refs/tags/}"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       # pgo.yml built the TRIGGERING commit (GITHUB_SHA), which on Auto
       # Release's `workflow_run` path is main's HEAD when the run started, not
@@ -431,7 +424,7 @@ jobs:
       - name: Stage + archive (identical layout to the plain Linux asset)
         if: steps.same.outputs.same == 'true'
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.ensure-release.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -457,7 +450,7 @@ jobs:
         if: steps.same.outputs.same == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.ensure-release.outputs.tag }}
           SPEEDUP: ${{ needs.pgo.outputs.speedup_pct }}
         shell: bash
         run: |
@@ -468,5 +461,5 @@ jobs:
             echo
             echo "The \`x86_64-unknown-linux-gnu\` release asset is the"
             echo "profile-guided-optimized build (**${SPEEDUP}%** faster on"
-            echo "\`full_frame\`, byte-identical across the full test-roms oracle)."
+            echo "a frame of nestest, byte-identical output for every committed ROM)."
           } >> "$GITHUB_STEP_SUMMARY"

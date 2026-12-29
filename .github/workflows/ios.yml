@@ -93,10 +93,12 @@ jobs:
     if: ${{ github.event_name != 'schedule' || vars.IOS_SIGNING_READY == 'true' }}
     steps:
       # The release tag when called by release-auto (it exists by then, as
-      # release-auto creates it first); otherwise the triggering ref.
+      # release-auto creates it first); otherwise the triggering ref. Named as
+      # `refs/tags/`: a bare name takes a BRANCH called v1.2.3 before the tag, and
+      # this job builds what it checks out and signs it (v3.8.3).
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
 
       # v2.0.7 "Trim" — App Store submission floor. From 2026-04-28 every App Store
@@ -147,16 +149,21 @@ jobs:
           key: ios-xcframework
 
       # XcodeGen authors the .pbxproj from ios/project.yml (a hand-written project
-      # is too error-prone to maintain).
-      #
-      # The macOS image ships `aws/tap`, and Homebrew 5's tap-trust check warns
-      # on every `brew install` that it is ignoring that untrusted tap. Nothing
-      # here uses it, so it is untapped first; `|| true` because a future image
-      # may not carry it.
+      # is too error-prone to maintain). The release's own archive, by version and
+      # SHA-256: `brew install` took whatever was newest, in a job that signs.
       - name: Install XcodeGen
+        env:
+          XCODEGEN_VERSION: "2.49.1"
+          XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
         run: |
-          brew untap aws/tap 2>/dev/null || true
-          brew install xcodegen
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          # The program looks for its presets in ../share beside its own bin/.
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
 
       # Builds the per-arch staticlibs, generates the Swift bindings, assembles
       # RustyNESFFI.xcframework, and runs `xcodegen generate`.
@@ -247,7 +254,13 @@ jobs:
 
       - name: Install fastlane
         if: steps.signing.outputs.ready == 'true'
-        run: gem install fastlane --no-document
+        # fastlane and everything it needs, at the versions and SHA-256 sums of
+        # fastlane/Gemfile.lock: this job holds the signing secrets.
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
+          BUNDLE_FROZEN: "true"
+          BUNDLE_PATH: ${{ runner.temp }}/bundle
+        run: bundle install
 
       # Build + sign + upload to TestFlight. All credentials come from repo
       # secrets (the App Store Connect API key + the fastlane match signing repo);
@@ -255,8 +268,11 @@ jobs:
       # without provisioned signing skips (rather than fails) this step.
       - name: Build and upload to TestFlight
         if: steps.signing.outputs.ready == 'true'
-        run: fastlane ios beta
+        run: bundle exec fastlane ios beta
         env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
+          BUNDLE_FROZEN: "true"
+          BUNDLE_PATH: ${{ runner.temp }}/bundle
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
