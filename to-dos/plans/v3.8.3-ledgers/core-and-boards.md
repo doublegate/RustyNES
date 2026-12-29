@@ -54,7 +54,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-BO-01`, `AG+boards 1`: a debugger's read changes the game (mappers 19, 234 and 303, and the NSF player) | medium | real | `Mapper::cpu_peek`; a test asks some 7,000 images | no |
 | `CX-BO-02`, `AG+boards 2`: the Disk System and the NSF player across a power cycle | medium | real | `Mapper::power_cycle` puts them back; the disk stays as it is, unsaved writes too | yes |
 | `CX-BO-03`, `AG-BO-06`: PNG files of packs whose decoded size is not what was reckoned | medium | real | Every colour type and depth is made RGBA, and the size checked | no |
-| `CX-BO-04`: an MMC1 board with two RAM chips keeps the one without a battery too | low | real, open | No page in reach says which chip has the battery. Nothing is lost by keeping both: `T-MMC1-SOROM-NVRAM-BANK` | would |
+| `CX-BO-04`: an MMC1 board with two RAM chips keeps the one without a battery too | low | real | The second chip has the battery (kevtris, from a cartridge; the wiki's *MMC1*, board notes). Bank 1 is the save, bank 0 is volatile; files with both load. SZROM's second bank, which could not be reached, is built with it (`T-MMC1-SOROM-NVRAM-BANK`, `docs/mappers.md`) | such boards |
 | `CX-BO-05`: a refused cheat takes the saved ones with it on Android | high | real | They stay | no |
 | `CX-BO-06`, `AG-BO-08`, `AG+boards 5`: NES 2.0 sizes misread by the game database and the cheat lookup | medium | real | One reading of the size fields for all | no |
 | `CX-BO-07`: bus-conflict submappers of mappers 2, 3 and 7 | medium | real | Followed | NES 2.0 images that state one |

@@ -439,6 +439,14 @@ impl Nes {
         self.bus.load_save_data(bytes)
     }
 
+    /// v3.8.3 — the length of an earlier release's save, longer than [`Self::save_data`],
+    /// that [`Self::load_save_data`] takes its part of. A host that finds such a file keeps
+    /// it as it was beside the one it writes. See `Mapper::longer_save_len`.
+    #[must_use]
+    pub fn longer_save_len(&self) -> Option<usize> {
+        self.bus.longer_save_len()
+    }
+
     /// v3.8.3 — how many bytes at the start of [`Self::save_data`] belong to an adapter
     /// that several games share, and not to this one: the 256 of the Datach main unit, 0 on
     /// everything else. What a host does with them: [`crate::shared_save`].

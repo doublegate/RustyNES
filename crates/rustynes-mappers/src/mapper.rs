@@ -987,6 +987,14 @@ pub trait Mapper: Send {
         len == self.save_data().len()
     }
 
+    /// The length of an earlier release's save that is longer than today's and still loads
+    /// (v3.8.3): an MMC1 board with two RAM chips saved both, and one has the battery. The
+    /// board takes its part of such a file; a host keeps the file as it was beside the new
+    /// one.
+    fn longer_save_len(&self) -> Option<usize> {
+        None
+    }
+
     /// How many bytes at the start of [`Self::save_data`] are an adapter's that several
     /// cartridges share, and not this cartridge's own (v3.8.3): the Datach main unit's.
     fn shared_save_len(&self) -> usize {

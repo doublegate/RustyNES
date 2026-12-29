@@ -94,6 +94,13 @@ pub fn set_aside_key(own: &str) -> String {
     format!("{own}:before-shared")
 }
 
+/// The key a game's record is kept under that an earlier version made longer than this one
+/// does ([`Nes::longer_save_len`]).
+#[must_use]
+pub fn longer_key(own: &str) -> String {
+    format!("{own}:before-v3.8.3")
+}
+
 /// A battery write taken by [`WebBattery::due`]: the ROM it belongs to and a
 /// copy of the save RAM, so it can be stored without holding the emulator.
 #[derive(Debug, Clone, PartialEq, Eq)]

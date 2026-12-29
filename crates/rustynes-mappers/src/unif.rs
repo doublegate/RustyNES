@@ -139,6 +139,14 @@ fn resolve_board(board: &str) -> Option<(u16, u8)> {
     None
 }
 
+/// Whether a `MAPR` name is a SOROM's, with or without its vendor prefix (v3.8.3).
+fn is_sorom(board: &str) -> bool {
+    let name = board.trim_end_matches('\0').trim();
+    name.rsplit('-')
+        .next()
+        .is_some_and(|last| last.eq_ignore_ascii_case("SOROM"))
+}
+
 /// Exact (already-uppercased) board-name lookup. The board-name -> mapper-number
 /// mapping is largely factual UNIF board-naming data (from `docs/mappers.md` and
 /// the nesdev UNIF board list), but this table was derived from Mesen2's
@@ -524,7 +532,11 @@ pub fn unif_to_ines(img: &UnifImage) -> Result<Vec<u8>, RomError> {
     // for the MMC3 multicarts that have a register or nothing there: they take a
     // stated RAM for theirs (`mmc3_board`; v3.8.3).
     let no_ram = matches!(mapper, 12 | 37 | 45 | 47 | 114 | 121 | 182 | 197 | 215);
+    // A SOROM has two 8 KiB chips, the battery on one (`Mmc1::with_one_battery_chip`).
+    let two_chips = is_sorom(&img.board);
     h[10] = match (img.has_battery, no_ram) {
+        (true, _) if two_chips => 0x77,
+        (false, _) if two_chips => 0x08,
         (true, _) => 0x70,
         (false, true) => 0,
         (false, false) => 0x07,

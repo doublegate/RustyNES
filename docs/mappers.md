@@ -581,9 +581,8 @@ Each has a test in `crates/rustynes-mappers/tests/board_rules_v3_8_3.rs`.
 - **UNIF:** `MIRR` 3 is one screen, not four; the multicarts of mappers 12, 37, 45, 47,
   114, 121, 182, 197 and 215 are not given RAM where they have a register or nothing;
   `TKSROM` is mapper 118, and `NINA-001` and `-002` submapper 1 of mapper 34.
-- **Not decided:** which of the two 8 KiB chips of an MMC1 SOROM or SZROM board has the
-  battery. No page in reach says, so both are kept, as before, and none is lost
-  (`T-MMC1-SOROM-NVRAM-BANK`).
+- **The two RAM chips of an MMC1 SOROM or SZROM** are told apart: the battery is on the
+  second. See "MMC1 boards with two RAM chips" below.
 
 ## Mapper coverage matrix (Phase 4 status)
 
@@ -592,7 +591,7 @@ Sorted by number of commercial titles using each mapper.
 | iNES | Submapper | Name | Phase | Audio | IRQ | Status | Notes |
 |------|-----------|------|-------|-------|-----|--------|-------|
 | 0 | — | NROM | 1 | — | — | landed (Phase 1) | 247 titles. Trivial; no banking. |
-| 1 | 1-5 | MMC1 (SUROM, SXROM, etc.) | 2 | — | — | landed (Phase 2) | Serial 5-write protocol; consecutive-write bug. On boards with at most 8 KiB of CHR (v2.7.2, from `nesdev_wiki/MMC1.xhtml`), the CHR bank register's bit 4 selects the 256 KiB PRG half for the whole window, fixed bank included (SUROM / SXROM), and bits 3-2 select the 8 KiB PRG-RAM bank (SOROM: bit 3; SXROM: bit 3 = A14, bit 2 = A13). In 4 KiB CHR mode the driving register is the one the last CHR fetch selected. SNROM's bit-4 RAM enable applies only to <= 256 KiB PRG with <= 8 KiB RAM. holy_mapperel `M1_P512K_CR8K_S8K` / `_S32K` pass `0000`. SZROM is not modelled. |
+| 1 | 1-5 | MMC1 (SUROM, SXROM, etc.) | 2 | — | — | landed (Phase 2) | Serial 5-write protocol; consecutive-write bug. On boards with at most 8 KiB of CHR (v2.7.2, from `nesdev_wiki/MMC1.xhtml`), the CHR bank register's bit 4 selects the 256 KiB PRG half for the whole window, fixed bank included (SUROM / SXROM), and bits 3-2 select the 8 KiB PRG-RAM bank (SOROM: bit 3; SXROM: bit 3 = A14, bit 2 = A13). In 4 KiB CHR mode the driving register is the one the last CHR fetch selected. SNROM's bit-4 RAM enable applies only to <= 256 KiB PRG with <= 8 KiB RAM. holy_mapperel `M1_P512K_CR8K_S8K` / `_S32K` pass `0000`. SZROM (16 to 64 KiB of CHR, 16 KiB of RAM): bit 4 is the RAM bank (v3.8.3). Boards with two RAM chips save the second ("MMC1 boards with two RAM chips"). |
 | 2 | 0-2 | UxROM | 2 | — | — | landed (Phase 2) | UNROM, UOROM, etc. CHR-RAM only. Bus conflicts with submapper 2 (v3.8.3). |
 | 3 | 0-2 | CNROM | 2 | — | — | landed (Phase 2) | Bus conflicts, unless submapper 1 says there are none (v3.8.3). |
 | 4 | 0-4 | MMC3 (and MMC6, sub 1) | 4 | — | A12 | landed (Phase 4 / S1) | Sharp vs NEC IRQ revision; default Sharp. v3.1.0: `Nes::set_mmc3_revision_override` selects the alternate (NEC) revision for any mapper-4 ROM, and its `$C001` reload to 0 now asserts as documented, so `mmc3_test_2/6-MMC3_alt` passes under it. The IRQ line is raised at the first per-cycle hook after the A12 rise (v2.9.9, pitfall 2). `mmc3_test/5-MMC3` and `mmc3_test_2/5-MMC3` pass; both `4-scanline_timing` ROMs pass all 13 sub-tests since T-MMC3-BG-A12, a PPU change (`docs/ppu-2c02.md` pitfall 4); they failed at sub-test 9 from v2.9.9. **The `$C001` double write (v3.7.4, AO-3), BestEffort (MD-8):** a `$C001` write exactly one counter clock after an ordinary `$C001` write (the clock that performed its reload) takes no reload request and ORs the counter with `$80` on the Sharp revision and `$FF` on the NEC one (forum t=26832: C001TEST, `$C000=$28`, gives `$A8` on Sharp MMC3B and MMC3C and `$FF` on NEC MMC3B and MMC3C; *Astyanax*, NEC, misses its status-bar IRQ at every level intro). Zero or two-plus clocks between the writes is an ordinary reload, and so is a write one clock after a quirked write (`$C001`, clock, `$C001`, clock, `$C001` quirks once; unmeasured, chosen in review of #713). Untested chips, not modelled: the **Sharp MMC3A** (ORs `$80`, but no IRQ on an automatic reload to 0), the **NEC MMC3C** beyond C001TEST, and the **MMC6B** (never measured; MMC6 follows the selected revision); the NEC MMC3A measured `$F8` (OR `$F0` or `$F8`) and is modelled as `$FF`. The `mmc3_test`, `mmc3_test_2` and `mmc3_irq_tests` ROMs give the same status and frames under both revisions with and without the quirk. |
@@ -1144,6 +1143,46 @@ supported.
 path), were all CAUGHT by the unit tests or `roster_boards.rs`. Two needed a new
 test first: the bus's floating-read call, which no mapper-level test can reach,
 and the PPU's unfolded `$3xxx` path. The record is in the v2.9.6 plan.
+
+### MMC1 boards with two RAM chips (`T-MMC1-SOROM-NVRAM-BANK`, v3.8.3)
+
+SOROM and SZROM carry two 8 KiB RAM chips and one battery. Two sources say where it is:
+
+- kevtris, from a NES-SOROM cartridge he examined
+  (`http://kevtris.org/mappers/mmc1/NES_SOROM.html`): "Bank 0 is not battery backed, while
+  Bank 1 is."
+- NESdev wiki, *MMC1*, the notes on the boards' solder pads: "The first RAM chip will not
+  retain its data, but the second one will", of both boards.
+
+So bank 1 is the save, and bank 0 is volatile: it powers on as other volatile RAM does and is
+in no save file (`Mmc1::with_one_battery_chip`).
+
+- **Which bit selects the bank.** On a SOROM, which has 8 KiB of CHR, bit 3 of the CHR
+  register in use; on an SZROM, with 16 to 64 KiB, bit 4. Until v3.8.3 the second bank of an
+  SZROM could not be reached at all. (kevtris gives a SOROM bit 4 in 4 KiB CHR mode. The
+  wiki's pinout has the RAM's line on the same MMC1 output in both modes, which is bit 3, and
+  that is what is built.)
+- **What says it is such a board.** An NES 2.0 header with 8 KiB of PRG-RAM and 8 KiB of
+  PRG-NVRAM, on a board with a line for the second bank; the wiki names the same test for
+  SZROM. The name `SOROM` in a UNIF image. Where a header says otherwise it decides: 16 KiB
+  of PRG-NVRAM is all saved, and so is the one 32 KiB chip of an SXROM (`$90`).
+- **iNES 1.0** has no field for it. Such an image gets the nominal 8 KiB, one bank, and all
+  of it is the save, as before. The game database has a column for RAM banks that is 0 in
+  every row, so it cannot tell either: a dump of a two-chip board needs an NES 2.0 header.
+- **A Vs. System's** work RAM is the cabinet's, whatever the header's sizes say.
+- **Saves of up to v3.8.2** are 16 KiB, both banks. They load: the second half is the save.
+  The one exception is an SZROM's whose second half is all zeros. Both of its banks were bank
+  0 then, so its first half is what the game saved. The file is kept as it was, once, as
+  `<its .sav>.before-v3.8.3` (`<key>:before-v3.8.3` in a browser), and the next write is
+  8 KiB. An 8 KiB file goes into bank 1. A v3.8.2 or older RustyNES refuses the 8 KiB file
+  and leaves it alone; give it the kept copy.
+- **libretro** goes on showing the frontend 16 KiB. RetroArch loads a `.srm` by copying its
+  start into the buffer, so with 8 KiB asked for, bank 0's half of an older file would have
+  gone into the save. Bank 0's half of the `.srm` is written and not read. A shorter `.srm`,
+  8 KiB from another program, goes into bank 1: the core marks that bank before the load and
+  sees whether the file reached it (`two_chips.rs`).
+- **Save states** of before load. An SZROM's has the state version 3 now; one of version 2
+  gives both banks what bank 0 had, which is what its program saw in both.
 
 ### Mapper 157 — Bandai Datach Joint ROM System (v3.2.0)
 

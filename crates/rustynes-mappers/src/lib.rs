@@ -440,6 +440,21 @@ const fn says_no_prg_ram(h: &Header) -> bool {
     h.is_nes2 && h.prg_ram_window() == 0 && !h.has_battery
 }
 
+/// An MMC1 board as its header describes the RAM (v3.8.3): none, or two chips of which
+/// one has the battery. An iNES 1.0 header states neither. A Vs. System's RAM is the
+/// cabinet's, not such a pair of chips.
+fn mmc1_ram(mmc1: Mmc1, h: &Header, console: ConsoleType) -> Mmc1 {
+    const CHIP: u32 = 8 * 1024;
+    if says_no_prg_ram(h) {
+        mmc1.without_prg_ram()
+    } else if (h.prg_ram_size, h.prg_nvram_size) == (CHIP, CHIP) && console != ConsoleType::VsSystem
+    {
+        mmc1.with_one_battery_chip()
+    } else {
+        mmc1
+    }
+}
+
 /// Build one of the v3.2.0 MMC3 boards (`mmc3_boards_ext.rs`). Work RAM is
 /// taken only from a NES 2.0 header, for the reason given on [`mmc3_board`]:
 /// iNES 1.0 reports a nominal 8 KiB for every image.
@@ -691,12 +706,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             let mmc1 = Mmc1::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?
                 .with_variant(variant);
-            let mmc1 = if says_no_prg_ram(&h) {
-                mmc1.without_prg_ram()
-            } else {
-                mmc1
-            };
-            Box::new(mmc1)
+            Box::new(mmc1_ram(mmc1, &h, console_type))
         }
         2 => {
             let uxrom = UxRom::new(prg_rom, chr_rom, h.mirroring)

@@ -340,13 +340,30 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 /// cannot be read, or a copy that has to be set aside cannot be stored, the read fails as
 /// a whole, and the session does not save: with no way to tell which copy is the newer,
 /// writing either would lose the other.
-pub async fn get_battery(rom_sha256: [u8; 32], shared: usize) -> Result<Option<Vec<u8>>, String> {
-    use crate::web_battery::{SHARED_KEY, battery_key, localstorage_battery_key, set_aside_key};
+///
+/// `longer` is its `Nes::longer_save_len`: a record of that length is copied first, since
+/// the game loads a part of it and writes no more than that. If the copy cannot be stored,
+/// the game still gets its part.
+pub async fn get_battery(
+    rom_sha256: [u8; 32],
+    shared: usize,
+    longer: Option<usize>,
+) -> Result<Option<Vec<u8>>, String> {
+    use crate::web_battery::{
+        SHARED_KEY, battery_key, localstorage_battery_key, longer_key, set_aside_key,
+    };
     let (key, ls_key) = (
         battery_key(&rom_sha256),
         localstorage_battery_key(&rom_sha256),
     );
     let own = get_record(&key, &ls_key).await?;
+    if let Some(own) = own.as_deref().filter(|own| Some(own.len()) == longer) {
+        let (kept, ls_kept) = (longer_key(&key), longer_key(&ls_key));
+        let there = get_record(&kept, &ls_kept).await;
+        if there.is_ok_and(|there| there.is_none()) && !put_record(&kept, &ls_kept, own).await {
+            crate::wasm_io::log("the save of an earlier version could not be copied");
+        }
+    }
     if shared == 0 {
         return Ok(own);
     }

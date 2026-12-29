@@ -5243,6 +5243,14 @@ impl SystemBus {
         }
     }
 
+    /// See [`crate::Nes::longer_save_len`]. The cabinet's RAM never had another length.
+    pub(crate) fn longer_save_len(&self) -> Option<usize> {
+        match &self.vs_ram {
+            VsRamSite::Bus(_) => None,
+            _ => self.mapper.longer_save_len(),
+        }
+    }
+
     /// See [`crate::Nes::shared_save_len`].
     pub(crate) fn shared_save_len(&self) -> usize {
         self.mapper.shared_save_len()

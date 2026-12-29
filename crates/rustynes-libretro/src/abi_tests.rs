@@ -1655,6 +1655,58 @@ fn a_datach_cartridge_exposes_both_eeproms_as_save_ram() {
     crate::tests::assert_descriptor_shape(&descs, 384, false);
 }
 
+/// v3.8.3 (`T-MMC1-SOROM-NVRAM-BANK`). An MMC1 SOROM has two RAM chips and saves the
+/// second. The buffer stays the 16 KiB of up to v3.8.2, since a frontend copies a longer
+/// `.srm` only as far as the buffer goes: a file of 16 KiB gives its second half, one of 8 is
+/// that chip's, and the first chip starts empty whatever a file says.
+#[test]
+fn an_mmc1_with_two_ram_chips_saves_the_second() {
+    const CHIP: usize = 0x2000;
+    let _frontend = frontend();
+    let mut rom = b"NES\x1A".to_vec();
+    rom.extend_from_slice(&[2, 0, 0x12, 0x08, 0, 0, 0x77, 0x07]);
+    rom.resize(16, 0);
+    let mut prg = vec![0xEAu8; 0x8000];
+    prg[0x7FF0..0x7FF3].copy_from_slice(&[0x4C, 0xF0, 0xFF]); // JMP *
+    for at in [0x7FFA, 0x7FFC, 0x7FFE] {
+        prg[at..at + 2].copy_from_slice(&[0xF0, 0xFF]);
+    }
+    rom.extend_from_slice(&prg);
+    let rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
+    let v382 = [[0x11u8; CHIP], [0x22; CHIP]].concat();
+    let unsaved = [[0x11u8; CHIP], [0x00; CHIP]].concat();
+    for (srm, want) in [
+        (&v382[..], 0x22u8),
+        (&v382[..CHIP], 0x11),
+        (&unsaved[..], 0x00),
+        (&[][..], 0x00),
+    ] {
+        assert!(load(rom, true));
+        assert_eq!(memory_size(RETRO_MEMORY_SAVE_RAM), 2 * CHIP);
+        // SAFETY: the core keeps the save-RAM buffer alive and in place while the game is
+        // loaded (libretro.h's contract for `retro_get_memory_data`), its size was just
+        // asked, and `_frontend` serialises every test that drives the core. The slice is
+        // not kept across a call into the core.
+        let buffer = || unsafe {
+            std::slice::from_raw_parts_mut(
+                memory_data(RETRO_MEMORY_SAVE_RAM).cast::<u8>(),
+                2 * CHIP,
+            )
+        };
+        buffer()[..srm.len()].copy_from_slice(srm);
+        run_frame();
+        let now = buffer().to_vec();
+        // The next frames leave it alone: only the first one follows a load.
+        buffer()[0] = 0x77;
+        run_frame();
+        let later = buffer().to_vec();
+        unload();
+        assert_eq!(now[..CHIP], [0u8; CHIP], "{} bytes: chip 1", srm.len());
+        assert_eq!(now[CHIP..], [want; CHIP], "{} bytes: chip 2", srm.len());
+        assert_eq!((later[0], &later[1..]), (0x77, &now[1..]));
+    }
+}
+
 /// libretro re-audit NL-06. The save-RAM descriptor was
 /// `{start: $6000, select: 0, len: sram_len}` whatever the size: 64 KiB
 /// claimed `$6000-$15FFF`, past the 16-bit bus; 32 KiB claimed PRG-ROM at

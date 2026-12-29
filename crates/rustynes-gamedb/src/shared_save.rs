@@ -23,6 +23,39 @@ pub fn set_aside_path(own: &Path) -> PathBuf {
     name.into()
 }
 
+/// Where a `.sav` is kept that an earlier release wrote longer than this one does.
+#[must_use]
+pub fn longer_path(own: &Path) -> PathBuf {
+    let mut name = own.as_os_str().to_owned();
+    name.push(".before-v3.8.3");
+    name.into()
+}
+
+/// Keep a copy of a `.sav` of `longer` bytes, before the game reads it.
+///
+/// For a game whose saves were once that long ([`rustynes_core::Nes::longer_save_len`]): the
+/// board loads its part of the file, and the next write is shorter. A copy that is there
+/// already stays, and a file of another length is left alone.
+///
+/// # Errors
+///
+/// The file could not be read, or the copy not written. The file is as it was, and the part
+/// that the game keeps still loads.
+pub fn keep_longer(
+    own: &Path,
+    longer: usize,
+    write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let kept = longer_path(own);
+    match std::fs::metadata(own) {
+        Ok(meta) if meta.len() == longer as u64 && !kept.try_exists()? => {}
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    read(own, longer)?.map_or(Ok(()), |bytes| write(&kept, &bytes))
+}
+
 /// Replace a file whole or not at all: a temporary one beside it, synced and renamed. For
 /// a host without a writer of its own.
 ///
