@@ -806,6 +806,14 @@ v3.8.0 the list below had the two toggles the wrong way round; the code never di
 
 - **PPUSTATUS read** clears VBL flag *and* `w`.
 - **PPUDATA read buffering**: returns previous buffered value, fills buffer with current `v`'s data; palette reads (`$3F00-$3FFF`) bypass buffer but still update it with the underlying nametable mirror.
+- **Two PPUDATA reads in successive CPU cycles** (an indexed read that crosses a page,
+  or the CPU held on `$2007` by a DMC DMA), outside rendering: the PPU's memory read for
+  the first is not done when the second comes, so the second returns the same old byte.
+  Both move the address, and the buffer ends up with the later byte, so one byte is lost.
+  Pinned by blargg's `double_2007_read` (`22 44 55 66 77`, CRC 85CFD627). Its source
+  allows three other outputs, for other power-on alignments of the CPU and the PPU: the
+  second read ignored altogether (`22 33 ...`), or the returned byte damaged (`02`, `32`).
+  This core always powers on in one alignment and models the first.
 - **PPUDATA (`$2007`) read during active rendering**: a `$2007` read while rendering is enabled does NOT do a clean buffered VRAM fetch. Instead it returns the value the rendering fetch cadence most recently drove on the VRAM data bus (the "render buffer"), and the `PPUDATA` state machine reloads `data_buffer` a few PPU dots *after* the read ends rather than immediately — modelled as a short PPU-dot countdown (`ppudata_sm_countdown`) with the `v`-increment glitch deferred to the same `TStep` dot (`ppudata_v_inc_pending`). This is the `AccuracyCoin` `$2007 Stress` per-dot-read bracket; verified complete (no v1.6.0 Workstream D change needed). The diag knobs `RUSTYNES_2007_DELAY` / `RUSTYNES_2007_VINC` are read-only investigation tools, not shipped behavior.
 - **PPUDATA increment**: 1 or 32 per PPUCTRL bit 2.
 - **OAMADDR write during rendering**: glitches OAMADDR's high 6 bits; OAM data is not modified during rendering writes.

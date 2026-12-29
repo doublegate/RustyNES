@@ -870,12 +870,11 @@ fn build_console(
         }
         ImageKind::Cartridge => {
             match Emu::from_rom_with_sample_rate(&rom, sample_rate).map_err(load_err)? {
-                Emu::Single(nes) => {
-                    let mut nes = *nes;
+                Emu::Single(mut nes) => {
                     if let Some(crc) = crc {
                         rustynes_gamedb::correct_console(&mut nes, crc);
                     }
-                    (nes, None)
+                    (*nes, None)
                 }
                 Emu::Dual(system) => {
                     let (nes, system) = seat_cabinet(system, &rom, sample_rate)?;

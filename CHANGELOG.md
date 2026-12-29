@@ -143,11 +143,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
   with its author's own console, and three are failures that every release from v1.0.0 to v3.8.2
   listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`). A fourth
   program, `read_joy3/thorough_test`, says "Failed" too; we compared its picture and never read it.
-  **What it means for you:** no game changed, better or worse; only what we say about the emulator
-  did. The four concern a rare moment: a game reads the controller or the picture memory in the
-  same instant in which the console fetches a piece of sampled sound. A real console can then
-  read a wrong value too, but RustyNES does so in one position too many, or reads another one. The fault is ticket
-  `T-DMC-DMA-READ-ALIGNMENT`; the full account is in `docs/STATUS.md`.
+  The four are fixed, see the next entry. The full account is in `docs/STATUS.md`.
+- **Reading the controller while a sampled sound plays goes wrong about half as often.** A real
+  console can misread the controller, or a byte of picture memory, in the instant in which it
+  fetches a piece of sampled sound. RustyNES did so in two neighbouring instants where the console
+  does in one. A game that reads the controller while samples play can behave a little differently
+  from v3.8.2, and nearer to the console (`T-DMC-DMA-READ-ALIGNMENT`).
+- **Two reads of picture memory (`$2007`) in immediate succession** return the same byte twice and
+  skip one, as on the console. Few programs do this.
 
 ### Internal
 
