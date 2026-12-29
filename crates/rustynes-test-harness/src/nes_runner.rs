@@ -165,14 +165,17 @@ pub fn run_nes_blargg_with(
 /// [`RomError::InvalidConfig`] for an iNES 1.0 image of any board but NROM. That
 /// format does not say which RAM a board has. The mapper crate decides it by
 /// board, and NES 2.0 would have to state it, so a copy could have RAM where
-/// the board has a latch (mapper 22). Such a ROM needs a NES 2.0 header of its
+/// the board has a latch (mapper 22). The same goes for an arcade image (byte 7,
+/// bits 0 and 1): the crate reads the console from that byte in iNES 1.0, and
+/// the copy would be a home console. Such a ROM needs a NES 2.0 header of its
 /// own.
 fn pal_forced_copy(rom_bytes: &[u8]) -> Result<Vec<u8>, RomError> {
     let mut header = parse_header(rom_bytes)?;
-    if !header.is_nes2 && header.mapper_id != 0 {
+    if !header.is_nes2 && (header.mapper_id != 0 || rom_bytes[7] & 0x03 != 0) {
         return Err(RomError::InvalidConfig(format!(
-            "a PAL copy of an iNES 1.0 image of mapper {}: its RAM is not stated; give the ROM a NES 2.0 header",
-            header.mapper_id
+            "a PAL copy of an iNES 1.0 image of mapper {}, byte 7 = {:#04X}: the format does not state \
+             its RAM or console as NES 2.0 has to; give the ROM a NES 2.0 header",
+            header.mapper_id, rom_bytes[7]
         )));
     }
     header.is_nes2 = true;
@@ -333,7 +336,7 @@ fn classify_screen(text: &str) -> Option<ScreenVerdict> {
 fn after_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
     line.match_indices(word).find_map(|(at, _)| {
         let (before, rest) = (&line[..at], &line[at + word.len()..]);
-        let letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        let letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
         (!letter(before.chars().next_back()) && !letter(rest.chars().next())).then_some(rest)
     })
 }
@@ -625,6 +628,17 @@ mod tests {
         }
         assert_eq!(pal_forced_copy(&nes2).unwrap()[..12], nes2[..12]);
         assert!(pal_forced_copy(b"no header at all").is_err());
+        // An arcade image of iNES 1.0: the canonical header would make a home console of it.
+        for arcade in [0x01, 0x02] {
+            let mut image = [0u8; 16];
+            image[..8].copy_from_slice(b"NES\x1A\x02\x01\x00\x00");
+            assert!(pal_forced_copy(&image).is_ok());
+            image[7] = arcade;
+            assert!(matches!(
+                pal_forced_copy(&image),
+                Err(RomError::InvalidConfig(_))
+            ));
+        }
         // VRC2: a latch in an iNES 1.0 image, and RAM in one that states 8 KiB.
         let mut vrc2 = [0u8; 16];
         vrc2[..8].copy_from_slice(b"NES\x1A\x02\x01\x60\x10");
@@ -887,6 +901,7 @@ mod tests {
     fn a_verdict_is_a_word_of_its_own() {
         for text in [
             "BYPASSED\n",
+            "NOT_PASSED\n",
             "Passedby\n",
             "3Passed\n",
             "UNFAILED\n",

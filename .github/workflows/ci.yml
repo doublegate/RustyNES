@@ -368,6 +368,8 @@ jobs:
               - 'assets/RustyNES_Icon_Pack/windows/RustyNES.ico'
               - 'assets/RustyNES_Icon_Pack/macos/RustyNES.icns'
               - 'scripts/package/macos-app.sh'
+              - 'fastlane/Gemfile'
+              - 'fastlane/Gemfile.lock'
               - 'crates/rustynes-apu/Cargo.toml'
               - 'crates/rustynes-core/Cargo.toml'
               - 'crates/rustynes-cpu/Cargo.toml'
@@ -929,6 +931,18 @@ jobs:
         # tags, rc tags included, and a plain 0.0.0 never exercised that path
         # (CodeRabbit on #656).
         run: scripts/package/macos-app.sh target/debug/rustynes v0.0.0-ci.1 "$RUNNER_TEMP"
+      # ios.yml installs fastlane only where the signing secrets are, so nothing else would
+      # show that fastlane/Gemfile.lock still installs. The same command and settings, and no
+      # secrets.
+      - name: fastlane installs from its lock file (macOS)
+        if: runner.os == 'macOS'
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
+          BUNDLE_FROZEN: "true"
+          BUNDLE_PATH: ${{ runner.temp }}/bundle
+        run: |
+          bundle install
+          bundle exec fastlane --version
       # 2026-10-23 (after v3.5.0) — the OS shared-memory store (`shm.rs`,
       # `script-ipc`) has a Windows implementation and an Apple one
       # (`target_vendor = "apple"`: variadic `shm_open`, `PSHMNAMLEN`, a `u16`

@@ -171,6 +171,16 @@ class Scan(unittest.TestCase):
             self.put(name, text)
             self.assertIn((name, "Mesen"), self.found(), text)
 
+    def test_a_quoted_opener_does_not_join_two_citations(self) -> None:
+        for n, first in enumerate((
+            '/* Ported from Mesen2. */ const GLOB: &str = "/*";',
+            '/*\n * Ported from Mesen2.\n */ const GLOB: &str = "/*";',
+            "/* Ported from Mesen2. */ fn x() {} // see /*",
+            '/* Ported from Mesen2. */ const GLOB: &str = "src/**/*.rs";',
+        )):  # fmt: skip
+            text = f"{first}\nfn a() {{}}\n// Copied from Mesen2.\nfn b() {{}}\n"
+            self.assertEqual(sum("Mesen" in b for _, b in cs.blocks(f"q{n}.rs", text)), 2, text)
+
     def test_what_only_looks_like_a_comment_behind_code(self) -> None:
         for n, (ext, text) in enumerate((
             ("ts", 'const g = "src/**/*.ts, ported from Mesen2 */";\n'),
