@@ -658,12 +658,15 @@ fn extended_m28_witchnwiz_2021_02_22_nes_dev_v_1_0_0() {
     );
 }
 
+// Until v3.8.3 this was another dump of the folder, which the loader runs as mapper 176
+// submapper 2 (BestEffort) and which stops in its first frames: its kept picture vouched for
+// a board it never ran on. It stays in the coverage sweep, among the known blanks.
 #[test]
-fn extended_m30_chu_liu_xiang() {
+fn extended_m30_wampus() {
     check(
-        "mapper-030-UNROM512/Chu Liu Xiang (Ch) (Wxn).nes",
+        "mapper-030-UNROM512/Wampus (USA) (Unl).nes",
         DEFAULT_IDLE,
-        "extended_m30_chu_liu_xiang",
+        "extended_m30_wampus",
     );
 }
 

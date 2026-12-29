@@ -1514,7 +1514,18 @@ check "sha marker: an archived-only marker is not read as the newest round's" ""
 check "sha marker: the header reader drains a large piped body (no SIGPIPE under pipefail)" "$sha_a 0" \
   "$(set +e; set -o pipefail; n="$(printf '%s\n%s\n' "$body_a" "$big_tail" | agy_body_reviewed_sha)"; echo "$n $?")"
 check "the newest-round reader drains a large piped archive (no SIGPIPE under pipefail)" "NEW 0" \
-  "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$big_tail" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
+  "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$big_tail" "$AGY_ARCHIVE_END" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
+# The writer breaks every sentinel in a review's text, so the readers need no guessing.
+quoting="$(printf '%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" "$AGY_ARCHIVE_END" \
+  "${AGY_REVIEWED_AT_PREFIX}x -->" "${AGY_REVIEWED_SHA_PREFIX}${sha_b} -->" "<!--agy-round-->" "see \`$AGY_ARCHIVE_END\` there")"
+check "every sentinel of a review's text is broken" "0" \
+  "$(agy_escape_sentinels <<< "$quoting" | grep -cE '<!--[[:space:]]*(agy|antigravity)' || true)"
+check "and nothing else is touched" "$(printf 'a <!-- note --> \\1 & b\n<!-- agyx -->\n\tc\r')" \
+  "$(printf 'a <!-- note --> \\1 & b\n<!-- agyx -->\n\tc\r' | agy_escape_sentinels)"
+check "agy-review.sh posts a review's text through it, and in no other way" "yes" \
+  "$(awk '/^body_file="\$\(mktemp\)"/ { on = 1 } on && /cat "\$out_file"/ { bad = 1 }
+          on && /^  agy_escape_sentinels < "\$out_file"$/ { ok = 1 } /^} > "\$body_file"$/ { on = 0 }
+          END { print ok && !bad ? "yes" : "no" }' "$SCRIPT_DIR/agy-review.sh")"
 check "the newest round of a CRLF body stops at its archive" "1" \
   "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER" | grep -c 'agy-reviewed-sha')"
 check "the newest round of a CRLF body reads as the same body with LF" "$(agy_body_head "$MARKER" <<< "$body_b")" \

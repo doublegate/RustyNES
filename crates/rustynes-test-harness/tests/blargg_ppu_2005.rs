@@ -20,8 +20,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_core::{Nes, PaletteInit};
-use rustynes_test_harness::{CodeVerdict, run_nes_result_code};
+use rustynes_core::PaletteInit;
+use rustynes_test_harness::{CodeVerdict, Setup, run_nes_result_code_with};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -34,12 +34,12 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-fn run(name: &str, configure: &dyn Fn(&mut Nes)) -> CodeVerdict {
+fn run(name: &str, setup: Setup<'_>) -> CodeVerdict {
     let path = rom_path(&format!(
         "nes-test-roms/blargg_ppu_tests_2005.09.15b/{name}"
     ));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_result_code(&bytes, 600, configure).expect("rom must parse + run");
+    let r = run_nes_result_code_with(&bytes, 600, setup).expect("rom must parse + run");
     eprintln!(
         "{name}: {:?} frames={} screen={:?}",
         r.verdict, r.frames, r.text
@@ -49,22 +49,22 @@ fn run(name: &str, configure: &dyn Fn(&mut Nes)) -> CodeVerdict {
 
 #[test]
 fn blargg_ppu_2005_palette_ram() {
-    assert_eq!(run("palette_ram.nes", &|_| {}), CodeVerdict::Passed);
+    assert_eq!(run("palette_ram.nes", Setup::PLAIN), CodeVerdict::Passed);
 }
 
 #[test]
 fn blargg_ppu_2005_sprite_ram() {
-    assert_eq!(run("sprite_ram.nes", &|_| {}), CodeVerdict::Passed);
+    assert_eq!(run("sprite_ram.nes", Setup::PLAIN), CodeVerdict::Passed);
 }
 
 #[test]
 fn blargg_ppu_2005_vbl_clear_time() {
-    assert_eq!(run("vbl_clear_time.nes", &|_| {}), CodeVerdict::Passed);
+    assert_eq!(run("vbl_clear_time.nes", Setup::PLAIN), CodeVerdict::Passed);
 }
 
 #[test]
 fn blargg_ppu_2005_vram_access() {
-    assert_eq!(run("vram_access.nes", &|_| {}), CodeVerdict::Passed);
+    assert_eq!(run("vram_access.nes", Setup::PLAIN), CodeVerdict::Passed);
 }
 
 /// The ROM compares the palette at power-on with the one its author read from
@@ -73,9 +73,14 @@ fn blargg_ppu_2005_vram_access() {
 #[test]
 fn blargg_ppu_2005_power_up_palette() {
     assert_eq!(
-        run("power_up_palette.nes", &|nes| nes
-            .set_power_up_palette(PaletteInit::Blargg)),
+        run(
+            "power_up_palette.nes",
+            Setup::with(&|nes| nes.set_power_up_palette(PaletteInit::Blargg))
+        ),
         CodeVerdict::Passed
     );
-    assert_eq!(run("power_up_palette.nes", &|_| {}), CodeVerdict::Failed(2));
+    assert_eq!(
+        run("power_up_palette.nes", Setup::PLAIN),
+        CodeVerdict::Failed(2)
+    );
 }

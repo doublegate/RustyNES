@@ -126,15 +126,8 @@ pub trait Bus {
     /// `Cpu::start_cycle`, before the bus access — mirrors Mesen's
     /// `StartCpuCycle`), `true` for the post-access half (called from
     /// `Cpu::end_cycle`, after the bus access — mirrors `EndCpuCycle`).
-    /// R1c-3 (v2.0.0's `mmc3-m2-phase-irq`, removed at v2.9.9; the
-    /// `mmc3-a12-phase-probe` feature still uses it): `SystemBus`
-    /// forwards this as the real M2-phase label on the `PpuBusAdapter` it
-    /// constructs, replacing the previously call-local (and therefore
-    /// almost-always-zero) `sub_dot` counter with a value that actually
-    /// distinguishes the pre-access (M2-low, φ1) and post-access
-    /// (M2-high, φ2) halves for any A12 transition ticked during this
-    /// catch-up. See `docs/adr/0002-irq-timing-coordination.md` and
-    /// `docs/audit/r1r2-per-dot-scheduler-attempt-2026-07-02.md`.
+    /// `SystemBus` does not use it: the two MMC3 experiments that did are gone
+    /// (v2.9.9, v3.8.3; `docs/adr/0002-irq-timing-coordination.md`).
     fn run_ppu_to(&mut self, target: u64, is_post_access: bool) {
         let _ = (target, is_post_access);
     }

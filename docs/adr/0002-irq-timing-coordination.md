@@ -2062,3 +2062,12 @@ the MMC3: on the RTL the post-skip rise follows only four low dots.
 **Held for v3.0.0** (maintainer, 2026-10-05): landing it in v2.9.9 would have
 moved the sibling's oracle pin and its goldens after the record ladders and the
 RC sweep.
+
+## Note (2026-12-29, v3.8.3): the A12-phase study is retired
+
+The study of 2026-07-11 counted A12 rises on four sub-tests that failed then. All of them but
+`mmc3_test` v1 `6-MMC6` have passed since v3.0.0 (`T-MMC3-BG-A12`, and the output deferral of
+v2.9.9), and `6-MMC6` fails only at its assertion for the other chip revision. The fixture
+asserted that they fail, so it was red, behind a feature that no CI job turns on. The fixture
+(`mmc3_r1r2_phase_probe.rs`), the feature `mmc3-a12-phase-probe` and its counters are removed;
+the tables above stay as the record of what it measured. Nothing in a default build changes.

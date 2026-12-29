@@ -115,7 +115,7 @@ fn read_joy3_thorough_test() {
 #[test]
 fn read_joy3_thorough_test_expected_failure() {
     let bytes = fs::read(rom_path("nes-test-roms/read_joy3/thorough_test.nes")).expect("read ROM");
-    let r = run_nes_screen(&bytes, 1200, false).expect("rom must parse + run");
+    let r = run_nes_screen(&bytes, 1200).expect("rom must parse + run");
     assert_eq!(r.verdict, ScreenVerdict::Failed(1), "{}", r.text);
 }
 

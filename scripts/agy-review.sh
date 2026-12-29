@@ -2442,7 +2442,8 @@ body_file="$(mktemp)"
     printf '%s%s -->\n' "$AGY_REVIEWED_SHA_PREFIX" "$head_sha"
   fi
   printf '## Antigravity review (Gemini via Ultra)\n\n'
-  cat "$out_file"
+  # The review's own words, with every sentinel in them broken (see agy_escape_sentinels).
+  agy_escape_sentinels < "$out_file"
   printf '%s' "$truncated"
   if [ -n "${redacted_kinds:-}" ]; then
     printf '\n\n> **Note:** credential-shaped strings were redacted from this review before posting (%s). If this PR adds sample tokens, that is the likely source.\n' "$redacted_kinds"
@@ -2481,8 +2482,7 @@ fi
 # taken from agy's raw output above, the posted round's Blocking section, the number of such
 # sections, and whether anything was truncated. The prose alone can be prompt-injected; the line
 # alone could disagree with what readers see. They must agree.
-# The body holds only the new round here, so it is read whole minus the marker line: the
-# sentinel-based split would stop early on a review that quotes an archive sentinel.
+# The body holds only the new round here, so it is read whole minus the marker line.
 round_text="$(grep -v -x -F -- "$MARKER" "$body_file" || true)"
 review_verdict="$(agy_blocking_verdict <<< "$round_text")"
 review_sections="$(agy_blocking_section_count <<< "$round_text")"
