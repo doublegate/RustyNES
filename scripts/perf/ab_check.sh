@@ -53,7 +53,8 @@
 #   core      `rustynes-core/full_frame` with the default features: the libretro
 #             core and every headless tool.
 #   shipped   the same benches with `hd-pack` and `debug-hooks`: how the desktop
-#             and mobile apps build the core.
+#             and mobile apps build the core. The record for HD packs is off, as in
+#             an ordinary game, and on in `nestest_fast_hd` (v3.8.3).
 #   frontend  `rustynes-frontend/frame_turn` with `full`: a turn of the desktop's
 #             emulation thread plain, with run-ahead and in a race, and the
 #             ghost's own thread (ADR 0056).
@@ -62,6 +63,14 @@
 # anywhere in the frontend, could be adopted or rejected on a number that did not
 # contain it. The frontend set is the slow one: two builds of the whole program
 # with the release profile, a quarter of an hour each or more.
+#
+# ## Which compiler
+#
+# Both sides are built by the compiler the WORKING TREE pins (v3.8.3). Each used to
+# be built by its own pin, so across a move of the pin the compiler's change of speed
+# was read as the code's. `--own-toolchains` builds each by its own pin: with a
+# working tree that differs from the reference in the pin alone, that times the
+# compiler. A `RUSTUP_TOOLCHAIN` in the environment is used for both.
 #
 # `--set` picks one. `--bench FILTER` alone measures the sets that have a row the
 # filter (criterion's: a regular expression, anywhere in the name) matches; one
@@ -90,7 +99,6 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-repo_root="$(pwd)"
 
 BASE_REF="HEAD"
 FEATURES=""
@@ -105,6 +113,7 @@ BENCH_FILTER=""
 SET=""
 # Set by an option that describes a measurement of its own (see "What it measures").
 OWN=0
+OWN_TOOLCHAINS=0
 # The criterion bench TARGET (a `[[bench]]` in rustynes-core). `full_frame` is
 # the frame-cost workloads the adoption rule was written for. Until v2.9.1 it
 # was the only target this script could run, which is why v2.9.0 could record
@@ -121,6 +130,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --base) BASE_REF="$2"; shift 2 ;;
         --set) SET="$2"; shift 2 ;;
+        --own-toolchains) OWN_TOOLCHAINS=1; shift ;;
         --features) FEATURES="$2"; OWN=1; shift 2 ;;
         --both-features) BOTH_FEATURES="$2"; OWN=1; shift 2 ;;
         --bench) BENCH_FILTER="$2"; shift 2 ;;
@@ -142,7 +152,9 @@ set_rows() {
         prefix="frontend/"
         bench=crates/rustynes-frontend/benches/frame_turn.rs
     fi
-    sed -nE "s|.*bench_function\\(\"([^\"]+)\".*|${prefix}\\1|p" "${bench}"
+    # The row with the HD record exists only where the `hd-pack` feature is on.
+    sed -nE "s/.*bench_(function\\(|row\\(c, )\"([^\"]+)\".*/${prefix//\//\\/}\\2/p" "${bench}" |
+        if [[ "$1" == core ]]; then grep -v '_hd$'; else cat; fi
 }
 SETS=()
 case "${SET}" in
@@ -168,6 +180,21 @@ if ! base_sha="$(git rev-parse --verify --quiet "${BASE_REF}^{commit}")"; then
     # (CodeRabbit on #604). No caller relies on 0; CI does not run this script.
     echo "FAIL: cannot resolve base ref '${BASE_REF}'; nothing was measured." >&2
     exit 2
+fi
+
+if [[ "${OWN_TOOLCHAINS}" == 1 ]]; then
+    unset RUSTUP_TOOLCHAIN
+    echo "==> Each side is built by the compiler it pins"
+else
+    if [[ -z "${RUSTUP_TOOLCHAIN:-}" ]]; then
+        RUSTUP_TOOLCHAIN="$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)"
+        if [[ -z "${RUSTUP_TOOLCHAIN}" ]]; then
+            echo "FAIL: rust-toolchain.toml names no channel; nothing was measured." >&2
+            exit 2
+        fi
+    fi
+    export RUSTUP_TOOLCHAIN
+    echo "==> Both sides are built by Rust ${RUSTUP_TOOLCHAIN}"
 fi
 
 # Pin to a fixed CPU set when possible. Frequency scaling and scheduler
@@ -212,7 +239,10 @@ export CARGO_TARGET_DIR="${work}/target-cand"
 # directory), so it is pinned to ONE place for both sides, or the candidate
 # could not find the reference's `ab_ref` baseline.
 REF_TARGET_DIR="${work}/target-ref"
-export CRITERION_HOME="${repo_root}/target/criterion"
+#
+# A new one for every run (v3.8.3): the names are the same each time, and a result of
+# an earlier run could stand in for a row the reference never wrote.
+export CRITERION_HOME="${work}/criterion"
 
 bench_args=()
 [[ -n "${BENCH_FILTER}" ]] && bench_args+=("${BENCH_FILTER}")
@@ -265,11 +295,24 @@ echo
 # compiling where it measures.
 if [[ -z "${FEATURES}" ]]; then
     echo "==> Compiling both sides"
-    (
-        cd "${work}/base"
-        CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
-            cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" --no-run
-    )
+    # The working tree's bench measures both (v3.8.3), so that a change of the bench is
+    # not read as a change of the code. A reference that cannot build it has its own.
+    local source="crates/${BENCH_PACKAGE}/benches/${BENCH_TARGET}.rs"
+    compile_reference() {
+        ( cd "${work}/base" && CARGO_TARGET_DIR="${REF_TARGET_DIR}" \
+            cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" --no-run )
+    }
+    if [[ -f "${source}" ]] && ! cmp -s "${source}" "${work}/base/${source}"; then
+        cp "${work}/base/${source}" "${work}/own-bench"
+        cp "${source}" "${work}/base/${source}"
+        if ! compile_reference; then
+            echo "    NOTE: the reference does not build this tree's bench; it is measured by its own."
+            cp "${work}/own-bench" "${work}/base/${source}"
+            compile_reference
+        fi
+    else
+        compile_reference
+    fi
     cargo bench -p "${BENCH_PACKAGE}" "${both_args[@]}" --bench "${BENCH_TARGET}" --no-run
     # Compiling warms the processor; let it settle before the first figure.
     sleep "${AB_SETTLE_TIME:-20}"

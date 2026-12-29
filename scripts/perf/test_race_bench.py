@@ -639,6 +639,11 @@ class Settings(unittest.TestCase):
                 rb.settings_from(text)
             self.assertNotIn("hunter2", str(refused.exception))
 
+    def test_the_code_lies_as_in_the_release(self) -> None:
+        release = (rb.ROOT / ".github/workflows/release.yml").read_text()
+        aligned = release.split("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: \"", 1)[1]
+        self.assertTrue(rb.FLAGS["x86_64-unknown-linux-gnu"].endswith(" " + aligned.split('"')[0]))
+
     def test_the_program_still_says_that_it_refuses_a_file(self) -> None:
         config = rb.ROOT / "crates/rustynes-frontend/src/config.rs"
         self.assertIn(rb.NOT_TAKEN, config.read_text())

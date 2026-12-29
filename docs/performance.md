@@ -446,10 +446,13 @@ release), not per-PR-push.
    without LTO, to stay within an hour; `ab_check.sh` uses the release profile.
    `BENCH_SETS` and `--set` pick sets.
 
-   **What the `shipped` rows leave out.** They run with the per-pixel record for HD packs
-   on, and the programs switch it off while nothing reads it, so in v3.8.2 they are the
-   cost of a game with an HD pack, not of an ordinary one
-   ([the release's figures](#v382-release-against-v381), `T-BENCH-SHIPPED-TELEMETRY`).
+   **The per-pixel record for HD packs (v3.8.3, `T-BENCH-SHIPPED-TELEMETRY`).** The
+   programs switch it off while nothing reads it, and since v3.8.3 the `shipped` rows do
+   too. In v3.8.2 they left it on, and so were the cost of a game with an HD pack
+   ([the release's figures](#v382-release-against-v381)). A row of its own,
+   `nestest_fast_hd`, has it on. Both builds are timed by the **newer** commit's bench
+   program, so that a change of what a row measures is not read as a change of speed; a
+   base too old for it is timed by its own, and rows it lacks are named, not passed over.
 
    **The same code is not timed (v3.8.2, `T-CI-BENCH-IDENTICAL-CODE`).** The CI
    gate failed #840 for `core`'s `flowing_palette`: +74.2%, and +58.7% on the
@@ -476,8 +479,16 @@ release), not per-PR-push.
    cache from one process to the next, which is why a repeat repeats the fault. Two
    EPYC 9V74 and a Xeon 6975P-C showed no such copies. Which part of the processor
    minds, and whether a desktop Zen 5 does, is not known. The gate no longer counts
-   the workspace's own version as a change; a real change to the core can still draw
-   a slow copy there, so read the `cpu:` line before believing a failure.
+   the workspace's own version as a change.
+
+   **Copies decide (v3.8.3).** A row that is too slow in both A/Bs is timed once more on
+   six fresh copies of each program (`BENCH_COPIES`), in turn. If even the fastest copy
+   of the newer program is slower than the slowest of the older by more than the limit,
+   the row fails. If the copies of one program differ among themselves by more than the
+   limit, the machine cannot say: NO VERDICT, with a warning on the run. **The job is
+   green then, and that is not a pass**: run it again until it lands on another machine,
+   or count instructions. Otherwise the medians decide. The self-test has a slow-down
+   that must still fail, and the case above, which must not.
 
    **Until v3.8.2 it compared the base with itself.** Both commits were built
    into one target directory. Cargo names a workspace member's files by its path
@@ -3564,7 +3575,8 @@ plain. cargo-pgo 0.3.0 keeps the per-triple flags next to both
 environment variable reached rustc in both). Whether PGO plus alignment beats
 PGO alone is not measured; `pgo.yml` compares aligned PGO against aligned
 plain, and no PGO build has been promoted since v3.7.4 (1.00%, below the 3%
-bar).
+bar). Those PGO builds had no profile for the emulator
+([why](#pgo-ci-gate)), so they say nothing about it.
 
 **Output.** Alignment changes code addresses only. The test-ROM battery and
 every golden passed byte-identical with the options on (4,626 passed, 0 failed,
@@ -7089,11 +7101,14 @@ the changes).
 instrumented build → headless training sweep (`pgo_trainer` runs the
 committed ROM corpus + any user dumps in `tests/roms/external/PGOGames/`
 uncapped with scripted Start-button input, ~3600 frames each) →
-`cargo pgo optimize build -- -p rustynes-frontend`. Prereqs: `cargo install
+`cargo pgo optimize build` of the frontend **and** the training program, with the same
+selection of packages and features in every step. Prereqs: `cargo install
 cargo-pgo` + `rustup component add llvm-tools-preview`. The training corpus is
 the seven committed CC0/MIT ROMs (`nestest`, `flowing_palette`, `oam_stress`,
 `db_apu`, `AccuracyCoin`, the MMC1/MMC3 `holy_mapperel` boards) — see the
 `COMMITTED` list in `crates/rustynes-test-harness/src/bin/pgo_trainer.rs`.
+
+<a id="pgo-ci-gate"></a>
 
 #### CI promotion gate — `.github/workflows/pgo.yml`
 
@@ -7122,29 +7137,36 @@ tag.
 
 Its stages:
 
-1. **Baseline** — `cargo bench -p rustynes-core --bench full_frame` saved as the
-   `plain` Criterion baseline.
-2. **PGO build** — runs `scripts/pgo/run.sh` (instrument → train → optimized
-   rebuild of `rustynes-frontend`).
-3. **PGO bench** — re-runs `full_frame` with the merged profile applied, saved
-   as the `pgo` baseline, A/B'd against `plain` on the **same runner** back to
-   back.
-4. **Determinism oracle** — rebuilds + runs the full `--features test-roms`
-   suite with the PGO codegen applied (`cargo pgo optimize test`):
-   AccuracyCoin 141/141, `nestest` golden-log 0-diff, blargg/kevtris, the
-   golden-framebuffer `visual_regression` suite, and the APU mixer/volume audio
-   suites — all assert byte-exact framebuffer/audio/cycle hashes.
-5. **Gate + upload** — computes the speedup and uploads the PGO binary as an
-   artifact **only when promotable**.
+1. **Builds** (`scripts/pgo/run.sh`): the training program plain, then instrumented;
+   the training; then the shipped `rustynes` and the training program, both with the
+   profile. `gate.py profile` then looks up the emulator's symbols of the shipped
+   program in the profile and stops the run if they are not there.
+2. **The same output** (`scripts/pgo/gate.py same`): the plain and the optimized
+   training program print a hash of every picture, sample and cycle count of the
+   committed ROMs, and the two lists must be equal.
+3. **Faster** (`gate.py speed`): both time the same frames in turn, each round on fresh
+   copies of the files.
+4. **Upload** — the PGO binary becomes an artifact **only when promotable**.
+
+> **Until v3.8.3 the profile never reached the emulator.** LLVM applies a profile by
+> symbol name. Rust's symbol names hold a hash in which cargo counts the features a
+> whole build selects. The training program was built alone, with other features than
+> the program that ships, so no function of the emulator had the name under which the
+> training had recorded it. The build went through without a word, because rustc warns
+> of a missing profile only when asked. The bench and the test-ROM run of the gate were
+> built in ways of their own again, so neither judged the program that would ship. A
+> trial on the real programs shows it: of the 8,171 emulator functions in the shipped one,
+> 0 were in a profile made the old way and 6,960 in one made with the shared selection. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
+> measurement of PGO on the emulator, the 1.00% of v3.7.4 included.
 
 **Promotion gate — both conditions (AND):**
 
-- **Faster** — the PGO `full_frame` mean must beat plain release by **> 3.0%**
-  (`PGO_MIN_SPEEDUP_PCT`). This is a *relative* A/B on one runner, so it is
-  Criterion-stable above shared-runner noise — distinct from the `ci.yml` bench
-  job's *absolute* 10 ms ceiling, which does not apply here.
-- **Byte-identical** — the determinism oracle (stage 4) must pass with zero
-  divergence. PGO changes inlining + code layout, not FP semantics (Rust emits
+- **Faster** — on `nestest`, which renders as a game does, the optimized program must
+  beat the plain one by **more than 3.0%** (`PGO_MIN_SPEEDUP_PCT`), and
+  `flowing_palette`, which does not render, may not lose more than 1%. This is a
+  *relative* A/B on one runner — distinct from the `ci.yml` bench job's *absolute*
+  10 ms ceiling, which does not apply here.
+- **Byte-identical** — stage 2 must find no difference. PGO changes inlining + code layout, not FP semantics (Rust emits
   no fast-math), but the gate **proves** it rather than assuming it: any
   framebuffer/audio/cycle-hash difference fails the stage and blocks promotion.
 

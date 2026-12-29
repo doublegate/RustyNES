@@ -14,7 +14,8 @@
 #     cargo bench -p rustynes-core --bench full_frame -- --baseline main
 #
 # Ceilings are in nanoseconds and overridable via env (CI can loosen them for a
-# slow runner without editing this file). Defaults give ~3x margin over the
+# slow runner without editing this file). BENCH_STUB_CARGO is the self-test's
+# (bench_regression_check-selftest.sh). Defaults give ~3x margin over the
 # ~2-3 ms/frame measured on a 2026-era dev machine, well under 16.67 ms.
 set -euo pipefail
 
@@ -25,25 +26,29 @@ MEASUREMENT_TIME="${BENCH_MEASUREMENT_TIME:-3}"
 NESTEST_CEILING_NS="${NESTEST_CEILING_NS:-10000000}"
 FLOWING_CEILING_NS="${FLOWING_CEILING_NS:-10000000}"
 
+# One reader, which says yes only to a finite number above zero that is under the
+# ceiling. Until v3.8.3 three shell steps did it, and `check ... || rc=1` below switches
+# `set -e` off inside a function: with a truncated estimates.json the mean stayed empty,
+# bash compared 0 with the ceiling, and the gate printed PASS.
 check() {
-    local id="$1" ceiling="$2"
-    local est="target/criterion/${id}/new/estimates.json"
-    if [[ ! -f "${est}" ]]; then
-        echo "FAIL: ${id}: estimates file not found (${est})"
-        return 1
-    fi
-    local mean
-    mean="$(python3 -c "import json,sys; print(int(json.load(open(sys.argv[1]))['mean']['point_estimate']))" "${est}")"
-    local mean_ms
-    mean_ms="$(python3 -c "print(f'{${mean}/1e6:.3f}')")"
-    local ceiling_ms
-    ceiling_ms="$(python3 -c "print(f'{${ceiling}/1e6:.3f}')")"
-    if (( mean > ceiling )); then
-        echo "FAIL: ${id}: ${mean_ms} ms/frame exceeds ceiling ${ceiling_ms} ms"
-        return 1
-    fi
-    echo "PASS: ${id}: ${mean_ms} ms/frame (ceiling ${ceiling_ms} ms)"
-    return 0
+    python3 - "$1" "$2" "target/criterion/$1/new/estimates.json" <<'PY'
+import json
+import math
+import sys
+
+name, ceiling, path = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+try:
+    with open(path, encoding="utf-8") as f:
+        mean = json.load(f)["mean"]["point_estimate"]
+    if isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean) or mean <= 0:
+        raise ValueError(f"the mean is {mean!r}")
+except (OSError, ValueError, KeyError, TypeError) as e:
+    sys.exit(f"FAIL: {name}: no usable estimate ({type(e).__name__}: {e})")
+figures = f"{name}: {mean / 1e6:.3f} ms/frame"
+if mean > ceiling:
+    sys.exit(f"FAIL: {figures} exceeds ceiling {ceiling / 1e6:.3f} ms")
+print(f"PASS: {figures} (ceiling {ceiling / 1e6:.3f} ms)")
+PY
 }
 
 rc=0
@@ -55,9 +60,9 @@ for features in "" "hd-pack,debug-hooks"; do
     # `new/` is what `check` reads: an estimate left by the build before must not
     # stand in for one this build did not write.
     rm -rf target/criterion/nes_run_frame_*/new
-    cargo bench -p rustynes-core --bench full_frame --features "${features}" -- \
+    "${BENCH_STUB_CARGO:-cargo}" bench -p rustynes-core --bench full_frame --features "${features}" -- \
         --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}"
-    # All four: the stock pair runs the EXACT dot path and the `*_fast` pair the
+    # The stock pair runs the EXACT dot path and the `*_fast` pair the
     # shipped fast path. Until 2026-09-23 the stock benches silently ran the fast
     # path too (it became the PPU default in v2.2.3), so the shipped configuration
     # was ceiling-checked only by accident; it is named here now.
@@ -65,6 +70,8 @@ for features in "" "hd-pack,debug-hooks"; do
     check "nes_run_frame_flowing_palette" "${FLOWING_CEILING_NS}" || rc=1
     check "nes_run_frame_nestest_fast" "${NESTEST_CEILING_NS}" || rc=1
     check "nes_run_frame_flowing_palette_fast" "${FLOWING_CEILING_NS}" || rc=1
+    # And with an HD pack's record on, which only this build has (v3.8.3).
+    [[ -z "${features}" ]] || check "nes_run_frame_nestest_fast_hd" "${NESTEST_CEILING_NS}" || rc=1
 done
 
 if (( rc != 0 )); then

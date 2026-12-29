@@ -94,6 +94,8 @@
 #   BENCH_RETRY               1 (default): a bench over the limit on the first
 #                             A/B makes the gate bench BOTH commits once more and
 #                             decide on that second A/B; 0: decide on the first
+#   BENCH_COPIES              how many fresh copies of each program decide on a row
+#                             that would fail (default 6; 0: none, the A/B decides)
 #   BENCH_SETS                which builds to compare (default "core shipped
 #                             frontend", see SETS below)
 #   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base is built
@@ -132,6 +134,21 @@
 # was built from (`env!("CARGO_MANIFEST_DIR")`, which the bench uses to find its
 # ROMs), and the two must differ. Either failing means the gate would compare a
 # commit with itself, and it exits 1 rather than report a pass.
+#
+# ## A failing row is decided by copies (v3.8.3, `T-CI-BENCH-ZEN5-PLACEMENT`)
+#
+# On an AMD EPYC 9V45 (Zen 5) the speed of a program belongs to the COPY of its file:
+# of 32 copies of one bench binary, byte for byte the same, 12 took 2.2 ms a frame in
+# every round and 20 took 3.2 to 5.1 (docs/performance.md). A file keeps its physical
+# pages in the page cache between processes, so the rerun below runs the same slow copy
+# again and agrees with the first A/B. So a row that would fail is timed once more on
+# BENCH_COPIES new copies of each binary, in turn, and the copies decide:
+#
+#   * every copy of the head slower than every copy of the base, by more than the
+#     limit: FAIL, whatever the copies of one binary do among themselves;
+#   * else, copies of ONE binary further apart than the limit: NO VERDICT, because the
+#     same program differs from itself by more than what is being looked for;
+#   * else the medians: over the limit is a FAIL, under it a pass, which is reported.
 #
 # ## Why a failing first run is repeated once (v3.8.1, `T-CI-FRAMETIME-RETRY`)
 #
@@ -192,6 +209,11 @@ case "${RETRY}" in
     0|1) ;;
     *) echo "bench_relative_check: BENCH_RETRY must be 0 or 1, got '${RETRY}'" >&2; exit 2 ;;
 esac
+COPIES="${BENCH_COPIES:-6}"
+case "${COPIES}" in
+    0|[2-9]|[1-9][0-9]) ;;
+    *) echo "bench_relative_check: BENCH_COPIES must be 0 or 2 to 99, got '${COPIES}'" >&2; exit 2 ;;
+esac
 # The SHIPPED configuration: the `*_fast` pair runs the fast dot path, which is
 # the PPU default and what every user runs. Until 2026-09-23 this named the stock
 # pair, which silently measured the same fast path (the default changed in
@@ -207,7 +229,9 @@ esac
 #             every headless tool run. The only one this gate knew before.
 #   shipped   the same benches with `hd-pack` and `debug-hooks`: how the desktop
 #             and mobile apps build the core. Code behind either feature could
-#             get slower without a row here moving.
+#             get slower without a row here moving. The per-pixel record for HD
+#             packs is off, as in those apps, and on in the one row `_fast_hd`
+#             (v3.8.3; it was on in every row before, `T-BENCH-SHIPPED-TELEMETRY`).
 #   frontend  a turn of the desktop's emulation thread with every feature
 #             (`full`): plain, with run-ahead, in a race, and the ghost's own
 #             thread (`rustynes-frontend/benches/frame_turn.rs`).
@@ -217,14 +241,15 @@ esac
 set_line() {
     case "$1" in
         core)     echo "rustynes-core full_frame - _fast$" ;;
-        shipped)  echo "rustynes-core full_frame hd-pack,debug-hooks _fast$" ;;
+        shipped)  echo "rustynes-core full_frame hd-pack,debug-hooks _fast(_hd)?$" ;;
         frontend) echo "rustynes-frontend frame_turn full ." ;;
         *) echo "bench_relative_check: BENCH_SETS names '$1', which is none of core, shipped, frontend" >&2; return 2 ;;
     esac
 }
 set_ids() {
     case "$1" in
-        core|shipped) echo "$1:nes_run_frame_nestest_fast $1:nes_run_frame_flowing_palette_fast" ;;
+        core) echo "$1:nes_run_frame_nestest_fast $1:nes_run_frame_flowing_palette_fast" ;;
+        shipped) echo "$1:nes_run_frame_nestest_fast $1:nes_run_frame_flowing_palette_fast $1:nes_run_frame_nestest_fast_hd" ;;
         frontend) echo "$1:frontend/turn_plain $1:frontend/turn_run_ahead_1 $1:frontend/turn_race $1:frontend/race_ghost_block" ;;
     esac
 }
@@ -298,23 +323,28 @@ def compiled(root, package):
 def only_our_version(base, head, name):
     """Whether the root manifest or the lock file differs in this workspace's own version
     alone. A release changes that and no code, and was timed for it (T-CI-BENCH-ZEN5-PLACEMENT)."""
-    import tomllib
-
-    def read(root):
-        data = tomllib.loads((Path(root) / name).read_text(encoding="utf-8"))
-        if name == "Cargo.toml":
-            data.get("workspace", {}).get("package", {}).pop("version", None)
-        else:
-            # A package without a source is one of ours.
-            for ours in (p for p in data.get("package", []) if "source" not in p):
-                ours.pop("version", None)
-        # As text: to Python 1 == True, and `debug = 1` is not `debug = true`.
-        return json.dumps(data, sort_keys=True, default=str)
-
     if name not in ("Cargo.toml", "Cargo.lock"):
         return False
     if not all((Path(root) / name).is_file() for root in (base, head)):
         return False
+    import tomllib
+
+    def read(root):
+        data = tomllib.loads((Path(root) / name).read_text(encoding="utf-8"))
+        manifest = tomllib.loads((Path(root) / "Cargo.toml").read_text(encoding="utf-8"))
+        ours = manifest["workspace"]["package"]["version"]
+        # Replaced and not removed: a version that only one side has is a difference.
+        # In the lock file a package without a source is a crate of this repository, and
+        # one of the workspace's has its version; a vendored one keeps its own.
+        if name == "Cargo.toml":
+            data["workspace"]["package"]["version"] = "ours"
+        else:
+            for package in data.get("package", []):
+                if "source" not in package and package.get("version") == ours:
+                    package["version"] = "ours"
+        # As text: to Python 1 == True, and `debug = 1` is not `debug = true`.
+        return json.dumps(data, sort_keys=True, default=str)
+
     return read(base) == read(head)
 
 
@@ -388,15 +418,17 @@ git worktree add --detach "${work_dir}/base" "${base_sha}" >/dev/null
 
 # One target directory a side (see the header). The base's is fresh and goes
 # with the worktree; the head's is the caller's, where the absolute gate has
-# just built the same tree. criterion keeps its baselines under
-# $CRITERION_HOME, so that is pinned to one place both sides write to.
+# just built the same tree. criterion keeps its baselines under $CRITERION_HOME, so
+# that is one place both sides write to, and a new one for each run of this script
+# (v3.8.3): in the target directory the results of an earlier run stood under the same
+# names, and one of them could fill in for a row that this run never wrote.
 # A relative value is taken from the repository root (Antigravity on #808).
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
 [[ "${CARGO_TARGET_DIR}" == /* ]] || CARGO_TARGET_DIR="${repo_root}/${CARGO_TARGET_DIR}"
 head_target="${CARGO_TARGET_DIR}"
 base_target="${work_dir}/target-base"
 export CARGO_TARGET_DIR
-export CRITERION_HOME="${CARGO_TARGET_DIR}/criterion"
+export CRITERION_HOME="${work_dir}/criterion"
 
 # Build one side's bench of one set and print the path of the binary cargo named.
 # `cargo` itself, or the selftest's stub. The compiler's messages go to stderr as
@@ -486,6 +518,21 @@ for bench_set in "${SETS[@]}"; do
     fi
     echo "    ${bench_set}: ${why}"
     echo "==> Building ${bench_set}: BASE (${base_sha:0:12})"
+    # Both commits are measured by the HEAD's bench (v3.8.3). A bench decides what a row
+    # means, so with each commit's own a change of the bench read as a change of the
+    # code. Where the base cannot build it, its own does, and a row that has no
+    # counterpart there is left out.
+    source="crates/${package}/benches/${bench}.rs"
+    own_bench=0
+    if [[ -f "${repo_root}/${source}" ]] && ! cmp -s "${repo_root}/${source}" "${work_dir}/base/${source}"; then
+        cp "${work_dir}/base/${source}" "${work_dir}/own-bench"
+        cp "${repo_root}/${source}" "${work_dir}/base/${source}"
+        if ! base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"; then
+            echo "NOTE: ${bench_set}: the base does not build this commit's bench; it is measured by its own."
+            cp "${work_dir}/own-bench" "${work_dir}/base/${source}"
+            own_bench=1
+        fi
+    fi
     base_exe="$(build_bench "${work_dir}/base" "${base_target}" "${bench_set}")"
     echo "==> Building ${bench_set}: HEAD (${head_sha:0:12})"
     head_exe="$(build_bench "${repo_root}" "${head_target}" "${bench_set}")"
@@ -494,7 +541,20 @@ for bench_set in "${SETS[@]}"; do
     BASE_EXES+=("${base_exe}")
     HEAD_EXES+=("${head_exe}")
     read -r -a ids <<<"$(set_ids "${bench_set}")"
-    BENCH_IDS+=("${ids[@]}")
+    if (( own_bench )); then
+        kept=()
+        for id in "${ids[@]}"; do
+            if grep -qF "\"${id##*[:/]}\"" "${work_dir}/base/${source}"; then
+                kept+=("${id}")
+            else
+                note="${id}: the base's bench has no such row, so nothing compares it"
+                echo "NOTE: ${note}."
+                echo "::warning title=Relative frame-time gate::PARTIAL: ${note}"
+            fi
+        done
+        ids=(${kept[@]+"${kept[@]}"})
+    fi
+    BENCH_IDS+=(${ids[@]+"${ids[@]}"})
 done
 if (( ! ${#RUN_SETS[@]} && ${#SAME_CODE[@]} )); then
     echo "==> Relative frame-time gate: nothing to time (${SAME_CODE[*]}: the same code in both commits)."
@@ -752,6 +812,95 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     fi
 fi
 
+# Time one row ("SET:criterion id") on fresh copies of both binaries, and print
+# `fail`, `pass` or `unclear` and the figures (see the header).
+judge_by_copies() {
+    local id="$1" name="${1%%:*}" i j side exe suffix pattern
+    pattern="^${id#*:}\$"
+    for (( i = 0; i < ${#RUN_SETS[@]}; i++ )); do
+        [[ "${RUN_SETS[i]}" == "${name}" ]] && break
+    done
+    mkdir -p "${work_dir}/copies"
+    for (( j = 1; j <= COPIES; j++ )); do
+        for side in base head; do
+            exe="${BASE_EXES[i]}"
+            [[ "${side}" == base ]] || exe="${HEAD_EXES[i]}"
+            # All of them stay until the end, so that no copy gets the pages of another.
+            cp "${exe}" "${work_dir}/copies/${side}_${name}_${j}"
+            "${work_dir}/copies/${side}_${name}_${j}" --bench "${pattern}" \
+                --warm-up-time 0.5 --measurement-time 1 \
+                --save-baseline "relgate_${side}_${name}_copy${j}" >&2
+        done
+    done
+    local base=() head=()
+    for (( j = 1; j <= COPIES; j++ )); do
+        suffix="_copy${j}"
+        base+=("$(mean_ns "${id}" base "${suffix}")")
+        head+=("$(mean_ns "${id}" head "${suffix}")")
+    done
+    rm -rf "${work_dir}/copies"
+    python3 - "${MAX_REGRESSION_PCT}" "${base[*]}" "${head[*]}" <<'PY'
+import statistics
+import sys
+
+limit = float(sys.argv[1])
+if "MISSING" in sys.argv[2] + sys.argv[3]:
+    sys.exit("bench_relative_check: a copy wrote no estimate")
+base, head = ([int(x) for x in a.split()] for a in sys.argv[2:4])
+
+
+def apart(xs):
+    return (max(xs) / min(xs) - 1) * 100
+
+
+pct = (statistics.median(head) / statistics.median(base) - 1) * 100
+if (min(head) / max(base) - 1) * 100 > limit:
+    verdict = "fail"
+elif max(apart(base), apart(head)) > limit:
+    verdict = "unclear"
+else:
+    verdict = "fail" if pct > limit else "pass"
+print(
+    f"{verdict} {len(base)} fresh copies of each: {pct:+.2f}%; copies of the base are up to "
+    f"{apart(base):.1f}% apart, of the head {apart(head):.1f}%"
+)
+PY
+}
+
+unclear=()
+if (( rc != 0 && ! missing && COPIES )); then
+    # What failed: both A/Bs, or the first one where the rerun decided nothing.
+    on_trial=(${failed[@]+"${failed[@]}"})
+    if (( rerun_noisy )); then on_trial=("${first_failed[@]}")
+    elif (( retried )); then on_trial=("${again[@]}"); fi
+    echo "==> Over the limit; timing ${COPIES} fresh copies of each program"
+    rc=0
+    for row in "${on_trial[@]}"; do
+        id="${row%% *}"
+        # Not in a condition: a copy that writes no result has to stop the script.
+        verdict="$(judge_by_copies "${id}")"
+        note="${id}: ${verdict#* }"
+        case "${verdict%% *}" in
+            fail) echo "FAIL: ${note}"; rc=1 ;;
+            unclear) echo "NO VERDICT: ${note}"; unclear+=("${id}") ;;
+            pass)
+                echo "NOTE: ${note}: not the change, but the copy that was timed."
+                echo "::warning title=Relative frame-time gate::${note}"
+                [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}" ;;
+            *) echo "bench_relative_check: no verdict from the copies: ${verdict}" >&2; exit 1 ;;
+        esac
+    done
+    if (( rc == 0 && ${#unclear[@]} )); then
+        note="NO VERDICT on ${unclear[*]}: copies of one program differ by more than ${MAX_REGRESSION_PCT}% on this machine"
+        echo "==> Relative frame-time gate: ${note}."
+        echo "    Neither a pass nor a failure. Run it again on another machine, or count"
+        echo "    the instructions of both builds (docs/performance.md)."
+        echo "::warning title=Relative frame-time gate::${note}"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
+        exit 0
+    fi
+fi
+
 if (( rc != 0 )); then
     # Said in a variable, not a substitution inside the heredoc.
     detail=""
@@ -768,7 +917,8 @@ if (( rc != 0 )); then
 A difference beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is not
 runner noise${detail}. It is the change, or
 it is where the change moved other code: one kind of processor has read that as
-+59 % (see why_timed above). Before calling it one or the other, count the
++59 % (see why_timed above). Fresh copies of both programs were timed as well, if
+BENCH_COPIES is not 0, and it was not the copy. Before calling it one or the other, count the
 instructions of both builds (\`perf stat -e instructions:u\`): equal counts
 point to placement but do not prove it, since one instruction can copy more
 bytes (docs/agents/perf-and-panels.md); different counts are the change.

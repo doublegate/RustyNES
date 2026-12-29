@@ -36,6 +36,50 @@ fn rom_path(rel: &str) -> PathBuf {
 /// period so every bench measures steady-state work, not initialisation.
 const WARM_FRAMES: usize = 60;
 
+/// How the console of a row is set up. Every setting is named in every row, both
+/// ways, and never left to a default.
+///
+/// The fast dot path became the PPU's default in v2.2.3, and from then until
+/// 2026-09-23 the stock benches, which set nothing, silently measured the fast path
+/// too: each stock/`*_fast` pair measured the same routine (3.936 vs 3.937 ms for
+/// nestest), and every "exact path" row recorded in `docs/performance.md` since v2.2.3
+/// was the fast path. The per-pixel record for HD packs was the same trap a second
+/// time: it is on by default, and the programs switch it off while no pack is loaded,
+/// so until v3.8.3 the rows named after the shipped build timed a game with a pack.
+#[derive(Clone, Copy)]
+struct Mode {
+    fast_dotloop: bool,
+    /// The record itself exists with the `hd-pack` feature only.
+    hd_record: bool,
+}
+
+impl Mode {
+    /// The general dot path, a control for the fast one.
+    const EXACT: Self = Self {
+        fast_dotloop: false,
+        hd_record: false,
+    };
+    /// An ordinary game, as the desktop and mobile programs run it.
+    const SHIPPED: Self = Self {
+        fast_dotloop: true,
+        hd_record: false,
+    };
+    /// The same with an HD pack loaded, or the HD-Pack Builder recording.
+    #[cfg(feature = "hd-pack")]
+    const WITH_PACK: Self = Self {
+        fast_dotloop: true,
+        hd_record: true,
+    };
+
+    fn apply(self, nes: &mut Nes) {
+        nes.set_fast_dotloop(self.fast_dotloop);
+        #[cfg(feature = "hd-pack")]
+        nes.set_hd_tile_telemetry(self.hd_record);
+        #[cfg(not(feature = "hd-pack"))]
+        let _ = self.hd_record;
+    }
+}
+
 /// A save state of `rom` after [`WARM_FRAMES`] frames, taken ONCE per bench.
 ///
 /// Until 2026-09-23 each measured iteration built a fresh `Nes` and ran the 60
@@ -46,42 +90,31 @@ const WARM_FRAMES: usize = 60;
 /// this snapshot yields the same warmed state -- save-state round-trips are
 /// this project's determinism contract -- so the measured routine, one
 /// `run_frame` from that state, is unchanged, while setup drops to a restore.
-fn warmed_snapshot(rom: &[u8], fast_dotloop: bool) -> Vec<u8> {
+fn warmed_snapshot(rom: &[u8], mode: Mode) -> Vec<u8> {
     let mut nes = Nes::from_rom(rom).expect("bench ROM parses");
-    nes.set_fast_dotloop(fast_dotloop);
+    mode.apply(&mut nes);
     for _ in 0..WARM_FRAMES {
         nes.run_frame();
     }
     nes.snapshot()
 }
 
-/// A fresh machine in the warmed state. `fast_dotloop` is a runtime setting,
-/// re-applied rather than trusted to the snapshot.
-///
-/// The path is ALWAYS set explicitly, both ways. The fast dot path became the
-/// PPU's default in v2.2.3, and from then until 2026-09-23 the stock benches,
-/// which never called `set_fast_dotloop`, silently measured the fast path too:
-/// each stock/`*_fast` pair measured the same routine (3.936 vs 3.937 ms for
-/// nestest), and every "exact path" row recorded in `docs/performance.md`
-/// since v2.2.3 was the fast path. Naming the path in the bench is what keeps a
-/// future default change from doing that again.
-fn warmed(rom: &[u8], snapshot: &[u8], fast_dotloop: bool) -> Nes {
+/// A fresh machine in the warmed state. The mode is a runtime setting, applied after
+/// the restore, so that no restore can override it (review, #547).
+fn warmed(rom: &[u8], snapshot: &[u8], mode: Mode) -> Nes {
     let mut nes = Nes::from_rom(rom).expect("bench ROM parses");
     nes.restore_quiet(snapshot)
         .expect("a snapshot this bench just took restores");
-    // After the restore, so a restore can never override it (review, #547).
-    nes.set_fast_dotloop(fast_dotloop);
+    mode.apply(&mut nes);
     nes
 }
 
-fn bench_full_frame(c: &mut Criterion) {
-    let bytes = std::fs::read(rom_path("nestest/nestest.nes"))
-        .expect("nestest/nestest.nes vendored in tests/roms/");
-    let snapshot = warmed_snapshot(&bytes, false);
-
-    c.bench_function("nes_run_frame_nestest", |b| {
+fn bench_row(c: &mut Criterion, name: &str, rom: &str, mode: Mode) {
+    let bytes = std::fs::read(rom_path(rom)).expect("vendored in tests/roms/");
+    let snapshot = warmed_snapshot(&bytes, mode);
+    c.bench_function(name, |b| {
         b.iter_batched(
-            || warmed(&bytes, &snapshot, false),
+            || warmed(&bytes, &snapshot, mode),
             |mut nes| {
                 let fb = nes.run_frame();
                 black_box(fb.len());
@@ -91,81 +124,32 @@ fn bench_full_frame(c: &mut Criterion) {
     });
 }
 
-/// Rendering-heavy companion to `bench_full_frame`.
+const NESTEST: &str = "nestest/nestest.nes";
+/// nestest sits on a near-static menu. `flowing_palette.nes` (CC0, the ROM the TAS
+/// determinism tests use) rewrites the palette all the time with rendering DISABLED (a
+/// 64-colour backdrop-override demo), so the fast dot path never engages there and its
+/// `_fast` row is the control for that.
+const FLOWING: &str = "assorted/flowing_palette.nes";
+
+/// The rows. Their names are the first string of each entry, which is how
+/// `scripts/perf/ab_check.sh` lists them.
 ///
-/// nestest sits on a near-static menu, so its frame cost under-represents a
-/// real game's PPU work. `flowing_palette.nes` (CC0, the same ROM the TAS
-/// determinism tests use) continuously rewrites the palette and renders a full
-/// background every frame, so this bench exercises the PPU emit + palette path
-/// far harder — it is the recommended `perf record` input (see
-/// `docs/performance.md`).
-fn bench_full_frame_rendering(c: &mut Criterion) {
-    let bytes = std::fs::read(rom_path("assorted/flowing_palette.nes"))
-        .expect("assorted/flowing_palette.nes vendored in tests/roms/");
-    let snapshot = warmed_snapshot(&bytes, false);
-
-    c.bench_function("nes_run_frame_flowing_palette", |b| {
-        b.iter_batched(
-            || warmed(&bytes, &snapshot, false),
-            |mut nes| {
-                let fb = nes.run_frame();
-                black_box(fb.len());
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
+/// `nestest` renders a menu (rendering ENABLED), so the fast path engages and its
+/// `_fast` row against the plain one shows what the specialised visible-scanline
+/// handler buys (v2.1.8 A1; the output is byte-identical, `fast_dotloop_diff`).
+fn bench_full_frame(c: &mut Criterion) {
+    bench_row(c, "nes_run_frame_nestest", NESTEST, Mode::EXACT);
+    bench_row(c, "nes_run_frame_flowing_palette", FLOWING, Mode::EXACT);
+    bench_row(c, "nes_run_frame_nestest_fast", NESTEST, Mode::SHIPPED);
+    bench_row(
+        c,
+        "nes_run_frame_flowing_palette_fast",
+        FLOWING,
+        Mode::SHIPPED,
+    );
+    #[cfg(feature = "hd-pack")]
+    bench_row(c, "nes_run_frame_nestest_fast_hd", NESTEST, Mode::WITH_PACK);
 }
 
-/// v2.1.8 A1 — the fast-dot-path A/B companions. Identical to the two benches
-/// above except the fast dot path is selected (the stock pair selects the exact
-/// path, explicitly, since 2026-09-23 -- see [`warmed`]), so a
-/// back-to-back Criterion run of `*_fast` vs the stock bench isolates the
-/// speedup the specialized visible-scanline handler buys (the emulated output
-/// is byte-identical — proven by `fast_dotloop_diff`). The headline figure is
-/// the **`nestest`** delta: nestest renders a menu (rendering ENABLED), so the
-/// fast path engages. `flowing_palette` is a rendering-DISABLED 64-colour
-/// backdrop-override demo — the fast path never engages there, so its `*_fast`
-/// variant is expected to be NEUTRAL and serves only as the guard-bail control
-/// (see `docs/performance.md` §"v2.1.8 A1").
-fn bench_full_frame_fast(c: &mut Criterion) {
-    let bytes = std::fs::read(rom_path("nestest/nestest.nes"))
-        .expect("nestest/nestest.nes vendored in tests/roms/");
-    let snapshot = warmed_snapshot(&bytes, true);
-
-    c.bench_function("nes_run_frame_nestest_fast", |b| {
-        b.iter_batched(
-            || warmed(&bytes, &snapshot, true),
-            |mut nes| {
-                let fb = nes.run_frame();
-                black_box(fb.len());
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-}
-
-fn bench_full_frame_rendering_fast(c: &mut Criterion) {
-    let bytes = std::fs::read(rom_path("assorted/flowing_palette.nes"))
-        .expect("assorted/flowing_palette.nes vendored in tests/roms/");
-    let snapshot = warmed_snapshot(&bytes, true);
-
-    c.bench_function("nes_run_frame_flowing_palette_fast", |b| {
-        b.iter_batched(
-            || warmed(&bytes, &snapshot, true),
-            |mut nes| {
-                let fb = nes.run_frame();
-                black_box(fb.len());
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-}
-
-criterion_group!(
-    benches,
-    bench_full_frame,
-    bench_full_frame_rendering,
-    bench_full_frame_fast,
-    bench_full_frame_rendering_fast
-);
+criterion_group!(benches, bench_full_frame);
 criterion_main!(benches);

@@ -25,6 +25,7 @@ for bench in rustynes-core/full_frame rustynes-frontend/frame_turn; do
     cp "${root}/crates/${bench%/*}/benches/${bench#*/}.rs" "${repo}/crates/${bench%/*}/benches/"
     printf '[[bench]]\nname = "%s"\n' "${bench#*/}" > "${repo}/crates/${bench%/*}/Cargo.toml"
 done
+echo 'channel = "1.2.3"' > "${repo}/rust-toolchain.toml"
 git -C "${repo}" init -q
 git -C "${repo}" add -A
 git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
@@ -45,7 +46,12 @@ while (( $# > 0 )) && [[ "$1" != "--" ]]; do
     esac
     shift
 done
+source="crates/${package}/benches/${bench}.rs"
 if (( compile_only )); then
+    # A bench that uses what only the working tree has.
+    if [[ -e IS_THE_REFERENCE ]] && grep -q "NEWER THAN THE REFERENCE" "${source}"; then exit 101; fi
+    grep -o "MARK [A-Z]*" "${source}" >> "${STUB_LOG}.source" || true
+    echo "${RUSTUP_TOOLCHAIN:-own $(sed 's/[^0-9.]//g' rust-toolchain.toml)}" >> "${STUB_LOG}.rust"
     echo "${package} ${bench} ${features}" >> "${STUB_LOG}.compiled"
     exit 0
 fi
@@ -55,7 +61,8 @@ filter="."
 echo "${package} ${bench} ${features}" >> "${STUB_LOG}"
 echo "reached: this line comes with any filter"
 case "${bench}" in
-    full_frame) rows="nes_run_frame_nestest nes_run_frame_nestest_fast" ;;
+    full_frame) rows="nes_run_frame_nestest nes_run_frame_nestest_fast"
+        [[ "${features}" != *hd-pack* ]] || rows+=" nes_run_frame_nestest_fast_hd" ;;
     *) rows="frontend/turn_plain frontend/turn_run_ahead_1 frontend/turn_race frontend/race_ghost_block" ;;
 esac
 for row in ${rows}; do
@@ -98,11 +105,59 @@ check() {
 check no_option_measures_all_three 0 "${core}${shipped}${frontend}" "ADOPTION RULE"
 check a_ghost_row_is_the_frontends 0 "${frontend}" "race_ghost_block" --bench ghost
 check a_core_row_is_not_the_frontends 0 "${core}${shipped}" "nestest" --bench nestest_fast
+check the_row_with_the_hd_record_is_the_shipped_sets 0 "${shipped}" "nestest_fast_hd" --bench fast_hd
 check a_filter_can_match_every_set 0 "${core}${shipped}${frontend}" "turn_run_ahead_1" --bench run
 check a_filter_is_a_regular_expression 0 "${frontend}" "turn_race" --bench '^frontend/turn_(plain|race)$'
 check a_filter_nothing_matches_is_refused 2 "" "matches no row of any set" --bench nonsense
 check a_set_without_such_a_row_is_an_error 2 "${core}" "core: no row matches 'ghost'" --set core --bench ghost
 check so_is_a_bench_of_ones_own 2 "rustynes-core full_frame x;" "nothing was measured" \
     --both-features x --bench nonsense
+
+# Both sides are measured by the working tree's bench, so that a change of the bench is
+# not read as a change of the code; a reference that cannot build it has its own.
+core_bench="${repo}/crates/rustynes-core/benches/full_frame.rs"
+touch "${repo}/IS_THE_REFERENCE"
+echo "// MARK OLD" >> "${core_bench}"
+git -C "${repo}" add -A
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q -m "a bench with a mark"
+rm "${repo}/IS_THE_REFERENCE"
+bench_case() { # NAME, the line that replaces the mark, the marks compiled
+    sed -i.bak "s|^// MARK.*|// $2|" "${core_bench}"
+    : > "${scratch}/log.source"
+    if PATH="${scratch}/bin:${PATH}" STUB_LOG="${scratch}/log" AB_SETTLE_TIME=0 \
+        bash "${repo}/scripts/perf/ab_check.sh" --set core > "${scratch}/out" 2>&1 \
+        && [[ "$(tr '\n' ';' < "${scratch}/log.source")" == "$3" ]]; then
+        echo "ok   $1"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $1: compiled $(tr '\n' ';' < "${scratch}/log.source"), want $3"
+        sed 's/^/     | /' "${scratch}/out"
+        fail=$((fail + 1))
+    fi
+}
+bench_case both_sides_have_one_bench "MARK NEW" "MARK NEW;MARK NEW;"
+bench_case a_reference_that_cannot_build_it_has_its_own "MARK NEW, NEWER THAN THE REFERENCE" "MARK OLD;MARK NEW;"
+
+# Both sides are built by one compiler, the working tree's; or each by its own, if asked.
+echo 'channel = "4.5.6"' > "${repo}/rust-toolchain.toml"
+rust_case() { # NAME, the compilers used, arguments...
+    local name="$1" want="$2"
+    shift 2
+    : > "${scratch}/log.rust"
+    if env -u RUSTUP_TOOLCHAIN PATH="${scratch}/bin:${PATH}" STUB_LOG="${scratch}/log" \
+        AB_SETTLE_TIME=0 bash "${repo}/scripts/perf/ab_check.sh" --set core "$@" > "${scratch}/out" 2>&1 \
+        && [[ "$(tr '\n' ';' < "${scratch}/log.rust")" == "${want}" ]]; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: built by $(tr '\n' ';' < "${scratch}/log.rust"), want ${want}"
+        sed 's/^/     | /' "${scratch}/out"
+        fail=$((fail + 1))
+    fi
+}
+sed -i.bak "s|^// MARK.*|// MARK NEW|" "${core_bench}"
+rust_case both_sides_are_built_by_one_compiler "4.5.6;4.5.6;"
+rust_case each_by_its_own_if_asked "own 1.2.3;own 4.5.6;" --own-toolchains
 echo "ab_check selftest: ${pass} passed, ${fail} failed"
 (( fail == 0 ))
