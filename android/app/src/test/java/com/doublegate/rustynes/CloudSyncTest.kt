@@ -166,6 +166,18 @@ class CloudSyncTest {
         assertFalse(device.asking().arrived(state(1, 1)))
     }
 
+    /** A mark that is not on the drive is not one, though SharedPreferences goes on remembering it. */
+    @Test
+    fun a_mark_that_was_not_written_is_forgotten() {
+        for (old in listOf(null, "a,b")) {
+            var inMemory = old
+            assertFalse(noted(old, "a,b,c") { inMemory = it; false })
+            assertEquals(old, inMemory)
+            assertTrue(noted(old, "a,b,c") { inMemory = it; true })
+            assertEquals("a,b,c", inMemory)
+        }
+    }
+
     /** The player keeps this device's: that copy of the cloud may go now, but only that one. */
     @Test
     fun a_choice_is_about_the_copy_that_was_asked_about() {

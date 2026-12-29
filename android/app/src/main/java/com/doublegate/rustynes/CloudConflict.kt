@@ -110,6 +110,37 @@ internal fun <S> settleChoice(
 internal fun mayReplaceSlot(now: ByteArray?, asked: ByteArray?): Boolean =
     now != null && asked != null && now.contentEquals(asked)
 
+/** What became of the player's choice between two copies. */
+enum class Chosen {
+    /** The cloud has the chosen one, and so has this device, where it was to. */
+    YES,
+
+    /** The cloud still has both, or another has come: nothing was changed anywhere. */
+    NOT_SETTLED,
+
+    /** The cloud has the chosen one, and the other is gone there; this device's slot could not
+     *  be written and still has its own. */
+    NOT_HERE;
+
+    /** What the player is told, if anything. */
+    val notice: Int?
+        get() = when (this) {
+            YES -> null
+            NOT_SETTLED -> R.string.notice_choice_not_settled
+            NOT_HERE -> R.string.notice_choice_not_here
+        }
+}
+
+/** [store] the copy the cloud was just given. That is settled, whatever happens here. */
+internal fun storeChosen(failed: (Exception) -> Unit, store: () -> Unit): Chosen =
+    try {
+        store()
+        Chosen.YES
+    } catch (e: Exception) {
+        failed(e)
+        Chosen.NOT_HERE
+    }
+
 /** The answer to asking the cloud for a slot. */
 sealed interface Pulled {
     /** There is no copy, or it could not be had. */

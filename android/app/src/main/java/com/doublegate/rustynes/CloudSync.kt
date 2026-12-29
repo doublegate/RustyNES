@@ -155,6 +155,7 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
     /**
      * The player has chosen this device's: [copy], which the cloud has, may be replaced. False
      * if that could not be noted: then nothing is sent, and the question has to come again.
+     * True as well when no question is open here any more: there is nothing to tell.
      */
     @Synchronized
     fun keepMine(copy: ByteArray): Boolean {

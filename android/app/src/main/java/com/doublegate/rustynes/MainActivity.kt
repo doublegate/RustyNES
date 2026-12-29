@@ -3291,6 +3291,14 @@ private fun EmulatorScreen(
                 host?.cloudSave?.leaveConflict(next)
             }
         }
+        // Unless it has become a new question. That of a closed game's automatic state is asked
+        // again with that game; that of a numbered slot never is, so it is said over any game.
+        val sayOf: (Chosen) -> Unit = { done ->
+            val notice = done.notice
+            if (notice != null && cloudConflict == null && (session == null || emulator.session === session)) {
+                status = context.getString(notice)
+            }
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
                 host?.cloudSave?.leaveConflict(conflict)
@@ -3302,13 +3310,10 @@ private fun EmulatorScreen(
                 androidx.compose.material3.TextButton(onClick = {
                     cloudConflict = null
                     host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
-                        val current = session == null || emulator.session === session
-                        if (done) {
-                            if (session?.cloud?.keepMine(conflict.localBytes) == false && current) {
-                                status = context.getString(R.string.notice_choice_not_noted)
-                            }
-                        } else if (cloudConflict == null && current) {
-                            status = context.getString(R.string.notice_choice_not_settled)
+                        if (done != Chosen.YES) {
+                            sayOf(done)
+                        } else if (session?.cloud?.keepMine(conflict.localBytes) == false && emulator.session === session) {
+                            status = context.getString(R.string.notice_choice_not_noted)
                         }
                     }
                 }) { Text(stringResource(R.string.cloud_conflict_keep_local)) }
@@ -3319,12 +3324,8 @@ private fun EmulatorScreen(
                     host?.cloudSave?.resolveConflict(conflict, keepLocal = false, another) { done ->
                         // v3.8.3: the running game goes on from it as well. It played on from
                         // its own, and its next state replaced the one just chosen.
-                        if (!done) {
-                            // Unless it has become a new question.
-                            val current = session == null || emulator.session === session
-                            if (cloudConflict == null && current) {
-                                status = context.getString(R.string.notice_choice_not_settled)
-                            }
+                        if (done != Chosen.YES) {
+                            sayOf(done)
                         } else if (session != null) {
                             takeChosen(session, conflict.cloudBytes)
                         }

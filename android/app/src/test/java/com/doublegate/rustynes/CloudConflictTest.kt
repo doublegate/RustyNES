@@ -123,6 +123,21 @@ class CloudConflictTest {
         assertSame(Opened.None, answer(Opened.None, null))
     }
 
+    /** The cloud is settled before the slot is written, and stays so: neither copy "is left as it is". */
+    @Test
+    fun a_slot_that_cannot_be_written_is_no_open_choice() {
+        val said = mutableListOf<Exception>()
+        assertEquals(Chosen.YES, storeChosen(said::add) {})
+        assertTrue(said.isEmpty())
+        val full = java.io.IOException("full")
+        assertEquals(Chosen.NOT_HERE, storeChosen(said::add) { throw full })
+        assertEquals(listOf<Exception>(full), said)
+        // What is no exception is no matter of a storage, and is not hidden.
+        assertTrue(runCatching { storeChosen(said::add) { throw StackOverflowError() } }.exceptionOrNull() is StackOverflowError)
+        assertEquals(3, Chosen.entries.map { it.notice }.toSet().size)
+        assertEquals(null, Chosen.YES.notice)
+    }
+
     /** A numbered slot can be saved while the question stands. */
     @Test
     fun a_slot_that_was_saved_since_the_question_is_not_replaced() {

@@ -267,12 +267,12 @@ class CloudSaveManager(
         conflict: SaveConflict,
         keepLocal: Boolean,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Chosen) -> Unit = {},
     ) {
         val client = pgs.snapshotsClientOrNull()
         if (!BuildConfig.PGS_ENABLED || !pgs.isSignedIn || client == null) {
             leaveConflict(conflict)
-            onDone(false)
+            onDone(Chosen.NOT_SETTLED)
             return
         }
         // A numbered slot can have been saved since the question.
@@ -283,7 +283,7 @@ class CloudSaveManager(
         )
         if (manual && !keepLocal && !mayWrite()) {
             leaveConflict(conflict)
-            onDone(false)
+            onDone(Chosen.NOT_SETTLED)
             return
         }
         val chosen = if (keepLocal) conflict.localBytes else conflict.cloudBytes
@@ -291,20 +291,20 @@ class CloudSaveManager(
             settleChoice(opened, chosen, { kept -> read(kept).also { close(client, kept) } }) {
                 when (it) {
                     is Opened.One -> {
-                        // On the main thread, where a full storage would end the app.
-                        var stored = true
                         if (manual && mayWrite()) {
-                            stored = runCatching {
+                            // On the main thread, where a full storage would end the app.
+                            onDone(storeChosen({ Log.w("RustyNES", "the chosen slot was not stored", it) }) {
                                 SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
-                            }.isSuccess
+                            })
+                        } else {
+                            onDone(Chosen.YES)
                         }
-                        onDone(stored)
                     }
                     is Opened.Two -> {
                         onConflict(ask(conflict.sha, conflict.slot, it, conflict.slotBytes))
-                        onDone(false)
+                        onDone(Chosen.NOT_SETTLED)
                     }
-                    Opened.None, Opened.Unsettled -> onDone(false)
+                    Opened.None, Opened.Unsettled -> onDone(Chosen.NOT_SETTLED)
                 }
             }
         }

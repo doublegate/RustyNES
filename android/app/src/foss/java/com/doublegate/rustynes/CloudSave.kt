@@ -60,8 +60,8 @@ class CloudSaveManager(
         conflict: SaveConflict,
         keepLocal: Boolean,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Chosen) -> Unit = {},
     ) {
-        onDone(false)
+        onDone(Chosen.NOT_SETTLED)
     }
 }
