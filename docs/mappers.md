@@ -1190,7 +1190,7 @@ every power-off (it was kept only in save states).
   stores its last change before the next one reads (Android: when the two change places;
   a browser: its writes and the next read are in that order, and a write that was refused is
   what the next game starts from). What a game that has been left stores later than that goes in
-  only while the record is as that game knew it, so it never undoes the next one's.
+  only while no later game has written the record, so it never undoes the next one's.
 - **The price.** v3.8.2 and other emulators read only the own save, whose first 256 bytes
   are from before v3.8.3: there the main unit's memory is as it was then. The same bytes of a second game that had its own copy are
   out of sight once there is a shared record. To make one of them the shared one, close the

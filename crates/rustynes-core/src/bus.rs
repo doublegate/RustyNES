@@ -2235,6 +2235,10 @@ impl SystemBus {
             .get_mut(offset)
             .ok_or(crate::RomWriteError::OutOfRange { space, offset, len })?;
         *byte = value;
+        #[cfg(feature = "hd-pack")]
+        if space == crate::RomSpace::Chr {
+            self.ppu.forget_fetched_chr_rom();
+        }
         Ok(())
     }
 

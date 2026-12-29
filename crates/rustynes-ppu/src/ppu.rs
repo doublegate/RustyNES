@@ -2567,11 +2567,10 @@ impl Ppu {
     /// filters, so a black that could be both is `$0F`; a colour this palette does not have, from a state
     /// saved under another, becomes black.
     pub fn index_the_picture(&mut self) {
-        // Black is `$0F`, and never the `$0D` below black, with any emphasis; without one
-        // where that makes no difference.
+        // Of the entries of one colour the last one here is taken: the lowest, but black is
+        // `$0F` with any emphasis, and not the `$0D` below black.
         let known: alloc::collections::BTreeMap<[u8; 4], u16> = (0..512)
             .rev()
-            .filter(|i| i & 0x3F != 0x0D)
             .chain((0..8).rev().map(|emphasis| emphasis << 6 | 0x0F))
             .map(|i| (self.rgba_lut[usize::from(i)], i))
             .collect();
@@ -3014,6 +3013,13 @@ impl Ppu {
     fn hd_place_sprite<B: PpuBus>(&mut self, bus: &mut B, addr: u16, index: u32) -> u16 {
         self.hd_contents
             .place(addr & 0x1FF0, index, || bus.peek_sprite_tile(addr & 0x1FF0))
+    }
+
+    /// CHR-ROM was edited: the tiles are read again at their next fetch. Those that were
+    /// drawn keep the bytes they had.
+    #[cfg(feature = "hd-pack")]
+    pub const fn forget_fetched_chr_rom(&mut self) {
+        self.hd_contents.forget_last();
     }
 
     /// v3.8.3 (`T-HDPACK-CONTENT-AT-FETCH`) — the 16 bytes of each tile the records of
@@ -10333,6 +10339,13 @@ mod tests {
         b.framebuffer[..4].copy_from_slice(&black);
         b.index_the_picture();
         assert_eq!(b.index_framebuffer[0], 0x0F);
+        // A palette whose emphasized black is another colour than the plain one.
+        for index in [0x0D, 0x0F] {
+            b.rgba_lut[0x40 | index] = [9, 9, 9, 255];
+        }
+        b.framebuffer[..4].copy_from_slice(&[9, 9, 9, 255]);
+        b.index_the_picture();
+        assert_eq!(b.index_framebuffer[0], 0x4F, "not below black");
     }
 
     /// v3.8.3: a long list of tiles is gone through, and what is shown keeps its bytes.

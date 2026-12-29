@@ -10,16 +10,7 @@ use rustynes_core::{Buttons, Nes};
 
 /// NROM with CHR-RAM: the background on, tile 0 everywhere.
 fn chr_ram() -> Nes {
-    let mut rom = vec![0u8; 16 + 0x4000];
-    rom[..5].copy_from_slice(b"NES\x1A\x01");
-    // Two vertical blanks, then $2001 = $0A; JMP *.
-    let code = [
-        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB, 0xA9, 0x0A, 0x8D, 0x01, 0x20,
-        0x4C, 0x0F, 0xC0,
-    ];
-    rom[16..16 + code.len()].copy_from_slice(&code);
-    rom[16 + 0x3FFD] = 0xC0;
-    let mut nes = Nes::from_rom(&rom).expect("NROM");
+    let mut nes = nrom(false);
     for addr in 0..16 {
         nes.debug_poke_ppu(addr, 0xF1);
     }
@@ -29,9 +20,50 @@ fn chr_ram() -> Nes {
     nes
 }
 
+/// The same program, with CHR-RAM or with CHR-ROM, not run yet.
+fn nrom(chr_rom: bool) -> Nes {
+    let mut rom = vec![0u8; 16 + 0x4000];
+    rom[..5].copy_from_slice(b"NES\x1A\x01");
+    // Two vertical blanks, then $2001 = $0A; JMP *.
+    let code = [
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB, 0xA9, 0x0A, 0x8D, 0x01, 0x20,
+        0x4C, 0x0F, 0xC0,
+    ];
+    rom[16..16 + code.len()].copy_from_slice(&code);
+    rom[16 + 0x3FFD] = 0xC0;
+    if chr_rom {
+        rom[5] = 1;
+        rom.resize(16 + 0x4000 + 0x2000, 0xF1);
+    }
+    Nes::from_rom(&rom).expect("NROM")
+}
+
 /// The bytes of the tile that pixel `at` shows.
 fn tile_at(nes: &Nes, at: usize) -> [u8; 16] {
     nes.hd_tile_contents()[usize::from(nes.hd_tile_content_ids()[at])]
+}
+
+/// The debugger's ROM editor changes a tile of CHR-ROM, which keeps its number. What was
+/// drawn before keeps its bytes.
+#[test]
+fn an_edited_tile_of_chr_rom_is_read_again() {
+    let mut nes = nrom(true);
+    for _ in 0..5 {
+        nes.run_frame();
+    }
+    while nes.bus().ppu().scanline() != 100 {
+        nes.step_instruction();
+    }
+    for offset in 0..16 {
+        nes.debug_poke_rom(rustynes_core::RomSpace::Chr, offset, 0xF2)
+            .expect("NROM offers its CHR-ROM");
+    }
+    nes.run_frame();
+    for (line, want) in [(50, 0xF1), (99, 0xF1), (110, 0xF2), (239, 0xF2)] {
+        let at = line * 256 + 96;
+        assert_eq!(nes.hd_tile_source()[at].chr_tile_index, 0, "one number");
+        assert_eq!(tile_at(&nes, at), [want; 16], "line {line}");
+    }
 }
 
 /// A tile is written over in the middle of the picture, as a game that switches CHR banks

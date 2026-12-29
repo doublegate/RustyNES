@@ -8111,25 +8111,47 @@ mod tests {
         let dir = Dir::new("datach-at-once");
         let a = Playing::new(&dir, 1).open();
         let path = dir.0.join("datach-main-unit.sav");
-        for round in 0..400u32 {
-            let second = (round % 100) as u8 * 2 + 2; // neither $00 nor $FF, which count as unused
-            let first = second + 1;
-            a.fill(0..256, first);
-            let gate = std::sync::Barrier::new(2);
-            std::thread::scope(|s| {
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let stale = std::thread::scope(|s| {
+            for _ in 0..3 {
                 s.spawn(|| {
-                    gate.wait();
-                    a.ctrl.store_main_unit()
+                    while !over.load(Ordering::Relaxed) {
+                        a.ctrl.store_main_unit();
+                    }
                 });
-                gate.wait();
-                a.fill(0..256, second);
+            }
+            // Once this store is over, no other may put an older memory in its place.
+            let stale = (0..1500u32).find(|round| {
+                let value = (round % 200) as u8 + 1; // neither $00 nor $FF, the unused ones
+                a.fill(0..256, value);
                 a.ctrl.store_main_unit();
+                (0..3).any(|_| std::fs::read(&path).unwrap() != [value; 256])
             });
-            assert_eq!(
-                std::fs::read(&path).unwrap(),
-                [second; 256],
-                "round {round}"
-            );
+            over.store(true, Ordering::Relaxed);
+            stale
+        });
+        assert_eq!(stale, None, "an older memory was written last");
+    }
+
+    /// A record that is damaged during the game: the player hears of it once, until a store
+    /// has worked again.
+    #[test]
+    fn a_failing_store_is_said_once() {
+        let dir = Dir::new("datach-said");
+        let a = Playing::new(&dir, 1).open();
+        let path = dir.0.join("datach-main-unit.sav");
+        for _ in 0..2 {
+            std::fs::write(&path, [7; 100]).unwrap();
+            a.fill(0..256, 0x11);
+            let why = a.ctrl.store_main_unit();
+            assert!(why.is_some_and(|why| why.contains("not saved")));
+            assert_eq!(a.ctrl.store_main_unit(), None, "said");
+            assert_eq!(std::fs::read(&path).unwrap(), [7; 100]);
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(a.ctrl.store_main_unit(), None);
+            assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
+            a.fill(0..256, 0x22);
+            assert_eq!(a.ctrl.store_main_unit(), None);
         }
     }
 
