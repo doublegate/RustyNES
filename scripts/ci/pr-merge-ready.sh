@@ -16,7 +16,10 @@
 #      The status belongs to the COMMIT, not to the PR, so another PR with the same head can have
 #      turned it green. This PR's own newest round must therefore be clean too, or carry an
 #      `/agy-ack <sha> <reason>` written on this PR after it; and when another PR has the same
-#      head and any review of it ever failed, only such an ack settles it.
+#      head and any review of it ever failed, only such an ack settles it. An ack counts when
+#      its author has WRITE access (the association GitHub shows is a label: someone with the
+#      Triage role reads COLLABORATOR) and the reviewer's own handler accepted it on this PR,
+#      which it says in a comment. A refused ack is a comment too, and used to pass here.
 #   2. agy answered. A maintainer-side comment, review or review reply exists AFTER the final
 #      agy round was posted (the review comment's last edit; the same second is not after). This
 #      is the rule agents broke: they answered round N, pushed, and merged without reading round
@@ -32,7 +35,9 @@
 #
 # "Maintainer-side" means a non-bot author whose association is OWNER, MEMBER or COLLABORATOR.
 # A merged or closed PR is evaluated the same way (mergeability is then not applicable), which
-# answers "would this have been merge-ready", the question an audit asks.
+# answers "would this have been merge-ready", the question an audit asks. Nothing dated after the
+# merge counts then: no reply, no review status and no check. (GitHub does not say when a thread
+# was resolved, so rule 3 is as of now.)
 #
 # Why (v3.7.4): the reviewer's CI job is green whatever it finds and edits one comment in place,
 # so a green PR said nothing about whether the final round was read. 17 merged PRs (#695-#714)
@@ -134,9 +139,12 @@ last_maint="$(tail -n 1 <<< "$maint_times")"
 maint_after() { awk -v t="$1" '$0 > t { print; exit }' <<< "$maint_times"; }
 
 # --- 1. agy-review -------------------------------------------------------------
-status="$(gh api "repos/${REPO}/commits/${head}/status?per_page=100" \
-            --jq '[.statuses[] | select(.context == "agy-review")] | first // {}')" \
-  || api_die "reading the combined status of ${head} failed"
+# From the full list, newest first, and not from the combined status: that is the state of today,
+# and a merged PR is judged at its merge.
+list "repos/${REPO}/commits/${head}/statuses" \
+  | jq --arg cut "$cutoff" '[.[] | select(.context == "agy-review" and .created_at <= $cut)]' > "$TMP/st.json" \
+  || api_die "listing the statuses of ${head} failed: $(head -c 300 "$TMP/err")"
+status="$(jq 'first // {}' "$TMP/st.json")"
 st_state="$(jq -r '.state // ""' <<< "$status")"
 st_desc="$(jq -r '.description // ""' <<< "$status")"
 
@@ -158,17 +166,45 @@ if [ -n "$agy_body" ]; then
   note "agy comment: newest round reviewed-at '${r_at:-?}', reviewed-sha '${r_sha:-<none: older reviewer>}', last posted ${agy_posted}"
 fi
 
-# When a maintainer wrote `/agy-ack <this head> <reason>` on THIS PR after its newest round, or
-# nothing. agy-review.sh's `agy_ack_parse` reads the same first line; an ack it would refuse for a
-# missing reason or another commit is not one here either.
-own_ack_at="$(jq -r --arg head "$head" --arg posted "$agy_posted" --arg cut "$cutoff" '
+# Does $1 hold write access? 0 yes, 1 no; an outage ends the script. The same question, and the
+# same answers, as agy-review.sh's `agy_has_write_access`.
+has_write_access() {
+  local perm
+  if ! perm="$(gh api "repos/${REPO}/collaborators/$(jq -rn --arg v "$1" '$v|@uri')/permission" \
+                 --jq '.permission // empty' 2>"$TMP/err")"; then
+    grep -q 'HTTP 404' "$TMP/err" || api_die "reading the access of ${1} failed: $(head -c 300 "$TMP/err")"
+    return 1
+  fi
+  [[ $perm == admin || $perm == maintain || $perm == write ]]
+}
+
+# When `/agy-ack <this head> <reason>` was ACCEPTED on THIS PR after its newest round, or nothing.
+# agy-review.sh's `agy_ack_parse` reads the same first line; an ack it would refuse for a missing
+# reason or another commit is not one here either. It refuses for more than that (a review still
+# running, a round that finished after the ack), so its own reply has to follow the ack.
+acks="$(jq -r --arg head "$head" --arg posted "$agy_posted" --arg cut "$cutoff" '
   [.[] | select(.user.type != "Bot" and ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR")))
        | select($posted != "" and .created_at > $posted and .created_at <= $cut)
        | . as $c
        | ((.body // "") | split("\n")[0] | sub("\r$"; "")
           | capture("^/agy-ack[ \t]+(?<sha>[0-9a-fA-F]{7,40})[ \t]+[^ \t]")? // empty)
-       | .sha | ascii_downcase | . as $sha | select($head | startswith($sha)) | $c.created_at]
-  | sort | last // ""' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
+       | .sha | ascii_downcase | . as $sha | select($head | startswith($sha)) | "\($c.created_at) \($c.user.login)"]
+  | sort | .[]' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
+accepted="$(jq -r --arg cut "$cutoff" --arg said "Acknowledged: \`agy-review\` is now \`success\` on \`${head}\`" '
+  [.[] | select(.user.type == "Bot" and .user.login == "github-actions[bot]")
+       | select(((.body // "") | startswith($said)) and .created_at <= $cut) | .created_at] | sort | last // ""' "$TMP/ic.json")" \
+  || api_die "reading the reviewer's replies failed"
+own_ack_at="" ack_refused=""
+while read -r at who; do
+  [ -n "$at" ] || continue
+  if ! has_write_access "$who"; then
+    ack_refused="the /agy-ack at ${at} is by someone without write access"
+  elif [[ ! $accepted > $at && $accepted != "$at" ]]; then
+    ack_refused="the reviewer has not accepted the /agy-ack at ${at}"
+  else
+    own_ack_at="$at"
+  fi
+done <<< "$acks"
 
 # The other PRs, open or closed, whose head is this very commit ("#8, #9"), or nothing.
 shared_with="$(list "repos/${REPO}/commits/${head}/pulls" \
@@ -183,10 +219,11 @@ check_own_round() {
     ok "agy-review is success on ${head:0:12} (${st_desc}); acknowledged on this PR at ${own_ack_at}"
     return 0
   fi
+  [ -z "$ack_refused" ] || note "not counted: ${ack_refused}"
   verdict="$(agy_blocking_verdict <<< "$round")"
   sections="$(agy_blocking_section_count <<< "$round")"
   if [ "$verdict" != none ]; then
-    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round lists blocking issues (${verdict}) and has no /agy-ack on this PR after it${shared_with:+; the same commit is the head of PR ${shared_with}}"
+    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round lists blocking issues (${verdict}) and has no /agy-ack on this PR after it${ack_refused:+ (${ack_refused})}${shared_with:+; the same commit is the head of PR ${shared_with}}"
     return 0
   fi
   if [ "$sections" != 1 ]; then
@@ -194,9 +231,7 @@ check_own_round() {
     return 0
   fi
   if [ -n "$shared_with" ]; then
-    past="$(list "repos/${REPO}/commits/${head}/statuses" \
-      | jq '[.[] | select(.context == "agy-review" and (.state == "failure" or .state == "error"))] | length')" \
-      || api_die "listing the statuses of ${head} failed: $(head -c 300 "$TMP/err")"
+    past="$(jq '[.[] | select(.state == "failure" or .state == "error")] | length' "$TMP/st.json")"
     if [ "$past" -gt 0 ]; then
       fail "PR ${shared_with} has the same head ${head:0:12}, and a review of that commit failed before the success: the status cannot say for which PR. Read both rounds, then /agy-ack ${head:0:12} <reason> on this PR"
       return 0
@@ -311,8 +346,9 @@ done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
 # --- 5. required checks and mergeability --------------------------------------------------
 # A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
 for check in "${REQUIRED_CHECKS[@]}"; do
-  ci="$(jq -r --arg name "$check" '[(.statusCheckRollup // [])[] | select((.name // .context) == $name)
-                | (if (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
+  ci="$(jq -r --arg name "$check" --arg cut "$cutoff" '[(.statusCheckRollup // [])[] | select((.name // .context) == $name)
+                | (if (.completedAt // .startedAt // "") > $cut then "NOT FINISHED BEFORE THE MERGE"
+                   elif (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
           <<< "$pr_json")"
   if [ "$ci" = SUCCESS ]; then
     ok "required check '${check}' is SUCCESS"

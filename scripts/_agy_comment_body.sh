@@ -50,8 +50,23 @@ agy_body_head() {
   # Reads to the end of its input either way: `exit` would kill a writer still writing (SIGPIPE).
   # Falls back to the start sentinel so a body written before the section sentinel existed
   # still splits correctly.
-  awk -v s="$AGY_ARCHIVE_START" -v sec="$AGY_ARCHIVE_SECTION" \
-      'done { next } { sub(/\r$/, "") } $0 == sec || $0 == s { done = 1; next } { print }' \
+  #
+  # A finding may quote the section sentinel on a line of its own (a review of this very file
+  # did). The real one is followed by the start sentinel, with nothing between the two but what
+  # agy-review.sh writes there: the note about dropped rounds, the opening of the <details>, and
+  # blank lines. Anything else, and the lines held back were part of the round. This is the ONE
+  # rule for where a round ends: pr-merge-ready.sh and pr-review-round.sh both call this.
+  awk -v s="$AGY_ARCHIVE_START" -v sec="$AGY_ARCHIVE_SECTION" '
+      done { next }
+      { sub(/\r$/, "") }
+      $0 == s { done = 1; next }
+      $0 == sec { if (n) for (i = 1; i <= n; i++) print held[i]; n = 1; held[1] = $0; next }
+      n && ($0 == "" || $0 == "<details>" || /^<summary>.*<\/summary>$/ || /^<sub>[0-9]+ earlier round\(s\) dropped/) {
+        held[++n] = $0; next
+      }
+      n { for (i = 1; i <= n; i++) print held[i]; n = 0 }
+      { print }
+      END { if (!done) for (i = 1; i <= n; i++) print held[i] }' \
     | grep -v -F -x "$marker" || true
 }
 

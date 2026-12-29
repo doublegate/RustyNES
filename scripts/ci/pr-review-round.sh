@@ -7,59 +7,83 @@
 #
 # The reviewer edits one comment in place, so "a review exists" is not enough: this
 # waits for a body that names the head commit. The rounds before it are folded into the
-# same comment and are cut off here. Exits 1 if no review of the head arrived in time.
+# same comment and are cut off, by the rule that pr-merge-ready.sh cuts by
+# (`agy_body_head` in ../_agy_comment_body.sh).
+#
+# Exit 0: the round is printed. 1: no review of the head arrived in time. 2: a wrong
+# argument, or GitHub does not answer, which is not "no review yet". 3: the head has no
+# difference to the base, so the reviewer posted no round and there is none to wait for.
 #
 # It prints; it decides nothing. Whether a pull request may be merged is
-# pr-merge-ready.sh's answer.
+# pr-merge-ready.sh's answer. Self-test: review-helpers-selftest.sh.
 set -euo pipefail
 
-pr=${1:?usage: pr-review-round.sh <pr> [owner/repo] [minutes]}
+usage="usage: pr-review-round.sh <pr> [owner/repo] [minutes]"
+pr=${1:?$usage}
 repo=${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 minutes=${3:-25}
-[[ $repo == ?*/?* ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
-[[ $pr =~ ^[0-9]+$ && $minutes =~ ^[0-9]+$ ]] || { echo "the pull request and the minutes are numbers" >&2; exit 2; }
+[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
+[[ $pr =~ ^[1-9][0-9]*$ && $minutes =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
 
-reviews() {
-    gh pr view "$pr" -R "$repo" --json comments \
-        --jq '.comments[] | select(.author.login == "github-actions") | .body
-              | select(startswith("<!-- antigravity-pr-review -->"))'
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/_agy_comment_body.sh
+. "$here/../_agy_comment_body.sh"
+marker='<!-- antigravity-pr-review -->'
+
+# The reviewer's comment, or nothing. If there are ever two, the one it edited last. By the
+# identity it posts as: another bot that quotes the comment carries its marker along.
+review() {
+    gh api "repos/$repo/issues/$pr/comments?per_page=100" --paginate \
+        | jq -rs --arg m "$marker" 'add // [] | [.[]
+              | select(.user.type == "Bot" and .user.login == "github-actions[bot]")
+              | select((.body // "") | startswith($m))] | sort_by(.updated_at) | last | .body // ""'
 }
-# The newest round alone. A finding may quote the archive's sentinel; the real one is a
-# line of its own with the archive's <details> on the next (docs/agents/review-bots.md).
-# It reads to the end of its input: leaving early kills the writer once the archive is
-# longer than a pipe holds, and under pipefail that reads as "no review yet".
-newest_round() {
-    awk '{ sub(/\r$/, "") }
-         done { next }
-         held != "" { if ($0 == "<details>") { held = ""; done = 1; next } print held; held = "" }
-         $0 == "<!-- agy-archive-section -->" { held = $0; next }
-         { print }
-         END { if (held != "") print held }'
+# The newest agy-review status of commit $1, as "state description".
+status() {
+    gh api "repos/$repo/commits/$1/statuses?per_page=100" --paginate \
+        | jq -rs 'add // [] | [.[] | select(.context == "agy-review")] | first
+                  | if . then "\(.state) \(.description // "")" else "" end'
 }
 
 # The head is asked for each time, and it is the printed round that has to name it: a
-# push while this waits must not pass off the round before it as the current one. The
-# first question stands outside the loop: a wrong name or login ends here, not in a wait.
-gh pr view "$pr" -R "$repo" --json headRefOid >/dev/null
+# push while this waits must not pass off the round before it as the current one.
 end=$((SECONDS + minutes * 60))
-until head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid) \
-    && body=$(reviews) && round=$(newest_round <<<"$body") \
-    && grep -qxF "<!-- agy-reviewed-sha: $head -->" <<<"$round"; do
+silent=0
+while :; do
+    if head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid) \
+        && body=$(review) && said=$(status "$head"); then
+        silent=0
+        round=$(agy_body_head "$marker" <<<"$body")
+        [[ $(agy_body_reviewed_sha <<<"$body") != "$head" ]] || break
+        if [[ $said == "success empty diff"* ]]; then
+            echo "the reviewer found an empty diff on $head: there is no round" >&2
+            exit 3
+        fi
+    elif ((++silent == 3)); then
+        # One failed answer in a long wait is ordinary. The first one is a wrong name or login.
+        echo "GitHub did not answer $silent times in a row (above): not the same as no review" >&2
+        exit 2
+    fi
     if ((SECONDS >= end)); then
-        echo "no review of ${head:-the head} after $minutes minutes" >&2
+        echo "no review of ${head:-the head} after $minutes minutes${said:+; its status is: $said}" >&2
         exit 1
     fi
-    sleep 30
+    sleep "${PR_REVIEW_POLL:-30}"
 done
 printf '%s\n' "$round"
 
 echo "--- open threads (id, file, first line) ---"
+# The title is the first bold line, or the first line with any text.
 # shellcheck disable=SC2016 # GraphQL variables, not the shell's
 gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
   query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
         isResolved comments(first: 1) { nodes { databaseId path body } } } } } } }' \
-    --jq '.data.repository.pullRequest.reviewThreads.nodes[]
+    | jq -r '.data.repository.pullRequest.reviewThreads.nodes[]
           | select(.isResolved | not) | .comments.nodes[0] | select(. != null)
-          | "\(.databaseId) \(.path): \([.body | split("\n")[] | select(test("^\\*\\*[^<]"))][0] // "(no title)")"'
+          | [(.body // "") | split("\n")[] | sub("\r$"; "")] as $lines
+          | "\(.databaseId) \(.path): \(
+              [$lines[] | select(test("^\\*\\*[^<]"))][0]
+              // [$lines[] | select(test("[^ \t]") and (test("^ *<") | not))][0]
+              // "(no text)")"'

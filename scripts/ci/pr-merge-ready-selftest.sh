@@ -67,7 +67,10 @@ case "$path" in
   repos/*/issues/*/comments) pages "$STUB_DIR/ic.json" ;;
   repos/*/pulls/*/comments) pages "$STUB_DIR/rc.json" ;;
   repos/*/pulls/*/reviews) pages "$STUB_DIR/rv.json" ;;
-  repos/*/commits/*/status) jq -r "${jqflag:-.}" "$STUB_DIR/status.json" ;;
+  repos/*/collaborators/*/permission)
+    p="$(jq -r --arg who "${path#*/collaborators/}" '.[$who | sub("/permission$"; "")] // ""' "$STUB_DIR/access.json")"
+    [ -n "$p" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    jq -n --arg p "$p" '{permission: $p}' | jq -r "${jqflag:-.}" ;;
   repos/*/commits/*/statuses) pages "$STUB_DIR/history.json" ;;
   repos/*/commits/*/pulls) pages "$STUB_DIR/shared.json" ;;
   repos/*/commits/*) jq -r "${jqflag:-.}" "$STUB_DIR/commit.json" ;;
@@ -107,14 +110,16 @@ reset_fixtures() {
   jq -n '[{id: 1, user: {login: "coderabbitai[bot]", type: "Bot"}, author_association: "NONE",
            body: "Actionable comments posted: 0\n\n<details><summary>Minor comments (1)</summary></details>",
            submitted_at: "2026-12-12T09:30:00Z", html_url: "https://example.invalid/review/1"}]' > "$STUB_DIR/rv.json"
-  jq -n '{statuses: [{context: "agy-review", state: "success", description: "reviewed, no blocking issues"}]}' \
-    > "$STUB_DIR/status.json"
+  # Who may do what, by login; anyone else is a 404.
+  jq -n '{doublegate: "admin", triager: "triage"}' > "$STUB_DIR/access.json"
   jq -n '{commit: {committer: {date: "2026-12-12T09:50:00Z"}}}' > "$STUB_DIR/commit.json"
   # The PRs that hold the head commit (this one and a stacked one, whose own head is another
   # commit), and every status that commit was given.
   jq -n --arg h "$HEAD_SHA" --arg o "$OTHER_SHA" '[{number: 7, head: {sha: $h}}, {number: 8, head: {sha: $o}}]' \
     > "$STUB_DIR/shared.json"
-  jq -n '[{context: "agy-review", state: "success"}, {context: "agy-review", state: "pending"}]' > "$STUB_DIR/history.json"
+  # Newest first, as GitHub lists them.
+  jq -n '[{context: "agy-review", state: "success", description: "reviewed, no blocking issues", created_at: "2026-12-12T10:00:01Z"},
+          {context: "agy-review", state: "pending", description: "running", created_at: "2026-12-12T09:51:00Z"}]' > "$STUB_DIR/history.json"
   jq -n '[{isResolved: true, path: "src/a.rs", comments: {nodes: [{author: {login: "coderabbitai"}, url: "u1"}]}}]' \
     > "$STUB_DIR/threads.json"
 }
@@ -176,7 +181,7 @@ check "the agy round (page 1) and its answer (page 2) are both read" \
 
 # --- 1. agy-review -----------------------------------------------------------------------------------
 reset_fixtures
-fx status.json '.statuses[0].state = "failure" | .statuses[0].description = "2 blocking issues"'
+fx history.json '.[0].state = "failure" | .[0].description = "2 blocking issues"'
 run 7
 check "an agy-review failure status fails" '[ "$RC" = 1 ] && has "FAIL: agy-review is failure on" && has "NOT merge-ready: 1 check(s) failed"'
 
@@ -197,9 +202,15 @@ check "a success status with no review comment on the PR fails" \
 # one turns the other green too, whatever the other's round found.
 BLOCKING_ROUND=$'### Blocking issues\n\n- `a.rs:1`: this loses a save.\n\n### Suggestions\n\nNone.'
 CLEAN_ROUND=$'### Blocking issues\n\nNone found.\n\n### Suggestions\n\nNone.'
-own_ack() { # $1 the comment's first line, $2 created_at, $3 association
-  fx ic.json --arg b "$1" --arg at "$2" --arg as "$3" \
-    '. + [{user: {login: "doublegate", type: "User"}, author_association: $as, body: $b, created_at: $at, updated_at: $at}]'
+# The reviewer answers an ack it accepts in a comment of its own, a few seconds later.
+own_ack() { # $1 the comment's first line, $2 created_at, $3 association, $4 login, $5 "refused"
+  fx ic.json --arg b "$1" --arg at "$2" --arg as "$3" --arg who "${4:-doublegate}" \
+    '. + [{user: {login: $who, type: "User"}, author_association: $as, body: $b, created_at: $at, updated_at: $at}]'
+  local reply="Acknowledged: \`agy-review\` is now \`success\` on \`$HEAD_SHA\` (by \`${4:-doublegate}\`)."
+  [ "${5:-}" != refused ] || reply="Not acknowledged: a review of \`$HEAD_SHA\` is still running."
+  fx ic.json --arg b "$reply" --arg at "${2%Z}" \
+    '. + [{user: {login: "github-actions[bot]", type: "Bot"}, author_association: "NONE", body: $b,
+           created_at: ($at + "Z" | fromdate + 5 | todate), updated_at: ($at + "Z" | fromdate + 5 | todate)}]'
 }
 blocked_round() { reset_fixtures; fx ic.json --arg b "$(agy_body "$HEAD_SHA" "$BLOCKING_ROUND")" '.[1].body = $b'; }
 
@@ -225,6 +236,23 @@ check "an /agy-ack without a reason does not" '[ "$RC" = 1 ] && has "lists block
 blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" CONTRIBUTOR
 run 7
 check "an /agy-ack by someone who is not a maintainer does not" '[ "$RC" = 1 ] && has "lists blocking issues"'
+# GitHub calls a user with the Triage role a COLLABORATOR; the reviewer refuses such an ack.
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" COLLABORATOR triager
+run 7
+check "an /agy-ack by a collaborator without write access does not" '[ "$RC" = 1 ] && has "without write access"'
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" COLLABORATOR stranger
+run 7
+check "nor one by someone GitHub knows no access of" '[ "$RC" = 1 ] && has "without write access"'
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" OWNER doublegate refused
+run 7
+check "an /agy-ack the reviewer did not accept does not" '[ "$RC" = 1 ] && has "the reviewer has not accepted"'
+own_ack "/agy-ack ${HEAD_SHA:0:12} again" "2026-12-12T10:30:00Z" OWNER
+run 7
+check "a later one that it accepted does" '[ "$RC" = 0 ] && ! has FAIL'
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" OWNER
+printf 'collaborators/' > "$STUB_DIR/fail_path"
+run 7
+check "an access lookup that fails is an API failure" '[ "$RC" = 2 ] && has "an API failure is never read as ready"'
 
 reset_fixtures
 fx ic.json --arg b "$(agy_body "$HEAD_SHA" "$CLEAN_ROUND"$'\n\n### Blocking issues\n\nNone found.')" '.[1].body = $b'
@@ -237,17 +265,17 @@ shared_head() { reset_fixtures; fx shared.json --arg h "$HEAD_SHA" '.[1].head.sh
 shared_head
 run 7
 check "a head shared with another PR passes while no review of it ever failed" '[ "$RC" = 0 ] && ! has FAIL'
-shared_head; fx history.json '. + [{context: "agy-review", state: "failure"}]'
+shared_head; fx history.json '. + [{context: "agy-review", state: "failure", created_at: "2026-12-12T09:40:00Z"}]'
 run 7
 check "a shared head whose review once failed fails" \
   '[ "$RC" = 1 ] && has "FAIL: PR #8 has the same head" && has "NOT merge-ready: 1 check(s) failed"'
 own_ack "/agy-ack ${HEAD_SHA:0:12} read, both are clean" "2026-12-12T10:20:00Z" OWNER
 run 7
 check "an /agy-ack on this PR settles a shared head" '[ "$RC" = 0 ] && ! has FAIL'
-shared_head; fx history.json '. + [{context: "other", state: "failure"}]'
+shared_head; fx history.json '. + [{context: "other", state: "failure", created_at: "2026-12-12T09:40:00Z"}]'
 run 7
 check "another context's failure on a shared head says nothing about the review" '[ "$RC" = 0 ]'
-reset_fixtures; fx history.json '. + [{context: "agy-review", state: "failure"}]'
+reset_fixtures; fx history.json '. + [{context: "agy-review", state: "failure", created_at: "2026-12-12T09:40:00Z"}]'
 run 7
 check "a head of this PR alone may have failed before (a re-run settled it)" '[ "$RC" = 0 ]'
 
@@ -255,12 +283,12 @@ check "a head of this PR alone may have failed before (a re-run settled it)" '[ 
 # nothing to merge, so the PR is refused, and the message says which case it is.
 reset_fixtures
 fx ic.json 'map(select(.user.type != "Bot"))'
-fx status.json '.statuses[0].description = "empty diff; nothing to review"'
+fx history.json '.[0].description = "empty diff; nothing to review"'
 run 7
 check "a PR with an empty diff is refused, and told so" '[ "$RC" = 1 ] && has "the reviewer found an empty diff"'
 
 # --- 1, continued: no agy-review status at all -------------------------------------------------------
-no_status() { reset_fixtures; echo '{"statuses": []}' > "$STUB_DIR/status.json"; }
+no_status() { reset_fixtures; echo '[]' > "$STUB_DIR/history.json"; }
 no_status; fx ic.json 'map(select(.user.type != "Bot"))'
 run 7
 check "no status and no review comment fails" '[ "$RC" = 1 ] && has "FAIL: no agy-review status on" && has "and no Antigravity review comment on the PR"'
@@ -332,6 +360,19 @@ fx pr.json '.state = "MERGED" | .mergedAt = "2026-12-12T10:02:00Z"'
 run 7
 check "a merged PR: a reply after the merge did not inform it" \
   '[ "$RC" = 1 ] && has "note: PR #7 is MERGED" && has "has no maintainer-side reply after it"'
+
+# A merged PR is judged at its merge: what was posted later did not inform it.
+merged() { reset_fixtures; fx pr.json '.state = "MERGED" | .mergedAt = "2026-12-12T10:06:00Z"'; }
+merged; fx pr.json '.statusCheckRollup[0].completedAt = "2026-12-12T10:05:30Z"'
+run 7
+check "a merged PR that was ready reads as ready" '[ "$RC" = 0 ] && ! has FAIL'
+merged; fx history.json '[{context: "agy-review", state: "success", description: "late", created_at: "2026-12-12T11:00:00Z"},
+  {context: "agy-review", state: "failure", description: "1 blocking issue", created_at: "2026-12-12T10:00:01Z"}]'
+run 7
+check "a review status set after the merge does not count" '[ "$RC" = 1 ] && has "FAIL: agy-review is failure on"'
+merged; fx pr.json '.statusCheckRollup[0].completedAt = "2026-12-12T10:30:00Z"'
+run 7
+check "a check that finished after the merge does not count" '[ "$RC" = 1 ] && has "is NOT FINISHED BEFORE THE MERGE"'
 
 # --- 3. unresolved review threads ----------------------------------------------------------------------
 reset_fixtures

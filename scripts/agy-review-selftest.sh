@@ -1514,7 +1514,10 @@ check "sha marker: an archived-only marker is not read as the newest round's" ""
 check "sha marker: the header reader drains a large piped body (no SIGPIPE under pipefail)" "$sha_a 0" \
   "$(set +e; set -o pipefail; n="$(printf '%s\n%s\n' "$body_a" "$big_tail" | agy_body_reviewed_sha)"; echo "$n $?")"
 check "the newest-round reader drains a large piped archive (no SIGPIPE under pipefail)" "NEW 0" \
-  "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$big_tail" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
+  "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$big_tail" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
+check "a section sentinel quoted in a finding does not end the round" "a $AGY_ARCHIVE_SECTION <details> b" \
+  "$(printf '%s\na\n%s\n<details>\nb\n%s\n<sub>2 earlier round(s) dropped</sub>\n\n<details>\n<summary>x</summary>\n\n%s\nOLD\n' \
+       "$MARKER" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" | agy_body_head "$MARKER" | paste -sd' ' -)"
 check "the newest round of a CRLF body stops at its archive" "1" \
   "$(sed 's/$/\r/' <<< "$body_b" | agy_body_head "$MARKER" | grep -c 'agy-reviewed-sha')"
 check "the newest round of a CRLF body reads as the same body with LF" "$(agy_body_head "$MARKER" <<< "$body_b")" \
