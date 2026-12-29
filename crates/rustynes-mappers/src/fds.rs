@@ -779,7 +779,7 @@ impl FdsDisk {
 ///   with `\x01*NINTENDO-HVC*` (the disk-info block).
 ///
 /// A QD-style side of 65536 bytes "contains CRCs, but no gaps" (`FDS_disk_format`), two
-/// bytes after each block, which are taken out ([`qd_side`]).
+/// bytes after each block, which are taken out (`qd_side`).
 ///
 /// # Errors
 ///
