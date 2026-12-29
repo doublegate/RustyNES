@@ -178,7 +178,7 @@ directory. It keeps everything in the browser's own storage for the site:
   second. From v3.8.0 the stored save is left alone during those; after a
   movie, load the game again (or, from v3.8.2, use Power Cycle) to go on
   saving (the status bar says so). This
-  was tried in Chromium only.
+  is tested in Chromium and Firefox, not in Safari.
 - Where `IndexedDB` is unavailable (some private-browsing modes), both fall
   back to `localStorage`.
 
