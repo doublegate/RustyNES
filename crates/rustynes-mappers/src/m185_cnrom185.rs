@@ -52,6 +52,7 @@
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
+use crate::mmc3_boards::mirror_bank;
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
 
@@ -170,7 +171,7 @@ impl CnRom185 {
     fn chr_byte(&self, addr: u16) -> u8 {
         if self.chr_visible() {
             let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-            let bank = (self.chr_bank as usize) % count;
+            let bank = mirror_bank(self.chr_bank.into(), count);
             self.chr_rom[bank * CHR_BANK_8K + addr as usize]
         } else {
             CHR_DISABLED_VALUE
@@ -215,7 +216,7 @@ impl Mapper for CnRom185 {
             self.chr_reg_raw = effective;
             self.chr_enabled = self.chr_enable_for(effective);
             let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-            let mask = u8::try_from((count - 1) | 0x03).unwrap_or(u8::MAX);
+            let mask = u8::try_from((count.next_power_of_two() - 1) | 0x03).unwrap_or(u8::MAX);
             self.chr_bank = effective & mask;
         }
     }

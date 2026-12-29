@@ -342,6 +342,9 @@ pub struct Cartridge {
     pub epsm: bool,
     /// Requested PRG-RAM size in bytes.
     pub prg_ram_size: u32,
+    /// How much of [`Self::prg_ram_size`] the header says keeps its contents (NES 2.0 byte
+    /// 10's high nibble; 0 for iNES 1.0, which has no such field). v3.8.3.
+    pub prg_nvram_size: u32,
     /// Requested CHR-RAM size in bytes (0 if the cart ships with CHR-ROM only).
     pub chr_ram_size: u32,
     /// True if the cartridge has non-volatile save data: battery-backed
@@ -383,6 +386,7 @@ impl Cartridge {
             vs_dual_system: false,
             epsm: false,
             prg_ram_size,
+            prg_nvram_size: 0,
             chr_ram_size,
             has_battery: false,
             has_trainer: false,

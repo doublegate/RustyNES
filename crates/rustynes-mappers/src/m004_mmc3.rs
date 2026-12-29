@@ -74,6 +74,7 @@
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
+use crate::mmc3_boards::mirror_bank;
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
 
@@ -547,17 +548,18 @@ impl Mmc3 {
     /// mode. Called on every write that changes them, at construction and
     /// from `load_state`, so `prg_offset` is a table lookup.
     ///
-    /// R6 / R7 are MASKED to the image (`& last`, the address lines the
-    /// board wires), never reduced modulo the bank count: the two differ for
-    /// a non-power-of-two image (`bank_numbers_are_masked_not_reduced_modulo`).
+    /// R6 / R7 go through the address lines the board wires, and an image between two
+    /// powers of two is several chips behind them ([`mirror_bank`]; until v3.8.3 it was
+    /// `& last`, with which some of its banks had no number). Never the bank count's
+    /// modulo (`bank_numbers_are_masked_not_reduced_modulo`).
     /// Every offset is in range because the constructor requires a non-empty
     /// multiple of 8 KiB, so `prg_rom` needs no `% len` at the read.
     fn update_prg_offsets(&mut self) {
         let total_banks = self.prg_rom.len() / PRG_BANK_8K;
         let last = total_banks.saturating_sub(1);
         let second_last = total_banks.saturating_sub(2);
-        let r6 = (self.regs[6] as usize) & last;
-        let r7 = (self.regs[7] as usize) & last;
+        let r6 = mirror_bank(self.regs[6].into(), total_banks);
+        let r7 = mirror_bank(self.regs[7].into(), total_banks);
         self.prg_offsets[0] = (if !self.prg_mode { r6 } else { second_last }) * PRG_BANK_8K;
         self.prg_offsets[1] = r7 * PRG_BANK_8K;
         self.prg_offsets[2] = (if !self.prg_mode { second_last } else { r6 }) * PRG_BANK_8K;
@@ -619,14 +621,13 @@ impl Mmc3 {
     }
 
     /// Rebuild the eight 1 KiB CHR slot offsets from R0-R5 and the CHR mode
-    /// (layout in [`Self::chr_bank_1k_for_slot`]). Masked like the PRG table:
-    /// `& (banks - 1)`, not `%`. CHR is a non-zero multiple of 1 KiB (CHR-RAM
+    /// (layout in [`Self::chr_bank_1k_for_slot`]), as the PRG table is. CHR is a non-zero multiple of 1 KiB (CHR-RAM
     /// is 8 KiB), so every offset is in range.
     fn update_chr_offsets(&mut self) {
-        let mask = (self.chr.len() / CHR_BANK_1K).saturating_sub(1);
+        let banks = self.chr.len() / CHR_BANK_1K;
         for slot in 0..8 {
             let bank_1k = self.chr_bank_1k_for_slot(slot);
-            self.chr_offsets[slot] = (bank_1k & mask) * CHR_BANK_1K;
+            self.chr_offsets[slot] = mirror_bank(bank_1k, banks) * CHR_BANK_1K;
         }
     }
 
@@ -1084,7 +1085,9 @@ impl Mapper for Mmc3 {
             0x4020..=0x5FFF => true,
             0x6000..=0x6FFF if self.variant == Mmc3Variant::Mmc6 => true,
             0x7000..=0x7FFF if self.variant == Mmc3Variant::Mmc6 => self.mmc6_window_open(),
-            0x6000..=0x7FFF => self.prg_ram.is_empty(),
+            // "Disabling PRG RAM through bit 7 causes reads from the PRG RAM region to
+            // return open bus" (v3.8.3; it read 0).
+            0x6000..=0x7FFF => self.prg_ram.is_empty() || !self.prg_ram_enabled,
             _ => false,
         }
     }
@@ -1511,11 +1514,10 @@ mod tests {
         .unwrap()
     }
 
-    /// Bank numbers are MASKED to the image (`& (banks - 1)`, the address
-    /// lines a board actually wires), not reduced modulo the bank count. The
-    /// two agree for power-of-two images; for three 8 KiB PRG banks and three
-    /// 1 KiB CHR banks, register value 3 masks to bank 2 but is bank 0 modulo
-    /// 3. Regression for a v3.2.0 import whose cached offset tables used `%`.
+    /// Bank numbers go through the address lines a board actually wires, not
+    /// modulo the bank count. The two agree for power-of-two images; for three
+    /// 8 KiB PRG banks and three 1 KiB CHR banks, register value 3 mirrors to
+    /// bank 2 but is bank 0 modulo 3. Regression for a v3.2.0 import whose cached offset tables used `%`.
     /// The tables must also follow a restored state, including when
     /// `load_state` fails after the registers were already written.
     #[test]

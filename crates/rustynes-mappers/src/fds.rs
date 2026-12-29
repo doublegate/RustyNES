@@ -115,8 +115,8 @@ pub const FDS_SIDE_LEN: usize = 65500;
 /// How the disk-info block of a side opens: its block code and the signature.
 const SIDE_SIGNATURE: &[u8] = b"\x01*NINTENDO-HVC*";
 
-/// QD-file side length (65536). Detected so QD images degrade gracefully to the
-/// 65500-byte read window rather than mis-parsing.
+/// QD-file side length (65536), with a CRC after each block ([`qd_side`]) or
+/// else cut to the 65500-byte read window.
 const QD_SIDE_LEN: usize = 65536;
 
 /// fwNES optional header length.
@@ -778,8 +778,8 @@ impl FdsDisk {
 /// - The headerless raw form: 1+ concatenated sides, the first of which opens
 ///   with `\x01*NINTENDO-HVC*` (the disk-info block).
 ///
-/// QD-style 65536-byte sides are accepted and truncated to the 65500-byte read
-/// window (Stage 1 does not consume CRC/gap bytes).
+/// A QD-style side of 65536 bytes "contains CRCs, but no gaps" (`FDS_disk_format`), two
+/// bytes after each block, which are taken out ([`qd_side`]).
 ///
 /// # Errors
 ///
@@ -801,6 +801,30 @@ pub fn parse_fds(bytes: &[u8]) -> Result<FdsDisk, RomError> {
     }
 
     Err(RomError::BadMagic)
+}
+
+/// The blocks of a QD side without the CRC after each, as a `.fds` side has them. `None`
+/// if the first block's is not one: 65536 bytes a side, but laid out as a `.fds` side, whose
+/// first 65500 are taken.
+///
+/// Until v3.8.3 they were always taken, and a reader found one block and then no more.
+fn qd_side(qd: &[u8]) -> Option<Box<[u8]>> {
+    let mut side = Vec::with_capacity(FDS_SIDE_LEN);
+    let mut pos = 0;
+    let mut pending_file_size = None;
+    while let Some(len) = fds_block_len(&qd[pos..], &mut pending_file_size) {
+        let Some(block) = qd.get(pos..pos + len) else {
+            break;
+        };
+        let crc = qd.get(pos + len..pos + len + 2);
+        if pos == 0 && crc != Some(&fds_block_crc(WIRE_START_MARK, block).to_le_bytes()[..]) {
+            return None;
+        }
+        side.extend_from_slice(block);
+        pos += len + 2;
+    }
+    side.resize(FDS_SIDE_LEN, 0);
+    Some(side.into_boxed_slice())
 }
 
 /// Split the side region into fixed-size sides.
@@ -847,6 +871,12 @@ fn parse_sides(body: &[u8], declared: u8, has_header: bool) -> Result<FdsDisk, R
     let mut sides = Vec::with_capacity(side_count);
     for i in 0..side_count {
         let start = i * stride;
+        if stride == QD_SIDE_LEN
+            && let Some(side) = qd_side(&body[start..start + QD_SIDE_LEN])
+        {
+            sides.push(side);
+            continue;
+        }
         let mut side = vec![0u8; FDS_SIDE_LEN].into_boxed_slice();
         let end = (start + FDS_SIDE_LEN).min(body.len());
         let copy_len = end.saturating_sub(start);

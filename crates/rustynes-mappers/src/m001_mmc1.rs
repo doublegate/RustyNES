@@ -383,6 +383,14 @@ impl Mmc1 {
         }
     }
 
+    /// A board without work RAM (v3.8.3): an NES 2.0 header that states none, and no
+    /// battery. It was given 8 KiB.
+    #[must_use]
+    pub fn without_prg_ram(mut self) -> Self {
+        self.prg_ram = Box::new([]);
+        self
+    }
+
     /// Is the `$6000-$7FFF` PRG-RAM window currently disabled?
     ///
     /// A2 (v2.2.3). MMC1 has **two** software write-protect layers and `RustyNES`
@@ -670,6 +678,12 @@ impl Mapper for Mmc1 {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let expected = 7 + self.prg_ram.len() + self.vram.len() + need_chr + 1;
+        // A board without RAM had 8 KiB in a state from before v3.8.3.
+        if self.prg_ram.is_empty() && data.len() == expected + PRG_RAM_DEFAULT {
+            let mut without = data[..7].to_vec();
+            without.extend_from_slice(&data[7 + PRG_RAM_DEFAULT..]);
+            return self.load_state(&without);
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,

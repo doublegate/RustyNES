@@ -556,6 +556,35 @@ its rule, and by
 `fds_4030d1_addr_with_real_bios`, which asserts that TakuikaNinja's probe
 prints real PRG-RAM return addresses instead of `XXXX`.
 
+## Rules of the boards' pages, epoch 16 (v3.8.3)
+
+Each has a test in `crates/rustynes-mappers/tests/board_rules_v3_8_3.rs`.
+
+- **Images between two powers of two.** The bank numbers of the MMC3, UxROM, CNROM and
+  mapper 185 go through address lines, behind which such an image is several chips
+  (`mirror_bank`). With `& (banks - 1)` some of its banks had no number: of 20 banks,
+  4 to 15.
+- **The VRC6's `$B003`** is followed whole: the three pattern layouts, the nametable
+  registers and A10 rules of its 16 values, nametables from CHR-ROM, and bit 7, without
+  which nothing drives `$6000-$7FFF`. The three licensed games use mode 0 alone, and
+  enable the RAM they have. How the register starts is not documented: here mode 0, the
+  header's mirroring, no RAM.
+- **The Namco 163's `$F800`** protects its work RAM: writable only while the upper nybble
+  is 4, less the 2 KiB windows whose bit in the lower one is set. It starts writable, by
+  assumption. The same byte is the sound RAM's address.
+- **The MMC3's `$A001` bit 7** clear, a read of `$6000-$7FFF` is open bus and not 0.
+- **No RAM means none.** An NES 2.0 header that states no PRG-RAM and has no battery bit
+  builds an MMC1 or VRC4 without any. A header the game database promotes to NES 2.0
+  states what iNES 1.0 implied, so no game loses its RAM by it.
+- **CHR-RAM of mappers 176 and 268** is behind the bank registers, all of it (256 KiB, or
+  what an NES 2.0 header states). Only its first 8 KiB could be reached.
+- **UNIF:** `MIRR` 3 is one screen, not four; the multicarts of mappers 12, 37, 45, 47,
+  114, 121, 182, 197 and 215 are not given RAM where they have a register or nothing;
+  `TKSROM` is mapper 118, and `NINA-001` and `-002` submapper 1 of mapper 34.
+- **Not decided:** which of the two 8 KiB chips of an MMC1 SOROM or SZROM board has the
+  battery. No page in reach says, so both are kept, as before, and none is lost
+  (`T-MMC1-SOROM-NVRAM-BANK`).
+
 ## Mapper coverage matrix (Phase 4 status)
 
 Sorted by number of commercial titles using each mapper.
@@ -564,11 +593,11 @@ Sorted by number of commercial titles using each mapper.
 |------|-----------|------|-------|-------|-----|--------|-------|
 | 0 | — | NROM | 1 | — | — | landed (Phase 1) | 247 titles. Trivial; no banking. |
 | 1 | 1-5 | MMC1 (SUROM, SXROM, etc.) | 2 | — | — | landed (Phase 2) | Serial 5-write protocol; consecutive-write bug. On boards with at most 8 KiB of CHR (v2.7.2, from `nesdev_wiki/MMC1.xhtml`), the CHR bank register's bit 4 selects the 256 KiB PRG half for the whole window, fixed bank included (SUROM / SXROM), and bits 3-2 select the 8 KiB PRG-RAM bank (SOROM: bit 3; SXROM: bit 3 = A14, bit 2 = A13). In 4 KiB CHR mode the driving register is the one the last CHR fetch selected. SNROM's bit-4 RAM enable applies only to <= 256 KiB PRG with <= 8 KiB RAM. holy_mapperel `M1_P512K_CR8K_S8K` / `_S32K` pass `0000`. SZROM is not modelled. |
-| 2 | 0-2 | UxROM | 2 | — | — | landed (Phase 2) | UNROM, UOROM, etc. CHR-RAM only. |
-| 3 | 0-2 | CNROM | 2 | — | — | landed (Phase 2) | Bus conflict required. |
+| 2 | 0-2 | UxROM | 2 | — | — | landed (Phase 2) | UNROM, UOROM, etc. CHR-RAM only. Bus conflicts with submapper 2 (v3.8.3). |
+| 3 | 0-2 | CNROM | 2 | — | — | landed (Phase 2) | Bus conflicts, unless submapper 1 says there are none (v3.8.3). |
 | 4 | 0-4 | MMC3 (and MMC6, sub 1) | 4 | — | A12 | landed (Phase 4 / S1) | Sharp vs NEC IRQ revision; default Sharp. v3.1.0: `Nes::set_mmc3_revision_override` selects the alternate (NEC) revision for any mapper-4 ROM, and its `$C001` reload to 0 now asserts as documented, so `mmc3_test_2/6-MMC3_alt` passes under it. The IRQ line is raised at the first per-cycle hook after the A12 rise (v2.9.9, pitfall 2). `mmc3_test/5-MMC3` and `mmc3_test_2/5-MMC3` pass; both `4-scanline_timing` ROMs pass all 13 sub-tests since T-MMC3-BG-A12, a PPU change (`docs/ppu-2c02.md` pitfall 4); they failed at sub-test 9 from v2.9.9. **The `$C001` double write (v3.7.4, AO-3), BestEffort (MD-8):** a `$C001` write exactly one counter clock after an ordinary `$C001` write (the clock that performed its reload) takes no reload request and ORs the counter with `$80` on the Sharp revision and `$FF` on the NEC one (forum t=26832: C001TEST, `$C000=$28`, gives `$A8` on Sharp MMC3B and MMC3C and `$FF` on NEC MMC3B and MMC3C; *Astyanax*, NEC, misses its status-bar IRQ at every level intro). Zero or two-plus clocks between the writes is an ordinary reload, and so is a write one clock after a quirked write (`$C001`, clock, `$C001`, clock, `$C001` quirks once; unmeasured, chosen in review of #713). Untested chips, not modelled: the **Sharp MMC3A** (ORs `$80`, but no IRQ on an automatic reload to 0), the **NEC MMC3C** beyond C001TEST, and the **MMC6B** (never measured; MMC6 follows the selected revision); the NEC MMC3A measured `$F8` (OR `$F0` or `$F8`) and is modelled as `$FF`. The `mmc3_test`, `mmc3_test_2` and `mmc3_irq_tests` ROMs give the same status and frames under both revisions with and without the quirk. |
 | 5 | — | MMC5 | 4 | yes (landed) | scanline + PCM | v0+v1 landed (Phase 4 / S4) | Banking + scanline IRQ + ExRAM modes 10/11 + multiplier (v0). Fill mode (`$5106`/`$5107`), dual sprite/BG CHR registers used for sprite tile fetches, ExGrafix per-tile attribute + CHR override (mode 01) (v1). Vertical split-screen (`$5200-$5202`) via `bg_split_state` (Castlevania III J status bar) and the MMC5 audio extension (two pulse + raw PCM, `$5000-$5015`, behind the default-on `mapper-audio` feature) landed. Audio frame clock (v3.7.4, AO-1): the envelope and length counter both tick on the chip's own M2/7424 divider (about 241 Hz, from die images; phase 0 at power-on, MD-9; a console RESET leaves it running), never on the 2A03 frame sequencer, so the length runs twice as fast as the APU's and ignores `$4017`; save-state v8 carries the divider and still loads v7 (v9, v3.7.4 wave 5, adds the MMC5A timer). Optional MMC5A revision (v3.7.4, AO-12; default the letterless MMC5): `$5010` bit 0 and the `$5209` / `$520A` timer, see "v3.7.4 wave 5". PCM (v3.7.4, AO-2): `$5011` is 8 bits; a `$00` DAC input leaves the DAC and trips the PCM IRQ, any other clears it; read mode feeds the DAC from CPU reads of `$8000-$BFFF` instead of silencing it; `$5010` reads bit 7 = trip AND enable and acknowledges; the PCM IRQ shares the cartridge /IRQ line with the scanline IRQ and its trip is in the v8 tail. Read mode is probed against HeeminTV's `mmc5_pcmread_test` by `crates/rustynes-test-harness/tests/mmc5_pcmread.rs` (local only: the ROM states no licence and stays gitignored, so the test skips without it): every DAC change follows the sample, the trip rises at each `$00`, and playback restarts after the program's rewind. PRG-RAM banking (v2.7.2, `nesdev_wiki/MMC5.xhtml` §"PRG-RAM configurations"): `$5113` and RAM-mode `$5114-$5116` page the RAM by the bank value's low three bits over the wiki's 64 KiB "compatible superset for all games", because PRG-RAM sizes in headers are unreliable (*L'Empereur*'s NES 2.0 dump under-declares its ETROM board); a 16 KiB window takes A13 from the CPU. `sram()` is the battery-backed part of the header's declared RAM: all of it, except ETROM's 16 KiB, where only the first chip is saved. |
-| 7 | 0-2 | AxROM | 2 | — | — | landed (Phase 2) | Single-screen mirroring control. |
+| 7 | 0-2 | AxROM | 2 | — | — | landed (Phase 2) | Single-screen mirroring control. Bus conflicts with submapper 2 (v3.8.3). |
 | 9 | — | MMC2 | 4 | — | — | landed (Phase 4 / S2) | Punch-Out; latched CHR per fetch ($FD/$FE). |
 | 10 | — | MMC4 | 4 | — | — | landed (Phase 4 / S2) | Like MMC2 with full PRG banking. |
 | 11 | — | Color Dreams | 4 | — | — | landed (Phase 4 / S2) | Unlicensed; bus conflict. |
@@ -2353,8 +2382,9 @@ speed of 16,639 us is played as itself now: 0.5 cycles a call from the frame. Bo
 interrupts could enter a long PLAY a second time. All tunes ran on the NTSC console,
 so a PAL tune was 7.6 % (1.3 semitones) sharp, and a dual one was started as PAL.
 
-**Save states** (v3 of the section) hold the play phase, every expansion chip and an
-FDS tune's RAM. Before, a load rebuilt the chips silent and started the play period
+**Save states** (v4 of the section since v3.8.3, with the NSF2 device; v3 loads, and an
+NSF2 tune in one plays on without its features until the next song) hold the play
+phase, every expansion chip and an FDS tune's RAM. Before, a load rebuilt the chips silent and started the play period
 over, so a state, a rewind step and each run-ahead frame lost them: with run-ahead on, a
 chip was silent and PLAY was never called at a rate below the frame's. A v1 or v2 state
 still loads, with the driver it was made with, which then runs until the next song.

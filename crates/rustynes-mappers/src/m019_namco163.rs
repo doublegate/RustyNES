@@ -62,7 +62,9 @@ const NAMETABLE_SIZE: usize = 0x0400;
 /// found on the Konami VRC boards). **v4** (v2.9.2) appends that CHR-RAM
 /// after the v3 tail. Since v2.9.8 (ADR 0042) `load_state` reads v4 only; a
 /// v1-v3 blob, which it used to load with the CHR-RAM untouched, is refused.
-const N163_SECTION_VERSION: u8 = 4;
+///
+/// **v5** (v3.8.3) ends with the last write to `$F800`, which says what RAM can be written.
+const N163_SECTION_VERSION: u8 = 5;
 
 /// Linear scale applied to the channel-count-averaged Namco 163 output (see
 /// [`Namco163::mix_audio`] via the audio struct's `mix`).
@@ -484,6 +486,10 @@ impl Namco163Audio {
     }
 }
 
+/// `$F800` with every window writable, where the board starts: no page says how it does, and
+/// a program that never writes there has its RAM.
+const RAM_WRITABLE: u8 = 0x40;
+
 /// Namco 163 (Mapper 19).  Banking + CPU-cycle IRQ + (gated behind
 /// `mapper-audio`) 1-8 channel wavetable audio.
 pub struct Namco163 {
@@ -524,6 +530,8 @@ pub struct Namco163 {
     /// round-trippable across builds), but `clock()` / `mix()` are only
     /// driven when the feature is on.
     audio: Namco163Audio,
+    /// The last byte written to `$F800` ([`Self::ram_writable`]).
+    ram_protect: u8,
 }
 
 impl Namco163 {
@@ -555,6 +563,7 @@ impl Namco163 {
             )));
         };
         Ok(Self {
+            ram_protect: RAM_WRITABLE,
             prg_rom,
             chr_rom: chr,
             chr_is_ram,
@@ -624,6 +633,14 @@ impl Namco163 {
         self.resolve(self.chr[slot], allowed)
             .map(|page| page * CHR_BANK_1K + usize::from(addr) % CHR_BANK_1K)
             .map_err(|ciram| ciram * NAMETABLE_SIZE + usize::from(addr) % CHR_BANK_1K)
+    }
+
+    /// "The upper nybble must be equal to b0100 to enable writes", and bits 3 to 0 protect
+    /// a 2 KiB window each, `$7800` to `$6000` (`INES_Mapper_019`; v3.8.3, when every write
+    /// had gone through). The byte is also the sound RAM's address, so a game sets it
+    /// again after its music did.
+    const fn ram_writable(&self, addr: u16) -> bool {
+        self.ram_protect & 0xF0 == 0x40 && self.ram_protect >> ((addr >> 11) & 3) & 1 == 0
     }
 
     /// Resolve a nametable access (`$2000-$3EFF`) through `$C000-$DFFF`,
@@ -733,8 +750,10 @@ impl Mapper for Namco163 {
                 self.irq_pending = false;
             }
             0x6000..=0x7FFF => {
-                let off = (addr - 0x6000) as usize % self.prg_ram.len();
-                self.prg_ram[off] = value;
+                if self.ram_writable(addr) {
+                    let off = (addr - 0x6000) as usize % self.prg_ram.len();
+                    self.prg_ram[off] = value;
+                }
             }
             0x8000..=0xBFFF => {
                 let slot = ((addr - 0x8000) >> 11) as usize; // 4 banks: 8000,8800,9000,9800,A000,...
@@ -761,13 +780,13 @@ impl Mapper for Namco163 {
             }
             0xF000..=0xF7FF => self.prg[2] = value & 0x3F,
             // $F800-$FFFF: audio address port (bit 7 = auto-increment,
-            // bits 6-0 = 7-bit internal RAM address).  On real hardware
-            // this register also gates PRG-RAM writes via the upper
-            // nibble (`0100` enables writes), but no commercially-released
-            // Namco 163 cartridge uses that feature in a way that affects
-            // accuracy, so we model only the audio half here.  Decoder
-            // runs regardless of `mapper-audio`.
-            0xF800..=0xFFFF => self.audio.write_addr_port(value),
+            // bits 6-0 = 7-bit internal RAM address), and the write protection
+            // of the work RAM ([`Self::ram_writable`]).  Decoder runs
+            // regardless of `mapper-audio`.
+            0xF800..=0xFFFF => {
+                self.ram_protect = value;
+                self.audio.write_addr_port(value);
+            }
             _ => {}
         }
     }
@@ -962,6 +981,7 @@ impl Mapper for Namco163 {
         if self.chr_is_ram {
             out.extend_from_slice(&self.chr_rom);
         }
+        out.push(self.ram_protect);
         out
     }
 
@@ -978,14 +998,19 @@ impl Mapper for Namco163 {
         // Only the current version is read (v2.9.8, ADR 0042). v1-v3 used to
         // load with the audio, CIRAM-as-CHR and CHR-RAM tails defaulted or
         // left as they were.
-        if version != N163_SECTION_VERSION {
+        if !matches!(version, 4 | N163_SECTION_VERSION) {
             return Err(MapperError::UnsupportedVersion(version));
         }
         // Strict: the core, the audio tail, the two CIRAM-as-CHR bytes and
         // the CHR-RAM, exactly. Each tail's offset depends on every earlier
         // field being present, so neither a short nor a long blob can be read
         // safely.
-        let expected = core_expected + 1 + Namco163Audio::TAIL_LEN + 2 + self.chr_ram_tail_len();
+        let expected = core_expected
+            + 1
+            + Namco163Audio::TAIL_LEN
+            + 2
+            + self.chr_ram_tail_len()
+            + usize::from(version != 4);
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -1028,8 +1053,15 @@ impl Mapper for Namco163 {
         self.ciram_owned = data[cur + 1] != 0;
         // v4 tail (v2.9.2): the cartridge CHR-RAM, exactly sized above.
         if self.chr_is_ram {
-            self.chr_rom.copy_from_slice(&data[cur + 2..]);
+            let chr = &data[cur + 2..][..self.chr_rom.len()];
+            self.chr_rom.copy_from_slice(chr);
         }
+        // A v4 game had written what it wanted until then.
+        self.ram_protect = if version == 4 {
+            RAM_WRITABLE
+        } else {
+            data[expected - 1]
+        };
         Ok(())
     }
 }

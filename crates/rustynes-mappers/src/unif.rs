@@ -112,13 +112,16 @@ pub fn board_to_mapper(board: &str) -> Option<u16> {
 /// The mapper and NES 2.0 submapper a `MAPR` name resolves to, trying the name
 /// as given and then without its vendor prefix (v3.8.0).
 ///
-/// One board in the table needs a submapper: `UNL-8237A` is mapper 215
-/// submapper 1 (`NESdev` `INES_Mapper_215`); every other name gives 0. The
+/// Two kinds of board in the table need a submapper: `UNL-8237A` is mapper 215
+/// submapper 1 (`NESdev` `INES_Mapper_215`), and AVE's NINA-001 and -002 are mapper 34
+/// submapper 1, without which they were built as BNROM (v3.8.3; `INES_Mapper_034`);
+/// every other name gives 0. The
 /// submapper is looked up from [`UnifImage::board`] when the header is built
 /// rather than stored in that struct, whose public fields cannot change before
 /// v4.0.0.
 fn resolve_board(board: &str) -> Option<(u16, u8)> {
-    let find = |name: &str| lookup_board(name).map(|mapper| (mapper, u8::from(name == "8237A")));
+    let submapper = |name: &str| u8::from(matches!(name, "8237A" | "NINA-001" | "NINA-002"));
+    let find = |name: &str| lookup_board(name).map(|mapper| (mapper, submapper(name)));
     // Strip the NUL terminator(s) first, THEN trim — otherwise trailing
     // whitespace hidden behind a `\0` (e.g. "NES-NROM \0") would survive.
     let upper = board.trim_end_matches('\0').trim().to_ascii_uppercase();
@@ -160,9 +163,10 @@ fn lookup_board(b: &str) -> Option<u16> {
         "UNROM-512-8" | "UNROM-512-16" | "UNROM-512-32" => 30,
         "CNROM" => 3,
         "CPROM" => 13,
-        "TLROM" | "TSROM" | "TKROM" | "TKSROM" | "TBROM" | "TFROM" | "TGROM" | "TNROM"
-        | "TVROM" | "TEROM" | "B4" | "HKROM" => 4,
-        "TLSROM" => 118,
+        "TLROM" | "TSROM" | "TKROM" | "TBROM" | "TFROM" | "TGROM" | "TNROM" | "TVROM" | "TEROM"
+        | "B4" | "HKROM" => 4,
+        // The two boards of the mapper: with and without work RAM (`m118_txsrom.rs`).
+        "TLSROM" | "TKSROM" => 118,
         "TQROM" => 119,
         "TR1ROM" => 64,
         "DRROM" => 206,
@@ -386,11 +390,12 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
                 board = Some(String::from_utf8_lossy(&data[..end]).into_owned());
             }
             b"MIRR" => {
-                // 0=H, 1=V, 2=mirror-all (treat as single-screen → H), 3=four
-                // screen, 4=four-screen variant. Map conservatively.
+                // 0 = H, 1 = V, 2 and 3 = all `$2000` or all `$2400`, 4 = four screens,
+                // 5 = the mapper's. An NES 2.0 header has no single screen, so those are
+                // H, as the mapper's is; 3 was taken for four screens until v3.8.3.
                 mirroring = match data.first().copied().unwrap_or(0) {
                     1 => Mirroring::Vertical,
-                    3 | 4 => Mirroring::FourScreen,
+                    4 => Mirroring::FourScreen,
                     _ => Mirroring::Horizontal,
                 };
             }
@@ -515,8 +520,15 @@ pub fn unif_to_ines(img: &UnifImage) -> Result<Vec<u8>, RomError> {
     // so declare 8 KiB save/work RAM (64 << 7) unconditionally, as NVRAM when
     // the board is battery-backed and as volatile PRG-RAM otherwise. Mappers
     // that need none simply leave it unused; mappers that need it (MMC1/3/5
-    // save data + work RAM) would otherwise get zero and fail to save / boot.
-    h[10] = if img.has_battery { 0x70 } else { 0x07 };
+    // save data + work RAM) would otherwise get zero and fail to save / boot. But not
+    // for the MMC3 multicarts that have a register or nothing there: they take a
+    // stated RAM for theirs (`mmc3_board`; v3.8.3).
+    let no_ram = matches!(mapper, 12 | 37 | 45 | 47 | 114 | 121 | 182 | 197 | 215);
+    h[10] = match (img.has_battery, no_ram) {
+        (true, _) => 0x70,
+        (false, true) => 0,
+        (false, false) => 0x07,
+    };
     // byte 11: CHR-RAM size shift (size = 64 << shift). 8 KiB = 64 << 7 when the
     // board ships no CHR-ROM; 0 (no CHR-RAM) when it does.
     h[11] = if chr.is_empty() { 0x07 } else { 0x00 };

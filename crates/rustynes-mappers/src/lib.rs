@@ -423,6 +423,23 @@ fn mmc3_board(
     ))
 }
 
+/// The CHR-RAM an NES 2.0 header states, volatile and not; `None` for iNES 1.0, whose
+/// 8 KiB is only nominal.
+const fn chr_ram_said(h: &Header) -> Option<usize> {
+    let said = h.chr_ram_size.saturating_add(h.chr_nvram_size) as usize;
+    if h.is_nes2 && said != 0 {
+        Some(said)
+    } else {
+        None
+    }
+}
+
+/// Whether an NES 2.0 header says that there is no RAM at `$6000-$7FFF`: none stated, and
+/// no battery, which would have nothing to keep.
+const fn says_no_prg_ram(h: &Header) -> bool {
+    h.is_nes2 && h.prg_ram_window() == 0 && !h.has_battery
+}
+
 /// Build one of the v3.2.0 MMC3 boards (`mmc3_boards_ext.rs`). Work RAM is
 /// taken only from a NES 2.0 header, for the reason given on [`mmc3_board`]:
 /// iNES 1.0 reports a nominal 8 KiB for every image.
@@ -642,6 +659,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // The whole window, volatile + NVRAM, as the field held before the
         // header split them (v2.9.8).
         prg_ram_size: h.prg_ram_window(),
+        prg_nvram_size: h.prg_nvram_size,
         chr_ram_size: h.chr_ram_size,
         has_battery: h.has_battery,
         has_trainer: h.has_trainer,
@@ -673,16 +691,23 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             let mmc1 = Mmc1::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?
                 .with_variant(variant);
+            let mmc1 = if says_no_prg_ram(&h) {
+                mmc1.without_prg_ram()
+            } else {
+                mmc1
+            };
             Box::new(mmc1)
         }
         2 => {
             let uxrom = UxRom::new(prg_rom, chr_rom, h.mirroring)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_bus_conflicts(h.is_nes2 && h.submapper == 2);
             Box::new(uxrom)
         }
         3 => {
             let cnrom = CnRom::new(prg_rom, chr_rom, h.mirroring)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_bus_conflicts(!(h.is_nes2 && h.submapper == 1));
             Box::new(cnrom)
         }
         // v2.9.6: mapper 4 submapper 5 carries the T9552 scrambler
@@ -741,8 +766,9 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Box::new(mmc5)
         }
         7 => {
-            let axrom =
-                AxRom::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            let axrom = AxRom::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_bus_conflicts(h.is_nes2 && h.submapper == 2);
             Box::new(axrom)
         }
         9 => {
@@ -783,6 +809,11 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             } else {
                 let m021_vrc4 = Vrc4::new(prg_rom, chr_rom, h.mapper_id, h.submapper, h.mirroring)
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                let m021_vrc4 = if says_no_prg_ram(&h) {
+                    m021_vrc4.without_wram()
+                } else {
+                    m021_vrc4
+                };
                 Box::new(m021_vrc4.with_wram_control())
             }
         }
@@ -2080,10 +2111,12 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // only, NOT accuracy-gated (`tier.rs`).
         176 => Box::new(
             new_m176(prg_rom, chr_rom, h.mirroring, h.submapper)
+                .map(|m| m.with_chr_ram(chr_ram_said(&h)))
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         268 => Box::new(
             new_m268(prg_rom, chr_rom, h.mirroring)
+                .map(|m| m.with_chr_ram(chr_ram_said(&h)))
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         513 => Box::new(
@@ -2307,6 +2340,20 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         }
         other => return Err(RomError::UnsupportedMapper(other)),
     };
+
+    // A trainer belongs at $7000-$71FF (`docs/cartridge-format.md`). The FFE cards above have been given theirs. Elsewhere it goes into the RAM at
+    // `$6000-$7FFF`, where the board has a whole window of it (v3.8.3; it was skipped).
+    let mut mapper = mapper;
+    if h.has_trainer && !matches!(h.mapper_id, 6 | 8 | 17) {
+        let trainer = &bytes[header::HEADER_LEN..header::HEADER_LEN + header::TRAINER_LEN];
+        if let Some(ram) = mapper
+            .sram_mut()
+            .get_mut(0x1000..0x2000)
+            .and_then(|page| page.get_mut(..header::TRAINER_LEN))
+        {
+            ram.copy_from_slice(trainer);
+        }
+    }
 
     // v2.9.6: on a self-flashable board the flash chip IS the non-volatile
     // save, whatever the header's battery bit says (GTROM headers do not set
