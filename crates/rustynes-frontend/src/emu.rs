@@ -3793,10 +3793,16 @@ impl EmuCore {
         #[cfg(target_arch = "wasm32")]
         let released = self.web_battery.release();
         if released {
+            #[cfg(not(target_arch = "wasm32"))]
             let note = "rustynes: battery saving paused for this session (movie, TAStudio \
                         or netplay); once it has ended, Power Cycle or reload the ROM to resume";
             #[cfg(not(target_arch = "wasm32"))]
             eprintln!("{note}");
+            // A browser's netplay loads the game again by itself when it ends.
+            #[cfg(target_arch = "wasm32")]
+            let note = "rustynes: battery saving paused for this session; it resumes by itself \
+                        after netplay, and after a movie with Power Cycle or when the game is \
+                        loaded again";
             #[cfg(target_arch = "wasm32")]
             crate::wasm_io::log(note);
         }
@@ -3966,7 +3972,10 @@ impl EmuCore {
         if let Some(nes) = self.nes.as_ref() {
             self.web_battery.begin(nes)
         } else {
-            self.web_battery = crate::web_battery::WebBattery::new();
+            // Only the binding ends (v3.8.3). A new state machine here would forget
+            // the last save of the game before the cabinet, which the browser may
+            // not have stored yet.
+            self.web_battery.release();
             None
         }
     }
@@ -3980,7 +3989,7 @@ impl EmuCore {
     pub fn restore_web_battery(
         &mut self,
         sha: [u8; 32],
-        stored: Result<Option<Vec<u8>>, String>,
+        stored: Result<Option<Vec<u8>>, crate::web_store::StoreError>,
     ) -> Option<String> {
         use crate::web_battery::Restored;
         let nes = self.nes.as_mut()?;
@@ -4010,6 +4019,13 @@ impl EmuCore {
         force: bool,
     ) -> Option<crate::web_battery::WebBatteryWrite> {
         self.web_battery.retry(force)
+    }
+
+    /// v3.8.3 — every save of an earlier game that the browser has not stored, at
+    /// once ([`crate::web_battery::WebBattery::retry_all`]).
+    #[cfg(target_arch = "wasm32")]
+    pub fn web_battery_retry_all(&mut self) -> Vec<crate::web_battery::WebBatteryWrite> {
+        self.web_battery.retry_all()
     }
 
     /// v3.8.0 — whether the browser holds the save as it is now
@@ -5266,6 +5282,26 @@ pub(crate) mod tests {
             frame += 1;
         }
         assert_eq!(frame, live.len());
+    }
+
+    /// v3.8.3 — a cartridge's last save is still with the browser when a Vs.
+    /// `DualSystem` cabinet is loaded, and the browser then refuses it. The cabinet
+    /// has no save of its own; that must not make the page forget this one.
+    #[test]
+    fn a_save_that_fails_behind_a_cabinet_is_written_again() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&crate::web_battery::tests::rom(true)).unwrap());
+        let sha = core.begin_web_battery().expect("a battery cart persists");
+        assert!(core.restore_web_battery(sha, Ok(None)).is_none());
+        core.nes.as_mut().unwrap().save_data_mut()[0] = 7;
+        let last = core.detach_web_battery().expect("unsaved progress");
+        let cabinet = crate::runahead::tests::flashing_cabinet();
+        core.set_dual(Box::new(
+            rustynes_core::VsDualSystem::from_rom(&cabinet).unwrap(),
+        ));
+        assert!(core.begin_web_battery().is_none());
+        assert!(core.web_battery_written(last.clone(), false).is_some());
+        assert_eq!(core.web_battery.retry(true), Some(last));
     }
 
     /// v3.1.0 (`T-PS-dual-runahead`) — rewind and run-ahead reach a cabinet

@@ -126,6 +126,36 @@ impl Shared {
     fn open_channel_count(&self) -> usize {
         self.legs.values().filter(|l| l.channel.is_some()).count()
     }
+
+    /// v3.8.3 — the server has done its part once every player is connected to every
+    /// other, and what becomes of it is then no matter. Before that nobody else can come.
+    fn signaling_failed(&mut self, why: &str) {
+        if self.phase == BrowserNetplayPhase::Connecting {
+            self.end(why.to_string());
+        }
+    }
+
+    /// The session is over, for the reason the lobby then shows.
+    fn end(&mut self, why: String) {
+        log(&format!("browser netplay: ended: {why}"));
+        self.phase = BrowserNetplayPhase::Error;
+        self.message = why;
+    }
+
+    /// A player whose connection has ended, if any. This, and not the server's word, says
+    /// that somebody left a match: the server only knows who still talks to the server.
+    fn gone(&self) -> Option<u8> {
+        self.legs.iter().find_map(|(&slot, leg)| {
+            let closed = leg.channel.as_ref().is_none_or(|c| {
+                matches!(
+                    c.ready_state(),
+                    web_sys::RtcDataChannelState::Closing | web_sys::RtcDataChannelState::Closed
+                )
+            });
+            let failed = leg.pc.ice_connection_state() == web_sys::RtcIceConnectionState::Failed;
+            (closed || failed).then_some(slot)
+        })
+    }
 }
 
 /// The browser netplay driver.
@@ -287,11 +317,19 @@ impl BrowserNetplay {
         // Surface a socket error / close as a terminal netplay error.
         let shared_for_err = Rc::clone(&self.shared);
         let on_error = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |_ev: JsValue| {
-            let mut s = shared_for_err.borrow_mut();
-            s.phase = BrowserNetplayPhase::Error;
-            s.message = "signaling socket error".to_string();
+            shared_for_err
+                .borrow_mut()
+                .signaling_failed("signaling socket error");
         }));
         ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+        // v3.8.3: a server that ends the connection makes no error, only this.
+        let shared_for_close = Rc::clone(&self.shared);
+        let on_close = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |_ev: JsValue| {
+            shared_for_close
+                .borrow_mut()
+                .signaling_failed("the signaling server closed the connection");
+        }));
+        ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
 
         // v3.4.0: fetch hosted TURN credentials, then release the held join.
         if let Some(url) = turn_credentials_url {
@@ -330,7 +368,7 @@ impl BrowserNetplay {
 
         // Keep everything alive.
         self.keepalive_closures
-            .extend([on_message, on_open, on_error]);
+            .extend([on_message, on_open, on_error, on_close]);
         self.keepalive_socket = Some(ws);
         Ok(())
     }
@@ -355,14 +393,18 @@ impl BrowserNetplay {
                 true
             }
             BrowserNetplayPhase::InGame => {
+                let gone = self.shared.borrow().gone();
+                if let Some(slot) = gone {
+                    let why = format!("peer {slot} left");
+                    self.shared.borrow_mut().end(why);
+                    return true;
+                }
                 if let Some(session) = self.session.as_mut() {
                     session.add_local_input(local_buttons);
                     match session.advance(nes) {
                         Ok(AdvanceOutcome { .. }) => {}
                         Err(e) => {
-                            let mut s = self.shared.borrow_mut();
-                            s.phase = BrowserNetplayPhase::Error;
-                            s.message = describe_err(&e);
+                            self.shared.borrow_mut().end(describe_err(&e));
                         }
                     }
                 }
@@ -374,10 +416,14 @@ impl BrowserNetplay {
     /// Once every peer leg's data channel is open, bundle them into a
     /// [`WebRtcMeshTransport`] and start the session.
     fn try_promote(&mut self, nes: &mut Nes) {
-        let need = usize::from(self.config.num_players.saturating_sub(1));
-        let (ready, slot) = {
+        // The room's number of players, which the first of them chose: it is not what a
+        // guest had set in its own window (v3.8.3). With the guest's, it began alone with
+        // the first other player or waited for one that no room had.
+        let (ready, slot, players) = {
             let s = self.shared.borrow();
-            (s.open_channel_count() == need && need > 0, s.slot)
+            let players = s.max_players.clamp(2, 4);
+            let others = usize::from(players - 1);
+            (s.open_channel_count() == others, s.slot, players)
         };
         if !ready {
             return;
@@ -410,6 +456,7 @@ impl BrowserNetplay {
         let transport = WebRtcMeshTransport::new(channels);
         let mut cfg = self.config;
         cfg.local_player = slot;
+        cfg.num_players = players;
         self.session = Some(RollbackSession::new(cfg, transport, self.identity));
         self.shared.borrow_mut().phase = BrowserNetplayPhase::InGame;
         log("browser netplay: mesh complete, session started");
@@ -419,6 +466,11 @@ impl BrowserNetplay {
     pub fn leave(&mut self) {
         self.session = None;
         if let Some(ws) = self.keepalive_socket.take() {
+            // Its handlers go with this session, and must not be called after.
+            ws.set_onmessage(None);
+            ws.set_onopen(None);
+            ws.set_onerror(None);
+            ws.set_onclose(None);
             let _ = ws.close();
         }
         // Close every peer connection, then drop the shared state.
@@ -617,6 +669,13 @@ impl Drop for ClearTimerOnDrop {
 /// - `Answer { from, .. }` / `Candidate { from, .. }`: feed the leg to peer
 ///   `from`.
 fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessage) {
+    // In a match only another way to somebody who is in it is of use: a player who comes
+    // now is not of it, and one whose line to the server broke is still playing.
+    if shared.borrow().phase != BrowserNetplayPhase::Connecting
+        && !matches!(msg, SignalMessage::Candidate { .. })
+    {
+        return;
+    }
     match msg {
         SignalMessage::Joined { slot, max_players } => {
             let mut s = shared.borrow_mut();
@@ -652,14 +711,10 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             }
         }
         SignalMessage::PeerLeft { slot } => {
-            let mut s = shared.borrow_mut();
-            s.phase = BrowserNetplayPhase::Error;
-            s.message = format!("peer {slot} left");
+            shared.borrow_mut().end(format!("peer {slot} left"));
         }
         SignalMessage::Error { reason } => {
-            let mut s = shared.borrow_mut();
-            s.phase = BrowserNetplayPhase::Error;
-            s.message = reason;
+            shared.borrow_mut().end(reason);
         }
         // v2.2.0 "Capstone": a `QuickMatch` reply. Identical to `Joined` for the
         // WebRTC pairing that follows (record our slot + room size); the extra

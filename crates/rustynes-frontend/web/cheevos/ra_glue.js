@@ -180,14 +180,21 @@ async function loadModule() {
 // num_bytes, rc_client_t* client). Reads `num_bytes` NES bus bytes through the
 // installed JS closure into the wasm `buffer`; returns the count written.
 function readMemoryTrampoline(address, buffer, numBytes, _client) {
-  const m = _module;
+  return readMemory(_module, _readByte, address, buffer, numBytes);
+}
+
+// Exported for its test, which has no wasm module to give.
+export function readMemory(m, _readByte, address, buffer, numBytes) {
   if (!m || !_readByte) return 0;
   let written = 0;
   for (let i = 0; i < numBytes; i++) {
     // rcheevos hands us the RA flat address; for the NES that is the CPU bus
     // address directly (the native bridge maps it via ra_addr_to_nes, but the
-    // identity holds for $0000..=$FFFF — out-of-range reads return 0).
-    const addr = (address + i) & 0xffff;
+    // identity holds for $0000..=$FFFF). There is nothing above that: the read ends
+    // there and says how much it read, as the native one does, and rcheevos takes a
+    // short read for an address that is not valid.
+    const addr = (address >>> 0) + i;
+    if (addr > 0xffff) break;
     const byte = _readByte(addr) & 0xff;
     m.HEAPU8[buffer + i] = byte;
     written++;

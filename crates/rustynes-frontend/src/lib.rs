@@ -141,6 +141,11 @@ pub mod session_policy;
 /// itself is in `wasm_idb`.
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod web_battery;
+/// v3.8.3 — which of the browser's two stores holds a player's newest bytes.
+///
+/// And where the next write goes. Compiled like `web_battery`, for the same reason.
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod web_store;
 // v1.7.0 "Forge" H3 — frontend stereo output DSP (panning / Schroeder reverb /
 // headphone crossfeed). Bypass-by-default (center pan, 0% reverb, 0 crossfeed)
 // reproduces today's mono-duplicated-to-stereo output bit-for-bit.

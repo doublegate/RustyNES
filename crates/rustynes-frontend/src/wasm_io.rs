@@ -45,45 +45,56 @@ pub fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-/// Persist a save-state blob to `localStorage` under the per-ROM slot key.
-/// Best-effort: logs and returns on any failure (missing storage, quota).
+/// Write `bytes` to `localStorage` as base64, with the mark of
+/// [`crate::web_store::Local::newer`].
 ///
-/// Returns whether the state was stored (v2.9.9, NF-19: the caller reports
-/// it on the status line).
-pub fn localstorage_save_state(rom_sha256: &[u8; 32], slot: u8, blob: &[u8]) -> bool {
-    let Some(storage) = local_storage() else {
-        log("save state: localStorage unavailable");
-        return false;
-    };
-    let key = save_state_key(rom_sha256, slot);
-    let encoded = base64_encode(blob);
-    if storage.set_item(&key, &encoded).is_ok() {
-        log(&format!(
-            "state saved to slot {slot} ({} bytes)",
-            blob.len()
-        ));
-        true
-    } else {
-        log("save state: localStorage write failed (quota?)");
-        false
+/// # Errors
+///
+/// The browser's reason, or that there is no such store.
+pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
+    let storage = local_storage().ok_or("no localStorage")?;
+    let encoded = base64_encode(bytes);
+    // `base64_encode` returns "" when `btoa` is unavailable. Storing that would
+    // report success and be a record of nothing (CodeRabbit on #577).
+    if encoded.is_empty() && !bytes.is_empty() {
+        return Err("base64 encoding failed".into());
     }
+    storage
+        .set_item(key, &crate::web_store::encode_local(&encoded, newer))
+        .map_err(|_| "localStorage refused it".into())
 }
 
-/// Read a save-state blob back from `localStorage`. Returns `None` when no
-/// state is stored for this ROM + slot or the stored value is corrupt.
-#[must_use]
-pub fn localstorage_load_state(rom_sha256: &[u8; 32], slot: u8) -> Option<Vec<u8>> {
-    let storage = local_storage()?;
-    let key = save_state_key(rom_sha256, slot);
-    let Ok(Some(encoded)) = storage.get_item(&key) else {
-        log(&format!("load state: no saved state in slot {slot}"));
-        return None;
+/// Read what [`local_write`] (or an older build) stored under `key`. A page
+/// without `localStorage` has nothing in it.
+///
+/// # Errors
+///
+/// There is a value, and it could not be read or is not base64.
+pub fn local_read(
+    key: &str,
+) -> Result<Option<crate::web_store::Local>, crate::web_store::StoreError> {
+    let Some(storage) = local_storage() else {
+        return Ok(None);
     };
-    let Some(bytes) = base64_decode(&encoded) else {
-        log("load state: corrupt save (base64 decode failed)");
-        return None;
+    let Some(value) = storage
+        .get_item(key)
+        .map_err(|_| "localStorage read failed")?
+    else {
+        return Ok(None);
     };
-    Some(bytes)
+    let (encoded, newer) = crate::web_store::decode_local(&value);
+    base64_decode(encoded)
+        .map(|bytes| Some(crate::web_store::Local { bytes, newer }))
+        .ok_or_else(|| {
+            crate::web_store::StoreError::Unusable("the localStorage value is not base64".into())
+        })
+}
+
+/// Remove `key` from `localStorage`: `IndexedDB` has something later.
+pub fn local_remove(key: &str) {
+    if let Some(storage) = local_storage() {
+        let _ = storage.remove_item(key);
+    }
 }
 
 /// Trigger a browser download of `bytes` as `filename`.
@@ -388,4 +399,15 @@ pub fn base64url_decode(s: &str) -> Option<Vec<u8>> {
 /// `console.log` shim.
 pub fn log(msg: &str) {
     web_sys::console::log_1(&JsValue::from_str(msg));
+}
+
+/// v3.8.3 — say on the page that this browser cannot draw the game, where the picture would
+/// be. Until then there was a black canvas and a line in the console.
+pub fn no_graphics() {
+    if let Some(note) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("no-graphics"))
+    {
+        let _ = note.remove_attribute("hidden");
+    }
 }

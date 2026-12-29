@@ -144,6 +144,36 @@ fn ctx_sample_rate(ctx: &AudioContext) -> u32 {
     ctx.sample_rate() as u32
 }
 
+/// v3.8.3 — start a context that the browser has stopped: one made outside a gesture, or
+/// stopped by a call, another program or a sleeping machine. Until then nothing did, and
+/// the page stayed silent until it was loaded again. A stopped emulator does not stop the
+/// context, so there is nothing here to undo.
+fn resume_if_silent() {
+    AUDIO.with(|slot| {
+        if let Some(ctx) = &*slot.borrow()
+            && ctx.state() != web_sys::AudioContextState::Running
+        {
+            let _ = ctx.resume();
+        }
+    });
+}
+
+/// Browsers let a page make sound only from the player's own click, touch or key, so each
+/// of these asks. The listeners stay for the page's life.
+pub fn resume_on_gestures(document: &web_sys::Document) {
+    use wasm_bindgen::JsCast as _;
+    let ask = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(resume_if_silent);
+    for event in ["pointerdown", "pointerup", "keydown"] {
+        // Before the canvas, which keeps some of them to itself.
+        let _ = document.add_event_listener_with_callback_and_bool(
+            event,
+            ask.as_ref().unchecked_ref(),
+            true,
+        );
+    }
+    ask.forget();
+}
+
 /// Lazily create the Web Audio context and attach an output node.
 ///
 /// AudioWorklet preferred, `ScriptProcessorNode` fallback. Idempotent.
@@ -156,6 +186,7 @@ pub fn ensure_audio() -> Option<u32> {
         (s.mode != Mode::Uninit || s.sample_rate != 0).then_some(s.sample_rate)
     });
     if let Some(rate) = already {
+        resume_if_silent();
         return Some(rate);
     }
 

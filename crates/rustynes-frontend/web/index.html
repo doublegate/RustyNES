@@ -329,6 +329,11 @@
 
     <!-- The wasm `start()` fn blits the PPU framebuffer here each frame. -->
     <canvas id="nes-canvas" width="256" height="240"></canvas>
+    <!-- Shown by `wasm_io::no_graphics` when neither WebGPU nor WebGL2 is there. -->
+    <p id="no-graphics" class="hint card" role="alert" hidden>
+        <strong>This browser cannot draw the game.</strong> RustyNES needs WebGPU or WebGL 2.
+        Turn on hardware acceleration in the browser's settings, or use another or a newer browser.
+    </p>
 
     <!--
         v1.2.0 Workstream F1/F2 — on-screen touch controls (best web win for

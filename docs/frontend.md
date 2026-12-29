@@ -3540,14 +3540,30 @@ bar says **Saving is off: load the game again**.
   status bar shows **Saving is off: load the game again** all that time, on the
   desktop as well. Until v3.8.0 netplay and movies kept the record bound, and the
   session's RAM was stored over the player's save.
+- **Two stores, one rule** (v3.8.3, `web_store.rs`). A save goes to `IndexedDB`, and to
+  `localStorage` when that refuses or is not there. A record is replaced only by
+  something known to be newer: a save put into `localStorage` because `IndexedDB` would
+  not take it is marked as newer, is the one read at the next visit, and goes when
+  `IndexedDB` has taken it. A read that failed is not "no save": the session then plays
+  without saving and says so, and one that never read `IndexedDB` never writes to it.
+  Save states follow the same rule, and a slot that could not be read says that instead of
+  "empty". A state is loaded when its read ends only if that would still be allowed then:
+  a movie, a session or another game may have begun meanwhile.
 - **Never clobbers a record it did not read.** A record whose length is not
   one the cartridge takes (`Nes::accepts_save_len`; since v3.4.0 that includes
   the Datach's 256-byte v3.3.0 save beside its 384-byte image), or a store that
   could not be read, leaves the session unpersisted and the record untouched,
   with the reason in the status bar.
-- **Not verified headless.** The `IndexedDB` glue (`wasm_idb::get_battery`,
-  `put_battery`, the page-hide listener) runs only in a browser; its check is
-  manual, recorded in the v2.9.7 notes.
+- **Checked in two browsers.** The rules are pure and tested natively
+  (`web_store.rs`, `web_battery.rs`); the glue around them (`wasm_idb.rs`, the page-hide
+  listener) runs only in a browser, where `tests/web/test_saves.py` drives it in Chromium
+  and Firefox, with an `IndexedDB` that is refused among other things.
+- **A game that does not start changes nothing** (v3.8.3). The file picked in the page
+  becomes the game only once its console is built, so a file that is none leaves the
+  running game, its name and its image as they were, with a message. A disk picked before
+  its BIOS waits for it and starts when it comes. The status bar has the file's name.
+- **No graphics** (v3.8.3). A browser with neither WebGPU nor WebGL 2 is told so on the
+  page, where there was a black canvas and a line in the console.
 
 ## What a movie records and a netplay peer must match (v2.9.8)
 
