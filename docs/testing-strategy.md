@@ -295,7 +295,8 @@ fails if any job it aggregates failed):
   request that reaches the web version, and publishes only when they pass. The
   service worker (23 scenarios: a deploy, offline, a slow or failing server, wrong
   answers, redirects, the worker before v3.8.0), battery saves (kept over a reload,
-  and left alone by a netplay session between two pages), and the handbook's figure
+  left alone by a netplay session between two pages, and the states of a Datach game's
+  two records), and the handbook's figure
   viewer. Locally, after `trunk build --release` in `crates/rustynes-frontend/web/`:
 
   ```bash

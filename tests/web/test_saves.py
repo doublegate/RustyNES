@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import os
 import socket
 import subprocess
@@ -52,6 +53,29 @@ SAVES = """async () => {
     const store = db.transaction("save-states").objectStore("save-states");
     const keys = await wait(store.getAllKeys()), all = await wait(store.getAll());
     return keys.flatMap((k, i) => String(k).endsWith(":battery") ? [Array.from(all[i])] : []);
+  } finally { db.close(); }
+}"""
+
+# Every record of the store by its key, and the way to put some there.
+RECORDS = """async () => {
+  const wait = (q) => new Promise((r, j) => { q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+  const db = await wait(indexedDB.open("rustynes"));
+  try {
+    const store = db.transaction("save-states").objectStore("save-states");
+    const keys = await wait(store.getAllKeys()), all = await wait(store.getAll());
+    return Object.fromEntries(keys.map((k, i) => [k, Array.from(all[i])]));
+  } finally { db.close(); }
+}"""
+SEED = """async (records) => {
+  const open = indexedDB.open("rustynes", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("save-states");
+  const wait = (q) => new Promise((r, j) => { q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+  const db = await wait(open);
+  try {
+    const tx = db.transaction("save-states", "readwrite"), store = tx.objectStore("save-states");
+    store.clear();
+    for (const [k, v] of Object.entries(records)) store.put(new Uint8Array(v), k);
+    await new Promise((r, j) => { tx.oncomplete = r; tx.onabort = tx.onerror = () => j(tx.error); });
   } finally { db.close(); }
 }"""
 
@@ -263,6 +287,40 @@ class Saves(unittest.TestCase):
         p.load(self.rom)
         p.starts_with(saved)
         p.goes_on_from(saved)
+
+    @photographed
+    def test_the_states_of_the_two_datach_records(self) -> None:
+        """The table in docs/mappers.md ("What each state of the two files leads to"), through the
+        browser's own store. That a game's own writes follow it too is tested natively."""
+        rom = harness.datach_rom()
+        path = self.rom.with_name("datach.nes")
+        path.write_bytes(rom)
+        own = hashlib.sha256(rom[16:]).hexdigest() + ":battery"
+        shared = "datach-main-unit:battery"
+        ours, theirs = [0x11] * 384, [0x22] * 256
+        joined = {own: theirs + ours[256:], shared: theirs, f"{own}:shared": theirs}
+        p = self.player("datach")
+        # What is there, what it becomes, and what the player is told.
+        for before, after, said in [
+            ({own: ours}, {own: ours, shared: ours[:256], f"{own}:shared": ours[:256]}, None),
+            ({own: ours, shared: theirs}, joined | {f"{own}:before-shared": ours}, None),
+            ({own: ours, shared: theirs, f"{own}:shared": ours[:256]}, joined, None),
+            ({own: ours[:100], shared: theirs}, None, "is 100 bytes"),
+            ({own: ours[:300]}, None, "is 300 bytes"),
+            ({own: ours, shared: theirs[:100]}, None, "shared memory is not used"),
+        ]:
+            with self.subTest(before={k[-14:]: len(v) for k, v in before.items()}):
+                p.page.evaluate(SEED, before)
+                p.open()
+                p.load(path)
+                want = after or before
+                if after:
+                    p.until(lambda: p.page.evaluate(RECORDS) == want, "the records", 20)
+                p.page.wait_for_timeout(2500)  # longer than the game waits before it saves
+                self.assertEqual(p.page.evaluate(RECORDS), want)
+                troubles = [x for x in p.log if "is not used" in x or "not loaded" in x]
+                self.assertEqual(len(troubles), 1 if said else 0, p.log[-12:])
+                self.assertTrue(said is None or said in troubles[0], troubles)
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
         """Bring both into one session. A machine busy enough to draw two pictures a second can

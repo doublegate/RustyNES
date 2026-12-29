@@ -324,3 +324,12 @@ def battery_rom(pad: int = 1) -> bytes:
     prg[0x3FF0] = 0x40  # RTI, for NMI and IRQ
     prg[0x3FFA:] = bytes([0xF0, 0xFF, 0x00, 0xC0, 0xF0, 0xFF])
     return b"NES\x1a" + bytes([1, 1, 2, 0]) + bytes(8) + bytes(prg) + bytes(0x2000)
+
+
+def datach_rom() -> bytes:
+    """A home-made Datach game (mapper 157) with a save chip of its own, which does nothing: a
+    save of 384 bytes, of which the first 256 are the adapter's that all of them share."""
+    prg = bytearray(b"\xea" * 0x8000)
+    prg[0x4000:0x4003] = bytes([0x4C, 0x00, 0xC0])  # JMP to itself
+    prg[0x7FFA:] = bytes([0x00, 0xC0] * 3)
+    return b"NES\x1a" + bytes([2, 0, 0xD2, 0x98, 0, 0, 0x10, 7, 0, 0, 0, 0]) + bytes(prg)
