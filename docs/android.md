@@ -42,12 +42,11 @@
 > through `AudioTrack`, touch + hardware-gamepad input drive P1, save-states /
 > SRAM / a recent-ROMs library persist, and the app runs full-screen on both the
 > cover and the unfolded inner display with the system bars auto-hidden.
-> **Shipped so far:** core + video (RGBA `Bitmap` blit) + audio + touch/gamepad +
-> save-states/auto-resume + pause/fast-forward/mute + SAF ROM library. **Next
-> increment (documented, not yet built):** the wgpu `SurfaceView` render path +
-> the NTSC/CRT shader stack (Workstream B/F-shaders) — the current `Bitmap`
-> renderer is complete and performant, so wgpu is a fidelity/perf upgrade rather
-> than a blocker. See the release train in
+> **Shipped then:** core + video (RGBA `Bitmap` blit) + audio + touch/gamepad +
+> save-states/auto-resume + pause/fast-forward/mute + SAF ROM library. The wgpu
+> `SurfaceView` renderer with the NTSC/CRT shaders came in v1.8.4
+> (`NativeRenderer.kt`); where it does not start, the app goes back to the `Bitmap`
+> (v3.8.3). See the release train in
 > [`to-dos/archive/plans/v1.x/v1.8.0-android-plan.md`](../to-dos/archive/plans/v1.x/v1.8.0-android-plan.md).
 > Per the locked MVP, netplay / RetroAchievements / Lua remain deferred to a
 > follow-up mobile point release. *(Since landed: RetroAchievements and Lua in
@@ -419,6 +418,18 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   says "started from power-on: RetroAchievements hardcore does not allow
   resuming a saved state". JVM test: `MobileExtrasTest`. iOS has no auto-resume
   path, so nothing changes there.
+- **What the automatic state is worth (v3.8.3, `crates/rustynes-mobile/src/resume.rs`,
+  `AutoStates.kt`).** It is taken only while the game is the player's own: a movie's and a
+  netplay session's memory is not, and until v3.8.3 it was kept and could be put back over
+  the save. It is resumed only if it holds the very save that is on file. If the game has
+  saved since, it starts from that save and says so: content decides, not a clock. Every
+  place that ends a game (pause, close, another game, the app's end) keeps it by the one
+  function.
+- **The saved login (v3.8.3).** Every new game's controller logs in with it
+  (`startSavedLogin`); it did only once the achievements sheet had been opened.
+- **Pace (v3.8.3).** A frame lasts what the core says for the game's region
+  (`frame_period_nanos`), also when the sound does not lead the loop: a PAL or Dendy game
+  ran 20 % too fast when muted.
 - **`T-ANDROID-GPU-FRAMESKIP`.** With the GPU renderer on, the 61,440-pixel
   RGBA -> ARGB pack is no longer done every frame: `CpuFrame` remembers the
   frame and packs it only when something reads it. A clip recording or an

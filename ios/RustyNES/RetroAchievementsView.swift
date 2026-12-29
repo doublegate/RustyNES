@@ -115,6 +115,11 @@ struct RetroAchievementsView: View {
     private var hardcoreSection: some View {
         Section {
             Toggle("Hardcore mode", isOn: $ra.hardcore)
+            if ra.hardcoreWaits {
+                Text("Not in force in this game yet. It starts at the next Power Cycle or game.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text("Hardcore")
         } footer: {

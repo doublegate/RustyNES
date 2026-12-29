@@ -541,3 +541,103 @@ fn the_eq_cheat_database_and_corrections_reach_the_bridge() {
     );
     assert!(model.contains("emulator?.setGameCorrectionsEnabled(gameCorrections)"));
 }
+
+/// v3.8.3: the app goes to the background with a disk write on its way, whose dirty flag
+/// is cleared already. It waits for it, and keeps the achievements' progress.
+#[test]
+fn the_background_waits_for_a_write_that_is_under_way() {
+    let app = swift("AppModel.swift");
+    let back = body(
+        &app,
+        "private func flushBatteryInBackground() {",
+        "\n    }\n",
+    );
+    let disk = at(back, "flushFdsDiskIfDirty(wait: true)", "background");
+    let task = at(
+        back,
+        "BackgroundTask(name: \"RustyNES FDS save\")",
+        "background",
+    );
+    assert!(task < disk, "{back}");
+    assert!(
+        !back.contains("diskIsDirty"),
+        "the flag says nothing of a write under way: {back}"
+    );
+    assert!(back.contains("ra.saveProgress()"), "{back}");
+    let close = body(&app, "func closeGame() {", "\n    }\n");
+    assert!(close.contains("batteryTimer?.invalidate()"), "{close}");
+}
+
+/// v3.8.3: an iCloud copy replaces a slot only while the slot is as it was when the copy
+/// was found to be newer.
+#[test]
+fn an_import_does_not_replace_a_slot_that_changed_meanwhile() {
+    let slots = swift("SaveStateManager.swift");
+    let import = body(&slots, "func importRemote(", "\n    }\n");
+    let lock = at(import, "changes.lock()", "importRemote");
+    let asked = at(
+        import,
+        ".savedAt == known else { return false }",
+        "importRemote",
+    );
+    let written = at(import, "DurableWrite.write(stateData", "importRemote");
+    assert!(lock < asked && asked < written, "{import}");
+    for change in ["func write(", "func clear("] {
+        let f = body(&slots, change, "\n    }\n");
+        assert!(f.contains("changes.lock()"), "{change}: {f}");
+    }
+    let sync = swift("CloudSaveStateSync.swift");
+    let f = body(&sync, "private func reconcileSlot(", "\n    }\n");
+    let known = at(f, "let known = localMeta.savedAt", "reconcileSlot");
+    assert!(known < at(f, "Task.detached", "reconcileSlot"), "{f}");
+    assert!(f.contains("over: known"), "{f}");
+}
+
+/// v3.8.3: what the paused, the muted and the netplay game do.
+#[test]
+fn the_emulator_core_adds_no_time_and_keeps_no_sound() {
+    let core = swift("EmulatorCore.swift");
+    assert!(core.contains("func raPoll() { controller.raPoll() }"));
+    let audio = body(&core, "private func playFrameAudio() {", "\n    }\n");
+    let drained = at(audio, "controller.drainAudio()", "playFrameAudio");
+    assert!(
+        drained < at(audio, "!isMuted", "playFrameAudio"),
+        "a muted game keeps its sound: {audio}"
+    );
+    for tick in ["func tick() {", "private func tickNetplay("] {
+        let f = body(&core, tick, "\n    }\n");
+        assert!(f.contains("playFrameAudio()"), "{tick}: {f}");
+        assert!(
+            f.contains("presentStandard(frame, gfx: gfx)"),
+            "{tick}: {f}"
+        );
+    }
+    let init = body(&core, "init(romData: Data", "\n    }\n");
+    assert!(
+        init.contains("if let sink { rustynes_ios_audio_destroy(sink) }"),
+        "a game that does not load leaves its sink open: {init}"
+    );
+    let app = swift("AppModel.swift");
+    let load = body(&app, "func loadSlot(_ slot: Int) {", "\n    }\n");
+    assert!(
+        load.contains("emulator?.raHardcore() == true") && !load.contains("ra.hardcore"),
+        "the switch is not what is in force: {load}"
+    );
+}
+
+/// v3.8.3: one pace and one palette, both the core's.
+#[test]
+fn the_pace_and_the_palette_are_the_cores() {
+    let view = swift("MetalGameView.swift");
+    let step = body(&view, "@objc private func step(", "\n        }\n");
+    assert!(step.contains("pacer.framesDue("), "{step}");
+    assert!(
+        step.contains("periodNanos: emulator.framePeriodNanos"),
+        "{step}"
+    );
+    let core = swift("EmulatorCore.swift");
+    assert!(core.contains("self.framePeriodNanos = controller.framePeriodNanos()"));
+    let palette = swift("NesPalette.swift");
+    assert!(palette.contains("defaultPaletteArgb().prefix(64)"));
+    assert!(!palette.contains("0x66"), "a table of its own");
+}

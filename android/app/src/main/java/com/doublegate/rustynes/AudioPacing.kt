@@ -62,12 +62,13 @@ const val FLOAT_MONO_FRAME_BYTES = 4
  * @param sampleRate the track's rate, frames per second.
  * @param capacityFrames the track's buffer, in frames (`AudioTrack.bufferSizeInFrames`).
  * @param frameNanos one emulated frame's wall-clock period: the floor when no
- *   audio drives the loop (silence, mute, lost focus, a stalled head).
+ *   audio drives the loop (silence, mute, lost focus, a stalled head). A PAL game's
+ *   is longer ([frameNanos]).
  */
 class AudioPacer(
     private val sampleRate: Int,
-    capacityFrames: Int,
-    private val frameNanos: Long,
+    private val capacityFrames: Int,
+    frameNanos: Long,
 ) {
     init {
         require(sampleRate > 0) { "sampleRate $sampleRate" }
@@ -75,8 +76,15 @@ class AudioPacer(
         require(frameNanos > 0) { "frameNanos $frameNanos" }
     }
 
+    /** One emulated frame's period. The game sets it (`framePeriodNanos`, v3.8.3): at
+     *  the NTSC rate a silent or muted PAL game ran a fifth too fast. */
+    var frameNanos: Long = frameNanos
+        set(value) {
+            if (value > 0) field = value
+        }
+
     /** One emulated frame of audio, in frames, rounded up. */
-    val framesPerFrame: Int = ((sampleRate.toLong() * frameNanos + 999_999_999L) / 1_000_000_000L).toInt()
+    val framesPerFrame: Int get() = ((sampleRate.toLong() * frameNanos + 999_999_999L) / 1_000_000_000L).toInt()
 
     /**
      * The fill the loop holds the track at. Two emulated frames of audio when
@@ -84,15 +92,15 @@ class AudioPacer(
      * on top of the target), otherwise one frame less than the buffer, and
      * never under one frame: below that a single late wakeup is an underrun.
      */
-    val targetFrames: Int = minOf(2 * framesPerFrame, capacityFrames - framesPerFrame)
+    val targetFrames: Int get() = minOf(2 * framesPerFrame, capacityFrames - framesPerFrame)
         .coerceAtLeast(minOf(framesPerFrame, capacityFrames))
 
     /** The longest one sleep may be: two emulated frames. */
-    val maxDelayNanos: Long = 2 * frameNanos
+    val maxDelayNanos: Long get() = 2 * frameNanos
 
     /** How long an unmoving head with audio queued must last to count as
      *  stopped: six emulated frames (about 100 ms), several mixer periods. */
-    val stallNanos: Long = STALL_FRAMES * frameNanos
+    val stallNanos: Long get() = STALL_FRAMES * frameNanos
 
     private var lastHead: Long = -1
     private var lastHeadMoveNanos = 0L

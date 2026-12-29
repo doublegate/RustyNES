@@ -148,13 +148,13 @@ final class NetplayModel: ObservableObject {
 
     // MARK: - Host / Join / Leave
 
-    /// Host a 2-player session. `port == 0` lets the OS pick (the bound port is then
-    /// published in `hostedPort`).
-    func host(port: UInt16 = 0) {
+    /// Host a session for `players` (2 to 4, v3.8.3; it begins when all have joined).
+    /// `port == 0` lets the OS pick (the bound port is then published in `hostedPort`).
+    func host(port: UInt16 = 0, players: UInt8 = 2) {
         guard let core else { lastError = "Open a game first to host netplay."; return }
         guard !inFlight else { lastError = busyHint; return }
         do {
-            hostedPort = try core.npHost(localPort: port, numPlayers: 2)
+            hostedPort = try core.npHost(localPort: port, numPlayers: players)
             lastError = nil
             startPolling()
         } catch {

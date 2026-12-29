@@ -3,6 +3,7 @@ package com.doublegate.rustynes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,7 +21,7 @@ class MobileExtrasTest {
     fun hardcore_skips_the_resume_and_shows_the_notice() {
         val d = AutoResume.decide(hasSlot = true, raEnabled = true, hardcore = true)
         assertEquals(AutoResume.SKIP_HARDCORE, d)
-        assertTrue(d.showsNotice)
+        assertEquals(R.string.notice_hardcore_resume, d.notice)
     }
 
     /** Casual RA, RA off, or RA off with a stale hardcore switch: the state loads. */
@@ -29,7 +30,7 @@ class MobileExtrasTest {
         for ((ra, hc) in listOf(true to false, false to false, false to true)) {
             val d = AutoResume.decide(hasSlot = true, raEnabled = ra, hardcore = hc)
             assertEquals("ra=$ra hardcore=$hc", AutoResume.LOAD, d)
-            assertFalse(d.showsNotice)
+            assertNull(d.notice)
         }
     }
 
@@ -55,7 +56,7 @@ class MobileExtrasTest {
         for (ra in listOf(true, false)) for (hc in listOf(true, false)) {
             val d = AutoResume.decide(hasSlot = false, raEnabled = ra, hardcore = hc)
             assertEquals(AutoResume.NONE, d)
-            assertFalse(d.showsNotice)
+            assertNull(d.notice)
         }
     }
 
@@ -63,9 +64,9 @@ class MobileExtrasTest {
     @Test
     fun a_bridge_refusal_for_hardcore_also_gets_the_notice() {
         assertEquals(AutoResume.SKIP_HARDCORE, AutoResume.afterRefusal(true))
-        assertTrue(AutoResume.afterRefusal(true).showsNotice)
+        assertEquals(R.string.notice_hardcore_resume, AutoResume.afterRefusal(true).notice)
         assertEquals(AutoResume.NONE, AutoResume.afterRefusal(false))
-        assertFalse(AutoResume.afterRefusal(false).showsNotice)
+        assertNull(AutoResume.afterRefusal(false).notice)
     }
 
     // --- the equalizer's stored gains -------------------------------------------
@@ -123,5 +124,17 @@ class MobileExtrasTest {
         val a = CheatPicks.toggle(emptySet(), "sxiopo", true)
         assertEquals(setOf("SXIOPO"), a)
         assertEquals(emptySet<String>(), CheatPicks.toggle(a, "SXIOPO", false))
+    }
+
+    /** v3.8.3 (`T-RA-LOGIN-FOLLOWUPS`): a refused change and an unreadable bridge store nothing. */
+    @Test
+    fun a_refused_or_unread_change_leaves_the_stored_codes() {
+        val now = Result.success(setOf("SXIOPO"))
+        val none = Result.success(emptySet<String>())
+        assertEquals(setOf("SXIOPO"), CheatPicks.toStore(refused = false, hardcore = false, now))
+        assertEquals("the last one was removed", emptySet<String>(), CheatPicks.toStore(false, false, none))
+        assertNull("refused", CheatPicks.toStore(refused = true, hardcore = false, now))
+        assertNull("hardcore names no code", CheatPicks.toStore(refused = false, hardcore = true, none))
+        assertNull("not read", CheatPicks.toStore(false, false, Result.failure(IllegalStateException())))
     }
 }

@@ -508,6 +508,8 @@ final class AppModel: ObservableObject {
         // v2.7.4 (MOB-05): the final battery write while the core is still alive.
         flushBatteryNow()
         battery = nil
+        batteryTimer?.invalidate()
+        batteryTimer = nil
         // Persist RA progress + end any netplay session while the core is still alive.
         ra.detachFromGame()
         netplay.detach()
@@ -952,7 +954,9 @@ final class AppModel: ObservableObject {
     func loadSlot(_ slot: Int) {
         // RetroAchievements hardcore mode forbids loading save-states (it would
         // invalidate a hardcore run). Refuse and explain, matching the desktop rule.
-        if ra.enabled, ra.hardcore, ra.isLoggedIn {
+        // v3.8.3: asked of the bridge, as the menus do. The switch may be on and hardcore
+        // not in force: a login that came during a movie waits for the next power-on.
+        if emulator?.raHardcore() == true {
             errorMessage = "Loading save-states is disabled in RetroAchievements hardcore mode."
             return
         }
@@ -1174,12 +1178,24 @@ final class AppModel: ObservableObject {
     /// is a few KiB, so it runs synchronously within the task rather than handing
     /// a mutable task id across threads.
     private func flushBatteryInBackground() {
-        if emulator?.diskIsDirty == true || fdsSaver.hasRetries {
+        guard let core = emulator else { return }
+        do {
+            // Whatever the flags say (v3.8.3). The once-a-second write clears the dirty
+            // flag BEFORE it is done, so with one on its way the disk looks stored; the
+            // app was then suspended in the middle of it. `flush` waits for that one,
+            // and does nothing for a game without a disk.
             let task = BackgroundTask(name: "RustyNES FDS save")
             defer { task.end() }
-            flushFdsDiskIfDirty()
+            flushFdsDiskIfDirty(wait: true)
         }
-        guard let saver = battery, let core = emulator else { return }
+        do {
+            // An app in the background is often ended without another word, and what the
+            // achievements have counted was only written when the game was closed.
+            let task = BackgroundTask(name: "RustyNES achievement progress")
+            defer { task.end() }
+            ra.saveProgress()
+        }
+        guard let saver = battery else { return }
         let task = BackgroundTask(name: "RustyNES battery save")
         defer { task.end() }
         saver.flushNow(core.batteryRam())

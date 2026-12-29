@@ -234,5 +234,6 @@
     <string name="cheats_none_listed">The code database has no codes for this game. Typed codes still work.</string>
     <string name="cheats_listed_for">From the code database: %1$s</string>
     <string name="cheats_refused">Code not added: %1$s</string>
+    <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
 </resources>

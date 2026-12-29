@@ -141,10 +141,39 @@ impl NatConnect {
         cfg: NatConfig,
         seed: u64,
     ) -> io::Result<(Self, String)> {
-        let mut rng = SplitMix64::new(seed);
-        let room = room_code(&mut rng);
+        Ok(Self::host_on(
+            Self::open_socket()?,
+            num_players,
+            identity,
+            cfg,
+            seed,
+        ))
+    }
+
+    /// The socket for [`Self::host_on`] and [`Self::join_on`]. Everything that can
+    /// fail when a session starts is here, so a caller can end the session it has
+    /// once the next one is sure to begin (v3.8.3).
+    ///
+    /// # Errors
+    ///
+    /// Returns any socket bind error.
+    pub fn open_socket() -> io::Result<UdpSocket> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         socket.set_nonblocking(true)?;
+        Ok(socket)
+    }
+
+    /// [`host`](Self::host) on a socket from [`Self::open_socket`].
+    #[must_use]
+    pub fn host_on(
+        socket: UdpSocket,
+        num_players: u8,
+        identity: SessionIdentity,
+        cfg: NatConfig,
+        seed: u64,
+    ) -> (Self, String) {
+        let mut rng = SplitMix64::new(seed);
+        let room = room_code(&mut rng);
         let signaling = SignalingClient::connect(&cfg.signaling_url);
         signaling.send(SignalMessage::Join {
             room: room.clone(),
@@ -153,7 +182,7 @@ impl NatConnect {
             rom_hash: hex(&identity.rom_hash),
             max_players: num_players,
         });
-        Ok((Self::new_inner(socket, identity, cfg, signaling, rng), room))
+        (Self::new_inner(socket, identity, cfg, signaling, rng), room)
     }
 
     /// Join an existing room by its `room_code`: connect to signaling, announce
@@ -168,9 +197,25 @@ impl NatConnect {
         cfg: NatConfig,
         seed: u64,
     ) -> io::Result<Self> {
+        Ok(Self::join_on(
+            Self::open_socket()?,
+            room_code,
+            identity,
+            cfg,
+            seed,
+        ))
+    }
+
+    /// [`join`](Self::join) on a socket from [`Self::open_socket`].
+    #[must_use]
+    pub fn join_on(
+        socket: UdpSocket,
+        room_code: &str,
+        identity: SessionIdentity,
+        cfg: NatConfig,
+        seed: u64,
+    ) -> Self {
         let rng = SplitMix64::new(seed);
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        socket.set_nonblocking(true)?;
         let signaling = SignalingClient::connect(&cfg.signaling_url);
         signaling.send(SignalMessage::Join {
             room: room_code.to_string(),
@@ -178,7 +223,7 @@ impl NatConnect {
             rom_hash: hex(&identity.rom_hash),
             max_players: 2,
         });
-        Ok(Self::new_inner(socket, identity, cfg, signaling, rng))
+        Self::new_inner(socket, identity, cfg, signaling, rng)
     }
 
     fn new_inner(
@@ -569,6 +614,21 @@ fn hex(bytes: &[u8; 32]) -> String {
     s
 }
 
+/// The room code in what a player typed (v3.8.3), or `None` if it is none.
+///
+/// One is what [`NatConnect::host`] makes: six characters of its alphabet. They may be
+/// in either case, with spaces or a dash around or between them.
+#[must_use]
+pub fn parse_room_code(typed: &str) -> Option<String> {
+    let code: String = typed
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let known = |c: char| u8::try_from(c).is_ok_and(|b| ROOM_ALPHABET.contains(&b));
+    (code.len() == ROOM_CODE_LEN && code.chars().all(known)).then_some(code)
+}
+
 /// A deterministic 6-char room code from the no-look-alike alphabet.
 fn room_code(rng: &mut SplitMix64) -> String {
     let alphabet_len = u32::try_from(ROOM_ALPHABET.len()).unwrap_or(1);
@@ -583,6 +643,26 @@ fn room_code(rng: &mut SplitMix64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_room_code_is_read_as_a_person_writes_it() {
+        let made = room_code(&mut SplitMix64::new(9));
+        assert_eq!(parse_room_code(&made).as_ref(), Some(&made));
+        let typed = format!(" {}-{} ", made[..3].to_lowercase(), &made[3..]);
+        assert_eq!(parse_room_code(&typed), Some(made));
+        // No 0/O, no 1/I/L, six of them, and nothing that is not ASCII.
+        for wrong in [
+            "",
+            "ABC",
+            "ABCDEFG",
+            "ABCDE0",
+            "ABCDEO",
+            "ABCDE1",
+            "ABCDE\u{e9}",
+        ] {
+            assert_eq!(parse_room_code(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn room_code_is_deterministic_and_in_alphabet() {

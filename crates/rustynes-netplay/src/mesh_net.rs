@@ -505,6 +505,20 @@ impl MeshHost {
         identity: SessionIdentity,
     ) -> io::Result<Self> {
         let socket = UdpSocket::bind(local)?;
+        Self::from_socket(socket, host_gameplay_addr, num_players, identity)
+    }
+
+    /// [`Self::bind`] on a socket that is bound already.
+    ///
+    /// # Errors
+    ///
+    /// The socket cannot be made non-blocking.
+    pub fn from_socket(
+        socket: UdpSocket,
+        host_gameplay_addr: SocketAddr,
+        num_players: u8,
+        identity: SessionIdentity,
+    ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         Ok(Self {
             socket: Some(socket),
@@ -861,7 +875,20 @@ impl MeshJoiner {
         my_player: u8,
         identity: SessionIdentity,
     ) -> io::Result<Self> {
-        let socket = UdpSocket::bind(local)?;
+        Self::from_socket(UdpSocket::bind(local)?, host, my_player, identity)
+    }
+
+    /// [`Self::connect`] on a socket that is bound already.
+    ///
+    /// # Errors
+    ///
+    /// The socket cannot be made non-blocking.
+    pub fn from_socket(
+        socket: UdpSocket,
+        host: SocketAddr,
+        my_player: u8,
+        identity: SessionIdentity,
+    ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         let key_share = fresh_key_share();
         let sync = NetMessage::Sync {
