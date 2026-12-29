@@ -60,6 +60,24 @@ class Speed(unittest.TestCase):
         self.assertEqual(gate.undecided({"plain": quiet, "pgo": quiet}), [])
         self.assertEqual(len(gate.undecided({"plain": quiet, "pgo": busy})), 1)
 
+    def test_a_spread_of_exactly_the_limit_is_allowed(self) -> None:
+        copies = rounds(1_000_000, 1000, 3) + rounds(1_100_000, 1000, 4)
+        self.assertEqual(gate.undecided({"plain": copies}), [])
+        copies = rounds(1_000_000, 1000, 3) + rounds(1_100_001, 1000, 4)
+        self.assertEqual(len(gate.undecided({"plain": copies})), 1)
+
+    def test_a_program_can_be_compared_with_itself(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trainer"
+            path.write_text(f'#!/bin/sh\necho "$0" >> {tmp}/runs\necho "nestest 5"\necho "flowing_palette 5"\n')
+            path.chmod(0o755)
+            done = subprocess.run(
+                [sys.executable, "-B", GATE, "speed", "--rounds", "3", "--plain", path, "--pgo", path],
+                capture_output=True, text=True,
+            )  # fmt: skip
+            self.assertEqual((done.returncode, done.stderr), (1, ""))
+            self.assertEqual(len(set((Path(tmp) / "runs").read_text().split())), 6, "a copy each")
+
     def test_nothing_run_is_no_answer(self) -> None:
         for mode in (["same", "--frames", "0"], ["speed", "--frames", "0"], ["speed", "--rounds", "0"]):
             done = subprocess.run(
@@ -105,6 +123,8 @@ class Same(unittest.TestCase):
         self.assertIn("rom7", found[0])
         self.assertTrue(gate.judge_same(a, a[:200]))
         self.assertTrue(gate.judge_same("", ""), "nothing was run")
+        refused = "\n".join(f"rom{i} refused no such mapper" for i in range(361))
+        self.assertTrue(gate.judge_same(refused, refused), "nothing was run")
 
 
 class Profile(unittest.TestCase):

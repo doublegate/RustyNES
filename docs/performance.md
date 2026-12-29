@@ -482,12 +482,16 @@ release), not per-PR-push.
    the workspace's own version as a change.
 
    **Copies decide (v3.8.3).** A row that is too slow in both A/Bs is timed once more on
-   six fresh copies of each program (`BENCH_COPIES`), in turn. If even the fastest copy
+   six fresh copies of each program (`BENCH_COPIES`), in turn, and the slowest copy of
+   each is left out, so that one that was disturbed decides nothing. If even the fastest copy
    of the newer program is slower than the slowest of the older by more than the limit,
    the row fails. If the copies of one program differ among themselves by more than the
    limit, the machine cannot say: NO VERDICT, with a warning on the run. **The job is
    green then, and that is not a pass**: run it again until it lands on another machine,
-   or count instructions. Otherwise the medians decide. The self-test has a slow-down
+   or count instructions. Otherwise the medians decide. One kind of row is judged more
+   strictly: if it failed the first A/B and was too noisy to judge on the rerun, copies
+   that disagree are more of the same noise, so the first failure stands and the job is
+   red. That is decided row by row. The self-test has a slow-down
    that must still fail, and the case above, which must not.
 
    **Until v3.8.2 it compared the base with itself.** Both commits were built
@@ -7141,8 +7145,11 @@ Its stages:
    each time both: plain, instrumented, and after the training with the profile. `gate.py profile` then looks up the emulator's symbols of the shipped
    program in the profile and stops the run if they are not there.
 2. **The same output** (`scripts/pgo/gate.py same`): the plain and the optimized
-   training program print a hash of every picture, sample and cycle count of the
-   committed ROMs, and the two lists must be equal.
+   training program run each committed ROM for 120 frames with the scripted buttons and
+   print one 64-bit FNV-1a hash of its pictures, samples and cycle counts, and the two
+   lists must be equal. That is a statement about those frames of the training program,
+   which holds the same emulator crates as `rustynes`, built in the same command. It is
+   not one about the output of `rustynes` itself, which the gate does not run.
 3. **Faster** (`gate.py speed`): both time the same frames in turn, each round on fresh
    copies of the files.
 4. **Upload** — the PGO binary becomes an artifact **only when promotable**.
@@ -7161,7 +7168,14 @@ Its stages:
 > compiled in another form than for the training program alone (`rustynes_cpu`: metadata
 > `75280fd9` alone, `988dddd0` with the frontend). The first hosted run of v3.8.3 found
 > that, with 0 of 3,157; with both programs in every step it is 3,825 of 3,873, in the
-> release's own profile. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
+> release's own profile.
+>
+> **Measured** (hosted run 52493278878, 2026-12-29, commit `e1a7d2b4`, GitHub's
+> `ubuntu-26.04` x86-64 machine; the log does not name its processor, and the job prints it
+> from now on): `nestest` +21.76% faster by the medians of seven copies and +23.38% by the
+> fastest ones, `flowing_palette` +16.21% and +16.15%, and the 361 committed ROMs gave the
+> same hashes. These are times of the same crates in the training program, not of the
+> shipped binary. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
 > measurement of PGO on the emulator, the 1.00% of v3.7.4 included.
 
 **Promotion gate — both conditions (AND):**
@@ -7173,9 +7187,9 @@ Its stages:
   less; when the median copy of either lies more than 10% behind its fastest, nothing is
   decided — distinct from the `ci.yml` bench job's *absolute*
   10 ms ceiling, which does not apply here.
-- **Byte-identical** — stage 2 must find no difference. PGO changes inlining + code layout, not FP semantics (Rust emits
-  no fast-math), but the gate **proves** it rather than assuming it: any
-  framebuffer/audio/cycle-hash difference fails the stage and blocks promotion.
+- **The same hashes** — stage 2 must find no difference. PGO changes inlining + code layout, not FP semantics (Rust emits
+  no fast-math), and the gate checks that on the frames it runs rather than assuming it:
+  any difference of a hash fails the stage and blocks promotion.
 
 A failed gate is informational — it never blocks a release. The determinism
 stage carries a **step-level** `continue-on-error`, so a divergence produces a

@@ -97,26 +97,27 @@ def undecided(times: dict[str, list[dict[str, int]]]) -> list[str]:
     for name, rounds in times.items():
         for row in ROWS:
             of = [t[row] for t in rounds]
-            spread = (statistics.median(of) / min(of) - 1) * 100
+            spread = (Fraction(statistics.median(of)) / min(of) - 1) * 100
             if spread > MAX_SPREAD_PCT:
                 said.append(
-                    f"NOT DECIDED: {Path(name).name}, {row}: the median copy is {spread:.0f}% "
+                    f"NOT DECIDED: {name}, {row}: the median copy is {float(spread):.1f}% "
                     f"behind the fastest; {MAX_SPREAD_PCT}% is allowed"
                 )
     return said
 
 
 def speed(args: argparse.Namespace) -> int:
-    times: dict[str, list[dict[str, int]]] = {args.plain: [], args.pgo: []}
+    # By what each is, not by its path: a program can be compared with itself.
+    binaries = {"plain": args.plain, "pgo": args.pgo}
+    times: dict[str, list[dict[str, int]]] = {name: [] for name in binaries}
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(args.rounds):
-            order = (args.plain, args.pgo) if i % 2 == 0 else (args.pgo, args.plain)
-            for binary in order:
+            for name in ("plain", "pgo") if i % 2 == 0 else ("pgo", "plain"):
                 # Kept to the end: a deleted copy's pages would be the next one's.
-                copy = str(Path(tmp) / f"trainer{i}{order.index(binary)}")
-                shutil.copy(binary, copy)
-                times[binary].append(parse_times(run(copy, "--time", str(args.frames))))
-    ship, pct, said = judge_speed(times[args.plain], times[args.pgo], args.min_pct)
+                copy = str(Path(tmp) / f"trainer-{name}-{i}")
+                shutil.copy(binaries[name], copy)
+                times[name].append(parse_times(run(copy, "--time", str(args.frames))))
+    ship, pct, said = judge_speed(times["plain"], times["pgo"], args.min_pct)
     print("\n".join(said))
     if why := undecided(times):
         print("\n".join(why))
@@ -127,8 +128,9 @@ def speed(args: argparse.Namespace) -> int:
 
 def judge_same(plain: str, pgo: str) -> list[str]:
     a, b = plain.splitlines(), pgo.splitlines()
-    if len(a) < 300:
-        return [f"only {len(a)} ROMs were run; the list is broken"]
+    ran = [x for x in a if " refused " not in x]
+    if len(ran) < 300:
+        return [f"only {len(ran)} ROMs were run; the list is broken, or the reader of them"]
     if len(a) != len(b):
         return [f"{len(a)} ROMs against {len(b)}"]
     return [f"differs: {x}  |  {y}" for x, y in zip(a, b) if x != y]

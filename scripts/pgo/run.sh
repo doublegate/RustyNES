@@ -78,7 +78,11 @@ cp "${BUILT}/rustynes" pgo-out/rustynes
 
 echo "== did the profile reach the shipped program? =="
 profdata="$(rustc --print sysroot)/lib/rustlib/${TRIPLE}/bin/llvm-profdata"
-merged="$(find target/pgo-profiles -name '*.profdata' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)"
+merged=""
+while IFS= read -r file; do
+    [[ -n "${merged}" && ! "${file}" -nt "${merged}" ]] || merged="${file}"
+done < <(find target/pgo-profiles -name '*.profdata')
+[[ -n "${merged}" ]] || { echo "error: no merged profile in target/pgo-profiles" >&2; exit 1; }
 python3 scripts/pgo/gate.py profile --llvm-profdata "${profdata}" --profile "${merged}" \
     --binary pgo-out/rustynes
 

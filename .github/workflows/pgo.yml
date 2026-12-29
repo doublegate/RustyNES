@@ -179,7 +179,7 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/pgo/gate.py same --plain pgo-out/trainer-plain \
-            --pgo pgo-out/trainer-pgo | tee same.log
+            --pgo pgo-out/trainer-pgo 2>&1 | tee same.log
 
       # ---- Stage 3: is it faster? -----------------------------------------
       - name: Faster, on the path every player runs
@@ -187,8 +187,9 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          grep -m1 'model name' /proc/cpuinfo | tee speed.log
           python3 scripts/pgo/gate.py speed --plain pgo-out/trainer-plain \
-            --pgo pgo-out/trainer-pgo --min-pct "$PGO_MIN_SPEEDUP_PCT" | tee speed.log
+            --pgo pgo-out/trainer-pgo --min-pct "$PGO_MIN_SPEEDUP_PCT" 2>&1 | tee -a speed.log
 
       # ---- Stage 4: decide promotion --------------------------------------
       - name: Promotion decision
