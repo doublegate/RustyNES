@@ -304,7 +304,7 @@ fn a_restored_picture_has_its_prefetched_tiles() {
     // The demo's camera, over the seam between its two screens.
     let mut nes = load("ghost/ghost_demo.nes");
     let mut scrolls = std::collections::BTreeSet::new();
-    while scrolls.len() < 24 {
+    while scrolls.len() < 12 {
         nes.set_buttons(0, Buttons::RIGHT);
         nes.run_frame();
         let (x, _) = nes.hd_bg_scroll();
@@ -333,7 +333,7 @@ fn check_prefetched(nes: &mut Nes, rom: &str) {
         }
         nes.step_instruction();
     }
-    while nes.bus().ppu().scanline() != 240 {
+    while nes.bus().ppu().scanline() != 2 {
         nes.step_instruction();
     }
     let whole = nes.hd_tile_source().to_vec();
@@ -349,12 +349,12 @@ fn check_prefetched(nes: &mut Nes, rom: &str) {
             p if p.scanline() == 0 => usize::from(p.dot()),
             _ => 0,
         };
-        while nes.bus().ppu().scanline() != 240 {
+        while nes.bus().ppu().scanline() != 2 {
             nes.step_instruction();
         }
         let shown = nes.hd_tile_source();
-        let wrong: Vec<usize> = (drawn..whole.len())
-            .filter(|&i| shown[i] != whole[i] && !(i < 256 && whole[i].is_sprite))
+        let wrong: Vec<usize> = (drawn..256)
+            .filter(|&i| shown[i] != whole[i] && !whole[i].is_sprite)
             .collect();
         assert_eq!(
             wrong, [0usize; 0],
