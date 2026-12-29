@@ -104,6 +104,17 @@ pub enum TasRequest {
     SetForcedGreenzone(Option<(usize, usize)>),
 }
 
+impl TasRequest {
+    /// Whether it runs or loads the console itself (v3.8.3). An edit of the input does so
+    /// later, by the seek that follows the batch.
+    pub const fn moves_the_console(&self) -> bool {
+        matches!(
+            self,
+            Self::Seek(_) | Self::CreateBranch | Self::LoadBranch(_) | Self::SaveBranch(_)
+        )
+    }
+}
+
 /// An in-progress left-drag that paints one button column to a single value,
 /// so dragging down a column sets/clears a run of frames in one gesture
 /// (`BizHawk`'s "draw input" behaviour). The painted value is fixed at
@@ -870,6 +881,28 @@ mod tests {
 
     use super::*;
     use rustynes_core::Nes;
+
+    /// What an HD pack was captured with outlasts an edit that only marks a frame.
+    #[test]
+    fn only_a_seek_or_a_branch_moves_the_console() {
+        let label = String::new();
+        for request in [
+            TasRequest::SetMarker { frame: 1, label },
+            TasRequest::RemoveMarker(1),
+            TasRequest::DeleteBranch(0),
+            TasRequest::SaveProject,
+        ] {
+            assert!(!request.moves_the_console(), "{request:?}");
+        }
+        for request in [
+            TasRequest::Seek(1),
+            TasRequest::CreateBranch,
+            TasRequest::LoadBranch(0),
+            TasRequest::SaveBranch(0),
+        ] {
+            assert!(request.moves_the_console(), "{request:?}");
+        }
+    }
 
     fn pad(b: Buttons) -> FrameInput {
         FrameInput::new(b, Buttons::empty())

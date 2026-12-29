@@ -1148,7 +1148,9 @@ final class AppModel: ObservableObject {
         batteryTimer = nil
         guard core.hasBattery else { return nil }
         let url = BatterySaver.url(forSha: sha)
-        let saver = BatterySaver(url: url, storeShared: core.storeMainUnit)
+        let saver = BatterySaver(url: url, storeShared: core.storeMainUnit) { [weak self] why in
+            Task { @MainActor in self?.errorMessage = why }
+        }
         var notice: String?
         var usable = true
         // v3.4.0: the bridge names the sizes the cartridge takes (a board

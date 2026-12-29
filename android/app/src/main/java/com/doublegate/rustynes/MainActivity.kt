@@ -800,6 +800,8 @@ private class PreparedRom(
     val filter: Int?,
     val battery: BatterySaver?,
     val batteryNotice: String?,
+    /** v3.8.3: why the Datach's memory cannot be used, if it cannot. */
+    val sharedNotice: String?,
     /** v3.7.0 (`T-RA-HARDCORE-RESUME`) — what happened to the on-background state. */
     val resume: AutoResume = AutoResume.NONE,
 )
@@ -1061,6 +1063,10 @@ private fun prepareRom(
     if (resume == AutoResume.LOAD && slot != null) {
         resume = resumeAutoState(ctrl, slot, attached.onFile || diskOnFile)
     }
+    // v3.8.3: a Datach game finds what the adapter holds now. The running game stands still
+    // and has stored its own ([GameGate]); and it goes over a resumed state, which knows only
+    // its own time.
+    val sharedNotice = attached.saver?.openShared(ctrl::openMainUnit)
     if (uri != null) {
         runCatching {
             context.contentResolver.takePersistableUriPermission(
@@ -1096,9 +1102,9 @@ private fun prepareRom(
             android.util.Log.w("RustyNES", "the saved login was not tried", it)
         }
     }
-    val notice = attached.notice ?: diskNotice
+    val notice = attached.notice ?: sharedNotice ?: diskNotice
     val filter = GameConfig.filter(context, sha)
-    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, notice, resume)
+    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, notice, sharedNotice, resume)
 }
 
 /**
@@ -1129,12 +1135,7 @@ private fun publishRom(
     if (outgoingCtrl != null && outgoingSha != null) {
         keepProgress(outgoingCtrl) { RaProgressStore.save(context, outgoingSha, it) }
     }
-    // v3.8.3: a Datach game finds what the adapter holds now: after the running game has
-    // stored its last change, and also over a resumed state, which knows only its own time.
-    outgoingCtrl?.storeMainUnit()?.let(::sharedNotSaved)
-    val unitNotice = prepared.battery?.openShared(prepared.ctrl::openMainUnit)
-    // The status line is not on the screen while a game runs.
-    unitNotice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+    prepared.sharedNotice?.let { showOverGame(context, it) }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.romBytes = prepared.bytes
@@ -1158,7 +1159,7 @@ private fun publishRom(
     // v3.7.0 — the player's EQ and correction setting reach the new controller.
     applyAudioVideoPrefs(prepared.ctrl, settings)
     return "Running" + (prepared.name?.let { " · $it" } ?: "") +
-        ((prepared.batteryNotice ?: unitNotice)?.let { " — $it" } ?: "") +
+        (prepared.batteryNotice?.let { " — $it" } ?: "") +
         (prepared.resume.notice?.let { " — " + context.getString(it) } ?: "")
 }
 
@@ -1211,7 +1212,7 @@ private fun attachBattery(
     sha: String,
 ): AttachedBattery {
     if (!ctrl.hasBattery()) return AttachedBattery(null, null, onFile = false)
-    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let(::sharedNotSaved) }
+    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let { sharedNotSaved(context, it) } }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     var onFile = false
@@ -1230,9 +1231,19 @@ private fun attachBattery(
     return AttachedBattery(saver, notice, onFile)
 }
 
-/** v3.8.3: the Datach's memory could not be stored; the next flush tries again. */
-private fun sharedNotSaved(why: String) {
+/**
+ * v3.8.3: the Datach's memory could not be stored, for the first time in a row of tries; the
+ * flushes that follow try again. Called on the thread that wrote.
+ */
+private fun sharedNotSaved(context: Context, why: String) {
     android.util.Log.w("RustyNES", why)
+    val app = context.applicationContext
+    android.os.Handler(android.os.Looper.getMainLooper()).post { showOverGame(app, why) }
+}
+
+/** Say [text] where it is seen: the status line is not on the screen while a game runs. */
+private fun showOverGame(context: Context, text: String) {
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
 }
 
 /** Resolve a SAF document's human-readable display name for the recents list. */

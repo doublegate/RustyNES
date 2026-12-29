@@ -3708,7 +3708,7 @@ impl EmuCore {
         let first = self
             .battery
             .as_mut()
-            .is_some_and(|save| save.written(write, result));
+            .is_some_and(|save| save.written(write));
         match result {
             Err(e) if first => Some(format!("Battery save failed ({e}); retrying")),
             _ => None,
