@@ -77,17 +77,17 @@ case "${name}" in
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
 # A row that fails is timed again on copies of each binary (`..._copy1`, `..._copy2`). They read
-# as the first A/B did, unless STUB_COPIES names them: base 1, base 2, head 1, head 2.
-if [[ "${name}" == *_copy[12] && -n "${STUB_COPIES:-}" ]]; then
+# as the first A/B did, unless STUB_COPIES names them: those of the base, then of the head.
+if [[ "${name}" == *_copy[1-9] && -n "${STUB_COPIES:-}" ]]; then
     read -r -a copies <<<"${STUB_COPIES}"
     at=$(( ${name##*_copy} - 1 ))
-    [[ "${name}" != relgate_head_* ]] || at=$(( at + 2 ))
+    [[ "${name}" != relgate_head_* ]] || at=$(( at + BENCH_COPIES ))
     ns="${copies[at]}"
 fi
 # STUB_ONLY=SET: only that build of the head is the slow one.
 case "${name}" in
     relgate_head_"${STUB_ONLY:-}"*) ;;
-    relgate_*_copy[12]) [[ -n "${STUB_COPIES:-}" ]] || ns=4000000 ;;
+    relgate_*_copy[1-9]) [[ -n "${STUB_COPIES:-}" ]] || ns=4000000 ;;
     *) ns=4000000 ;;
 esac
 case "${name}" in
@@ -100,6 +100,7 @@ for id in ${ids}; do
     # STUB_ROW=REGEX: only those rows are slow; STUB_ROW_RETRY: others on the rerun.
     row="${STUB_ROW:-.}"
     [[ "${name}" != *_retry ]] || row="${STUB_ROW_RETRY:-${row}}"
+    [[ "${name}" != *_copy* ]] || row="${STUB_ROW_COPY:-${row}}"
     ns="${slow}"
     [[ "${id}" =~ ${row} ]] || ns=4000000
     d="${CRITERION_HOME}/${id}/${name}"
@@ -243,9 +244,29 @@ STUB_COPIES="4000000 4000000 4000000 MISSING" check a_copy_without_a_result_fail
 # The first A/B was quiet and the rerun was not. Copies that disagree are the same noise.
 STUB_COPIES="2200000 4000000 4000000 2200000" check noisy_copies_do_not_clear_a_quiet_failure 1 4500000 4500000 12 \
     "the first A/B stands" 1 1 "NO VERDICT on"
+# One row fails both A/Bs and its copies clear it; the other failed the first one and was too
+# noisy on the rerun. That failure stands: another row's good end does not settle it.
+STUB_NOISY_ROW=flowing STUB_ROW_RETRY=nestest STUB_COPIES="2200000 4000000 4000000 2200000" \
+    check a_noisy_row_is_not_cleared_by_another 1 5000000 5000000 12 \
+    "FAIL: core:nes_run_frame_flowing_palette_fast" 1 1 "NO VERDICT on"
+STUB_NOISY_ROW=flowing STUB_ROW_RETRY=nestest STUB_COPIES="4000000 4000000 4000000 4000000" \
+    check a_noisy_row_is_cleared_by_its_own_copies 0 5000000 5000000 12 \
+    "core:nes_run_frame_flowing_palette_fast: 2 fresh copies" 1 1 "Relative frame-time gate FAILED"
+# One copy of the base shared its second with something else; the head is 20 % slower.
+BENCH_COPIES=5 STUB_COPIES="4000000 4000000 5000000 4000000 4000000 4800000 4800000 4800000 4800000 4800000" \
+    check one_disturbed_copy_does_not_hide_a_slowdown 1 5000000 5000000 24 \
+    "Relative frame-time gate FAILED" 1 0 "NO VERDICT"
+BENCH_COPIES=5 STUB_COPIES="2200000 2200000 2200000 4000000 4000000 4000000 4000000 4000000 4000000 4000000" \
+    check copies_at_two_speeds_are_still_no_verdict 0 5000000 5000000 24 "NO VERDICT on"
+if [[ "$(grep -o 'relgate_[a-z]*_core_copy[12]' "${scratch}/a_slow_copy_is_not_the_change.runs" | head -4 | paste -sd' ' -)" \
+    == "relgate_base_core_copy1 relgate_head_core_copy1 relgate_head_core_copy2 relgate_base_core_copy2" ]]; then
+    echo "ok   the_copies_take_turns_in_going_first"; pass=$((pass + 1))
+else
+    echo "FAIL the_copies_take_turns_in_going_first"; fail=$((fail + 1))
+fi
 # A copy that fails after it wrote its result is no result.
 STUB_COPIES="4000000 4000000 4000000 4000000" STUB_COPY_CRASH=relgate_head_core_copy2 \
-    check a_copy_that_crashes_fails 134 5000000 5000000 8 "stub: a copy crashed" 1 0 "gate passed"
+    check a_copy_that_crashes_fails 134 5000000 5000000 7 "stub: a copy crashed" 1 0 "gate passed"
 BENCH_COPIES=0 check no_copies_leaves_it_to_the_rerun 1 5000000 5000000 4 \
     "and the rerun of both commits failed too"
 BENCH_COPIES=1 check one_copy_is_no_comparison 2 5000000 5000000 0 "BENCH_COPIES must be 0 or 2 to 99"

@@ -142,7 +142,9 @@
 # every round and 20 took 3.2 to 5.1 (docs/performance.md). A file keeps its physical
 # pages in the page cache between processes, so the rerun below runs the same slow copy
 # again and agrees with the first A/B. So a row that would fail is timed once more on
-# BENCH_COPIES new copies of each binary, in turn, and the copies decide:
+# BENCH_COPIES new copies of each binary, in turn (the other one first each time), and
+# the copies decide. The slowest copy of each program is left out if there are four or
+# more: one copy that shared its second with something else must not hide a slow-down.
 #
 #   * every copy of the head slower than every copy of the base, by more than the
 #     limit: FAIL, whatever the copies of one binary do among themselves;
@@ -167,8 +169,9 @@
 # annotation and a line in the step summary, naming the bench and its first
 # delta. Only the sets with such a row are benched again. The rerun is not a second chance for a noisy host either: only a
 # QUIET rerun can clear a failure. A contended rerun cannot overturn the first
-# A/B, so its verdict stands and the gate fails; a missing estimate fails at
-# once, with no rerun.
+# A/B, so its verdict stands, row by row, whatever the other rows did, and the gate
+# fails unless fresh copies agree that there is no difference; a missing estimate
+# fails at once, with no rerun.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -740,7 +743,9 @@ compare_ab ""
 # slow runner, and fails at once (Antigravity on #808). The `${arr[@]+...}`
 # forms keep `set -u` quiet on an empty array under bash 3.2 (macOS).
 retried=0
-rerun_noisy=0
+# The rows whose first failure stands, because the rerun was too noisy to say anything.
+standing=()
+again=()
 only_now=()
 if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     retried=1
@@ -788,10 +793,11 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     # Only the rows that failed the first A/B are on trial here, so only noise on
     # one of them counts: a noisy ghost row must not turn a quiet, passing rerun of
     # another into a failure (v3.8.2; Antigravity on #835).
-    on_trial_noisy=0
-    for id in ${noisy[@]+"${noisy[@]}"}; do
-        for was in ${first_failed[@]+"${first_failed[@]}"}; do
-            [[ "${was}" == "${id} "* ]] && on_trial_noisy=1
+    for was in ${first_failed[@]+"${first_failed[@]}"}; do
+        # Over the limit in both is judged already.
+        [[ " ${again[*]+"${again[*]}"} " != *" ${was%% *} "* ]] || continue
+        for id in ${noisy[@]+"${noisy[@]}"}; do
+            [[ "${was}" != "${id} "* ]] || standing+=("${was}")
         done
     done
     if (( ${#unjudged[@]} )); then
@@ -801,11 +807,10 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
     # A contended rerun is not a pass, and it does not overturn the first A/B
     # either: only a quiet rerun can clear a failure, so the first verdict
     # stands and the gate fails (Antigravity on #808, rounds 1 and 5).
-    if (( rc == 0 && on_trial_noisy )); then
-        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
-        echo "FAIL: ${note}."
+    if (( ${#standing[@]} )); then
+        note="the first A/B read $(IFS=,; echo "${standing[*]}") over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
+        echo "FAIL: ${note//,/, }."
         rc=1
-        rerun_noisy=1
     elif (( rc == 0 )); then
         note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed there"
         echo "NOTE: ${note}."
@@ -822,14 +827,17 @@ judge_by_copies() {
     # It runs in a command substitution, and there bash switches this off: a copy that
     # fails would be passed over.
     set -e
-    local id="$1" name="${1%%:*}" i j side exe suffix pattern
+    local id="$1" name="${1%%:*}" i j side sides exe suffix pattern
     pattern="^${id#*:}\$"
     for (( i = 0; i < ${#RUN_SETS[@]}; i++ )); do
         [[ "${RUN_SETS[i]}" == "${name}" ]] && break
     done
     mkdir -p "${work_dir}/copies"
     for (( j = 1; j <= COPIES; j++ )); do
-        for side in base head; do
+        # The one that goes first has the machine in another state than the second.
+        sides=(base head)
+        (( j % 2 )) || sides=(head base)
+        for side in "${sides[@]}"; do
             exe="${BASE_EXES[i]}"
             [[ "${side}" == base ]] || exe="${HEAD_EXES[i]}"
             # All of them stay until the end, so that no copy gets the pages of another.
@@ -853,7 +861,11 @@ import sys
 limit = float(sys.argv[1])
 if "MISSING" in sys.argv[2] + sys.argv[3]:
     sys.exit("bench_relative_check: a copy wrote no estimate")
-base, head = ([int(x) for x in a.split()] for a in sys.argv[2:4])
+base, head = (sorted(int(x) for x in a.split()) for a in sys.argv[2:4])
+timed = len(base)
+if timed >= 4:
+    base.pop()
+    head.pop()
 
 
 def apart(xs):
@@ -868,7 +880,7 @@ elif max(apart(base), apart(head)) > limit:
 else:
     verdict = "fail" if pct > limit else "pass"
 print(
-    f"{verdict} {len(base)} fresh copies of each: {pct:+.2f}%; copies of the base are up to "
+    f"{verdict} {timed} fresh copies of each: {pct:+.2f}%; copies of the base are up to "
     f"{apart(base):.1f}% apart, of the head {apart(head):.1f}%"
 )
 PY
@@ -878,8 +890,9 @@ unclear=()
 if (( rc != 0 && ! missing && COPIES )); then
     # What failed: both A/Bs, or the first one where the rerun decided nothing.
     on_trial=(${failed[@]+"${failed[@]}"})
-    if (( rerun_noisy )); then on_trial=("${first_failed[@]}")
-    elif (( retried )); then on_trial=("${again[@]}"); fi
+    if (( retried )); then
+        on_trial=(${again[@]+"${again[@]}"} ${standing[@]+"${standing[@]}"})
+    fi
     echo "==> Over the limit; timing ${COPIES} fresh copies of each program"
     rc=0
     for row in "${on_trial[@]}"; do
@@ -892,7 +905,7 @@ if (( rc != 0 && ! missing && COPIES )); then
             # After a rerun that was too noisy, copies that disagree are more of the same
             # noise, and the first, quiet A/B stands.
             unclear)
-                if (( rerun_noisy )); then
+                if [[ " ${standing[*]+"${standing[*]}"} " == *" ${id} "* ]]; then
                     echo "FAIL: ${note}; the first A/B stands"
                     rc=1
                 else
@@ -922,7 +935,7 @@ if (( rc != 0 )); then
     detail=""
     if (( retried && missing )); then
         detail="; on the rerun, criterion estimates were missing"
-    elif (( rerun_noisy )); then
+    elif (( ${#standing[@]} && ! ${#again[@]} )); then
         detail=", and the rerun of both commits was too noisy to overturn it"
     elif (( retried )); then
         detail=", and the rerun of both commits failed too"
