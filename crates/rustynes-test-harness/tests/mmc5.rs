@@ -13,14 +13,15 @@
 //! rather than through the blargg `$6000` status byte. They also probe
 //! deep MMC5 features (split-screen `ExGrafix`, audio extension) where
 //! some sub-tests are deferred to v1.x. We can only smoke-test that
-//! the emulator runs each ROM to the frame cap without panicking.
+//! the emulator runs each ROM without panicking or jamming and draws
+//! something.
 
 #![cfg(feature = "test-roms")]
 
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_core::Nes;
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -33,13 +34,20 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
+/// Runs the ROM for 600 frames: no panic, no JAM, and a picture that is not one
+/// flat colour. **A smoke test, not a verdict.**
 fn smoke_mmc5(rel: &str) {
     let path = rom_path(rel);
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_blargg(&bytes, 600).expect("rom must parse + run");
+    let mut nes = Nes::from_rom(&bytes).expect("rom must parse");
+    for _ in 0..600 {
+        nes.run_frame();
+    }
+    assert!(!nes.cpu().is_jammed(), "{rel} jammed the CPU");
+    let fb = nes.framebuffer();
     assert!(
-        r.frames > 0,
-        "{rel} produced 0 frames — emulator did not advance"
+        fb.as_chunks::<4>().0.iter().any(|px| px[..] != fb[..4]),
+        "{rel} drew one flat colour"
     );
 }
 

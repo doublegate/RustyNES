@@ -2,19 +2,21 @@
 //!
 //! These ROMs use a uniform protocol: write status to `$6000` (0x80 = running,
 //! 0x81 = needs reset, 0x00..=0x7F = complete with code) plus an optional
-//! result string at `$6004..` once the magic `'D' 'E' 'B' '\0'` is written
-//! to `$6001..=$6003`.
+//! result string at `$6004..`. The signature `$DE $B0 $61` at `$6001..=$6003`
+//! says that the status byte means something.
 //!
 //! Per `docs/testing-strategy.md` §Layer 3.
 
 use rustynes_core::rustynes_cpu::{Bus, Cpu};
 use rustynes_core::rustynes_mappers::{Mapper, RomError, parse};
 
+use crate::outcome::{Outcome, Protocol, Step, stores_to_6000};
+
 /// Outcome of running a blargg-style ROM to completion.
 #[derive(Debug)]
 pub struct BlarggResult {
-    /// Final status byte at `$6000` (0 == pass).
-    pub status: u8,
+    /// How the run ended; a pass is [`Outcome::PASS`].
+    pub outcome: Outcome,
     /// Result string read out of `$6004..` (terminated by 0).
     pub message: String,
     /// CPU cycles spent.
@@ -50,10 +52,10 @@ impl BlarggBus {
         })
     }
 
-    /// Current `$6000` status byte.
+    /// CPU cycles run so far.
     #[must_use]
-    pub fn status(&self) -> u8 {
-        self.wram[0]
+    pub const fn cycles(&self) -> u64 {
+        self.cycles
     }
 }
 
@@ -93,7 +95,8 @@ impl Bus for BlarggBus {
 /// or `max_cycles` is reached.
 ///
 /// The status protocol: read `$6000`. If `$80` keep going. If `$81` perform a
-/// reset. Anything else is the terminal status code.
+/// reset. Anything else is the terminal status code. Nothing counts until the
+/// signature is there, and a ROM without a store to `$6000` is not run at all.
 ///
 /// # Errors
 ///
@@ -103,62 +106,38 @@ pub fn run_blargg_until_complete(
     max_cycles: u64,
 ) -> Result<BlarggResult, RomError> {
     let mut bus = BlarggBus::new(rom_bytes)?;
-    let mut cpu = Cpu::new();
-    cpu.reset(&mut bus);
-
-    let magic = [b'D', b'E', b'B', 0];
-    let mut started = false;
-
-    while bus.cycles < max_cycles {
-        // Has the magic been written so the status byte is meaningful?
-        if !started {
-            let m = [bus.wram[1], bus.wram[2], bus.wram[3]];
-            if m == magic[..3] {
-                started = true;
-            }
-        }
-        let status = bus.wram[0];
-        if started {
-            match status {
-                0x80 => {
-                    // Running. Continue.
-                }
-                0x81 => {
-                    // Reset requested. Real ROMs need ~100 ms before the reset
-                    // line is asserted; we approximate by stepping a small
-                    // fixed window of cycles before resetting.
-                    for _ in 0..100_000 {
-                        if bus.cycles >= max_cycles {
-                            break;
-                        }
-                        cpu.step(&mut bus);
-                    }
-                    cpu.reset(&mut bus);
-                }
-                code => {
-                    return Ok(BlarggResult {
-                        status: code,
-                        message: read_blargg_message(&bus),
-                        cycles: bus.cycles,
-                    });
-                }
-            }
-        }
-        cpu.step(&mut bus);
-        if cpu.is_jammed() {
-            return Ok(BlarggResult {
-                status: bus.wram[0],
-                message: read_blargg_message(&bus),
-                cycles: bus.cycles,
-            });
-        }
-    }
-
+    let outcome = if stores_to_6000(rom_bytes) {
+        follow_protocol(&mut bus, max_cycles)
+    } else {
+        Outcome::NotThisProtocol
+    };
     Ok(BlarggResult {
-        status: bus.wram[0],
+        outcome,
         message: read_blargg_message(&bus),
         cycles: bus.cycles,
     })
+}
+
+/// Step the CPU until the `$6000` protocol gives a result, pressing Reset when
+/// the ROM asks for it.
+fn follow_protocol(bus: &mut BlarggBus, max_cycles: u64) -> Outcome {
+    // 100 ms is about 179,000 cycles; a result must stand for about a frame.
+    let mut protocol = Protocol::new(180_000, 30_000);
+    let mut cpu = Cpu::new();
+    cpu.reset(bus);
+    while bus.cycles < max_cycles {
+        cpu.step(bus);
+        let status = [bus.wram[0], bus.wram[1], bus.wram[2], bus.wram[3]];
+        match protocol.observe(bus.cycles, status) {
+            Step::Run => {}
+            Step::PressReset => cpu.reset(bus),
+            Step::Done(outcome) => return outcome,
+        }
+        if cpu.is_jammed() {
+            return protocol.jammed();
+        }
+    }
+    protocol.out_of_time()
 }
 
 fn read_blargg_message(bus: &BlarggBus) -> String {

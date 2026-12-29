@@ -46,6 +46,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rustynes_core::Nes;
+use rustynes_test_harness::SIGNATURE;
 
 /// Resolve a committed test ROM under `<workspace>/tests/roms/`.
 fn rom_path(rel: &str) -> PathBuf {
@@ -107,56 +108,21 @@ fn extra_u64(nes: &Nes, key: &str) -> u64 {
 /// Run a blargg MMC3 ROM to its terminal `$6000` status and read the probe
 /// tallies from the live mapper afterwards.
 ///
-/// Mirrors `run_nes_blargg`'s `$DEB`-magic + `$6000`
-/// status protocol, but keeps the [`Nes`] alive so the mapper debug view can be
-/// inspected post-run (the library runner consumes the machine internally).
+/// It runs all `max_frames`, not only until the ROM has its result: the recorded
+/// tallies cover that span. The library runner consumes the machine, so the
+/// status is read here, and only behind the signature.
 fn run_probe(rel: &str, max_frames: u64) -> ProbeOutcome {
     let path = rom_path(rel);
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
     let mut nes = Nes::from_rom(&bytes).expect("MMC3 test ROM must parse");
     assert_eq!(nes.mapper_id(), 4, "{rel}: expected MMC3 (mapper 4)");
 
-    let magic = [b'D', b'E', b'B'];
-    let mut started = false;
-    let mut frames = 0u64;
-    let mut final_status = 0x80u8;
-    while frames < max_frames {
+    for _ in 0..max_frames {
         nes.run_frame();
-        frames += 1;
-        let m = {
-            let bus = nes.bus_mut();
-            [
-                bus.peek_cpu(0x6001),
-                bus.peek_cpu(0x6002),
-                bus.peek_cpu(0x6003),
-            ]
-        };
-        if !started {
-            if m == magic {
-                started = true;
-            } else {
-                continue;
-            }
-        }
-        let status = nes.bus_mut().peek_cpu(0x6000);
-        match status {
-            0x80 => {}
-            0x81 => {
-                for _ in 0..6 {
-                    nes.run_frame();
-                    frames += 1;
-                }
-                nes.reset();
-            }
-            code => {
-                final_status = code;
-                break;
-            }
-        }
     }
-    if final_status == 0x80 {
-        final_status = nes.bus_mut().peek_cpu(0x6000);
-    }
+    let [final_status, signature @ ..] =
+        [0x6000, 0x6001, 0x6002, 0x6003].map(|a| nes.bus_mut().peek_cpu(a));
+    assert_eq!(signature, SIGNATURE, "{rel} never started");
     let message = read_message(&mut nes);
     ProbeOutcome {
         status: final_status,

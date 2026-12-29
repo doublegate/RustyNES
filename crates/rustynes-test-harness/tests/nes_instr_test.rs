@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{Outcome, run_nes_blargg};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -33,9 +33,12 @@ fn run_single(name: &str) {
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
     let r = run_nes_blargg(&bytes, 4000).expect("rom must parse + run");
     assert_eq!(
-        r.status, 0,
-        "{name} failed with status {:#x} after {} frames\nmessage: {}",
-        r.status, r.frames, r.message
+        r.outcome,
+        Outcome::PASS,
+        "{name} ended as {:?} after {} frames\nmessage: {}",
+        r.outcome,
+        r.frames,
+        r.message
     );
 }
 

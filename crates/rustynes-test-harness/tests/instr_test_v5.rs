@@ -19,7 +19,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_blargg_until_complete;
+use rustynes_test_harness::{Outcome, run_blargg_until_complete};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -42,9 +42,12 @@ fn run_single(name: &str) {
     let result = run_blargg_until_complete(&bytes, 200_000_000)
         .unwrap_or_else(|e| panic!("rom must parse and run: {e}"));
     assert_eq!(
-        result.status, 0,
-        "{name} failed with status {:#x} after {} cycles\nmessage: {}",
-        result.status, result.cycles, result.message
+        result.outcome,
+        Outcome::PASS,
+        "{name} ended as {:?} after {} cycles\nmessage: {}",
+        result.outcome,
+        result.cycles,
+        result.message
     );
 }
 
@@ -158,9 +161,12 @@ fn run_v3(name: &str) {
     let result = run_blargg_until_complete(&bytes, 200_000_000)
         .unwrap_or_else(|e| panic!("rom must parse and run: {e}"));
     assert_eq!(
-        result.status, 0,
-        "{name} failed with status {:#x} after {} cycles\nmessage: {}",
-        result.status, result.cycles, result.message
+        result.outcome,
+        Outcome::PASS,
+        "{name} ended as {:?} after {} cycles\nmessage: {}",
+        result.outcome,
+        result.cycles,
+        result.message
     );
 }
 

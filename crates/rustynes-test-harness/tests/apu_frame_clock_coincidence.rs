@@ -52,7 +52,7 @@ use std::path::PathBuf;
 use rustynes_test_harness::{ScreenVerdict, run_nes_screen};
 
 /// Every ROM in this set prints its verdict by frame 6. The budget is ten
-/// times that, and an exhausted budget is `Unresolved`, which fails.
+/// times that, and an exhausted budget is `Missing`, which fails.
 const MAX_FRAMES: u64 = 60;
 
 fn run(n: u32) -> (ScreenVerdict, String) {

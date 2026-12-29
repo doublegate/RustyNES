@@ -65,7 +65,7 @@ use rustynes_test_harness::{ScreenVerdict, run_nes_screen};
 /// Frame budget. The on-screen runner early-returns the instant the verdict
 /// text appears (blargg writes the `PASSED`/`FAILED` line only once, at the
 /// end), so this is only a safety ceiling; every ROM here settles well under
-/// it. A ROM that never settles yields [`ScreenVerdict::Unresolved`], which
+/// it. A ROM that never settles yields [`ScreenVerdict::Missing`], which
 /// every assertion below treats as a hard failure — never a silent pass.
 const MAX_FRAMES: u64 = 1800;
 

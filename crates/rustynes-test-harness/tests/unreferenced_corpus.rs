@@ -41,7 +41,7 @@ use std::fs;
 
 use common::{rom_path, run_and_capture_full, snapshot_line_full};
 use rustynes_core::Nes;
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{Outcome, run_nes_blargg};
 
 /// Frames for the `$6000` ROMs. The slowest settles in under a third of it.
 const BLARGG_FRAMES: u64 = 1200;
@@ -74,12 +74,11 @@ fn blargg_protocol_roms_pass() {
     for rel in BLARGG_PASS {
         let bytes = fs::read(rom_path(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
         let r = run_nes_blargg(&bytes, BLARGG_FRAMES).expect("rom must parse + run");
-        // Status 0 alone is not a pass on a ROM without PRG-RAM, where `$6000`
-        // reads back 0 unmapped; the message is what proves the protocol ran.
-        if r.status != 0 || !r.message.contains("Passed") {
+        // The message as well: these ROMs' own word for it.
+        if r.outcome != Outcome::PASS || !r.message.contains("Passed") {
             failures.push(format!(
-                "{rel}: status={} message={:?}",
-                r.status, r.message
+                "{rel}: outcome={:?} message={:?}",
+                r.outcome, r.message
             ));
         }
     }

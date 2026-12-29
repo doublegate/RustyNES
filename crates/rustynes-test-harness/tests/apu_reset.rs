@@ -4,7 +4,7 @@
 //! ROMs use the `0x81` "Press RESET" protocol: they report `$6000 = 0x81`
 //! at a precise cycle, expect the host to soft-reset the machine, then
 //! validate the post-reset register state. The dedicated
-//! [`run_nes_blargg_reset`] runner watches for the canonical magic
+//! [`run_nes_blargg`] runner watches for the canonical magic
 //! (`$DE $B0 $61`) and issues [`rustynes_core::Nes::reset`] when `0x81` appears —
 //! without that the ROM sits at `0x81` forever.
 //!
@@ -55,7 +55,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg_reset;
+use rustynes_test_harness::{Outcome, run_nes_blargg};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -68,44 +68,44 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
+fn run(name: &str, max_frames: u64) -> (Outcome, String, u64) {
     let path = rom_path(&format!("nes-test-roms/apu_reset/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_blargg_reset(&bytes, max_frames).expect("rom must parse + run");
-    (r.status, r.message, r.frames)
+    let r = run_nes_blargg(&bytes, max_frames).expect("rom must parse + run");
+    (r.outcome, r.message, r.frames)
 }
 
 #[test]
 fn apu_reset_4015_cleared() {
     let (s, m, f) = run("4015_cleared.nes", 1500);
-    eprintln!("4015_cleared: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "4015_cleared failed: {m}");
+    eprintln!("4015_cleared: {s:?} frames={f} msg={m:?}");
+    assert_eq!(s, Outcome::PASS, "4015_cleared failed: {m}");
 }
 
 #[test]
 fn apu_reset_irq_flag_cleared() {
     let (s, m, f) = run("irq_flag_cleared.nes", 1500);
-    eprintln!("irq_flag_cleared: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "irq_flag_cleared failed: {m}");
+    eprintln!("irq_flag_cleared: {s:?} frames={f} msg={m:?}");
+    assert_eq!(s, Outcome::PASS, "irq_flag_cleared failed: {m}");
 }
 
 #[test]
 fn apu_reset_works_immediately() {
     let (s, m, f) = run("works_immediately.nes", 1500);
-    eprintln!("works_immediately: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "works_immediately failed: {m}");
+    eprintln!("works_immediately: {s:?} frames={f} msg={m:?}");
+    assert_eq!(s, Outcome::PASS, "works_immediately failed: {m}");
 }
 
 #[test]
 fn apu_reset_4017_timing() {
     let (s, m, f) = run("4017_timing.nes", 1500);
-    eprintln!("4017_timing: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "4017_timing failed: {m}");
+    eprintln!("4017_timing: {s:?} frames={f} msg={m:?}");
+    assert_eq!(s, Outcome::PASS, "4017_timing failed: {m}");
 }
 
 // ---------------------------------------------------------------------------
 // CLOSED (v2.0.0 beta.3): `len_ctrs_enabled` FAIL #3 was a HARNESS artifact,
-// not a core residual. `run_nes_blargg_reset` re-detected the STALE `$81`
+// not a core residual. `run_nes_blargg` re-detected the STALE `$81`
 // status byte (WRAM survives a soft reset) immediately after issuing the
 // reset, re-resetting the ROM mid-measurement and corrupting its second-pass
 // log. With the stale-status guard the ROM passes strictly. Plan-residual R3
@@ -115,8 +115,8 @@ fn apu_reset_4017_timing() {
 #[test]
 fn apu_reset_len_ctrs_enabled() {
     let (s, m, f) = run("len_ctrs_enabled.nes", 1500);
-    eprintln!("len_ctrs_enabled: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "len_ctrs_enabled failed: {m}");
+    eprintln!("len_ctrs_enabled: {s:?} frames={f} msg={m:?}");
+    assert_eq!(s, Outcome::PASS, "len_ctrs_enabled failed: {m}");
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +131,6 @@ fn apu_reset_len_ctrs_enabled() {
 #[test]
 fn apu_reset_4017_written() {
     let (s, m, f) = run("4017_written.nes", 1500);
-    eprintln!("4017_written: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "4017_written failed: {m}");
+    eprintln!("4017_written: {s:?} frames={f} msg={m:?}");
+    assert_eq!(s, Outcome::PASS, "4017_written failed: {m}");
 }

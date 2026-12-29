@@ -18,7 +18,7 @@
 //! a clear label instead of only as an opaque drift in the broader APU corpus.
 //!
 //!   (a) gated by blargg `blargg_apu_2005.07.30/10.len_halt_timing.nes` +
-//!       `11.len_reload_timing.nes` — both must report status 0 ("Passed").
+//!       `11.len_reload_timing.nes` — both must show result code `$01`.
 //!   (b) gated by the `dmc_dma_defer_load_entry` model in
 //!       `rustynes-core/src/bus.rs` (the even/odd `put_cycle` defer for a DMC
 //!       LOAD DMA) — exercised end-to-end by `dmc_tests/latency.nes` (the DMC
@@ -38,17 +38,19 @@ use common::{fnv1a64, rom_path};
 use std::fs;
 
 use rustynes_core::Nes;
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{CodeVerdict, Outcome, run_nes_blargg, run_nes_result_code};
 
 // ---------------------------------------------------------------------------
 // F2(a) — APU length-counter halt/reload race.
 // ---------------------------------------------------------------------------
 
-fn run_blargg_apu_2005(name: &str) -> (u8, String) {
+/// These ROMs print a result code on screen, `$01` for a pass. Until v3.8.3
+/// this file read `$6000`, which they never write, and could not fail.
+fn run_blargg_apu_2005(name: &str) -> (CodeVerdict, String) {
     let path = rom_path(&format!("nes-test-roms/blargg_apu_2005.07.30/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_blargg(&bytes, 2000).expect("rom must parse + run");
-    (r.status, r.message)
+    let r = run_nes_result_code(&bytes, 600, &|_| {}).expect("rom must parse + run");
+    (r.verdict, r.text)
 }
 
 /// F2(a): the length-counter HALT timing race. A `$400x` halt-bit write on the
@@ -56,22 +58,16 @@ fn run_blargg_apu_2005(name: &str) -> (u8, String) {
 /// length-counter clock per hardware — this ROM brackets the exact cycle.
 #[test]
 fn f2a_length_counter_halt_timing_race() {
-    let (status, msg) = run_blargg_apu_2005("10.len_halt_timing.nes");
-    assert_eq!(
-        status, 0,
-        "F2(a) length-counter halt-timing race regressed: status={status:#x} msg={msg:?}"
-    );
+    let (verdict, screen) = run_blargg_apu_2005("10.len_halt_timing.nes");
+    assert_eq!(verdict, CodeVerdict::Passed, "{screen}");
 }
 
 /// F2(a): the length-counter RELOAD timing race — a length reload on the cycle
 /// adjacent to the half-frame clock.
 #[test]
 fn f2a_length_counter_reload_timing_race() {
-    let (status, msg) = run_blargg_apu_2005("11.len_reload_timing.nes");
-    assert_eq!(
-        status, 0,
-        "F2(a) length-counter reload-timing race regressed: status={status:#x} msg={msg:?}"
-    );
+    let (verdict, screen) = run_blargg_apu_2005("11.len_reload_timing.nes");
+    assert_eq!(verdict, CodeVerdict::Passed, "{screen}");
 }
 
 // ---------------------------------------------------------------------------
@@ -81,8 +77,9 @@ fn f2a_length_counter_reload_timing_race() {
 /// F2(b): the DMC sample-buffer LOAD-DMA fetch latency, which depends on the
 /// even/odd ("put"/"get") CPU-cycle alignment at the moment the DMA begins
 /// (modelled by `dmc_dma_defer_load_entry`). The `dmc_tests/latency.nes` ROM
-/// reports via APU audio (it renders a blank frame), so we pin its deterministic
-/// audio FNV-1a signature: a regression in the even/odd defer changes the DMC
+/// has no verdict (it plays pulses for a listener or an oscilloscope, over a
+/// blank frame), so we pin its deterministic audio FNV-1a signature, which says
+/// "unchanged" and not "right": a regression in the even/odd defer changes the DMC
 /// fetch cadence and therefore the audio hash, tripping this labelled F2(b) pin.
 #[test]
 fn f2b_dmc_load_dma_latency_audio_signature() {
@@ -114,21 +111,11 @@ fn f2b_dmc_load_dma_latency_audio_signature() {
 
 /// F2(b): the `sprdma_and_dmc_dma` alignment ROM strictly passes — this is the
 /// end-to-end gate that the OAM-DMA + DMC-DMA cycle-steal alignment (including
-/// the load even/odd defer) is correct. It uses the `$6000` protocol without the
-/// magic preamble, so we also require the "Passed" marker.
+/// the load even/odd defer) is correct. It uses the `$6000` protocol.
 #[test]
 fn f2b_sprdma_and_dmc_dma_alignment() {
     let path = rom_path("nes-test-roms/sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes");
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
     let r = run_nes_blargg(&bytes, 1500).expect("rom must parse + run");
-    assert_eq!(
-        r.status, 0,
-        "F2(b) sprdma_and_dmc_dma alignment regressed: status={:#x} msg={:?}",
-        r.status, r.message
-    );
-    assert!(
-        r.message.contains("Passed"),
-        "F2(b) sprdma_and_dmc_dma did not report Passed (false $6000==0?): {}",
-        r.message
-    );
+    assert_eq!(r.outcome, Outcome::PASS, "{}", r.message);
 }
