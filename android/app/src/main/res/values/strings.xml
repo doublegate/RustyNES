@@ -240,6 +240,7 @@
     <string name="notice_cloud_unsettled">the cloud has a copy that could not be read; it is left as it is, and nothing is sent until the game is opened again</string>
     <string name="notice_save_not_written">the running game\'s save could not be written, so it was not opened again</string>
     <string name="notice_choice_not_settled">the choice between the two copies could not be carried out; both are left as they are</string>
+    <string name="notice_choice_not_noted">your choice could not be stored on this device; nothing is sent, and the question comes again when the game is opened</string>
     <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
 </resources>

@@ -3107,6 +3107,7 @@ impl NesController {
         g.netplay_desync = false;
         g.netplay_last_stalled = false;
         g.netplay_relayed = false;
+        g.netplay_port = 0;
         g.netplay_ended = None;
         settle_player(&mut g);
         drop(g);

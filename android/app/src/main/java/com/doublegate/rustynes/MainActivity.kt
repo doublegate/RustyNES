@@ -1017,7 +1017,8 @@ private class SavedLogin(val username: String, val token: String)
  * v2.7.4 this and the stream read ran on the main thread, where a slow SAF
  * provider (a cloud-backed document) could block it into an ANR. Nothing here
  * touches the running emulator; [publishRom] does, on the main thread. May throw
- * if the bytes are not a valid ROM (callers wrap in `runCatching`).
+ * if the bytes are not a valid ROM, or [mayOpen], which is asked with the game's identity
+ * first, says no (callers wrap in `runCatching`).
  */
 private fun prepareRom(
     context: Context,
@@ -1026,6 +1027,7 @@ private fun prepareRom(
     name: String?,
     login: SavedLogin? = null,
     raHardcore: Boolean = false,
+    mayOpen: (String) -> Unit = {},
 ): PreparedRom {
     // v2.9.7 "Tandem": the stored FDS BIOS (if the user chose one) rides along, so an
     // .fds disk boots; a cartridge or NSF ignores it. Without it a disk throws
@@ -1036,6 +1038,8 @@ private fun prepareRom(
     // Before any store is touched, move whatever the pre-v2.9.9 whole-file key held
     // (once; never over an existing store; see RomKeyMigration).
     val sha = ctrl.romIdentity()
+    // Before anything is touched that the running game may still use: its disk's save, a login.
+    mayOpen(sha)
     RomKeyMigration.migrate(context.filesDir, sha256Hex(bytes), sha)
     // v3.2.0: an FDS disk boots the copy it saved last session, under the pristine
     // disk's identity (so `sha` above keys everything, the save file included).
@@ -1585,6 +1589,12 @@ private fun EmulatorScreen(
     // diverged; cleared once resolved or dismissed.
     // (v3.8.3) with the session whose automatic state it is about, if it is.
     var cloudConflict by remember { mutableStateOf<Pair<GameSession?, SaveConflict>?>(null) }
+
+    /** Ask about [next]. A question that is still open gives way, and its two copies are let go. */
+    fun askConflict(session: GameSession?, next: SaveConflict) {
+        cloudConflict?.let { host?.cloudSave?.leaveConflict(it.second) }
+        cloudConflict = session to next
+    }
     // v3.8.3: a cloud state whose save and this device's have both gone on, for the game
     // that runs in the controller beside it. The player says which one stays.
     var cloudChoice by remember { mutableStateOf<Pair<GameSession, ByteArray>?>(null) }
@@ -1803,10 +1813,10 @@ private fun EmulatorScreen(
                             val savedLogin =
                                 AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
                             val login = SavedLogin(settings.raUsername, settings.raToken).takeIf { savedLogin }
-                            prepareRom(context, bytes, uri, title, login, settings.raHardcore).also {
+                            prepareRom(context, bytes, uri, title, login, settings.raHardcore) { sha ->
                                 // The same game would begin from the older file, and its next
                                 // save would replace what the running one has.
-                                check(!failed || it.sha != emulator.romSha) {
+                                check(!failed || sha != emulator.romSha) {
                                     context.getString(R.string.notice_save_not_written)
                                 }
                             }
@@ -2411,7 +2421,7 @@ private fun EmulatorScreen(
                     when (pulled) {
                         is Pulled.Conflict ->
                             if (session.cloud.conflict() && emulator.session === session) {
-                                cloudConflict = session to pulled.conflict
+                                askConflict(session, pulled.conflict)
                             } else {
                                 host.cloudSave.leaveConflict(pulled.conflict)
                             }
@@ -3229,7 +3239,7 @@ private fun EmulatorScreen(
                 if (sha != null && host?.cloudSave?.isActive(settings) == true) {
                     host.cloudSave.pushSlot(
                         sha, slot, settings,
-                        onConflict = { c -> cloudConflict = null to c },
+                        onConflict = { c -> askConflict(null, c) },
                         onDone = { if (it == Sent.YES) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC) },
                     )
                 }
@@ -3276,7 +3286,7 @@ private fun EmulatorScreen(
         // Two copies again, one of which nobody has seen: a new question.
         val another: (SaveConflict) -> Unit = { next ->
             if (session == null || emulator.session === session) {
-                cloudConflict = session to next
+                askConflict(session, next)
             } else {
                 host?.cloudSave?.leaveConflict(next)
             }
@@ -3292,9 +3302,12 @@ private fun EmulatorScreen(
                 androidx.compose.material3.TextButton(onClick = {
                     cloudConflict = null
                     host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
+                        val current = session == null || emulator.session === session
                         if (done) {
-                            session?.cloud?.keepMine(conflict.localBytes)
-                        } else if (cloudConflict == null) {
+                            if (session?.cloud?.keepMine(conflict.localBytes) == false && current) {
+                                status = context.getString(R.string.notice_choice_not_noted)
+                            }
+                        } else if (cloudConflict == null && current) {
                             status = context.getString(R.string.notice_choice_not_settled)
                         }
                     }
@@ -3308,7 +3321,10 @@ private fun EmulatorScreen(
                         // its own, and its next state replaced the one just chosen.
                         if (!done) {
                             // Unless it has become a new question.
-                            if (cloudConflict == null) status = context.getString(R.string.notice_choice_not_settled)
+                            val current = session == null || emulator.session === session
+                            if (cloudConflict == null && current) {
+                                status = context.getString(R.string.notice_choice_not_settled)
+                            }
                         } else if (session != null) {
                             takeChosen(session, conflict.cloudBytes)
                         }
@@ -3328,7 +3344,9 @@ private fun EmulatorScreen(
                 androidx.compose.material3.TextButton(onClick = {
                     cloudChoice = null
                     // From here on this device's state is sent again.
-                    session.cloud.keepMine(copy)
+                    if (!session.cloud.keepMine(copy)) {
+                        status = context.getString(R.string.notice_choice_not_noted)
+                    }
                 }) { Text(stringResource(R.string.cloud_conflict_keep_local)) }
             },
             dismissButton = {

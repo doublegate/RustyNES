@@ -126,6 +126,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **A movie whose file could not be written** is kept and can be saved again (iOS and the web), and on
   Android a kept one no longer takes the place of a later recording.
 - **Disk games on phones:** loading a state also updates the disk's save file.
+- **Cloud saves on Android:** a choice between two copies that cannot be stored on the device is said,
+  and a full storage no longer ends the app at that moment.
 - **Red and blue were swapped** by the iOS picture, and by Android's optional GPU renderer on some
   devices.
 - **PAL and Dendy games** ran 20 % too fast on iOS, and on Android with the sound off.

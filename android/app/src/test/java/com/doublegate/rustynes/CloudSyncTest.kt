@@ -174,7 +174,12 @@ class CloudSyncTest {
             val cloud = Cloud(state(8, 8))
             val sync = device.asking()
             assertTrue(sync.arrived(cloud.answer()))
-            sync.keepMine(state(8, 8))
+            // Not noted: that is said, and the question stands.
+            device.forgets = true
+            assertFalse(sync.keepMine(state(8, 8)))
+            assertEquals(CloudState.HELD, sync.state)
+            device.forgets = false
+            assertTrue(sync.keepMine(state(8, 8)))
             if (another) cloud.copy = state(9, 9)
             assertEquals(if (another) Sent.REFUSED else Sent.YES, cloud.receive(sync))
             assertArrayEquals(if (another) state(9, 9) else state(2, 2), cloud.copy)
@@ -302,9 +307,11 @@ class CloudSyncTest {
         assertEquals("open, close, end", 3, app.split("emulator.gate.holding {").size - 1)
         val open = app.substringAfter("fun openRom(uri").substringBefore("LaunchedEffect")
         val held = open.substringAfter("emulator.gate.holding {")
-        val order = listOf("emulator.session?.keep(context)", "prepareRom(", "check(!failed || it.sha", "publishRom(").map(held::indexOf)
+        val order = listOf("emulator.session?.keep(context)", "prepareRom(", "check(!failed || sha", "publishRom(").map(held::indexOf)
         assertEquals(order.sorted(), order)
         assertTrue(order[0] > 0)
+        val prepares = app.substringAfter("private fun prepareRom(")
+        assertTrue("before the disk's save is looked at", prepares.indexOf("mayOpen(sha)") in 0..<prepares.indexOf("FdsSaves."))
         assertFalse("the slow read comes before", "read()" in held)
         assertTrue("one at a time", "opening.withLock {" in open.substringBefore("read() to name()"))
         // Stopped, the state is kept again also when the player paused it since.

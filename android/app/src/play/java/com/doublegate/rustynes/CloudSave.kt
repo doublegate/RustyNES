@@ -291,10 +291,14 @@ class CloudSaveManager(
             settleChoice(opened, chosen, { kept -> read(kept).also { close(client, kept) } }) {
                 when (it) {
                     is Opened.One -> {
+                        // On the main thread, where a full storage would end the app.
+                        var stored = true
                         if (manual && mayWrite()) {
-                            SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
+                            stored = runCatching {
+                                SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
+                            }.isSuccess
                         }
-                        onDone(true)
+                        onDone(stored)
                     }
                     is Opened.Two -> {
                         onConflict(ask(conflict.sha, conflict.slot, it, conflict.slotBytes))
