@@ -18,9 +18,9 @@
 # NROM / MMC1 / MMC3 / MMC5 / VRC6 titles).
 #
 # Usage:  scripts/pgo/run.sh [frames-per-rom]
-#   The optimized binary lands at target/<triple>/release/rustynes.
-#   Compare against the plain release build with
-#   `cargo bench -p rustynes-core --bench full_frame` or a frame-time soak.
+#   Everything lands in pgo-out/: `rustynes` (the build to ship), and the training
+#   program built plain and optimized (`trainer-plain`, `trainer-pgo`), which
+#   scripts/pgo/gate.py compares.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -31,22 +31,47 @@ FRAMES="${1:-3600}" # ~60 s of NTSC gameplay per ROM at full speed
 # with PGO_FEATURES="" for a default-feature build.
 FEATURES="${PGO_FEATURES-full}"
 
+# ONE selection of packages and features for every build below (v3.8.3). A profile is
+# applied by symbol name. A symbol name holds a hash of how its crate was built, and
+# cargo's part in that hash covers the features the whole selection turns on. Until
+# v3.8.3 the training program was built by itself: its emulator had other features than
+# the shipped one, so none of its functions had the name of a shipped function, and the
+# "optimized" program had no profile for the emulator at all. rustc says so only when
+# asked (`-pgo-warn-missing-function`); `gate.py profile` below asks.
+SELECT=(-p rustynes-test-harness -p rustynes-frontend)
+ON="rustynes-test-harness/hd-pack"
+if [ -n "${FEATURES}" ]; then
+    ON+=",rustynes-frontend/${FEATURES//,/,rustynes-frontend/}"
+fi
+SELECT+=(--features "${ON}")
+TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
+BUILT="target/${TRIPLE}/release"
+mkdir -p pgo-out
+
 command -v cargo-pgo >/dev/null || {
     echo "error: cargo-pgo not installed (cargo install cargo-pgo)" >&2
     exit 1
 }
 
-echo "== 1/3 instrumented build (trainer + shared core crates) =="
-cargo pgo build -- -p rustynes-test-harness --bin pgo_trainer
+echo "== 1/4 the training program, plain (what the result is compared with) =="
+cargo build --release --target "${TRIPLE}" "${SELECT[@]}" --bin pgo_trainer
+cp "${BUILT}/pgo_trainer" pgo-out/trainer-plain
 
-echo "== 2/3 training run (${FRAMES} frames per ROM, scripted input) =="
-TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
-"target/${TRIPLE}/release/pgo_trainer" "${FRAMES}"
+echo "== 2/4 instrumented build =="
+cargo pgo build -- "${SELECT[@]}" --bin pgo_trainer
 
-echo "== 3/3 optimized build of the shipping frontend =="
-cargo pgo optimize build -- -p rustynes-frontend --features "${FEATURES}"
+echo "== 3/4 training run (${FRAMES} frames per ROM, scripted input) =="
+"${BUILT}/pgo_trainer" "${FRAMES}"
 
-echo "done: target/${TRIPLE}/release/rustynes (PGO-optimized)"
-echo "Optional extra: 'cargo pgo bolt build -- -p rustynes-frontend --features full' chains BOLT"
-echo "post-link optimization on Linux (the CI promotion bar is >3%; see"
-echo ".github/workflows/pgo.yml + docs/performance.md)."
+echo "== 4/4 optimized build of the shipping frontend, and of the training program =="
+cargo pgo optimize build -- "${SELECT[@]}" --bin pgo_trainer --bin rustynes
+cp "${BUILT}/pgo_trainer" pgo-out/trainer-pgo
+cp "${BUILT}/rustynes" pgo-out/rustynes
+
+echo "== did the profile reach the shipped program? =="
+profdata="$(rustc --print sysroot)/lib/rustlib/${TRIPLE}/bin/llvm-profdata"
+merged="$(find target/pgo-profiles -name '*.profdata' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)"
+python3 scripts/pgo/gate.py profile --llvm-profdata "${profdata}" --profile "${merged}" \
+    --binary pgo-out/rustynes
+
+echo "done: pgo-out/rustynes. Judge it with scripts/pgo/gate.py (speed, same)."

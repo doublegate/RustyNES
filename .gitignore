@@ -224,6 +224,7 @@ flamegraph.svg
 *.profraw
 *.profdata
 /pgo-data/
+/pgo-out/
 
 # --- Documentation build output and local-only references ---
 /docs/_site/

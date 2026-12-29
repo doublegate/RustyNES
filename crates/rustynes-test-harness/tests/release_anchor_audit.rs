@@ -1626,9 +1626,8 @@ fn every_shipped_build_compiles_the_same_hosted_base() {
             seen[0].0
         );
     }
-    // pgo.yml must export the input to the optimized build, KEEP that binary
-    // before Stage 4's `cargo test --workspace` rebuilds the same path with
-    // test features and no base, upload the kept copy, and refuse promotion
+    // pgo.yml must export the input to the builds, which `scripts/pgo/run.sh` makes and
+    // copies to `pgo-out/`, upload that copy, and refuse promotion
     // when the copy is not the `full` build (agy on #618: a substring check
     // alone let the overwrite through). The marker is the RetroAchievements
     // User-Agent, not the hosted base: native netplay never reads the base,
@@ -1636,15 +1635,19 @@ fn every_shipped_build_compiles_the_same_hosted_base() {
     let pgo_wf = read(".github/workflows/pgo.yml");
     for needle in [
         "RUSTYNES_HOSTED_BASE=\"$HOSTED_BASE\"",
-        "cp \"target/${triple}/release/rustynes\" pgo-out/rustynes",
         "path: pgo-out/rustynes",
         "grep -aqF \") rcheevos/\" pgo-out/rustynes",
     ] {
         assert!(pgo_wf.contains(needle), "pgo.yml must contain {needle:?}");
     }
+    let run = read("scripts/pgo/run.sh");
+    assert!(
+        run.contains("cp \"${BUILT}/rustynes\" pgo-out/rustynes"),
+        "scripts/pgo/run.sh must keep the shipped program in pgo-out/"
+    );
     assert!(
         !pgo_wf.contains("path: target/${{ steps.triple.outputs.triple }}/release/rustynes"),
-        "pgo.yml must not upload target/<triple>/release/rustynes, which Stage 4 overwrites"
+        "pgo.yml must upload the kept copy, not target/<triple>/release/rustynes"
     );
     let ci = read(".github/workflows/ci.yml");
     assert!(

@@ -19,8 +19,20 @@
 //! Usage: `pgo_trainer [frames-per-rom]` (default 3600 ≈ 60 s of NTSC
 //! gameplay each). Run via `cargo pgo build` so the profile data lands in
 //! the instrumented build's output directory.
+//!
+//! The same program judges the build that comes out (v3.8.3, `scripts/pgo/gate.py`):
+//!
+//! * `pgo_trainer --time N` prints the time of a frame of two ROMs over N frames;
+//! * `pgo_trainer --digest N` prints a hash of N frames of picture, sound and
+//!   cycles of every committed ROM.
+//!
+//! It has to be this one. A profile is applied by symbol name, a symbol name holds a
+//! hash of how its crate was built, and cargo builds the crates of a bench or a test
+//! differently from a program's: they got no profile at all, so they said nothing
+//! about the program that ships.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use rustynes_core::{Buttons, Nes};
 
@@ -52,11 +64,86 @@ fn buttons_for(f: u32) -> Buttons {
     b
 }
 
+/// A machine as the desktop program runs one: the per-pixel record for HD packs off.
+fn console(bytes: &[u8]) -> Result<Nes, String> {
+    #[allow(unused_mut, reason = "mutated with `hd-pack` only")]
+    let mut nes = Nes::from_rom(bytes).map_err(|e| format!("{e:?}"))?;
+    #[cfg(feature = "hd-pack")]
+    nes.set_hd_tile_telemetry(false);
+    Ok(nes)
+}
+
+/// `--time`: nanoseconds for a frame of the two ROMs of the `full_frame` bench.
+fn time(root: &Path, frames: u32) {
+    for (row, rom) in [("nestest", COMMITTED[0]), ("flowing_palette", COMMITTED[1])] {
+        let bytes = std::fs::read(root.join(rom)).expect("a committed ROM");
+        let mut nes = console(&bytes).expect("a committed ROM parses");
+        for _ in 0..60 {
+            nes.run_frame();
+        }
+        let start = Instant::now();
+        for _ in 0..frames {
+            std::hint::black_box(nes.run_frame().len());
+        }
+        println!("{row} {}", start.elapsed().as_nanos() / u128::from(frames));
+    }
+}
+
+/// FNV-1a, 64 bits, over what went before.
+fn fnv(mut hash: u64, bytes: impl IntoIterator<Item = u8>) -> u64 {
+    for b in bytes {
+        hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+    }
+    hash
+}
+
+/// Every `.nes` below `dir`, without the player's own dumps.
+fn committed_roms(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read tests/roms") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() && !path.ends_with("external") {
+            committed_roms(&path, out);
+        } else if path.extension().is_some_and(|e| e == "nes") {
+            out.push(path);
+        }
+    }
+}
+
+/// `--digest`: one line per ROM, so that a difference names the ROM.
+fn digest(root: &Path, frames: u32) {
+    let mut roms = Vec::new();
+    committed_roms(&root.join("tests/roms"), &mut roms);
+    roms.sort();
+    let mut audio = vec![0.0f32; 8192];
+    for rom in &roms {
+        let name = rom.strip_prefix(root).unwrap_or(rom).display();
+        let bytes = std::fs::read(rom).expect("read ROM");
+        let mut nes = match console(&bytes) {
+            Ok(nes) => nes,
+            Err(e) => {
+                println!("{name} refused {e}");
+                continue;
+            }
+        };
+        let mut hash = 0xCBF2_9CE4_8422_2325;
+        for f in 0..frames {
+            nes.set_buttons(0, buttons_for(f));
+            hash = fnv(hash, nes.run_frame().iter().copied());
+            let n = nes.drain_audio_into(&mut audio);
+            hash = fnv(
+                hash,
+                audio[..n].iter().flat_map(|s| s.to_bits().to_le_bytes()),
+            );
+            hash = fnv(hash, nes.cycle().to_le_bytes());
+        }
+        println!("{name} {hash:016x}");
+    }
+}
+
 fn main() {
-    let frames: u32 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(3600);
+    let mut args = std::env::args().skip(1).peekable();
+    let mode = args.next_if(|a| a.starts_with("--"));
+    let frames: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(3600);
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest
@@ -64,7 +151,18 @@ fn main() {
         .and_then(|p| p.parent())
         .expect("workspace root is two levels above the crate manifest")
         .to_path_buf();
+    match mode.as_deref() {
+        None => train(&root, frames),
+        Some("--time") => time(&root, frames),
+        Some("--digest") => digest(&root, frames),
+        Some(other) => {
+            eprintln!("pgo_trainer: unknown option {other}");
+            std::process::exit(2);
+        }
+    }
+}
 
+fn train(root: &Path, frames: u32) {
     let mut roms: Vec<PathBuf> = COMMITTED.iter().map(|r| root.join(r)).collect();
     let user_dir = root.join("tests/roms/external/PGOGames");
     if let Ok(entries) = std::fs::read_dir(&user_dir) {
@@ -88,10 +186,10 @@ fn main() {
                 continue;
             }
         };
-        let mut nes = match Nes::from_rom(&bytes) {
+        let mut nes = match console(&bytes) {
             Ok(n) => n,
             Err(e) => {
-                eprintln!("skip {}: {e:?}", rom.display());
+                eprintln!("skip {}: {e}", rom.display());
                 continue;
             }
         };
