@@ -89,6 +89,22 @@ internal fun <S> settleAll(
     }
 }
 
+/**
+ * What the service answers after the player has [chosen] a copy. With one exception nothing more
+ * is settled here: two copies again, unless they are the same or one is empty, are a new
+ * question. And the choice has been carried out only if the copy that is kept in the end has
+ * the bytes that were chosen; [read] gives them and closes it. Else [Opened.Unsettled].
+ */
+internal fun <S> settleChoice(
+    opened: Opened<S>,
+    chosen: ByteArray,
+    read: (S) -> ByteArray?,
+    done: (Opened<S>) -> Unit,
+) = settleAll(opened, past = emptyList()) {
+    val other = it is Opened.One && read(it.snapshot)?.contentEquals(chosen) != true
+    done(if (other) Opened.Unsettled else it)
+}
+
 /** The answer to asking the cloud for a slot. */
 sealed interface Pulled {
     /** There is no copy, or it could not be had. */

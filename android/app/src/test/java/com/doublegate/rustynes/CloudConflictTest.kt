@@ -97,6 +97,32 @@ class CloudConflictTest {
         assertSame(Opened.Unsettled, settled(fails))
     }
 
+    /** The player has chosen. Another copy that nobody has seen is a new question, also beside
+     *  the one that was given up; and the choice counts only if its bytes are what is kept. */
+    @Test
+    fun a_choice_is_about_the_two_copies_that_were_shown() {
+        val (chosen, givenUp, third) = listOf(byteArrayOf(8), byteArrayOf(9), byteArrayOf(7))
+        fun answer(opened: Opened<String>, kept: ByteArray?): Opened<String> {
+            var end: Opened<String>? = null
+            settleChoice(opened, chosen, { kept }) { end = it }
+            return end!!
+        }
+        val pairs = listOf(third to givenUp, givenUp to third, chosen to third, chosen to givenUp)
+        for ((server, mine) in pairs) {
+            val again = Two("again", server, mine)
+            assertSame(again, (answer(Opened.Two(again), null) as Opened.Two).copies)
+            assertEquals("nothing is settled", emptyList<String>(), again.calls)
+        }
+        val same = Two("same", chosen, chosen.copyOf())
+        assertTrue(answer(Opened.Two(same), chosen) is Opened.One)
+        for (kept in listOf(third, null)) {
+            assertSame(Opened.Unsettled, answer(Opened.One("kept"), kept))
+            assertSame(Opened.Unsettled, answer(Opened.Two(Two("empty", third, byteArrayOf())), kept))
+        }
+        assertTrue(answer(Opened.One("kept"), chosen) is Opened.One)
+        assertSame(Opened.None, answer(Opened.None, null))
+    }
+
     /** The two phones of the document: both played offline, the other one was first to send. */
     @Test
     fun of_two_phones_that_played_offline_neither_copy_is_lost() {
@@ -116,6 +142,7 @@ class CloudConflictTest {
         assertEquals("one way to open", 1, opens)
         assertTrue("SnapshotsClient.RESOLUTION_POLICY_MANUAL)" in play)
         assertEquals("no other policy", 1, Regex("SnapshotsClient.RESOLUTION_POLICY_").findAll(play).count())
+        assertTrue("settleChoice(opened, chosen" in play.substringAfter("fun resolveConflict("))
         // The automatic push changes nothing where there are two.
         val push = play.substringAfter("fun pushSlot(").substringBefore("fun pullSlot(")
         val two = push.substringAfter("if (push != null && opened is Opened.Two) {").substringBefore("} else {")

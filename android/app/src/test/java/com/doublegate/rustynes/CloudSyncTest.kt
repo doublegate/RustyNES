@@ -282,10 +282,13 @@ class CloudSyncTest {
         assertEquals("open, close, end", 3, app.split("emulator.gate.holding {").size - 1)
         val open = app.substringAfter("fun openRom(uri").substringBefore("LaunchedEffect")
         val held = open.substringAfter("emulator.gate.holding {")
-        val order = listOf("emulator.keepState(context)", "prepareRom(", "publishRom(").map(held::indexOf)
+        val order = listOf("emulator.session?.keep(context)", "prepareRom(", "check(!failed || it.sha", "publishRom(").map(held::indexOf)
         assertEquals(order.sorted(), order)
         assertTrue(order[0] > 0)
         assertFalse("the slow read comes before", "read()" in held)
+        // Stopped, the state is kept again also when the player paused it since.
+        val stop = app.substringAfter("override fun onStop()").substringBefore("override fun onStart()")
+        assertTrue("onPauseSaveState()" in stop && "return" !in stop)
         // A conflict's older copy does not go over the automatic slot.
         val play = File("src/play/java/com/doublegate/rustynes/CloudSave.kt").readText()
         val resolve = play.substringAfter("fun resolveConflict(")

@@ -114,6 +114,7 @@ class CloudSaveManager(
                 .addOnSuccessListener { then(opened(client, it)) }
                 .addOnFailureListener {
                     Log.w("RustyNES", "a cloud conflict was not settled", it)
+                    leave()
                     then(Opened.Unsettled)
                 }
         }
@@ -181,7 +182,12 @@ class CloudSaveManager(
                             return
                         }
                     }
-                    snapshot.snapshotContents.writeBytes(bytes)
+                    if (!snapshot.snapshotContents.writeBytes(bytes)) {
+                        // Committed now, the old content would count as this one.
+                        close(client, snapshot)
+                        onDone(Sent.FAILED)
+                        return
+                    }
                     client.commitAndClose(
                         snapshot,
                         SnapshotMetadataChange.Builder()
@@ -246,8 +252,8 @@ class CloudSaveManager(
 
     /**
      * Resolve a surfaced conflict by keeping the copy the user chose. If Play Games answers
-     * with two copies once more, they are settled by the same choice where it covers them;
-     * a copy that nobody has seen yet goes to [onConflict]. Also writes the choice locally so
+     * with two copies once more, that is a new question and goes to [onConflict]; it is done
+     * only when the copy that is kept in the end is the chosen one ([settleChoice]). Also writes the choice locally so
      * the device's `.rns` matches what was kept, except for the automatic slot (v3.8.3): the
      * running game's own state is newer than the copy in the conflict, and a copy from the
      * cloud gets there through the game ([CloudSync]).
@@ -265,12 +271,10 @@ class CloudSaveManager(
             return
         }
         val chosen = if (keepLocal) conflict.localBytes else conflict.cloudBytes
-        val givenUp = if (keepLocal) conflict.cloudBytes else conflict.localBytes
         conflict.copies.keep(keepLocal) { opened ->
-            settleAll(opened, listOf(sha256Hex(givenUp))) {
+            settleChoice(opened, chosen, { kept -> read(kept).also { close(client, kept) } }) {
                 when (it) {
                     is Opened.One -> {
-                        close(client, it.snapshot)
                         if (conflict.slot != SaveStateStore.AUTO_SLOT) {
                             SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
                         }

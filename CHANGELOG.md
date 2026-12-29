@@ -117,7 +117,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
   cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both
   played offline no longer lose one of the two: Play Games used to keep the one with the later time.
-- **Android:** opening the running game again no longer loses the moment in between.
+- **Android:** opening the running game again no longer loses the moment in between, and is refused
+  while its save cannot be written.
 - **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
   heard after it. A local match of three or four shows how many players are there.
 - **Races:** the challenges you keep are listed in one order on every system, and the oldest day is

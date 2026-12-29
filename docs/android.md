@@ -241,7 +241,9 @@ are this device's copy, as Play Games holds it.
 kept then goes through the events above, so another device's copy is still a question. `ASK`
 is the same question with the two copies in it; closing the dialog leaves both in place. `LEAVE`
 changes nothing, and no state is sent (`ANOTHER`). Play Games may answer a settled pair with
-another pair: that is settled again, up to four times, and then left. The automatic push
+another pair: that is settled again, up to four times, and then left. After the player has chosen,
+another pair is a new question instead, unless both copies are the same or one is empty, and the
+choice counts as carried out only when the copy that is kept has the chosen bytes. The automatic push
 settles nothing: it leaves the two as they are, and the next opening of the game sees to them.
 
 None of it has run against the Play Games service. Run-sheet rows R9 and R10 of
