@@ -8852,6 +8852,21 @@ mod unsaved_tests {
         nes
     }
 
+    /// A load that is refused undoes itself. The console knows again which tiles and sprites
+    /// it is drawing; the picture of the owners begins anew and says that it is not whole.
+    #[test]
+    fn a_refused_load_knows_what_is_being_drawn() {
+        let mut nes = at(200);
+        let marks = |nes: &Nes| alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
+        let (before, state) = (marks(&nes), nes.snapshot());
+        assert!(nes.restore(&state[..state.len() - 1]).is_err());
+        assert_eq!(marks(&nes), before);
+        nes.run_frame();
+        assert!(!nes.sprite_owner_frame().unwrap().is_whole());
+        nes.run_frame();
+        assert!(nes.sprite_owner_frame().unwrap().is_whole());
+    }
+
     /// Undone, it leaves no trace: the picture goes on and is whole.
     #[test]
     fn an_undone_load_leaves_the_picture_in_progress() {
@@ -8860,9 +8875,6 @@ mod unsaved_tests {
         let marks = |nes: &Nes| alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
         assert_eq!(marks(&nes), marks(&twin), "fixture");
         let state = nes.snapshot();
-        // A load that is refused undoes itself.
-        assert!(nes.restore(&state[..state.len() - 1]).is_err());
-        assert_eq!(marks(&nes), marks(&twin), "refused");
         let unsaved = nes.take_unsaved();
         nes.restore_quiet(&state).unwrap();
         nes.put_unsaved(unsaved);
