@@ -63,7 +63,7 @@ fn run(n: u32) -> (ScreenVerdict, String) {
         .expect("workspace root")
         .join(format!("tests/roms/extra/apu/apu_test_{n}.nes"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let r = run_nes_screen(&bytes, MAX_FRAMES, false).expect("rom must parse + run");
+    let r = run_nes_screen(&bytes, MAX_FRAMES).expect("rom must parse + run");
     (r.verdict, r.text)
 }
 

@@ -57,7 +57,7 @@ fn read4(name: &str) -> Vec<u8> {
 
 /// The verdict of a ROM that judges its own output, and its screen.
 fn judged(name: &str) -> (ScreenVerdict, String) {
-    let r = run_nes_screen(&read4(name), 1500, false).expect("rom must parse + run");
+    let r = run_nes_screen(&read4(name), 1500).expect("rom must parse + run");
     eprintln!("{name}: {:?} frames={}\n{}", r.verdict, r.frames, r.text);
     (r.verdict, r.text)
 }
@@ -226,6 +226,7 @@ const OUTPUT_CYCLE: u64 = 8 * BIT;
 /// one, must still play: eight bits, up and down by 2 in turn.
 #[test]
 fn dmc_tests_buffer_retained_plays_exactly_one_byte() {
+    // $E12E: the ROM's `JMP` to itself, where it stays when it is done.
     let changes = dmc_level_changes("buffer_retained.nes", 0xE12E);
     let levels: Vec<u8> = changes.iter().map(|c| c.1).collect();
     assert!(
@@ -249,6 +250,7 @@ fn dmc_tests_buffer_retained_plays_exactly_one_byte() {
 /// 3,424-cycle grid, not at a fixed distance from the write.
 #[test]
 fn dmc_tests_latency_waits_for_the_output_cycle() {
+    // $E147: likewise, its last instruction.
     let changes = dmc_level_changes("latency.nes", 0xE147);
     // The write that starts a round is the only change to `$24` from below it.
     let rounds: Vec<(u64, (u64, u8))> = changes

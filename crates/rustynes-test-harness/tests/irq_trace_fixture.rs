@@ -230,12 +230,8 @@ fn run_traced(rel: &str, slug: &str) -> String {
     let mut prev_status = 0u8;
     for frame in BOOT_FRAMES_TO_SKIP..MAX_FRAMES {
         nes.run_frame();
-        let status = nes.bus_mut().peek_cpu(0x6000);
-        let magic = [
-            nes.bus_mut().peek_cpu(0x6001),
-            nes.bus_mut().peek_cpu(0x6002),
-            nes.bus_mut().peek_cpu(0x6003),
-        ];
+        let status = nes.peek(0x6000);
+        let magic = [nes.peek(0x6001), nes.peek(0x6002), nes.peek(0x6003)];
         // Stop the moment the ROM transitions out of "running" ($80) or
         // "needs reset" ($81) into a final status byte (gated on the
         // magic bytes being present so we don't catch boot zeros).
@@ -252,7 +248,7 @@ fn run_traced(rel: &str, slug: &str) -> String {
     }
     eprintln!("[{slug}] ran {break_frame} frames (reason: {break_reason})");
     let ppu_regs = nes.bus().ppu().debug_registers();
-    let final_status = nes.bus_mut().peek_cpu(0x6000);
+    let final_status = nes.peek(0x6000);
     let trace = nes
         .bus_mut()
         .take_irq_trace()
