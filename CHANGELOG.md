@@ -92,6 +92,11 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **iOS** waits for a disk save that is still being written when the app goes to the background, and
   a save from iCloud does not replace a newer one on the phone.
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
+- **Cloud saves on phones:** a save from another device is taken only where this device's save is known
+  to be the older one. Otherwise you are asked which copy to keep.
+- **A movie whose file could not be written** is kept and can be saved again (iOS and the web), and on
+  Android a kept one no longer takes the place of a later recording.
+- **Disk games on phones:** loading a state also updates the disk's save file.
 - **Red and blue were swapped** by the iOS picture, and by Android's optional GPU renderer on some
   devices.
 - **PAL and Dendy games** ran 20 % too fast on iOS, and on Android with the sound off.
