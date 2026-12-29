@@ -2094,12 +2094,16 @@ booted to frames that were looked at. Dumps are named by checksum prefix.
 
 **Where a dump overruled its page.**
 
-- **117.** The page gives `$C000-$C002` one line ("sets the IRQ counter AND
-  latch") and lacks `$C003` and `$D000`. Both dumps write a count to `$C001`, start
+- **117.** The page of May 2026 gave `$C000-$C002` one line ("sets the IRQ counter
+  AND latch") and lacked `$C003` and `$D000`. Both dumps write a count to `$C001`, start
   it at `$C003`, acknowledge at `$C002` and set the mirroring at `$D000`. The page's
   "scanline MINUS $14 (?)" implies a counter that also runs through vertical blank;
   that cuts through the title text of 2e22147f. Counting filtered PPU A12 rises puts
-  every split on a tile boundary.
+  every split on a tile boundary. The page of November 2026 has all of these registers
+  as the dumps use them, and one thing more: "Writing to this register", `$E000`, "also
+  acknowledges the current pending IRQ", with the interrupt left on as well (v3.8.3).
+  Both dumps write 6 or 7 there as
+  they set a screen up, and neither shows a difference in two minutes of play.
 - **126.** "Can only be written to if the WRAM bit is enabled": 80cb7394 clears
   that bit, never sets it, and writes all four registers. The page inverts `$6000`
   bit 5 at the ASIC pin. That is applied to PRG A21 and not to CHR A18, where the
