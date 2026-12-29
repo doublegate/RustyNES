@@ -153,7 +153,14 @@ Finds a game's music driver, proposes its `init` and `play` addresses with
 the evidence for each, and with `--out` writes an NSF (version 1, one song,
 nesdev "NSF") and **verifies it**: the NSF is played back in RustyNES's NSF
 player and traced the same way, and its `play` calls must make the game's APU
-register writes, call for call.
+register writes, call for call. Since v3.8.3 it must also run to the end of the
+trace without jamming, and to make about as many `play` calls as are due: the
+game's own number, or one a frame if that is fewer, less an allowance of ten or,
+in a short trace, half. Every call that both made is compared, and at least one of
+them must write; a call that writes nothing in both is the same in both. Before,
+any beginning in common was enough, a single silent call as well. The `init` is a routine in ROM:
+one that runs in RAM is passed over for the ROM routine that calls it or that it
+calls, and one that only turns the channels on (`$4015`) counts.
 
 Exit codes: **0** proposed (and, with `--out`, written and verified), **4** no
 driver found, a board or driver that cannot be imaged, or a failed

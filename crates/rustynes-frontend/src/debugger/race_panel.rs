@@ -353,7 +353,7 @@ pub struct RacePanelState {
     goal: String,
     /// The goal last offered by a map, so a new game refreshes the field.
     offered: String,
-    find: FindPanel,
+    pub(super) find: FindPanel,
     #[cfg(feature = "race-online")]
     join: String,
     #[cfg(feature = "race-online")]

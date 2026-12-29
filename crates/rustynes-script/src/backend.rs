@@ -92,6 +92,11 @@ pub trait VmBackend: Sized {
     /// Drain the overlay draw commands issued this frame.
     fn drain_draws(&self) -> Vec<DrawCmd>;
 
+    /// Whether `setScreenBuffer` has painted since the last call (v3.8.3).
+    fn take_screen_painted(&self) -> bool {
+        false
+    }
+
     /// `true` if any `onExec` callback is registered (host enables the exec log).
     fn needs_exec_log(&self) -> bool;
 

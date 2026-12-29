@@ -204,6 +204,7 @@ class Verdict(unittest.TestCase):
             ("plain", {"seconds": 31.0, "frames": 1800}, "hardly drawn"),
             ("plain", {"seconds": 0.0}, "no time"),
             ("plain", {"frames": 1200}, "too fast"),
+            ("docked", {"frames": 1200}, "too fast"),
             # The game at speed and its window not: covered, or slow to draw.
             ("popped", {"looks": 25, "racing": 25, "window": 25}, "hardly drawn"),
             # A little slower is no excuse for it.
@@ -641,7 +642,40 @@ class Settings(unittest.TestCase):
 
     def test_the_program_still_says_that_it_refuses_a_file(self) -> None:
         config = rb.ROOT / "crates/rustynes-frontend/src/config.rs"
-        self.assertIn(rb.NOT_TAKEN, config.read_text())
+        self.assertIn(rb.NOT_TAKEN[1], config.read_text())
+
+    def test_a_missing_file_or_an_open_program_is_found_before_a_build(self) -> None:
+        def never(*_: object) -> None:
+            self.fail("it built first")
+
+        args = argparse.Namespace(
+            hidden=False, repeat=2, hogs=1, jobs=1, build_only=False, config=None,
+            base=rb.KNOWN_SLOW, head="HEAD",
+        )  # fmt: skip
+        tools = mock.patch.object(rb.shutil, "which", return_value="/bin/true")
+        with tools, mock.patch.object(rb, "build", never):
+            with (
+                mock.patch.object(rb, "others_running", return_value=["rustynes (1)"]),
+                self.assertRaisesRegex(rb.Refused, "another RustyNES"),
+            ):
+                rb.prepare(args)
+            with (
+                mock.patch.object(rb, "others_running", return_value=[]),
+                mock.patch.object(rb, "ROM", Path("/nowhere.nes")),
+                self.assertRaisesRegex(rb.Refused, "nowhere.nes is missing"),
+            ):
+                rb.prepare(args)
+
+    def test_cargo_settings_that_cannot_be_read_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "config.toml").write_text('token = "hunter2\n')
+            with (
+                mock.patch.dict(os.environ, {"CARGO_HOME": folder}),
+                self.assertRaisesRegex(rb.Refused, "cannot read .*config.toml") as refused,
+            ):
+                rb.settings_for(home / "build" / "tree")
+            self.assertNotIn("hunter2", str(refused.exception))
 
     def test_control_characters_survive(self) -> None:
         odd = {"a": {"b": 'tab\t, line\n, bell\x07, del\x7f, quote", e\u0301, \U0001f3a7'}}

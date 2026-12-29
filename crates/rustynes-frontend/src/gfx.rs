@@ -2535,6 +2535,52 @@ mod tests {
         for shader in rustynes_gfx_shaders::CrtStackShader::ALL {
             shaders.push((shader.display_name().into(), shader.wgsl().into()));
         }
+        // v3.8.3 (`T-GFX-SHADER-COUNT`) — and that is all of them. Each place that hands
+        // the GPU a shader is known, and so is each shader the shared crate has.
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let shared = src_dir.join("../../rustynes-gfx-shaders/src");
+        let texts = |dir: &std::path::Path, extension: &str| -> Vec<(String, String)> {
+            let mut found: Vec<_> = std::fs::read_dir(dir)
+                .expect("a source directory")
+                .map(|entry| entry.expect("an entry").path())
+                .filter(|path| path.extension().is_some_and(|e| e == extension))
+                .map(|path| {
+                    let name = path.file_name().expect("a name").to_string_lossy().into();
+                    (name, std::fs::read_to_string(&path).expect("text"))
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let hands_over = concat!("ShaderSource", "::Wgsl(");
+        let places: Vec<String> = texts(&src_dir, "rs")
+            .into_iter()
+            .chain(texts(&src_dir.join("debugger"), "rs"))
+            .flat_map(|(name, text)| vec![name; text.matches(hands_over).count()])
+            .collect();
+        assert_eq!(
+            places,
+            [
+                "crt.rs",
+                "gfx.rs",
+                "ntsc.rs",
+                "ntsc_bisqwit.rs",
+                "shader_pass.rs"
+            ],
+            "a new place: put its shader in the list above, and it here"
+        );
+        for (name, text) in texts(&shared, "wgsl") {
+            let listed = shaders.iter().any(|(_, src)| src.contains(text.trim()));
+            assert!(listed, "{name} is not in the list above");
+        }
+        let written: usize = texts(&shared, "rs")
+            .iter()
+            .map(|(_, text)| text.matches("_WGSL: &str = r").count())
+            .sum();
+        assert_eq!(
+            written, 2,
+            "`CRT_WGSL` and `NTSC_LMP_WGSL`, both in the list"
+        );
         for (name, src) in &shaders {
             let module = naga::front::wgsl::parse_str(src)
                 .unwrap_or_else(|e| panic!("{name} WGSL must parse: {e:?}"));

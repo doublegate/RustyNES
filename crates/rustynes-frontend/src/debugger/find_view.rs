@@ -127,6 +127,14 @@ const EDGE: f32 = 22.0;
 const NARROW: f32 = 220.0;
 
 impl FindPanel {
+    /// Let the pictures go: nothing shows them. With them goes the hold on the context
+    /// they were made in. v3.8.3: also when the Ghost Race window is closed over a
+    /// question; they were held until it was opened again.
+    pub(crate) fn drop_pictures(&mut self) {
+        self.home = None;
+        self.shown = Vec::new();
+    }
+
     /// Upload `pictures` if they are not the ones on show, and drop those that are not
     /// any more.
     fn follow(&mut self, ctx: &egui::Context, pictures: &[&Picture]) {
@@ -259,9 +267,7 @@ impl FindPanel {
             }
         }
         if !matches!(view, FindView::Asking { .. } | FindView::Marking(_)) {
-            // With them goes the window's hold on the context they were made in.
-            self.shown.clear();
-            self.home = None;
+            self.drop_pictures();
         }
         ask
     }
@@ -553,7 +559,7 @@ mod tests {
             assert!(t.contains(want), "{want:?} not in {t}");
         }
         let t = text(&asking(false, true));
-        assert!(t.contains("Saved. Is this you too?") && t.contains("Done"));
+        assert!(t.contains("Thank you. Is this you too?") && t.contains("Done"));
         assert!(!t.contains("show another"));
         // What the player's own clicks led to, and that they have a map of their own.
         let mut view = asking(true, false);
@@ -687,6 +693,12 @@ mod tests {
         look(&other, &mut panel, &FindView::Hidden, 420.0, None);
         assert_eq!(panel.shown.len(), 0);
         assert!(panel.home.is_none(), "nor is the window kept");
+        // Closed, nothing of it is drawn, and the overlay says so.
+        look(&other, &mut panel, &view, 420.0, None);
+        panel.drop_pictures();
+        assert!(panel.shown.is_empty() && panel.home.is_none());
+        let overlay = include_str!("mod.rs");
+        assert!(overlay.contains("} else {\n            self.race_ui.find.drop_pictures();"));
     }
 
     /// The last button is at the same place in the first question and the last.

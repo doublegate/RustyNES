@@ -570,11 +570,7 @@ fn the_emulation_thread_is_told_with_every_change() {
         app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
         let turn = |app: &App| app.emu_thread.as_ref().unwrap().turn(&app.emu);
         type_a_login(&mut app);
-        until(
-            &mut app,
-            |a| a.poll_ra(true),
-            |a| session(a).hardcore_blocks(),
-        );
+        until(&mut app, App::poll_ra, |a| session(a).hardcore_blocks());
         turn(&app);
         assert!(app.emu.lock().hardcore, "started");
         end(&mut app);
@@ -722,4 +718,90 @@ fn a_race_goes_on_after_a_login() {
     assert!(app.emu.lock().race.is_active());
     assert!(!session(&app).hardcore_blocks());
     assert!(said(&app, "goes on without hardcore"));
+}
+
+/// v3.8.3 — signing in with a saved login begins hardcore before there is an emulation
+/// thread. The thread's first turn on the first game is in hardcore all the same: no
+/// Game Genie code in the console, and no RAM cheat poked.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn the_first_threaded_frame_of_a_saved_login_is_in_hardcore() {
+    let server = FakeServer::new(Login::Hold);
+    let mut app = app(&server, "ApiToken");
+    assert!(
+        app.new_shared_input().load().hardcore_blocked,
+        "at its start"
+    );
+    // As a thread that nothing has been published to since.
+    app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+    load(&mut app);
+    {
+        let mut emu = app.emu.lock();
+        emu.raw_cheats = vec![crate::cheats::RawCheat {
+            address: 0x0300,
+            value: 0x5A,
+            compare: None,
+            enabled: true,
+        }];
+        let nes = emu.nes.as_mut().unwrap();
+        nes.add_genie_code("SXIOPO").unwrap();
+    }
+    assert!(app.emu_thread.as_ref().unwrap().turn(&app.emu));
+    let emu = app.emu.lock();
+    let nes = emu.nes.as_ref().unwrap();
+    assert!(emu.hardcore);
+    assert_eq!(nes.genie_codes().count(), 0);
+    assert_ne!(nes.wram()[MARK], 0x5A);
+}
+
+/// v3.8.3 — an achievement that holds for one frame only is earned, though the window
+/// comes to look when the emulation thread is two frames further on.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn each_frame_of_the_thread_is_evaluated() {
+    let server = FakeServer::default();
+    let mut app = app(&server, "ApiToken");
+    app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+    load(&mut app);
+    let step = |app: &mut App| {
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+        app.on_emu_frame();
+    };
+    poke(&app, 0);
+    until(&mut app, step, |a| session(a).game_loaded);
+    for _ in 0..10 {
+        step(&mut app);
+    }
+    assert_eq!(server.awards().len(), 0);
+    for value in [0, 1, 0] {
+        poke(&app, value);
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+    }
+    app.on_emu_frame();
+    until(&mut app, step, |_| !server.awards().is_empty());
+    assert_eq!(server.awards(), [true]);
+}
+
+/// Nothing is kept for achievements once the player has logged out in the game.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn logging_out_ends_the_keeping_of_frames() {
+    let server = FakeServer::default();
+    let mut app = app(&server, "ApiToken");
+    app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+    load(&mut app);
+    let step = |app: &mut App| {
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+        app.on_emu_frame();
+    };
+    until(&mut app, step, |a| session(a).game_loaded);
+    step(&mut app);
+    app.emu_thread.as_ref().unwrap().turn(&app.emu);
+    assert_eq!(app.emu.lock().ra_frames_waiting(), 1);
+    app.handle_cheevos_request(CheevosRequest::Logout);
+    app.on_emu_frame();
+    for _ in 0..3 {
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+    }
+    assert_eq!(app.emu.lock().ra_frames_waiting(), 0);
 }

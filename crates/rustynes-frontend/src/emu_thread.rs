@@ -38,7 +38,9 @@
 // nursery drop-tightening lint would split it without changing behavior.
 #![allow(clippy::significant_drop_tightening)]
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering,
+};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -86,6 +88,13 @@ pub mod regime {
     pub const VRR: u8 = 2;
 }
 
+/// The most motion one report of the SNES mouse holds, either way.
+const MOUSE_REPORT: i32 = 127;
+
+/// The most motion kept for frames to come: a few reports. More would have the pointer
+/// go on long after the hand has stopped.
+const MOTION_KEPT: i32 = 4 * MOUSE_REPORT;
+
 /// Lock-free input snapshot, winit thread (writer) to emu thread (reader).
 ///
 /// Published once per input event / gamepad pump and read once per produced
@@ -113,8 +122,11 @@ pub struct SharedInput {
     turbo_period: AtomicU32,
     /// v1.1.0 beta.1 (T-110-B1) — Power Pad mat button mask.
     power_pad: AtomicU16,
-    /// v1.2.0 Workstream D — SNES-mouse motion `(dx as u16) << 16 | (dy as u16)`.
-    mouse_delta: AtomicU32,
+    /// v1.2.0 Workstream D — SNES-mouse motion `(dx, dy)` that no frame has had yet.
+    /// v3.8.3: a sum, which a frame takes from ([`Self::take`]). It was a value that
+    /// each publish replaced and each frame read, so of two publishes before a frame the
+    /// first was lost, and of two frames after one publish each moved the whole way.
+    mouse_motion: [AtomicI32; 2],
     /// v1.2.0 Workstream D — SNES-mouse right button (left reuses `mouse_pressed`).
     mouse_right: AtomicBool,
     /// v1.5.0 "Lens" Workstream D4 — SNES-mouse reported sensitivity (0/1/2).
@@ -178,12 +190,12 @@ impl SharedInput {
             .store(inputs.turbo_period, Ordering::Relaxed);
         self.power_pad.store(inputs.power_pad, Ordering::Relaxed);
         // v1.2.0 Workstream D — SNES mouse + Family BASIC keyboard.
-        let (dx, dy) = inputs.mouse_delta;
-        // Reinterpret the signed deltas as their two's-complement u16 bits
-        // (round-tripped back to i16 on load); not a value-narrowing cast.
-        #[allow(clippy::cast_sign_loss)]
-        let packed = (u32::from(dx as u16) << 16) | u32::from(dy as u16);
-        self.mouse_delta.store(packed, Ordering::Relaxed);
+        let moved: [i16; 2] = inputs.mouse_delta.into();
+        for (sum, d) in self.mouse_motion.iter().zip(moved).filter(|(_, d)| *d != 0) {
+            sum.update(Ordering::Relaxed, Ordering::Relaxed, |sum| {
+                (sum + i32::from(d)).clamp(-MOTION_KEPT, MOTION_KEPT)
+            });
+        }
         self.mouse_right
             .store(inputs.mouse_right, Ordering::Relaxed);
         self.mouse_sensitivity
@@ -200,8 +212,25 @@ impl SharedInput {
             .store(inputs.network_keys, Ordering::Relaxed);
     }
 
-    /// Reconstruct the [`FrameInputs`] the emu thread feeds to the produce
-    /// path for the next frame.
+    /// [`Self::load`] for a frame that is about to run: the mouse motion in it is taken,
+    /// as much as one report of the mouse can hold. The rest is for the next frame.
+    #[must_use = "the mouse motion is gone from here"]
+    pub fn take(&self) -> FrameInputs {
+        let mut inputs = self.load();
+        let motion: [i16; 2] = std::array::from_fn(|axis| {
+            let mut taken = 0;
+            self.mouse_motion[axis].update(Ordering::Relaxed, Ordering::Relaxed, |sum| {
+                taken = sum.clamp(-MOUSE_REPORT, MOUSE_REPORT);
+                sum - taken
+            });
+            i16::try_from(taken).unwrap_or(0)
+        });
+        inputs.mouse_delta = motion.into();
+        inputs
+    }
+
+    /// Reconstruct the [`FrameInputs`] as published last, with no mouse motion: that
+    /// belongs to one frame ([`Self::take`]).
     #[must_use]
     pub fn load(&self) -> FrameInputs {
         use rustynes_core::Buttons;
@@ -236,11 +265,7 @@ impl SharedInput {
             turbo_mask: Buttons::from_bits_truncate(self.turbo_mask.load(Ordering::Relaxed)),
             turbo_period: self.turbo_period.load(Ordering::Relaxed),
             power_pad: self.power_pad.load(Ordering::Relaxed),
-            mouse_delta: {
-                let m = self.mouse_delta.load(Ordering::Relaxed);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                (((m >> 16) as u16) as i16, (m as u16) as i16)
-            },
+            mouse_delta: (0, 0),
             mouse_right: self.mouse_right.load(Ordering::Relaxed),
             mouse_sensitivity: self.mouse_sensitivity.load(Ordering::Relaxed),
             family_keyboard: {
@@ -272,6 +297,9 @@ pub struct EmuControl {
     /// pause sources don't collide: a user pause must not clear a netplay pause
     /// (or vice-versa). The thread idles while either is set.
     user_paused: AtomicBool,
+    /// v3.8.3 — set while the window's thread closes the game or opens another one: its
+    /// disk is written, and the next console may be built from that very file.
+    changing_game: AtomicBool,
     /// `true` once a ROM is loaded (the thread idles until then).
     has_rom: AtomicBool,
     /// The active pacing regime (see [`regime`]).
@@ -292,12 +320,6 @@ pub struct EmuControl {
     /// and used to post one wakeup per frame, flooding the event loop and
     /// contending for the emulator lock. See [`Self::should_signal_frame`].
     frame_event_pending: AtomicBool,
-    /// Review on #551 — a `RetroAchievements` session is live, so every frame
-    /// gets its own wakeup even while fast-forwarding. RA's hit counts and
-    /// delta conditions advance once per `do_frame`, and the winit thread runs
-    /// one per wakeup; coalescing would change how they count. Set by the
-    /// winit thread from [`Self::set_ra_every_frame`].
-    ra_every_frame: AtomicBool,
     /// v3.8.2 (S4.1) — a breakpoint stopped the game and the winit thread has not
     /// acted on it yet. Written by the emulation thread under the emulator lock
     /// ([`Self::note_break`]); while it is set that thread runs nothing, so the
@@ -374,13 +396,13 @@ impl EmuControl {
             stop: AtomicBool::new(false),
             netplay_paused: AtomicBool::new(false),
             user_paused: AtomicBool::new(false),
+            changing_game: AtomicBool::new(false),
             has_rom: AtomicBool::new(false),
             regime: AtomicU8::new(regime::WALLCLOCK),
             frame_nanos: AtomicU64::new(dur_nanos(rustynes_core::FRAME_DURATION_NTSC)),
             fast_forward: AtomicBool::new(false),
             frame_advance: AtomicU32::new(0),
             frame_event_pending: AtomicBool::new(false),
-            ra_every_frame: AtomicBool::new(false),
             break_stop: Mutex::new(None),
             tick_ok: AtomicU64::new(0),
             tick_timeout: AtomicU64::new(0),
@@ -509,6 +531,13 @@ impl EmuControl {
         self.user_paused.store(on, Ordering::Release);
     }
 
+    /// v3.8.3 — hold the thread while the game is closed or replaced, or let it go on.
+    /// Independent of the pauses. Lock the emulator once after setting it, to wait for a
+    /// frame that has begun.
+    pub fn set_changing_game(&self, on: bool) {
+        self.changing_game.store(on, Ordering::Release);
+    }
+
     /// Set (or clear) fast-forward. While set the emu thread produces frames
     /// unthrottled (no pacer block / no tick wait) and mutes audio.
     pub fn set_fast_forward(&self, on: bool) {
@@ -531,22 +560,15 @@ impl EmuControl {
     /// v2.7.3 (DESK-03) — whether the thread should post an `EmuFrame` wakeup
     /// for the frame it just produced.
     ///
-    /// At normal speed, always: the winit thread drives `RetroAchievements`
-    /// once per wakeup, and RA wants one `do_frame` per emulated frame.
-    /// While fast-forwarding, only if no wakeup is already pending, so at
-    /// most one sits in the queue, unless a `RetroAchievements` session is
-    /// live ([`Self::set_ra_every_frame`]), which keeps one wakeup per frame as
-    /// before v2.7.3 (review on #551). Even then the handler reads the core as
-    /// it is when the handler runs, not as each frame left it, so RA was never
-    /// frame-exact during fast-forward; what is kept is the `do_frame` count.
+    /// At normal speed, always: the picture is redrawn for it. While fast-forwarding,
+    /// only if no wakeup is already pending, so at most one sits in the queue. (Until
+    /// v3.8.3 a `RetroAchievements` session was an exception, for it counted wakeups. It
+    /// now counts frames, however many there are to a wakeup: `ra_frames.rs`.)
     ///
     /// v3.8.2 (S4.1) — a frame the debugger stopped always gets its own.
     pub fn should_signal_frame(&self, fast_forward: bool) -> bool {
         let first = !self.frame_event_pending.swap(true, Ordering::AcqRel);
-        first
-            || !fast_forward
-            || self.ra_every_frame.load(Ordering::Acquire)
-            || self.break_stop().is_some()
+        first || !fast_forward || self.break_stop().is_some()
     }
 
     /// v3.8.2 (S4.1) — hold the thread at the stop `fx` reports, if it reports
@@ -595,13 +617,8 @@ impl EmuControl {
     fn held(&self) -> bool {
         self.netplay_paused.load(Ordering::Acquire)
             || self.user_paused.load(Ordering::Acquire)
+            || self.changing_game.load(Ordering::Acquire)
             || self.break_stop().is_some()
-    }
-
-    /// Review on #551 — whether a `RetroAchievements` session is live; see
-    /// [`Self::should_signal_frame`].
-    pub fn set_ra_every_frame(&self, on: bool) {
-        self.ra_every_frame.store(on, Ordering::Release);
     }
 
     /// v2.7.3 (DESK-03) — the winit thread has taken the pending wakeup.
@@ -669,7 +686,7 @@ impl EmuThread {
 
     /// One turn of the thread on `emu`, with what has been published to it.
     #[cfg(test)]
-    pub fn turn(&self, emu: &EmuHandle) -> Drove {
+    pub fn turn(&self, emu: &EmuHandle) -> bool {
         let present = crate::present_buffer::PresentBuffer::new();
         drive_one(emu, None, &self.shared_input, &self.control, &present)
     }
@@ -775,30 +792,6 @@ impl Drop for EmuThread {
     }
 }
 
-/// What one turn of the emulation thread did. It goes to the winit thread with the
-/// wakeup it caused: by the time that is handled the core may be frames further on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Drove {
-    /// The core was not touched.
-    Nothing,
-    /// A picture was made, but no frame of the game was finished: a race waits for
-    /// its ghost's head start, or a breakpoint stopped inside the frame.
-    Held,
-    /// The game ran.
-    Frame,
-}
-
-impl Drove {
-    /// What `core` did just now; call it under the lock the turn was made with.
-    const fn by(core: &crate::emu::EmuCore) -> Self {
-        if core.race_held_frame || core.stopped_in_a_frame() {
-            Self::Held
-        } else {
-            Self::Frame
-        }
-    }
-}
-
 /// The emulation thread's main loop.
 fn run_loop(
     emu: &EmuHandle,
@@ -839,7 +832,7 @@ fn run_loop(
                 // deliberately steps through the user pause.
                 let drove =
                     drive_frame_advance(emu, audio.as_mut(), shared_input, control, present);
-                if drove != Drove::Nothing && proxy.send_event(AppEvent::EmuFrame(drove)).is_err() {
+                if drove && proxy.send_event(AppEvent::EmuFrame).is_err() {
                     return;
                 }
                 continue;
@@ -896,12 +889,12 @@ fn run_loop(
             drive_wallclock(emu, audio.as_mut(), shared_input, control, present)
         };
 
-        if drove != Drove::Nothing && control.should_signal_frame(fast_forward) {
+        if drove && control.should_signal_frame(fast_forward) {
             // Wake the winit thread for housekeeping + redraw. A dead proxy
             // (event loop gone) means we're shutting down. While
             // fast-forwarding, a wakeup is posted only when none is pending
             // (DESK-03).
-            if proxy.send_event(AppEvent::EmuFrame(drove)).is_err() {
+            if proxy.send_event(AppEvent::EmuFrame).is_err() {
                 return;
             }
         }
@@ -928,16 +921,16 @@ fn sinks_for(audio: Option<&mut AudioProducer>) -> FrameSinks<'_> {
 
 /// Display regime: latch + produce exactly one frame, mirroring
 /// `App::display_sync_produce` (perf cost/sample + watchdog-base refresh).
-/// Returns [`Drove::Nothing`] if it bailed because netplay claimed the core
+/// Returns false if it bailed because netplay claimed the core
 /// between the loop-top check and acquiring the lock (the TOCTOU close); for
-/// anything else the caller pings the winit thread.
+/// true the caller pings the winit thread.
 fn drive_one(
     emu: &EmuHandle,
     audio: Option<&mut AudioProducer>,
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> Drove {
+) -> bool {
     let mut sinks = sinks_for(audio);
     let t_wait = Instant::now();
     let mut guard = emu.lock();
@@ -958,12 +951,12 @@ fn drive_one(
     // v1.0.0 (BUG-9) — also honor a just-issued user pause under the lock so
     // the thread cannot produce one extra frame after `set_user_paused(true)`.
     if control.held() {
-        return Drove::Nothing;
+        return false;
     }
     let core = &mut *guard;
     // Read under the lock: the UI thread may have reset the game while this
     // waited, and what was held before is not for the game after.
-    let inputs = shared_input.load();
+    let inputs = shared_input.take();
     core.latch(&inputs);
     // RA is `None` in `sinks`, so a debugger stop is all `fx` can report.
     // Until v3.8.2 it was discarded and breakpoints never paused the game here.
@@ -979,7 +972,7 @@ fn drive_one(
     // we already hold the lock (no extra acquisition), so the winit present
     // path never blocks on the emu mutex to copy it.
     present.publish(&core.present_fb);
-    Drove::by(core)
+    true
 }
 
 /// Frame-advance: latch + produce exactly one frame UNTHROTTLED while
@@ -995,7 +988,7 @@ fn drive_frame_advance(
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> Drove {
+) -> bool {
     let mut sinks = sinks_for(audio);
     let t_wait = Instant::now();
     let mut guard = emu.lock();
@@ -1005,14 +998,17 @@ fn drive_frame_advance(
     // frame. The blocking is still measured, just under its own name.
     let t_wait = t_wait.elapsed();
     let t0 = Instant::now();
-    if control.netplay_paused.load(Ordering::Acquire) || control.break_stop().is_some() {
-        return Drove::Nothing;
+    if control.netplay_paused.load(Ordering::Acquire)
+        || control.changing_game.load(Ordering::Acquire)
+        || control.break_stop().is_some()
+    {
+        return false;
     }
     let core = &mut *guard;
     core.finish_getting_ready();
     // Read under the lock: the UI thread may have reset the game while this
     // waited, and what was held before is not for the game after.
-    let inputs = shared_input.load();
+    let inputs = shared_input.take();
     core.latch(&inputs);
     let fx = core.produce_one_frame(&inputs, &mut sinks);
     control.note_break(&fx, core.installs());
@@ -1021,21 +1017,21 @@ fn drive_frame_advance(
     core.perf.record_produced(Instant::now());
     core.next_frame_time = Some(Instant::now());
     present.publish(&core.present_fb);
-    Drove::by(core)
+    true
 }
 
 /// Fast-forward: latch + produce exactly one frame UNTHROTTLED with audio
 /// MUTED (a `None` sink, so the lock-free ring never overruns while the
 /// producer outpaces the cpal consumer), then rebase `next_frame_time` to
 /// `now` so releasing fast-forward resumes paced production without a
-/// catch-up burst. Returns [`Drove::Nothing`] on the same netplay/user-pause-claimed
+/// catch-up burst. Returns false on the same netplay/user-pause-claimed
 /// bail as [`drive_one`].
 fn drive_fast_forward(
     emu: &EmuHandle,
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> Drove {
+) -> bool {
     let mut sinks = sinks_for(None);
     let t_wait = Instant::now();
     let mut guard = emu.lock();
@@ -1046,12 +1042,12 @@ fn drive_fast_forward(
     let t_wait = t_wait.elapsed();
     let t0 = Instant::now();
     if control.held() {
-        return Drove::Nothing;
+        return false;
     }
     let core = &mut *guard;
     // Read under the lock: the UI thread may have reset the game while this
     // waited, and what was held before is not for the game after.
-    let inputs = shared_input.load();
+    let inputs = shared_input.take();
     core.latch(&inputs);
     let fx = core.produce_one_frame(&inputs, &mut sinks);
     control.note_break(&fx, core.installs());
@@ -1061,13 +1057,13 @@ fn drive_fast_forward(
     // Rebase so leaving FF doesn't burst-catch-up the elapsed (fast) frames.
     core.next_frame_time = Some(Instant::now());
     present.publish(&core.present_fb);
-    Drove::by(core)
+    true
 }
 
 /// Wall-clock / VRR (and the display watchdog): latch + produce the due
 /// slot(s), mirroring `App`'s synchronous wall-clock pacer.
 /// `produce_due_frames` records perf + advances `next_frame_time` itself.
-/// Returns [`Drove::Nothing`] on the same netplay-claimed-the-core bail as
+/// Returns false on the same netplay-claimed-the-core bail as
 /// [`drive_one`], and when no slot is due.
 fn drive_wallclock(
     emu: &EmuHandle,
@@ -1075,7 +1071,7 @@ fn drive_wallclock(
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> Drove {
+) -> bool {
     let mut sinks = sinks_for(audio);
     let now = Instant::now();
     let t_wait = Instant::now();
@@ -1084,17 +1080,17 @@ fn drive_wallclock(
     // v1.0.0 (BUG-9) — see `drive_one`: honor netplay + user pause under the
     // lock so a just-issued pause stops the next produce.
     if control.held() {
-        return Drove::Nothing;
+        return false;
     }
     let core = &mut *guard;
     let next = core.next_frame_time.unwrap_or(now);
     if next > now {
         // Moved on while this waited for the lock (a change of speed does that).
-        return Drove::Nothing;
+        return false;
     }
     // Read under the lock: the UI thread may have reset the game while this
     // waited, and what was held before is not for the game after.
-    let inputs = shared_input.load();
+    let inputs = shared_input.take();
     core.latch(&inputs);
     let fx = core.produce_due_frames(now, next, &inputs, &mut sinks);
     control.note_break(&fx, core.installs());
@@ -1103,7 +1099,7 @@ fn drive_wallclock(
     // burst, `present_fb` holds the most-recent frame) into the lock-free
     // handoff under the lock we already hold.
     present.publish(&core.present_fb);
-    Drove::by(core)
+    true
 }
 
 /// Native hybrid sleep-then-spin wait to a precise `target` (the same
@@ -1393,7 +1389,7 @@ mod tests {
         core
     }
 
-    type Drive = fn(&EmuHandle, &SharedInput, &EmuControl) -> Drove;
+    type Drive = fn(&EmuHandle, &SharedInput, &EmuControl) -> bool;
 
     /// The four drives, each as the main loop calls it.
     fn drives() -> [(&'static str, Drive); 4] {
@@ -1429,14 +1425,14 @@ mod tests {
         for (name, drive) in drives() {
             let emu = EmuHandle::new(core_at_a_breakpoint());
             let (control, input) = (EmuControl::new(), SharedInput::default());
-            assert_eq!(drive(&emu, &input, &control), Drove::Frame, "{name}");
+            assert!(drive(&emu, &input, &control), "{name}");
             emu.lock()
                 .nes
                 .as_mut()
                 .expect("loaded")
                 .add_breakpoint(0xC000);
-            // Not a frame yet, for whoever counts them (`RetroAchievements`).
-            assert_eq!(drive(&emu, &input, &control), Drove::Held, "{name}");
+            assert!(drive(&emu, &input, &control), "{name}");
+            assert!(emu.lock().stopped_in_a_frame(), "{name}");
             let stopped = at(&emu);
             assert_eq!(stopped.0, 0xC000, "{name}: at the breakpoint");
             for _ in 0..5 {
@@ -1451,7 +1447,7 @@ mod tests {
             assert!(control.should_signal_frame(true), "{name}");
             // Resumed, it steps off the breakpoint once and stops at it again.
             control.release_break_stop();
-            assert_eq!(drive(&emu, &input, &control), Drove::Held, "{name}");
+            assert!(drive(&emu, &input, &control), "{name}");
             assert_eq!(at(&emu), (0xC000, stopped.1 + 8), "{name}: one time round");
             assert!(control.break_stop().is_some(), "{name}: stopped again");
 
@@ -1463,7 +1459,7 @@ mod tests {
                 nes.clear_breakpoints();
                 nes.set_event_breakpoints(rustynes_core::EventBpKind::MapperRead.bit());
             }
-            assert_eq!(drive(&emu, &input, &control), Drove::Frame, "{name}");
+            assert!(drive(&emu, &input, &control), "{name}");
             let stopped = at(&emu);
             drive(&emu, &input, &control);
             assert_eq!(at(&emu), stopped, "{name}: it ran past the event");
@@ -1499,36 +1495,57 @@ mod tests {
                 hardcore.hardcore_blocked = true;
                 input.publish(&hardcore);
                 drop(core);
-                assert_eq!(turn.join().unwrap(), Drove::Frame, "{name}");
+                assert!(turn.join().unwrap(), "{name}");
             });
             assert!(emu.lock().hardcore, "{name}");
         }
     }
 
-    /// A wakeup says what its own turn did, though the core has gone on since.
+    /// A turn that ran nothing asks for no redraw: no frame was due (the speed was
+    /// changed while it waited for the lock), or the player has paused.
     #[test]
-    fn a_wakeup_tells_of_its_own_frame() {
-        let emu = EmuHandle::new(crate::race::waiting());
+    fn a_turn_without_a_frame_wakes_nobody() {
+        let emu = EmuHandle::new(core_at_a_breakpoint());
         let (control, input) = (EmuControl::new(), SharedInput::default());
         let present = crate::present_buffer::PresentBuffer::new();
-        let turn = || drive_one(&emu, None, &input, &control, &present);
-        let mut turns = vec![turn()];
-        while turns.last() == Some(&Drove::Held) {
-            turns.push(turn());
-        }
-        assert!(turns.len() > 1, "it waits");
-        assert_eq!(turns.last(), Some(&Drove::Frame));
-        assert!(turns[..turns.len() - 1].iter().all(|t| *t == Drove::Held));
-        assert_eq!(emu.lock().race.status().frames, 1);
-        // No frame is due: the speed was changed while it waited for the lock.
+        assert!(drive_one(&emu, None, &input, &control, &present));
+        let before = at(&emu);
         let due = Instant::now() + std::time::Duration::from_secs(60);
         emu.lock().next_frame_time = Some(due);
-        let now = drive_wallclock(&emu, None, &input, &control, &present);
-        assert_eq!(now, Drove::Nothing);
-        assert_eq!(emu.lock().race.status().frames, 1);
+        assert!(!drive_wallclock(&emu, None, &input, &control, &present));
         control.set_user_paused(true);
-        let now = drive_one(&emu, None, &input, &control, &present);
-        assert_eq!(now, Drove::Nothing);
+        assert!(!drive_one(&emu, None, &input, &control, &present));
+        assert_eq!(at(&emu), before);
+    }
+
+    /// v3.8.3 — mouse motion reaches exactly one frame, however publishes and frames
+    /// fall: none of it is lost to a second publish, none is played twice, and what one
+    /// report cannot hold is in the next.
+    #[test]
+    fn mouse_motion_is_taken_once() {
+        let shared = SharedInput::default();
+        let mut inputs = shared.load();
+        let mut publish = |delta| {
+            inputs.mouse_delta = delta;
+            shared.publish(&inputs);
+        };
+        publish((5, -3));
+        publish((0, 0));
+        assert_eq!(shared.load().mouse_delta, (0, 0), "looking takes nothing");
+        assert_eq!(shared.take().mouse_delta, (5, -3));
+        assert_eq!(shared.take().mouse_delta, (0, 0));
+        publish((100, -100));
+        publish((100, -100));
+        assert_eq!(shared.take().mouse_delta, (127, -127));
+        assert_eq!(shared.take().mouse_delta, (73, -73));
+        for _ in 0..100 {
+            publish((127, 0));
+        }
+        let mut frames = 0;
+        while shared.take().mouse_delta != (0, 0) {
+            frames += 1;
+        }
+        assert_eq!(frames, 4, "it stops soon after the hand");
     }
 
     /// A cartridge that changes its save RAM all the time, its console, its
@@ -1649,13 +1666,21 @@ mod tests {
             game.control.set_netplay_paused(false);
             game.runs_on();
         }
-        // And a spectator's, whose RAM is cleared at once.
+        // And one whose RAM is cleared at once.
         game.claim().expect("claimed");
         let last = game.ram();
-        assert!(game.emu.lock().start_spectating());
+        assert!(watch(&game.emu));
         assert!(game.ram().iter().all(|&b| b == 0), "as the players' began");
         assert!(game.emu.lock().battery.is_none(), "and off the save");
         assert_eq!(std::fs::read(&game.save).expect("written"), last);
+    }
+
+    /// A session that takes the console at once.
+    fn watch(emu: &EmuHandle) -> bool {
+        emu.lock().start_sandboxed_session(|emu| {
+            rustynes_core::power_on_for_movie(emu.nes.as_mut().expect("loaded"));
+            true
+        })
     }
 
     /// A save that cannot be written stops a session at whichever step finds
@@ -1675,7 +1700,7 @@ mod tests {
         game.block_saving(true);
         game.emu.lock().nes.as_mut().expect("loaded").sram_mut()[9] = 0x5A;
         let before = game.ram();
-        assert!(!game.emu.lock().start_spectating());
+        assert!(!watch(&game.emu));
         assert!(
             !game.emu.lock().flush_battery_now(),
             "as a connecting tick asks"
@@ -1706,8 +1731,7 @@ mod tests {
     }
 
     /// DESK-03 (v2.7.3): while fast-forwarding, at most one `EmuFrame`
-    /// wakeup is pending; at normal speed every frame still gets one, since
-    /// `RetroAchievements` is driven once per wakeup.
+    /// wakeup is pending; at normal speed every frame still gets one.
     #[test]
     fn fast_forward_keeps_at_most_one_wakeup_pending() {
         let c = EmuControl::new();
@@ -1725,18 +1749,6 @@ mod tests {
         for _ in 0..5 {
             assert!(n.should_signal_frame(false), "normal speed: every frame");
         }
-
-        // Review on #551: with a RetroAchievements session live, fast-forward
-        // keeps one wakeup per frame, so RA's frame count is unchanged.
-        let r = EmuControl::new();
-        r.set_ra_every_frame(true);
-        for _ in 0..5 {
-            assert!(r.should_signal_frame(true), "RA live: every frame");
-        }
-        r.set_ra_every_frame(false);
-        r.frame_event_handled();
-        assert!(r.should_signal_frame(true));
-        assert!(!r.should_signal_frame(true), "coalesced again without RA");
     }
     use rustynes_core::Buttons;
 
@@ -1840,7 +1852,7 @@ mod tests {
             network_keys: 0b1000_0000_0000_0101,
         };
         si.publish(&inputs);
-        let got = si.load();
+        let got = si.take();
         assert_eq!(got.buttons[0].bits(), inputs.buttons[0].bits());
         assert_eq!(got.buttons[3].bits(), inputs.buttons[3].bits());
         assert!(got.four_score);

@@ -69,6 +69,38 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Added
+
+- The Netplay window shows the time to the furthest player and back.
+- Lua: `tastudio:onqueryitembg`, `onqueryitemtext` and `onqueryitemicon` decorate the piano roll.
+
+### Fixed
+
+- **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a
+  TAStudio project or a save would be lost, and quitting also for a movie or an HD pack being built.
+  Closing a game or opening another ends a movie, which is then offered for saving.
+- **Disk games:** opening the disk that is running no longer brings back an older save.
+- **A/V recordings** no longer share files, end with their game, and are kept when writing or
+  encoding fails.
+- **Races:** "That's not me" no longer deletes a newer answer, and a run whose saving was not
+  confirmed is kept.
+- **RetroAchievements:** hardcore holds from the first frame after a saved login, every frame counts
+  once, and rewinding does not count as playing.
+- **Speedrun timers, RAM cheats and the lag counter** wait for the end of a frame that a breakpoint
+  stopped in.
+- **Netplay:** the microphone key, a mouse, light gun, mat or keyboard, and console settings changed
+  during a match no longer part the players. A match started from a paused game has sound, and every
+  refusal says why.
+- **Spectating** keeps your game until there is a match to show, and says so when none comes.
+- **Vs. DualSystem cabinets:** save states, Reset, coins and screenshots work from the menus.
+- **A PAL game opened after an NTSC one,** or the other way round, runs at its own speed on a
+  synchronised display.
+- **Keys and mouse buttons** no longer stay held behind a window or after the focus is lost.
+- **Settings:** one wrong value in `config.toml` no longer resets every setting, the Netplay and
+  Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
+- Lua's `emu:setScreenBuffer` is shown on the desktop.
+- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
+
 ### Accuracy
 
 - **41 of our accuracy tests could not fail, and three of the test programs behind them

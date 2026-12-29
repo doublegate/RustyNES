@@ -43,11 +43,12 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "av_record.rs",
-        "File::create(",
-        2,
-        "the raw video/audio capture temps (`*.rustynes-avtmp`), created fresh per \
-         recording and deleted after the mux; the user's output goes through a \
-         staged encode that is renamed into place only on success",
+        "OpenOptions::new(",
+        1,
+        "the raw video/audio captures of a recording (`*.rustynes-avtmp`): since v3.8.3 \
+         made with create_new under names of their own, so a file that is there is \
+         refused and nothing is truncated; deleted after the mux, kept if it fails. The \
+         user's output goes through a staged encode, renamed into place on success",
     ),
     (
         "config.rs",
@@ -137,6 +138,19 @@ fn production_code_writes_user_data_atomically() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        // A test module in a file of its own (v3.8.3), if that is what declares it.
+        if let Some(name) = rel.strip_suffix(".rs").filter(|n| n.ends_with("_tests")) {
+            let (parent, module) = name.rsplit_once('/').expect("a module of one");
+            let parent = fs::read_to_string(src.join(format!("{parent}.rs"))).expect("parent");
+            let lines: Vec<&str> = parent.lines().map(str::trim).collect();
+            let at = lines.iter().position(|l| *l == format!("mod {module};"));
+            let gate = lines[at.expect("declared") - 1];
+            assert!(
+                gate.starts_with("#[cfg(") && gate.contains("test"),
+                "{rel}: {gate}"
+            );
+            continue;
+        }
         let text = fs::read_to_string(f).expect("read source");
         for (n, line) in text.lines().enumerate() {
             let t = line.trim_start();

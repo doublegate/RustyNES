@@ -1121,8 +1121,16 @@ impl InputState {
         // rebuilt below) and the Rewind / Fast-forward hold keys
         // (`bindings.system`), which the first fix missed (Antigravity on
         // #630). The next press re-establishes what is really down.
-        self.keyboard_buttons = [Buttons::empty(); MAX_PADS];
+        self.release_keys();
         self.gamepad_buttons = [Buttons::empty(); MAX_PADS];
+        self.bindings = KeyBindings::from_config(cfg);
+        self.gamepad_maps = gamepad_maps_from_config(cfg);
+        self.allow_opposing_directions = cfg.allow_opposing_directions;
+    }
+
+    /// Release everything the keyboard holds.
+    pub const fn release_keys(&mut self) {
+        self.keyboard_buttons = [Buttons::empty(); MAX_PADS];
         self.rewind_held = false;
         self.fast_forward_held = false;
         self.power_pad = 0;
@@ -1130,9 +1138,6 @@ impl InputState {
         self.bandai_hyper_shot = 0;
         self.network_keys = 0;
         self.microphone = false;
-        self.bindings = KeyBindings::from_config(cfg);
-        self.gamepad_maps = gamepad_maps_from_config(cfg);
-        self.allow_opposing_directions = cfg.allow_opposing_directions;
     }
 
     /// Apply the configured SOCD policy to a live-input mask: [`socd_neutral`]
