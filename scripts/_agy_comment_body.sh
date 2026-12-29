@@ -52,23 +52,21 @@ agy_escape_sentinels() {
 # body in `L[1..N]` and set `from`, the first line that is not the newest round, `start`, the line
 # of the start sentinel, and `stop`, the line of the end sentinel; 0, 0 and 0 without an archive.
 #
-# The first section sentinel with a start sentinel below it is ours, because the text above it is
-# escaped. A body from before that sentinel existed has none, and is split at the start sentinel; a
-# section sentinel that one of its archived rounds quotes has no start below it. The end is the LAST
-# one: rounds archived before the escaping may quote it. WHOLE LINES are matched, not a pattern. This is the ONE
+# The first section sentinel is ours, because the text above it is escaped. A body from before that
+# sentinel existed has none, and is split at the start sentinel. The end is the LAST one: rounds
+# archived before the escaping may quote it. WHOLE LINES are matched, not a pattern. This is the ONE
 # rule for where a round ends: agy-review.sh, pr-merge-ready.sh and pr-review-round.sh read by it.
 # shellcheck disable=SC2016 # awk's own variables
 AGY_FIND_ARCHIVE='
   { sub(/\r$/, ""); L[++N] = $0 }
-  function find_archive(   i, first) {
-    from = start = stop = first = 0
+  function find_archive(   i) {
+    from = start = stop = 0
     for (i = 1; i <= N; i++) {
       if (L[i] == sec && !from) from = i
-      if (L[i] == s && from && !start) start = i
-      if (L[i] == s && !first) first = i
+      if (L[i] == s && !start) start = i
       if (L[i] == e) stop = i
     }
-    if (!start) from = start = first
+    if (!from) from = start
   }'
 
 # The newest round of a comment body: everything after the marker, before the archive.
