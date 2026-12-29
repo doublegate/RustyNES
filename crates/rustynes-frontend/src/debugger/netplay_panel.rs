@@ -215,6 +215,15 @@ enum Problem {
 }
 
 impl NetplayPanelState {
+    /// Have what was changed here saved: the field is left, or the window or the program
+    /// is closed with it.
+    pub fn save_changes(&mut self) {
+        if std::mem::take(&mut self.unsaved) {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::after_ui::save_config();
+        }
+    }
+
     /// Host was pressed.
     #[cfg(not(target_arch = "wasm32"))]
     fn host(&mut self, config: &mut crate::config::NetplayConfig) {
@@ -320,9 +329,8 @@ pub fn show(
             state.unsaved |= config.netplay != before;
             // Not for every letter typed. Until v3.8.3 nothing here asked for a save, and
             // what was set lasted until the next one somebody else asked for.
-            if state.unsaved && !ui.ctx().egui_wants_keyboard_input() {
-                state.unsaved = false;
-                crate::after_ui::save_config();
+            if !ui.ctx().egui_wants_keyboard_input() {
+                state.save_changes();
             }
         },
     );
@@ -758,6 +766,14 @@ mod tests {
         s.unsaved = true;
         draw(&mut s, &mut config);
         assert!(crate::after_ui::is_queued() && !s.unsaved);
+        // Closed with a field still being typed in: the overlay asks for it, and so does
+        // the end of the program.
+        let overlay = include_str!("mod.rs");
+        assert!(overlay.contains("} else {\n            self.netplay_ui.save_changes();"));
+        let app = include_str!("../app.rs");
+        let end = app.split("fn write_what_is_left(").nth(1).expect("there");
+        let saves = end.find("debugger.save_changes();").expect("saves");
+        assert!(saves < end.find("self.run_after_ui();").expect("runs"));
     }
 
     #[test]

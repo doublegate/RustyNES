@@ -1226,7 +1226,7 @@ pub struct EmuCore {
     /// v3.8.3 — a recording that ended by itself, for the app to finish: with the reason
     /// when a write failed, without one when its game was closed or replaced.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-    av_ended: Option<(crate::av_record::AvRecorder, Option<String>)>,
+    av_ended: Vec<(crate::av_record::AvRecorder, Option<String>)>,
     /// v3.8.3 — the finished frames `RetroAchievements` has still to look at.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
     ra_frames: crate::ra_frames::RaFrames,
@@ -1919,7 +1919,7 @@ impl EmuCore {
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_recorder: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-            av_ended: None,
+            av_ended: Vec::new(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
             ra_frames: crate::ra_frames::RaFrames::default(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "hd-pack"))]
@@ -3354,6 +3354,12 @@ impl EmuCore {
         self.ra_frames.clear();
     }
 
+    /// How many frames achievements have still to look at.
+    #[cfg(all(test, feature = "retroachievements"))]
+    pub const fn ra_frames_waiting(&self) -> usize {
+        self.ra_frames.waiting()
+    }
+
     /// v3.8.3 — the A/V recording ends here, because of `why` if a write failed. What was
     /// captured is kept for the app to finish ([`Self::take_ended_av_recording`]): until
     /// v3.8.3 a full disk threw a long take away, with a line on stderr.
@@ -3363,16 +3369,16 @@ impl EmuCore {
             if let Some(why) = &why {
                 eprintln!("rustynes: A/V recording stopped: {why}");
             }
-            self.av_ended = Some((rec, why));
+            self.av_ended.push((rec, why));
         }
     }
 
-    /// v3.8.3 — an A/V recording that ended by itself, and why if a write failed.
+    /// v3.8.3 — the A/V recordings that ended by themselves, and why if a write failed.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-    pub const fn take_ended_av_recording(
+    pub fn take_ended_av_recording(
         &mut self,
-    ) -> Option<(crate::av_record::AvRecorder, Option<String>)> {
-        self.av_ended.take()
+    ) -> Vec<(crate::av_record::AvRecorder, Option<String>)> {
+        std::mem::take(&mut self.av_ended)
     }
 
     /// v1.6.0 "Studio" Workstream G — feed `samples`, a frame's drained audio

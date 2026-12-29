@@ -781,3 +781,27 @@ fn each_frame_of_the_thread_is_evaluated() {
     until(&mut app, step, |_| !server.awards().is_empty());
     assert_eq!(server.awards(), [true]);
 }
+
+/// Nothing is kept for achievements once the player has logged out in the game.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn logging_out_ends_the_keeping_of_frames() {
+    let server = FakeServer::default();
+    let mut app = app(&server, "ApiToken");
+    app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+    load(&mut app);
+    let step = |app: &mut App| {
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+        app.on_emu_frame();
+    };
+    until(&mut app, step, |a| session(a).game_loaded);
+    step(&mut app);
+    app.emu_thread.as_ref().unwrap().turn(&app.emu);
+    assert_eq!(app.emu.lock().ra_frames_waiting(), 1);
+    app.handle_cheevos_request(CheevosRequest::Logout);
+    app.on_emu_frame();
+    for _ in 0..3 {
+        app.emu_thread.as_ref().unwrap().turn(&app.emu);
+    }
+    assert_eq!(app.emu.lock().ra_frames_waiting(), 0);
+}

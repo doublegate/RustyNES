@@ -1320,7 +1320,7 @@ pub struct App {
     let_go: bool,
     /// v3.8.3 — a finished movie that could not be written.
     #[cfg(not(target_arch = "wasm32"))]
-    kept_movie: Option<rustynes_core::Movie>,
+    kept_movies: Vec<rustynes_core::Movie>,
     /// v3.8.3 — the hash of the `TAStudio` project last written or opened.
     #[cfg(not(target_arch = "wasm32"))]
     project_in_file: Option<[u8; 32]>,
@@ -1780,7 +1780,7 @@ impl App {
             is_shut_down: false,
             leaving: None,
             let_go: false,
-            kept_movie: None,
+            kept_movies: Vec::new(),
             project_in_file: None,
             auto_paused: false,
             paused_before_netplay: false,
@@ -4021,7 +4021,7 @@ impl App {
             let mut emu = self.emu.lock();
             (emu.take_ended_av_recording(), emu.av_recorder.take())
         };
-        if let Some((recorder, why)) = ended {
+        for (recorder, why) in ended {
             self.encode_av(recorder, why);
         }
         if let Some(recorder) = running {
@@ -4041,7 +4041,7 @@ impl App {
             self.av_armed = emu.av_recorder.is_some();
             emu.take_ended_av_recording()
         };
-        if let Some((recorder, why)) = ended {
+        for (recorder, why) in ended {
             self.encode_av(recorder, why);
         }
     }
@@ -4093,6 +4093,8 @@ impl App {
             self.finish_av_recording();
             return;
         }
+        // One that has just ended by itself comes first.
+        self.collect_ended_av();
         // Two takes do not share files (v3.8.3), but one with the same name would end up
         // under the other, whichever is encoded first.
         if !self.av_finalize.is_empty() {
@@ -4199,7 +4201,7 @@ impl App {
                 self.deliver_movie(movie);
             }
         } else {
-            if self.refuse_movie_action(false) {
+            if self.refuse_movie_action(false) || self.offer_kept_movie() {
                 return;
             }
             let mut guard = self.emu.lock();
@@ -4386,6 +4388,9 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_movie_branch(&mut self) {
         if self.refuse_movie_action(true) {
+            return;
+        }
+        if self.offer_kept_movie() {
             return;
         }
         let mut guard = self.emu.lock();
@@ -5867,7 +5872,6 @@ impl App {
     /// v3.8.3 — the settings of the console itself that were changed while netplay ran it.
     /// They are part of what the peers agreed on, so a change on one side parted them. They
     /// wait until the session is over.
-    #[cfg(not(target_arch = "wasm32"))]
     fn apply_what_netplay_held_back(&self) {
         {
             let mut guard = self.emu.lock();
@@ -5876,10 +5880,13 @@ impl App {
                 self.apply_vs_db(nes);
             }
         }
-        self.sync_expansion_device();
         self.apply_oam_decay();
-        self.apply_ppu_hardware_config();
         self.apply_console_model();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.sync_expansion_device();
+            self.apply_ppu_hardware_config();
+        }
     }
 
     /// Advance the emulator by exactly one frame. Netplay (native UDP /
@@ -7670,6 +7677,8 @@ impl App {
     /// session (netplay / TAS replay / RA-hardcore), like the cheat path.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn pump_scripts(&mut self, lock_wait: &mut Duration) {
+        // Of this redraw alone; there may be no console to paint on by now.
+        self.script_screen = None;
         // Console action (load / reload / stop) — taken without holding the
         // debugger borrow across the `&mut self` handler.
         let action = self
@@ -9933,6 +9942,12 @@ impl App {
         match req {
             NetplayRequest::Leave => {
                 self.netplay.leave();
+                // Before the emulation thread has the game again: it ran some frames of a
+                // game that was to stay paused, with the settings of the session.
+                self.apply_what_netplay_held_back();
+                if std::mem::take(&mut self.paused_before_netplay) {
+                    self.set_paused(true);
+                }
                 // v2.8.0 Phase 5 increment 3 — netplay released: resume the
                 // emulation thread (single-player produce returns to it). The
                 // thread also re-bases its pacer from `next_frame_time`.
@@ -9940,10 +9955,6 @@ impl App {
                 if let Some(thread) = self.emu_thread.as_ref() {
                     self.emu.lock().next_frame_time = Some(Instant::now());
                     thread.control().set_netplay_paused(false);
-                }
-                self.apply_what_netplay_held_back();
-                if std::mem::take(&mut self.paused_before_netplay) {
-                    self.set_paused(true);
                 }
                 // Clear the HUD back to Idle.
                 if let Some(debugger) = self.debugger.as_mut() {
@@ -9956,7 +9967,12 @@ impl App {
             | NetplayRequest::EdgeSpectate { .. }
                 if self.emu.lock().nes.is_none() =>
             {
-                self.refuse_netplay(crate::t!(NpNeedsGame));
+                let why = if self.emu.lock().dual.is_some() {
+                    crate::t!(MovieRefusedCabinet)
+                } else {
+                    crate::t!(NpNeedsGame)
+                };
+                self.refuse_netplay(why);
             }
             // v3.7.0 (#646 review) — no session over live ROM edits: the
             // identity names the clean ROM, the console runs the edited one.
@@ -11545,7 +11561,11 @@ impl App {
         // If any tick failed to re-arm, winit's web backend would stop
         // calling `requestAnimationFrame` and the canvas would freeze.
         self.settle_failed_browser_netplay();
-        self.wasm_lobby.session = self.netplay_is_active();
+        let session = self.netplay_is_active();
+        // It has ended, however it did.
+        if std::mem::replace(&mut self.wasm_lobby.session, session) && !session {
+            self.apply_what_netplay_held_back();
+        }
         // v1.0.0 (BUG-4) — never honor pause while a browser netplay session is
         // active (it would stall the rollback session and desync the peer).
         let netplay_active = self
@@ -12508,6 +12528,9 @@ impl App {
         const LIMIT: Duration = Duration::from_secs(20);
         self.should_exit = true;
         self.ui.save_unsaved_settings(&self.config);
+        if let Some(debugger) = self.debugger.as_mut() {
+            debugger.save_changes();
+        }
         self.run_after_ui();
         let left = crate::after_ui::wait_for_accepted(LIMIT);
         if left > 0 {

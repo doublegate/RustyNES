@@ -191,7 +191,7 @@ impl SharedInput {
         self.power_pad.store(inputs.power_pad, Ordering::Relaxed);
         // v1.2.0 Workstream D — SNES mouse + Family BASIC keyboard.
         let moved: [i16; 2] = inputs.mouse_delta.into();
-        for (sum, d) in self.mouse_motion.iter().zip(moved) {
+        for (sum, d) in self.mouse_motion.iter().zip(moved).filter(|(_, d)| *d != 0) {
             sum.update(Ordering::Relaxed, Ordering::Relaxed, |sum| {
                 (sum + i32::from(d)).clamp(-MOTION_KEPT, MOTION_KEPT)
             });

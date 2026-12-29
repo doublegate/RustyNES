@@ -186,6 +186,55 @@ fn a_disk_opened_again_has_its_latest_save() {
     assert!(d.saved("fds-saves").iter().any(|f| disk_game::is_saved(f)));
 }
 
+/// Also when the player was asked about something else first, and the disk was written to
+/// behind the question: "go on" lets go of that, and not of the disk.
+#[test]
+fn letting_go_of_a_project_keeps_the_disk() {
+    let mut d = Desk::new();
+    d.app.config.fds.bios_path = Some(d.file("bios.bin", &disk_game::bios()));
+    let disk = d.file("game.fds", &disk_game::disk());
+    d.app.load_rom_at(&disk, 0);
+    let mut project =
+        crate::tastudio::TasEditor::new(d.app.emu.lock().nes.as_ref().unwrap(), 1 << 20, 10);
+    project.stamp_macro(0, &[rustynes_core::FrameInput::default(); 3]);
+    d.app.editor_in_test = Some(project);
+    d.app.load_rom_at(&disk, 0);
+    assert_eq!(d.rows(), [LeaveRow::Project]);
+    disk_game::play(d.app.emu.lock().nes.as_mut().unwrap());
+    let before = d.app.emu.lock().installs();
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    let emu = d.app.emu.lock();
+    assert_ne!(emu.installs(), before);
+    let image = emu.nes.as_ref().unwrap().disk_image_bytes();
+    assert!(disk_game::is_saved(&image), "in the new console");
+}
+
+/// Every movie that could not be written is there until it is saved or given up, and no
+/// two copies of the program recover theirs under one name.
+#[test]
+fn no_kept_movie_takes_the_place_of_another() {
+    let data = tempfile::tempdir().unwrap();
+    for _ in 0..2 {
+        let mut d = Desk::new();
+        d.app.data_dir = Some(data.path().into());
+        d.play();
+        let nowhere = d.file("plain", b"x").join("a.rnm");
+        for frames in [3, 4] {
+            d.record(frames);
+            let movie = d.app.emu.lock().finish_recording().unwrap();
+            d.app.write_movie(movie, &nowhere);
+        }
+        d.record(5);
+        d.app.shut_down();
+    }
+    let mut frames: Vec<_> = std::fs::read_dir(data.path().join("recovered"))
+        .unwrap()
+        .map(|f| frames_in(&f.unwrap().path()))
+        .collect();
+    frames.sort_unstable();
+    assert_eq!(frames, [3, 3, 4, 4, 5, 5]);
+}
+
 /// While a game is replaced the emulation thread runs no frame of the old one.
 #[cfg(feature = "emu-thread")]
 #[test]
@@ -218,15 +267,15 @@ fn a_quit_asks_about_the_movie() {
     assert_eq!(d.rows(), [LeaveRow::Movie(12)]);
     assert!(d.app.emu.lock().movie.is_recording(), "it goes on");
     // The chooser was cancelled.
-    d.app.save_movie_to_leave(None);
+    d.app.save_movie_to_leave(12, None);
     assert!(d.app.emu.lock().movie.is_recording());
     // A file in the place of the folder.
     let nowhere = d.file("plain", b"x").join("a.rnm");
-    d.app.save_movie_to_leave(Some(&nowhere));
+    d.app.save_movie_to_leave(12, Some(&nowhere));
     assert!(!d.quit());
     assert_eq!(d.rows(), [LeaveRow::Movie(12)], "still there to be saved");
     let file = d.dir.path().join("a.rnm");
-    d.app.save_movie_to_leave(Some(&file));
+    d.app.save_movie_to_leave(12, Some(&file));
     assert_eq!(frames_in(&file), 12);
     assert!(d.quit());
 }
@@ -250,7 +299,13 @@ fn a_movie_that_cannot_be_written_is_offered_again() {
     assert_eq!(d.rows(), [LeaveRow::Movie(5)]);
     assert!(!d.app.ui.leave.as_ref().unwrap().quitting);
     let file = d.dir.path().join("a.rnm");
-    d.app.save_movie_to_leave(Some(&file));
+    // "Keep playing" keeps it, and the next recording asks again before it starts.
+    d.app.answer_leaving(LeaveAnswer::Stay);
+    d.app.handle_movie_record_toggle();
+    d.app.handle_movie_branch();
+    assert!(!d.app.emu.lock().movie.is_recording());
+    assert_eq!(d.rows(), [LeaveRow::Movie(5)]);
+    d.app.save_movie_to_leave(5, Some(&file));
     d.app.settle_leaving();
     assert_eq!(frames_in(&file), 5);
     assert!(d.app.ui.leave.is_none() && d.has_game());

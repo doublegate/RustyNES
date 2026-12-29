@@ -764,7 +764,10 @@ impl AvRecorder {
         {
             capture.close();
         }
-        if self.frames == 0 && self.samples == 0 {
+        // By what is in the files: frames and samples are counted for a stream that is
+        // not captured as well.
+        let captures = [self.video.as_ref(), self.audio.as_ref()];
+        if captures.into_iter().flatten().all(|c| c.len == 0) {
             // Nothing to encode or to keep.
             return Err(AvError::Encode("nothing was recorded".into()));
         }
@@ -774,18 +777,18 @@ impl AvRecorder {
             if published {
                 return why;
             }
-            let kept: Vec<String> = [self.video.as_ref(), self.audio.as_ref()]
+            let picture = format!(
+                "{NES_W}x{NES_H} rgba at {}/{} frames a second",
+                self.params.fps_num, self.params.fps_den
+            );
+            let sound = format!("f32le mono at {} Hz", self.params.sample_rate);
+            let kept: Vec<String> = [(&self.video, picture), (&self.audio, sound)]
                 .into_iter()
-                .flatten()
-                .map(|c| c.path.display().to_string())
+                .filter_map(|(c, what)| Some(format!("{} ({what})", c.as_ref()?.path.display())))
                 .collect();
             AvError::Encode(format!(
-                "{why}; what was captured is kept at {} ({NES_W}x{NES_H} rgba at {}/{} \
-                 frames a second, f32le mono at {} Hz)",
-                kept.join(" and "),
-                self.params.fps_num,
-                self.params.fps_den,
-                self.params.sample_rate
+                "{why}; what was captured is kept at {}",
+                kept.join(" and ")
             ))
         })
     }
@@ -839,6 +842,8 @@ struct Capture {
     file: Option<io::BufWriter<std::fs::File>>,
     /// The bytes of one frame or sample.
     unit: u64,
+    /// The bytes it was closed with.
+    len: u64,
 }
 
 impl Capture {
@@ -849,6 +854,7 @@ impl Capture {
             path,
             file: Some(io::BufWriter::new(file)),
             unit: unit as u64,
+            len: 0,
         })
     }
 
@@ -859,7 +865,8 @@ impl Capture {
     }
 
     /// Write what is buffered, as far as that goes, and close the file. Where a full disk
-    /// ended it inside a frame, that rest is cut off.
+    /// ended it inside a frame, that rest is cut off: whatever this flush says, for a
+    /// frame is larger than the buffer and went to the file past it.
     fn close(&mut self) {
         let Some(mut file) = self.file.take() else {
             return;
@@ -869,17 +876,27 @@ impl Capture {
                 "rustynes: the end of {} could not be written: {e}",
                 self.path.display()
             );
-            // Not dropped as it is: that would try once more.
-            let (file, _) = file.into_parts();
-            let _ = cut_to_whole(&file, self.unit);
+        }
+        // Not dropped as it is: that would try once more.
+        let (file, _) = file.into_parts();
+        match cut_to_whole(&file, self.unit) {
+            Ok(len) => self.len = len,
+            Err(e) => eprintln!(
+                "rustynes: {} may end inside a frame: {e}",
+                self.path.display()
+            ),
         }
     }
 }
 
-/// Shorten `file` to a whole number of `unit`s.
-fn cut_to_whole(file: &std::fs::File, unit: u64) -> io::Result<()> {
+/// Shorten `file` to a whole number of `unit`s. Returns its length.
+fn cut_to_whole(file: &std::fs::File, unit: u64) -> io::Result<u64> {
     let len = file.metadata()?.len();
-    file.set_len(len - len % unit.max(1))
+    let whole = len - len % unit.max(1);
+    if whole < len {
+        file.set_len(whole)?;
+    }
+    Ok(whole)
 }
 
 /// Create `path` for writing, and fail if anything, a link too, has that name.
@@ -1451,6 +1468,42 @@ mod tests {
             file.set_len(len).unwrap();
             cut_to_whole(&file, 10).unwrap();
             assert_eq!(file.metadata().unwrap().len(), whole);
+        }
+    }
+
+    /// The same of a capture: a frame is larger than the buffer, so it goes to the file
+    /// past it, and closing finds nothing left to write and no error.
+    #[test]
+    fn a_capture_ends_with_a_whole_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        for (unit, writes, whole) in [
+            (FRAME_BYTES, vec![FRAME_BYTES, 100_000], FRAME_BYTES),
+            (FRAME_BYTES, vec![100], 0),
+            (4, vec![4, 4, 3], 8),
+        ] {
+            let path = dir.path().join(format!("{unit}-{}", writes.len()));
+            let mut capture = Capture::create(path.clone(), unit).unwrap();
+            for len in writes {
+                capture.write(&vec![7; len]).unwrap();
+            }
+            capture.close();
+            assert_eq!(std::fs::metadata(path).unwrap().len(), whole as u64);
+        }
+    }
+
+    /// Sound that a picture-only take was given is nothing recorded.
+    #[test]
+    fn a_take_without_its_own_stream_is_empty() {
+        for (name, picture) in [("a.gif", false), ("a.wav", true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rec = recorder(&dir.path().join(name));
+            if picture {
+                rec.push_video(&vec![0; FRAME_BYTES]).unwrap();
+            } else {
+                rec.push_audio(&[0.5; 64]).unwrap();
+            }
+            assert!(rec.stop_with("true").is_err());
+            assert_eq!(files(dir.path()), [], "{name}");
         }
     }
 

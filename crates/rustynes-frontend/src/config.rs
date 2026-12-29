@@ -2833,9 +2833,11 @@ impl Config {
             }
             Err(e) => {
                 let reason = e.to_string();
-                let Some((cfg, bad)) = Self::without_what_does_not_fit(&bytes) else {
+                let Some((mut cfg, bad)) = Self::without_what_does_not_fit(&bytes) else {
                     return Self::instead_of(path, bytes.as_bytes(), &reason);
                 };
+                // As above, but that nothing is written before the player changes something.
+                cfg.netplay.retire_v370_minted_match_id();
                 // The next save writes the file without them, so a copy is kept; where
                 // none can be made, no save replaces the file.
                 let reason = format!("left out: {}: {reason}", bad.join(", "));
@@ -3058,6 +3060,10 @@ impl Config {
         let whole = toml::Table::try_from(Self::default()).ok()?;
         let mut bad = Vec::new();
         drop_bad(&mut file, &whole, &mut Vec::new(), &mut bad);
+        // Nothing found is no explanation, and the file did not load.
+        if bad.is_empty() {
+            return None;
+        }
         let cfg: Self = file.clone().try_into().ok()?;
         Some((cfg.with_unread(&file), bad))
     }
@@ -5759,6 +5765,40 @@ start = "Start"
         );
         let copy = fs::read(tmp.path().join("config.toml.corrupt.bak")).unwrap();
         assert_eq!(copy, text.as_bytes());
+        // In any table, also one that a default file does not have, and beside values that
+        // are good.
+        let mut whole = toml::Table::try_from(Config::default()).unwrap();
+        let keys = toml::Table::try_from(DeviceKeyBindings::default()).unwrap();
+        let input = whole["input"].as_table_mut().unwrap();
+        input.insert("device_keys".into(), keys.into());
+        assert!(!text.contains("device_keys"), "not in a default file");
+        let tables = [
+            "input",
+            "input.device_keys",
+            "input.player1",
+            "graphics",
+            "audio",
+            "ui",
+        ];
+        for at in tables {
+            let mut file = whole.clone();
+            let mut table = &mut file;
+            for step in at.split('.') {
+                table = table[step].as_table_mut().unwrap();
+            }
+            let key = table.iter().find(|(_, v)| !v.is_table()).unwrap().0.clone();
+            table.insert(key.clone(), toml::Value::Table(toml::Table::new()));
+            let text = toml::to_string(&file).unwrap();
+            let bad = Config::without_what_does_not_fit(&text).unwrap().1;
+            assert_eq!(bad, [format!("{at}.{key}")]);
+        }
+        // What every load looks at is looked at here too.
+        let old =
+            "[netplay]\nedge_match = \"0123456789abcdef0123456789abcdef\"\nhost_port = \"x\"\n";
+        fs::write(&path, old).unwrap();
+        assert_eq!(Config::load_or_default_at(&path).netplay.edge_match, "");
+        // A file that loads has nothing left out, and one without a culprit is not said to.
+        assert!(Config::without_what_does_not_fit("[ui]\n").is_none());
         // What is no TOML at all has nothing to keep.
         assert!(Config::without_what_does_not_fit("[ui\n").is_none());
     }

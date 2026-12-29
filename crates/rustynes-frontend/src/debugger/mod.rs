@@ -1323,6 +1323,11 @@ impl DebuggerOverlay {
         self.tas_editor.as_mut()
     }
 
+    /// v3.8.3 — the program ends: what was changed in a window and waits to be saved.
+    pub fn save_changes(&mut self) {
+        self.netplay_ui.save_changes();
+    }
+
     /// v3.8.3 — what a script says the piano roll's cells look like.
     pub const fn tas_cells(&mut self) -> &mut tas_cells::TasCells {
         &mut self.tas_ui.cells
@@ -3222,6 +3227,8 @@ impl DebuggerOverlay {
                 &mut self.netplay_ui,
                 config,
             );
+        } else {
+            self.netplay_ui.save_changes();
         }
         if self.show_perf {
             perf_panel::show(

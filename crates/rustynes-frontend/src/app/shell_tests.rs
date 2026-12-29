@@ -102,6 +102,11 @@ fn what_a_script_paints_is_shown() {
     assert!(painted.chunks(4).all(|px| px == [0x11, 0x22, 0x33, 0xFF]));
     app.pump_scripts(&mut wait);
     assert!(app.script_screen.is_none());
+    // Nor does it stay when the game is gone.
+    app.script_screen = Some(vec![0; 4]);
+    app.close_rom();
+    app.pump_scripts(&mut wait);
+    assert!(app.script_screen.is_none());
     // Every present path of one console shows it.
     let source = include_str!("../app.rs");
     let shows = |what: &str| source.matches(what).count();

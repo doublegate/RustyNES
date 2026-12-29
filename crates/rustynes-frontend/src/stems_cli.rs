@@ -536,7 +536,7 @@ fn rip_inner(args: &RipArgs) -> Result<u8, String> {
 }
 
 /// How many play calls fewer than there should be the NSF may have made: a player starts
-/// a few frames after the console does.
+/// a few frames after the console does. In a short run, no more than half.
 const LATE_CALLS: u64 = 10;
 
 /// Whether the NSF, played for `frames`, made in its play calls what the game made in
@@ -555,7 +555,7 @@ fn compare_calls(
     }
     // The NSF is called once a frame; a game may call less often, or start later.
     let due = (ours.len() as u64).min(frames);
-    if (theirs.len() as u64).saturating_add(LATE_CALLS) < due {
+    if (theirs.len() as u64).saturating_add(LATE_CALLS.min(due / 2)) < due {
         return Err(format!("the NSF should have made about {due}"));
     }
     match ours[..n].iter().filter(|c| !c.is_empty()).count() {
@@ -740,6 +740,7 @@ mod tests {
         for bad in [&game[..1], &game[..150], &[]] {
             assert!(compare_calls(&game, bad, 200).is_err(), "{}", bad.len());
         }
+        assert!(compare_calls(&game[..10], &game[..1], 10).is_err());
         let mut other = game.clone();
         other[120] = call(0xFF);
         let why = compare_calls(&game, &other, 200).unwrap_err();

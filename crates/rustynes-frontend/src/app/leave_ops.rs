@@ -88,6 +88,12 @@ impl App {
     /// Ask, or see that there is nothing to ask.
     fn may_leave(&mut self, what: &Leave) -> bool {
         let rows = if self.let_go {
+            // The save is written all the same. The player may have let go of something
+            // else, and the game has run on behind the question: the same disk opened
+            // again would come back as it was before that.
+            if *what != Leave::No {
+                let _told = self.emu.lock().write_save_now();
+            }
             Vec::new()
         } else {
             self.unfinished(what)
@@ -134,11 +140,10 @@ impl App {
                 rows.push(LeaveRow::Project);
             }
         }
-        if let Some(movie) = &self.kept_movie
-            && matches!(what, Leave::Quit | Leave::No)
-        {
-            rows.push(LeaveRow::Movie(movie.len()));
-        } else if *what == Leave::Quit {
+        if matches!(what, Leave::Quit | Leave::No) {
+            rows.extend(self.kept_movies.iter().map(|m| LeaveRow::Movie(m.len())));
+        }
+        if *what == Leave::Quit {
             // A race's own recording is no movie of the player's.
             let emu = self.emu.lock();
             let frames = emu.movie.status().cursor;
@@ -211,7 +216,7 @@ impl App {
             }
             LeaveAnswer::GoOn => {
                 if self.leaving == Some(Leave::No) {
-                    self.kept_movie = None;
+                    self.kept_movies.clear();
                     self.ui
                         .set_status(StatusMessage::info(crate::t!(MovieNotSaved)));
                 }
@@ -225,9 +230,9 @@ impl App {
                 match row {
                     // Asking again writes it.
                     LeaveRow::Save(_) | LeaveRow::Encoding => {}
-                    LeaveRow::Movie(_) => {
+                    LeaveRow::Movie(frames) => {
                         let path = self.ask_for_movie_file();
-                        self.save_movie_to_leave(path.as_deref());
+                        self.save_movie_to_leave(frames, path.as_deref());
                     }
                     LeaveRow::Project => self.save_tas_project(),
                     #[cfg(feature = "hd-pack")]
@@ -240,15 +245,18 @@ impl App {
         }
     }
 
-    /// End the recording under way, if there is one, and write it to `path`. With no path
-    /// chosen it goes on; one that cannot be written is kept.
-    pub(super) fn save_movie_to_leave(&mut self, path: Option<&Path>) {
+    /// Write the movie the list shows with this many `frames` to `path`: a kept one, or the
+    /// recording under way, which ends. With no path chosen it goes on; one that cannot be
+    /// written is kept.
+    pub(super) fn save_movie_to_leave(&mut self, frames: usize, path: Option<&Path>) {
         let Some(path) = path else { return };
-        if self.kept_movie.is_none() {
-            self.kept_movie = self.race_change_picture(crate::emu::EmuCore::finish_recording);
+        let kept = self.kept_movies.iter().position(|m| m.len() == frames);
+        let movie = kept.map(|i| self.kept_movies.remove(i)).or_else(|| {
+            let movie = self.race_change_picture(crate::emu::EmuCore::finish_recording);
             self.give_back_genie_codes();
-        }
-        if let Some(movie) = self.kept_movie.take() {
+            movie
+        });
+        if let Some(movie) = movie {
             self.write_movie(movie, path);
         }
     }
@@ -269,7 +277,7 @@ impl App {
             }
             Err(e) => {
                 eprintln!("rustynes: movie save failed {}: {e}", path.display());
-                self.kept_movie = Some(movie);
+                self.kept_movies.push(movie);
                 StatusMessage::error(crate::tf!(MovieSaveFailed, e))
             }
         };
@@ -288,11 +296,14 @@ impl App {
         }
     }
 
-    /// Ask about a movie that could not be written, unless a question stands already.
-    pub(super) fn offer_kept_movie(&mut self) {
-        if self.kept_movie.is_some() && self.leaving.is_none() {
+    /// Ask about the movies that could not be written, unless a question stands already.
+    /// Returns whether there are any. A new recording asks first: after "keep playing"
+    /// nothing else would before the program ends.
+    pub(super) fn offer_kept_movie(&mut self) -> bool {
+        if !self.kept_movies.is_empty() && self.leaving.is_none() {
             self.may_leave(&Leave::No);
         }
+        !self.kept_movies.is_empty()
     }
 
     /// The last things the program does, once, whichever way the event loop ended. Until
@@ -326,31 +337,33 @@ impl App {
 
     /// Write what nobody was asked about to `<data_dir>/recovered/`.
     fn recover_unsaved(&mut self) {
-        let race = self.emu.lock().race.is_active();
-        let movie = self
-            .kept_movie
-            .take()
-            .or_else(|| self.emu.lock().take_interrupted_recording())
-            .or_else(|| {
-                (!race)
-                    .then(|| self.emu.lock().finish_recording())
-                    .flatten()
-            })
-            .filter(|m| !m.is_empty());
+        let mut movies = std::mem::take(&mut self.kept_movies);
+        {
+            let mut emu = self.emu.lock();
+            movies.extend(emu.take_interrupted_recording());
+            if !emu.race.is_active() {
+                movies.extend(emu.finish_recording());
+            }
+        }
+        movies.retain(|m| !m.is_empty());
         let project = self.unsaved_project();
         #[cfg(feature = "hd-pack")]
         let pack = self.hd_pack_builder.take().filter(|b| b.tile_count() > 0);
         #[cfg(not(feature = "hd-pack"))]
         let pack: Option<()> = None;
-        if movie.is_none() && project.is_none() && pack.is_none() {
+        if movies.is_empty() && project.is_none() && pack.is_none() {
             return;
         }
         let Some(dir) = self.data_dir.as_ref().map(|d| d.join("recovered")) else {
             return;
         };
-        let stamp = std::time::SystemTime::now()
+        // The time to a person, and the process and the rest of the time so that no other
+        // copy of the program takes the same name and replaces the file.
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+            .unwrap_or_default();
+        let (seconds, rest) = (now.as_secs(), now.subsec_nanos());
+        let stamp = format!("{seconds}-{}-{rest:x}", std::process::id());
         let say = |path: &Path, wrote: Result<(), String>| match wrote {
             Ok(()) => eprintln!("rustynes: unsaved work written to {}", path.display()),
             Err(e) => eprintln!("rustynes: unsaved work lost, {}: {e}", path.display()),
@@ -358,13 +371,12 @@ impl App {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             say(&dir, Err(e.to_string()));
         }
-        let files = [(movie.map(|m| m.serialize()), "rnm"), (project, "rnmproj")];
-        for (bytes, kind) in files {
-            if let Some(bytes) = bytes {
-                let path = dir.join(format!("{stamp}.{kind}"));
-                let wrote = crate::atomic_write::write_atomic(&path, &bytes);
-                say(&path, wrote.map_err(|e| e.to_string()));
-            }
+        let movies = movies.iter().map(|m| (m.serialize(), "rnm"));
+        let files = movies.chain(project.map(|bytes| (bytes, "rnmproj")));
+        for (n, (bytes, kind)) in files.enumerate() {
+            let path = dir.join(format!("{stamp}-{n}.{kind}"));
+            let wrote = crate::atomic_write::write_atomic(&path, &bytes);
+            say(&path, wrote.map_err(|e| e.to_string()));
         }
         #[cfg(feature = "hd-pack")]
         if let Some(builder) = pack {

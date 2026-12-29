@@ -92,6 +92,12 @@ fn netplay_has_the_console_to_itself() {
 /// If nothing comes of it, the pause is back.
 #[test]
 fn a_pause_gives_way_to_netplay() {
+    // It is back before the emulation thread has the game again.
+    let source = include_str!("../app.rs");
+    let leave = source.split("NetplayRequest::Leave => {").nth(1).unwrap();
+    let find = |what: &str| leave.find(what).unwrap();
+    assert!(find("self.set_paused(true);") < find("set_netplay_paused(false)"));
+    assert!(find("self.apply_what_netplay_held_back();") < find("set_netplay_paused(false)"));
     let mut app = app(true);
     app.set_paused(true);
     app.handle_netplay_request(HOST);

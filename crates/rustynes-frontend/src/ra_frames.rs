@@ -59,6 +59,11 @@ impl RaFrames {
         self.spare.extend(self.waiting.drain(..));
     }
 
+    #[cfg(test)]
+    pub const fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
     /// `nes` has just finished a frame of the game.
     pub fn finished(&mut self, nes: &mut Nes) {
         if !self.wanted {

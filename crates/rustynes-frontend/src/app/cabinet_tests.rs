@@ -54,3 +54,19 @@ fn a_screenshot_shows_both_screens() {
     assert_eq!((size(16), size(20)), (w, h));
     assert!(w > 256 || h > 240);
 }
+
+/// A movie or a match is refused for what it is, and not for want of a game.
+#[test]
+fn netplay_is_refused_as_a_cabinet() {
+    let mut app = app();
+    app.handle_netplay_request(crate::debugger::NetplayRequest::Host {
+        port: 0,
+        num_players: 2,
+    });
+    let said = app.ui.status_message.as_ref().expect("said");
+    assert!(
+        said.text.contains(crate::t!(MovieRefusedCabinet)),
+        "{}",
+        said.text
+    );
+}
