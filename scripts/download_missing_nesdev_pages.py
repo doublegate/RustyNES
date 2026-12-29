@@ -21,8 +21,8 @@ This script:
    empirically derived from the existing mirror's `<link rel="canonical">`
    tags. The crawler collapsed the upstream chars ``: . - / $``
    (and Unicode like ``µ``) into ``_`` -- a many-to-one transform,
-   so ambiguous candidates fall back to MediaWiki's `opensearch`
-   API to find the real title.
+   so a guess that fails falls back to the wiki's own list of titles
+   (`Special:AllPages`), which maps back to filenames exactly.
 3. Downloads the HTML; saves it as `<filename>.xhtml`.
 4. Reports successes / 404 / API misses.
 
@@ -69,17 +69,57 @@ afterwards, as for any raw download::
     python3 scripts/download_missing_nesdev_pages.py \\
         --pages "RAMBO-1" "NES 2.0 Mapper 552" \\
         --backup-dir salvaged/nesdev-wiki-pre-refresh-2026-12-10
+
+Refreshing everything that changed (added 2026-12-29, v3.8.3)
+=============================================================
+
+``--changed-since DATE`` finds out what to fetch from the wiki's own
+listings instead of a list of titles::
+
+    python3 scripts/download_missing_nesdev_pages.py \\
+        --changed-since 2026-05-22 \\
+        --backup-dir salvaged/nesdev-wiki-pre-refresh-2026-12-29
+
+* Articles: ``Special:AncientPages`` gives every article's last edit; the
+  ones edited on or after DATE are fetched.
+* The other namespaces have no such list. ``Special:RecentChanges`` covers
+  90 days; for an older DATE every page of a namespace is fetched when it
+  has at most ``--refetch-limit`` pages, and otherwise the namespace is
+  reported as not covered.
+* Pages the wiki lists and the mirror lacks are added, redirects included
+  (as the crawler's small "See X" page).
+* Pages the mirror holds and the wiki no longer lists stay, and are listed.
+* Images are never fetched (see below); new uploads are listed.
+
+Every page is first fetched into ``<backup-dir>/staged`` and nothing in the
+mirror changes until that is complete, so an interrupted run is continued
+by giving the same command again. ``nesdev_wiki/REFRESHED.md`` records the
+date, the counts and each page's last edit.
+
+What the site allows
+====================
+
+``robots.txt`` (read 2026-12-29) allows ``/wiki/`` and disallows ``/w/``
+except ``/w/load.php?``. So this script asks only for ``/wiki/`` addresses,
+never for ``api.php``, ``index.php`` or ``/w/images/``, and ``fetch``
+refuses any other. It sends one request at a time, at least 1.5 s apart,
+backs off on 429 and 503, and stops at 401 and 403. A template that changed
+without an edit of the page using it is not noticed by any of the modes.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import errno
+import html
+import json
 import os
 import re
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -117,10 +157,17 @@ INTERWIKI_PREFIXES = {
 MEDIAWIKI_NAMESPACES = {"Help", "Template", "Category", "MediaWiki", "Project"}
 
 NESDEV_BASE = "https://www.nesdev.org"
-USER_AGENT = (
-    "RustyNES-v2 nesdev-mirror-restorer/1.0 "
-    "(github.com/doublegate/RustyNES - repairing local archive)"
-)
+# Generic on purpose: no project's or person's name goes to the site.
+USER_AGENT = "wiki-mirror-refresh/1.0 (personal offline copy; one request at a time)"
+
+# Seconds between two requests, whatever `--delay-ms` says.
+MIN_INTERVAL = 1.5
+# Waits after a 429/503 when the answer names none (`Retry-After`).
+BACKOFF_SECONDS = (60.0, 180.0, 600.0)
+
+
+class StopFetching(Exception):
+    """The site refused, or stayed overloaded: make no further request."""
 
 
 def split_namespace(stem: str) -> tuple[str | None, str]:
@@ -177,54 +224,315 @@ def candidate_url_interwiki(stem: str) -> str | None:
     return None
 
 
-def opensearch_resolve(stem: str, base: str = NESDEV_BASE) -> str | None:
-    """Use the MediaWiki ``opensearch`` API to resolve an ambiguous
-    filename stem to its real title. Returns the title's URL on a hit,
-    or None.
+def check_allowed(url: str) -> None:
+    """Raise ``ValueError`` for an address `robots.txt` does not allow.
+
+    Only page addresses are ever needed, so this is an allowlist: https,
+    one of the known wikis, and a path under ``/wiki/``.
     """
-    # Replace underscores with spaces for the search query.
-    search_term = stem.replace("_", " ")
-    url = (
-        f"{base}/w/api.php?action=opensearch"
-        f"&search={urllib.parse.quote(search_term)}"
-        f"&limit=1&format=json"
-    )
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            import json
-
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            if isinstance(data, list) and len(data) >= 4:
-                # data[3] is the list of result URLs.
-                urls = data[3]
-                if urls:
-                    return urls[0]
-    except Exception as exc:
-        print(f"  opensearch error for {stem!r}: {exc}", file=sys.stderr)
-    return None
+    parts = urllib.parse.urlsplit(url)
+    hosts = {urllib.parse.urlsplit(b).netloc for b in (NESDEV_BASE, *INTERWIKI_PREFIXES.values())}
+    path = urllib.parse.unquote(parts.path)
+    if (
+        parts.scheme != "https"
+        or parts.netloc not in hosts
+        or not path.startswith("/wiki/")
+        or {".", ".."} & set(path.split("/"))
+    ):
+        raise ValueError(f"not an address this script may fetch: {url}")
 
 
-def fetch(url: str) -> tuple[int, bytes]:
-    """HTTP GET. Returns (status_code, body_bytes).
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to an address `check_allowed` accepts."""
 
-    On 4xx responses the body is preserved — MediaWiki's 404 page for a
-    redlink is a fully-rendered HTML page that says "this page doesn't
-    exist", which is the correct content for a missing-subpage placeholder.
-    """
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+        check_allowed(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_CheckedRedirects)
+_interval = MIN_INTERVAL
+_last_request = float("-inf")
+
+
+def _get_once(url: str) -> tuple[int, bytes, str | None]:
+    """One paced HTTP GET: (status, body, ``Retry-After``)."""
+    global _last_request
+    wait = _last_request + _interval - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.status, resp.read()
+        with _opener.open(req, timeout=30) as resp:
+            return resp.status, resp.read(), None
     except urllib.error.HTTPError as e:
         try:
             body = e.read()
         except Exception:
             body = b""
-        return e.code, body
+        return e.code, body, e.headers.get("Retry-After")
     except Exception as e:
         print(f"  fetch error {url}: {e}", file=sys.stderr)
-        return 0, b""
+        return 0, b"", None
+    finally:
+        # From the END of a request, so a slow answer is not followed at once.
+        _last_request = time.monotonic()
+
+
+def fetch(url: str) -> tuple[int, bytes]:
+    """HTTP GET. Returns (status_code, body_bytes).
+
+    On 404 the body is preserved: MediaWiki's page for a redlink is a
+    fully-rendered page that says "this page doesn't exist", which is the
+    correct content for a missing-subpage placeholder.
+
+    Paced to one request per `MIN_INTERVAL` at most. 429 and 503 are waited
+    out; still refused after the last wait, or refused outright (401, 403),
+    it raises `StopFetching`.
+    """
+    check_allowed(url)
+    for pause in (*BACKOFF_SECONDS, None):
+        status, body, retry_after = _get_once(url)
+        if status in (401, 403):
+            raise StopFetching(f"HTTP {status} from {url}")
+        if status not in (429, 503):
+            return status, body
+        if pause is None:
+            break
+        if retry_after and retry_after.strip().isdigit():
+            asked = float(retry_after)
+            if asked > BACKOFF_SECONDS[-1]:
+                raise StopFetching(f"HTTP {status} from {url}: asked to wait {asked:.0f} s")
+            pause = max(pause, asked)
+        print(f"  HTTP {status}: waiting {pause:.0f} s", file=sys.stderr)
+        time.sleep(pause)
+    raise StopFetching(f"HTTP {status} from {url}, after {len(BACKOFF_SECONDS)} waits")
+
+
+# --- reading a page ---------------------------------------------------------
+
+
+def page_config(text: str, key: str) -> object:
+    """The value of one ``RLCONF`` entry in a page's head, or None."""
+    m = re.search(rf'"{key}":("(?:[^"\\]|\\.)*"|-?\d+|true|false|null)', text)
+    return json.loads(m.group(1)) if m else None
+
+
+def page_problem(status: int, body: bytes) -> str | None:
+    """Why this answer must not replace a page, or None if it is a page.
+
+    A 200 is not enough: an error page, a login page or a cut-off body may
+    come with one. A real page names its article and revision in the head
+    and reaches its closing tag.
+    """
+    if status != 200:
+        return f"HTTP {status}"
+    if not body:
+        return "HTTP 200, empty body"
+    text = body.decode("utf-8", errors="replace")
+    if not text.rstrip().endswith("</html>"):
+        return "HTTP 200, cut off"
+    if page_config(text, "wgIsArticle") is not True or not page_config(text, "wgArticleId"):
+        return "HTTP 200, not a wiki page"
+    if 'id="mw-content-text"' not in text:
+        return "HTTP 200, no content"
+    return None
+
+
+def last_edited(text: str) -> str | None:
+    """The page's own "last edited on" date as YYYY-MM-DD, or None."""
+    m = re.search(r"last edited on (\d{1,2} \w+ \d{4})", text)
+    if not m:
+        return None
+    return datetime.datetime.strptime(m.group(1), "%d %B %Y").date().isoformat()
+
+
+def redirect_stub(title: str, body: bytes) -> bytes | None:
+    """The crawler's small page for a redirect, or None if this is none.
+
+    The wiki answers a redirect with the target's whole page, which would
+    be a second copy that goes stale on its own.
+    """
+    text = body.decode("utf-8", errors="replace")
+    goal = page_config(text, "wgInternalRedirectTargetUrl")
+    if page_config(text, "wgRedirectedFrom") is None or not isinstance(goal, str):
+        return None
+    path, _, fragment = goal.removeprefix("/wiki/").partition("#")
+    target_title = urllib.parse.unquote(path).replace("_", " ")
+    href = title_to_local_filename(target_title) + (f"#{fragment}" if fragment else "")
+    title = title.strip().replace("_", " ")
+    url = html.escape(page_url(title))
+    anchor = title_to_local_filename(title).removesuffix(".xhtml")
+    shown = html.escape(title)
+    return (
+        "<?xml version=\"1.0\" ?><!DOCTYPE html  PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN'"
+        "  'http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd'>"
+        f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{shown}</title>'
+        '<script defer="defer" type="text/javascript" src="w.js"></script>'
+        f'<link rel="canonical" href="{url}"/>\n'
+        '<meta name="viewport" content="width=display-width"/>\n'
+        '<link rel="stylesheet" type="text/css" href="fd.css"/>\n'
+        f'</head><body><h1>{shown}</h1><nav class="fromwiki">\n'
+        'From <a href="Main_Page.xhtml">NesDev Wiki</a> | View '
+        f'<a class="canonical" href="{url}">current version</a> | View '
+        f'<a href="Special_AllPages.xhtml#{anchor}">other pages</a> | Switch to '
+        '<a href="#" id="cssswitch" onclick="switchStyle(event)">Narrow Style</a>\n'
+        '</nav><div class="article">\n'
+        f'See <a href="{html.escape(href)}">{html.escape(target_title)}</a>.'
+        "</div></body></html>\n"
+    ).encode()
+
+
+# --- the wiki's own listings ------------------------------------------------
+
+# Namespace numbers on nesdev.org (the choices of `Special:AllPages`).
+NAMESPACES = {
+    0: "",
+    1: "Talk",
+    2: "User",
+    3: "User talk",
+    4: "Nesdev wiki",
+    5: "Nesdev wiki talk",
+    6: "File",
+    7: "File talk",
+    8: "MediaWiki",
+    9: "MediaWiki talk",
+    10: "Template",
+    11: "Template talk",
+    12: "Help",
+    13: "Help talk",
+    14: "Category",
+    15: "Category talk",
+}
+LISTING_ROWS = 500
+# How far back `Special:RecentChanges` reaches.
+RECENT_DAYS = 90
+
+
+def page_url(title: str) -> str:
+    """The address of a page, by title."""
+    path = urllib.parse.quote(title.strip().replace(" ", "_"), safe=":/_-.()")
+    return f"{NESDEV_BASE}/wiki/{path}"
+
+
+def namespace_of(title: str) -> int:
+    prefix = title.partition(":")[0].replace("_", " ")
+    return next((n for n, name in NAMESPACES.items() if name and name == prefix), 0)
+
+
+def fetch_listing(special: str, **params: object) -> str:
+    """One page of a listing, as text. Raises `StopFetching` if it fails:
+    a run must not decide anything from half a listing."""
+    url = f"{NESDEV_BASE}/wiki/Special:{special}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    status, body = fetch(url)
+    text = body.decode("utf-8", errors="replace")
+    if status != 200 or not page_config(text, "wgCanonicalSpecialPageName"):
+        raise StopFetching(f"no listing from {url} (HTTP {status})")
+    return text
+
+
+def _wiki_time(text: str) -> datetime.datetime:
+    return datetime.datetime.strptime(text, "%H:%M, %d %B %Y")
+
+
+def list_last_edits() -> dict[str, datetime.datetime]:
+    """Every article (main namespace, no redirects) and its last edit."""
+    edits: dict[str, datetime.datetime] = {}
+    offset = 0
+    while True:
+        text = fetch_listing("AncientPages", limit=LISTING_ROWS, offset=offset)
+        rows = re.findall(
+            r'<li>(?:<bdi[^>]*>)?<a href="/wiki/[^"]+"[^>]*? title="([^"]+)"[^>]*>.*?</a>'
+            r"(?:</bdi>)?[^(<]*\((\d\d:\d\d, \d{1,2} \w+ \d{4})\)</li>",
+            text,
+        )
+        for title, when in rows:
+            edits[html.unescape(title)] = _wiki_time(when)
+        if len(rows) < LISTING_ROWS:
+            return edits
+        offset += LISTING_ROWS
+
+
+def list_titles(namespace: int) -> dict[str, bool]:
+    """Every title of a namespace; the value says whether it is a redirect."""
+    titles: dict[str, bool] = {}
+    params: dict[str, object] = {"namespace": namespace}
+    while True:
+        text = fetch_listing("AllPages", **params)
+        for css, title in re.findall(
+            r'<li(?: class="([^"]*)")?><a href="/wiki/[^"]+"[^>]*? title="([^"]+)"', text
+        ):
+            title = html.unescape(title)
+            if namespace_of(title) == namespace:
+                titles[title] = "redirect" in css
+        nav = re.search(r'<div class="mw-allpages-nav">(.*?)</div>', text, re.S)
+        # The link itself points at /w/index.php; only its `from` is used.
+        following = nav and re.search(r'[?;&]from=([^"&]+)[^>]*>Next page', nav.group(1))
+        if not following:
+            return titles
+        start = urllib.parse.unquote_plus(html.unescape(following.group(1)))
+        if params.get("from") == start:
+            raise StopFetching(f"the list of namespace {namespace} does not advance")
+        params["from"] = start
+
+
+def list_redirects() -> dict[str, str]:
+    """Every redirect and the page it leads to (a section is not given)."""
+    redirects: dict[str, str] = {}
+    offset = 0
+    while True:
+        text = fetch_listing("ListRedirects", limit=LISTING_ROWS, offset=offset)
+        rows = re.findall(r"<li>(?:<bdi[^>]*>)?<a [^>]*redirect=no.*?</li>", text, re.S)
+        for row in rows:
+            ends = re.findall(r'title="([^"]+)"', row)
+            if len(ends) >= 2:
+                redirects[html.unescape(ends[0])] = html.unescape(ends[1])
+        if len(rows) < LISTING_ROWS:
+            return redirects
+        offset += LISTING_ROWS
+
+
+def list_recent_changes() -> set[str] | None:
+    """Pages of every namespace changed in the last `RECENT_DAYS` days, or
+    None when the list is full and so may be cut short."""
+    text = fetch_listing("RecentChanges", days=RECENT_DAYS, limit=LISTING_ROWS)
+    rows = re.findall(r'data-target-page="([^"]+)"', text)
+    if len(rows) >= LISTING_ROWS:
+        return None
+    return {html.unescape(r).replace("_", " ") for r in rows}
+
+
+def list_uploads() -> dict[str, datetime.datetime]:
+    """Every file on the wiki and when it was last uploaded."""
+    uploads: dict[str, datetime.datetime] = {}
+    params: dict[str, object] = {"limit": LISTING_ROWS}
+    while True:
+        text = fetch_listing("ListFiles", **params)
+        for when, title in re.findall(
+            r'img_timestamp">([^<]+)</td>\s*<td class="TablePager_col_img_name">'
+            r'<a [^>]*?title="File:([^"]+)"',
+            text,
+        ):
+            uploads[html.unescape(title)] = _wiki_time(when)
+        following = re.search(r"href='[^']*?[?;&]offset=([^'&]+)[^']*'[^>]*>(?:(?!</a>).)*Next page",
+                              text, re.S)
+        if not following:
+            return uploads
+        start = urllib.parse.unquote_plus(html.unescape(following.group(1)))
+        if params.get("offset") == start:
+            raise StopFetching("the list of files does not advance")
+        params["offset"] = start
+
+
+def titles_by_filename() -> dict[str, str]:
+    """The wiki's titles under the filename each one has in the mirror."""
+    names: dict[str, str] = {}
+    for namespace in NAMESPACES:
+        for title in list_titles(namespace):
+            names.setdefault(title_to_local_filename(title), title)
+    return names
 
 
 def digit_pair_dot_variants(url: str) -> list[str]:
@@ -555,16 +863,22 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
     refreshed: list[str] = []
     added: list[str] = []
     failed: list[str] = []
-    for i, (_, url, dest) in enumerate(plan):
-        if i:
-            time.sleep(max(args.delay_ms, 0) / 1000.0)
-        status, body = fetch(url)
-        if status != 200 or not body:
-            why = f"HTTP {status}" if status != 200 else "HTTP 200, empty body"
+    stopped = False
+    for title, url, dest in plan:
+        try:
+            status, body = fetch(url)
+        except StopFetching as exc:
+            print(f"error: stopped: {exc}", file=sys.stderr)
+            failed.append(f"{dest.name} and every later page: stopped, {exc}")
+            stopped = True
+            break
+        why = page_problem(status, body)
+        if why:
             kept = "old copy kept" if dest.exists() else "nothing written"
             failed.append(f"{dest.name} ({why}) from {url}")
             print(f"  FAIL {dest.name:<45} <- {url}  ({why}; {kept})")
             continue
+        body = redirect_stub(title, body) or body
         try:
             if dest.exists():
                 if backup_dir is None:
@@ -608,8 +922,302 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"error: cannot write --report: {exc}", file=sys.stderr)
             return 2
+    if stopped:
+        return 3
     return 0 if not failed else 1
 
+
+# --- --changed-since --------------------------------------------------------
+
+# Files of the mirror that are no page of the wiki's.
+OWN_FILES = {"Special_AllPages.xhtml"}
+STUB_RE = re.compile(r'<div class="article">\s*See <a href="([^"#]+)[^"]*">[^<]*</a>\.</div></body>')
+NO_PAGE_TEXT = "There is currently no text in this page"
+# One failed request is a page's problem; this many in a row are the site's.
+MAX_FAILURES_IN_A_ROW = 5
+
+
+def pick_filenames(
+    titles: dict[str, bool], target: Path
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Give each title its file; of two titles with one file, keep one.
+
+    The page the mirror already holds under that name wins (its canonical
+    link says which it is), then an article over a redirect, then the first
+    by title. Returns the mapping and the (title, file) pairs left out.
+    """
+    groups: dict[str, list[str]] = {}
+    for title in titles:
+        groups.setdefault(title_to_local_filename(title), []).append(title)
+    names: dict[str, str] = {}
+    left_out: list[tuple[str, str]] = []
+    for name, group in groups.items():
+        if len(group) > 1:
+            held = ""
+            if (target / name).exists():
+                text = (target / name).read_text(encoding="utf-8", errors="replace")
+                m = re.search(r'<link rel="canonical" href="[^"]*/wiki/([^"]+)"', text)
+                held = urllib.parse.unquote(html.unescape(m.group(1))).replace("_", " ") if m else ""
+            group.sort(key=lambda t: (t != held, titles[t], t))
+            left_out += [(t, name) for t in group[1:]]
+        names[name] = group[0]
+    return names, sorted(left_out)
+
+
+def plan_changes(
+    target: Path,
+    since: datetime.date,
+    names: dict[str, str],
+    titles: dict[str, bool],
+    edits: dict[str, datetime.datetime],
+    redirects: dict[str, str],
+    recent: set[str] | None,
+    refetch_limit: int,
+) -> tuple[dict[str, str], list[int]]:
+    """Which files to fetch and why, and the namespaces not covered."""
+    sizes = Counter(namespace_of(t) for t in titles)
+    uncovered = [
+        n for n, size in sorted(sizes.items()) if n and recent is None and size > refetch_limit
+    ]
+    wanted: dict[str, str] = {}
+    for name, title in names.items():
+        dest = target / name
+        if not dest.exists():
+            wanted[name] = "missing"
+            continue
+        text = dest.read_text(encoding="utf-8", errors="replace")
+        stub = STUB_RE.search(text)
+        namespace = namespace_of(title)
+        if titles[title]:
+            goal = redirects.get(title)
+            if goal is None:
+                changed = stub is None or (recent is not None and title in recent)
+            else:
+                changed = stub is None or html.unescape(stub.group(1)) != title_to_local_filename(goal)
+            if changed:
+                wanted[name] = "redirect changed"
+        elif stub:
+            wanted[name] = "no longer a redirect"
+        elif NO_PAGE_TEXT in text:
+            wanted[name] = "did not exist before"
+        elif namespace == 0:
+            edited = edits.get(title)
+            if edited is None or edited.date() >= since:
+                wanted[name] = "edited"
+        elif recent is not None:
+            if title in recent:
+                wanted[name] = "edited"
+        elif namespace not in uncovered:
+            wanted[name] = "namespace re-fetched"
+    return wanted, uncovered
+
+
+def stage_pages(stage: Path, wanted: dict[str, str], names: dict[str, str]) -> list[str]:
+    """Fetch every wanted page into ``stage``; returns the failures.
+
+    A page staged by an earlier run is not fetched again.
+    """
+    failed: list[str] = []
+    in_a_row = 0
+    todo = [n for n in sorted(wanted) if not (stage / n).exists()]
+    for i, name in enumerate(todo, 1):
+        url = page_url(names[name])
+        status, body = fetch(url)
+        why = page_problem(status, body)
+        if why:
+            failed.append(f"{name} ({why}) from {url}")
+            print(f"  FAIL {name}  ({why})")
+            in_a_row = 0 if status == 404 else in_a_row + 1
+            if in_a_row >= MAX_FAILURES_IN_A_ROW:
+                raise StopFetching(f"{in_a_row} failures in a row, the last from {url}")
+            continue
+        in_a_row = 0
+        atomic_write(stage / name, body)
+        print(f"  [{i}/{len(todo)}] {name}", flush=True)
+    return failed
+
+
+def apply_page(target: Path, backup_dir: Path, name: str, title: str, raw: bytes) -> str:
+    """Put one staged page into the mirror, keeping the old copy.
+
+    Returns "refreshed", "added" or "already" (an interrupted run got this
+    far). Raises ``FileExistsError`` when the backup directory holds a
+    different old copy, which is never overwritten.
+    """
+    new = redirect_stub(title, raw) or raw
+    dest = target / name
+    if not dest.exists():
+        atomic_write(dest, new)
+        return "added"
+    old = dest.read_bytes()
+    if old == new:
+        return "already"
+    backup = backup_dir / name
+    if not (backup.is_file() and backup.read_bytes() == old):
+        exclusive_write(backup, old)
+    atomic_write(dest, new)
+    return "refreshed"
+
+
+def update_index(target: Path, names: dict[str, str], titles: dict[str, bool]) -> int:
+    """Add the pages `Special_AllPages.xhtml` lacks (redirects are not in it)."""
+    index = target / "Special_AllPages.xhtml"
+    if not index.is_file():
+        return 0
+    text = index.read_text(encoding="utf-8")
+    nav = re.search(r'(<nav class="allpages"><ul>)(.*?)(</ul></nav>)', text, re.S)
+    if not nav:
+        return 0
+    item = re.compile(r'<li id="[^"]*"><a href="([^"]+)" title="([^"]*)">.*?</a></li>', re.S)
+    entries = {m.group(1): (html.unescape(m.group(2)), m.group(0)) for m in item.finditer(nav.group(2))}
+    before = len(entries)
+    for name, title in names.items():
+        if name in entries or titles[title] or not (target / name).exists():
+            continue
+        shown = html.escape(title)
+        anchor = name.removesuffix(".xhtml")
+        entries[name] = (title, f'<li id="{anchor}"><a href="{name}" title="{shown}">{shown}</a></li>')
+    if len(entries) == before:
+        return 0
+    body = "".join(e[1] for e in sorted(entries.values(), key=lambda e: e[0].casefold()))
+    text = text[: nav.start(2)] + body + text[nav.end(2) :]
+    atomic_write(index, text.encode())
+    return len(entries) - before
+
+
+def _md(text: str) -> str:
+    return text.replace("|", "\\|")
+
+
+def refresh_changed(target: Path, args: argparse.Namespace) -> int:
+    """``--changed-since`` mode; see the module docstring."""
+    since: datetime.date = args.changed_since
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    if since > today:
+        print(f"error: {since} is in the future", file=sys.stderr)
+        return 2
+    backup_dir = Path(args.backup_dir).resolve()
+    if backup_dir.is_relative_to(target.resolve()):
+        print("error: --backup-dir must be outside the mirror", file=sys.stderr)
+        return 2
+    if backup_dir.exists() and not backup_dir.is_dir():
+        print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
+        return 2
+
+    print("Reading the wiki's listings ...", flush=True)
+    edits = list_last_edits()
+    titles: dict[str, bool] = {}
+    for namespace in NAMESPACES:
+        titles.update(list_titles(namespace))
+    redirects = list_redirects()
+    recent = None
+    if since >= today - datetime.timedelta(days=RECENT_DAYS - 1):
+        recent = list_recent_changes()
+    uploads = list_uploads()
+
+    names, left_out = pick_filenames(titles, target)
+    wanted, uncovered = plan_changes(
+        target, since, names, titles, edits, redirects, recent, args.refetch_limit
+    )
+    local = {p.name for p in target.glob("*.xhtml")}
+    kept = sorted(
+        n
+        for n in local - set(names) - OWN_FILES
+        if not n.startswith(tuple(f"{p}_" for p in INTERWIKI_PREFIXES))
+    )
+    files = {p.name.casefold() for p in target.iterdir() if p.is_file()}
+    new_images = sorted(t for t in uploads if t.casefold() not in files)
+    old_images = sorted(
+        t for t, when in uploads.items() if t.casefold() in files and when.date() >= since
+    )
+
+    reasons = Counter(wanted.values())
+    print(f"The wiki lists {len(titles)} pages; the mirror holds {len(local)}.")
+    for reason, count in reasons.most_common():
+        print(f"  {count:>5}  {reason}")
+    print(f"  {len(kept):>5}  in the mirror only (kept)")
+    print(f"  {len(new_images):>5}  images the mirror lacks, {len(old_images)} uploaded again since")
+    if args.dry_run:
+        for name in sorted(wanted):
+            print(f"  [dry] {name:<45} <- {page_url(names[name])} ({wanted[name]})")
+        return 0
+
+    stage = backup_dir / "staged"
+    try:
+        stage.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"error: cannot create {stage}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        failed = stage_pages(stage, wanted, names)
+    except StopFetching as exc:
+        print(f"error: stopped: {exc}", file=sys.stderr)
+        print("Nothing in the mirror was changed; the same command goes on from here.")
+        return 3
+
+    outcome: dict[str, str] = {}
+    dates: dict[str, str] = {t: d.date().isoformat() for t, d in edits.items()}
+    for name in sorted(wanted):
+        if not (stage / name).exists():
+            continue
+        raw = (stage / name).read_bytes()
+        title = names[name]
+        try:
+            outcome[name] = apply_page(target, backup_dir, name, title, raw)
+        except OSError as exc:
+            failed.append(f"{name} ({exc})")
+            continue
+        if not titles[title]:
+            edited = last_edited(raw.decode("utf-8", errors="replace"))
+            if edited:
+                dates[title] = edited
+    indexed = update_index(target, names, titles)
+
+    count = Counter(outcome.values())
+    totals = (
+        f"{count['refreshed']} refreshed, {count['added']} added, "
+        f"{count['already']} already up to date, {len(failed)} failed"
+    )
+    lines = [
+        "# When this copy was refreshed",
+        "",
+        f"{today.isoformat()}, by `scripts/download_missing_nesdev_pages.py "
+        f"--changed-since {since.isoformat()}`.",
+        "",
+        f"- Pages: {totals}.",
+        *(f"  - {n} because: {reason}" for reason, n in reasons.most_common()),
+        f"- New entries in `Special_AllPages.xhtml`: {indexed}.",
+        "- Not covered (too many pages, no list of last edits): "
+        + (", ".join(NAMESPACES[n] for n in uncovered) or "none")
+        + ".",
+        "- Images are not fetched: the site's `robots.txt` disallows `/w/images/`.",
+        "",
+    ]
+    sections = [
+        ("Failed", [f"- {f}" for f in failed]),
+        ("In the copy, no longer (or never) listed by the wiki; kept", [f"- `{n}`" for n in kept]),
+        (
+            "Not stored: another title has the same filename",
+            [f"- {t} (`{n}` holds {names[n]})" for t, n in left_out],
+        ),
+        ("Images the copy lacks", [f"- {t} ({uploads[t].date()})" for t in new_images]),
+        ("Images uploaded again since", [f"- {t} ({uploads[t].date()})" for t in old_images]),
+    ]
+    for heading, rows in sections:
+        if rows:
+            lines += [f"## {heading} ({len(rows)})", "", *rows, ""]
+    lines += ["## Every page", "", "| Page | File | Last edit | This refresh |", "|---|---|---|---|"]
+    for name, title in sorted(names.items(), key=lambda kv: kv[1].casefold()):
+        edited = "redirect" if titles[title] else dates.get(title, "not known")
+        lines.append(f"| {_md(title)} | `{name}` | {edited} | {outcome.get(name, 'unchanged')} |")
+    atomic_write(target / "REFRESHED.md", ("\n".join(lines) + "\n").encode())
+
+    print(f"\nPages: {totals}")
+    for f in failed:
+        print(f"  - {f}")
+    print(f"Old copies: {backup_dir}  Raw pages: {stage}")
+    print("Now run process_raw_nesdev_pages.py, then restore_nesdev_wiki_image_links.py --verify")
+    return 0 if not failed else 1
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -631,8 +1239,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--delay-ms",
         type=int,
-        default=200,
-        help="Inter-request delay in ms (default: 200 — polite throttle).",
+        default=0,
+        help="Time between two requests in ms. Values below the 1.5 s this "
+        "script always keeps have no effect.",
     )
     parser.add_argument(
         "--pages",
@@ -643,8 +1252,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--backup-dir",
-        help="With --pages: copy each existing local page here before "
-        "replacing it. Required when any named page already exists.",
+        help="With --pages or --changed-since: copy each existing local page "
+        "here before replacing it. Required by --changed-since, and by "
+        "--pages when any named page already exists.",
+    )
+    parser.add_argument(
+        "--changed-since",
+        type=datetime.date.fromisoformat,
+        metavar="DATE",
+        help="Refresh every page edited on or after DATE (YYYY-MM-DD) and add "
+        "every page the mirror lacks (see 'Refreshing everything that changed').",
+    )
+    parser.add_argument(
+        "--refetch-limit",
+        type=int,
+        default=700,
+        help="With --changed-since: re-fetch a whole namespace that has no "
+        "list of last edits if it has at most this many pages (default: 700).",
     )
     args = parser.parse_args(argv)
 
@@ -656,10 +1280,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {target} not a directory", file=sys.stderr)
         return 2
 
-    if args.backup_dir and not args.pages:
-        parser.error("--backup-dir is only meaningful with --pages")
-    if args.pages:
-        return refresh_pages(target, args)
+    if args.pages and args.changed_since:
+        parser.error("--pages and --changed-since exclude each other")
+    if args.backup_dir and not (args.pages or args.changed_since):
+        parser.error("--backup-dir is only meaningful with --pages or --changed-since")
+    if args.changed_since and not args.backup_dir:
+        parser.error("--changed-since needs --backup-dir")
+    if args.changed_since and args.report:
+        parser.error("--changed-since writes REFRESHED.md; --report is not used")
+    global _interval
+    _interval = max(MIN_INTERVAL, args.delay_ms / 1000.0)
+    try:
+        if args.changed_since:
+            return refresh_changed(target, args)
+        if args.pages:
+            return refresh_pages(target, args)
+        return fill_missing(target, args)
+    except StopFetching as exc:
+        print(f"error: stopped: {exc}", file=sys.stderr)
+        return 3
+
+
+def fill_missing(target: Path, args: argparse.Namespace) -> int:
+    """Default mode: fetch the pages others link to and the mirror lacks."""
 
     missing = list_missing(target)
     print(f"Found {len(missing)} unique missing .xhtml filenames "
@@ -669,6 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     results: dict[str, dict] = {}
+    titles: dict[str, str] | None = None
     for stem_with_ext, ref_count in sorted(
         missing.items(), key=lambda kv: (-kv[1], kv[0])
     ):
@@ -678,20 +1322,11 @@ def main(argv: list[str] | None = None) -> int:
 
         # Strategy: try interwiki first (only matches if prefix present),
         # else build a candidate nesdev URL with the most-likely namespace.
-        # On 404, fall back to opensearch to resolve underscore ambiguity.
+        # On 404, fall back to the wiki's list of titles, which resolves the
+        # underscore ambiguity exactly.
         url = candidate_url_interwiki(stem)
-        base_host_for_search = NESDEV_BASE
-        # Pick the opensearch host from the candidate URL's ACTUAL host, parsed
-        # out — NOT a substring test. `"mediawiki.org" in url` would also accept a
-        # crafted host like `mediawiki.org.example.com` or a path containing the
-        # string (CodeQL py/incomplete-url-substring-sanitization). Here `url`
-        # only ever comes from `candidate_url_interwiki`, but the host-equality
-        # check is the correct, future-proof form.
-        if url:
-            host = urllib.parse.urlparse(url).hostname or ""
-            if host == "mediawiki.org" or host.endswith(".mediawiki.org"):
-                base_host_for_search = "https://www.mediawiki.org"
-        if not url:
+        on_nesdev = url is None
+        if url is None:
             url = candidate_url_nesdev(stem)
 
         if args.dry_run:
@@ -709,29 +1344,27 @@ def main(argv: list[str] | None = None) -> int:
         # Build the fallback URL chain — try in order until one returns 200.
         if status != 200:
             fallbacks: list[str] = []
-            # 1) digit-pair-to-dot — handles version numbers like 4.0
-            fallbacks.extend(digit_pair_dot_variants(url))
-            # 2) subpage — last underscore → `/`
-            fallbacks.extend(subpage_variants(url))
-            # 3) opensearch — decodes underscore ambiguity via search.
-            search_host = base_host_for_search
-            search_stem = stem
-            if stem.startswith("mediawikiwiki_"):
-                search_stem = stem[len("mediawikiwiki_") :]
-            resolved = opensearch_resolve(search_stem, search_host)
-            if resolved and resolved not in fallbacks:
-                fallbacks.append(resolved)
+            if on_nesdev:
+                if titles is None:
+                    titles = titles_by_filename()
+                if stem_with_ext in titles:
+                    fallbacks.append(page_url(titles[stem_with_ext]))
+            else:
+                # No title list for the other wiki: guess that a digit pair
+                # was a version number, or the last underscore a subpage.
+                fallbacks.extend(digit_pair_dot_variants(url))
+                fallbacks.extend(subpage_variants(url))
 
             for fb in fallbacks:
                 s2, b2 = fetch(fb)
-                if s2 == 200 and b2:
+                if page_problem(s2, b2) is None:
                     url = fb
                     status = s2
                     body = b2
                     break
 
         outcome: dict
-        if status == 200 and body:
+        if page_problem(status, body) is None:
             dest = target / stem_with_ext
             dest.write_bytes(body)
             outcome = {
@@ -744,8 +1377,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"  OK   {stem_with_ext:<60} -> {url}  ({len(body):,} B, "
                 f"{ref_count} refs)"
             )
-        elif body:
-            # 404 (or other) WITH body — MediaWiki redlinks return a
+        elif status == 404 and body:
+            # 404 WITH body — MediaWiki redlinks return a
             # useful "page doesn't exist" HTML page. Save it as the
             # local placeholder so the cross-reference resolves and
             # the user sees the wiki's official "create this page"
@@ -775,7 +1408,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  FAIL {stem_with_ext:<60} -> {url}  (HTTP {status})")
 
         results[stem_with_ext] = outcome
-        time.sleep(max(args.delay_ms, 0) / 1000.0)
 
     # --- summary -------------------------------------------------------
     ok = [n for n, r in results.items() if r["status"] == 200]

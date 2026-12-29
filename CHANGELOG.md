@@ -98,6 +98,10 @@ Each release section opens with a theme in its heading, and the longest ones wit
   six `mmc3_irq_tests` are judged for the first time, and pass (the fifth of the six under the
   alternate MMC3 revision, which is the one it tests).
 - The speed check in CI no longer times a commit that changes only the workspace's version.
+- The script that keeps our offline copy of the NESdev wiki can find what changed by itself
+  (`--changed-since`). It asks only for addresses the site's `robots.txt` allows, one at a time,
+  and stops when the site refuses. The site did refuse, so the copy itself is still from May 2026.
+  Pages fetched since then open in a browser again.
   v3.8.2's merge failed it on an AMD EPYC 9V45, where identical copies of one program run at
   different speeds (`T-CI-BENCH-ZEN5-PLACEMENT`, `docs/performance.md`).
 - `scripts/ci/pr-review-round.sh` no longer waits for a review that is there when the comment
