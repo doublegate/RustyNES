@@ -2854,16 +2854,7 @@ impl App {
         // progress sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
-        // v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the
-        // NSF player panel and pop it open (the framebuffer is blank, so the
-        // panel is the primary UI).
-        if is_nsf_image(&self.rom_bytes) {
-            let (title, artist, copyright) = nsf_header_strings(&self.rom_bytes);
-            if let Some(d) = self.debugger.as_mut() {
-                d.set_nsf_metadata(title, artist, copyright);
-                d.open_chip_panel(crate::debugger::ChipPanel::Nsf);
-            }
-        }
+        self.show_music_player();
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.set_title(&window_title(&self.rom_label));
         }
@@ -12261,6 +12252,20 @@ impl App {
     // `&mut self` is only exercised by the native body (`resolve_pacing` /
     // `load_rom_cheats`); the wasm build mutates through the emu lock alone —
     // a cfg artifact.
+    /// v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the NSF player
+    /// panel and pop it open (the framebuffer is blank, so the panel is the primary UI).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn show_music_player(&mut self) {
+        if !is_nsf_image(&self.rom_bytes) {
+            return;
+        }
+        let (title, artist, copyright) = nsf_header_strings(&self.rom_bytes);
+        if let Some(d) = self.debugger.as_mut() {
+            d.set_nsf_metadata(title, artist, copyright);
+            d.open_chip_panel(crate::debugger::ChipPanel::Nsf);
+        }
+    }
+
     #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_ref_mut))]
     fn finish_start_nes(&mut self, mut nes: Nes, sample_rate: u32, event_loop: &ActiveEventLoop) {
         // v2.9.8 — a Vs. `DualSystem` image given on the command line becomes
@@ -12407,6 +12412,8 @@ impl App {
         // sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.show_music_player();
         // First frame kick. On native this redraw just presents; the
         // wall-clock pacer in `about_to_wait` drives production. On wasm32
         // this is the FIRST `requestAnimationFrame` of the rAF-driven
@@ -15457,6 +15464,15 @@ mod tests {
             .and_then(|s| s.split("\n    }\n").next())
             .expect("there");
         assert!(ready.contains(".set_status(self.unread_config_notice().unwrap_or(hint));"));
+        // A music file has a blank picture, so its player opens, whichever way it came.
+        for way in ["\n    fn load_rom_at(", "\n    fn finish_start_nes("] {
+            let body = include_str!("app.rs")
+                .split(way)
+                .nth(1)
+                .and_then(|s| s.split("\n    }\n").next())
+                .expect("there");
+            assert!(body.contains("self.show_music_player();"), "{way}");
+        }
         // Nor what a game given on the command line says as it starts.
         for start in ["\n    fn start_nes(", "\n    fn finish_start_nes("] {
             let body = include_str!("app.rs")
