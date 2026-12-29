@@ -89,9 +89,6 @@ for form in DROPPED EMPTIED; do
   run pr-review-round.sh 7 o/r 0
   check "an archive with dropped rounds is cut off too ($form)" '[ "$RC" = 0 ] && has "THE ROUND" && ! has "OLDER ROUND" && ! has "earlier round(s)"'
 done
-reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" $'quotes\n<!-- agy-archive-section -->\n<details>\nand GOES ON' "$ARCHIVE")"
-run pr-review-round.sh 7 o/r 0
-check "a finding that quotes the sentinel is printed whole" '[ "$RC" = 0 ] && has "and GOES ON" && has "<!-- agy-archive-section -->" && ! has "OLDER ROUND"'
 reset; bot 2026-12-28T10:00:00Z "$(body "$OLD" "STALE")"
 run pr-review-round.sh 7 o/r 0
 check "a round of another commit is waited out" '[ "$RC" = 1 ] && has "no review of $HEAD" && ! has STALE'
@@ -132,31 +129,22 @@ for bad in "7 o/.." "7 ../r" "7 o/." "7x o/r" "0 o/r" "7 owner" "7 o/r/x" "7 o/r
   check "refused: $bad" '[ "$RC" = 2 ] && [ ! -s "$FX/calls" ]'
 done
 
-# A review may quote either sentinel on a line of its own (one of _agy_comment_body.sh did).
-START='<!-- agy-archive-start -->' SECTION='<!-- agy-archive-section -->' END_='<!-- agy-archive-end -->'
-for quoted in "$START" "$SECTION" "$SECTION"$'\n\n'"text"$'\n'"$START" "$END_" "$START"$'\n'"$END_"; do
-  for archive in "" "$ARCHIVE" "$DROPPED"; do
-    reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "$(printf 'FIRST\n```\n%s\n```\nLAST FINDING' "$quoted")" "$archive")"
+# A review may quote any sentinel on a line of its own (those of _agy_comment_body.sh did). The
+# reviewer breaks them when it writes the round, and every round is read whole, whatever follows it.
+# shellcheck source=scripts/_agy_comment_body.sh
+. "$here/../_agy_comment_body.sh"
+ALL="$AGY_ARCHIVE_SECTION"$'\n'"$AGY_ARCHIVE_START"$'\n'"$AGY_ROUND_MARK"$'\n'"$AGY_ARCHIVE_END"
+MARKED="${ARCHIVE/OLDER ROUND/$AGY_ROUND_MARK$'\n'OLDER ROUND}"
+OLDEST=$'\n'"$AGY_ARCHIVE_START"$'\n'"OLDER ROUND"$'\n'"$AGY_ARCHIVE_END"
+for quoted in "$AGY_ARCHIVE_START" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_END" "$AGY_ROUND_MARK" "$ALL"; do
+  for archive in "" "$ARCHIVE" "$MARKED" "$DROPPED" "$EMPTIED" "$OLDEST"; do
+    reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" \
+      "$(printf 'FIRST\n%s\nLAST FINDING' "$quoted" | agy_escape_sentinels)" "$archive")"
     run pr-review-round.sh 7 o/r 0
     check "a round that quotes ${quoted//$'\n'/ } is whole" \
       '[ "$RC" = 0 ] && has "LAST FINDING" && ! has "OLDER ROUND"'
   done
 done
-
-# The section and the start sentinel together, as in a review of the reviewer itself.
-ROUND='<!-- agy-round -->'
-for archive in "" "$ARCHIVE" "$DROPPED"; do
-  archive="${archive/OLDER ROUND/$ROUND$'\n'OLDER ROUND}"
-  reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "$(printf 'FIRST\n%s\n%s\nLAST FINDING' "$SECTION" "$START")" "$archive")"
-  run pr-review-round.sh 7 o/r 0
-  check "a round that quotes both sentinels together is whole" \
-    '[ "$RC" = 0 ] && has "LAST FINDING" && ! has "OLDER ROUND"'
-done
-reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "$(printf 'FIRST\n%s\nLAST FINDING' "$SECTION")" \
-  "$(printf '\n%s\n%s\nOLDER ROUND\n%s' "$START" "$ROUND" "$END_")")"
-run pr-review-round.sh 7 o/r 0
-check "a comment from before the section sentinel may quote it" \
-  '[ "$RC" = 0 ] && has "LAST FINDING" && ! has "OLDER ROUND"'
 reset; : > "$FX/head"
 run pr-review-round.sh 7 o/r 0
 check "no head is no answer, not a round" '[ "$RC" = 2 ]'

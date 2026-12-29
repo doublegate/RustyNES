@@ -383,11 +383,12 @@ done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
 
 # --- 5. required checks and mergeability --------------------------------------------------
 # A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
-# `gh` gives a commit status the time of its posting as `startedAt` and no `completedAt`; a time
+# `gh` gives a commit status the time of its posting as `startedAt` and no `completedAt`. For a job
+# only its end counts: one that began before the merge can have ended after it. A time
 # that is not set is "", null or the year 1.
 # shellcheck disable=SC2016 # $cut is jq's
 ROLLUP='def rollup: (.statusCheckRollup // [])[]
-  | ([.completedAt, .startedAt, .createdAt] | map(select(. != null and . != "" and (startswith("0001-") | not))) | first // "") as $at
+  | ((if .context then [.startedAt, .createdAt] else [.completedAt] end) | map(select(. != null and . != "" and (startswith("0001-") | not))) | first // "") as $at
   | {n: (.name // .context), w: (.workflowName // ""),
      c: (if $at > $cut then "NOT FINISHED BEFORE THE MERGE"
          elif $at == "" and $cut != "9999" then "WITHOUT A TIME, SO NOT KNOWN TO BE FROM BEFORE THE MERGE"

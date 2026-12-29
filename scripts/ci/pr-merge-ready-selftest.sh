@@ -446,9 +446,9 @@ check "a required commit status from after the merge does not count" '[ "$RC" = 
 merged; fx pr.json '.statusCheckRollup[0] = {context: "CI success", state: "SUCCESS", createdAt: "2026-12-12T10:05:00Z"}'
 run 7
 check "one from before it does" '[ "$RC" = 0 ]'
-merged; fx pr.json '.statusCheckRollup[0] += {completedAt: "", startedAt: "2026-12-12T10:30:00Z"}'
+merged; fx pr.json '.statusCheckRollup[0] += {completedAt: "", startedAt: "2026-12-12T10:01:00Z"}'
 run 7
-check "a blank time is no time" '[ "$RC" = 1 ] && has "NOT FINISHED BEFORE THE MERGE"'
+check "a job that began before the merge has not ended before it" '[ "$RC" = 1 ] && has "WITHOUT A TIME"'
 merged; fx pr.json '.statusCheckRollup[0] |= del(.completedAt)'
 run 7
 check "a check without a time is not known to be from before the merge" '[ "$RC" = 1 ] && has "WITHOUT A TIME"'
