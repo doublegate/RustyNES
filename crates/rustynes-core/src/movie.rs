@@ -1188,7 +1188,7 @@ impl Movie {
     }
 
     /// v3.8.3 — [`Self::deserialize`] with a limit of the caller's on the memory the
-    /// decoded input may take, in place of [`MAX_DECODED_MOVIE_BYTES`].
+    /// decoded input may take, in place of `MAX_DECODED_MOVIE_BYTES`.
     ///
     /// # Errors
     ///

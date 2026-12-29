@@ -1882,7 +1882,7 @@ impl NesController {
     /// should find, before the host reads it. Only a Datach game has anything to do: the
     /// adapter's memory lies in one file for all of them beside their own, and a copy of
     /// its own that a game still had is kept as `<path>.before-shared`. Returns how many
-    /// bytes the session shares, for [`extras::give_out_shared_save`]: 0 for every other game, and
+    /// bytes the session shares, for `extras::give_out_shared_save`: 0 for every other game, and
     /// when a file could not be read or written, in which case the game's own is untouched
     /// and it saves as it always did.
     pub fn take_in_shared_save(&self, path: String) -> u32 {
