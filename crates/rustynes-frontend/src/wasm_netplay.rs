@@ -671,8 +671,10 @@ impl Drop for ClearTimerOnDrop {
 fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessage) {
     // In a match only another way to somebody who is in it is of use: a player who comes
     // now is not of it, and one whose line to the server broke is still playing.
-    if shared.borrow().phase != BrowserNetplayPhase::Connecting
-        && !matches!(msg, SignalMessage::Candidate { .. })
+    let phase = shared.borrow().phase;
+    let candidate = matches!(msg, SignalMessage::Candidate { .. });
+    if phase != BrowserNetplayPhase::Connecting
+        && !(candidate && phase == BrowserNetplayPhase::InGame)
     {
         return;
     }

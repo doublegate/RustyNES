@@ -66,6 +66,23 @@ pub enum Indexed {
     Read(Option<Vec<u8>>),
 }
 
+impl Indexed {
+    /// Whether anything can be stored: `IndexedDB` answered, or the page has
+    /// `localStorage`. With neither, "nothing is stored" is not what was found out, and a
+    /// session must not look as if it saved.
+    ///
+    /// # Errors
+    ///
+    /// There is no store at all.
+    pub fn with_a_store(self, local_storage: bool) -> Result<Self, StoreError> {
+        if local_storage || matches!(self, Self::Read(_)) {
+            Ok(self)
+        } else {
+            Err("this page may store nothing".into())
+        }
+    }
+}
+
 /// A record in `localStorage`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Local {
@@ -255,6 +272,17 @@ mod tests {
     ) -> (Option<u8>, Place, Place) {
         let (bytes, s) = pick(indexed, local).expect("an answer");
         (bytes.map(|b| b[0]), s.place(true), s.place(false))
+    }
+
+    /// A page without any store is not one with nothing in it.
+    #[test]
+    fn no_store_is_an_error_and_not_an_empty_one() {
+        for indexed in [Indexed::Absent, Indexed::NotOpened] {
+            assert!(indexed.clone().with_a_store(false).is_err());
+            assert_eq!(indexed.clone().with_a_store(true), Ok(indexed));
+        }
+        let read = Indexed::Read(None);
+        assert_eq!(read.clone().with_a_store(false), Ok(read));
     }
 
     const INDEXED: Place = Place::Indexed {

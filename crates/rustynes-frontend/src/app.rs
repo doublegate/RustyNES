@@ -2210,6 +2210,8 @@ impl App {
         {
             self.leave_browser_netplay();
             self.netplay_holds_save = false;
+            // Nor does a disk that waits for its BIOS start after this.
+            self.disk_without_bios = None;
         }
         {
             let mut guard = self.emu.lock();
@@ -5395,6 +5397,11 @@ impl App {
     /// web equivalent). No-op if no ROM is loaded.
     #[cfg(target_arch = "wasm32")]
     fn handle_movie_record_toggle_wasm(&self) {
+        let recording = self.emu.lock().movie.is_recording();
+        if !recording && let Some(movie) = crate::wasm_io::take_unsaved_movie() {
+            save_movie_bytes_wasm(movie, StatusMessage::success(crate::t!(MovieWrittenNow)));
+            return;
+        }
         let mut guard = self.emu.lock();
         let emu = &mut *guard;
         if emu.movie.is_recording() {
@@ -14729,29 +14736,26 @@ fn movie_saved_status(movie: &rustynes_core::Movie) -> StatusMessage {
 /// then cancelled).
 #[cfg(target_arch = "wasm32")]
 fn save_movie_wasm(movie: &rustynes_core::Movie) {
-    use crate::wasm_io::SaveOutcome;
     let bytes = movie.serialize();
     crate::wasm_io::log(&format!(
         "movie finished ({} frames, {} bytes) — save triggered",
         movie.len(),
         bytes.len(),
     ));
-    // Not kept while the dialog is open: the movie holds a state and all its input.
-    let saved = movie_saved_status(movie);
-    crate::wasm_io::save_file_with_fallback(
-        "rustynes-movie.rnm",
-        "RustyNES TAS movie",
-        ".rnm",
-        "application/octet-stream",
-        bytes,
-        |outcome| {
-            crate::wasm_idb::push_status(match outcome {
-                SaveOutcome::Saved => saved,
-                SaveOutcome::Cancelled => StatusMessage::info(crate::t!(MovieNotSaved)),
-                SaveOutcome::Failed => StatusMessage::error(crate::t!(MovieNotWritten)),
-            });
-        },
-    );
+    save_movie_bytes_wasm(bytes, movie_saved_status(movie));
+}
+
+/// The dialog or download of [`save_movie_wasm`], which says `saved` when it is.
+#[cfg(target_arch = "wasm32")]
+fn save_movie_bytes_wasm(bytes: Vec<u8>, saved: StatusMessage) {
+    use crate::wasm_io::SaveOutcome;
+    crate::wasm_io::save_movie(bytes, |outcome| {
+        crate::wasm_idb::push_status(match outcome {
+            SaveOutcome::Saved => saved,
+            SaveOutcome::Cancelled => StatusMessage::info(crate::t!(MovieNotSaved)),
+            SaveOutcome::Failed => StatusMessage::error(crate::t!(MovieNotWritten)),
+        });
+    });
 }
 
 /// v3.8.0 — say on screen why a movie does not play during browser netplay,

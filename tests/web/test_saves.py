@@ -82,7 +82,18 @@ LOCAL = """() => Object.keys(localStorage).filter((k) => k.includes("battery")).
 })"""
 AUDIO = """const Made = window.AudioContext;
 window.AudioContext = class extends Made {
-  constructor(...args) { super(...args); window.__audio = this; }
+  constructor(...args) { super(...args); window.__audio = this; window.__asked = 0; }
+  resume() { window.__asked += 1; return super.resume(); }
+};
+// Whether this browser has a sound output at all: a context of the test's own, which the page
+// knows nothing of. One without a device (a CI machine) never gets it to run.
+window.__sounds = async () => {
+  const own = new Made();
+  own.resume().catch(() => {});
+  for (let i = 0; i < 100 && own.state !== "running"; i++) await new Promise((r) => setTimeout(r, 100));
+  const state = own.state;
+  own.close().catch(() => {});
+  return state === "running";
 };"""
 NO_GRAPHICS = "wgpu init failed"  # what the page logs, and then goes on without a picture
 
@@ -351,12 +362,21 @@ class Saves(unittest.TestCase):
     def test_stopped_sound_starts_again_at_a_click(self) -> None:
         p = self.player("solo")
         p.load(self.rom)
+        # The page's part is to ask, which needs no device: at a click, while the sound stands.
+        # Whether it then runs is the browser's part, and shown where the browser can.
+        sounds = p.page.evaluate("() => window.__sounds()")
         state = "() => window.__audio.state"
-        p.until(lambda: p.page.evaluate(state) == "running", "sound")
-        p.page.evaluate("() => window.__audio.suspend()")
-        self.assertEqual(p.page.evaluate(state), "suspended")
+        if sounds:
+            p.until(lambda: p.page.evaluate(state) == "running", "sound")
+            p.page.evaluate("() => window.__audio.suspend()")
+        self.assertNotEqual(p.page.evaluate(state), "running")
+        asked = p.page.evaluate("() => window.__asked")
         p.click(CLOSE_WELCOME)
-        p.until(lambda: p.page.evaluate(state) == "running", "sound after a click", 10)
+        self.assertGreater(p.page.evaluate("() => window.__asked"), asked, "asked at the click")
+        if sounds:
+            p.until(lambda: p.page.evaluate(state) == "running", "sound after a click", 10)
+        elif harness.BROWSER == "chromium":
+            self.fail("Chromium plays without a device, so here it must")
 
     def test_a_browser_that_cannot_draw_is_told_so(self) -> None:
         context = self.browser.new_context()

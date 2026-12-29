@@ -3542,10 +3542,13 @@ bar says **Saving is off: load the game again**.
   session's RAM was stored over the player's save.
 - **Two stores, one rule** (v3.8.3, `web_store.rs`). A save goes to `IndexedDB`, and to
   `localStorage` when that refuses or is not there. A record is replaced only by
-  something known to be newer: a save put into `localStorage` because `IndexedDB` would
-  not take it is marked as newer, is the one read at the next visit, and goes when
-  `IndexedDB` has taken it. A read that failed is not "no save": the session then plays
-  without saving and says so, and one that never read `IndexedDB` never writes to it.
+  something known to be newer: a save put into `localStorage` because `IndexedDB`, which
+  this session had read, would not take it is marked as newer, is the one read at the next
+  visit, and goes when `IndexedDB` has taken it. A session for which `IndexedDB` did not
+  open at the start does not know what is there: it saves to `localStorage` without the
+  mark and never to `IndexedDB`, and at the next visit a record in `IndexedDB` comes
+  first. A read that failed, and a page that may use neither store, is not "no save": the
+  session then plays without saving and says so.
   Save states follow the same rule, and a slot that could not be read says that instead of
   "empty". A state is loaded when its read ends only if that would still be allowed then:
   a movie, a session or another game may have begun meanwhile.

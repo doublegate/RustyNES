@@ -64,6 +64,12 @@ pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
         .map_err(|_| "localStorage refused it".into())
 }
 
+/// Whether the page has `localStorage`.
+#[must_use]
+pub fn has_local_storage() -> bool {
+    local_storage().is_some()
+}
+
 /// Read what [`local_write`] (or an older build) stored under `key`. A page
 /// without `localStorage` has nothing in it.
 ///
@@ -244,6 +250,51 @@ pub fn save_file_with_fallback(
             },
         );
     });
+}
+
+thread_local! {
+    /// The recording that is on its way to a file, or could not be written, and which save
+    /// it is of ([`save_movie`]).
+    static UNSAVED_MOVIE: core::cell::RefCell<(u64, Option<Vec<u8>>)> =
+        const { core::cell::RefCell::new((0, None)) };
+}
+
+/// v3.8.3 — [`save_file_with_fallback`] for a recording, which is kept until it is written.
+///
+/// One that ends because another game was loaded is not saved from the player's own click
+/// or key, and the browser may refuse the dialog then; a write can fail as well. The
+/// player's next F6 gets it back by [`take_unsaved_movie`]. A closed dialog is an answer:
+/// that one is let go.
+pub fn save_movie(bytes: Vec<u8>, done: impl FnOnce(SaveOutcome) + 'static) {
+    let turn = UNSAVED_MOVIE.with(|m| {
+        let mut m = m.borrow_mut();
+        m.0 += 1;
+        m.1 = Some(bytes.clone());
+        m.0
+    });
+    save_file_with_fallback(
+        "rustynes-movie.rnm",
+        "RustyNES TAS movie",
+        ".rnm",
+        "application/octet-stream",
+        bytes,
+        move |outcome| {
+            if !matches!(outcome, SaveOutcome::Failed) {
+                UNSAVED_MOVIE.with(|m| {
+                    let mut m = m.borrow_mut();
+                    if m.0 == turn {
+                        m.1 = None;
+                    }
+                });
+            }
+            done(outcome);
+        },
+    );
+}
+
+/// A recording that could not be written, for [`save_movie`] once more.
+pub fn take_unsaved_movie() -> Option<Vec<u8>> {
+    UNSAVED_MOVIE.with(|m| m.borrow_mut().1.take())
 }
 
 /// Async core of [`save_file_with_fallback`]: invoke the FS Access API entirely

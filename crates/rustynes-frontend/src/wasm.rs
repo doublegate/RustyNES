@@ -665,6 +665,13 @@ fn dual_refuses_movies() -> bool {
     dual
 }
 
+/// What became of a recording's file. One that was not written is kept for F6.
+fn movie_ended(outcome: crate::wasm_io::SaveOutcome) {
+    if matches!(outcome, crate::wasm_io::SaveOutcome::Failed) {
+        log("the movie could not be written; it is kept: press F6 to try again");
+    }
+}
+
 /// End any movie session before the console is replaced: a
 /// recording is finished and offered for download, playback is stopped on the
 /// console it was driving.
@@ -676,14 +683,7 @@ fn end_movie_session(emu: &mut Emu) {
                 "movie finished ({} frames): another game was loaded",
                 movie.len()
             ));
-            crate::wasm_io::save_file_with_fallback(
-                "rustynes-movie.rnm",
-                "RustyNES TAS movie",
-                ".rnm",
-                "application/octet-stream",
-                bytes,
-                |_| (),
-            );
+            crate::wasm_io::save_movie(bytes, movie_ended);
         }
     } else if emu.movie.is_playing() {
         emu.movie.stop_playback(emu.nes.as_mut());
@@ -711,19 +711,16 @@ fn movie_record_toggle() {
             // v1.7.0 "Forge" beta.5 Workstream H6 — File System Access "Save As"
             // where supported, falling back to the synthetic-anchor download.
             // `bytes` is moved in (owned), avoiding an extra copy.
-            crate::wasm_io::save_file_with_fallback(
-                "rustynes-movie.rnm",
-                "RustyNES TAS movie",
-                ".rnm",
-                "application/octet-stream",
-                bytes,
-                |_| (),
-            );
+            crate::wasm_io::save_movie(bytes, movie_ended);
             log(&format!(
                 "movie finished ({} frames, {byte_len} bytes) — save triggered",
                 movie.len(),
             ));
         } else {
+            if let Some(bytes) = crate::wasm_io::take_unsaved_movie() {
+                crate::wasm_io::save_movie(bytes, movie_ended);
+                return;
+            }
             let Some(nes) = emu.nes.as_mut() else {
                 log("movie record: no ROM loaded");
                 return;

@@ -315,6 +315,9 @@ pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Result<Option<Vec<u8>>
     let key = idb_key(&rom_sha256, slot);
     let local_key = crate::wasm_io::save_state_key(&rom_sha256, slot);
     let (indexed, db) = read_indexed(&key).await.map_err(|e| e.to_string())?;
+    let indexed = indexed
+        .with_a_store(crate::wasm_io::has_local_storage())
+        .map_err(|e| e.to_string())?;
     let empty = indexed == Indexed::Read(None);
     let (bytes, session) =
         pick(indexed, crate::wasm_io::local_read(&local_key)).map_err(|e| e.to_string())?;
@@ -428,6 +431,7 @@ thread_local! {
 pub async fn get_battery(rom_sha256: [u8; 32]) -> Result<Option<Vec<u8>>, StoreError> {
     let key = crate::web_battery::battery_key(&rom_sha256);
     let (indexed, _db) = read_indexed(&key).await?;
+    let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
     let has_record = matches!(indexed, Indexed::Read(Some(_)));
     let local =
         crate::wasm_io::local_read(&crate::web_battery::localstorage_battery_key(&rom_sha256));
