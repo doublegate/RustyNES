@@ -52,8 +52,9 @@ class NesSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Cal
 
     /** Tell the display how long a frame of this game lasts. Main thread. */
     fun setFramePeriod(nanos: Long) {
+        if (nanos <= 0) return
         val rate = 1e9f / nanos
-        if (nanos <= 0 || rate == frameRate) return
+        if (rate == frameRate) return
         frameRate = rate
         applyFrameRate(holder)
     }

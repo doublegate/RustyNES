@@ -648,8 +648,6 @@ final class EmulatorCore {
     /// - Throws: `MobileError.palette` if fewer than 192 bytes were supplied.
     func loadPalette(_ data: Data) throws {
         try controller.loadPalette(bytes: data)
-        // Cache for the netplay index->RGBA path so it matches the single-player look.
-        // Locked: read on the emulation thread in `tickNetplay`.
     }
 
     /// Restore the built-in NES palette.

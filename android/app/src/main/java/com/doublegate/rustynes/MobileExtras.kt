@@ -119,6 +119,9 @@ enum class AutoResume {
 
     /** v3.8.3: the state holds another in-game save than the file does, so the game starts from its save. */
     SKIP_OLDER,
+
+    /** v3.8.3: a state from the cloud was not usable, or not now (another version, a movie, a session). */
+    SKIP_FAILED,
     ;
 
     companion object {
@@ -154,6 +157,7 @@ enum class AutoResume {
         get() = when (this) {
             SKIP_HARDCORE -> R.string.notice_hardcore_resume
             SKIP_OLDER -> R.string.notice_older_resume
+            SKIP_FAILED -> R.string.notice_cloud_not_resumed
             NONE, LOAD -> null
         }
 }

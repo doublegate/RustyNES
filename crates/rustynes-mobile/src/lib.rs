@@ -1146,6 +1146,14 @@ struct Inner {
     /// a disk game had its disk writes stored over the player's (the desktop
     /// had the same defect until v2.9.9, NF-16).
     disk_held: Option<DiskHeld>,
+    /// v3.8.3 — a state brought another disk than there was, and the host has not stored
+    /// it. The disk itself is as clean as it was when the state was made, so it does not
+    /// say so; the file then kept the disk from before, and the next start took it for
+    /// the newer one.
+    disk_from_state: bool,
+    /// v3.8.3 — sound that is due before the console's own: it was taken out of it while a
+    /// state was looked at (`resume.rs`).
+    audio_kept: Vec<f32>,
     /// v3.8.2 — the mirroring override the game was loaded with: the database's
     /// correction, or none. Four screens given by the player go back to it
     /// ([`NesController::set_four_screens`]). Whether they are on is read off the
@@ -1199,8 +1207,9 @@ struct Inner {
     /// until then the bridge held the session, its UDP socket and its forensic
     /// buffers for good.
     netplay_ended: Option<(Box<RollbackSession<SessionTransport>>, std::time::Instant)>,
-    /// v3.8.3 — the port the last session hosted here was bound to, or 0. The next
-    /// one may want the same.
+    /// v3.8.3 — the port that `netplay` or `netplay_ended` was opened on by
+    /// [`NesController::np_host`], or 0 if another way began that session. The next one
+    /// hosted may want the same port, and then the session on it has to go first.
     netplay_port: u16,
     /// Sticky flag: the live session fell back to a TURN relay (symmetric NAT),
     /// so gameplay rides the relay rather than a direct / hole-punched socket
@@ -1299,7 +1308,7 @@ impl NesController {
             g.nes.set_disk_refusal(told);
             DiskHeld {
                 image: g.nes.disk_image_bytes(),
-                dirty: g.nes.disk_is_dirty(),
+                dirty: g.nes.disk_is_dirty() || g.disk_from_state,
                 console,
                 lost,
             }
@@ -1334,9 +1343,12 @@ impl NesController {
             None => true,
         };
         g.nes.power_cycle();
-        if disk_back && g.disk_held.take().is_some_and(|held| !held.dirty) {
+        if disk_back && let Some(held) = g.disk_held.take() {
             // Still to be stored only if it was when the session began.
-            g.nes.clear_disk_dirty();
+            g.disk_from_state = held.dirty;
+            if !held.dirty {
+                g.nes.clear_disk_dirty();
+            }
         }
         // The battery, second: a power cycle keeps the RAM it finds.
         if let Some(held) = g.battery_held.take()
@@ -1537,6 +1549,8 @@ impl NesController {
                 playback_player_options: None,
                 battery_held: None,
                 disk_held: None,
+                disk_from_state: false,
+                audio_kept: Vec::new(),
                 hd_pack: None,
                 script: None,
                 ra: None,
@@ -1601,6 +1615,8 @@ impl NesController {
         g.playback_player_options = None;
         g.battery_held = None;
         g.disk_held = None;
+        g.disk_from_state = false;
+        g.audio_kept.clear();
         g.hd_pack = None;
         g.script = None;
         // A new cartridge ends any in-flight netplay session (the peers would
@@ -1674,7 +1690,8 @@ impl NesController {
     /// ([`Self::set_equalizer_gains`]); flat (the default) it does not run.
     pub fn drain_audio(&self) -> Vec<f32> {
         let mut g = self.lock();
-        let mut samples = g.nes.drain_audio();
+        let mut samples = std::mem::take(&mut g.audio_kept);
+        samples.append(&mut g.nes.drain_audio());
         g.eq.process(&mut samples);
         drop(g);
         samples
@@ -1866,11 +1883,13 @@ impl NesController {
                 reason: format!("state load refused: {why}"),
             });
         }
+        let disk = resume::disk_in(&g.nes);
         with_cabinet(&mut g, |cab| cab.restore(&data))
             .unwrap_or_else(|| g.nes.restore(&data))
             .map_err(|e| MobileError::SaveState {
                 reason: e.to_string(),
             })?;
+        g.disk_from_state |= resume::disk_in(&g.nes) != disk;
         // A whole snapshot replaced whatever a contained panic left behind.
         g.frozen = false;
         // The restore overwrote the core's controller latch with the snapshot's
@@ -2067,22 +2086,25 @@ impl NesController {
             .map_or_else(|| g.nes.disk_image_bytes(), |held| held.image.clone())
     }
 
-    /// v2.9.7 — whether the game has written to the disk since the last
-    /// [`Self::clear_disk_dirty`]; the host's cue to save
+    /// v2.9.7 — whether the game has written to the disk, or (v3.8.3) a state brought
+    /// another one, since the last [`Self::clear_disk_dirty`]; the host's cue to save
     /// [`Self::disk_image_bytes`].
     pub fn disk_is_dirty(&self) -> bool {
         let g = self.lock();
-        g.disk_held
-            .as_ref()
-            .map_or_else(|| g.nes.disk_is_dirty(), |held| held.dirty)
+        g.disk_held.as_ref().map_or_else(
+            || g.nes.disk_is_dirty() || g.disk_from_state,
+            |held| held.dirty,
+        )
     }
 
     /// v2.9.7 — clear the disk's dirty flag after the host saved the image.
     pub fn clear_disk_dirty(&self) {
         let mut g = self.lock();
-        match &mut g.disk_held {
-            Some(held) => held.dirty = false,
-            None => g.nes.clear_disk_dirty(),
+        if let Some(held) = &mut g.disk_held {
+            held.dirty = false;
+        } else {
+            g.nes.clear_disk_dirty();
+            g.disk_from_state = false;
         }
     }
 
@@ -2916,7 +2938,8 @@ impl NesController {
         let session = if players > 2 {
             // Its own address in the roster is the unspecified one it is bound to:
             // each joiner puts the address it dialled there.
-            let host = MeshHost::from_socket(socket, local, players, identity).map_err(failed)?;
+            let own = SocketAddr::from(([0, 0, 0, 0], bound));
+            let host = MeshHost::from_socket(socket, own, players, identity).map_err(failed)?;
             NetplaySession::MeshHosting(Box::new(host.with_timeout(NP_GATHER_TIMEOUT)))
         } else {
             let transport = UdpTransport::from_socket_opt(socket, None).map_err(failed)?;
@@ -2964,6 +2987,8 @@ impl NesController {
         refuse_netplay_during_movie(&g)?;
         let local = SocketAddr::from(([0, 0, 0, 0], 0));
         let socket = UdpSocket::bind(local).map_err(failed)?;
+        // The last thing that can fail with nothing wrong in the match that runs.
+        socket.set_nonblocking(true).map_err(failed)?;
         let identity = next_session_identity(&mut g);
         // Player 1 until the host has answered.
         let joiner = MeshJoiner::from_socket(socket, remote, 1, identity)
@@ -2985,7 +3010,7 @@ impl NesController {
     ///
     /// A room is for two (v3.8.3 says so to the relay as well): the traversal finds
     /// a way to one other device. Three or four play on one network, through
-    /// [`Self::np_host`]. `num_players` other than 2 is refused rather than ignored.
+    /// [`Self::np_host`]. More than two are refused rather than ignored; fewer mean two.
     ///
     /// # Errors
     /// [`MobileError::Netplay`] for more than two players, or if the local UDP socket
@@ -4244,6 +4269,9 @@ fn next_session_identity(g: &mut Inner) -> rustynes_netplay::SessionIdentity {
     g.netplay_last_stalled = false;
     g.netplay_relayed = false;
     g.netplay_ended = None;
+    // That port goes with the session it was opened for. Kept, a later try to host on it
+    // took the running match for the one that has it.
+    g.netplay_port = 0;
     settle_player(g);
     rustynes_netplay::SessionIdentity::of(&g.nes)
 }
@@ -6837,6 +6865,16 @@ mod tests {
             g.netplay_relayed = true;
             g.netplay_desync = true;
         }
+        // A port that a session here once had, and another program has now, is not
+        // this device's own any more.
+        host.np_host(0, 2).expect("hosts");
+        let once = host.lock().netplay_port;
+        assert_ne!(once, 0);
+        host.np_join(format!("127.0.0.1:{port}")).expect("joins");
+        let _others = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, once)).expect("it is free");
+        host.np_host(once, 2).expect_err("the port is taken");
+        assert!(host.lock().netplay.is_some(), "the match that runs goes on");
+        let (host, port) = host_of_a_desynced_session();
         // The port the ended session still has is this device's own.
         assert_eq!(host.np_host(port, 2).expect("hosts again"), port);
         let status = host.np_status();

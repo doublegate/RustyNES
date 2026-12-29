@@ -203,7 +203,7 @@ struct NetplayView: View {
                 if status.phase == .negotiating, !status.detail.isEmpty {
                     LabeledContent("Step", value: status.detail)
                 }
-                LabeledContent("Role", value: status.isHost ? "Host (P1)" : "Joiner (P2)")
+                LabeledContent("Role", value: status.isHost ? "Host (P1)" : "Joiner")
                 if status.relayed {
                     Label("Connected via relay (TURN)", systemImage: "arrow.triangle.branch")
                         .font(.caption)

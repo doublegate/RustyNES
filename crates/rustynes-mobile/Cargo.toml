@@ -45,6 +45,8 @@ rustynes-hdpack.workspace = true
 # `mlua-backend` (vendored Lua 5.4 C) cross-compiles with the NDK.
 rustynes-script.workspace = true
 # v1.8.6 — RetroAchievements on mobile. The session state (login state machine,
+# v3.8.3 — the name of a save, compared between devices (`resume.rs`).
+sha2 = { workspace = true }
 # HUD model, per-game progress) extracted into `rustynes-ra` over the safe
 # `RaClient` (now `Send`). `rustynes-cheevos` links the vendored rcheevos C
 # runtime; its TLS stack (`ureq` + `rustls` + `ring`, no OpenSSL) cross-compiles

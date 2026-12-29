@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
     /// Whether a TAS movie is being recorded / played (reactive mirror of the core's
     /// `movieIsRecording` / `movieIsPlaying`, updated by the movie control methods).
     @Published var movieRecording = false
+    /// v3.8.3: a recording whose file could not be written, and the game's name.
+    @Published private(set) var unsavedMovie: (Data, String)?
     @Published var moviePlaying = false
 
     // Per-filter shader parameters (the tunable knobs the renderer's filter pipelines
@@ -816,16 +818,21 @@ final class AppModel: ObservableObject {
     }
 
     /// Stop recording, save the `.rnm` to the sandbox under the game's name.
+    ///
+    /// The core gives a recording away once. One whose file could not be written waits in
+    /// `unsavedMovie` (v3.8.3) and is written by the next call, unless a later one runs.
     func stopAndSaveMovie() {
-        guard let emulator else { return }
-        let bytes = emulator.movieStopRecording()
-        syncMovieState()
-        guard !bytes.isEmpty else { return }
-        let name = currentEntry?.name ?? "movie"
+        if let emulator, emulator.movieIsRecording {
+            let bytes = emulator.movieStopRecording()
+            syncMovieState()
+            unsavedMovie = bytes.isEmpty ? nil : (bytes, currentEntry?.name ?? "movie")
+        }
+        guard let (bytes, name) = unsavedMovie else { return }
         do {
             try movies.save(bytes, gameName: name)
+            unsavedMovie = nil
         } catch {
-            errorMessage = "Could not save movie: \(error.localizedDescription)"
+            errorMessage = "Could not save movie: \(error.localizedDescription). It is kept: save it again."
         }
     }
 

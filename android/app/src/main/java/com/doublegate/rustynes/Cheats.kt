@@ -72,7 +72,9 @@ fun CheatsSheet(
     fun setCode(code: String, on: Boolean) {
         val c = controller ?: return
         val changed = runCatching { if (on) c.cheatAddGenie(code) else c.cheatRemoveGenie(code) }
-            .onFailure { onStatus(context.getString(R.string.cheats_refused, it.message ?: code)) }
+            .onFailure {
+                val said = if (on) R.string.cheats_refused else R.string.cheats_not_removed
+                onStatus(context.getString(said, it.message ?: code)) }
         val store = CheatPicks.toStore(
             refused = changed.isFailure,
             // Not known counts as in force: then nothing is stored.

@@ -425,6 +425,12 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   saved since, it starts from that save and says so: content decides, not a clock. Every
   place that ends a game (pause, close, another game, the app's end) keeps it by the one
   function.
+- **A state from the cloud (v3.8.3, `CloudMarks.kt`).** It is compared before anything is
+  written. It takes this device's place if there is no save here, if both have the same
+  one, or if the save here is the one that both sides last had in common, so that only the
+  cloud has gone on. Otherwise the player is asked which copy to keep, and until then this
+  device sends none, for that would replace the other. Files that two sessions of one game
+  share are written in turns (`Turns.kt`).
 - **The saved login (v3.8.3).** Every new game's controller logs in with it
   (`startSavedLogin`); it did only once the achievements sheet had been opened.
 - **Pace (v3.8.3).** A frame lasts what the core says for the game's region

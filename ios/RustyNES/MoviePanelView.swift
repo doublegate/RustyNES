@@ -48,7 +48,7 @@ struct MoviePanelView: View {
                     } label: {
                         Label("Stop & save recording", systemImage: "stop.circle")
                     }
-                    .disabled(!model.movieRecording)
+                    .disabled(!model.movieRecording && model.unsavedMovie == nil)
                 } header: {
                     Text("Record")
                 } footer: {

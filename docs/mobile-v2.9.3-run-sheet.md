@@ -240,7 +240,9 @@ also needs signing work before any signed build (row W1).
 
 | # | Platform | Step | Expect | Emulator | Device |
 | --- | --- | --- | --- | --- | --- |
-| R1 | Android | A game with battery saves: play, go Home, come back, save in the game, close it from the library, open it again | It starts from the save in the game and says why; without a save in between it goes on where it was | | |
+| R1 | Android | A game with battery saves: play, go Home, come back, save in the game, close it from the library, open it again | It goes on from where it was closed, with that save | | |
+| R9 | Android | The same up to "come back"; then save in the game and end the app from the system's settings ("Force stop") within the same minute, without Home or Close; open it again | It starts from the save in the game and says why: the state from before the save is not resumed | | |
+| R10 | Android | Cloud saves on, two devices, one new: play on the first, go Home; open the game on the second. Then save on both without a connection, connect, open it on one | The new device goes on from the first one's state. After both have saved, the app asks which copy to keep, and neither is lost before the answer | | |
 | R2 | Android | Start a recording (then: a netplay match), go Home, end the app, open the game | The save is the player's own; nothing of the recording or match is resumed | | |
 | R3 | both | GPU renderer (Android) and the ordinary one (iOS): a game with a red and a blue picture you know | Red is red | | |
 | R4 | both | A PAL game for five minutes with sound, then muted | 50 frames a second in both; no crackle | | |

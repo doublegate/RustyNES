@@ -124,42 +124,42 @@ class CloudSaveManager(
     }
 
     /**
-     * Pull a cloud Snapshot down into the local `.rns` slot (e.g. on first open of a
-     * ROM on a new device). On a divergent conflict, [onConflict] is invoked. [onDone]
-     * reports whether a non-empty cloud copy was written locally. No-op when inactive.
+     * Fetch a cloud Snapshot (e.g. on first open of a ROM on a new device). On a
+     * divergent conflict, [onConflict] is invoked. [onDone] gets a non-empty cloud copy,
+     * or null. Nothing is written here (v3.8.3): whether it may take the place of the local
+     * `.rns` is only known once it is compared. No-op when inactive.
      */
     fun pullSlot(
         sha: String,
         slot: String,
         settings: AppSettings,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (ByteArray?) -> Unit = {},
     ) {
-        if (!isActive(settings)) { onDone(false); return }
+        if (!isActive(settings)) { onDone(null); return }
         val client = pgs.snapshotsClientOrNull()
-        if (client == null) { onDone(false); return }
+        if (client == null) { onDone(null); return }
         // createIfMissing=false: pulling a non-existent cloud save is just "nothing to do".
         client.open(snapshotName(sha, slot), false, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
             .addOnSuccessListener { result ->
                 if (result.isConflict) {
                     surfaceConflict(sha, slot, result.conflict, onConflict)
-                    onDone(false)
+                    onDone(null)
                     return@addOnSuccessListener
                 }
-                val snapshot = result.data ?: run { onDone(false); return@addOnSuccessListener }
+                val snapshot = result.data ?: run { onDone(null); return@addOnSuccessListener }
                 val bytes = runCatching { snapshot.snapshotContents.readFully() }.getOrNull()
                 // Close the read-only open without committing a change.
                 runCatching { client.discardAndClose(snapshot) }
                 if (bytes != null && bytes.isNotEmpty()) {
-                    SaveStateStore.save(appContext, sha, slot, bytes)
-                    onDone(true)
+                    onDone(bytes)
                 } else {
-                    onDone(false)
+                    onDone(null)
                 }
             }
             .addOnFailureListener {
                 // A missing snapshot surfaces as a failure here; that is benign (no cloud copy yet).
-                onDone(false)
+                onDone(null)
             }
     }
 

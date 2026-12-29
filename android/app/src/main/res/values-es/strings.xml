@@ -212,6 +212,8 @@
     <string name="cheats_none_listed">La base de datos no tiene códigos para este juego. Los códigos escritos siguen funcionando.</string>
     <string name="cheats_listed_for">De la base de datos de códigos: %1$s</string>
     <string name="cheats_refused">Código no añadido: %1$s</string>
+    <string name="cheats_not_removed">Código no quitado: %1$s</string>
+    <string name="notice_cloud_not_resumed">no se reanudó la copia de la nube; el juego sigue con la de este dispositivo</string>
     <string name="notice_older_resume">no se reanudó donde lo dejaste: el juego ha guardado después, así que empieza desde su partida</string>
     <string name="notice_hardcore_resume">iniciado desde el encendido: el modo hardcore de RetroAchievements no permite reanudar un estado guardado</string>
 </resources>

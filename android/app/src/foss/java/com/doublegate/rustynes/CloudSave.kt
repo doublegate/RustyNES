@@ -73,9 +73,9 @@ class CloudSaveManager(
         slot: String,
         settings: AppSettings,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (ByteArray?) -> Unit = {},
     ) {
-        onDone(false)
+        onDone(null)
     }
 
     fun resolveConflict(conflict: SaveConflict, keepLocal: Boolean, onDone: (Boolean) -> Unit = {}) {

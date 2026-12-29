@@ -641,3 +641,19 @@ fn the_pace_and_the_palette_are_the_cores() {
     assert!(palette.contains("defaultPaletteArgb().prefix(64)"));
     assert!(!palette.contains("0x66"), "a table of its own");
 }
+
+/// v3.8.3: the core gives a recording away once, so one whose file could not be written is
+/// kept until it is, and a later recording is not taken for it.
+#[test]
+fn a_recording_that_was_not_written_waits() {
+    let app = swift("AppModel.swift");
+    let save = body(&app, "func stopAndSaveMovie()", "func playMovie(");
+    let running = save.find("emulator.movieIsRecording").expect("asks");
+    let ended = save.find("emulator.movieStopRecording()").expect("ends it");
+    let kept = save.find("unsavedMovie = bytes.isEmpty").expect("keeps it");
+    let written = save.find("try movies.save(").expect("writes it");
+    let gone = save.find("unsavedMovie = nil").expect("lets it go");
+    assert!(running < ended && ended < kept && kept < written && written < gone);
+    let panel = swift("MoviePanelView.swift");
+    assert!(panel.contains(".disabled(!model.movieRecording && model.unsavedMovie == nil)"));
+}
