@@ -92,6 +92,8 @@ class Downloads(unittest.TestCase):
         for bad in (
             "curl -fsSL \\\n  https://x/t.tgz \\\n  | tar -xz -C /usr/local/bin t",
             "curl -o a https://x/a",
+            "curl -fsSL https://x/t.zip | unzip -",
+            "curl -fsSL https://x/t.js | node",
             "pip install -r r.txt",
             "python3 -m pip install zensical==1",
             "gem install fastlane --no-document",
@@ -100,6 +102,13 @@ class Downloads(unittest.TestCase):
             "brew install xcodegen",
         ):
             self.assertEqual(self.found(bad), 1, bad)
+
+    def test_each_download_has_its_own_check(self) -> None:
+        one = 'curl -o {0} https://x/{0}\n'
+        check = 'echo "$SUM  {0}" | sha256sum -c -\n'
+        both = one.format("a") + one.format("b")
+        self.assertEqual(self.found(both + check.format("a")), 2)
+        self.assertEqual(self.found(both + check.format("a") + check.format("b")), 0)
 
     def test_what_is_pinned(self) -> None:
         for good in (
@@ -168,6 +177,8 @@ class CompiledInputs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot tell"):
             self.files('include_str!("../gone.txt")')
         self.assertEqual(self.files('include!(concat!(env!("OUT_DIR"), "/x.rs"))'), set())
+        self.assertEqual(self.files('include!(concat!(env!(r"OUT_DIR"), r"/x.rs"))'), set())
+        self.assertEqual(self.files('include!(concat!(env!(r#"OUT_DIR"#), "/x.rs"))'), set())
 
     def test_globs(self) -> None:
         for pattern, path, want in (
@@ -230,6 +241,14 @@ class GateParity(unittest.TestCase):
             self.assertIn(gone, GATES)
             fewer = "\n".join(x for x in GATES.split("\n") if not x.startswith(gone))
             self.assertEqual(len(audit.gate_parity(CI, fewer)), 1, gone)
+
+    def test_a_setting_that_makes_a_check_strict_counts(self) -> None:
+        strict = 'RUSTDOCFLAGS="-D warnings" '
+        self.assertEqual(GATES.count(strict), 2)
+        self.assertEqual(len(audit.gate_parity(CI, GATES.replace(strict, ""))), 2)
+        self.assertEqual(len(audit.gate_parity(CI, GATES.replace(" WASM_OPT=none", ""))), 1)
+        # And the other way round: one that CI has lost.
+        self.assertTrue(audit.gate_parity(CI.replace("RUSTDOCFLAGS: -D warnings", "OTHER: x"), GATES))
 
     def test_a_new_step_in_ci_is_found(self) -> None:
         more = CI.replace(

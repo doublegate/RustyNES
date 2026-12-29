@@ -235,10 +235,11 @@ def inline_comments(line: str, ext: str) -> tuple[list[str], str | None]:
     return whole, None
 
 
-def goes_on(line: str) -> bool:
-    """Whether a `/*` comment that this line begins or is part of is open at its end, or another
-    one that the line opens behind it."""
-    return "*/" not in line or line.rfind("/*") > line.rfind("*/")
+def goes_on(line: str, ext: str) -> bool:
+    """Whether a `/*` comment that this line is part of is open at its end, or another one that the
+    line opens behind it. A `/*` in a string or behind a `//` opens none."""
+    _, closed, code = line.partition("*/")
+    return not closed or inline_comments(f" {code}", ext)[1] is not None
 
 
 def uncomment(line: str) -> str:
@@ -273,7 +274,7 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             mark = LINE_COMMENT[ext]
             if in_star:
                 piece = line.strip("*/ ")
-                in_star = goes_on(line)
+                in_star = goes_on(line, ext)
             elif in_long:
                 piece = line.strip("] ")
                 in_long = "]]" not in line
@@ -287,7 +288,7 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
                 piece = uncomment(line)
             elif mark in STARS and line.startswith("/*"):
                 piece = line.strip("*/ ")
-                in_star = goes_on(line)
+                in_star = goes_on(line[2:], ext)
             elif ext == ".py" and re.match(r'[rRbBfF]?"""', line):
                 piece = line.replace('"""', " ").strip()
                 in_doc = line.count('"""') == 1
