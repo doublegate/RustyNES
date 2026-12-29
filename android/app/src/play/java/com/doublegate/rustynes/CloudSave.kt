@@ -116,7 +116,9 @@ class CloudSaveManager(
                 val snapshot = result.data ?: run { onDone(Sent.FAILED); return@addOnSuccessListener }
                 if (push != null) {
                     // One that cannot be read is not known to be ours either.
-                    val there = runCatching { snapshot.snapshotContents.readFully() }.getOrNull()
+                    val there = runCatching { snapshot.snapshotContents.readFully() }
+                        .onFailure { Log.w("RustyNES", "Cloud copy of $sha/$slot not readable", it) }
+                        .getOrNull()
                     if (there == null || !push.mayReplace(there)) {
                         runCatching { client.discardAndClose(snapshot) }
                         onDone(if (there == null) Sent.FAILED else Sent.REFUSED)

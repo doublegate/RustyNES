@@ -224,8 +224,10 @@ opened the next time, and so does one that a push or a conflict raised while the
 leaving the screen.
 
 The files belong to one opening of the game (`GameSession`), and so does every answer. One
-that arrives after another game was opened, or the same one again, touches neither. A second
-state to send waits for the first.
+that arrives after another game was opened, or the same one again, touches neither, and an
+opening that has ended sends nothing more. One thing it still writes down is that a push which
+was under way has arrived, for the cloud has that copy whoever is open; but only while what is
+remembered is what it was when the push left. A second state to send waits for the first.
 
 What this does not cover: `play/CloudSave.kt` opens with Play Games' "most recently modified"
 policy, so two devices that both wrote while offline are settled by Play Games before the app

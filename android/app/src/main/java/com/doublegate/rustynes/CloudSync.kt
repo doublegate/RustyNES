@@ -136,8 +136,25 @@ internal class CloudSync(
     private var sending: KeptState? = null
     private var again = false
 
+    /** The marks when [sending] left. */
+    private var before = CloudMarks()
+
+    @Volatile
+    private var ended = false
+
+    /**
+     * The game was closed or another opening took its place. The files and the marks are the
+     * next one's from here on: nothing more is sent, and what the player chose too late is not
+     * written down. Only the outcome of a push that was under way still is ([sent]).
+     */
+    @Synchronized
+    fun end() {
+        ended = true
+    }
+
     @Synchronized
     private fun on(event: CloudEvent): Boolean {
+        if (ended) return false
         state = state.after(event) ?: return false
         return true
     }
@@ -181,7 +198,9 @@ internal class CloudSync(
     fun take(copy: ByteArray): AutoResume? = put(copy, CloudEvent.TAKE_THEIRS, somethingToLose = false)
 
     /** The player has chosen this device's: [copy], which the cloud has, may be replaced. */
+    @Synchronized
     fun keepMine(copy: ByteArray) {
+        if (ended) return
         files.marks = files.marks.copy(cloud = sha256Hex(copy))
         on(CloudEvent.KEEP_MINE)
     }
@@ -206,29 +225,38 @@ internal class CloudSync(
     /** What is to be sent now, if anything. Then [sent] has to be called with the outcome. */
     @Synchronized
     fun startPush(): Push? {
-        if (state != CloudState.FREE) return null
+        if (ended || state != CloudState.FREE) return null
         if (sending != null) {
             // Two at once would each be a stranger's copy to the other.
             again = true
             return null
         }
         val slot = files.slot() ?: return null
-        val over = files.marks.cloud
+        val marks = files.marks
+        val over = marks.cloud
         if (sha256Hex(slot.bytes) == over) return null
         sending = slot
+        before = marks
         return Push(slot.bytes, over)
     }
 
-    /** What became of the push; whether another state waits to be sent. */
+    /**
+     * What became of the push; whether another state waits to be sent. That the cloud has it
+     * is true whoever is open by now, and the next opening must know it, or it would take this
+     * device's own copy for another's. But not where the marks have moved on since: then the
+     * other side of them is a later copy.
+     */
     @Synchronized
     fun sent(outcome: Sent): Boolean {
         val slot = sending ?: return false
         sending = null
         when (outcome) {
-            Sent.YES -> sha256Hex(slot.bytes).let { files.marks = CloudMarks(it, it, slot.savePrint) }
+            Sent.YES -> if (files.marks == before) {
+                files.marks = sha256Hex(slot.bytes).let { CloudMarks(it, it, slot.savePrint) }
+            }
             Sent.REFUSED -> on(CloudEvent.REFUSED)
             Sent.FAILED -> Unit
         }
-        return again.also { again = false } && state == CloudState.FREE
+        return again.also { again = false } && !ended && state == CloudState.FREE
     }
 }

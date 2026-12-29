@@ -261,6 +261,38 @@ class CloudSyncTest {
         assertFalse("not while it is held", sync.sent(Sent.FAILED))
     }
 
+    /** The game was closed, or opened again, and the marks are the next opening's. */
+    @Test
+    fun an_opening_that_has_ended_changes_no_marks_of_the_next() {
+        val device = Device(state(1, 1), slot = state(1, 1))
+        val first = device.opened()
+        val push = first.startPush()!!
+        device.slot = state(1, 2)
+        assertNull("waits", first.startPush())
+        first.end()
+        // The push arrives, and the next opening knows its copy.
+        assertFalse("the slot is the next one's now", first.sent(Sent.YES))
+        assertNull(first.startPush())
+        assertEquals(sha256Hex(push.bytes), device.marks.cloud)
+        val second = device.opened()
+        second.ask()
+        assertNull(second.arrived(push.bytes))
+
+        // The next opening has taken a later copy by the time the push is answered.
+        val late = second.startPush()!!
+        second.end()
+        val third = device.opened(unsent = false)
+        third.ask()
+        assertEquals(AutoResume.LOAD, third.arrived(state(7, 7)))
+        val marks = device.marks
+        second.sent(Sent.YES)
+        second.keepMine(late.bytes)
+        assertNull(second.take(late.bytes))
+        assertFalse(second.ask() || second.conflict())
+        assertEquals(marks, device.marks)
+        assertArrayEquals(state(7, 7), device.running)
+    }
+
     /** A new device takes the copy; one that has been played on for a while asks. */
     @Test
     fun play_since_the_opening_is_something_to_lose() {
@@ -281,6 +313,10 @@ class CloudSyncTest {
         val gate = step.indexOf("emulator.gate.step {")
         assertTrue(gate in 0..<step.indexOf("if (emulator.session === session) answer ="))
         for (call in listOf(".cloud.arrived(", ".cloud.take(")) assertFalse("not past the gate", call in app)
+        assertTrue("field?.cloud?.end()" in app.substringAfter("var session: GameSession?").substringBefore("GameGate()"))
+        for (end in app.split("emulator.releaseSaves(context)").drop(1)) {
+            assertTrue("in the same step", "emulator.controller = null" in end.substringBefore("\n            }"))
+        }
         assertEquals("open, close, end", 3, app.split("emulator.gate.holding {").size - 1)
         val open = app.substringAfter("fun openRom(uri").substringBefore("LaunchedEffect")
         val held = open.substringAfter("emulator.gate.holding {")

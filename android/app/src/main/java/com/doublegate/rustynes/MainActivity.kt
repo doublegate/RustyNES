@@ -592,6 +592,10 @@ class EmulatorHandle {
     /** v3.8.3: the open game's files and its cloud copy; null with no game. */
     @Volatile
     internal var session: GameSession? = null
+        set(value) {
+            if (value !== field) field?.cloud?.end()
+            field = value
+        }
 
     /** v3.8.3: held while one game takes another's place, or ends. */
     internal val gate = GameGate()
@@ -2390,14 +2394,13 @@ private fun EmulatorScreen(
         // unless cloud saves are active (flag + signed-in + toggle); local saves stay
         // authoritative otherwise. Runs off the main thread (Snapshot I/O is blocking).
         val session = emulator.session
-        if (romLoaded && session != null && host?.cloudSave?.isActive(settings) == true) {
+        if (romLoaded && session != null && host?.cloudSave?.isActive(settings) == true && session.cloud.ask()) {
             // The Snapshots Tasks dispatch their own callbacks; just kick it off.
             //
             // The game was opened with this device's own state (#166), so a cloud copy goes
             // into the running controller, and into the local slot only then. Until v3.8.3
             // it replaced the slot first, whatever became of it. What may happen when is
             // CloudSync's; a call for a game that is no longer open changes nothing.
-            session.cloud.ask()
             host.cloudSave.pullSlot(
                 session.sha,
                 SaveStateStore.AUTO_SLOT,
@@ -2734,13 +2737,14 @@ private fun EmulatorScreen(
                 emulator.keepState(context)
                 emulator.releaseSaves(context)
                 emulator.session = null
+                emulator.battery = null
+                // Nor does the loop run another frame of it.
+                val ctrl = emulator.controller
+                emulator.controller = null
+                if (settings.raEnabled) runCatching { ctrl?.raUnloadGame() }
             }
             cloudChoice = null
             cloudConflict = cloudConflict?.takeIf { it.first == null }
-            emulator.battery = null
-            val ctrl = emulator.controller
-            if (settings.raEnabled) runCatching { ctrl?.raUnloadGame() }
-            emulator.controller = null
             emulator.romSha = null
             emulator.romBytes = null
             raGameLoaded = false
@@ -3735,9 +3739,9 @@ private fun EmulatorScreen(
                 emulator.keepState(context)
                 emulator.releaseSaves(context)
                 emulator.session = null
+                emulator.battery = null
+                emulator.controller = null
             }
-            emulator.battery = null
-            emulator.controller = null
         }
     }
 }
