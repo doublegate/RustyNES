@@ -112,7 +112,7 @@ def shell_expressions(name: str, text: str) -> list[str]:
     for line, script in run_blocks(text):
         # Comments too: GitHub puts the value in before the shell reads anything, and a line
         # break in it ends the comment.
-        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", script):
+        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", script, re.DOTALL):
             if not SAFE_EXPRESSION.match(expression):
                 found.append(
                     f"shell-expression: {name}:{line}: ${{{{ {expression} }}}} is pasted "
@@ -274,8 +274,9 @@ def included_files(root: Path) -> set[str]:
             while depth and (token := RUST_TOKEN.search(text, at)):
                 at = after_token(text, token)
                 depth += {"(": 1, ")": -1}.get(token[0], 0)
-                if token["string"] is not None:
-                    parts.append(token["string"])
+                for kind in ("string", "raw"):
+                    if token[kind] is not None:
+                        parts.append(token[kind])
             if any("$" in p for p in parts) or not parts:
                 continue  # inside a macro of ours, whose caller gives the name
             base = os.path.dirname(source)

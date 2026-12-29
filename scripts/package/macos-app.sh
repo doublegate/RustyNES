@@ -108,7 +108,8 @@ if [ "$(uname -s)" = Darwin ] || [ -n "${MACOS_APP_SELFTEST:-}" ]; then
   # The SDK of the build image does not decide the oldest macOS the program starts on;
   # its own load command does, and it has to agree with the plist above.
   # A universal binary has one such command for each architecture: all have to.
-  minos="$(otool -l "$bin" | awk '$1 == "cmd" { build = ($2 == "LC_BUILD_VERSION") }
+  # Without `-arch all`, otool shows the one of the machine it runs on.
+  minos="$(otool -arch all -l "$bin" | awk '$1 == "cmd" { build = ($2 == "LC_BUILD_VERSION") }
     build && $1 == "minos" { print $2 }' | sort -u)"
   if [ "$minos" != "$min_macos" ]; then
     echo "macos-app.sh: $bin asks for macOS '${minos//$'\n'/, }', and Info.plist says $min_macos" >&2

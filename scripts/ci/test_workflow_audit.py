@@ -49,6 +49,7 @@ class ShellExpressions(unittest.TestCase):
             "github.head_ref",
             "github.event.pull_request.title",
             "needs.a.outputs.b",
+            "\n            inputs.tag\n         ",
         ):
             self.assertEqual(self.found(f'x="${{{{ {name} }}}}"'), 1, name)
 
@@ -147,6 +148,8 @@ class CompiledInputs(unittest.TestCase):
             ('include_str!(/* not "x" ) */ "../b.txt" // nor "y"\n)', "crates/a/b.txt"),
             ("const Q: char = '\"'; const B: &str = include_str!(\"../b.txt\");", "crates/a/b.txt"),
             ("fn a<'x>() {} const B: &str = include_str!(\"../b.txt\");", "crates/a/b.txt"),
+            ('include_str!(r"../b.txt")', "crates/a/b.txt"),
+            ('include_str!(concat!(r#"../"#, "b.txt"))', "crates/a/b.txt"),
             ('/* a /* b */ include_str!("no") */ const B: &str = include_str!("../b.txt");', "crates/a/b.txt"),
         ):
             self.assertEqual(self.files(source), {want}, source)

@@ -219,7 +219,8 @@ def inline_comments(line: str, ext: str) -> tuple[list[str], str | None]:
     as the glob "src/**/*.ts" or the address "https://x"."""
     # In Rust, Kotlin and Swift a single quote is a lifetime or a character, and opens no string.
     quotes = '"`' if ext in (".rs", ".kt", ".kts", ".swift") else "\"`'"
-    strings = "|".join(rf"{q}(?:[^{q}\\]|\\.)*(?:{q}|$)" for q in quotes)
+    character = r"'(?:[^'\\]|\\.[^']*)'|" if "'" not in quotes else ""
+    strings = character + "|".join(rf"{q}(?:[^{q}\\]|\\.)*(?:{q}|$)" for q in quotes)
     # A `//` needs white space or the end of a comment before it, to be told from an address.
     slashes = r"|(?:(?<=\s)|(?<=\*/))//[/!#-]*(?P<rest>.*)" if LINE_COMMENT[ext] == "//" else ""
     whole: list[str] = []
@@ -232,6 +233,12 @@ def inline_comments(line: str, ext: str) -> tuple[list[str], str | None]:
                 return whole, found["text"].strip("* ")
             whole.append(found["text"].strip("* "))
     return whole, None
+
+
+def goes_on(line: str) -> bool:
+    """Whether a `/*` comment that this line begins or is part of is open at its end, or another
+    one that the line opens behind it."""
+    return "*/" not in line or line.rfind("/*") > line.rfind("*/")
 
 
 def uncomment(line: str) -> str:
@@ -266,7 +273,7 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             mark = LINE_COMMENT[ext]
             if in_star:
                 piece = line.strip("*/ ")
-                in_star = "*/" not in line
+                in_star = goes_on(line)
             elif in_long:
                 piece = line.strip("] ")
                 in_long = "]]" not in line
@@ -280,11 +287,11 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
                 piece = uncomment(line)
             elif mark in STARS and line.startswith("/*"):
                 piece = line.strip("*/ ")
-                in_star = "*/" not in line
+                in_star = goes_on(line)
             elif ext == ".py" and re.match(r'[rRbBfF]?"""', line):
                 piece = line.replace('"""', " ").strip()
                 in_doc = line.count('"""') == 1
-            elif mark in STARS and "/*" in line and any(inline := inline_comments(line, ext)):
+            elif mark in STARS and "/*" in line and (inline := inline_comments(line, ext)) != ([], None):
                 flush()
                 whole, piece = inline
                 out.extend((n, text) for text in whole if text)

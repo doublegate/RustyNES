@@ -16,7 +16,7 @@ for tool in plutil codesign; do
   printf '#!/bin/sh\nexit 0\n' > "${scratch}/bin/${tool}"
 done
 # shellcheck disable=SC2016 # The stand-in expands it.
-printf '#!/bin/sh\ncat "$OTOOL_SAYS"\n' > "${scratch}/bin/otool"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "-arch all -l" ] || exit 9\ncat "$OTOOL_SAYS"\n' > "${scratch}/bin/otool"
 chmod +x "${scratch}"/bin/*
 echo binary > "${scratch}/rustynes"
 
