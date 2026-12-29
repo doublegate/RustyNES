@@ -297,7 +297,11 @@ fn no_frame_runs_between_the_last_save_and_the_end() {
     assert!(turn(&d.app), "it goes on behind the question");
     d.app.answer_leaving(LeaveAnswer::Stay);
     d.block_saves("battery", false);
+    // The quit takes the hold and gives it back, which clears one that was there.
+    let control = std::sync::Arc::clone(d.app.emu_thread.as_ref().unwrap().control());
+    control.set_changing_game(true);
     assert!(d.quit());
+    assert!(!control.is_changing_game(), "the game was not held");
     assert!(!turn(&d.app), "a frame after the save");
     assert!(d.saved("battery").iter().any(|f| f[7] == 9));
 }
