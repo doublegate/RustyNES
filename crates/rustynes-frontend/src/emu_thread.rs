@@ -272,6 +272,9 @@ pub struct EmuControl {
     /// pause sources don't collide: a user pause must not clear a netplay pause
     /// (or vice-versa). The thread idles while either is set.
     user_paused: AtomicBool,
+    /// v3.8.3 — set while the window's thread closes the game or opens another one: its
+    /// disk is written, and the next console may be built from that very file.
+    changing_game: AtomicBool,
     /// `true` once a ROM is loaded (the thread idles until then).
     has_rom: AtomicBool,
     /// The active pacing regime (see [`regime`]).
@@ -374,6 +377,7 @@ impl EmuControl {
             stop: AtomicBool::new(false),
             netplay_paused: AtomicBool::new(false),
             user_paused: AtomicBool::new(false),
+            changing_game: AtomicBool::new(false),
             has_rom: AtomicBool::new(false),
             regime: AtomicU8::new(regime::WALLCLOCK),
             frame_nanos: AtomicU64::new(dur_nanos(rustynes_core::FRAME_DURATION_NTSC)),
@@ -509,6 +513,13 @@ impl EmuControl {
         self.user_paused.store(on, Ordering::Release);
     }
 
+    /// v3.8.3 — hold the thread while the game is closed or replaced, or let it go on.
+    /// Independent of the pauses. Lock the emulator once after setting it, to wait for a
+    /// frame that has begun.
+    pub fn set_changing_game(&self, on: bool) {
+        self.changing_game.store(on, Ordering::Release);
+    }
+
     /// Set (or clear) fast-forward. While set the emu thread produces frames
     /// unthrottled (no pacer block / no tick wait) and mutes audio.
     pub fn set_fast_forward(&self, on: bool) {
@@ -595,6 +606,7 @@ impl EmuControl {
     fn held(&self) -> bool {
         self.netplay_paused.load(Ordering::Acquire)
             || self.user_paused.load(Ordering::Acquire)
+            || self.changing_game.load(Ordering::Acquire)
             || self.break_stop().is_some()
     }
 
@@ -1005,7 +1017,10 @@ fn drive_frame_advance(
     // frame. The blocking is still measured, just under its own name.
     let t_wait = t_wait.elapsed();
     let t0 = Instant::now();
-    if control.netplay_paused.load(Ordering::Acquire) || control.break_stop().is_some() {
+    if control.netplay_paused.load(Ordering::Acquire)
+        || control.changing_game.load(Ordering::Acquire)
+        || control.break_stop().is_some()
+    {
         return Drove::Nothing;
     }
     let core = &mut *guard;

@@ -130,7 +130,9 @@ use the corresponding features: `cheats/<rom_sha256>.toml` (Game Genie +
 raw RAM cheats), `movies/` (`.rnm` TAS recordings), `fds-saves/`
 (writable `.fds.sav` disk images), `races/<rom_sha256>/` and `ghost-maps/` (the runs
 and challenges [ghost racing](../ghost-racing.md) keeps, and its maps; see
-below), and — with the RetroAchievements feature built — `ra-progress/`. Each
+below), `recovered/` (what was not saved when the program ended without being able to
+ask: `<time>.rnm`, `<time>.rnmproj`, `<time>-hd-pack/`), and — with the
+RetroAchievements feature built — `ra-progress/`. Each
 is created on demand.
 
 ### Ghost racing files (v3.8.0, desktop only)

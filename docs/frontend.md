@@ -1563,7 +1563,8 @@ reorganized the order and regrouped several items — see the per-menu notes):
 - **File** — Open ROM (`F12`, native), Open Recent (MRU, missing files greyed
   out), Close ROM (v1.3.0), a **Save States** submenu (Save/Load State, Active
   Slot 0-7 radio, Save-to-Slot / Load-from-Slot, Manage States…), Take
-  Screenshot + Copy to Clipboard (native), Quit.
+  Screenshot + Copy to Clipboard (native), Quit. Close ROM, opening another game and
+  Quit ask first when something would be lost ([below](#leaving-a-game-or-the-program-v383)).
 - **Emulation** — Pause/Resume (disabled during netplay), Reset, Power Cycle,
   Frame Advance (`\`, single-steps one frame while paused), a hold-`Tab` Fast
   Forward hint, Run-Ahead selector (0-3, not in the browser), Speed presets, Region (read-only
@@ -2013,7 +2014,8 @@ System hotkeys (rebindable via `[input.system]`):
 - `F11` — toggle borderless fullscreen (native)
 - `F12` — open a different ROM via the system file dialog
 - `M` — toggle the menu bar
-- `Esc` — exit fullscreen if fullscreen, otherwise quit
+- `Esc` — exit fullscreen if fullscreen, otherwise quit (which asks first if something is
+  not saved)
 - `` ` `` (backtick) — toggle the status-bar RetroAchievements read-out between
   its compact and long-form variants (v1.7.0 beta.5 #55; it formerly toggled the
   debugger overlay, which now opens from Debug → Show Debugger)
@@ -2842,10 +2844,10 @@ since v2.1.9 to an animated `.gif` (video-only) or a `.wav` (audio-only).
 wasm / `no_std` builds are byte-identical with it off (the module is not even
 compiled). Implemented in `src/av_record.rs`.
 
-- **Output format = the chosen extension (v2.1.9).** The recorder always
-  captures both raw streams to temp files; the file extension picked in the save
-  dialog (`Container::from_path`) selects which the single stop-time `ffmpeg`
-  pass consumes. `.mp4` / `.mkv` = the two-input A/V mux (unchanged); `.gif` =
+- **Output format = the chosen extension (v2.1.9).** The recorder captures the raw
+  streams the format holds to temp files (v3.8.3: only those; a `.wav` used to write
+  14.7 MB of picture a second for nothing, and a `.gif` its sound); the file extension
+  picked in the save dialog (`Container::from_path`) selects them. `.mp4` / `.mkv` = the two-input A/V mux (unchanged); `.gif` =
   video-only through the single-pass `palettegen` / `paletteuse` filtergraph
   (per-clip optimized palette + Bayer dither, decimated to 25 fps for a small
   crisp GIF); `.wav` = audio-only transcode of the mono `f32le` PCM to canonical
@@ -2874,19 +2876,28 @@ compiled). Implemented in `src/av_record.rs`.
   source the screenshot path reads) and the same audio samples the audio sink
   received that frame (`audio_buf[..n]`, mono `f32`). It **never** advances the
   emulator, mutates the core, or alters the per-frame framebuffer / audio, so the
-  **determinism contract is untouched** and **AccuracyCoin holds 139/141** (the two newest upstream PPU tests are known gaps). With
+  **determinism contract is untouched**. With
   the feature off the produce path is byte-identical.
-- **Encoder = external `ffmpeg` pipe.** The recorder spawns `ffmpeg`, streams
-  **rawvideo** (`rgba`, 256x240, at the region frame rate as an exact rational
-  `1e9 / frame_nanos`) over **stdin** (input 0), and writes the **mono `f32le`**
-  PCM to a small temp sidecar that `ffmpeg` reads as input 1 (a sidecar rather
-  than a second pipe avoids the classic two-pipe deadlock without threads).
-  Output is H.264 (`libx264`, `veryfast`, `yuv420p`) + AAC. The sidecar is muxed
-  and deleted at stop. This keeps the default build free of heavy media codecs —
-  the only dependency is the system `ffmpeg` binary at run time.
+- **Encoder = external `ffmpeg`, once, at the end.** While recording, **rawvideo**
+  (`rgba`, 256x240, at the region frame rate as an exact rational
+  `1e9 / frame_nanos`) and **mono `f32le`** PCM go to two capture files beside the
+  output. Stopping closes them and runs `ffmpeg` over both on a thread of its own, into
+  a staged file that is renamed over the chosen name when it is whole. The default
+  output is H.264 (`libx264`, `veryfast`, `yuv420p`) + AAC. This keeps the default build
+  free of heavy media codecs: the only dependency is the system `ffmpeg` binary at run
+  time.
+- **A take's files are its own (v3.8.3).** The captures and the staged file carry the
+  process number, a count and the time in their names
+  (`<out>.<take>.video.rustynes-avtmp`), and are created exclusively, so two copies of
+  the program recording to one name do not empty or delete each other's, and nothing is
+  written through a link that was there before. The last one to finish has the name.
+- **A recording that ends early is kept (v3.8.3).** When a write fails (a full disk), when
+  the game is closed or another is opened, and on Quit, what was captured is cut to whole
+  frames and encoded, and the status line says how far it goes. If the encode itself
+  fails, the captures stay and the message names them with their format. Before, all of
+  these deleted the take; only the full disk left a line, on stderr.
 - **Graceful fallback when `ffmpeg` is absent.** Arming fails with a clear toast
-  (`A/V recording unavailable (no ffmpeg?)`) and emulation continues untouched; a
-  broken video/audio pipe mid-recording auto-stops + drops the recorder.
+  (`A/V recording unavailable (no ffmpeg?)`) and emulation continues untouched.
 - **Menu wiring.** Tools → **Record A/V** toggles via `MenuAction::AvRecordToggle`
   dispatched *after* the egui pass (like the other tools). Start opens an rfd
   save dialog (default `<data_dir>/recordings/<rom>-<utc>.mp4`); a second click
@@ -3473,6 +3484,39 @@ save state. The module is [`battery_save`](../crates/rustynes-frontend/src/batte
   [`battery_policy`](../crates/rustynes-frontend/src/battery_policy.rs);
   `battery_save` keeps only what is specific to a file (the path, the metadata
   size check, the bounded read, the atomic write).
+
+## Leaving a game or the program (v3.8.3)
+
+Quit (menu, `Esc`, window close), File > Close ROM and opening another game, or the same
+one again, end what is running. `app/leave_ops.rs` first counts what would be lost:
+
+| What | Asked about on | "Save" does |
+| --- | --- | --- |
+| The game's battery RAM or disk, when it cannot be written | all three | tries the write again |
+| A `TAStudio` project that differs from its file | all three | opens the project save dialog |
+| A movie recording, or a finished one that could not be written | Quit (a ROM change offers a recording for saving by itself) | opens the `.rnm` save dialog |
+| The HD-Pack Builder's tiles | Quit (they outlive a ROM change) | opens the folder dialog |
+| An A/V recording | Quit | nothing to do: it is finished, and the program closes when that is done |
+
+With nothing on the list the game goes at once. Otherwise the shell shows a window with one
+row for each, *Keep playing* and *Go on without saving* (`UiShell::leave`,
+`MenuAction::Leave`). The game runs on behind it, and nothing has been ended: a chooser that
+is cancelled or a write that fails leaves its row there. When the last row is done the game,
+or the program, goes by itself.
+
+- **The game stands still while it is replaced.** `App::may_leave_game` holds the emulation
+  thread (`EmuControl::set_changing_game`), writes the save and keeps the thread held until
+  the next console is installed or the load has failed. An FDS disk that is opened again is
+  built from its `.fds.sav`; the game used to run on between that read and its own last
+  write, which the new console then wrote over.
+- **Shutting down happens once, however the event loop ends** (`App::shut_down`): from
+  `about_to_wait` on a quit, and again after `run_app` returned, for winit need not come to
+  `about_to_wait` after an exit it was told of elsewhere. If nobody could be asked, an
+  unsaved movie, project or HD-pack capture is written to `<data_dir>/recovered/`.
+- F7 and F8 are refused while a movie records, as the menu greys them: they threw the
+  recording away.
+
+The tests are in `app/leave_tests.rs`.
 
 ## Battery saves in the browser (`IndexedDB`, wasm-winit, v2.9.7)
 

@@ -1207,6 +1207,10 @@ pub struct EmuCore {
     /// inert and byte-identical to a build without the feature.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     pub av_recorder: Option<crate::av_record::AvRecorder>,
+    /// v3.8.3 — a recording that ended by itself, for the app to finish: with the reason
+    /// when a write failed, without one when its game was closed or replaced.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    av_ended: Option<(crate::av_record::AvRecorder, Option<String>)>,
     /// v1.6.0 "Studio" Workstream H — HD-pack HD-AUDIO mixer, installed by the
     /// host when a pack that declares `<bgm>`/`<sfx>` tracks loads. A read-only
     /// tap on the FRONTEND audio path: when `Some`, each produced frame the
@@ -1725,6 +1729,10 @@ impl EmuCore {
         self.race.unload();
         self.movie.stop_playback(None);
         self.installs = self.installs.wrapping_add(1);
+        // v3.8.3 — an A/V recording too: it went on into the next game, at the picture
+        // rate of the one it was started on, or stood armed with no game at all.
+        #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+        self.end_av_recording(None);
         // A recording begun and not one frame long is nothing to offer.
         if let Some(movie) = self.movie.finish_recording().filter(|m| !m.is_empty()) {
             self.interrupted_recording = Some(movie);
@@ -1821,6 +1829,8 @@ impl EmuCore {
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_recorder: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            av_ended: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "hd-pack"))]
             hd_audio: None,
             lag_frames: 0,
@@ -3083,8 +3093,7 @@ impl EmuCore {
             } else if let Some(rec) = self.av_recorder.as_mut() {
                 // v3.8.2 (S4.7) — a rewind step is a picture without sound.
                 if let Err(e) = rec.push_silent_frame() {
-                    eprintln!("rustynes: A/V recording stopped (audio): {e}");
-                    self.av_recorder = None;
+                    self.end_av_recording(Some(e.to_string()));
                 }
             }
             if fx.breakpoint_hit.is_none() {
@@ -3227,9 +3236,29 @@ impl EmuCore {
             return;
         };
         if let Err(e) = rec.push_video(&self.present_fb) {
-            eprintln!("rustynes: A/V recording stopped (video): {e}");
-            self.av_recorder = None;
+            self.end_av_recording(Some(e.to_string()));
         }
+    }
+
+    /// v3.8.3 — the A/V recording ends here, because of `why` if a write failed. What was
+    /// captured is kept for the app to finish ([`Self::take_ended_av_recording`]): until
+    /// v3.8.3 a full disk threw a long take away, with a line on stderr.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn end_av_recording(&mut self, why: Option<String>) {
+        if let Some(rec) = self.av_recorder.take() {
+            if let Some(why) = &why {
+                eprintln!("rustynes: A/V recording stopped: {why}");
+            }
+            self.av_ended = Some((rec, why));
+        }
+    }
+
+    /// v3.8.3 — an A/V recording that ended by itself, and why if a write failed.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    pub const fn take_ended_av_recording(
+        &mut self,
+    ) -> Option<(crate::av_record::AvRecorder, Option<String>)> {
+        self.av_ended.take()
     }
 
     /// v1.6.0 "Studio" Workstream G — feed `samples`, a frame's drained audio
@@ -3242,8 +3271,7 @@ impl EmuCore {
             return;
         };
         if let Err(e) = rec.push_audio(samples) {
-            eprintln!("rustynes: A/V recording stopped (audio): {e}");
-            self.av_recorder = None;
+            self.end_av_recording(Some(e.to_string()));
         }
     }
 
@@ -3441,7 +3469,7 @@ impl EmuCore {
     /// perhaps with a write half done and the motor on (`T-FDS-REFUSAL-REPORT`), and
     /// that is told. A flush the game outlives says nothing: it may finish the write.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_fds_now(&mut self, closing: bool) -> bool {
+    fn flush_fds_now(&mut self, closing: bool) -> std::io::Result<()> {
         if closing
             && self.fds_save.is_some()
             && let Some(why) = self.nes.as_mut().and_then(Nes::take_last_disk_save_refusal)
@@ -3449,11 +3477,26 @@ impl EmuCore {
             eprintln!("rustynes: the last FDS disk write was not saved: {why}");
         }
         let Some(write) = self.fds_due_write(true) else {
-            return true;
+            return Ok(());
         };
         let result = write.write();
         self.fds_written(&write, &result);
-        result.is_ok()
+        result
+    }
+
+    /// v3.8.3 — write what the game has saved and is not in its file yet, before the game
+    /// goes. An error says why it could not be: then the console holds the only copy, and
+    /// [`Self::detach_battery`] would let that go.
+    ///
+    /// # Errors
+    ///
+    /// The reason, for the player.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_save_now(&mut self) -> Result<(), String> {
+        let battery = self.flush_battery(true);
+        let disk = self.flush_fds_now(false);
+        self.save_unwritten = battery.is_err() || disk.is_err();
+        battery.and(disk).map_err(|e| e.to_string())
     }
 
     /// v2.7.3 (FE-01) — bind the just-installed cartridge's battery RAM to its
@@ -3610,9 +3653,7 @@ impl EmuCore {
     pub fn flush_battery_now(&mut self) -> bool {
         // v2.9.9 (NF-16) — the FDS disk is the game's save too.
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.save_unwritten = !(self.flush_battery(true) & self.flush_fds_now(false));
-        }
+        let _ = self.write_save_now();
         #[cfg(target_arch = "wasm32")]
         if let Some(write) = self.web_battery_due(true) {
             crate::wasm_idb::spawn_battery_write(write);
@@ -3927,31 +3968,28 @@ impl EmuCore {
     /// land before the `Nes` it copies from is replaced, and by
     /// [`Self::start_sandboxed_session`], before a movie replaces it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_battery(&mut self, force: bool) -> bool {
+    fn flush_battery(&mut self, force: bool) -> std::io::Result<()> {
         let (Some(save), Some(nes)) = (self.battery.as_mut(), self.nes.as_mut()) else {
-            return true;
+            return Ok(());
         };
-        match save.flush(nes, force) {
-            Ok(_) => true,
-            Err(e) => {
-                eprintln!(
-                    "rustynes: battery save failed {}: {e}",
-                    save.path().display()
-                );
-                false
-            }
-        }
+        save.flush(nes, force).map(|_| ()).inspect_err(|e| {
+            eprintln!(
+                "rustynes: battery save failed {}: {e}",
+                save.path().display()
+            );
+        })
     }
 
     /// v2.7.3 (FE-01) — final write for the outgoing cartridge, then unbind it.
-    /// Call BEFORE a new ROM replaces the `Nes`, on close, and on exit.
+    /// Call BEFORE a new ROM replaces the `Nes`, on close, and on exit. What cannot be
+    /// written is gone after this: the app asks [`Self::write_save_now`] first.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn detach_battery(&mut self) {
-        self.flush_battery(true);
+        let _ = self.flush_battery(true);
         self.battery = None;
         // v2.9.9 (NF-16) — the outgoing FDS disk's final write. The periodic
         // check is throttled, so up to a second of writes can be pending.
-        self.flush_fds_now(true);
+        let _ = self.flush_fds_now(true);
         self.fds_save = None;
     }
 

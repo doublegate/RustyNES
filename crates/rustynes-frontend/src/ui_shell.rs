@@ -281,6 +281,65 @@ pub enum MenuAction {
     /// (native; the dispatch body is `#[cfg(not(wasm32))]`, the variant stays
     /// un-gated so the match remains exhaustive on every target).
     OpenDocumentation,
+    /// v3.8.3 — an answer to [`UiShell::leave`].
+    #[cfg(not(target_arch = "wasm32"))]
+    Leave(LeaveAnswer),
+}
+
+/// v3.8.3 — something that ends with the game or the program and is in no file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeaveRow {
+    /// The game's save cannot be written, for this reason.
+    Save(String),
+    /// A movie recording of this many frames.
+    Movie(usize),
+    /// The `TAStudio` project.
+    Project,
+    /// The HD-Pack Builder's capture, of this many tiles.
+    Pack(usize),
+    /// An A/V recording that is being encoded. It saves itself.
+    Encoding,
+}
+
+impl LeaveRow {
+    fn text(&self) -> String {
+        match self {
+            Self::Save(why) => crate::tf!(LeaveSave, why),
+            Self::Movie(frames) => crate::tf!(LeaveMovie, frames),
+            Self::Project => crate::t!(LeaveProject).to_owned(),
+            Self::Pack(tiles) => crate::tf!(LeavePack, tiles),
+            Self::Encoding => crate::t!(LeaveEncoding).to_owned(),
+        }
+    }
+
+    /// The label of the button that saves it, where the player can do that.
+    fn button(&self) -> Option<&'static str> {
+        match self {
+            Self::Save(_) => Some(crate::t!(LeaveTryAgain)),
+            Self::Movie(_) | Self::Project | Self::Pack(_) => Some(crate::t!(LeaveSaveAs)),
+            Self::Encoding => None,
+        }
+    }
+}
+
+/// v3.8.3 — what stands in the way of closing the game or the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveView {
+    /// Each thing that is not saved.
+    pub rows: Vec<LeaveRow>,
+    /// It is the program that ends.
+    pub quitting: bool,
+}
+
+/// v3.8.3 — the player's answer to a [`LeaveView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeaveAnswer {
+    /// Save this one, and ask again if anything is left.
+    Save(LeaveRow),
+    /// Go, and lose what is on the list.
+    GoOn,
+    /// Do not go.
+    Stay,
 }
 
 /// Per-frame outputs from [`UiShell::build`].
@@ -338,6 +397,8 @@ pub struct UiShell {
     /// v3.2.0 — the digits typed into the Datach barcode window. Kept between
     /// openings so the same card can be swiped again.
     pub barcode_input: String,
+    /// v3.8.3 — the question what to do with unsaved work, while it stands.
+    pub leave: Option<LeaveView>,
 }
 
 /// v1.5.0 "Lens" Workstream I9 — selects which device the Keyboard Shortcuts
@@ -414,6 +475,7 @@ impl UiShell {
             ra_detail: false,
             show_barcode: false,
             barcode_input: String::new(),
+            leave: None,
         }
     }
 
@@ -580,6 +642,10 @@ impl UiShell {
         about_window(&ctx, &mut self.show_about);
         self.shortcuts_window(&ctx, config);
         self.barcode_window(&ctx, frame, &mut out);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(answer) = self.leave.as_ref().and_then(|v| leave_window(&ctx, v)) {
+            out.action = Some(MenuAction::Leave(answer));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         crate::about_fx::render(&ctx);
 
@@ -2498,6 +2564,53 @@ fn esc_closes(ctx: &egui::Context, open: &mut bool) -> bool {
     } else {
         false
     }
+}
+
+/// v3.8.3 — the question what to do with unsaved work. Escape is "keep playing".
+#[cfg(not(target_arch = "wasm32"))]
+fn leave_window(ctx: &egui::Context, view: &LeaveView) -> Option<LeaveAnswer> {
+    let mut answer = None;
+    let title = if view.quitting {
+        crate::t!(LeaveQuitTitle)
+    } else {
+        crate::t!(LeaveTitle)
+    };
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            for row in &view.rows {
+                ui.add_space(6.0);
+                ui.label(row.text());
+                if let Some(label) = row.button()
+                    && ui.button(label).clicked()
+                {
+                    answer = Some(LeaveAnswer::Save(row.clone()));
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(crate::t!(LeaveStay)).clicked() {
+                    answer = Some(LeaveAnswer::Stay);
+                }
+                let go_on = if view.quitting {
+                    crate::t!(LeaveQuitAnyway)
+                } else {
+                    crate::t!(LeaveGoOn)
+                };
+                // Nothing is lost by an encode, which ends by itself.
+                if view.rows.iter().any(|r| *r != LeaveRow::Encoding) && ui.button(go_on).clicked()
+                {
+                    answer = Some(LeaveAnswer::GoOn);
+                }
+            });
+        });
+    if answer.is_none() && esc_closes(ctx, &mut true) {
+        answer = Some(LeaveAnswer::Stay);
+    }
+    answer
 }
 
 /// Apply the configured [`AppTheme`] to the egui context.

@@ -26,7 +26,7 @@ Famicom Disk System and Multicart appear only for games that use them; Ghost Rac
 | Open ROM… | `F12` | Native file picker for a `.nes` / `.fds` ROM, or a `.rnbundle` Multi-Disk bundle |
 | New Multi-Disk Bundle… | | Pick several `.fds` disks (or several cartridges) in order, then where to save the bundle; it is written and opened. See [Multi-Disk bundles](#multi-disk-bundles) (native only) |
 | Open Recent ▸ | | The recently-opened ROMs; missing files are greyed out. "Clear Recent" empties the list |
-| Close ROM | | Unload the game and go back to the empty window; locked during netplay, like Open ROM |
+| Close ROM | | Unload the game and go back to the empty window; asks first if its save could not be written or a TAStudio project is not saved; locked during netplay, like Open ROM |
 | Save States ▸ Save State | `F1` | Save to the active slot |
 | Save States ▸ Load State | `F4` | Load from the active slot |
 | Save States ▸ Active Slot ▸ | | Pick the active slot (Slot 1 to Slot 8) used by `F1` / `F4` |
@@ -35,7 +35,7 @@ Famicom Disk System and Multicart appear only for games that use them; Ghost Rac
 | Save States ▸ Manage States… | | Open the Save-States manager: a grid of slots, each with a thumbnail of the saved frame and its timestamp (or "Empty"), with per-slot Save / Load; the active slot is highlighted |
 | Take Screenshot | | Write a PNG of the current frame (native only) |
 | Copy Screenshot to Clipboard | | Copy the current frame to the system clipboard (native only) |
-| Quit | `Esc` | Close the window cleanly |
+| Quit | `Esc` | Close the window cleanly; asks first if a recording, a TAStudio project or the game's save is not on the disk |
 
 ### Emulation
 

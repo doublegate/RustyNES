@@ -1078,6 +1078,8 @@ struct AvFinalize {
     handle: std::thread::JoinHandle<Result<PathBuf, crate::av_record::AvError>>,
     /// Frames recorded, for the completion message.
     frames: u64,
+    /// The write that failed and ended it early, if one did.
+    broke_off: Option<String>,
 }
 
 /// Application state. Constructed in `resumed()` (per winit 0.30 idiom),
@@ -1198,7 +1200,10 @@ pub struct App {
     /// window. Polled by [`Self::poll_av_finalize`]; joined on exit so the
     /// recording still completes.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-    av_finalize: Option<AvFinalize>,
+    av_finalize: Vec<AvFinalize>,
+    /// v3.8.3 — a recorder was handed to the core, and may have ended by itself.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    av_armed: bool,
     /// v1.5.0 "Lens" Workstream I1 — a **persistent** system clipboard handle
     /// for File -> Copy Screenshot to Clipboard. On X11 / Wayland the clipboard
     /// content is *owned by the live process*: the previous code created a
@@ -1240,7 +1245,7 @@ pub struct App {
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     script_no: u32,
     /// The editor of a test, which has no window and so no debugger to hold one.
-    #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     editor_in_test: Option<crate::tastudio::TasEditor>,
     /// v1.7.0 "Forge" Workstream E1 — the host-mediated IPC bridge that OWNS the
     /// `comm.*` TCP / HTTP / WebSocket / memory-mapped-file connections. `None`
@@ -1296,8 +1301,26 @@ pub struct App {
     /// into the event loop. `None` on native.
     #[cfg(target_arch = "wasm32")]
     proxy: Option<winit::event_loop::EventLoopProxy<AppEvent>>,
-    /// Raised when the user asks to quit (Esc, window close).
+    /// The program ends. Set by [`Self::about_to_quit`] once nothing is lost by it.
     should_exit: bool,
+    /// v3.8.3 — the player asked to quit (Esc, the menu, window close).
+    #[cfg(not(target_arch = "wasm32"))]
+    quit_asked: bool,
+    /// v3.8.3 — [`Self::shut_down`] has run.
+    #[cfg(not(target_arch = "wasm32"))]
+    is_shut_down: bool,
+    /// v3.8.3 — what waits for the answer in [`crate::ui_shell::UiShell::leave`].
+    #[cfg(not(target_arch = "wasm32"))]
+    leaving: Option<leave_ops::Leave>,
+    /// v3.8.3 — the player has said to go without saving.
+    #[cfg(not(target_arch = "wasm32"))]
+    let_go: bool,
+    /// v3.8.3 — a finished movie that could not be written.
+    #[cfg(not(target_arch = "wasm32"))]
+    kept_movie: Option<rustynes_core::Movie>,
+    /// v3.8.3 — the hash of the `TAStudio` project last written or opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    project_in_file: Option<[u8; 32]>,
     /// `true` when emulation was auto-paused because the window lost focus
     /// (the `[ui] pause_on_focus_loss` `QoL`). Only an auto-pause is
     /// auto-resumed on regaining focus — a manual user pause is left alone.
@@ -1709,7 +1732,9 @@ impl App {
             config_path,
             data_dir,
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-            av_finalize: None,
+            av_finalize: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            av_armed: false,
             #[cfg(not(target_arch = "wasm32"))]
             clipboard: None,
             debugger: None,
@@ -1723,7 +1748,7 @@ impl App {
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_no: 0,
-            #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             editor_in_test: None,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
@@ -1743,6 +1768,12 @@ impl App {
                 })
                 .ok(),
             should_exit: false,
+            quit_asked: false,
+            is_shut_down: false,
+            leaving: None,
+            let_go: false,
+            kept_movie: None,
+            project_in_file: None,
             auto_paused: false,
             // Placeholder until `resumed()` reads the cartridge region;
             // any reasonable default (NTSC) keeps `WaitUntil` math sane
@@ -1894,7 +1925,7 @@ impl App {
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_no: 0,
-            #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             editor_in_test: None,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
@@ -2202,6 +2233,10 @@ impl App {
         // v3.8.2 — a write queued for the game is still that game's.
         #[cfg(not(target_arch = "wasm32"))]
         self.run_after_ui();
+        #[cfg(not(target_arch = "wasm32"))]
+        let Some(_still) = self.may_leave_game(&leave_ops::Leave::CloseRom) else {
+            return;
+        };
         #[cfg(target_arch = "wasm32")]
         {
             self.leave_browser_netplay();
@@ -2416,6 +2451,16 @@ impl App {
                 ));
                 return;
             }
+        };
+        // v3.8.3 — the game that runs is saved and stands still from here on. An FDS disk
+        // that is opened again is built from its save below: a write the game made after
+        // that read was lost under the next one of the new console.
+        let leave = leave_ops::Leave::Open {
+            path: path.to_path_buf(),
+            slot,
+        };
+        let Some(_still) = self.may_leave_game(&leave) else {
+            return;
         };
         // v1.2.0 Workstream B — load a ROM straight out of a `.zip` archive:
         // extract the first NES / FDS / NSF entry, then continue exactly as for
@@ -3454,6 +3499,8 @@ impl App {
         self.flush_fds_save(false);
         self.flush_battery();
         self.recover_audio();
+        #[cfg(feature = "av-record")]
+        self.collect_ended_av();
     }
 
     /// v2.7.3 (FE-01) — the periodic battery write. The copy is taken under a
@@ -3910,39 +3957,105 @@ impl App {
     /// abandon ffmpeg half-way and lose the take).
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     fn poll_av_finalize(&mut self, wait: bool) {
-        if !wait
-            && !self
-                .av_finalize
-                .as_ref()
-                .is_some_and(|f| f.handle.is_finished())
+        while let Some(at) = self
+            .av_finalize
+            .iter()
+            .position(|f| wait || f.handle.is_finished())
         {
-            return;
+            let AvFinalize {
+                handle,
+                frames,
+                broke_off,
+            } = self.av_finalize.remove(at);
+            let status = match handle.join() {
+                Ok(Ok(path)) => {
+                    eprintln!(
+                        "rustynes: A/V recording -> {} ({frames} frames)",
+                        path.display()
+                    );
+                    broke_off.map_or_else(
+                        || StatusMessage::success(crate::tf!(AvSaved, path.display())),
+                        |why| StatusMessage::error(crate::tf!(AvSavedUpTo, why, path.display())),
+                    )
+                }
+                Ok(Err(e)) => {
+                    eprintln!("rustynes: A/V recording finalize failed: {e}");
+                    StatusMessage::error(crate::tf!(AvFailed, e))
+                }
+                Err(_) => {
+                    eprintln!("rustynes: A/V recording finalize thread panicked");
+                    StatusMessage::error(crate::tf!(AvFailed, "?"))
+                }
+            };
+            self.ui.set_status(status);
+            // A quit may have waited for this.
+            if self.leaving == Some(leave_ops::Leave::Quit) {
+                self.settle_leaving();
+            }
         }
-        let Some(AvFinalize { handle, frames }) = self.av_finalize.take() else {
-            return;
+    }
+
+    /// v3.8.3 — end the A/V recording under way, if there is one, and see to one that has
+    /// ended by itself: its game went, or a write failed. Both are encoded.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn finish_av_recording(&mut self) {
+        let (ended, running) = {
+            let mut emu = self.emu.lock();
+            (emu.take_ended_av_recording(), emu.av_recorder.take())
         };
-        match handle.join() {
-            Ok(Ok(path)) => {
-                eprintln!(
-                    "rustynes: A/V recording -> {} ({frames} frames)",
-                    path.display()
-                );
-                self.ui.set_status(StatusMessage::success(format!(
-                    "A/V recording saved: {}",
-                    path.display()
-                )));
-            }
-            Ok(Err(e)) => {
-                eprintln!("rustynes: A/V recording finalize failed: {e}");
-                self.ui
-                    .set_status(StatusMessage::info("A/V recording failed (encode)"));
-            }
-            Err(_) => {
-                eprintln!("rustynes: A/V recording finalize thread panicked");
-                self.ui
-                    .set_status(StatusMessage::info("A/V recording failed (encode)"));
-            }
+        if let Some((recorder, why)) = ended {
+            self.encode_av(recorder, why);
         }
+        if let Some(recorder) = running {
+            self.encode_av(recorder, None);
+        }
+    }
+
+    /// v3.8.3 — see to an A/V recording that has ended by itself. Asked after every frame,
+    /// so without a recording it does not go near the emulator lock.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn collect_ended_av(&mut self) {
+        if !self.av_armed {
+            return;
+        }
+        let ended = {
+            let mut emu = self.emu.lock();
+            self.av_armed = emu.av_recorder.is_some();
+            emu.take_ended_av_recording()
+        };
+        if let Some((recorder, why)) = ended {
+            self.encode_av(recorder, why);
+        }
+    }
+
+    /// Encode `recorder` on a thread of its own. v2.7.3 (SEC-05): `stop` waits for ffmpeg
+    /// to mux, seconds to minutes for a long take, and it used to freeze the window for
+    /// the whole encode. `broke_off` is why the recording ended early, if it did.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn encode_av(&mut self, recorder: crate::av_record::AvRecorder, broke_off: Option<String>) {
+        let frames = recorder.frames();
+        let status = match std::thread::Builder::new()
+            .name("av-finalize".into())
+            .spawn(move || recorder.stop())
+        {
+            Ok(handle) => {
+                let status = broke_off.as_ref().map_or_else(
+                    || StatusMessage::info(crate::t!(AvFinishing)),
+                    |why| StatusMessage::error(crate::tf!(AvBrokeOff, why)),
+                );
+                self.av_finalize.push(AvFinalize {
+                    handle,
+                    frames,
+                    broke_off,
+                });
+                status
+            }
+            Err(e) => {
+                eprintln!("rustynes: A/V recording finalize thread failed: {e}");
+                StatusMessage::error(crate::tf!(AvFailed, e))
+            }
+        };
+        self.ui.set_status(status);
     }
 
     /// v1.6.0 "Studio" Workstream G — toggle A/V recording (native).
@@ -3958,36 +4071,13 @@ impl App {
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     fn handle_av_record_toggle(&mut self) {
         use crate::av_record::{AvParams, AvRecorder};
-        // Stop path: take the recorder out under a brief lock, then finalize
-        // it on its own thread. v2.7.3 (SEC-05): `stop` waits for ffmpeg to
-        // mux, seconds to minutes for a long take, and it used to run right
-        // here, freezing the window for the whole encode.
         if self.av_recording_active() {
-            let recorder = self.emu.lock().av_recorder.take();
-            if let Some(recorder) = recorder {
-                let frames = recorder.frames();
-                match std::thread::Builder::new()
-                    .name("av-finalize".into())
-                    .spawn(move || recorder.stop())
-                {
-                    Ok(handle) => {
-                        self.av_finalize = Some(AvFinalize { handle, frames });
-                        self.ui
-                            .set_status(StatusMessage::info("Finishing A/V recording..."));
-                    }
-                    Err(e) => {
-                        eprintln!("rustynes: A/V recording finalize thread failed: {e}");
-                        self.ui
-                            .set_status(StatusMessage::info("A/V recording failed (encode)"));
-                    }
-                }
-            }
+            self.finish_av_recording();
             return;
         }
-        // The previous take's temp and staging files are named after its
-        // output path, so a new take must not start while one is finishing:
-        // choosing the same file would write over what ffmpeg is reading.
-        if self.av_finalize.is_some() {
+        // Two takes do not share files (v3.8.3), but one with the same name would end up
+        // under the other, whichever is encoded first.
+        if !self.av_finalize.is_empty() {
             self.ui.set_status(StatusMessage::info(
                 "A/V recording: still finishing the previous recording",
             ));
@@ -4056,6 +4146,7 @@ impl App {
         match AvRecorder::start(params) {
             Ok(recorder) => {
                 self.emu.lock().av_recorder = Some(recorder);
+                self.av_armed = true;
                 eprintln!("rustynes: A/V recording armed -> {}", out_path.display());
                 self.ui.set_status(StatusMessage::success(format!(
                     "Recording A/V to {}",
@@ -4086,22 +4177,14 @@ impl App {
             // Now, not at the next turn of the event loop: the dialog holds that up,
             // and the emulation thread plays on.
             self.give_back_genie_codes();
-            let Some(movie) = finished else {
-                return;
-            };
-            let outcome = self.movie_save_dialog(&movie);
-            self.ui.set_status(outcome);
+            if let Some(movie) = finished {
+                self.deliver_movie(movie);
+            }
         } else {
-            // v2.3.0 — movies and netplay are mutually exclusive.
-            if self.netplay.is_active() {
-                eprintln!("rustynes: leave netplay before recording a movie");
+            if self.refuse_movie_action(false) {
                 return;
             }
             let mut guard = self.emu.lock();
-            if guard.nes.is_none() {
-                eprintln!("rustynes: movie record: no ROM loaded");
-                return;
-            }
             // v3.7.0 — no recording over live ROM edits
             // (`EmuCore::recording_refusal`).
             if let Some(why) = guard.recording_refusal() {
@@ -4149,6 +4232,30 @@ impl App {
         }
     }
 
+    /// v3.8.3 — whether a movie key has to be refused, and say why on the screen. The
+    /// menu greys these cases, and the keys did not ask: F7 and F8 during a recording
+    /// threw it away without a word. `over_recording`: this would end one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refuse_movie_action(&mut self, over_recording: bool) -> bool {
+        // v2.3.0 — movies and netplay are mutually exclusive.
+        let why = if self.netplay.is_active() {
+            crate::t!(MovieRefusedNetplay)
+        } else {
+            let emu = self.emu.lock();
+            if emu.nes.is_none() {
+                crate::t!(MovieRefusedNoGame)
+            // (A race has its own answer: `EmuCore::session_refusal`.)
+            } else if over_recording && emu.movie.is_recording() && !emu.race.is_active() {
+                crate::t!(MovieRefusedRecording)
+            } else {
+                return false;
+            }
+        };
+        eprintln!("rustynes: {why}");
+        self.ui.set_status(StatusMessage::info(why));
+        true
+    }
+
     /// `F7` — toggle TAS movie playback (native).
     ///
     /// **Start**: open a `.rnm` file via the rfd dialog, deserialize it,
@@ -4164,9 +4271,7 @@ impl App {
             eprintln!("rustynes: movie playback stopped");
             return;
         }
-        // v2.3.0 — movies and netplay are mutually exclusive.
-        if self.netplay.is_active() {
-            eprintln!("rustynes: leave netplay before playing a movie");
+        if self.refuse_movie_action(true) {
             return;
         }
         // v3.4.0 — RA hardcore prohibits recorded-input playback.
@@ -4184,6 +4289,8 @@ impl App {
             Ok(b) => b,
             Err(e) => {
                 eprintln!("rustynes: movie open failed {}: {e}", path.display());
+                self.ui
+                    .set_status(StatusMessage::error(crate::tf!(MovieNotOpened, e)));
                 return;
             }
         };
@@ -4258,10 +4365,7 @@ impl App {
     /// continuation. No-op if no ROM is loaded.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_movie_branch(&mut self) {
-        // v2.9.9 (NF-11) — movies and netplay are mutually exclusive (v2.3.0);
-        // record, play and import refused already, the branch did not.
-        if self.netplay.is_active() {
-            eprintln!("rustynes: leave netplay before branching a movie");
+        if self.refuse_movie_action(true) {
             return;
         }
         let mut guard = self.emu.lock();
@@ -4353,6 +4457,8 @@ impl App {
     /// browser. A no-op when nothing was interrupted. Called after the install
     /// lock is released, so the (blocking) native dialog never holds it.
     fn deliver_interrupted_recording(&mut self) {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+        self.collect_ended_av();
         let Some(movie) = self.emu.lock().take_interrupted_recording() else {
             return;
         };
@@ -4361,22 +4467,15 @@ impl App {
             movie.len()
         )));
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let outcome = self.movie_save_dialog(&movie);
-            self.ui.set_status(outcome);
-        }
+        self.deliver_movie(movie);
         #[cfg(target_arch = "wasm32")]
         save_movie_wasm(&movie);
     }
 
-    /// Serialize + write `movie` to a `.rnm` file chosen via the rfd save
-    /// dialog (native). Defaults the directory to `<data_dir>/movies/`.
+    /// Ask for the `.rnm` file a recording goes to (native). Defaults the directory to
+    /// `<data_dir>/movies/`.
     #[cfg(not(target_arch = "wasm32"))]
-    ///
-    /// v2.9.9 (NF-20): returns the outcome for the caller's status line; it
-    /// was on stderr only, so a cancelled dialog discarded a recording with
-    /// nothing on screen to say so.
-    fn movie_save_dialog(&self, movie: &rustynes_core::Movie) -> StatusMessage {
+    fn ask_for_movie_file(&self) -> Option<PathBuf> {
         let dir = self.movies_dir();
         if let Some(d) = dir.as_ref() {
             // Best-effort: create the movies dir so the dialog opens there.
@@ -4388,26 +4487,7 @@ impl App {
         if let Some(d) = dir {
             dialog = dialog.set_directory(d);
         }
-        let Some(path) = dialog.save_file() else {
-            eprintln!("rustynes: movie save cancelled; recording discarded");
-            return StatusMessage::info(crate::t!(MovieNotSaved));
-        };
-        let bytes = movie.serialize();
-        match crate::atomic_write::write_atomic(&path, &bytes) {
-            Ok(()) => {
-                eprintln!(
-                    "rustynes: movie saved ({} frames, {} bytes) -> {}",
-                    movie.len(),
-                    bytes.len(),
-                    path.display()
-                );
-                movie_saved_status(movie)
-            }
-            Err(e) => {
-                eprintln!("rustynes: movie save failed {}: {e}", path.display());
-                StatusMessage::error(format!("Movie save failed: {e}"))
-            }
-        }
+        dialog.save_file()
     }
 
     /// v1.6.0 B1 — import an external TAS movie (FCEUX `.fm2` / `BizHawk` `.bk2`)
@@ -5177,12 +5257,20 @@ impl App {
         else {
             return;
         };
-        if let Err(e) = crate::atomic_write::write_atomic(&path, &bytes) {
-            eprintln!(
-                "rustynes: TAStudio project save failed {}: {e}",
-                path.display()
-            );
-        }
+        let status = match crate::atomic_write::write_atomic(&path, &bytes) {
+            Ok(()) => {
+                self.project_is_in_file(&bytes);
+                StatusMessage::success(crate::tf!(ProjectSaved, path.display()))
+            }
+            Err(e) => {
+                eprintln!(
+                    "rustynes: TAStudio project save failed {}: {e}",
+                    path.display()
+                );
+                StatusMessage::error(crate::tf!(ProjectNotSaved, e))
+            }
+        };
+        self.ui.set_status(status);
     }
 
     /// v1.6.0 "Studio" A2 — load a `.rnmproj` project into the active session.
@@ -5226,6 +5314,16 @@ impl App {
                     "TAStudio project not opened: {err}"
                 )));
             eprintln!("rustynes: TAStudio project parse failed: {err}");
+            return;
+        }
+        // As it would be written now, which is how it is compared.
+        let bytes = self
+            .debugger
+            .as_ref()
+            .and_then(DebuggerOverlay::tas_editor)
+            .map(crate::tastudio::TasEditor::to_rnmproj);
+        if let Some(bytes) = bytes {
+            self.project_is_in_file(&bytes);
         }
     }
 
@@ -6986,10 +7084,9 @@ impl App {
                     }
                 }
             }
-            MenuAction::Quit => {
-                self.should_exit = true;
-                event_loop.exit();
-            }
+            MenuAction::Quit => self.quit(event_loop),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuAction::Leave(answer) => self.answer_leaving(answer),
             MenuAction::TogglePause => {
                 // A manual pause/resume takes ownership of the pause state, so
                 // a subsequent focus-regain must not auto-resume it (and a
@@ -8901,6 +8998,22 @@ impl App {
         }
     }
 
+    /// The player asks to end the program. On the desktop v3.8.3 asks back first if
+    /// anything is not saved (`app/leave_ops.rs`), in the `about_to_wait` that follows.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(clippy::missing_const_for_fn))]
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = event_loop;
+            self.ask_to_quit();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.should_exit = true;
+            event_loop.exit();
+        }
+    }
+
     /// v1.5.0 "Lens" Workstream I2 — run a resolved system action. Extracted
     /// from the keyboard-event handler so BOTH the normal path (key not claimed
     /// by egui) and the global-hotkey path (key claimed by egui — `Tab` Fast
@@ -8914,8 +9027,7 @@ impl App {
                 if self.ui.fullscreen {
                     self.toggle_fullscreen();
                 } else {
-                    self.should_exit = true;
-                    event_loop.exit();
+                    self.quit(event_loop);
                 }
             }
             SysAction::SaveState => {
@@ -12558,10 +12670,7 @@ impl ApplicationHandler<AppEvent> for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => {
-                self.should_exit = true;
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => self.quit(event_loop),
             WindowEvent::Resized(size) => {
                 if let Some(gfx) = &mut self.gfx {
                     gfx.resize(size.width, size.height);
@@ -12688,7 +12797,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let shell_window_open = self.ui.show_settings_window
                     || self.ui.show_about
                     || self.ui.show_shortcuts
-                    || self.ui.show_welcome;
+                    || self.ui.show_welcome
+                    || self.ui.leave.is_some();
                 // v1.5.0 "Lens" Workstream I2 — split the "egui is busy" gate into
                 // two distinct levels:
                 //   - `text_input`: a real text widget has keyboard focus (a
@@ -14467,32 +14577,14 @@ impl ApplicationHandler<AppEvent> for App {
         // the last pass is still to be written.
         #[cfg(not(target_arch = "wasm32"))]
         self.run_after_ui();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.about_to_quit() {
+            self.shut_down();
+            event_loop.exit();
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
         if self.should_exit {
-            // v2.8.0 Phase 5 increment 3 — stop + join the emulation thread
-            // BEFORE the final flushes so it can't produce mid-teardown.
-            #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-            if let Some(mut thread) = self.emu_thread.take() {
-                thread.shutdown();
-            }
-            // v2.2.0 — final FDS writable-disk flush so the last writes aren't
-            // lost on quit. No-op when clean / non-FDS. Native-only.
-            #[cfg(not(target_arch = "wasm32"))]
-            self.flush_fds_save(true);
-            // v2.7.3 (FE-01) — the final battery write on quit.
-            #[cfg(not(target_arch = "wasm32"))]
-            self.emu.lock().detach_battery();
-            // v3.8.0 — a race finished since the last redraw is still kept.
-            #[cfg(not(target_arch = "wasm32"))]
-            self.race_collect_result();
-            #[cfg(not(target_arch = "wasm32"))]
-            self.race_keep_waiting(true);
-            // v2.7.3 (SEC-05) — let a finishing A/V recording complete.
-            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-            self.poll_av_finalize(true);
-            // v2.7.0 — save the RA progress sidecar on quit. No-op when no RA
-            // session / game. Native-only + feature-gated.
-            #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-            self.save_ra_progress();
             event_loop.exit();
             return;
         }
@@ -14595,6 +14687,8 @@ fn drive_native(
         app.event_proxy = Some(event_loop.create_proxy());
     }
     let ended = event_loop.run_app(&mut app);
+    // Nothing to do if the loop ended the way it should.
+    app.shut_down();
     app.write_what_is_left();
     ended?;
     Ok(())
@@ -14719,10 +14813,14 @@ fn refuse_movie_in_netplay() {
 #[cfg(not(target_arch = "wasm32"))]
 mod find_ops;
 #[cfg(not(target_arch = "wasm32"))]
+mod leave_ops;
+#[cfg(not(target_arch = "wasm32"))]
 mod race_ops;
 
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "retroachievements"))]
 mod hardcore_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod leave_tests;
 
 #[cfg(test)]
 mod tests {
@@ -17640,12 +17738,7 @@ mod tests {
         );
         assert!(export.contains("recording_snapshot()"));
         assert!(export.contains("self.ui.set_status("));
-        assert!(
-            prod.contains(
-                "fn movie_save_dialog(&self, movie: &rustynes_core::Movie) -> StatusMessage {"
-            ),
-            "the .rnm save dialog does not return its outcome"
-        );
+        // (The outcome of a recording that ends: `app/leave_ops.rs`.)
         let clip = body("fn handle_history_export_clip(&mut self, seconds: f64) {");
         assert!(clip.contains("self.ui.set_status("));
     }
