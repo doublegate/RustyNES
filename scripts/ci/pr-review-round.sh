@@ -53,10 +53,10 @@ end=$((SECONDS + minutes * 60))
 silent=0
 while :; do
     if head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid) \
-        && body=$(review) && said=$(status "$head"); then
+        && [[ -n $head ]] && body=$(review) && said=$(status "$head"); then
         silent=0
         round=$(agy_body_head "$marker" <<<"$body")
-        [[ $(agy_body_reviewed_sha <<<"$body") != "$head" ]] || break
+        [[ -z $head || $(agy_body_reviewed_sha <<<"$body") != "$head" ]] || break
         if [[ $said == "success empty diff"* ]]; then
             echo "the reviewer found an empty diff on $head: there is no round" >&2
             exit 3

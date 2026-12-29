@@ -18,8 +18,9 @@
 #      `/agy-ack <sha> <reason>` written on this PR after it; and when another PR has the same
 #      head and any review of it ever failed, only such an ack settles it. An ack counts when
 #      its author has WRITE access (the association GitHub shows is a label: someone with the
-#      Triage role reads COLLABORATOR) and the reviewer's own handler accepted it on this PR,
-#      which it says in a comment. A refused ack is a comment too, and used to pass here.
+#      Triage role reads COLLABORATOR) and the reviewer's own handler accepted it on this PR:
+#      the commit has an "acknowledged: ..." status from after it, and the PR the handler's
+#      "Acknowledged" to that person from after that. See the table at `acks=` below.
 #   2. agy answered. A maintainer-side comment, review or review reply exists AFTER the final
 #      agy round was posted (the review comment's last edit; the same second is not after). This
 #      is the rule agents broke: they answered round N, pushed, and merged without reading round
@@ -30,8 +31,16 @@
 #      maintainer-side comment or reply created after it. Those findings never become threads,
 #      so check 3 cannot see them.
 #   5. Every required check is SUCCESS, and the PR is MERGEABLE. The required checks default to
-#      this repository's `CI success`; `--required-check NAME` (repeatable) replaces that list, for
-#      a repository given with `-R` whose branch protection names other checks.
+#      the one pr-merge-ready.conf names; `--required-check NAME` (repeatable) replaces that list,
+#      for a repository given with `-R` whose branch protection names other checks.
+#   6. Where pr-merge-ready.conf says EVERY_CHECK=1: no check that RAN failed, and none is still
+#      running. A repository needs this if no required check stands for all of them, because jobs
+#      with a `paths` filter cannot be required by name (they would read MISSING). The reviewer's
+#      own job and its status are exempt: rule 1 judges them. So is CodeRabbit's, which may never
+#      resolve and blocks nothing.
+#
+# This script and its self-test are the same files in RustyNES and RustyNES_MiSTer. What differs
+# is in pr-merge-ready.conf.
 #
 # "Maintainer-side" means a non-bot author whose association is OWNER, MEMBER or COLLABORATOR.
 # A merged or closed PR is evaluated the same way (mergeability is then not applicable), which
@@ -51,7 +60,10 @@ set -euo pipefail
 # is only chronological under byte order. A UTF-8 locale's collation is not byte order, so pin it.
 export LC_ALL=C
 
-REPO="doublegate/RustyNES"
+# shellcheck source=scripts/ci/pr-merge-ready.conf
+. "${PR_MERGE_READY_CONF:-$(dirname -- "${BASH_SOURCE[0]}")/pr-merge-ready.conf}"
+: "${DEFAULT_REPO:?in pr-merge-ready.conf}" "${DEFAULT_CHECK:?in pr-merge-ready.conf}" "${EVERY_CHECK:?in pr-merge-ready.conf}"
+REPO="$DEFAULT_REPO"
 EXPLAIN=0
 PR=""
 REQUIRED_CHECKS=()
@@ -79,7 +91,7 @@ while [ $# -gt 0 ]; do
 done
 case "$PR" in ''|*[!0-9]*) usage ;; esac
 # `${#arr[@]}`, not `"${arr[@]}"`: expanding an empty array under `set -u` errors on bash < 4.4.
-[ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || REQUIRED_CHECKS=("CI success")
+[ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || REQUIRED_CHECKS=("$DEFAULT_CHECK")
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
   || { echo "invalid repo '$REPO'" >&2; exit 2; }
 
@@ -181,40 +193,45 @@ has_write_access() {
 
 # When `/agy-ack <this head> <reason>` was ACCEPTED on THIS PR after its newest round, or nothing.
 # agy-review.sh's `agy_ack_parse` reads the same first line; an ack it would refuse for a missing
-# reason or another commit is not one here either. It refuses for more than that (a review still
-# running, a round that finished after the ack), so its own reply has to follow the ack.
+# reason or another commit is not one here either. It refuses for more than that, so what it DID is
+# read, not guessed: for an ack it accepts it posts the status "acknowledged: <reason>" on the
+# commit, and then the comment "Acknowledged: ... on `<head>` (by `<login>`)" on the PR.
 #
-# WHICH ack a reply answers is not written in it, so the comments are walked in their order, with
-# the acks each person still waits for. An "Acknowledged" names its writer (`by `login``) and
-# settles that person's ack if it is the only one waiting; of two in a row the answer may be the
-# other's. A "Not acknowledged" names nobody and takes one off everybody's list; where there were
-# more, it is not known which are left ("?"). That can only lose an acceptance, never lend one. Prints "<time> <login> yes|no" for each ack.
-acks="$(jq -r --arg head "$head" --arg posted "$agy_posted" --arg cut "$cutoff" '
+# So an ack A of person P is accepted if there are such a status S and such a comment C for P with
+# A <= S <= C (whole seconds). Neither alone will do: S does not say which PR or whose ack it was,
+# and C may answer an earlier one. No reply has to be matched to its ack:
+#
+#   what happened                                             A <= S <= C        so
+#   posted, nothing yet                                       no S, no C         no
+#   answered "Acknowledged"                                   yes                yes
+#   answered "Not acknowledged"                               no S, no C         no
+#   never answered, then another by P, accepted               S and C of the 2nd yes, for both
+#   the status was set and the comment failed                 no C               no; the next one yes
+#   refused, then accepted                                    S and C of the 2nd yes
+#   accepted, then a new round of the same head               A before the round not looked at
+#   accepted before the round, answered after it; then
+#     a second one that is refused                            S before the 2nd   no
+#   accepted, then a new head                                 S is on the old commit  no
+#   two people, one accepted and one refused, in any order    C names its person each their own
+#   accepted on another PR with the same head                 no C here          no
+#
+# "For both": the person's word on this head after this round was accepted, which is all rule 1
+# asks. Prints "<time> <login> yes|no" for each ack.
+acks="$(jq -r --arg head "$head" --arg posted "$agy_posted" --arg cut "$cutoff" --slurpfile st "$TMP/st.json" '
   def line: (.body // "") | split("\n")[0] | sub("\r$"; "");
-  [.[] | select(.created_at <= $cut)
-       | if .user.type != "Bot" then
-           select((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR"))
-           | select(line | test("^/agy-ack([ \t]|$)"))
-           | {at: .created_at, turn: 0, who: .user.login,
-              sha: ((line | capture("^/agy-ack[ \t]+(?<sha>[0-9a-fA-F]{7,40})[ \t]+[^ \t]")? // {sha: ""}).sha | ascii_downcase)}
-         elif .user.login == "github-actions[bot]" then
-           (line | capture("^Acknowledged: `agy-review` is now `success` on `(?<on>[0-9a-f]+)` [(]by `(?<by>[^`]+)`[)]")
-             // (if startswith("Not acknowledged") then {on: "", by: ""} else empty end))
-             as $r | {at: .created_at, turn: 1, on: $r.on, by: $r.by}
-         else empty end]
-  | sort_by(.at, .turn)
-  | reduce .[] as $c ({waiting: {}, out: {}};
-      if $c.turn == 0 then
-        .waiting[$c.who] += [$c.at]
-        | if $c.sha != "" and ($c.sha as $sha | $head | startswith($sha)) and $posted != "" and $c.at > $posted
-          then .out["\($c.at) \($c.who)"] = "no" else . end
-      elif $c.by == "" then .waiting |= map_values(if length > 1 then .[1:] | map("?") else [] end)
-      else (.waiting[$c.by] // []) as $w
-        | if ($w | length) == 1 and $c.on == $head and .out["\($w[0]) \($c.by)"]
-          then .out["\($w[0]) \($c.by)"] = "yes" else . end
-        | .waiting[$c.by] = $w[1:]
-      end)
-  | .out | to_entries | sort_by(.key)[] | "\(.key) \(.value)"' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
+  [$st[0][] | select(.state == "success" and ((.description // "") | startswith("acknowledged:"))) | .created_at] as $set
+  | [.[] | select(.user.type == "Bot" and .user.login == "github-actions[bot]" and .created_at <= $cut)
+         | . as $c | line
+         | capture("^Acknowledged: `agy-review` is now `success` on `(?<on>[0-9a-f]+)` [(]by `(?<by>[^`]+)`[)]")? // empty
+         | select(.on == $head) | {by, at: $c.created_at}] as $said
+  | [.[] | select(.user.type != "Bot" and ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR")))
+         | select($posted != "" and .created_at > $posted and .created_at <= $cut)
+         | {at: .created_at, who: .user.login,
+            sha: ((line | capture("^/agy-ack[ \t]+(?<sha>[0-9a-fA-F]{7,40})[ \t]+[^ \t]")? // empty).sha | ascii_downcase)}
+         | select(.sha as $sha | $head | startswith($sha))]
+  | sort_by(.at)[] | . as $a
+  | any($set[]; . as $s | $s >= $a.at and any($said[]; .by == $a.who and .at >= $s))
+  | "\($a.at) \($a.who) \(if . then "yes" else "no" end)"' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
 own_ack_at="" ack_refused=""
 while read -r at who accepted; do
   [ -n "$at" ] || continue
@@ -373,6 +390,7 @@ ROLLUP='def rollup: (.statusCheckRollup // [])[]
   | ([.completedAt, .startedAt, .createdAt] | map(select(. != null and . != "" and (startswith("0001-") | not))) | first // "") as $at
   | {n: (.name // .context), w: (.workflowName // ""),
      c: (if $at > $cut then "NOT FINISHED BEFORE THE MERGE"
+         elif $at == "" and $cut != "9999" then "WITHOUT A TIME, SO NOT KNOWN TO BE FROM BEFORE THE MERGE"
          elif (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end | ascii_upcase)}; '
 for check in "${REQUIRED_CHECKS[@]}"; do
   ci="$(jq -r --arg name "$check" --arg cut "$cutoff" "$ROLLUP"'
@@ -384,6 +402,22 @@ for check in "${REQUIRED_CHECKS[@]}"; do
     fail "required check '${check}' is ${ci}"
   fi
 done
+
+# --- 6. every check that ran ----------------------------------------------------------------
+# NEUTRAL and SKIPPED are not failures. A review job that failed and was recovered by /agy-review
+# leaves its red CheckRun behind (that run updates the status alone), and a status of the reviewer
+# from after a merge is not this PR's; rule 1 reads the ones that count.
+if [ "$EVERY_CHECK" = 1 ]; then
+  ran_bad="$(jq -r --arg cut "$cutoff" "$ROLLUP"'
+        [rollup | select(.w != "Antigravity PR Review" and (.n | IN("CodeRabbit", "agy-review") | not))
+        | select(.c | IN("SUCCESS","NEUTRAL","SKIPPED") | not)
+        | "\(.n) is \(.c)"] | join("; ")' <<< "$pr_json")"
+  if [ -n "$ran_bad" ]; then
+    fail "a check that ran is not green: ${ran_bad}"
+  else
+    ok "every check that ran is SUCCESS, NEUTRAL or SKIPPED"
+  fi
+fi
 mergeable="$(jq -r '.mergeable' <<< "$pr_json")"
 if [ "$state" != OPEN ]; then
   note "mergeability not applicable (${state})"

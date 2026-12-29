@@ -32,6 +32,11 @@ TMPD="$(mktemp -d)"
 trap 'rm -rf -- "${TMPD:?}"' EXIT
 mkdir -p "$TMPD/bin"
 export STUB_DIR="$TMPD/fx"
+# The cases have their own settings, so that they are the same in both repositories; this
+# repository's are looked at by themselves, below.
+export PR_MERGE_READY_CONF="$TMPD/conf"
+settings() { printf 'DEFAULT_REPO="own/repo"\nDEFAULT_CHECK="CI success"\nEVERY_CHECK=%s\n' "$1" > "$PR_MERGE_READY_CONF"; }
+settings 0
 
 # The stub. Paths are matched on the REST resource; anything it does not recognise exits 1, which
 # the script must report as an API failure (exit 2), never as a verdict.
@@ -95,8 +100,8 @@ reset_fixtures() {
   mkdir -p "$STUB_DIR"
   : > "$STUB_DIR/calls.log"
   jq -n --arg h "$HEAD_SHA" '{number: 7, state: "OPEN", mergedAt: null, headRefOid: $h, mergeable: "MERGEABLE",
-      statusCheckRollup: [{name: "CI success", status: "COMPLETED", conclusion: "SUCCESS"},
-                          {name: "build (ubuntu)", status: "COMPLETED", conclusion: "SUCCESS"}]}' > "$STUB_DIR/pr.json"
+      statusCheckRollup: [{name: "CI success", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-12T09:55:00Z"},
+                          {name: "build (ubuntu)", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-12T09:54:00Z"}]}' > "$STUB_DIR/pr.json"
   jq -n --arg b "$(agy_body "$HEAD_SHA" $'### Blocking issues\n\nNone found.')" '[
       {user: {login: "doublegate", type: "User"}, author_association: "OWNER", body: "@coderabbitai review",
        created_at: "2026-12-12T08:00:00Z", updated_at: "2026-12-12T08:00:00Z"},
@@ -151,7 +156,7 @@ has() { grep -qF -- "$1" <<< "$OUT"; }
 # --- the ready case ---------------------------------------------------------------------------------
 reset_fixtures
 run 7
-check "a ready PR is merge-ready" '[ "$RC" = 0 ] && has "merge-ready: PR doublegate/RustyNES#7, head $HEAD_SHA" && ! has FAIL'
+check "a ready PR is merge-ready" '[ "$RC" = 0 ] && has "merge-ready: PR own/repo#7, head $HEAD_SHA" && ! has FAIL'
 
 # --- LC_ALL is pinned, whatever the caller's locale -----------------------------------------------
 reset_fixtures
@@ -202,16 +207,23 @@ check "a success status with no review comment on the PR fails" \
 # one turns the other green too, whatever the other's round found.
 BLOCKING_ROUND=$'### Blocking issues\n\n- `a.rs:1`: this loses a save.\n\n### Suggestions\n\nNone.'
 CLEAN_ROUND=$'### Blocking issues\n\nNone found.\n\n### Suggestions\n\nNone.'
-# The reviewer answers an ack it accepts in a comment of its own, a few seconds later.
-own_ack() { # $1 the comment's first line, $2 created_at, $3 association, $4 login, $5 "refused", "silent" or "late"
-  fx ic.json --arg b "$1" --arg at "$2" --arg as "$3" --arg who "${4:-doublegate}" \
-    '. + [{user: {login: $who, type: "User"}, author_association: $as, body: $b, created_at: $at, updated_at: $at}]'
-  local reply="Acknowledged: \`agy-review\` is now \`success\` on \`$HEAD_SHA\` (by \`${4:-doublegate}\`)."
-  [ "${5:-}" != refused ] || reply="Not acknowledged: a review of \`$HEAD_SHA\` is still running."
-  [ "${5:-}" != silent ] || return 0
-  fx ic.json --arg b "$reply" --arg at "${2%Z}" --argjson after "$([ "${5:-}" = late ] && echo 30 || echo 5)" \
-    '. + [{user: {login: "github-actions[bot]", type: "Bot"}, author_association: "NONE", body: $b,
-           created_at: ($at + "Z" | fromdate + $after | todate), updated_at: ($at + "Z" | fromdate + $after | todate)}]'
+# What the reviewer does with an ack it accepts: a status on the commit, then a comment.
+say() { # $1 login, $2 type, $3 association, $4 body, $5 time
+  fx ic.json --arg l "$1" --arg t "$2" --arg as "$3" --arg b "$4" --arg at "$5" \
+    '. + [{user: {login: $l, type: $t}, author_association: $as, body: $b, created_at: $at, updated_at: $at}]'
+}
+status_set() { # $1 time
+  fx history.json --arg at "$1" '[{context: "agy-review", state: "success", description: "acknowledged: x", created_at: $at}] + .'
+}
+said_yes() { # $1 login, $2 time, $3 the commit
+  say "github-actions[bot]" Bot NONE "Acknowledged: \`agy-review\` is now \`success\` on \`${3:-$HEAD_SHA}\` (by \`$1\`). A push re-runs the review and replaces this." "$2"
+}
+said_no() { say "github-actions[bot]" Bot NONE "Not acknowledged: a review of \`$HEAD_SHA\` is still running." "$1"; }
+own_ack() { # $1 the comment's first line, $2 created_at, $3 association, $4 login, $5 "refused"
+  say "${4:-doublegate}" User "$3" "$1" "$2"
+  if [ "${5:-}" = refused ]; then said_no "${2%0Z}5Z"; return; fi
+  status_set "${2%0Z}4Z"
+  said_yes "${4:-doublegate}" "${2%0Z}5Z"
 }
 blocked_round() { reset_fixtures; fx ic.json --arg b "$(agy_body "$HEAD_SHA" "$BLOCKING_ROUND")" '.[1].body = $b'; }
 
@@ -244,19 +256,53 @@ check "an /agy-ack by a collaborator without write access does not" '[ "$RC" = 1
 blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" COLLABORATOR stranger
 run 7
 check "nor one by someone GitHub knows no access of" '[ "$RC" = 1 ] && has "without write access"'
-# Whose answer it is: another ack's acceptance, posted late, settles nothing.
-blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} x" "2026-12-12T10:20:00Z" OWNER doublegate late
-own_ack "/agy-ack ${HEAD_SHA:0:12} y" "2026-12-12T10:20:20Z" OWNER doublegate refused
-run 7
-check "an earlier ack's late acceptance is not the refused one's" '[ "$RC" = 1 ] && has "the reviewer has not accepted"'
-blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} x" "2026-12-12T10:20:00Z" COLLABORATOR triager refused
-own_ack "/agy-ack ${HEAD_SHA:0:12} y" "2026-12-12T10:21:00Z" OWNER
-run 7
-check "an ack accepted after another one was refused counts" '[ "$RC" = 0 ] && ! has FAIL'
-blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} x" "2026-12-12T10:20:00Z" COLLABORATOR triager silent
-own_ack "/agy-ack ${HEAD_SHA:0:12} y" "2026-12-12T10:21:00Z" OWNER
-run 7
-check "and one after an ack that got no answer" '[ "$RC" = 0 ] && ! has FAIL'
+# The table at `acks=` in the script, a row a case. Each line of a story is
+#   ack [LOGIN] | yes [LOGIN] | no | status | round | old-yes   and the second of 10:20 it happened in.
+story() { # NAME, "ready" or "not", the lines
+  local name="$1" want="$2" what who at rc=1 line
+  shift 2
+  blocked_round
+  for line in "$@"; do
+    read -r at what who <<< "$line"
+    at="2026-12-12T10:20:${at}Z"
+    case "$what" in
+      ack) say "${who:-doublegate}" User COLLABORATOR "/agy-ack ${HEAD_SHA:0:12} read" "$at" ;;
+      yes) said_yes "${who:-doublegate}" "$at" ;;
+      old-yes) said_yes "${who:-doublegate}" "$at" "$OTHER_SHA" ;;
+      no) said_no "$at" ;;
+      status) status_set "$at" ;;
+      # The round is posted anew: its comment is edited, and it is answered.
+      round) fx ic.json --arg at "$at" '.[1].updated_at = $at' ;;
+      *) echo "no such line: $line" >&2; exit 2 ;;
+    esac
+  done
+  say doublegate User OWNER "Round answered." "2026-12-12T10:21:00Z"
+  jq '. + {other: "write"}' "$STUB_DIR/access.json" > "$STUB_DIR/a.new" && mv "$STUB_DIR/a.new" "$STUB_DIR/access.json"
+  run 7
+  [ "$want" = not ] || rc=0
+  check "acks: $name" "[ \"\$RC\" = $rc ]"
+}
+story "posted, nothing yet" not "10 ack"
+story "answered yes" ready "10 ack" "12 status" "13 yes"
+story "all in one second" ready "10 ack" "10 status" "10 yes"
+story "answered no" not "10 ack" "13 no"
+story "never answered, then accepted" ready "10 ack" "20 ack" "22 status" "23 yes"
+story "never answered twice, then accepted" ready "10 ack" "15 ack" "20 ack" "22 status" "23 yes"
+story "the status was set and the comment failed" not "10 ack" "12 status"
+story "and the next one is accepted" ready "10 ack" "12 status" "20 ack" "22 status" "23 yes"
+story "a comment without the status" not "10 ack" "13 yes"
+story "refused, then accepted" ready "10 ack" "13 no" "20 ack" "22 status" "23 yes"
+story "accepted, then a new round" not "10 ack" "12 status" "13 yes" "20 round"
+story "and accepted again" ready "10 ack" "12 status" "13 yes" "20 round" "30 ack" "32 status" "33 yes"
+story "accepted before the round, answered after it, then refused" not \
+  "10 ack" "12 status" "20 round" "30 ack" "31 yes" "33 no"
+story "the same with somebody else's refusal between" not \
+  "10 ack" "12 status" "20 round" "25 ack other" "26 no" "30 ack" "31 yes" "33 no"
+story "accepted for another head" not "10 ack" "12 status" "13 old-yes"
+story "two people, one accepted and then one refused" ready "10 ack" "11 ack other" "12 status" "13 yes" "14 no"
+story "two people, one refused and then one accepted" ready "10 ack other" "11 ack" "12 no" "13 status" "14 yes"
+story "an answer to somebody else" not "10 ack" "11 ack triager" "12 status" "13 yes other"
+story "accepted on another PR with the same head" not "10 ack" "12 status" "13 no"
 blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" OWNER doublegate refused
 run 7
 check "an /agy-ack the reviewer did not accept does not" '[ "$RC" = 1 ] && has "the reviewer has not accepted"'
@@ -353,7 +399,16 @@ check "a reply in a CodeRabbit review's own second does not answer it" \
 # --- names this script repeats from elsewhere ---------------------------------------------------------
 # The default required check is a job name, and the reviewer's login is agy-review.sh's: a rename
 # there would make this script refuse everything (safe, but baffling), so it is caught here.
-check "the default required check is a job of ci.yml" 'grep -qxF "    name: CI success" "$HERE/../../.github/workflows/ci.yml"'
+# shellcheck source=scripts/ci/pr-merge-ready.conf
+own_settings() { ( . "$HERE/pr-merge-ready.conf"; printf '%s' "${!1}" ); }
+# shellcheck disable=SC2034 # read by `check`
+required_in="$(grep -lxF "    name: $(own_settings DEFAULT_CHECK)" "$HERE"/../../.github/workflows/*.yml)"
+check "this repository's required check is a job of one workflow, which always runs" \
+  '[ -f "$required_in" ] && ! grep -qE "^ +paths(-ignore)?:" "$required_in"'
+check "the repository is the one agy-review.sh is in" \
+  '[[ "$(own_settings DEFAULT_REPO)" == doublegate/RustyNES* ]] && [[ "$(own_settings EVERY_CHECK)" == [01] ]]'
+check "the workflow rule 6 leaves out is the reviewer's" \
+  'grep -qxF "name: Antigravity PR Review" "$HERE/../../.github/workflows/antigravity-review.yml" && grep -qF "\"Antigravity PR Review\"" "$SUT"'
 check "the reviewer's login is the one agy-review.sh edits its comment as" \
   '[ "$(grep -cF ".user.login == \"github-actions[bot]\"" "$HERE/../agy-review.sh")" -ge 1 ] && grep -qF ".user.login == \"github-actions[bot]\"" "$SUT"'
 
@@ -394,6 +449,9 @@ check "one from before it does" '[ "$RC" = 0 ]'
 merged; fx pr.json '.statusCheckRollup[0] += {completedAt: "", startedAt: "2026-12-12T10:30:00Z"}'
 run 7
 check "a blank time is no time" '[ "$RC" = 1 ] && has "NOT FINISHED BEFORE THE MERGE"'
+merged; fx pr.json '.statusCheckRollup[0] |= del(.completedAt)'
+run 7
+check "a check without a time is not known to be from before the merge" '[ "$RC" = 1 ] && has "WITHOUT A TIME"'
 merged; fx pr.json '.statusCheckRollup[0].completedAt = "2026-12-12T10:30:00Z"'
 run 7
 check "a check that finished after the merge does not count" '[ "$RC" = 1 ] && has "is NOT FINISHED BEFORE THE MERGE"'
@@ -536,6 +594,44 @@ for ep in issues/7/comments pulls/7/comments pulls/7/reviews; do
   run 7
   check "a failed $ep list exits 2, not an empty list" '[ "$RC" = 2 ] && has "an API failure is never read as ready" && ! has merge-ready'
 done
+
+# Rule 6, where the settings ask for it: every check that RAN must be green.
+reset_fixtures
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "FAILURE"}'
+run 7
+check "without the setting only the required checks count" '[ "$RC" = 0 ]'
+settings 1
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "FAILURE"}'
+run 7
+check "a failed check that is not required still blocks" '[ "$RC" = 1 ] && has "FAIL: a check that ran is not green: testbench is FAILURE"'
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "IN_PROGRESS", conclusion: ""}'
+run 7
+check "a running check that is not required still blocks" '[ "$RC" = 1 ] && has "testbench is IN_PROGRESS"'
+fx pr.json '.statusCheckRollup[1] = {name: "markdownlint", status: "COMPLETED", conclusion: "SKIPPED"}'
+run 7
+check "a skipped check does not block" '[ "$RC" = 0 ]'
+fx pr.json '.statusCheckRollup[1] = {name: "CodeRabbit", status: "IN_PROGRESS", conclusion: ""}'
+run 7
+check "CodeRabbit never resolving does not block" '[ "$RC" = 0 ]'
+fx pr.json '.statusCheckRollup[1] = {context: "Socket Security", state: "FAILURE"}'
+run 7
+check "a failed commit status that is not required still blocks" '[ "$RC" = 1 ] && has "Socket Security is FAILURE"'
+fx pr.json '.statusCheckRollup[1] = {name: "review", workflowName: "Antigravity PR Review", status: "COMPLETED", conclusion: "FAILURE"}'
+run 7
+check "a failed reviewer job recovered by /agy-review does not block (rule 1 owns it)" '[ "$RC" = 0 ]'
+fx pr.json '.statusCheckRollup[1] = {name: "review", workflowName: "Some Other Workflow", status: "COMPLETED", conclusion: "FAILURE"}'
+run 7
+check "a failed job named review in another workflow still blocks" '[ "$RC" = 1 ] && has "review is FAILURE"'
+merged
+fx pr.json '.statusCheckRollup += [{context: "agy-review", state: "FAILURE", startedAt: "2026-12-12T11:00:00Z"}]'
+run 7
+check "a review status from after the merge is rule 1's to judge" '[ "$RC" = 0 ] && ! has FAIL'
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-12T11:00:00Z"}'
+run 7
+check "a check that ran green after the merge says nothing about it" '[ "$RC" = 1 ] && has "testbench is NOT FINISHED BEFORE THE MERGE"'
+settings 0
+reset_fixtures
 
 echo "pr-merge-ready selftest: ${pass} passed, ${failn} failed"
 [ "$failn" -eq 0 ]

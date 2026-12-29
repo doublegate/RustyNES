@@ -46,25 +46,36 @@ AGY_ARCHIVE_SECTION='<!-- agy-archive-section -->'
 # review of this very file quoted both sentinels on lines of their own, and the finding after
 # them was cut off. The real section sentinel is followed by the start sentinel, with nothing
 # between the two but what agy-review.sh writes there: the note about dropped rounds, the
-# opening of the <details>, and blank lines. A body from before the section sentinel existed has
-# none, and its last line is the end sentinel. This is the ONE rule for where a round ends:
+# opening of the <details>, and blank lines; and there is an end sentinel below it. A finding can
+# quote the two together as well: where there is a choice, the archive is the one whose first line
+# is a round mark. A body from before the section sentinel existed ends in the end sentinel, which
+# no later one does, whatever it quotes. This is the ONE rule for where a round ends:
 # agy-review.sh, pr-merge-ready.sh and pr-review-round.sh all read by it.
 # shellcheck disable=SC2016 # awk's own variables
 AGY_FIND_ARCHIVE='
   { sub(/\r$/, ""); L[++N] = $0 }
-  function find_archive(   i, j, any, last) {
+  function take(i, j,   k) {
+    if (!from) { from = i; start = j }
+    for (k = j + 1; k <= N && L[k] == ""; k++);
+    if (L[k] != mark) return 0
+    from = i; start = j
+    return 1
+  }
+  function find_archive(   i, j, last, ends) {
     from = start = 0
     for (i = 1; i <= N; i++) {
       if (L[i] != "") last = L[i]
+      if (L[i] == e) ends = i
+    }
+    for (i = 1; i <= N; i++) {
       if (L[i] != sec) continue
-      any = 1
       for (j = i + 1; j <= N; j++)
         if (L[j] != "" && L[j] != "<details>" && L[j] !~ /^<summary>.*<\/summary>$/ \
             && L[j] !~ /^<sub>[0-9]+ earlier round\(s\) dropped/) break
-      if (j <= N && L[j] == s) { from = i; start = j; return }
+      if (j < ends && L[j] == s && take(i, j)) return
     }
-    if (any || last != e) return
-    for (i = 1; i <= N; i++) if (L[i] == s) { from = start = i; return }
+    if (from || last != e) return
+    for (i = 1; i <= N; i++) if (L[i] == s && take(i, i)) return
   }'
 
 # The newest round of a comment body: everything after the marker, before the archive.
@@ -75,7 +86,7 @@ AGY_FIND_ARCHIVE='
 # end of its input: `exit` would kill a writer still writing (SIGPIPE).
 agy_body_head() {
   local marker="$1"
-  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" "$AGY_FIND_ARCHIVE"'
+  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" -v mark="$AGY_ROUND_MARK" "$AGY_FIND_ARCHIVE"'
       END {
         find_archive()
         for (i = 1; i <= N && (!from || i < from); i++) print L[i]
@@ -94,7 +105,7 @@ agy_body_archive() {
   # inside the sentinels ahead of the first round; starting at the round mark discards them,
   # so a corrupted archive heals on its first pass instead of needing a manual edit. The
   # matching stray `</details>` is dropped by the tail filter below for the same reason.
-  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" \
+  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" -v mark="$AGY_ROUND_MARK" \
       -v r="$AGY_ROUND_MARK" "$AGY_FIND_ARCHIVE"'
     END {
       find_archive()
@@ -140,7 +151,7 @@ agy_body_archive() {
 # that legacy preamble is read too -- up to the first round mark only, so a note quoted inside a
 # round's text is still never counted -- or a migrated comment would lose its disclosure.
 agy_body_dropped_count() {
-  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" \
+  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" -v mark="$AGY_ROUND_MARK" \
       -v r="$AGY_ROUND_MARK" "$AGY_FIND_ARCHIVE"'
     END {
       find_archive()
@@ -246,7 +257,7 @@ AGY_REVIEWED_SHA_PREFIX='<!-- agy-reviewed-sha: '
 #
 # Args: $1 the prefix (AGY_REVIEWED_AT_PREFIX or AGY_REVIEWED_SHA_PREFIX).
 agy_body_header_value() {
-  awk -v p="$1" -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" '
+  awk -v p="$1" -v sec="$AGY_ARCHIVE_SECTION" -v mark="$AGY_ROUND_MARK" -v s="$AGY_ARCHIVE_START" '
     done { next }
     { sub(/\r$/, "") }
     NR > 8 || $0 == sec || $0 == s { done = 1; next }

@@ -143,6 +143,24 @@ for quoted in "$START" "$SECTION" "$SECTION"$'\n\n'"text"$'\n'"$START" "$END_" "
   done
 done
 
+# The section and the start sentinel together, as in a review of the reviewer itself.
+ROUND='<!-- agy-round -->'
+for archive in "" "$ARCHIVE" "$DROPPED"; do
+  archive="${archive/OLDER ROUND/$ROUND$'\n'OLDER ROUND}"
+  reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "$(printf 'FIRST\n%s\n%s\nLAST FINDING' "$SECTION" "$START")" "$archive")"
+  run pr-review-round.sh 7 o/r 0
+  check "a round that quotes both sentinels together is whole" \
+    '[ "$RC" = 0 ] && has "LAST FINDING" && ! has "OLDER ROUND"'
+done
+reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "$(printf 'FIRST\n%s\nLAST FINDING' "$SECTION")" \
+  "$(printf '\n%s\n%s\nOLDER ROUND\n%s' "$START" "$ROUND" "$END_")")"
+run pr-review-round.sh 7 o/r 0
+check "a comment from before the section sentinel may quote it" \
+  '[ "$RC" = 0 ] && has "LAST FINDING" && ! has "OLDER ROUND"'
+reset; : > "$FX/head"
+run pr-review-round.sh 7 o/r 0
+check "no head is no answer, not a round" '[ "$RC" = 2 ]'
+
 # --- pr-thread-answer.sh
 reset
 run pr-thread-answer.sh 7 11 'fixed, see `x`' o/r
