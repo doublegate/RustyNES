@@ -139,6 +139,37 @@ fn a_color_dreams_submapper_1_has_no_bus_conflicts() {
     }
 }
 
+/// `Taito_X1_005`: "All registers exist at $7EFx and mirrored at $7E7x because the CPU A7
+/// line is ignored", and the arrangement's "is not mirrored at $7EF7".
+#[test]
+fn the_x1_005_ignores_a7_and_has_no_second_mirroring_register() {
+    for base in [0x7EF0u16, 0x7E70] {
+        let mut m = Image::new(80, None, 8, 16).board();
+        for (reg, value) in [(0, 6), (1, 8), (2, 21), (3, 22), (4, 23), (5, 24)] {
+            m.cpu_write(base + reg, value);
+        }
+        let chr = [0, 0x0400, 0x0800, 0x0C00, 0x1000, 0x1400, 0x1800, 0x1C00];
+        assert_eq!(chr.map(|a| m.ppu_read(a)), [6, 7, 8, 9, 21, 22, 23, 24]);
+        for (reg, value) in [(0xA, 3), (0xC, 5), (0xE, 7)] {
+            m.cpu_write(base + reg, value);
+        }
+        assert_eq!([0x8000, 0xA000, 0xC000].map(|a| m.cpu_read(a)), [3, 5, 7]);
+        m.cpu_write(base + 6, 1);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical, "{base:04X}");
+        m.cpu_write(base + 7, 0);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical, "{base:04X}");
+        m.cpu_write(base + 8, 0xA3);
+        m.cpu_write(base + 9, 0xA3);
+        m.cpu_write(0x7F12, 0x5A);
+        assert_eq!(m.cpu_read(0x7F92), 0x5A, "{base:04X}: the RAM");
+        // The neighbours are no registers.
+        for other in [0x7E6Eu16, 0x7E80, 0x7EE0, 0x7D7A, 0x7D7E] {
+            m.cpu_write(other, 1);
+        }
+        assert_eq!([0x8000, 0xA000, 0xC000].map(|a| m.cpu_read(a)), [3, 5, 7]);
+    }
+}
+
 /// `$A001` bit 7 clear: "reads from the PRG RAM region [...] return open bus".
 #[test]
 fn a_disabled_mmc3_ram_floats() {
