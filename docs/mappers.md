@@ -1167,66 +1167,45 @@ every power-off (it was kept only in save states).
   first 256 bytes), and every host keeps those in one record beside the games' own:
   `datach-main-unit.sav` in the desktop's and the phones' `battery` directory and in the
   libretro core's `RustyNES` save directory, `datach-main-unit:battery` in a browser.
-- **A game's own file stays whole**, both chips, so an older RustyNES and another
-  emulator read it as before.
-- **Which copy wins.** Until v3.8.3 each game had a copy, and they may differ. The first
-  game opened whose copy was ever used founds the shared record; from then on every game
-  gets the shared one, and its own part behind it. Beside its own save a game keeps the
-  shared bytes it last had (`<its .sav>.shared`), so a host can tell an old version of the
-  shared memory, which is replaced, from anything else (a v3.8.2 save, a file the player
-  put there, progress of a session that could not share), which is copied first. A copy
-  is the whole save: `<its .sav>.before-shared`, then `.before-shared.2` to `.9`, and the
-  same bytes once. An all-zero or all-`$FF` chip was never used and is not copied.
-- **What each state of the two files leads to**, the same on every host:
+- **Where the Datach's memory is saved.** Each byte has one home. The shared record holds
+  the main unit's bytes, the game's own save the cartridge's. The own save goes on
+  beginning with 256 bytes of the main unit, as every version has written it, but from
+  v3.8.3 on they are only copied through, never changed: they are what stood there before.
+  The same on the desktop, the phones and in a browser:
 
-  | the game's own save | the shared one | the session | the files |
-  |---|---|---|---|
-  | none | none | starts erased, shares | none is made before a change |
-  | none | right | gets the shared bytes | the own one is made, in a browser and in libretro with the game's first write |
-  | right, used | none | keeps its bytes, shares | the shared one is made from it |
-  | right, never used | none | keeps its bytes, shares | unchanged; the shared one is made when a game first uses that memory |
-  | right | right, the same | shares | unchanged |
-  | right | right, used, other bytes | gets the shared ones | the own one is replaced, after a copy where the bullet above asks for one |
-  | right, used, no old version | right, never used | keeps its bytes, shares | the shared one is made anew from it |
-  | right, never used or an old version | right, never used | gets the shared, erased ones | the own one is replaced, no copy |
-  | none, or right | short, odd, too long, unreadable | plays and saves with its own copy; the player is told | the shared one is never written, and the own one only by the game |
-  | short, odd, too long, unreadable | any | plays without a save, and saves nothing; the player is told | both unchanged, no copy, nothing founded |
-  | right | right, but a copy is due and cannot be written (or all nine names are taken) | as with an unusable shared one | both unchanged |
-
-  "Used" and "never used" are said of the adapter's part. A game that saves only to its own
-  chip (*Battle Rush*) therefore leaves no shared file behind, which would put erased
-  memory in the place of the next game's older save.
-  "Right" is a length the board takes: 256, or 384 on *Battle Rush*, which takes 256 as
-  well. libretro has no file for the first column: the frontend reads the `.srm` into the
-  buffer and answers for its length. A shared file that turns bad during a session is not
-  written over either.
-- **Two games one after the other.** The game that leaves (A) may still have a write to make
-  when the next one (B) is open. Every host follows one table, and what either game had is
-  afterwards in the shared record or in a copy:
-
-  | two sessions, late write | the shared one | at A's next start |
+  | | the main unit's bytes | the cartridge's bytes |
   |---|---|---|
-  | B has founded the shared one from its own save | stays B's | A's own save is copied, then gets the shared bytes |
-  | B has written since | stays B's | the same |
-  | B has only been given the shared bytes, and never writes | takes A's | nothing to copy |
-  | the same, and B writes after A | takes A's, then B's | A's own save is copied, then gets the shared bytes |
-  | two opens at once, B before A's save was read | made or read for B alone | as if A had not been opened |
-  | two opens at once, A's save read first | A's, and B finds it | nothing to copy |
+  | a game starts with | the shared record; without one, the first 256 bytes of its own save; without that, erased memory | its own save |
+  | starting writes | nothing | nothing |
+  | a change is stored in | the shared record | its own save, behind the 256 bytes as they were (erased, if there was no save) |
+  | the record cannot be used (unreadable, or not 256 bytes) | from the own save; not stored, and the player is told; the record is not touched, also when it turns bad during a game | as always |
+  | the own save cannot be used | the game plays without a save and stores nothing in either; the player is told | |
 
-  The desktop, the phones and libretro walk it in `rustynes_gamedb::shared_save`: one lock
-  is held from reading the files to noting the session, so two opens are always one after
-  the other there. In a browser reading, joining and storing are one transaction of the
-  database, which orders two opens and a write that is on its way; for a game that has been
-  left by then nothing is stored. (Without a database, in `localStorage`, all of it happens
-  in one step.) Android hands the bytes
-  over when the games change places, unless the new one resumes a state, which brings its
-  own; a browser gives the next game the bytes that a refused write still holds.
-- **To go back to a copy**, close the game. Put the copy in the place of the game's own
-  save, and its first 256 bytes in the place of the shared file, which has to have exactly
-  that length: `head -c 256 <its .sav>.before-shared > datach-main-unit.sav`.
-- **libretro** joins the two before the game's first frame, or before the first state it
-  is given or asked for: the frontend fills the save buffer after `retro_load_game`, and a
-  state brings the memory of the machine it is from.
+  So opening a game replaces nothing a player had. Memory that is all zeros or all `$FF`
+  and was so when the game started is not stored: nobody has used it yet, and an empty
+  record would stand before the older save of another game. A game that erases memory
+  which was in use does store it.
+- **Two games one after the other, or at once.** The last one that changes the main unit's
+  memory wins, and a session that changes nothing writes nothing. The game that leaves
+  stores its last change before the next one reads (Android: when the two change places;
+  a browser: its writes and the next read are in that order, and a write that was refused is
+  what the next game starts from). What a game that has been left stores later than that goes in
+  only while the record is as that game knew it, so it never undoes the next one's.
+- **The price.** v3.8.2 and other emulators read only the own save, whose first 256 bytes
+  are from before v3.8.3: there the main unit's memory is as it was then. The same bytes of a second game that had its own copy are
+  out of sight once there is a shared record. To make one of them the shared one, close the
+  game and copy it: `head -c 256 <its .sav> > datach-main-unit.sav`.
+- **libretro** is the exception: the frontend writes the live memory, both chips, into the
+  `.srm`. Its first 256 bytes are therefore what the main unit holds now, and an older
+  RustyNES finds them there. Before the shared record first takes the place of other, used
+  bytes, the core copies the save once to `<ROM hash>.before-shared.srm` in its
+  `RustyNES` save directory; without that copy the record is not used, and the player is
+  told. The memory is opened before the game's first frame, or before the first state it is
+  given or asked for: the frontend fills the save buffer after `retro_load_game`, and a
+  state brings the memory of the machine it is from. The frontend answers for the `.srm` itself.
+- **A resumed state.** Android resumes a game from the state of its last session and gives it the shared memory
+  afterwards: another game may have changed it since. A state the player loads brings its own
+  memory, which is then stored like any change.
 - **Movies and netplay start from erased chips.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). Every chip of mappers 16, 157
   and 159 clears to `$FF`, the contents of a board nobody has saved to, so such a

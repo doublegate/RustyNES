@@ -41,12 +41,12 @@ final class BatterySaver: @unchecked Sendable {
     private var disabled = false
     private let queue = DispatchQueue(label: "com.doublegate.rustynes.battery")
 
-    /// How much of the save goes to the file the Datach's games share as well (v3.8.3).
-    private let shared: SharedSave
+    /// Store the Datach's memory, which has a file of its own (v3.8.3); why not, if not.
+    private let storeShared: () -> String?
 
-    init(url: URL, shared: SharedSave) {
+    init(url: URL, storeShared: @escaping () -> String?) {
         self.url = url
-        self.shared = shared
+        self.storeShared = storeShared
     }
 
     /// The `.sav` URL for the ROM with SHA-256 `sha`.
@@ -112,18 +112,16 @@ final class BatterySaver: @unchecked Sendable {
     /// flush retries; `DurableWrite` keeps the previous file intact (v3.6.0:
     /// it also syncs the file and its directory, which `.atomic` never did).
     private func writeIfChanged(_ current: Data) {
-        guard !disabled, !current.isEmpty, current != last else { return }
+        guard !disabled else { return }
+        if let why = storeShared() { NSLog("%@", "RustyNES: \(why)") }
+        guard !current.isEmpty, current != last else { return }
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
             try DurableWrite.write(current, to: url)
-            // If the shared part fails, this file is ahead of it, and the next flush
-            // writes both again, even if the game has taken its change back by then.
-            let why = giveOutSharedSave(path: url.path, ram: current, share: shared)
-            last = why == nil ? current : nil
-            if let why { NSLog("%@", "RustyNES: the Datach's shared memory was not saved: \(why)") }
+            last = current
         } catch {
             NSLog("%@", "RustyNES: battery save failed: \(error)")
         }

@@ -1397,8 +1397,7 @@ impl RustyNesLibretro {
         // keeps the previous game's disk saves.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
-        self.store_shared_unit();
-        self.shared_unit = None;
+        self.leave_shared_unit();
         // We use `GET_GAME_INFO_EXT` directly via the raw environment callback.
         //
         // Split into the smallest unsafe regions the type system allows, so the
@@ -1687,7 +1686,7 @@ impl RustyNesLibretro {
     /// and the machine are both put back. A state without a record (every
     /// state from before v3.6.0) restores exactly as it did.
     fn unserialize(&mut self, slice: &[u8]) -> bool {
-        self.put_shared_unit_together();
+        self.open_shared_unit();
         let (state, recorded) = match options::split_state(slice) {
             Ok(split) => split,
             Err(why) => {
@@ -1955,14 +1954,14 @@ impl RustyNesLibretro {
         }
     }
 
-    /// Before a Datach game first runs, or takes or gives a state: the adapter's memory, shared
-    /// with the other games, and the game's own save become one ([`shared_unit`]).
-    fn put_shared_unit_together(&mut self) {
+    /// Before a Datach game first runs, or takes or gives a state: it finds what the adapter
+    /// holds ([`shared_unit`]).
+    fn open_shared_unit(&mut self) {
         let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_mut()) else {
             return;
         };
         if unit.waits()
-            && let Err(e) = unit.put_together(nes, write_file_atomically)
+            && let Err(e) = unit.open(nes, write_file_atomically)
         {
             self.shared_unit = None;
             let trouble = rustynes_gamedb::shared_save::trouble(&e);
@@ -1971,8 +1970,16 @@ impl RustyNesLibretro {
         }
     }
 
-    /// Store the shared memory now, for a game that goes. Guarded as the disk's last write
-    /// is: it runs on a poisoned core too, and outside [`Self::contained`].
+    /// The game goes: store the shared memory, and forget what its next frame was to say,
+    /// which the next game's first frame would show as its own.
+    fn leave_shared_unit(&mut self) {
+        self.store_shared_unit();
+        self.shared_unit = None;
+        self.message = None;
+    }
+
+    /// Guarded as the disk's last write is: it runs on a poisoned core too, and outside
+    /// [`Self::contained`].
     fn store_shared_unit(&mut self) {
         let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_ref()) else {
             return;
@@ -3237,7 +3244,7 @@ impl Core for RustyNesLibretro {
             if core.dual.is_some() {
                 core.run_dual(ctx);
             } else if core.nes.is_some() {
-                core.put_shared_unit_together();
+                core.open_shared_unit();
                 core.run_single(ctx);
             }
             if let Some(message) = core.message.take() {
@@ -3340,8 +3347,7 @@ impl Core for RustyNesLibretro {
         // saves.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
-        self.store_shared_unit();
-        self.shared_unit = None;
+        self.leave_shared_unit();
         self.nes = None;
         self.dual = None;
         self.poisoned = false;
@@ -3396,8 +3402,7 @@ impl Core for RustyNesLibretro {
         // save was lost when the game closed.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
-        self.store_shared_unit();
-        self.shared_unit = None;
+        self.leave_shared_unit();
         self.nes = None;
         self.dual = None;
         self.genie_cheats.clear();
@@ -3497,7 +3502,7 @@ impl Core for RustyNesLibretro {
             }
             // Before the first state too: one made of the game's own save would put that
             // back over the shared memory (review on #859).
-            core.put_shared_unit_together();
+            core.open_shared_unit();
             // Generates the deterministic binary blob representing the console hardware
             // state. Single console → `snapshot_core_into`; a Vs. DualSystem cabinet →
             // `VsDualSystem::snapshot_into` (a self-describing blob of BOTH consoles,

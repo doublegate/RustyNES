@@ -73,9 +73,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 - The Netplay window shows the time to the furthest player and back.
 - Lua: `tastudio:onqueryitembg`, `onqueryitemtext` and `onqueryitemicon` decorate the piano roll.
-- The Datach games share the main unit's memory, as on the console. The first game loaded gives it
-  its own; what another game had is kept beside its save as `.before-shared`. A save or a shared
-  file that cannot be read, or has a wrong length, is left as it is, and a message says so.
+- The Datach games share the main unit's memory, as on the console: what one game leaves there, the
+  next one finds. It has a file of its own, `datach-main-unit.sav`. A game's own save keeps what it
+  had of that memory before, unchanged, and starts from it until a game has written the shared file.
+  v3.8.2 and other emulators see only that older part. (RetroArch writes the shared memory into
+  the `.srm` as well; the core keeps one copy of a save from before, `.before-shared.srm`.) A file
+  that cannot be read, or has a wrong length, is left as it is, and a message says so.
 
 ### Fixed
 

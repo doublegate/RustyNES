@@ -807,7 +807,6 @@ fn console_to_start(
 /// chunk bytes as text. Returns empty strings when the file fails to parse or a
 /// field is absent/truncated (`parse_nsf` already trims each field at its first
 /// NUL and defaults missing `auth` strings to empty).
-#[cfg(not(target_arch = "wasm32"))]
 fn nsf_header_strings(bytes: &[u8]) -> (String, String, String) {
     match rustynes_core::rustynes_mappers::parse_nsf(bytes) {
         Ok(nsf) => (
@@ -2286,7 +2285,7 @@ impl App {
             // v2.9.7 — and the browser's, handed to IndexedDB (the bytes are
             // copied now, so clearing the ROM cannot change them).
             #[cfg(target_arch = "wasm32")]
-            if let Some(write) = emu.detach_web_battery() {
+            for write in emu.detach_web_battery() {
                 crate::wasm_idb::spawn_battery_write(write);
             }
             emu.clear_rom();
@@ -5291,6 +5290,8 @@ impl App {
             let cursor = ed.cursor();
             ed.seek(nes, cursor);
         }
+        // A seek among them left other tiles in the console than those captured.
+        emu.seeked();
     }
 
     /// v1.6.0 "Studio" A2 — write the active `TAStudio` project to a chosen
@@ -5469,6 +5470,7 @@ impl App {
                 };
                 if seeked {
                     emu.leave_split_frame();
+                    emu.seeked();
                     // The seek re-derived emulator state; restart the frame
                     // clock so the next replayed frame is due now.
                     emu.next_frame_time = Some(Instant::now());
@@ -12088,7 +12090,7 @@ impl App {
         let restore = {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
-            if let Some(write) = emu.detach_web_battery() {
+            for write in emu.detach_web_battery() {
                 crate::wasm_idb::spawn_battery_write(write);
             }
             if let Some(vs) = cabinet {
@@ -12125,20 +12127,10 @@ impl App {
     #[cfg(target_arch = "wasm32")]
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
         let emu = self.emu.clone();
-        let sharing = emu.lock().nes.as_ref().map(crate::web_battery::Sharing::of);
+        let shares = emu.lock().nes.as_ref().map_or(0, Nes::shared_save_len) > 0;
         wasm_bindgen_futures::spawn_local(async move {
-            let wanted = || emu.lock().web_battery.waits_for(&sha);
-            let read = crate::wasm_idb::get_battery(sha, sharing.unwrap_or_default(), wanted).await;
-            let (stored, trouble) = match read {
-                Ok((stored, trouble)) => (Ok(stored), trouble),
-                Err(why) => (Err(why), None),
-            };
-            let notice = {
-                let mut emu = emu.lock();
-                // Nothing to say if another game is there by now.
-                let trouble = trouble.filter(|_| emu.web_battery.do_not_share(sha));
-                emu.restore_web_battery(sha, stored).or(trouble)
-            };
+            let records = crate::wasm_idb::get_battery(sha, shares).await;
+            let notice = emu.lock().restore_web_battery(sha, records);
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);
@@ -12170,7 +12162,7 @@ impl App {
             let due = if produced {
                 guard.web_battery_due(false)
             } else {
-                None
+                Vec::new()
             };
             [due, guard.web_battery_retry(false)]
         };
@@ -12244,17 +12236,8 @@ impl App {
         }
     }
 
-    /// Common post-construction wiring shared by the cartridge + FDS branches
-    /// of [`Self::start_nes`]: rewind ring, Four Score, the per-game and
-    /// power-on configuration ([`configure_console`]) and the cheats, all
-    /// before the console is installed, then frame timing and the first redraw
-    /// kick.
-    // `&mut self` is only exercised by the native body (`resolve_pacing` /
-    // `load_rom_cheats`); the wasm build mutates through the emu lock alone —
-    // a cfg artifact.
     /// v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the NSF player
     /// panel and pop it open (the framebuffer is blank, so the panel is the primary UI).
-    #[cfg(not(target_arch = "wasm32"))]
     fn show_music_player(&mut self) {
         if !is_nsf_image(&self.rom_bytes) {
             return;
@@ -12266,6 +12249,14 @@ impl App {
         }
     }
 
+    /// Common post-construction wiring shared by the cartridge + FDS branches
+    /// of [`Self::start_nes`]: rewind ring, Four Score, the per-game and
+    /// power-on configuration ([`configure_console`]) and the cheats, all
+    /// before the console is installed, then frame timing and the first redraw
+    /// kick.
+    // `&mut self` is only exercised by the native body (`resolve_pacing` /
+    // `load_rom_cheats`); the wasm build mutates through the emu lock alone —
+    // a cfg artifact.
     #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_ref_mut))]
     fn finish_start_nes(&mut self, mut nes: Nes, sample_rate: u32, event_loop: &ActiveEventLoop) {
         // v2.9.8 — a Vs. `DualSystem` image given on the command line becomes
@@ -12412,7 +12403,6 @@ impl App {
         // sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
-        #[cfg(not(target_arch = "wasm32"))]
         self.show_music_player();
         // First frame kick. On native this redraw just presents; the
         // wall-clock pacer in `about_to_wait` drives production. On wasm32
@@ -16005,8 +15995,14 @@ mod tests {
         assert_eq!(shown[0], app.present_staging[0]);
         // Without a frame's own capture the tiles are read here: the first redraw may
         // find another picture's, the next ones find the same.
-        app.emu.lock().hd_seen.captured = false;
+        app.emu.lock().seeked();
+        assert!(!app.emu.lock().hd_seen.captured);
         hd_redraw(&mut app);
+        {
+            let core = app.emu.lock();
+            let now = core.nes.as_ref().expect("a game").hd_tile_contents();
+            assert_eq!(app.present_chr_snapshot.bytes, now.as_flattened());
+        }
         let drawn = app.hd_shown.pictures;
         for _ in 0..3 {
             hd_redraw(&mut app);
@@ -17329,7 +17325,7 @@ mod tests {
         ordered(
             "spawn_web_battery_restore",
             &[
-                "restore_web_battery(sha, stored)",
+                "restore_web_battery(sha, records)",
                 "web_battery.is_armed()",
                 "push_state_notice(",
             ],

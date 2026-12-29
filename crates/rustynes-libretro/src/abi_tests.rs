@@ -3230,7 +3230,21 @@ fn a_state_before_the_first_frame_has_the_shared_memory() {
     run_frame();
     unload();
     let said = &shown()[before..];
-    assert!(said.len() == 1 && said[0].contains("not used"), "{said:?}");
+    assert!(said.len() == 1 && said[0].contains("not saved"), "{said:?}");
     assert_eq!(std::fs::read(&unit).unwrap(), [0x22; 100]);
+    // Queued by a state, and the game goes before its first frame: the next one has nothing
+    // to say.
+    let before = shown().len();
+    assert!(load(&DATACH, false));
+    assert!(serialize(&mut state));
+    unload();
     std::fs::remove_file(&unit).unwrap();
+    assert!(load(&DATACH, false));
+    run_frame();
+    unload();
+    assert_eq!(shown().len(), before);
+    assert!(
+        !unit.exists(),
+        "nothing was written, and nothing left of it"
+    );
 }

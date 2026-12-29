@@ -4975,6 +4975,10 @@ impl PpuBus for PpuBusAdapter<'_> {
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         self.mapper.chr_phys(addr & 0x1FFF)
     }
+
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        self.mapper.chr_phys_sprite(addr & 0x1FFF)
+    }
     fn peek_chr_tile(&mut self, base: u16) -> [u8; 16] {
         core::array::from_fn(|i| {
             self.mapper

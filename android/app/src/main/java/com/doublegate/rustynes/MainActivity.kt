@@ -1032,11 +1032,12 @@ private fun publishRom(
     // made later on an I/O thread left a window in which a close or a pause
     // was refused, and two quick switches could finish out of order.
     FdsSaves.transfer(outgoingSha, outgoingCtrl, prepared.sha, prepared.ctrl)
-    // Two Datach games: the running one may have written the adapter's memory since the
-    // new one read it. A resumed state brings the memory of its own moment instead.
-    if (outgoingCtrl != null && prepared.resume != AutoResume.LOAD) {
-        prepared.ctrl.followInSharedSave(outgoingCtrl)
-    }
+    // v3.8.3: a Datach game finds what the adapter holds now: after the running game has
+    // stored its last change, and also over a resumed state, which knows only its own time.
+    outgoingCtrl?.storeMainUnit()?.let(::sharedNotSaved)
+    val unitNotice = prepared.battery?.openShared(prepared.ctrl::openMainUnit)
+    // The status line is not on the screen while a game runs.
+    unitNotice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.romBytes = prepared.bytes
@@ -1060,7 +1061,7 @@ private fun publishRom(
     // v3.7.0 — the player's EQ and correction setting reach the new controller.
     applyAudioVideoPrefs(prepared.ctrl, settings)
     return "Running" + (prepared.name?.let { " · $it" } ?: "") +
-        (prepared.batteryNotice?.let { " — $it" } ?: "") +
+        ((prepared.batteryNotice ?: unitNotice)?.let { " — $it" } ?: "") +
         (if (prepared.resume.showsNotice) " — " + context.getString(R.string.notice_hardcore_resume) else "")
 }
 
@@ -1093,14 +1094,7 @@ private fun attachBattery(
     sha: String,
 ): Pair<BatterySaver?, String?> {
     if (!ctrl.hasBattery()) return null to null
-    val file = BatteryStore.file(context, sha)
-    // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
-    val shared = ctrl.takeInSharedSave(file.path)
-    val saver = BatterySaver(file) { ram ->
-        val why = uniffi.rustynes_mobile.giveOutSharedSave(file.path, ram, shared)
-        if (why != null) android.util.Log.w("RustyNES", "the Datach's shared memory was not saved: $why")
-        why == null
-    }
+    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let(::sharedNotSaved) }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     val notice = when (
@@ -1115,7 +1109,12 @@ private fun attachBattery(
         SavedBattery.None -> null
     }
     saver.baseline(ctrl.batteryRam())
-    return saver to (notice ?: shared.trouble)
+    return saver to notice
+}
+
+/** v3.8.3: the Datach's memory could not be stored; the next flush tries again. */
+private fun sharedNotSaved(why: String) {
+    android.util.Log.w("RustyNES", why)
 }
 
 /** Resolve a SAF document's human-readable display name for the recents list. */

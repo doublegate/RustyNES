@@ -326,122 +326,33 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 // `crate::web_battery::battery_key` records the reasoning in full.
 // ---------------------------------------------------------------------------
 
-/// Read a ROM's battery record: `Ok(Some(bytes))` when one is stored,
-/// `Ok(None)` when none is, `Err(reason)` when the store could not be read.
+/// Read what a game starts from: its battery record, and with `shares` (a Datach game,
+/// v3.8.3) the record of the adapter's memory. `Ok(None)` when none exists.
 ///
-/// The distinction between "none" and "could not be read" is the point: a
-/// failed read that looked like "no save" would arm the session from power-on
-/// RAM, and its first write would replace the player's save with it.
+/// Both come from one transaction, so they are of one moment, and nothing is written. A
+/// record that was never there and one that could not be read are different answers:
+/// [`crate::web_battery::WebBattery::restore`] arms saving for the first and leaves the
+/// second alone.
 ///
-/// Where IndexedDB is unavailable, the `localStorage` fallback (base64 under
-/// `rustynes-battery-<hex>`) is used for reads and writes alike, as the
-/// save-state slots do.
-///
-/// # Errors
-///
-/// The IndexedDB request failed, or neither IndexedDB nor `localStorage` is
-/// available, or a `localStorage` record is not valid base64.
-///
-/// v3.8.3: a Datach game gets what the adapter holds, by the table in `docs/mappers.md`.
-/// The second value is why it does not, for the player: the shared record cannot be read
-/// or used, or what has to be stored first is not. The game's own save is then as it was,
-/// and [`crate::web_battery::WebBattery::do_not_share`] is due.
-///
-/// Its records are read, joined and stored in one transaction, so another game that is
-/// opened at the same time finds them as they were before or after, and never founds the
-/// shared record a second time. `wanted` says whether the game still waits for its save:
-/// for one that has been left nothing is stored.
-pub async fn get_battery(
-    rom_sha256: [u8; 32],
-    sharing: crate::web_battery::Sharing,
-    wanted: impl Fn() -> bool,
-) -> Result<(Option<Vec<u8>>, Option<String>), String> {
-    use crate::web_battery::Record;
+/// `IndexedDB` first; the `localStorage` fallback is used for reads and writes alike, as the
+/// save states use theirs.
+pub async fn get_battery(rom_sha256: [u8; 32], shares: bool) -> crate::web_battery::Records {
+    use crate::web_battery::{Home, Records};
     let db = open_db().await;
-    // With `localStorage` nothing below waits for anything, so no other task comes between.
-    let store = match &db {
-        Some(db) if sharing == crate::web_battery::Sharing::default() => {
-            Some(readonly_store(db).ok_or("IndexedDB transaction failed")?)
-        }
-        Some(db) => Some(readwrite_store(db).ok_or("IndexedDB transaction failed")?),
-        None => None,
+    let store = db.as_ref().map(readonly_store);
+    let get = async |home: Home| match &store {
+        Some(Some(store)) => read_indexed(store, &home.key()).await,
+        Some(None) => Err("IndexedDB transaction failed".to_string()),
+        None => read_local(&home.local_key()),
     };
-    let get = async |record: Record| {
-        let (key, ls_key) = record.keys(&rom_sha256);
-        match &store {
-            Some(store) => read_indexed(store, &key).await,
-            None => read_local(&ls_key),
-        }
-    };
-    let own = get(Record::Own).await?;
-    if !sharing.applies(own.as_deref()) {
-        return Ok((own, None));
+    Records {
+        own: get(Home::Game(rom_sha256)).await,
+        unit: if shares {
+            get(Home::MainUnit).await
+        } else {
+            Ok(None)
+        },
     }
-    match join_records(
-        &rom_sha256,
-        &sharing,
-        own.as_deref(),
-        get,
-        store.as_ref(),
-        wanted,
-    )
-    .await
-    {
-        Ok(image) => Ok((image, None)),
-        Err(why) => Ok((
-            own,
-            Some(format!(
-                "The Datach's shared memory is not used; the game saves its own copy only: {why}"
-            )),
-        )),
-    }
-}
-
-/// The save a game starts with that shares a part of it, once what has to be stored first is.
-///
-/// Nothing but requests of `store` is waited for before they are all made: the browser ends
-/// a transaction that has none.
-async fn join_records(
-    rom_sha256: &[u8; 32],
-    sharing: &crate::web_battery::Sharing,
-    own: Option<&[u8]>,
-    get: impl AsyncFn(crate::web_battery::Record) -> Result<Option<Vec<u8>>, String>,
-    store: Option<&IdbObjectStore>,
-    wanted: impl Fn() -> bool,
-) -> Result<Option<Vec<u8>>, String> {
-    use crate::web_battery::Record;
-    use rustynes_core::shared_save::Copy;
-    let shared = get(Record::Shared).await?;
-    let had = get(Record::Had).await.unwrap_or(None);
-    let (unit, had) = (shared.as_deref(), had.as_deref());
-    let mut set_aside = Vec::new();
-    if sharing.copies(own, unit, had) {
-        for n in 0..rustynes_core::shared_save::COPIES {
-            set_aside.push(match get(Record::SetAside(n)).await {
-                Ok(None) => Copy::Free,
-                Ok(Some(bytes)) => Copy::Of(bytes),
-                // Not to be written over, and no reason not to share.
-                Err(_) => Copy::Unknown,
-            });
-        }
-    }
-    let settled = sharing.settle(own, unit, had, set_aside)?;
-    let records: Vec<_> = settled
-        .store
-        .iter()
-        .map(|(r, b)| (*r, b.as_slice()))
-        .collect();
-    // For a game that has been left, neither does anybody read the answer.
-    if !records.is_empty() && wanted() {
-        let stored = match store {
-            Some(store) => store_indexed(store, rom_sha256, &records).await,
-            None => store_local(rom_sha256, &records),
-        };
-        if !stored {
-            return Err("the browser refused to store them".to_string());
-        }
-    }
-    Ok(settled.image)
 }
 
 /// One record of an open transaction. One that is no byte array is only this record's error;
@@ -481,76 +392,90 @@ fn read_local(ls_key: &str) -> Result<Option<Vec<u8>>, String> {
 /// baseline only on success, so a rejected write (a full quota) is retried at
 /// the next comparison.
 pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
-    let records: Vec<_> = write.records().collect();
-    put_records(write.rom_sha256(), &records).await
-}
-
-/// Store a game's records, into whichever store the browser has.
-async fn put_records(
-    rom_sha256: &[u8; 32],
-    records: &[(crate::web_battery::Record, &[u8])],
-) -> bool {
     let Some(db) = open_db().await else {
-        return store_local(rom_sha256, records);
+        return store_local(write);
     };
     let Some(store) = readwrite_store(&db) else {
         log("battery save: IndexedDB transaction failed");
         return false;
     };
-    store_indexed(&store, rom_sha256, records).await
-}
-
-/// `localStorage` has no transactions: the records go in order, and a write that stopped half
-/// way counts as refused and is done again whole.
-fn store_local(rom_sha256: &[u8; 32], records: &[(crate::web_battery::Record, &[u8])]) -> bool {
-    let Some(storage) = crate::wasm_io::local_storage() else {
-        log("battery save: no browser storage available");
+    let key = write.home().key();
+    // In the transaction of the write, so nothing comes between them.
+    if write.home() == crate::web_battery::Home::MainUnit
+        && !may_replace(read_indexed(&store, &key).await, write)
+    {
         return false;
-    };
-    records.iter().all(|(record, bytes)| {
-        let encoded = crate::wasm_io::base64_encode(bytes);
-        // `base64_encode` returns "" when `btoa` is unavailable. Storing that
-        // would report success, move the baseline so no retry follows, and
-        // restore next load as a wrong-sized save that switches persistence
-        // off (CodeRabbit on #577).
-        if encoded.is_empty() && !bytes.is_empty() {
-            log("battery save: base64 encoding failed");
-            return false;
-        }
-        storage
-            .set_item(&record.keys(rom_sha256).1, &encoded)
-            .is_ok()
-    })
+    }
+    store_records(&store, &[(&key, write.bytes())]).await
 }
 
-/// Put `records` into the transaction of `store`, and end it: all are stored or none, and
-/// they keep their place among other writes.
-async fn store_indexed(
-    store: &IdbObjectStore,
-    rom_sha256: &[u8; 32],
-    records: &[(crate::web_battery::Record, &[u8])],
-) -> bool {
+/// Put `records` into the transaction of `store`, and end it: all are stored or none.
+///
+/// A step that has to store further records with a battery save (a copy of it, say) adds
+/// them to the slice: [`put_battery`] for one that goes with a write, and [`get_battery`],
+/// over [`readwrite_store`] and in the transaction of its reads, for one that is due when a
+/// game starts. Nothing but requests of `store` may be waited for before this: the browser
+/// ends a transaction that has none.
+async fn store_records(store: &IdbObjectStore, records: &[(&str, &[u8])]) -> bool {
     let tx = store.transaction();
-    for (record, bytes) in records {
+    for (key, bytes) in records {
         let value = js_sys::Uint8Array::from(*bytes);
-        let key = JsValue::from_str(&record.keys(rom_sha256).0);
-        let Ok(_request) = store.put_with_key(value.as_ref(), &key) else {
+        if store
+            .put_with_key(value.as_ref(), &JsValue::from_str(key))
+            .is_err()
+        {
             log("battery save: IndexedDB put failed");
             // The ones before it must not be stored alone.
             let _ = tx.abort();
             return false;
-        };
+        }
     }
-    let committed = transaction_to_promise(&tx);
     // Stored only once the transaction commits (see `transaction_to_promise`):
     // a success reported before that moves the baseline, and a movie or netplay
     // session would then let go of a save the browser goes on to drop. A refused
     // request aborts its transaction, so this one promise covers them all.
+    let committed = transaction_to_promise(&tx);
     if JsFuture::from(committed).await.is_err() {
         log("battery save: IndexedDB write not committed (quota?)");
         return false;
     }
     true
+}
+
+/// v3.8.3: whether `write` may take the place of the Datach's record `held`. One that cannot
+/// be read, or has another size, is no memory of a Datach and is left alone, also when it
+/// became so after the game began.
+fn may_replace(
+    held: Result<Option<Vec<u8>>, String>,
+    write: &crate::web_battery::WebBatteryWrite,
+) -> bool {
+    let may = held.is_ok_and(|held| held.is_none_or(|h| h.len() == write.bytes().len()));
+    if !may {
+        log("battery save: the Datach's stored memory is damaged and is not replaced");
+    }
+    may
+}
+
+/// The same into `localStorage`, where nothing waits, so nothing comes between either.
+fn store_local(write: &crate::web_battery::WebBatteryWrite) -> bool {
+    let Some(storage) = crate::wasm_io::local_storage() else {
+        log("battery save: no browser storage available");
+        return false;
+    };
+    let key = write.home().local_key();
+    if write.home() == crate::web_battery::Home::MainUnit && !may_replace(read_local(&key), write) {
+        return false;
+    }
+    let encoded = crate::wasm_io::base64_encode(write.bytes());
+    // `base64_encode` returns "" when `btoa` is unavailable. Storing that
+    // would report success, move the baseline so no retry follows, and
+    // restore next load as a wrong-sized save that switches persistence
+    // off (CodeRabbit on #577).
+    if encoded.is_empty() && !write.bytes().is_empty() {
+        log("battery save: base64 encoding failed");
+        return false;
+    }
+    storage.set_item(&key, &encoded).is_ok()
 }
 
 thread_local! {

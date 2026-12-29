@@ -14,7 +14,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Finding | Severity | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- | --- |
-| `CX-CO-01`, `AG-CO-02`: a cabinet's state whose consoles stand far apart hangs the frame loop | high | real | It loads, and each call of `run_frame` lets the console behind catch up by five frames' worth of cycles at the most. (First it was refused unless a console had jammed, which also refused the state of a cabinet reset after a jam; review on #859.) | no |
+| `CX-CO-01`, `AG-CO-02`: a cabinet's state whose consoles stand far apart hangs the frame loop | high | real | It loads, and each call of `run_frame` lets the console behind catch up by 150,000 cycles (about five frames) and the instruction that crosses them. (First it was refused unless a console had jammed, which also refused the state of a cabinet reset after a jam; review on #859.) | no |
 | `CX-CO-02`, `AG-CO-01`: Reset keeps the interrupt latches `step` goes by | high | real | Dropped; the NMI pin's last level is kept, so a line that was asserted before is no new edge | yes |
 | `CX-CO-03`, `AG-CO-06`: a second sample rate in the state is not checked, and the next power cycle uses it | high | real | It has to be the resampler's, and no more than the region's clock | no |
 | `CX-CO-04`, `AG+core MIS-03`: two headers that build different machines share an identity (EPSM, NES 2.0, PRG-NVRAM) | medium | real | The board description carries the header's format, and names the difference. A movie of before reads and says nothing about it | movie and netplay identity |
@@ -86,7 +86,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Ticket | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- |
-| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory, whichever game wrote last. A game's own older save is kept beside it when it is replaced, unless its chip was never used (all zeros or all ones) or it is an old version of the shared one. A file that cannot be read or has a wrong length is not written over, and the player is told | no |
+| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory; the last game that changes it wins. Each byte has one home: a game's own save keeps the 256 bytes it had before v3.8.3, unchanged, so opening a game replaces nothing. (Two earlier designs of this branch kept the memory in both files and joined them; each review of #859 found another way to lose one of them.) A file that cannot be read or has a wrong length is not written over, and the player is told; of a libretro `.srm` the frontend takes care, and the core copies one before the shared memory first replaces its bytes | no |
 | `T-HDPACK-CONTENT-AT-FETCH` | built | A tile's bytes are those of its fetch | no |
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load, where the pattern in the shifters is still that of the tile there now | no |
 | `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |

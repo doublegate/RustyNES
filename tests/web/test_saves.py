@@ -83,6 +83,9 @@ SLOW_DATABASE = """(late) => {
   };
 }"""
 
+# The key of the memory the Datach's games share.
+MAIN_UNIT = "datach-main-unit:battery"
+
 SEED = """async (records) => {
   const open = indexedDB.open("rustynes", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("save-states");
@@ -305,70 +308,75 @@ class Saves(unittest.TestCase):
         p.starts_with(saved)
         p.goes_on_from(saved)
 
+    def datach(self, counts_from: int | None) -> tuple[Path, str]:
+        """A Datach game's file and the key of its own record."""
+        rom = harness.datach_rom(counts_from)
+        path = self.rom.with_name(f"datach-{counts_from}.nes")
+        path.write_bytes(rom)
+        return path, hashlib.sha256(rom[16:]).hexdigest() + ":battery"
+
     @photographed
     def test_the_states_of_the_two_datach_records(self) -> None:
-        """The table in docs/mappers.md ("What each state of the two files leads to"), through the
-        browser's own store. That a game's own writes follow it too is tested natively."""
-        rom = harness.datach_rom()
-        path = self.rom.with_name("datach.nes")
-        path.write_bytes(rom)
-        own = hashlib.sha256(rom[16:]).hexdigest() + ":battery"
-        shared = "datach-main-unit:battery"
+        """The table in docs/mappers.md ("Where the Datach's memory is saved"), through the
+        browser's own store: opening a game writes nothing, whatever is there."""
+        path, own = self.datach(None)
         ours, theirs = [0x11] * 384, [0x22] * 256
-        joined = {own: theirs + ours[256:], shared: theirs, f"{own}:shared": theirs}
-        founded = {own: ours, shared: ours[:256], f"{own}:shared": ours[:256]}
-        unused = [0xFF] * 256 + ours[256:]
         p = self.player("datach")
-        # What is there, what it becomes, and what the player is told.
-        for before, after, said in [
-            ({own: ours}, founded, None),
-            ({own: ours, shared: theirs}, joined | {f"{own}:before-shared": ours}, None),
-            ({own: ours, shared: theirs, f"{own}:shared": ours[:256]}, joined, None),
-            ({own: unused}, {own: unused}, None),
-            ({own: ours, shared: [0xFF] * 256}, founded, None),
-            ({own: ours[:100], shared: theirs}, None, "is 100 bytes"),
-            ({own: ours[:300]}, None, "is 300 bytes"),
-            ({own: ours, shared: theirs[:100]}, None, "shared memory is not used"),
+        # What is there, and what the player is told.
+        for records, said in [
+            ({own: ours}, None),
+            ({MAIN_UNIT: theirs}, None),
+            ({own: ours, MAIN_UNIT: theirs}, None),
+            ({own: ours[:256], MAIN_UNIT: [0xFF] * 256}, None),
+            ({own: ours[:100], MAIN_UNIT: theirs}, "is 100 bytes"),
+            ({own: ours[:300]}, "is 300 bytes"),
+            ({own: ours, MAIN_UNIT: theirs[:100]}, "record is 100 bytes"),
         ]:
-            with self.subTest(before={k[-14:]: len(v) for k, v in before.items()}):
-                p.page.evaluate(SEED, before)
+            with self.subTest(records={k[-14:]: len(v) for k, v in records.items()}):
+                p.page.evaluate(SEED, records)
                 p.open()
                 p.load(path)
-                want = after or before
-                if after:
-                    p.until(lambda: p.page.evaluate(RECORDS) == want, "the records", 20)
                 p.page.wait_for_timeout(2500)  # longer than the game waits before it saves
-                self.assertEqual(p.page.evaluate(RECORDS), want)
-                troubles = [x for x in p.log if "is not used" in x or "not loaded" in x]
+                self.assertEqual(p.page.evaluate(RECORDS), records)
+                troubles = [x for x in p.log if "is not saved" in x or "not loaded" in x]
                 self.assertEqual(len(troubles), 1 if said else 0, p.log[-12:])
                 self.assertTrue(said is None or said in troubles[0], troubles)
 
     @photographed
-    def test_two_datach_games_opened_at_once(self) -> None:
-        """The second is opened while the browser still opens its database for the first. Both
-        have a save from before the shared memory; the one that stays founds it, and nothing is
-        stored for the other, whose save is copied when it is opened again."""
-        roms = [harness.datach_rom(), harness.datach_rom()[:-7] + b"\x01" + bytes([0, 0xC0] * 3)]
-        paths = [self.rom.with_name(f"datach{n}.nes") for n in range(2)]
-        for path, rom in zip(paths, roms, strict=True):
-            path.write_bytes(rom)
-        left, stays = (hashlib.sha256(rom[16:]).hexdigest() + ":battery" for rom in roms)
-        shared = "datach-main-unit:battery"
+    def test_two_datach_games_and_the_memory_they_share(self) -> None:
+        """Both have a save from before the shared memory, and the second is opened while the
+        browser still opens its database for the first. What a game writes into the memory goes to
+        the shared record and to nothing else, and the other game goes on from it."""
+        (first, left), (second, stays) = self.datach(0x40), self.datach(0x80)
         a, b = [0x11] * 384, [0x22] * 384
-        founded = {stays: b, shared: b[:256], f"{stays}:shared": b[:256]}
         p = self.player("datach")
         p.page.evaluate(SEED, {left: a, stays: b})
         p.open()
         p.page.evaluate(SLOW_DATABASE, 1200)
-        for path in paths:
+        for path in (first, second):
             p.page.set_input_files("#rom-input", path)
             p.page.wait_for_timeout(700)
-        p.page.wait_for_timeout(9000)
-        self.assertEqual(p.page.evaluate(RECORDS), {left: a} | founded)
+
+        def shared(base: int) -> list[int] | None:
+            """The shared record, once it has a number of the game that counts from `base`."""
+            memory = p.page.evaluate(RECORDS).get(MAIN_UNIT)
+            return memory if memory and base <= memory[0] < base + 0x40 else None
+
+        p.until(lambda: shared(0x80) is not None, "the second game's memory", 30)
+        self.assertEqual(shared(0x80)[1:], b[1:256])
+        # The first one now starts from the second's memory, and not from its own old one.
         p.open()
-        p.load(paths[0])
-        joined = {left: b[:256] + a[256:], f"{left}:shared": b[:256], f"{left}:before-shared": a}
-        p.until(lambda: p.page.evaluate(RECORDS) == founded | joined, "the records", 20)
+        p.load(first)
+        p.until(lambda: shared(0x40) is not None, "the first game's memory", 30)
+        self.assertEqual(shared(0x40)[1:], b[1:256])
+        records = p.page.evaluate(RECORDS)
+        del records[MAIN_UNIT]
+        self.assertEqual(records, {left: a, stays: b})
+        # The record is damaged while the game goes on writing: it stays as it is.
+        p.page.evaluate(SEED, {left: a, MAIN_UNIT: [7] * 100})
+        p.page.wait_for_timeout(5000)
+        self.assertEqual(p.page.evaluate(RECORDS), {left: a, MAIN_UNIT: [7] * 100})
+        self.assertTrue(any("is not replaced" in x for x in p.log), p.log[-12:])
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
         """Bring both into one session. A machine busy enough to draw two pictures a second can

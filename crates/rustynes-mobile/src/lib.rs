@@ -53,6 +53,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustynes_core::{Buttons, Emu, GenieCode, Nes, Region, VsDualSystem};
+use rustynes_gamedb::shared_save::{self, MainUnit};
 // v3.5.0 (`FE-06`) — the shared warning codes, declared to UniFFI below as a remote enum.
 pub use rustynes_core::HostWarning;
 use rustynes_netplay::{
@@ -77,8 +78,7 @@ mod extras;
 #[path = "../../rustynes-frontend/src/genie_db.rs"]
 mod genie_db;
 pub use extras::{
-    CheatDbEntry, SharedSave, box_art_candidate_urls, cheat_database_lookup,
-    equalizer_band_frequencies,
+    CheatDbEntry, box_art_candidate_urls, cheat_database_lookup, equalizer_band_frequencies,
 };
 
 /// NES visible framebuffer width in pixels.
@@ -1119,9 +1119,13 @@ struct Inner {
     /// save (Copilot on #561; the desktop's `EmuCore::start_sandboxed_session` is
     /// the same rule).
     battery_held: Option<Vec<u8>>,
-    /// v3.8.3 — how many bytes of the save this session shares with the Datach's other
-    /// games: 0 until [`NesController::take_in_shared_save`] has done it.
-    shares: usize,
+    /// v3.8.3 — a Datach game's own save as it begins: the adapter's memory as the file
+    /// has it, which stays there unchanged ([`NesController::battery_ram`]). Empty for
+    /// every other game.
+    own_head: Vec<u8>,
+    /// v3.8.3 — the session with the Datach's memory, once
+    /// [`NesController::open_main_unit`] has begun it.
+    main_unit: Option<MainUnit>,
     /// v3.8.2 — the same for an FDS game, whose save is its disk: what
     /// [`NesController::disk_image_bytes`], `disk_is_dirty` and
     /// `clear_disk_dirty` answer from while a session has the console. Until
@@ -1507,6 +1511,7 @@ impl NesController {
             masks: [const { AtomicU8::new(0) }; 4],
             inner: Mutex::new(Inner {
                 mirroring_at_load: nes.mirroring_override(),
+                own_head: nes.save_data()[..nes.shared_save_len()].to_vec(),
                 nes,
                 fds_bios,
                 dual,
@@ -1516,7 +1521,7 @@ impl NesController {
                 playback: None,
                 playback_player_options: None,
                 battery_held: None,
-                shares: 0,
+                main_unit: None,
                 disk_held: None,
                 hd_pack: None,
                 script: None,
@@ -1580,7 +1585,8 @@ impl NesController {
         g.playback = None;
         g.playback_player_options = None;
         g.battery_held = None;
-        g.shares = 0;
+        g.own_head = g.nes.save_data()[..g.nes.shared_save_len()].to_vec();
+        g.main_unit = None;
         g.disk_held = None;
         g.hd_pack = None;
         g.script = None;
@@ -1872,7 +1878,9 @@ impl NesController {
     ///
     /// v2.9.0: while a movie session holds the save (see `Inner::battery_held`),
     /// this is the RAM from before the session, so the movie's RAM never
-    /// reaches the `.sav`.
+    /// reaches the `.sav`. v3.8.3: of a Datach game it is what its own file is to hold,
+    /// which begins with the bytes the file had; what the adapter's memory holds goes to
+    /// its own file ([`Self::store_main_unit`]).
     pub fn battery_ram(&self) -> Vec<u8> {
         let g = self.lock();
         let out = g
@@ -1880,68 +1888,60 @@ impl NesController {
             .clone()
             .or_else(|| Self::held_battery(&g))
             .unwrap_or_default();
+        let out = rustynes_core::shared_save::image(&g.own_head, &out);
         drop(g);
         out
     }
 
-    /// v3.8.3 (`T-DATACH-SHARED-MAIN-UNIT`) — make the `.sav` at `path` what this game
-    /// should find, before the host reads it. Only a Datach game has anything to do: the
-    /// adapter's memory lies in one file for all of them beside their own (the whole
-    /// table is in `docs/mappers.md`). The answer is for `extras::give_out_shared_save`,
-    /// and its `trouble` for the player: when a file could not be read or written, the
-    /// game's own is untouched, and it saves as it always did. A `.sav` of a length the
-    /// cartridge does not take is left alone too; the host refuses that itself.
-    pub fn take_in_shared_save(&self, path: String) -> SharedSave {
-        let (len, accepted) = {
-            let mut g = self.lock();
-            g.shares = 0;
-            let (len, nes) = (g.nes.shared_save_len(), &g.nes);
-            let longest = if len > 0 { nes.save_data().len() } else { 0 };
-            let accepted: Vec<_> = (1..=longest).filter(|&n| nes.accepts_save_len(n)).collect();
-            drop(g);
-            (len, accepted)
+    /// v3.8.3 (`T-DATACH-SHARED-MAIN-UNIT`) — give a Datach game the adapter's memory, which
+    /// all its games share, from the file beside the game's `.sav` at `path`. The rules are
+    /// in `docs/mappers.md`. Every other game has nothing to do here.
+    ///
+    /// The host calls it when the game before has stored its own ([`Self::store_main_unit`])
+    /// and before this one runs, after the `.sav` and after a state it is resumed from: the
+    /// memory is the adapter's, and another game may have changed it since that state.
+    ///
+    /// Returns why the file cannot be used, for the player. It is then not written either.
+    pub fn open_main_unit(&self, path: String) -> Option<String> {
+        let mut g = self.lock();
+        let len = g.nes.shared_save_len();
+        let opened = (len > 0).then(|| {
+            let main = &mut g.nes.save_data_mut()[..len];
+            MainUnit::open(std::path::Path::new(&path), main)
+        });
+        let (unit, why) = match opened {
+            Some(Err(e)) => (None, Some(shared_save::trouble(&e))),
+            opened => (opened.and_then(Result::ok), None),
         };
-        let Some(&max) = accepted.last() else {
-            return SharedSave::default();
-        };
-        // With the console released: it plays on while the files are written.
-        match rustynes_gamedb::shared_save::take_in(
-            std::path::Path::new(&path),
-            len,
-            max,
-            |n| accepted.contains(&n),
-            rustynes_gamedb::shared_save::write,
-        ) {
-            Ok(None) => SharedSave::default(),
-            Ok(Some(share)) => {
-                self.lock().shares = share.len;
-                SharedSave {
-                    len: u32::try_from(share.len).unwrap_or(0),
-                    session: share.session,
-                    trouble: None,
-                }
-            }
-            Err(e) => SharedSave {
-                trouble: Some(rustynes_gamedb::shared_save::trouble(&e)),
-                ..SharedSave::default()
-            },
-        }
+        g.main_unit = unit;
+        drop(g);
+        why
     }
 
-    /// v3.8.3 — this game follows `outgoing` in the same adapter: it gets the shared bytes
-    /// as they are now, which are newer than the file when `outgoing` played on after
-    /// [`Self::take_in_shared_save`]. Nothing for two games of which one does not share.
-    /// Not after a state was loaded, which brings the memory of the machine it is from.
-    pub fn follow_in_shared_save(&self, outgoing: Arc<Self>) {
-        let shares = outgoing.lock().shares;
-        let unit = outgoing.battery_ram();
-        let mut g = self.lock();
-        if shares > 0
-            && g.shares == shares
-            && let Some(unit) = unit.get(..shares)
-        {
-            g.nes.save_data_mut()[..shares].copy_from_slice(unit);
+    /// v3.8.3 — store the Datach's memory if this game changed it. The host calls it
+    /// whenever it writes the `.sav`. Returns why it could not be stored; the next call
+    /// tries again. While a movie session holds the save, it is what was there before.
+    pub fn store_main_unit(&self) -> Option<String> {
+        let (unit, main) = {
+            let g = self.lock();
+            let unit = g.main_unit.clone()?;
+            let ram = g
+                .battery_held
+                .as_deref()
+                .unwrap_or_else(|| g.nes.save_data());
+            let main = ram[..g.own_head.len()].to_vec();
+            drop(g);
+            (unit, main)
+        };
+        if !unit.due(&main) {
+            return None;
         }
+        // With the console released: it plays on while the file is written.
+        let done = unit.store(&main, shared_save::write);
+        if let Some(unit) = self.lock().main_unit.as_mut() {
+            unit.stored(&main, done.is_ok());
+        }
+        done.err().map(|e| shared_save::trouble(&e))
     }
 
     /// v3.4.0 — whether a `.sav` of `len` bytes is one
@@ -2002,6 +2002,7 @@ impl NesController {
                 sub.copy_from_slice(&bytes);
             }
         }
+        g.own_head = g.nes.save_data()[..g.nes.shared_save_len()].to_vec();
         drop(g);
         Ok(())
     }
@@ -4472,7 +4473,6 @@ mod fake_server;
 
 #[cfg(test)]
 mod tests {
-    use super::extras::give_out_shared_save;
     use super::fake_server::{FakeServer, Login};
     use super::*;
 
@@ -7505,124 +7505,159 @@ mod tests {
         rom
     }
 
-    /// The table in `docs/mappers.md` ("What each state of the two files leads to"), by the
-    /// calls the Android and iOS hosts make, in their order.
+    /// One Datach game as the Android and iOS hosts run it: its `.sav`, then the memory.
+    struct Playing {
+        ctrl: Arc<NesController>,
+        sav: std::path::PathBuf,
+        last: Vec<u8>,
+        told: Option<String>,
+    }
+    impl Playing {
+        fn new(dir: &Dir, n: u8) -> Self {
+            let sav = dir.0.join(format!("{n}.sav"));
+            let ctrl = NesController::new(datach(n), 48_000).unwrap();
+            if let Ok(bytes) = std::fs::read(&sav) {
+                ctrl.load_battery_ram(bytes).unwrap();
+            }
+            let last = ctrl.battery_ram();
+            Self {
+                ctrl,
+                sav,
+                last,
+                told: None,
+            }
+        }
+        fn open(mut self) -> Self {
+            self.told = self
+                .ctrl
+                .open_main_unit(self.sav.to_str().unwrap().to_string());
+            self
+        }
+        /// What both hosts' savers do.
+        fn flush(&mut self) -> Option<String> {
+            let why = self.ctrl.store_main_unit();
+            let now = self.ctrl.battery_ram();
+            if now != self.last {
+                std::fs::write(&self.sav, &now).unwrap();
+                self.last = now;
+            }
+            why
+        }
+        fn fill(&self, bytes: std::ops::Range<usize>, value: u8) {
+            self.ctrl.lock().nes.save_data_mut()[bytes].fill(value);
+        }
+        fn main(&self) -> Vec<u8> {
+            self.ctrl.lock().nes.save_data()[..256].to_vec()
+        }
+    }
+
+    /// The table in `docs/mappers.md` ("Where the Datach's memory is saved"), by the calls
+    /// the hosts make: opening writes nothing, and each byte goes to its one home.
     #[test]
     fn every_state_of_the_two_datach_files() {
-        // `None`: no file. 0: something that cannot be read.
-        let put = |path: &std::path::Path, len: Option<usize>, byte: u8| match len {
-            None => {}
-            Some(0) => std::fs::create_dir_all(path).unwrap(),
-            Some(n) => std::fs::write(path, vec![byte; n]).unwrap(),
-        };
-        let is = |path: &std::path::Path, len: Option<usize>, byte: u8| match len {
-            None => !path.exists(),
-            Some(0) => path.is_dir(),
-            Some(n) => std::fs::read(path).is_ok_and(|b| b == vec![byte; n]),
-        };
-        // What the adapter's part and the shared one are full of; `$FF` was never used.
-        for (mine, theirs) in [(0x11, 0x22), (0xFF, 0x22), (0x11, 0xFF), (0xFF, 0xFF)] {
-            for own in [
+        let own = |len: usize, main: u8| [vec![main; 256], vec![0x44; len - 256]].concat();
+        for mine in [
+            None,
+            Some(own(384, 0x33)),
+            Some(own(256, 0x33)),
+            Some(own(384, 0xFF)),
+        ] {
+            for held in [
                 None,
-                Some(384),
-                Some(256),
-                Some(100),
-                Some(300),
-                Some(385),
-                Some(0),
+                Some(vec![0x22; 256]),
+                Some(vec![0xFF; 256]),
+                Some(vec![0x22; 100]),
+                Some(vec![0x22; 300]),
             ] {
-                for shared in [None, Some(256), Some(100), Some(300), Some(0)] {
-                    let case = format!("own {own:?} {mine:X}, shared {shared:?} {theirs:X}");
-                    let dir = Dir::new("datach-table");
-                    let (path, unit) = (dir.0.join("a.sav"), dir.0.join("datach-main-unit.sav"));
-                    put(&path, own, mine);
-                    put(&unit, shared, theirs);
-                    let ctrl = NesController::new(datach(1), 48_000).unwrap();
-                    let name = path.to_str().unwrap().to_string();
-                    let share = ctrl.take_in_shared_save(name.clone());
-                    let own_ok = matches!(own, None | Some(256 | 384));
-                    let shared_ok = matches!(shared, None | Some(256));
-                    // The host reads the save, and refuses one of another length itself.
-                    let found = std::fs::read(&path).ok();
-                    let taken = found
-                        .as_ref()
-                        .is_none_or(|b| ctrl.accepts_battery_ram_len(b.len() as u64));
-                    assert_eq!(taken && !path.is_dir(), own_ok, "{case}");
-                    // One that cannot be read is said by both.
-                    let told = share.trouble.is_some();
-                    assert_eq!(told, own == Some(0) || own_ok && !shared_ok, "{case}: told");
-                    assert_eq!(share.len > 0, own_ok && shared_ok, "{case}");
-                    if !own_ok {
-                        assert!(is(&path, own, mine) && is(&unit, shared, theirs), "{case}");
-                        continue;
-                    }
-                    if let Some(found) = found {
-                        ctrl.load_battery_ram(found).unwrap();
-                    }
-                    let (founds, theirs_used) = (own.is_some() && mine != 0xFF, theirs != 0xFF);
-                    let gets = match shared {
-                        Some(256) if theirs_used || !founds => theirs,
-                        _ if own.is_some() => mine,
-                        _ => 0xFF,
-                    };
-                    let mut ram = ctrl.battery_ram();
-                    assert_eq!(ram[..256], [gets; 256], "{case}");
-                    let kept = dir.0.join("a.sav.before-shared");
-                    let copied = founds && theirs_used && shared == Some(256);
-                    assert_eq!(kept.exists(), copied, "{case}");
-                    // A write to the cartridge's own part founds nothing.
-                    ram[300] = 0x55;
-                    std::fs::write(&path, &ram).unwrap();
-                    let why = give_out_shared_save(name.clone(), ram.clone(), share.clone());
-                    assert_eq!(why, None, "{case}");
-                    if shared_ok {
-                        let want = (shared.is_some() || founds).then(|| vec![gets; 256]);
-                        assert_eq!(std::fs::read(&unit).ok(), want, "{case}");
-                    }
-                    ram[0] = 0x77;
-                    std::fs::write(&path, &ram).unwrap();
-                    assert_eq!(give_out_shared_save(name, ram, share), None, "{case}");
-                    if shared_ok {
-                        assert_eq!(std::fs::read(&unit).unwrap()[0], 0x77, "{case}");
-                    } else {
-                        assert!(is(&unit, shared, theirs), "{case}: not ours to write");
+                let case = format!(
+                    "own {:?}, shared {:?}",
+                    mine.as_ref().map(|b| (b.len(), b[0])),
+                    held.as_ref().map(|b| (b.len(), b[0]))
+                );
+                let dir = Dir::new("datach-table");
+                let unit = dir.0.join("datach-main-unit.sav");
+                let sav = dir.0.join("1.sav");
+                for (path, bytes) in [(&sav, &mine), (&unit, &held)] {
+                    if let Some(bytes) = bytes {
+                        std::fs::write(path, bytes).unwrap();
                     }
                 }
+                let is = |path: &std::path::Path, bytes: &Option<Vec<u8>>| {
+                    std::fs::read(path).ok() == *bytes
+                };
+                let good = held.as_ref().is_none_or(|b| b.len() == 256);
+                let mut game = Playing::new(&dir, 1).open();
+                assert_eq!(game.told.is_none(), good, "{case}: told");
+                let begins = mine.as_ref().map_or(0xFF, |b| b[0]);
+                let finds = held.as_ref().filter(|_| good).map_or(begins, |b| b[0]);
+                assert_eq!(game.main(), [finds; 256], "{case}: finds");
+                assert_eq!(game.flush(), None, "{case}");
+                assert!(is(&sav, &mine) && is(&unit, &held), "{case}: opened");
+
+                // The adapter's memory goes to its file only.
+                game.fill(0..256, 0x55);
+                assert_eq!(game.flush(), None, "{case}");
+                assert!(is(&sav, &mine), "{case}: own, after the main unit's change");
+                let now = if good { Some(vec![0x55; 256]) } else { held };
+                assert!(is(&unit, &now), "{case}: shared, after its change");
+
+                // And the cartridge's to its own, behind what stood there.
+                game.fill(256..384, 0x66);
+                assert_eq!(game.flush(), None, "{case}");
+                let whole = [vec![begins; 256], vec![0x66; 128]].concat();
+                assert!(is(&sav, &Some(whole)), "{case}: own, after its change");
+                assert!(is(&unit, &now), "{case}: shared, after the other's change");
             }
         }
     }
 
-    /// Android has the next game ready while the running one plays on, and writes the
-    /// latter's last save after the swap.
+    /// Android prepares the next game while the one before plays on, and gives it the
+    /// memory when that one has stored its own.
     #[test]
-    fn a_datach_game_follows_the_one_that_plays_on() {
-        let dir = Dir::new("datach-follow");
-        let path = |n: &str| dir.0.join(n).to_str().unwrap().to_string();
-        let a = NesController::new(datach(1), 48_000).unwrap();
-        let share = a.take_in_shared_save(path("a.sav"));
-        let b = NesController::new(datach(2), 48_000).unwrap();
-        let next = b.take_in_shared_save(path("b.sav"));
-        a.lock().nes.save_data_mut()[0] = 0x31;
-        b.follow_in_shared_save(a.clone());
-        assert_eq!(b.battery_ram()[0], 0x31);
-        // The new game's write is there first.
-        b.lock().nes.save_data_mut()[0] = 0x32;
-        let save = |c: &NesController, name, share| {
-            assert_eq!(give_out_shared_save(name, c.battery_ram(), share), None);
-        };
-        save(&b, path("b.sav"), next.clone());
-        save(&a, path("a.sav"), share);
-        let unit = std::path::PathBuf::from(path("datach-main-unit.sav"));
-        assert_eq!(std::fs::read(&unit).unwrap()[0], 0x32);
-        // One that could not share keeps what it has.
-        std::fs::write(&unit, [0]).unwrap();
-        let c = NesController::new(datach(3), 48_000).unwrap();
-        assert!(c.take_in_shared_save(path("c.sav")).trouble.is_some());
-        c.follow_in_shared_save(a);
-        assert_eq!(c.battery_ram()[0], 0xFF);
-        assert!(
-            give_out_shared_save(path("a.sav"), vec![9; 384], next).is_some(),
-            "said"
-        );
+    fn a_datach_game_finds_what_the_one_before_left_last() {
+        let dir = Dir::new("datach-switch");
+        std::fs::write(dir.0.join("2.sav"), [0x33; 384]).unwrap();
+        let mut a = Playing::new(&dir, 1).open();
+        // A game that has used nothing takes nothing away from the next one.
+        assert_eq!(a.flush(), None);
+        let mut b = Playing::new(&dir, 2).open();
+        assert_eq!(b.main(), [0x33; 256], "its own, from before v3.8.3");
+        b.flush();
+        assert_eq!(std::fs::read(&b.sav).unwrap(), [0x33; 384]);
+
+        // And one that has, up to its last frame, leaves it.
+        let mut a = Playing::new(&dir, 1).open();
+        let b = Playing::new(&dir, 2);
+        a.fill(0..256, 0x11);
+        a.flush();
+        let mut b = b.open();
+        assert_eq!(b.main(), [0x11; 256]);
+        b.flush();
+        assert_eq!(std::fs::read(&b.sav).unwrap(), [0x33; 384], "still there");
+        // A late write of the one before does not undo what the next has done.
+        b.fill(0..256, 0x22);
+        b.flush();
+        a.fill(0..256, 0x12);
+        a.flush();
+        assert_eq!(Playing::new(&dir, 1).open().main(), [0x22; 256]);
+    }
+
+    /// While a movie has the console, the memory is what it was before, and a new cartridge
+    /// in the same controller has no part in it.
+    #[test]
+    fn the_datach_memory_is_the_players() {
+        let dir = Dir::new("datach-held");
+        let mut a = Playing::new(&dir, 1).open();
+        a.fill(0..256, 0x11);
+        NesController::hold_saves(&mut a.ctrl.lock());
+        a.fill(0..256, 0x99);
+        a.flush();
+        let path = dir.0.join("datach-main-unit.sav");
+        assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
+        a.ctrl.load_rom(datach(2), 48_000).unwrap();
+        a.fill(0..256, 0x99);
+        assert_eq!(a.ctrl.store_main_unit(), None);
+        assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
+        assert_eq!(a.ctrl.battery_ram()[..256], [0xFF; 256]);
     }
 }

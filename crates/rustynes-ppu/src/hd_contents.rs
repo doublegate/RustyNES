@@ -9,7 +9,6 @@
 //! The list goes on from frame to frame, since a pixel can be of a tile fetched before the
 //! frame ended and most tiles are in every frame. [`HdContents::is_full`] says when it is
 //! time to drop those no pixel shows any more.
-
 //!
 //! It is fed from inside `Ppu::tick`, so nothing here allocates once [`HdContents::ready`]
 //! has: the room is reserved when the telemetry is turned on, and freed with it.

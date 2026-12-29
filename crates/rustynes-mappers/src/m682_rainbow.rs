@@ -696,6 +696,33 @@ impl Rainbow {
         }
     }
 
+    /// In the extended sprite mode: the CHR bank and its size for the sprite in `slot` of
+    /// this line. `None` for a slot without one, which reads the ordinary banks.
+    ///
+    /// "CHR bank size is fixed in this mode (4K or 8K depending on sprite size)": 8x8
+    /// takes `$4240` bits 0-2 (1M steps), 8x16 bits 0-1 (2M steps).
+    fn sprite_bank(&self, slot: u8) -> Option<(usize, usize)> {
+        if !self.rendering() || slot >= self.spr_count {
+            return None;
+        }
+        let i = usize::from(self.spr_list[usize::from(slot)]);
+        let (high, size) = if self.sprite_16 {
+            (0x03, 0x2000)
+        } else {
+            (0x07, 0x1000)
+        };
+        let bank = usize::from(self.spr_lo[i]) | (usize::from(self.spr_hi & high) << 8);
+        Some((bank, size))
+    }
+
+    /// The same for the sprite whose pattern was fetched last, by both its reads.
+    fn fetched_sprite_bank(&self) -> Option<(usize, usize)> {
+        let slot = self.spr_fetch.checked_sub(1)? / 2;
+        (self.chr_ctrl & 0x20 != 0)
+            .then(|| self.sprite_bank(slot))
+            .flatten()
+    }
+
     /// A pattern byte from a `size`-byte bank (4 KiB, or 8 KiB for 8x16
     /// sprites) of the `$4120` chip, ignoring the
     /// CHR banking registers (Background and Sprite Extended Modes): CHR-ROM
@@ -1668,22 +1695,30 @@ impl Mapper for Rainbow {
         if self.spr_fetch == 0 {
             self.evaluate_sprites();
         }
-        let slot = self.spr_fetch / 2;
+        let own = self.sprite_bank(self.spr_fetch / 2);
         self.spr_fetch = self.spr_fetch.saturating_add(1);
-        if self.rendering() && slot < self.spr_count {
-            let i = usize::from(self.spr_list[usize::from(slot)]);
-            // "CHR bank size is fixed in this mode (4K or 8K depending on
-            // sprite size)": 8x8 takes `$4240` bits 0-2 (1M steps), 8x16
-            // bits 0-1 (2M steps).
-            return if self.sprite_16 {
-                let bank = usize::from(self.spr_lo[i]) | (usize::from(self.spr_hi & 0x03) << 8);
-                self.chr_banked(bank, 0x2000, addr & 0x1FFF)
-            } else {
-                let bank = usize::from(self.spr_lo[i]) | (usize::from(self.spr_hi & 0x07) << 8);
-                self.chr_banked(bank, 0x1000, addr & 0x0FFF)
-            };
+        own.map_or_else(
+            || self.chr_byte(addr),
+            |(bank, size)| self.chr_banked(bank, size, addr & 0x1FFF),
+        )
+    }
+
+    fn ppu_peek_sprite(&self, addr: u16) -> u8 {
+        self.fetched_sprite_bank().map_or_else(
+            || self.chr_byte(addr),
+            |(bank, size)| self.chr_banked(bank, size, addr & 0x1FFF),
+        )
+    }
+
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        let Some((bank, size)) = self.fetched_sprite_bank() else {
+            return self.chr_phys(addr);
+        };
+        if self.chr_ctrl >> 6 != 0 || self.chr_rom.is_empty() {
+            return None;
         }
-        self.chr_byte(addr)
+        let off = bank * size + usize::from(addr) % size;
+        u32::try_from(off % self.chr_rom.len()).ok()
     }
 
     fn peek_ex_attribute(&mut self, v: u16) -> Option<ExAttribute> {

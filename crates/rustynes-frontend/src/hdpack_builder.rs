@@ -198,12 +198,15 @@ impl HdPackBuilder {
                 continue;
             }
             // The content too: a game can write a tile between two pixels of it.
-            let content = fetched.ids.get(i).copied().unwrap_or(0);
+            let content = fetched.ids.get(i).copied().unwrap_or(u16::MAX);
             let source = (rec.chr_addr, rec.chr_tile_index, content);
             let at = match last {
                 Some((s, at)) if s == source => at,
                 _ => {
-                    let at = self.slot_for(rec, content, fetched.bytes);
+                    // A tile whose content was not kept is not known, so it is no entry.
+                    let Some(at) = self.slot_for(rec, content, fetched.bytes) else {
+                        continue;
+                    };
                     last = Some((source, at));
                     at
                 }
@@ -220,14 +223,13 @@ impl HdPackBuilder {
     }
 
     /// The captured tile `rec` shows, a new one if it was not seen before.
-    fn slot_for(&mut self, rec: &HdTileSource, content: u16, bytes: &[u8]) -> usize {
+    fn slot_for(&mut self, rec: &HdTileSource, content: u16, bytes: &[u8]) -> Option<usize> {
         let id = if rec.chr_tile_index == HD_CHR_RAM {
-            let tile = bytes.as_chunks::<16>().0.get(usize::from(content));
-            TileId::Ram(tile.copied().unwrap_or_default())
+            TileId::Ram(*bytes.as_chunks::<16>().0.get(usize::from(content))?)
         } else {
             TileId::Rom(rec.chr_tile_index)
         };
-        *self.index.entry(id).or_insert_with(|| {
+        let at = *self.index.entry(id).or_insert_with(|| {
             self.tiles.push(CapturedTile {
                 rgba: [0; TILE * TILE * 4],
                 palette_colors: rec.palette_colors,
@@ -235,7 +237,8 @@ impl HdPackBuilder {
                 id,
             });
             self.tiles.len() - 1
-        })
+        });
+        Some(at)
     }
 
     /// Render one sheet's tiles into a packed RGBA8 sheet, returning
@@ -380,6 +383,22 @@ mod tests {
         let bytes: Vec<u8> = (0..0x2000).map(chr_for).collect();
         let (ids, bytes) = (&ids[..], &bytes[..]);
         b.observe(fb, ts, HdFetched { ids, bytes });
+    }
+
+    /// A tile there was no room to keep is not known, so it is no tile of the pack.
+    #[test]
+    fn a_tile_that_was_not_kept_is_left_out() {
+        let (fb, ts) = synth_frame(&[(0, 0, 1, [1, 2, 3, 255])]);
+        for (id, tiles) in [(0, 1), (u16::MAX, 0)] {
+            let mut b = HdPackBuilder::new([0; 32]);
+            let ids = vec![id; ts.len()];
+            let fetched = HdFetched {
+                ids: &ids,
+                bytes: &[0; 16],
+            };
+            b.observe(&fb, &ts, fetched);
+            assert_eq!(b.tiles.len(), tiles, "{id}");
+        }
     }
 
     /// Build a framebuffer + tile-source where cell (cx, cy) shows tile `chr`

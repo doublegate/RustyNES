@@ -477,8 +477,16 @@ pub trait Mapper: Send {
     /// The byte [`Self::ppu_read_sprite`] would return at `addr`, changing nothing (v3.8.3),
     /// as [`Self::ppu_peek`] is for [`Self::ppu_read`]. A board that has banks of their own
     /// for sprites answers from those.
+    ///
+    /// Asked after the fetch, so a board that gives each sprite a bank answers for the
+    /// sprite it has just served.
     fn ppu_peek_sprite(&self, addr: u16) -> u8 {
         self.ppu_peek(addr)
+    }
+
+    /// [`Self::chr_phys`] for the same address of a sprite's tile (v3.8.3).
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        self.chr_phys(addr)
     }
 
     /// HD-pack tile identity: the ABSOLUTE post-banking offset into CHR-ROM for a

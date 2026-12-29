@@ -137,8 +137,8 @@ sealed interface SavedBattery {
  */
 class BatterySaver(
     private val file: File,
-    /** Runs after each write, under the lock; false if it could not do its part. */
-    private val written: (ByteArray) -> Boolean = { true },
+    /** v3.8.3: at each flush, under the lock: the Datach's memory has a file of its own. */
+    private val storeShared: () -> Unit = {},
 ) {
     private var last: ByteArray? = null
 
@@ -203,6 +203,10 @@ class BatterySaver(
         last = current.copyOf()
     }
 
+    /** v3.8.3: [open] the shared memory that is kept beside this file, for a session that saves. */
+    fun openShared(open: (String) -> String?): String? =
+        synchronized(lock) { if (disabled) null else open(file.path) }
+
     /**
      * Read the RAM with [read] and write it if it differs from the last write.
      * Returns whether it wrote. [read] runs under this saver's lock (see the class
@@ -212,14 +216,12 @@ class BatterySaver(
     fun flushIfChanged(read: () -> ByteArray): Boolean {
         synchronized(lock) {
             if (disabled) return false
+            storeShared()
             val current = read()
             if (current.isEmpty()) return false
             if (last?.contentEquals(current) == true) return false
             writeAtomic(file, current)
-            // The part several games share goes to its own file (v3.8.3). If that fails,
-            // this file is ahead of it, and the next flush writes both again, even if
-            // the game has taken its change back by then.
-            last = if (written(current)) current.copyOf() else null
+            last = current.copyOf()
             return true
         }
     }

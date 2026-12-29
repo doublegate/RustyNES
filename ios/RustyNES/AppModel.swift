@@ -1133,10 +1133,9 @@ final class AppModel: ObservableObject {
         batteryTimer = nil
         guard core.hasBattery else { return nil }
         let url = BatterySaver.url(forSha: sha)
-        // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
-        let shared = core.takeInSharedSave(url.path)
-        let saver = BatterySaver(url: url, shared: shared)
-        var notice = shared.trouble
+        let saver = BatterySaver(url: url, storeShared: core.storeMainUnit)
+        var notice: String?
+        var usable = true
         // v3.4.0: the bridge names the sizes the cartridge takes (a board
         // whose save grew still loads its earlier file).
         switch saver.read(expected: core.batteryRam().count, accepts: { core.acceptsBatteryRamLen($0) }) {
@@ -1145,13 +1144,18 @@ final class AppModel: ObservableObject {
                 try core.loadBatteryRam(data)
             } catch {
                 saver.disable()
+                usable = false
                 notice = "Battery save not loaded: \(error.localizedDescription)"
             }
         case .unusable(let reason):
+            usable = false
             notice = reason
         case .none:
             break
         }
+        // v3.8.3: a Datach game finds what the adapter holds; the game before has stored its
+        // own by now (`flushBatteryNow`).
+        if usable { notice = core.openMainUnit(url.path) }
         saver.baseline(core.batteryRam())
         battery = saver
         batteryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in

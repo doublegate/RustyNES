@@ -559,8 +559,12 @@ final class EmulatorCore {
     /// A copy of the battery-backed save RAM (empty without a battery).
     func batteryRam() -> Data { controller.batteryRam() }
 
-    /// v3.8.3: see the bridge's `take_in_shared_save`.
-    func takeInSharedSave(_ path: String) -> SharedSave { controller.takeInSharedSave(path: path) }
+    /// v3.8.3: give a Datach game what the adapter holds, from the file beside the `.sav` at
+    /// `path`. Why that file cannot be used, if it cannot.
+    func openMainUnit(_ path: String) -> String? { controller.openMainUnit(path: path) }
+
+    /// v3.8.3: store the Datach's memory if the game changed it, on any thread.
+    var storeMainUnit: () -> String? { { [controller] in controller.storeMainUnit() } }
 
     /// v3.4.0 — whether a `.sav` of `len` bytes is one `loadBatteryRam` takes:
     /// the save size, or an earlier layout the board still reads (the
