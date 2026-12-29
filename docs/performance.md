@@ -483,7 +483,8 @@ release), not per-PR-push.
 
    **Copies decide (v3.8.3).** A row that is too slow in both A/Bs is timed once more on
    six fresh copies of each program (`BENCH_COPIES`), in turn, and the slowest copy of
-   each is left out, so that one that was disturbed decides nothing. If even the fastest copy
+   each is left out, so that one that was disturbed decides nothing (with two or three
+   copies all of them count). If even the fastest copy
    of the newer program is slower than the slowest of the older by more than the limit,
    the row fails. If the copies of one program differ among themselves by more than the
    limit, the machine cannot say: NO VERDICT, with a warning on the run. **The job is
@@ -491,7 +492,9 @@ release), not per-PR-push.
    or count instructions. Otherwise the medians decide. One kind of row is judged more
    strictly: if it failed the first A/B and was too noisy to judge on the rerun, copies
    that disagree are more of the same noise, so the first failure stands and the job is
-   red. That is decided row by row. The self-test has a slow-down
+   red. A row that was slow on the rerun alone is asked for its copies too. Every row has
+   its own state, the header of `scripts/bench_relative_check.sh` has the whole table, and
+   the self-test walks it. The self-test has a slow-down
    that must still fail, and the case above, which must not.
 
    **Until v3.8.2 it compared the base with itself.** Both commits were built
@@ -7147,7 +7150,8 @@ Its stages:
 2. **The same output** (`scripts/pgo/gate.py same`): the plain and the optimized
    training program run each committed ROM for 120 frames with the scripted buttons and
    print one 64-bit FNV-1a hash of its pictures, samples and cycle counts, and the two
-   lists must be equal. That is a statement about those frames of the training program,
+   lists must be equal. A ROM that the program refuses has a line that says so in place of
+   a hash; at least 300 have to run (today all 361 do). That is a statement about those frames of the training program,
    which holds the same emulator crates as `rustynes`, built in the same command. It is
    not one about the output of `rustynes` itself, which the gate does not run.
 3. **Faster** (`gate.py speed`): both time the same frames in turn, each round on fresh
@@ -7178,7 +7182,7 @@ Its stages:
 > shipped binary. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
 > measurement of PGO on the emulator, the 1.00% of v3.7.4 included.
 
-**Promotion gate — both conditions (AND):**
+**Promotion gate — all three conditions (AND):**
 
 - **Faster** — on `nestest`, which renders as a game does, the optimized program must
   beat the plain one by **more than 3.0%** (`PGO_MIN_SPEEDUP_PCT`), and
@@ -7190,6 +7194,8 @@ Its stages:
 - **The same hashes** — stage 2 must find no difference. PGO changes inlining + code layout, not FP semantics (Rust emits
   no fast-math), and the gate checks that on the frames it runs rather than assuming it:
   any difference of a hash fails the stage and blocks promotion.
+- **The full build** — the `rustynes` that is kept must carry the mark of the build with
+  every feature.
 
 A failed gate is informational — it never blocks a release. The determinism
 stage carries a **step-level** `continue-on-error`, so a divergence produces a

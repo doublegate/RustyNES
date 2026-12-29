@@ -384,6 +384,7 @@ T-EPOCH15-FOLLOWUPS,unscheduled,False
 T-BENCH-SHIPPED-TELEMETRY,v3.8,False
 T-DOCS-SITE-PIP-HASHES,v3.8,False
 T-CI-BOLT-PROFILE,unscheduled,False
+T-CI-SCRIPT-POLISH,unscheduled,False
 T-GFX-SHADER-COUNT,unscheduled,False
 T-MISTER-FDS-MENU-SIDES,unscheduled,False
 T-MISTER-OSD-REFUSAL-MESSAGES,unscheduled,False
