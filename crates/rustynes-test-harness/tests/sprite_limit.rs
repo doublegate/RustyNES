@@ -28,6 +28,7 @@ use std::fs;
 
 use common::{fnv1a64, rom_path};
 use rustynes_core::{HardwareOptions, Nes};
+use rustynes_test_harness::Setup;
 
 /// A 16 KiB NROM program that keeps sixteen opaque 8x8 sprites on scanline
 /// 101 (`Y = 100`, `X = 0, 16, .., 240`, tile 1, palette `$3F11 = $30`),
@@ -145,9 +146,13 @@ fn the_sprite_overflow_suite_passes_with_the_option_on() {
     ] {
         let path = rom_path(&format!("blargg/sprite_overflow_tests/{rom}.nes"));
         let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let r = rustynes_test_harness::run_nes_screen_with(&bytes, 600, &|nes| {
-            nes.set_sprite_limit_disabled(true);
-        })
+        let r = rustynes_test_harness::run_nes_screen_with(
+            &bytes,
+            600,
+            Setup::with(&|nes| {
+                nes.set_sprite_limit_disabled(true);
+            }),
+        )
         .expect("runs");
         assert_eq!(
             r.verdict,

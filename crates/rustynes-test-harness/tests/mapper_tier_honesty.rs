@@ -72,6 +72,25 @@ fn committed_accuracy_roms_are_not_best_effort() {
     assert!(checked > 0, "no committed headline accuracy ROMs found");
 }
 
+/// Headless gate: what decides is the board that runs, after the game database's
+/// corrections, not the folder a dump lies in or the header it came with (v3.8.3). The
+/// two suites of kept pictures ask this of every dump (`common::external::run_capture`).
+#[test]
+fn a_board_without_an_oracle_is_refused_whatever_its_folder_says() {
+    // A 32 KiB / 8 KiB image with a NES 2.0 header.
+    let console = |mapper: u8, submapper: u8| {
+        let mut image = b"NES\x1a\x02\x01".to_vec();
+        image.extend([(mapper & 0x0F) << 4, (mapper & 0xF0) | 0x08, submapper << 4]);
+        image.resize(16 + 0xA000, 0);
+        rustynes_core::Nes::from_rom(&image).unwrap_or_else(|e| panic!("{mapper}/{submapper}: {e}"))
+    };
+    // Both would lie in `mapper-176-...`, whose number is accuracy-gated by itself.
+    assert_eq!(common::accuracy_board(&console(176, 0)), Ok(()));
+    let refused = common::accuracy_board(&console(176, 2)).expect_err("a BestEffort board");
+    assert!(refused.contains("mapper 176, submapper 2"), "{refused}");
+    assert_eq!(common::accuracy_board(&console(0, 0)), Ok(()));
+}
+
 /// Headless gate: the byte-identity commercial-oracle tests
 /// (`external_real_games.rs` / `external_extended.rs`) must only reference
 /// `mapper-NNN-*` corpus directories whose mapper is accuracy-gated. This reads

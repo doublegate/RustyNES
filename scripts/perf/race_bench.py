@@ -20,8 +20,8 @@ What is compared
     checked out into a folder of its own and gets the same driver
     (``race_bench/race_driver.rs``) and the two lines that call it. The script proves
     that nothing else differs from the commit and refuses the build otherwise. They
-    are built as a release is (``--release``, ``--features full``, the baseline CPU),
-    without the profile-guided step some release archives add, in a folder under
+    are built as a release is (``--release``, ``--features full``, the baseline CPU, and on
+    x86-64 Linux the release's code alignment), without the profile-guided step some release archives add, in a folder under
     ``~/.cache`` (``XDG_CACHE_HOME``): cargo reads the settings of every folder above a
     build, and this checkout has some. The programs are kept under
     ``target/race-bench/`` and used again while nothing that made them has changed.
@@ -113,6 +113,15 @@ MARK = "RACE_BENCH "
 NOT_TAKEN = ("unusable, using defaults", "cannot be used as it is")
 # One busy process.
 HOG = ["sha256sum", "/dev/zero"]
+
+
+# How a release is built for each system: the processor, and on x86-64 Linux where the code
+# lies (release.yml; a test compares the two). Without it two builds also differ by where
+# the linker happened to put the same loop.
+FLAGS = {
+    "x86_64-unknown-linux-gnu": "-C target-cpu=x86-64"
+    " -C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5",
+}
 
 
 class Refused(Exception):
@@ -279,7 +288,7 @@ def build(name: str, sha: str, store: Path, jobs: int) -> Path:
     if host is None:
         raise Refused("rustc does not say what it builds for")
     triple = host.group(1)
-    flags = "-C target-cpu=x86-64" if triple.startswith("x86_64") else "-C target-cpu=generic"
+    flags = FLAGS.get(triple, "-C target-cpu=generic")
     # The compiler by name: a `rustup override` goes before the commit's own choice.
     command = ["cargo", toolchain, "build", "--locked", "--release", "-p", "rustynes-frontend"]
     command += ["--features", "full", "--target", triple]

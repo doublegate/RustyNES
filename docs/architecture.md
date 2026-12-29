@@ -38,7 +38,7 @@ Rejected: catch-up sacrifices sub-cycle PPU edge cases that the project exists t
 
 ## Workspace shape
 
-The workspace has 22 crates (`cargo metadata --no-deps`); a 23rd,
+The workspace has 21 crates (`cargo metadata --no-deps`); a 22nd,
 `rustynes-cosim`, sits outside it on purpose. The chip crates and the core are
 the deterministic emulation foundation; every other crate is a host, a platform
 or a tool layered on it, and none of them changes the core's output.

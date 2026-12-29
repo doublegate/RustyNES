@@ -102,6 +102,9 @@ mod tests {
 }
 EOF
 
+# Resolve against the workspace lockfile, as the second crate below does: without it
+# this one took the newest cpal of the day.
+cp "${ROOT}/Cargo.lock" "${WORK}/Cargo.lock"
 cd "${WORK}"
 CARGO_TARGET_DIR="${WORK}/target" cargo test --quiet
 echo "ios-host-typecheck: audio_dsp, audio_ring, audio and ffi compile and pass on the host"
@@ -140,8 +143,7 @@ cat > "${GFX}/src/lib.rs" <<EOF
 pub mod gfx_metal;
 EOF
 
-# Resolve against the workspace lockfile, so wgpu and friends are the versions
-# the iOS build would use rather than whatever is newest today.
+# The workspace lockfile again, for the wgpu the iOS build would use.
 cp "${ROOT}/Cargo.lock" "${GFX}/Cargo.lock"
 cd "${GFX}"
 CARGO_TARGET_DIR="${GFX}/target" cargo check --quiet

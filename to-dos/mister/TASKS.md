@@ -373,8 +373,9 @@ something as blocked, check the blocker applies to the WHOLE item.**
       write, and a write in 337-339 usually lands too late for the skip), and
       the bitstream DOES change, because the rule's fix is RTL. The original
       item follows.
-- [ ] **Does a `$2006` `v <- t` copy on a `v_pipeline` load dot match the
-      oracle?** (raised by agy on sibling #28, left UNSURE by the v3.0.1
+- [x] **Does a `$2006` `v <- t` copy on a `v_pipeline` load dot match the
+      oracle?** Yes since v3.1.0: a generated ROM lands the copy on every dot of a
+      rendering line, and all 331,838 background fetches agree (RTL-1). As it was (raised by agy on sibling #28, left UNSURE by the v3.0.1
       sweep). The ordering is confirmed: the copy commits before the pipeline
       in the same dot, so the pipeline's value wins on a load dot, and that
       precedence predates `v_pipeline`. Whether it diverges from the oracle is
@@ -717,7 +718,7 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
 - [x] **`T-MISTER-SS-MUTANT-FINDS`** (met, v3.8.1): `ss_mutations.json` R1 (mutant 0), R5
       (mutant 1) and R10 are PATCH-ERROR, their `find` strings stale since
       v3.7.2 (the v3.5.0 "13 rows, all CAUGHT" above no longer re-measures).
-- [ ] **`T-MISTER-APU-MUTANT-MISSES`**: the six `apu_mutations.json` rows
+- [x] **`T-MISTER-APU-MUTANT-MISSES`** (met by v3.8.2, as its section above says): the six `apu_mutations.json` rows
       retired as stimulus-blind by sibling #88; each returns with a stimulus
       that reaches its distinguishing case.
 - [x] **`T-MISTER-FITTER-PRESSURE`** (met by sibling #93 for v3.8.0): two of

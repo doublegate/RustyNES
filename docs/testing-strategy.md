@@ -50,12 +50,14 @@ Aim: > 90% line coverage on the chip crates.
 
 ## Layer 3 — test ROM corpus (subsystem coverage)
 
-The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` (third-party ROMs, most from `christopherpow/nes-test-roms`; per-file licences, or the fact that none was stated, in `REUSE.toml` and `tests/roms/LICENSES.md`). Each ROM is run by `rustynes-test-harness::run_until_complete()`, which:
+The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` (third-party ROMs, most from `christopherpow/nes-test-roms`; per-file licences, or the fact that none was stated, in `REUSE.toml` and `tests/roms/LICENSES.md`). A ROM that reports at `$6000` is run by the harness's `run_nes_blargg`, which:
 
 1. Waits for the signature `$DE $B0 $61` at `$6001-$6003`; nothing at `$6000` counts unless it is there at that moment, so PRG-RAM that is switched off or cleared cannot pass for a result. A ROM whose program shows no store to `$6000` is refused.
 2. Steps until `$6000` reads `$80→$00..$7F` (test complete) or `$81` (needs reset) — automated reset on `$81`.
 3. Reads the result code at `$6000` and the message string at `$6004` onward.
-4. Compares result code against expected (usually 0); fails the test with the message on mismatch.
+4. Returns a `NesTestResult`. It judges nothing itself: the TEST has to assert its `outcome`, `Outcome::PASS` for a pass. A run that timed out, jammed or never started is an outcome of its own and never a pass.
+
+A ROM that reports on the screen has a runner of its own (`run_nes_screen`, `run_nes_result_code`, `run_nes_screen_crc`), and each runner has a form ending in `_with` that takes a `Setup`: a PAL machine, or an option set before the first frame.
 
 | Category | ROMs | Pass target |
 |----------|------|-------------|

@@ -341,7 +341,7 @@ commercial software.
   licence stated), Damian Yerrick Holy Mapperel variants (zlib, including the mapper 28
   / 78.3 / 118 / 180 boards), and related homebrew — kept out of the
   actively-gated set but retained for manual investigation.
-- `AccuracyCoin/sub-tests/` (33 `.nes`): the boot-into-one-test derivatives of
+- `AccuracyCoin/sub-tests/` (34 `.nes`): the boot-into-one-test derivatives of
   `AccuracyCoin.asm` described above, all MIT (inheriting upstream).
 
 The authoritative running total is 361 committed `.nes` files under

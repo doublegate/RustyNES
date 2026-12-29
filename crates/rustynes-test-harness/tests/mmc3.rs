@@ -75,7 +75,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::{Outcome, ScreenVerdict, run_nes_blargg, run_nes_screen_with};
+use rustynes_test_harness::{Outcome, ScreenVerdict, Setup, run_nes_blargg, run_nes_screen_with};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -139,12 +139,16 @@ fn mmc3_test_2_6_passes_under_the_alternate_revision_override() {
     let run_with = |rom: &str| {
         let path = rom_path(rom);
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        rustynes_test_harness::run_nes_blargg_with(&bytes, 600, &|nes| {
-            assert!(
-                nes.set_mmc3_revision_override(Some(Mmc3Revision::Nec)),
-                "a mapper-4 board applies the override"
-            );
-        })
+        rustynes_test_harness::run_nes_blargg_with(
+            &bytes,
+            600,
+            Setup::with(&|nes| {
+                assert!(
+                    nes.set_mmc3_revision_override(Some(Mmc3Revision::Nec)),
+                    "a mapper-4 board applies the override"
+                );
+            }),
+        )
         .expect("runs")
     };
     let alt = run_with("blargg/mmc3_test_2/6-MMC3_alt.nes");
@@ -348,12 +352,16 @@ fn mmc3_test_v1_6_mmc6_currently_fails() {
 fn mmc3_irq(name: &str, alternate: bool) -> ScreenVerdict {
     let path = rom_path(&format!("blargg/mmc3_irq_tests/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_screen_with(&bytes, 600, &|nes| {
-        use rustynes_core::rustynes_mappers::Mmc3Revision;
-        if alternate {
-            assert!(nes.set_mmc3_revision_override(Some(Mmc3Revision::Nec)));
-        }
-    })
+    let r = run_nes_screen_with(
+        &bytes,
+        600,
+        Setup::with(&|nes| {
+            use rustynes_core::rustynes_mappers::Mmc3Revision;
+            if alternate {
+                assert!(nes.set_mmc3_revision_override(Some(Mmc3Revision::Nec)));
+            }
+        }),
+    )
     .expect("rom must parse + run");
     eprintln!(
         "{name}: {:?} frames={} screen={:?}",

@@ -62,6 +62,10 @@ from pathlib import Path
 # last path component; for everything else it is the trailing component.
 # ---------------------------------------------------------------------------
 
+# `process_raw_nesdev_pages.py` makes the address of an image the mirror lacks
+# absolute. Accepting that form too lets a picture added later be linked.
+SITE = r"(?:https://www\.nesdev\.org)?"
+
 PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # 1) /w/images/default/thumb/<X>/<XX>/<Name>/<NNNpx>-<Name> in `src=`
     #    The captured group is <Name> (the basename of the full-size image,
@@ -69,13 +73,26 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "thumb_src",
         re.compile(
-            r'\bsrc="/w/images/default/thumb/[^/"]+/[^/"]+/([^/"]+)/[^"]+"'
+            r'\bsrc="' + SITE + r'/w/images/default/thumb/(?:archive/)?[^/"]+/[^/"]+/([^/"]+)/[^"]+"'
         ),
     ),
     # 2) /w/images/default/<X>/<XX>/<Name> in `src=` (non-thumb, full-size)
     (
         "full_src",
-        re.compile(r'\bsrc="/w/images/default/[^/"]+/[^/"]+/([^/"]+)"'),
+        re.compile(r'\bsrc="' + SITE + r'/w/images/default/(?:archive/)?[^/"]+/[^/"]+/([^/"]+)"'),
+    ),
+    # 2b) the same in `href=`: the "Original file" link of a `File:` page
+    (
+        "full_href",
+        re.compile(r'\bhref="' + SITE + r'/w/images/default/(?:archive/)?[^/"]+/[^/"]+/([^/"]+)"'),
+    ),
+    # 2c) its "Other resolutions" links: the mirror has the full size only
+    (
+        "thumb_href",
+        re.compile(
+            r'\bhref="' + SITE
+            + r'/w/images/default/thumb/(?:archive/)?[^/"]+/[^/"]+/([^/"]+)/[^"]+"'
+        ),
     ),
     # 3) ../wiki-images/<Name> in `src=`
     (
@@ -107,7 +124,7 @@ def decode_basename(raw: str) -> str:
     (``%2C`` → ``,``, ``%20`` → space, etc.) which the wiki crawl
     propagated into URLs but NOT into local filenames.
     """
-    return urllib.parse.unquote(raw)
+    return urllib.parse.unquote(raw.partition("?")[0])
 
 
 def rewrite_text(text: str, target_dir: Path, stats: Stats, source_path: Path) -> str:
@@ -125,7 +142,7 @@ def rewrite_text(text: str, target_dir: Path, stats: Stats, source_path: Path) -
             attr_name = "src" if match.group(0).startswith('src=') else "href"
             if local_path.is_file():
                 stats.rewrites_by_pattern[pattern_name] += 1
-                return f'{attr_name}="{basename}"'
+                return f'{attr_name}="{urllib.parse.quote(basename)}"'
             stats.misses_by_pattern[pattern_name] += 1
             stats.missing_basenames[basename] += 1
             return match.group(0)

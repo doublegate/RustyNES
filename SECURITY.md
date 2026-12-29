@@ -73,19 +73,21 @@ RustyNES ships rollback netplay (UDP native + WebRTC browser), which introduces 
 
 ### Scripting (Lua)
 
-A Lua scripting interface is a candidate post-1.0 feature; if added it would provide powerful automation but require sandboxing:
+The desktop application runs Lua scripts the player loads (the `scripting` feature, in the
+released programs; `docs/scripting.md`). A script is somebody else's program, so it runs in a
+sandbox:
 
-- **Filesystem access**: Restrict or audit all file operations
-- **Network access**: Block or require explicit permission for network calls
-- **Resource limits**: Enforce CPU time and memory limits for scripts
-- **API surface**: Minimize exposed APIs to essential functions only
+- **Filesystem access**: Lua's `io`, `os` and loaders are not there. All scripts share one data folder, whose path they can ask for; without `io` they cannot open it
+- **Network access**: The `comm` table (TCP, HTTP, WebSocket, shared memory) is carried out by the application, not by Lua
+- **Resource limits**: Each call has an instruction budget, and a script's memory and its log are bounded
+- **What it can do**: Read and write the emulated machine's memory, which is what scripts are for
 
 ### External Libraries
 
 RustyNES depends on external crates that may have their own vulnerabilities:
 
 - **FFI bindings**: rcheevos (RetroAchievements) uses unsafe FFI; so do the libretro, Android, iOS and co-simulation boundaries
-- **Dependency audits**: Run `cargo audit` regularly
+- **Dependency audits**: `cargo audit` and `cargo deny` run in CI (`security.yml`)
 - **WASM security**: WebAssembly builds must not expose local filesystem
 
 ## Reporting a Vulnerability
@@ -172,7 +174,7 @@ We follow responsible disclosure practices:
 
 - **Embargo Period**: Typically 90 days from initial report
 - **Early Disclosure**: If actively exploited in the wild, we may release earlier
-- **Credit**: Security researchers will be credited in SECURITY-ADVISORIES.md
+- **Credit**: Security researchers will be credited in the advisory
 - **CVE Assignment**: Critical/High severity issues will receive CVE identifiers
 
 ### Public Disclosure
@@ -180,7 +182,7 @@ We follow responsible disclosure practices:
 After a fix is released, we will:
 
 1. Publish a security advisory on GitHub
-2. Update SECURITY-ADVISORIES.md with details
+2. Name it under `### Security` in `CHANGELOG.md`
 3. Credit the reporter (with permission)
 4. Notify users through GitHub Discussions/Releases
 
@@ -210,7 +212,7 @@ Save states should be treated as potentially malicious input:
 - **File Inspection**: Verify file sizes are reasonable (< 10 MB typical)
 - **Backups**: Keep backups of important save files
 
-### Netplay (When Available)
+### Netplay
 
 When using netplay features:
 
@@ -218,7 +220,7 @@ When using netplay features:
 - **Public Servers**: Be cautious with public netplay servers
 - **Port Forwarding**: Understand the security implications of opening ports
 
-### Lua Scripts (When Available)
+### Lua Scripts
 
 When using Lua scripting:
 
@@ -240,19 +242,14 @@ Keep RustyNES updated:
 
 RustyNES has not yet undergone a formal security audit. Community security reviews are welcome.
 
-### Planned Security Measures
-
-- **Static Analysis**: Integrate cargo-audit and cargo-deny in CI
-- **WASM Sandboxing**: Ensure WASM builds have no local filesystem access
-- **Dependency Scanning**: Automated dependency vulnerability scanning
-
 ### Current Security Posture
 
 - **Language**: Rust provides memory safety by default; the chip stack is `#![no_std]` + `alloc`.
 - **Unsafe Code**: Minimized to OS and foreign-language boundaries: rcheevos in `rustynes-cheevos`, the libretro C API in `rustynes-libretro`, JNI in `rustynes-android`, the C ABI and Metal in `rustynes-ios`, the testbench C ABI in `rustynes-cosim` (outside the workspace), OS shared memory, thread priority and the process environment in `rustynes-frontend`, and one block in `rustynes-script` behind the opt-in `lua-debug` feature that loads Lua's `debug` library for the DAP debugger (ADR 0052; the library is removed from the script-visible globals before any script runs), each guarded by a `// SAFETY:` comment.
-- **Fuzzing**: cargo-fuzz harnesses exist for cartridge / CPU / mapper-write parsing.
-- **Dependency Scanning**: Planned for CI integration.
-- **Security Testing**: Ad-hoc, not formalized.
+- **Fuzzing**: the cargo-fuzz targets in `fuzz/` (cartridges, save states, movies, patches, netplay messages, register writes) run in CI from a fixed seed.
+- **Dependency Scanning**: `cargo audit` and `cargo deny` (`security.yml`) on every change of a manifest or the lockfile and on a schedule; Dependabot for the rest.
+- **Static Analysis**: CodeQL, and clippy with warnings as errors.
+- **WebAssembly**: the browser build has no access to local files but those the player picks.
 
 ---
 

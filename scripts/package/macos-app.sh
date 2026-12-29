@@ -46,6 +46,10 @@ if ! [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
   exit 2
 fi
 plist_version="${BASH_REMATCH[1]}"
+# The oldest macOS the app promises: 11.0, the first on Apple Silicon, the only macOS
+# architecture the release ships (ADR 0009). Written into the plist, and checked below
+# against what the binary itself asks for.
+min_macos=11.0
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 icns="$root/assets/RustyNES_Icon_Pack/macos/RustyNES.icns"
@@ -59,9 +63,8 @@ cp "$bin" "$app/Contents/MacOS/rustynes"
 chmod +x "$app/Contents/MacOS/rustynes"
 cp "$icns" "$app/Contents/Resources/RustyNES.icns"
 
-# LSMinimumSystemVersion 11.0: the first macOS on Apple Silicon, the only
-# macOS architecture the release ships (ADR 0009). NSHighResolutionCapable so
-# the window is not drawn at 1x and scaled on a Retina display.
+# NSHighResolutionCapable so the window is not drawn at 1x and scaled on a Retina
+# display.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -90,7 +93,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.games</string>
   <key>LSMinimumSystemVersion</key>
-  <string>11.0</string>
+  <string>${min_macos}</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
@@ -99,13 +102,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [ "$(uname -s)" = Darwin ]; then
+# MACOS_APP_SELFTEST: the self-test's stand-ins for Apple's tools are on the PATH.
+if [ "$(uname -s)" = Darwin ] || [ -n "${MACOS_APP_SELFTEST:-}" ]; then
   plutil -lint "$app/Contents/Info.plist"
   # The SDK of the build image does not decide the oldest macOS the program starts on;
   # its own load command does, and it has to agree with the plist above.
-  minos="$(otool -l "$bin" | awk '$1 == "minos" && !seen { print $2; seen = 1 }')"
-  if [ "$minos" != 11.0 ]; then
-    echo "macos-app.sh: $bin asks for macOS '$minos', and Info.plist says 11.0" >&2
+  # A universal binary has one such command for each architecture: all have to.
+  # Without `-arch all`, otool shows the one of the machine it runs on.
+  minos="$(otool -arch all -l "$bin" | awk '$1 == "cmd" { build = ($2 == "LC_BUILD_VERSION") }
+    build && $1 == "minos" { print $2 }' | sort -u)"
+  if [ "$minos" != "$min_macos" ]; then
+    echo "macos-app.sh: $bin asks for macOS '${minos//$'\n'/, }', and Info.plist says $min_macos" >&2
     exit 1
   fi
   codesign --force --sign - "$app"

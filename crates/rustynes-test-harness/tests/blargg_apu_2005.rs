@@ -88,7 +88,7 @@ fn read_rom(name: &str) -> Vec<u8> {
 
 fn run(name: &str) -> (CodeVerdict, String, u64) {
     let bytes = read_rom(name);
-    let r = run_nes_result_code(&bytes, MAX_FRAMES, &|_| {}).expect("rom must parse + run");
+    let r = run_nes_result_code(&bytes, MAX_FRAMES).expect("rom must parse + run");
     eprintln!(
         "NTSC {name}: verdict={:?} frames={} screen={:?}",
         r.verdict, r.frames, r.text

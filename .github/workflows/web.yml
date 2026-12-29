@@ -133,6 +133,8 @@ env:
   # one). sw.js recognises the hashed names, and the step after the size
   # budget checks that it still does.
   TRUNK_VERSION: "0.22.3"
+  # Of trunk-x86_64-unknown-linux-gnu.tar.gz at that version; move both together.
+  TRUNK_SHA256: "755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797"
   # Repository ("project") Pages serve under /<repo>/, so every asset
   # URL trunk emits must be prefixed. Overrides Trunk.toml's local "/"
   # without editing it (local `trunk serve` stays root-mounted).
@@ -177,9 +179,10 @@ jobs:
 
       - name: Install trunk (prebuilt release binary)
         run: |
-          curl -fsSL \
-            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar -xz -C /usr/local/bin trunk
+          curl -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C /usr/local/bin trunk
           trunk --version
 
       - name: Build the wasm demo (release) for GitHub Pages
@@ -257,8 +260,9 @@ jobs:
       - name: Install Zensical (pinned)
         # Every version is pinned in the requirements file, Zensical's
         # included: an unpinned site generator adopts each new strict-mode
-        # check on the day it ships and reddens unchanged docs.
-        run: pip install -r scripts/docs-site-requirements.txt
+        # check on the day it ships and reddens unchanged docs. And every file by
+        # SHA-256, so a version whose files were replaced is refused.
+        run: python3 -m pip install --require-hashes -r scripts/docs-site-requirements.txt
 
       - name: Test the handbook's pre-build step
         # The two rewrites that were MkDocs hooks (Zensical runs no hooks):

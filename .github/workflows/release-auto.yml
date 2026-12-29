@@ -170,10 +170,11 @@ jobs:
       - name: Resolve release notes + title
         if: steps.decide.outputs.should_release == 'true'
         id: notes
+        env:
+          version: ${{ steps.decide.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          version="${{ steps.decide.outputs.version }}"
           override=".github/release-notes/v${version}.md"
           body_file="$(mktemp)"
           if [ -f "$override" ]; then
