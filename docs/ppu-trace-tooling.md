@@ -231,7 +231,7 @@ Setup:
 4. Set the window through environment variables (the script's
    `CONFIG` table reads them, with these defaults):
    * `MESEN2_PPU_TRACE_OUT` — where the `.bin` will be written
-     (default `/tmp/mesen2_ppu_trace.bin`).
+     (default `$XDG_RUNTIME_DIR/mesen2_ppu_trace.bin`).
    * `MESEN2_PPU_TRACE_START` / `MESEN2_PPU_TRACE_END` — capture
      window. For AccuracyCoin the test runner starts at ~frame 306;
      the default `310..=350` window covers the first ~40 frames of

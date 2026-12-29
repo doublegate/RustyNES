@@ -69,14 +69,6 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
-### Security
-
-- **For those who host the example servers themselves:** the RetroAchievements proxy refuses
-  requests from other pages, kinds of request it does not know and every hardcore request, and
-  it and the signalling server refuse connections and messages past their limits. The proxy serves nobody until
-  `RA_ALLOWED_ORIGINS` names your page; the compose file sets it.
-  The casual flag is forwarded as it was checked.
-
 ### Added
 
 - The Netplay window shows the time to the furthest player and back.
@@ -142,6 +134,19 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **In the browser:** sound comes back at a click, a missing WebGL is said on the page, the status
   bar names the game, a file that does not load leaves the running game alone, a match outlives its
   signalling server, and gamepad and touch input survive an error at the start.
+- **Quitting** holds the game from the last write of its save until the program has ended. If the
+  program is ended while a quit waits for an A/V recording, unsaved work is recovered.
+- `rustynes nsf-rip` finds an init routine that is called from an interrupt.
+
+### Security
+
+- A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
+  could be the one with the RetroAchievements login.
+- **For those who host the example servers themselves:** the RetroAchievements proxy refuses
+  requests from other pages, kinds of request it does not know and every hardcore request, and
+  it and the signalling server refuse connections and messages past their limits. The proxy serves nobody until
+  `RA_ALLOWED_ORIGINS` names your page; the compose file sets it.
+  The casual flag is forwarded as it was checked.
 
 ### Accuracy
 

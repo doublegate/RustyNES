@@ -437,19 +437,21 @@ fn repeated_routine(
 /// [`repeated_routine`] for the init: of the routines in ROM that every one of `chains`
 /// enters below `depth`, the outermost that sets the engine up. That is two channels in
 /// some call, as a driver's, or (v3.8.3) nothing but `$4015` and `$4017`: turning the
-/// channels on is all that some do, and a helper that loads one channel does not.
+/// channels on is all that some do, and a helper that loads one channel does not. An
+/// interrupt on the way is none, but what it calls may be.
 fn repeated_init(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> {
     let deepest = chains.iter().map(|c| c.len()).min()?;
     (depth..deepest)
         .map_while(|at| {
-            let target = |c: &[u32]| {
+            let entered = |c: &[u32]| {
                 let call = t.calls[c[at] as usize];
-                (call.kind == CallKind::Jsr).then_some(call.target)
+                (call.kind, call.target)
             };
-            let routine = target(chains[0])?;
-            (chains.iter().all(|c| target(c) == Some(routine))).then_some(routine)
+            let first = entered(chains[0]);
+            chains.iter().all(|c| entered(c) == first).then_some(first)
         })
-        .filter(|&routine| routine >= 0x8000)
+        .filter(|&(kind, routine)| kind == CallKind::Jsr && routine >= 0x8000)
+        .map(|(_, routine)| routine)
         .find(|&routine| {
             let mut its = t.writes.iter().filter(|w| {
                 w.chain.iter().any(|&c| {
@@ -1312,6 +1314,15 @@ mod tests {
             ),
             Some(INIT)
         );
+        // Within an interrupt, which is no routine of its own but is on the way in each.
+        let calls = [(Nmi, NMI), (Jsr, INIT), (Nmi, NMI), (Jsr, INIT)];
+        assert_eq!(
+            init(&calls, &[(&[0, 1], 0x4015), (&[2, 3], 0x4015)]),
+            Some(INIT)
+        );
+        // Below two that are not the same there is nothing they share.
+        let calls = [(Jsr, OUTER), (Jsr, INIT), (Jsr, 0x9100), (Jsr, INIT)];
+        assert_eq!(init(&calls, &[(&[0, 1], 0x4015), (&[2, 3], 0x4015)]), None);
     }
 
     /// `T-DAP-REVIEW-631`: a program whose stack pointer starts low enough to

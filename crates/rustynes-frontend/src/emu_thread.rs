@@ -538,6 +538,12 @@ impl EmuControl {
         self.changing_game.store(on, Ordering::Release);
     }
 
+    /// Whether the game is held for a change of it.
+    #[cfg(test)]
+    pub fn is_changing_game(&self) -> bool {
+        self.changing_game.load(Ordering::Acquire)
+    }
+
     /// Set (or clear) fast-forward. While set the emu thread produces frames
     /// unthrottled (no pacer block / no tick wait) and mutes audio.
     pub fn set_fast_forward(&self, on: bool) {

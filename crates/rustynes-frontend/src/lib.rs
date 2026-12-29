@@ -185,6 +185,8 @@ pub mod dump_check;
 // is single-canvas and keeps panels docked).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod detached;
+#[cfg(not(target_arch = "wasm32"))]
+mod dialogs;
 // v3.5.0 (`FE-05`) — what a dropped file is (ROM / movie / FDS BIOS), decided
 // once for the desktop's drop handler and both browser builds' drop zones.
 pub mod drop_route;

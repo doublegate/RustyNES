@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a temporary `/tmp/rustynes-bisect-$$/` worktree at a target
+# Create a temporary `/tmp/rustynes-bisect-XXXXXXXX/` worktree at a target
 # commit, optionally overlay a harness file as untracked (so the bisect
 # can run a NEW harness against OLD commits that pre-date its
 # existence), and `exec` a sub-shell rooted in the worktree.
@@ -8,7 +8,7 @@
 # `external_real_games.rs` against commits that pre-dated its landing
 # at 3e53802. The overlay pattern is:
 #
-#   1. `git worktree add /tmp/rustynes-bisect-$$ <commit>`
+#   1. `git worktree add /tmp/rustynes-bisect-XXXXXXXX <commit>`
 #   2. `cp <new-harness>.rs <worktree>/crates/.../tests/<new-harness>.rs`
 #   3. patch Cargo.toml to add the feature flag the new harness needs
 #   4. symlink `tests/roms/external/` into the worktree if it exists
@@ -89,7 +89,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-WT_DIR="/tmp/rustynes-bisect-$$"
+WT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rustynes-bisect-XXXXXXXX")"
 
 trap 'set +e; cd "$REPO_ROOT" 2>/dev/null; git worktree remove --force "$WT_DIR" 2>/dev/null; rm -rf "$WT_DIR" 2>/dev/null' EXIT
 
@@ -154,4 +154,5 @@ fi
 
 echo "[worktree_overlay] entering shell at $WT_DIR. Exit when done." 1>&2
 cd "$WT_DIR"
-exec "${SHELL:-bash}"
+# Not `exec`: the trap above, which removes the worktree, would go with this shell.
+"${SHELL:-bash}"
