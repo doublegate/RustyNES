@@ -299,7 +299,11 @@ impl RaceUi {
         match marking.answer(answer) {
             Err(why) => mark.note = why,
             Ok(Next::Ask) => mark.note = "",
-            Ok(Next::Solve) => return Marks::Solve(marking.clone()),
+            Ok(Next::Solve) => {
+                // v3.8.3 — also if it cannot start: what was said is of the last frame.
+                mark.note = "";
+                return Marks::Solve(marking.clone());
+            }
             Ok(Next::End) => {
                 self.find.mark = None;
                 return Marks::Say(crate::t!(MarkNoFrames));

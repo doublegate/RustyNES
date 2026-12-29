@@ -1622,9 +1622,9 @@ impl UiShell {
                                 ("Race a Movie File...", Race::RaceFile),
                                 ("Restart Race", Race::Restart),
                                 ("Turn Ghost Off", Race::GhostOff),
-                                ("Find My Character", Race::Find(Find::Start)),
+                                ("Find my character", Race::Find(Find::Start)),
                                 (crate::t!(MarkStart), Race::Find(Find::Mark(Mark::Start))),
-                                ("That's Not Me", Race::Find(Find::NotMe)),
+                                ("That's not me", Race::Find(Find::NotMe)),
                                 ("End Run", Race::End),
                                 ("Ghost Race Window", Race::Open),
                             ] {

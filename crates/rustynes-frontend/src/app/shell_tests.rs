@@ -108,3 +108,42 @@ fn what_a_script_paints_is_shown() {
     assert_eq!(shows("gfx.render_with_overlay("), 5);
     assert_eq!(shows("gfx.render_with_overlay(shown,"), 5);
 }
+
+/// v3.8.3 (`T-LUA-TAS-CELLS`) — a script's looks reach the cells the piano roll has shown,
+/// and a script that raises is asked no further in that redraw.
+#[cfg(feature = "scripting")]
+#[test]
+fn a_script_is_asked_about_the_cells_on_the_screen() {
+    use crate::debugger::tas_cells::{CellLook, TasCells};
+    let mut engine = rustynes_script::ScriptEngine::new().unwrap();
+    engine
+        .load(
+            "calls = 0\ntastudio:onqueryitembg(function(frame, column)\n  calls = calls + 1\n  \
+             if frame == 9 then error('no') end\n  \
+             if frame == 2 and column == 1 then return 0x102030FF end\nend)\n\
+             tastudio:onqueryitemicon(function(frame, column)\n  \
+             if column == 0 then return 'eye' end\nend)\n",
+        )
+        .unwrap();
+    let mut cells = TasCells::default();
+    let draw = |cells: &mut TasCells, frame| {
+        cells.begin();
+        [cells.draw((frame, 0)), cells.draw((frame, 1))]
+    };
+    assert_eq!(draw(&mut cells, 2), [None, None]);
+    super::ask_for_cells(&engine, &mut cells, (1, 1)).unwrap();
+    let icon = CellLook {
+        icon: Some("eye".into()),
+        ..CellLook::default()
+    };
+    let colour = CellLook {
+        background: Some(0x1020_30FF),
+        ..CellLook::default()
+    };
+    assert_eq!(draw(&mut cells, 2), [Some(icon), Some(colour)]);
+    assert_eq!(cells.wanted(1, 1), []);
+    assert!(crate::debugger::tas_cells::icon("eye").is_some());
+    draw(&mut cells, 9);
+    assert!(super::ask_for_cells(&engine, &mut cells, (1, 1)).is_err());
+    assert_eq!(cells.wanted(1, 1).len(), 1, "it goes on with the next cell");
+}

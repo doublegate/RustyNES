@@ -129,6 +129,9 @@ pub struct NetplayStatus {
     /// `true` if the most recent tick stalled for time-sync (no frame
     /// produced — the caller skipped rendering).
     pub stalled: bool,
+    /// v3.8.3 (`T-NETPLAY-PING`) — milliseconds to the furthest player and back, up to a
+    /// frame of its wait included (`InGame` only; `None` until measured).
+    pub ping_ms: Option<u32>,
     /// v1.7.0 H8 — when [`Spectating`](NetplayPhase::Spectating), how many
     /// fully-confirmed frames are buffered but not yet shown (how far the
     /// spectator is behind the live match). `0` in every other phase.
@@ -951,6 +954,10 @@ impl NetplayUi {
                 self.status.confirmed_frame = session.last_confirmed_frame();
                 self.status.rolled_back = rolled_back;
                 self.status.resimulated_frames = resimulated_frames;
+                self.status.ping_ms = session
+                    .transport()
+                    .round_trip()
+                    .map(|t| u32::try_from(t.as_millis()).unwrap_or(u32::MAX));
                 self.status.stalled = !produced_frame;
                 self.status.diagnostics = diagnostics_view(session);
                 // v3.7.0 — publish the newly confirmed frames. A relay that
@@ -1884,6 +1891,11 @@ mod tests {
             "every peer confirmed {frames} frames: {:?}",
             digests.iter().map(Vec::len).collect::<Vec<_>>()
         );
+        // v3.8.3 — and each knows how far the others are.
+        for ui in &uis {
+            let ping = ui.status().ping_ms;
+            assert!(ping.is_some_and(|ms| ms < 2000), "{ping:?}");
+        }
         for f in 0..want {
             for (i, d) in digests.iter().enumerate().skip(1) {
                 assert_eq!(

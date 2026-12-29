@@ -573,6 +573,7 @@ impl NetMessage {
     const TAG_FORENSIC_ACK: u8 = 9;
     const TAG_CONFIRMED_INPUTS: u8 = 10;
     const TAG_STATE_CHECKPOINT: u8 = 11;
+    // 12 and 13 are the native transports' own (`crate::ping`, v3.8.3), and no message.
 
     /// The most frames one [`Self::ConfirmedInputs`] carries (4 bytes a frame
     /// for four players, so a full one is 263 bytes).

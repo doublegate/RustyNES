@@ -354,6 +354,7 @@ catalog! {
     NpConnectingAs => "Connecting as {0}...", Some("Conectando como {0}...");
     NpInGameAs => "In game as {0}", Some("En partida como {0}");
     NpInGameStats => "frame: {0}   confirmed: {1}", Some("fotograma: {0}   confirmado: {1}");
+    NpPing => "ping: {0} ms", Some("ping: {0} ms");
     NpRollback => "rollback x{0}", Some("rollback x{0}");
     NpSpectateStats => "frame: {0}   confirmed: {1}   behind: {2}", Some("fotograma: {0}   confirmado: {1}   atrasado: {2}");
     NpSpectateNote => "You are watching the match's confirmed input stream. Your controls do nothing and you send no input.", Some("Estás viendo el flujo de entradas confirmadas de la partida. Tus controles no hacen nada y no envías ninguna entrada.");

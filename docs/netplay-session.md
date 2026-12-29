@@ -313,7 +313,20 @@ gathering and sends one copy for each `Sync` it refuses, since a refused joiner 
 An answer is a `Sync` too, so two such hosts could answer each other without end. It
 therefore answers an address eight times at most, and 64 addresses (`mesh_net::tests::two_refusing_hosts_fall_silent`).
 
-### 2.5 Gates
+### 2.5 The round trip (v3.8.3, `T-NETPLAY-PING`)
+
+A sealed UDP transport asks its peers once a second and they answer at their next
+poll (`crates/rustynes-netplay/src/ping.rs`). The payload under the seal is nine
+bytes: tag 12 (question) or 13 (answer), and the asker's own clock in microseconds,
+which the answer brings back. They are the transport's and not `NetMessage`s, so no
+session sees them, the public API and the protocol number are as they were, and a
+peer that does not know them drops them unread. `Transport::round_trip` gives the
+time to the furthest peer and back, with the wait for its poll (up to a frame) in it,
+or `None`: before the first answer, five seconds after the last, on an unsealed
+transport, and over WebRTC, where the browser keeps such a figure itself. The
+desktop's Netplay window shows it during a match.
+
+### 2.6 Gates
 
 `tests/datagram_auth.rs`, over loopback UDP, one side played by hand so the
 test holds the key:

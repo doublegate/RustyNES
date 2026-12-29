@@ -52,6 +52,8 @@ pub struct NetplayStatusView {
     pub resimulated_frames: u32,
     /// The most recent tick stalled for time-sync (no frame produced).
     pub stalled: bool,
+    /// v3.8.3 — milliseconds to the furthest player and back, once measured.
+    pub ping_ms: Option<u32>,
     /// v1.7.0 H8 — confirmed-but-unshown frames buffered while `Spectating`
     /// (how far behind the live match); `0` otherwise.
     pub spectator_pending: u32,
@@ -403,6 +405,9 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
                 st.confirmed_frame
                     .map_or_else(|| "-".to_string(), |f| f.to_string()),
             ));
+            if let Some(ms) = st.ping_ms {
+                ui.label(crate::tf!(NpPing, ms));
+            }
             // v3.7.0 — a spectate-relay publisher that stopped (refused or
             // disconnected). Play is unaffected, so this is a note, not an
             // error state.

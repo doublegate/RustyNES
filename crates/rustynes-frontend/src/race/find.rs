@@ -397,7 +397,11 @@ fn try_buttons(
                 break;
             }
         }
-        ends.extend(end);
+        // The other futures say nothing without this one (v3.8.3: they were played too).
+        let Some(end) = end else {
+            return Ok(None);
+        };
+        ends.push(end);
     }
     let ends = ends.try_into().ok();
     Ok(ends.map(|ends| Test {

@@ -20,6 +20,8 @@
 use crate::tastudio::TasEditor;
 use rustynes_core::{Buttons, FrameInput};
 
+use super::tas_cells::CellLook;
+
 /// The eight standard-controller buttons in wire / display order
 /// (`A, B, Select, Start, Up, Down, Left, Right`) with a one-glyph column
 /// label. Matches [`Buttons`]'s bit order (LSB first).
@@ -144,6 +146,8 @@ pub struct TasStudioPanelState {
     merge_range: (usize, usize),
     /// v3.8.0 — the branch name being typed, if any.
     naming: Option<Naming>,
+    /// v3.8.3 (`T-LUA-TAS-CELLS`) — what a script says of the cells.
+    pub(super) cells: super::tas_cells::TasCells,
 }
 
 /// v3.8.0 — a branch name being typed and not yet sent.
@@ -205,6 +209,7 @@ impl Default for TasStudioPanelState {
             compare: None,
             merge_range: (0, 0),
             naming: None,
+            cells: super::tas_cells::TasCells::default(),
         }
     }
 }
@@ -733,6 +738,7 @@ fn grid(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) 
     if let Some(target) = state.scroll_to.take() {
         scroll_area = scroll_area.vertical_scroll_offset(target as f32 * row_h);
     }
+    state.cells.begin();
     scroll_area.show_rows(ui, row_h, total, |ui, range| {
         for frame in range {
             let kind = row_kind(editor, frame);
@@ -742,11 +748,15 @@ fn grid(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) 
                     ui.painter().rect_filled(r, 0.0, tint);
                 }
                 // Frame number — click to seek the cursor there.
+                let look = state.cells.draw((frame, 0));
+                let mut number =
+                    egui::RichText::new(cell_text(look.as_ref(), &format!("{frame:>6}")))
+                        .monospace();
+                if let Some(color) = background(look.as_ref()) {
+                    number = number.background_color(color);
+                }
                 if ui
-                    .add(
-                        egui::Label::new(egui::RichText::new(format!("{frame:>6}")).monospace())
-                            .sense(egui::Sense::click()),
-                    )
+                    .add(egui::Label::new(number).sense(egui::Sense::click()))
                     .on_hover_text("Click to seek")
                     .clicked()
                 {
@@ -762,8 +772,10 @@ fn grid(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) 
                 let input = editor.input_at(frame).unwrap_or_default();
                 for &port in ports {
                     ui.separator();
-                    for (button, glyph) in BUTTONS {
-                        button_cell(ui, state, frame, port, button, glyph, input);
+                    let first = 1 + u32::from(port) * 8;
+                    for (column, (button, glyph)) in (first..).zip(BUTTONS) {
+                        let look = state.cells.draw((frame, column));
+                        button_cell(ui, state, frame, port, button, glyph, input, look.as_ref());
                     }
                 }
             });
@@ -775,6 +787,24 @@ fn grid(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) 
     }
 }
 
+/// A cell's text: the script's icon, and its text or the cell's own.
+fn cell_text(look: Option<&CellLook>, own: &str) -> String {
+    let text = look.and_then(|l| l.text.as_deref()).unwrap_or(own);
+    look.and_then(|l| l.icon.as_deref())
+        .and_then(super::tas_cells::icon)
+        // An empty cell is a space wide.
+        .map_or_else(
+            || text.to_owned(),
+            |icon| format!("{icon}{}", text.trim_end()),
+        )
+}
+
+/// The background a script gives a cell.
+fn background(look: Option<&CellLook>) -> Option<egui::Color32> {
+    let [r, g, b, a] = look?.background?.to_be_bytes();
+    Some(egui::Color32::from_rgba_unmultiplied(r, g, b, a))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn button_cell(
     ui: &mut egui::Ui,
@@ -784,6 +814,7 @@ fn button_cell(
     button: Buttons,
     glyph: &str,
     input: FrameInput,
+    look: Option<&CellLook>,
 ) {
     let pad = if port == 0 { input.p1 } else { input.p2 };
     let pressed = pad.contains(button);
@@ -793,8 +824,8 @@ fn button_cell(
         egui::Color32::from_gray(0x28)
     };
     let resp = ui.add(
-        egui::Button::new(if pressed { glyph } else { " " })
-            .fill(fill)
+        egui::Button::new(cell_text(look, if pressed { glyph } else { " " }))
+            .fill(background(look).unwrap_or(fill))
             .min_size(egui::vec2(14.0, 14.0))
             .sense(egui::Sense::click_and_drag()),
     );

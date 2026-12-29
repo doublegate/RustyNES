@@ -7843,6 +7843,7 @@ impl App {
         // commands above may have moved the cursor or renumbered the branches.
         self.refresh_tas_snapshot();
         self.fire_tas_events();
+        self.ask_for_tas_cells();
 
         // Apply control commands (these `&mut self` methods re-lock the emu).
         // `writes_locked` is the same gate `emu.write` uses; SetInput honors it.
@@ -7888,6 +7889,30 @@ impl App {
             && let Err(e) = crate::tastudio::script::fire(engine, &events)
             && let Some(dbg) = self.debugger.as_mut()
         {
+            dbg.script_panel().set_error(e.to_string());
+        }
+    }
+
+    /// v3.8.3 (`T-LUA-TAS-CELLS`) — ask the script how the cells look that the piano roll
+    /// has shown and nobody has asked about, for its next pass.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    fn ask_for_tas_cells(&mut self) {
+        let revision = self
+            .scripted_editor()
+            .map(crate::tastudio::TasEditor::revision);
+        let (Some(engine), Some(dbg)) = (self.script.as_ref(), self.debugger.as_mut()) else {
+            return;
+        };
+        let again = engine.take_clear_icon_cache();
+        let cells = dbg.tas_cells();
+        let Some(revision) = revision.filter(|_| engine.needs_tas_cell_query()) else {
+            cells.clear();
+            return;
+        };
+        if again {
+            cells.ask_again();
+        }
+        if let Err(e) = ask_for_cells(engine, cells, (self.script_no, revision)) {
             dbg.script_panel().set_error(e.to_string());
         }
     }
@@ -8252,6 +8277,7 @@ impl App {
                 self.script_draws.clear();
                 self.script_screen = None;
                 if let Some(dbg) = self.debugger.as_mut() {
+                    dbg.tas_cells().clear();
                     let p = dbg.script_panel();
                     p.set_unloaded();
                     p.push_log(["[script stopped]".to_owned()]);
@@ -12321,6 +12347,33 @@ impl App {
     }
 }
 
+/// Ask `engine` about the cells that `cells` wants, `of` this script and revision. An
+/// error ends it: that cell counts as answered, or it would be raised in every redraw.
+#[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+fn ask_for_cells(
+    engine: &rustynes_script::ScriptEngine,
+    cells: &mut crate::debugger::tas_cells::TasCells,
+    of: (u32, u64),
+) -> Result<(), rustynes_script::ScriptError> {
+    for (frame, column) in cells.wanted(of.0, of.1) {
+        let said = engine.query_tas_cell(frame, column);
+        let (look, result) = match said {
+            Ok(said) => (
+                crate::debugger::tas_cells::CellLook {
+                    background: said.bg,
+                    text: said.text,
+                    icon: said.icon,
+                },
+                Ok(()),
+            ),
+            Err(e) => (crate::debugger::tas_cells::CellLook::default(), Err(e)),
+        };
+        cells.answer((frame, column), look);
+        result?;
+    }
+    Ok(())
+}
+
 /// v2.3.0 — convert the netplay UI's status into the debugger's
 /// (target-agnostic) view struct for the HUD + panel. Native-only (the source
 /// `NetplayStatus` lives in the native-only `netplay_ui` module).
@@ -12343,6 +12396,7 @@ fn netplay_status_view(s: &crate::netplay_ui::NetplayStatus) -> crate::debugger:
         rolled_back: s.rolled_back,
         resimulated_frames: s.resimulated_frames,
         stalled: s.stalled,
+        ping_ms: s.ping_ms,
         spectator_pending: s.spectator_pending,
         message: s.message.clone(),
         relay_note: s.relay_note.clone(),

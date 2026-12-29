@@ -33,8 +33,8 @@ them.
 | Race a Movie File... | Races a `.rnm` of this game recorded with v3.7.4 or later: yours, or one someone gave you |
 | Restart Race | Starts the same race again |
 | Turn Ghost Off | Hides the ghost; your run goes on |
-| Find My Character | Looks for the character you play, for a game with no ghost map ([below](#find-my-character)) |
-| That's Not Me | Hides a ghost that is somebody else, and takes back the answer it was drawn from. Your run goes on |
+| Find my character | Looks for the character you play, for a game with no ghost map ([below](#find-my-character)) |
+| That's not me | Hides a ghost that is somebody else, and takes back the answer it was drawn from. Your run goes on |
 | End Run | Ends your run and keeps it as the last run |
 | Race last run, Save last run..., Keep last run | In the window |
 
