@@ -698,13 +698,10 @@ impl Mapper for Namco163 {
         }
     }
 
-    /// The data port steps its address on a read, and a read of either half of the IRQ
-    /// counter acknowledges the interrupt (v3.8.3).
+    /// The data port steps its address on a read (v3.8.3).
     fn cpu_peek(&mut self, addr: u16) -> u8 {
         match addr {
             0x4800..=0x4FFF => self.audio.peek_data_port(),
-            0x5000..=0x57FF => (self.irq_counter & 0xFF) as u8,
-            0x5800..=0x5FFF => self.irq_counter_high(),
             _ => self.cpu_read(addr),
         }
     }
@@ -715,17 +712,10 @@ impl Mapper for Namco163 {
             // internal sound RAM, advancing the latch if auto-increment
             // is set.  Decoder runs regardless of `mapper-audio`.
             0x4800..=0x4FFF => self.audio.read_data_port(),
-            0x5000..=0x57FF => {
-                // IRQ counter low.
-                let v = (self.irq_counter & 0xFF) as u8;
-                self.irq_pending = false;
-                v
-            }
-            0x5800..=0x5FFF => {
-                let v = self.irq_counter_high();
-                self.irq_pending = false;
-                v
-            }
+            // The live counter. Only a write acknowledges the interrupt, "but not reads
+            // from these registers" (*INES Mapper 019*; v3.8.3, a read did before).
+            0x5000..=0x57FF => (self.irq_counter & 0xFF) as u8,
+            0x5800..=0x5FFF => self.irq_counter_high(),
             0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize % self.prg_ram.len()],
             0x8000..=0xFFFF => {
                 let off = self.prg_offset(addr);
@@ -1154,6 +1144,34 @@ mod tests {
         m.notify_cpu_cycle(); // $7FFE -> $7FFF
         m.notify_cpu_cycle(); // at $7FFF: fire
         assert!(m.irq_pending(), "an enabled counter fires at $7FFF");
+    }
+
+    /// "Writes to $5000 or $5800 will acknowledge any pending IRQs, but not reads from
+    /// these registers."
+    #[test]
+    fn namco163_irq_is_acknowledged_by_writes_and_not_by_reads() {
+        for ack in [0x5000u16, 0x57FF, 0x5800, 0x5FFF] {
+            let mut m = Namco163::new(synth(8), synth_chr(8), Mirroring::Vertical).unwrap();
+            m.cpu_write(0x5000, 0xFE);
+            m.cpu_write(0x5800, 0xFF);
+            for _ in 0..3 {
+                m.notify_cpu_cycle();
+            }
+            assert!(m.irq_pending(), "fixture");
+            // Asked before the next cycle: the counter rests at $7FFF, enabled, and would
+            // raise the interrupt again there.
+            for (addr, value) in [
+                (0x5000, 0xFF),
+                (0x57FF, 0xFF),
+                (0x5800, 0x7F),
+                (0x5FFF, 0x7F),
+            ] {
+                assert_eq!(m.cpu_read(addr), value, "{addr:04X}");
+                assert!(m.irq_pending(), "a read of {addr:04X}");
+            }
+            m.cpu_write(ack, 0x00);
+            assert!(!m.irq_pending(), "a write to {ack:04X}");
+        }
     }
 
     fn namco163_for_audio() -> Namco163 {

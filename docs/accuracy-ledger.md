@@ -676,6 +676,16 @@ a board of someone's own wires the pin.
 
 The renamed test holds the enable on the write and 0 on the read.
 
+**DEFECT-FIXED beside it (`T-N163-IRQ-READ-ACK`): a read of `$5000-$5FFF` acknowledged the
+interrupt.** The page: "Writes to $5000 or $5800 will acknowledge any pending IRQs, but not
+reads from these registers. Scroll/CHR bankswitch splits will frequently fail and cause
+flickering in games [...] if emulated incorrectly." Only writes do now, held by
+`namco163_irq_is_acknowledged_by_writes_and_not_by_reads`. The four staged mapper 19 images
+do not move, over 1,800 frames each with button presses. The fault was small: the counter
+rests at `$7FFF` and, still enabled, raised the interrupt again on the next CPU cycle, so a
+read dropped the line for one cycle. A program sees that only if the CPU looks at the line in
+that cycle. The page is the only source.
+
 ### The corners of a disk write (`T-FDS-WRITE-CORNERS`, v3.8.3)
 
 What a program gets that does not write as the BIOS does, or that damages the disk. Brad

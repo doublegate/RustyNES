@@ -108,4 +108,5 @@ Statements of the refreshed pages that the boards did not follow, each read on i
 | *Taito X1-005*: the registers at `$7E7x`, none at `$7EF7` | Built | a program that writes there |
 | *INES Mapper 117*: any `$E000` write acknowledges | Built | neither of its two dumps, in two minutes of play |
 | *NSFe*: `RATE`, `BANK`, mandatory chunks, `INFO` first and nine bytes | Built | such files |
-| *INES Mapper 019*, CHR-RAM alone, and reads that do not acknowledge; *Taito X1-005*, one RAM register | Not built: `T-N163-CHR-RAM-CIRAM`, `T-N163-IRQ-READ-ACK`, `T-X1005-RAM-ENABLE` | would |
+| *INES Mapper 019*: reads of `$5000-$5FFF` do not acknowledge the interrupt | Built (`T-N163-IRQ-READ-ACK`) | none of the four staged images |
+| *INES Mapper 019*, CHR-RAM alone; *Taito X1-005*, one RAM register | Not built: `T-N163-CHR-RAM-CIRAM`, `T-X1005-RAM-ENABLE` | would |

@@ -534,8 +534,8 @@ the IRQ edge to one cycle.
 
 **A peek is not a read.** `cpu_peek` is what the debugger, the disassembler and an
 HD pack's watched memory look through, some of them every frame. A board whose reads
-do something answers it without doing it: mapper 19 (`$4800` steps the sound address,
-`$5000` / `$5800` acknowledge the interrupt), 303 (`$4030`), 234 (its two latches), an
+do something answers it without doing it: mapper 19 (`$4800` steps the sound
+address), 303 (`$4030`), 234 (its two latches), an
 NSF with a Namco 163, and the FFE boards. `peek_changes_nothing.rs` asks every board
 (v3.8.3).
 
@@ -591,6 +591,8 @@ Each has a test in `crates/rustynes-mappers/tests/board_rules_v3_8_3.rs`.
 - **The Namco 163's `$5800` bit 7** is the IRQ enable when written and pin 22 of the chip
   when read, which "all commercial boards" have on GND: it reads 0. It read back the
   enable from v2.9.8 to v3.8.2 (`docs/accuracy-ledger.md`).
+- **The Namco 163's interrupt** is acknowledged by a write to `$5000-$5FFF`, "but not reads
+  from these registers"; a read did too (`docs/accuracy-ledger.md`).
 - **The two RAM chips of an MMC1 SOROM or SZROM** are told apart: the battery is on the
   second. See "MMC1 boards with two RAM chips" below.
 
