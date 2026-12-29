@@ -121,8 +121,10 @@ pub fn run_nes_blargg_with(
     max_frames: u64,
     setup: Setup<'_>,
 ) -> Result<NesTestResult, RomError> {
-    let mut nes = setup.boot(rom_bytes)?;
     if !stores_to_6000(rom_bytes) {
+        // Still an error for what is no image at all; `setup` is not asked for a ROM that is
+        // not run.
+        Nes::from_rom(rom_bytes)?;
         return Ok(NesTestResult {
             outcome: Outcome::NotThisProtocol,
             message: String::new(),
@@ -130,6 +132,7 @@ pub fn run_nes_blargg_with(
             frames: 0,
         });
     }
+    let mut nes = setup.boot(rom_bytes)?;
     let (outcome, frames) = follow_protocol(&mut nes, max_frames);
     Ok(NesTestResult {
         outcome,
@@ -280,8 +283,16 @@ fn classify_screen(text: &str) -> Option<ScreenVerdict> {
         let code = word
             .and_then(|rest| rest.split('#').skip(1).find_map(leading_number))
             .or_else(|| {
-                let rest = after_word(line, "Error")?.trim_start();
-                leading_number(rest.strip_prefix('#').unwrap_or(rest))
+                // Each "Error" of the line, for the first with a number behind it.
+                let mut rest = line;
+                loop {
+                    rest = after_word(rest, "Error")?;
+                    let number = rest.trim_start();
+                    let number = leading_number(number.strip_prefix('#').unwrap_or(number));
+                    if number.is_some() {
+                        break number;
+                    }
+                }
             });
         if let Some(code) = code {
             return Some(ScreenVerdict::Failed(code));
@@ -818,6 +829,7 @@ mod tests {
         assert_eq!(read("Errors: 61/1000\n"), None);
         assert_eq!(read("Error\n"), None);
         assert_eq!(read("Error #6\n"), failed(6));
+        assert_eq!(read("Error: Error 4\n"), failed(4));
         assert_eq!(read("Error  #6\n"), failed(6));
         assert_eq!(read("FAILED (#note) Error 4\n"), failed(4));
         assert_eq!(read("Failed (#a) #5\n"), failed(5));

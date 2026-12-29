@@ -19,7 +19,7 @@ the emulated console moves in any row.
 | `CX-TO-01`: the iOS release can build a branch of the tag's name | medium | real | The checkout names `refs/tags/<tag>` | `workflow_audit.py`, rule `bare-tag` |
 | `AG-TO-05`, `AG+tooling 1`: a tag given as `refs/tags/vX.Y.Z` breaks the release build, and tags are pasted into shell text | low to medium | real; who can reach it may already push | One step cleans and checks the tag, every other takes it from there; no expression stands inside a `run:` text any more, in any workflow | rules `shell-expression`, `bare-tag` |
 | `AG-TO-06`: downloads without a pin or a checksum | medium | real for Trunk, XcodeGen, fastlane and the handbook's Python packages. The report's account of the manual iOS trigger is wrong | Trunk and XcodeGen by SHA-256, fastlane from a lockfile with checksums, Python packages by hash (`T-DOCS-SITE-PIP-HASHES`), the iOS type check from the workspace's lockfile | rule `download` |
-| `CX-TO-03`, `AG+tooling 4`: the profile-guided build is judged on a path nobody runs, and trained with other features | medium | real, and worse than reported: the profile never reached the emulator's code at all (`docs/performance.md`, "CI promotion gate") | One selection of packages for training and shipping, and `scripts/pgo/gate.py`: was the profile used, is the output the same, is the program faster. A hosted run is owed | `test_gate.py`, rule in `release_anchor_audit.rs` |
+| `CX-TO-03`, `AG+tooling 4`: the profile-guided build is judged on a path nobody runs, and trained with other features | medium | real, and worse than reported: the profile never reached the emulator's code at all (`docs/performance.md`, "CI promotion gate") | One selection of packages, features and programs for training and shipping, and `scripts/pgo/gate.py`: was the profile used, is the output the same, is the program faster. A hosted run is owed | `test_gate.py`, rule in `release_anchor_audit.rs` |
 
 ## What CI runs
 
@@ -39,8 +39,8 @@ the emulated console moves in any row.
 | `CX-UN-11`, `AG-UN-04`, `T-BENCH-SHIPPED-TELEMETRY`: the `shipped` rows time the HD record, which the programs switch off | medium | real | Off, as in the programs, and a row of its own has it on. Both commits are timed by the newer one's bench | `bench_relative_check-selftest.sh` |
 | `T-CI-BENCH-ZEN5-PLACEMENT` | medium | real | The gate's half: a row that fails twice is decided on six copies of each program, or not at all. The cause needs such a processor at hand | same |
 | `CX-TO-10`: the race benchmark builds without the release's alignment | low | real; what it changes there is not measured | The release's flags | `test_race_bench.py` compares them with `release.yml` |
-| `CX-TO-11`, `T-RACE-BENCH-FOLLOWUPS`: a wait for the lock is counted as playing time | low | real at the start; at the end it is the other way round | Done by the desktop track (`desktop.md`) | there |
-| `CX-UN-15`: a race that runs too fast is taken as healthy | low | real | Done by the desktop track (`desktop.md`) | there |
+| `CX-TO-11`, `T-RACE-BENCH-FOLLOWUPS`: a wait for the lock is counted as playing time | low | real at the start; at the end it is the other way round | Built by the desktop track; it is on that track's branch and lands with it (`desktop.md`) | there |
+| `CX-UN-15`: a race that runs too fast is taken as healthy | low | real | The same, and open until that branch lands | there |
 | A move of the compiler's pin was timed as a change of the code (the plan's own review) | medium | real | `ab_check.sh` builds both sides with one compiler, or each with its own if asked | `ab_check-selftest.sh` |
 
 ## Tests

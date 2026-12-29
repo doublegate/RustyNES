@@ -785,12 +785,7 @@ pub mod external {
     /// of accuracy ([`super::accuracy_board`]). The coverage sweep, which only asks
     /// whether a ROM boots, uses [`run_capture_model`].
     pub fn run_capture(rom_rel: &str, script: InputScript) -> CaptureResult {
-        if let Load::Ok(nes) = load_nes(rom_rel)
-            && let Err(why) = super::accuracy_board(&nes)
-        {
-            panic!("{rom_rel}: {why}");
-        }
-        run_capture_opt(rom_rel, script).unwrap_or_else(|| {
+        capture(rom_rel, script, ConsoleModel::Nes, true).unwrap_or_else(|| {
             panic!(
                 "run_capture({rom_rel}): FDS disk but no BIOS — set RUSTYNES_FDS_BIOS \
                  or stage tests/roms/external/fds/disksys.rom"
@@ -821,11 +816,22 @@ pub mod external {
     /// dumps the way a player must run them, as a Famicom, instead of listing
     /// them as blank. The model is applied with a power-cycle, so the warm-up
     /// counter starts from the model's own state rather than the NES one.
-    #[allow(clippy::too_many_lines)]
     pub fn run_capture_model(
         rom_rel: &str,
         script: InputScript,
         model: ConsoleModel,
+    ) -> Option<CaptureResult> {
+        capture(rom_rel, script, model, false)
+    }
+
+    /// The one capture behind the three above. `accuracy`: refuse a board that is no
+    /// measure of it.
+    #[allow(clippy::too_many_lines)]
+    fn capture(
+        rom_rel: &str,
+        script: InputScript,
+        model: ConsoleModel,
+        accuracy: bool,
     ) -> Option<CaptureResult> {
         let path = external_rom_path(rom_rel);
         // The SHA-256 pins the *staged file* (archive bytes for a `.zip`/`.7z`,
@@ -849,6 +855,9 @@ pub mod external {
             Load::Ok(nes) => *nes,
             Load::SkipNoBios => return None,
         };
+        if accuracy && let Err(why) = super::accuracy_board(&nes) {
+            panic!("{rom_rel}: {why}");
+        }
         if model != ConsoleModel::Nes {
             nes.set_console_model(model);
             nes.power_cycle();

@@ -77,7 +77,7 @@ The desktop application runs Lua scripts the player loads (the `scripting` featu
 released programs; `docs/scripting.md`). A script is somebody else's program, so it runs in a
 sandbox:
 
-- **Filesystem access**: Lua's `io`, `os` and loaders are not there; a script has a data folder of its own
+- **Filesystem access**: Lua's `io`, `os` and loaders are not there. All scripts share one data folder, whose path they can ask for; without `io` they cannot open it
 - **Network access**: The `comm` table (TCP, HTTP, WebSocket, shared memory) is carried out by the application, not by Lua
 - **Resource limits**: Each call has an instruction budget, and a script's memory and its log are bounded
 - **What it can do**: Read and write the emulated machine's memory, which is what scripts are for

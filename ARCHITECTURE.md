@@ -127,7 +127,7 @@ Nes::tick_one_dot() {
 }
 ```
 
-`cpu_phase_offset` was that model's alignment of the CPU and the PPU at power-on. Today both clocks start together, always in the same alignment, and the power-on seed fills the RAM only. In the dot-lockstep model above, the bus fanned a CPU access out to the right device without re-syncing the PPU or APU, because both had already been advanced by the enclosing dot loop.
+`cpu_phase_offset` was that model's alignment of the CPU and the PPU at power-on. Today both clocks start together at power-on, in one fixed alignment, and the power-on seed fills the work RAM and the open-bus latch, not the timing. (With `debug-hooks`, `Nes::power_cycle_aligned` starts in another alignment, for the hazard check.) In the dot-lockstep model above, the bus fanned a CPU access out to the right device without re-syncing the PPU or APU, because both had already been advanced by the enclosing dot loop.
 
 Under the shipped one-clock model that ordering is explicit rather than implicit: `start_cycle` pulls the PPU forward, the bus access happens, then `end_cycle` pulls it forward again. That is what makes a register write land at a defined dot instead of at whatever dot the loop happened to be on — and it is why `SystemBus::cycle` has to be the single counter, since two counters advanced by two rules is exactly the bug the split is designed to make unrepresentable.
 
