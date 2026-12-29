@@ -38,12 +38,19 @@ FEATURES="${PGO_FEATURES-full}"
 # the shipped one, so none of its functions had the name of a shipped function, and the
 # "optimized" program had no profile for the emulator at all. rustc says so only when
 # asked (`-pgo-warn-missing-function`); `gate.py profile` below asks.
+#
+# And ONE pair of programs. The hash also covers how a crate takes part in LTO, and the
+# frontend's library, which is a shared library too (for the web), needs its dependencies
+# in another form than the training program does. Asked for alone, with fat LTO, the
+# training program had other names again (the first hosted run of v3.8.3: 0 of 3,157).
 SELECT=(-p rustynes-test-harness -p rustynes-frontend)
-ON="rustynes-test-harness/hd-pack"
 if [ -n "${FEATURES}" ]; then
-    ON+=",rustynes-frontend/${FEATURES//,/,rustynes-frontend/}"
+    ON="rustynes-frontend/${FEATURES//,/,rustynes-frontend/}"
+    # The training program switches the HD record off as the frontend does, if it is built.
+    [[ ",${FEATURES}," != *,full,* && ",${FEATURES}," != *,hd-pack,* ]] || ON+=",rustynes-test-harness/hd-pack"
+    SELECT+=(--features "${ON}")
 fi
-SELECT+=(--features "${ON}")
+SELECT+=(--bin pgo_trainer --bin rustynes)
 TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 BUILT="target/${TRIPLE}/release"
 mkdir -p pgo-out
@@ -54,17 +61,18 @@ command -v cargo-pgo >/dev/null || {
 }
 
 echo "== 1/4 the training program, plain (what the result is compared with) =="
-cargo build --release --target "${TRIPLE}" "${SELECT[@]}" --bin pgo_trainer
+cargo build --release --target "${TRIPLE}" "${SELECT[@]}"
 cp "${BUILT}/pgo_trainer" pgo-out/trainer-plain
 
 echo "== 2/4 instrumented build =="
-cargo pgo build -- "${SELECT[@]}" --bin pgo_trainer
+# It empties target/pgo-profiles first.
+cargo pgo build -- "${SELECT[@]}"
 
 echo "== 3/4 training run (${FRAMES} frames per ROM, scripted input) =="
 "${BUILT}/pgo_trainer" "${FRAMES}"
 
 echo "== 4/4 optimized build of the shipping frontend, and of the training program =="
-cargo pgo optimize build -- "${SELECT[@]}" --bin pgo_trainer --bin rustynes
+cargo pgo optimize build -- "${SELECT[@]}"
 cp "${BUILT}/pgo_trainer" pgo-out/trainer-pgo
 cp "${BUILT}/rustynes" pgo-out/rustynes
 

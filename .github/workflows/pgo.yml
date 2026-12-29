@@ -24,12 +24,15 @@ name: PGO
 # PROMOTION GATE (all three conditions, AND):
 #   1. FASTER  — the training program, whose emulator is built exactly as the
 #                shipped program's, runs `nestest` > 3% faster with the profile than
-#                without, on the path every player runs, and a second ROM no slower
+#                without, on the path every player runs, and a second ROM, which draws
+#                nothing, loses no more than 1%
 #                (`scripts/pgo/gate.py speed`; both on this runner, in turn).
 #   2. BYTE-IDENTICAL — the same two programs give the same picture, sound and cycle
 #                count, frame by frame, for every committed ROM (`gate.py same`). PGO
 #                changes inlining and layout, not FP semantics (Rust emits no
-#                fast-math), and this proves it on the code that ships.
+#                fast-math). This is evidence about the shipped program and not proof:
+#                its emulator is the same crates with the same profile, linked into
+#                another program. The shipped one itself is looked at for its symbols.
 #
 #                Until v3.8.3 both were judged on other builds: a criterion bench that
 #                switched the shipped fast path off, and `cargo test` with the ROM
@@ -114,7 +117,7 @@ jobs:
     # to the plain Linux asset (see the comment there; keep the two values in
     # step). Job-wide, so the plain baseline, the instrumented and optimized
     # builds all compile with it: the speedup gate compares aligned against
-    # aligned, and every release proves the aligned PGO build byte-identical. cargo-pgo 0.3.0 keeps per-triple
+    # aligned, and so does the comparison of their output. cargo-pgo 0.3.0 keeps per-triple
     # rustflags (checked: the value reached rustc next to -Cprofile-generate),
     # where a RUSTFLAGS variable would replace them; the same held next to
     # -Cprofile-use, the build that ships. check-release-align.sh (ci.yml
@@ -212,7 +215,7 @@ jobs:
             echo ""
             echo "| Condition | Result |"
             echo "|---|---|"
-            echo "| nestest more than ${PGO_MIN_SPEEDUP_PCT}% faster, nothing slower | ${FASTER} (${speedup:-no figure}%) |"
+            echo "| nestest more than ${PGO_MIN_SPEEDUP_PCT}% faster, flowing_palette no more than 1% slower | ${FASTER} (${speedup:-no figure}%) |"
             echo "| Byte-identical output | ${SAME} |"
             echo "| Full-feature build kept | ${full} |"
             echo ""

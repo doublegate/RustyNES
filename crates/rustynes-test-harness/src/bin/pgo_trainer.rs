@@ -143,7 +143,16 @@ fn digest(root: &Path, frames: u32) {
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
     let mode = args.next_if(|a| a.starts_with("--"));
-    let frames: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(3600);
+    // A number that cannot be read, or none of a frame, is an error: a hash or a time of
+    // nothing would look like one of something.
+    let frames: u32 = match args.next().map(|s| s.parse()) {
+        None => 3600,
+        Some(Ok(n)) if n > 0 => n,
+        Some(_) => {
+            eprintln!("pgo_trainer: the number of frames is 1 or more");
+            std::process::exit(2);
+        }
+    };
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest

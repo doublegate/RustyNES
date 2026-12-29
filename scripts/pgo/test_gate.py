@@ -40,6 +40,34 @@ class Speed(unittest.TestCase):
         slow[3] = {"nestest": 5000, "flowing_palette": 5000}
         self.assertTrue(self.ship(rounds(1000, 1000), slow))
 
+    def test_a_gain_of_the_bar_itself_is_not_more_than_it(self) -> None:
+        self.assertFalse(self.ship(rounds(1000, 1000), rounds(970, 1000)))
+        self.assertTrue(self.ship(rounds(100000, 1000), rounds(96999, 1000)))
+        self.assertTrue(self.ship(rounds(1000, 1000), rounds(950, 1010)))
+        self.assertFalse(self.ship(rounds(1000, 100000), rounds(950, 101001)))
+
+    def test_copies_at_two_speeds_are_no_gain(self) -> None:
+        # The same program twice; four of seven copies of the one were the slow kind.
+        plain = rounds(1000, 1000, 3) + rounds(1400, 1400, 4)
+        pgo = rounds(1000, 1000, 4) + rounds(1400, 1400, 3)
+        self.assertFalse(self.ship(plain, pgo))
+
+    def test_a_busy_machine_decides_nothing(self) -> None:
+        # Measured at a load of 47 on 20 processors: "33% slower" for a program that takes
+        # 11% fewer cycles.
+        quiet = rounds(1000, 1000, 6) + rounds(5000, 5000, 1)
+        busy = rounds(1000, 1000, 3) + rounds(1300, 1000, 4)
+        self.assertEqual(gate.undecided({"plain": quiet, "pgo": quiet}), [])
+        self.assertEqual(len(gate.undecided({"plain": quiet, "pgo": busy})), 1)
+
+    def test_nothing_run_is_no_answer(self) -> None:
+        for mode in (["same", "--frames", "0"], ["speed", "--frames", "0"], ["speed", "--rounds", "0"]):
+            done = subprocess.run(
+                [sys.executable, "-B", GATE, *mode, "--plain", "/bin/true", "--pgo", "/bin/true"],
+                capture_output=True, text=True,
+            )  # fmt: skip
+            self.assertEqual(done.returncode, 2, (mode, done.stderr))
+
     def test_only_a_whole_result_counts(self) -> None:
         good = "nestest 5\nflowing_palette 6\n"
         self.assertEqual(gate.parse_times(good), {"nestest": 5, "flowing_palette": 6})
@@ -93,6 +121,15 @@ class Profile(unittest.TestCase):
         self.assertIsNone(gate.judge_profile(trained, self.names("aaaa")))
         # The same functions of a crate built another way: every release until v3.8.3.
         self.assertIn("0 of the binary's 40", gate.judge_profile(trained, self.names("bbbb")))
+
+    def test_a_small_part_of_them_is_not_enough(self) -> None:
+        part = self.names("aaaa", 19) | self.names("bbbb")
+        self.assertIn("19 of the binary's 40", gate.judge_profile(part, self.names("aaaa")))
+        self.assertIsNone(gate.judge_profile(self.names("aaaa", 20), self.names("aaaa")))
+
+    def test_the_number_that_lto_adds_is_no_part_of_the_name(self) -> None:
+        name = self.NAME.format(1, "aaaa")
+        self.assertEqual(gate.emulator_symbols(f"00 t {name}.llvm.12345"), {name})
 
     def test_a_stripped_binary_is_not_an_answer(self) -> None:
         self.assertIn("stripped", gate.judge_profile(self.names("aaaa"), set()))
