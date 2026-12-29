@@ -311,8 +311,8 @@ fn a_restored_picture_has_its_prefetched_tiles() {
         if (232..264).contains(&x) && scrolls.insert(x) {
             // The top row of the two screens in tiles of its own each.
             for column in 0..32 {
-                nes.debug_poke_ppu(0x2000 + column, 2);
-                nes.debug_poke_ppu(0x2400 + column, 4);
+                nes.vram_mut()[column] = 2;
+                nes.vram_mut()[0x400 + column] = 4;
             }
             check_prefetched(&mut nes, "the seam");
         }
