@@ -69,6 +69,39 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Security
+
+- **For those who host the example servers themselves:** the RetroAchievements proxy and the
+  signalling server refuse requests from other pages, kinds of request they do not know, every
+  hardcore request, and connections or messages past their limits. The proxy serves nobody until
+  `RA_ALLOWED_ORIGINS` names your page; the compose file sets it.
+
+### Added
+
+- **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
+  it on devices yet.
+- **Online races** say which cartridge board they are for, and a copy of the game with another
+  header is told before the start (once the online service is updated).
+
+### Fixed
+
+- **Android** no longer resumes a state that is older than the game's own save, or one taken in a
+  movie or a netplay match.
+- **The web version** never replaces a save that it could not read, and finds a save that the
+  browser had first refused to give.
+- **iOS** waits for a disk save that is still being written when the app goes to the background, and
+  a save from iCloud does not replace a newer one on the phone.
+- **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
+- **Red and blue were swapped** by the iOS picture, and by Android's optional GPU renderer on some
+  devices.
+- **PAL and Dendy games** ran 20 % too fast on iOS, and on Android with the sound off.
+- **RetroAchievements on phones:** Android uses the saved login for every game, and iOS no longer
+  runs a paused game while you log in.
+- **Netplay on phones:** a mistyped room code or a port in use no longer ends a running match.
+- **In the browser:** sound comes back at a click, a missing WebGL is said on the page, the status
+  bar names the game, a file that does not load leaves the running game alone, a match outlives its
+  signalling server, and gamepad and touch input survive an error at the start.
+
 ### Accuracy
 
 - **41 of our accuracy tests could not fail, and three of the test programs behind them
