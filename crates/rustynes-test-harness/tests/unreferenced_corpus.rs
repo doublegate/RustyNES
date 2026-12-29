@@ -74,8 +74,7 @@ fn blargg_protocol_roms_pass() {
     for rel in BLARGG_PASS {
         let bytes = fs::read(rom_path(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
         let r = run_nes_blargg(&bytes, BLARGG_FRAMES).expect("rom must parse + run");
-        // Status 0 alone is not a pass on a ROM without PRG-RAM, where `$6000`
-        // reads back 0 unmapped; the message is what proves the protocol ran.
+        // The message as well: these ROMs' own word for it.
         if r.outcome != Outcome::PASS || !r.message.contains("Passed") {
             failures.push(format!(
                 "{rel}: outcome={:?} message={:?}",

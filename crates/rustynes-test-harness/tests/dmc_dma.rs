@@ -106,7 +106,10 @@ fn dmc_read_write_2007() {
 fn dmc_dma_2007_read_expected_failure() {
     let (crc, screen) = printed("dma_2007_read.nes");
     assert_eq!(crc, 0x94D6_3A20, "T-DMC-DMA-READ-ALIGNMENT\n{screen}");
-    assert!(rows(&screen).starts_with("11 22 / 22 33 / 44 55 / 11 22 / 11 22"));
+    assert!(
+        rows(&screen).starts_with("11 22 / 22 33 / 44 55 / 11 22 / 11 22"),
+        "{screen}"
+    );
 }
 
 /// `source/dma_4016_read.s`: "08 08 07 08 08". Ours: the second count is wrong.
@@ -128,7 +131,10 @@ fn dmc_dma_4016_read_expected_failure() {
 fn dmc_double_2007_read_expected_failure() {
     let (crc, screen) = printed("double_2007_read.nes");
     assert_eq!(crc, 0xD84F_6815, "T-DMC-DMA-READ-ALIGNMENT\n{screen}");
-    assert!(rows(&screen).starts_with("22 33 44 55 66 / 33 44 55 66 77"));
+    assert!(
+        rows(&screen).starts_with("22 33 44 55 66 / 33 44 55 66 77"),
+        "{screen}"
+    );
 }
 
 // ============================================================================
@@ -199,6 +205,11 @@ fn dmc_level_changes(name: &str, stop: u16) -> Vec<(u64, u8)> {
         if changes.last().is_some_and(|c| c.1 != level) {
             changes.push((nes.cycle(), level));
         }
+        assert!(
+            !nes.cpu().is_jammed(),
+            "{name} jammed at ${:04X}",
+            nes.cpu().pc
+        );
         assert!(nes.cycle() < 2_000_000, "{name} never reached its end");
     }
     changes
@@ -216,7 +227,11 @@ const OUTPUT_CYCLE: u64 = 8 * BIT;
 #[test]
 fn dmc_tests_buffer_retained_plays_exactly_one_byte() {
     let changes = dmc_level_changes("buffer_retained.nes", 0xE12E);
-    // Power-on, then the ROM's own `$4011` write of `$20`.
+    let levels: Vec<u8> = changes.iter().map(|c| c.1).collect();
+    assert!(
+        levels.starts_with(&[0, 0x20]),
+        "power-on, then the ROM's own write to $4011: {changes:X?}"
+    );
     let steps = &changes[2..];
     let levels: Vec<u8> = steps.iter().map(|c| c.1).collect();
     assert_eq!(levels, [0x22, 0x20].repeat(4), "{changes:?}");

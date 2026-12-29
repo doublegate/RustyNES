@@ -35,7 +35,7 @@ pub use nes_runner::{
     run_nes_screen_crc, run_nes_screen_with,
 };
 pub use nestest::{LogLine, NestestBus, NestestRunner, format_log_line, parse_log_line};
-pub use outcome::{Outcome, stores_to_6000};
+pub use outcome::{Outcome, SIGNATURE, stores_to_6000};
 
 use rustynes_core::rustynes_cpu::Cpu;
 

@@ -10,7 +10,7 @@
 use rustynes_core::rustynes_cpu::{Bus, Cpu};
 use rustynes_core::rustynes_mappers::{Mapper, RomError, parse};
 
-use crate::outcome::{Outcome, SIGNATURE, stores_to_6000};
+use crate::outcome::{Outcome, Protocol, Step, stores_to_6000};
 
 /// Outcome of running a blargg-style ROM to completion.
 #[derive(Debug)]
@@ -56,12 +56,6 @@ impl BlarggBus {
     #[must_use]
     pub const fn cycles(&self) -> u64 {
         self.cycles
-    }
-
-    /// Current `$6000` status byte.
-    #[must_use]
-    pub fn status(&self) -> u8 {
-        self.wram[0]
     }
 }
 
@@ -127,46 +121,23 @@ pub fn run_blargg_until_complete(
 /// Step the CPU until the `$6000` protocol gives a result, pressing Reset when
 /// the ROM asks for it.
 fn follow_protocol(bus: &mut BlarggBus, max_cycles: u64) -> Outcome {
-    /// CPU cycles between the ROM's request and the reset. The protocol asks
-    /// for at least 100 ms, about 179,000 cycles.
-    const RESET_DELAY: u64 = 180_000;
-
+    // 100 ms is about 179,000 cycles; a result must stand for about a frame.
+    let mut protocol = Protocol::new(180_000, 30_000);
     let mut cpu = Cpu::new();
     cpu.reset(bus);
-    let mut started = false;
-    // After a reset the status byte still reads the old `$81` until the ROM
-    // rewrites it; that is not a second request.
-    let mut stale_after_reset = false;
-    let mut reset_at: Option<u64> = None;
-
     while bus.cycles < max_cycles {
-        started |= bus.wram[1..4] == SIGNATURE;
-        if started {
-            let status = bus.wram[0];
-            stale_after_reset &= status == 0x81;
-            match status {
-                0x80 => {}
-                0x81 if stale_after_reset => {}
-                0x81 => {
-                    if bus.cycles >= *reset_at.get_or_insert(bus.cycles + RESET_DELAY) {
-                        cpu.reset(bus);
-                        reset_at = None;
-                        stale_after_reset = true;
-                    }
-                }
-                code => return Outcome::Finished(code),
-            }
-        }
         cpu.step(bus);
+        let status = [bus.wram[0], bus.wram[1], bus.wram[2], bus.wram[3]];
+        match protocol.observe(bus.cycles, status) {
+            Step::Run => {}
+            Step::PressReset => cpu.reset(bus),
+            Step::Done(outcome) => return outcome,
+        }
         if cpu.is_jammed() {
-            return Outcome::Jammed;
+            return protocol.jammed();
         }
     }
-    if started {
-        Outcome::TimedOut
-    } else {
-        Outcome::NeverStarted
-    }
+    protocol.out_of_time()
 }
 
 fn read_blargg_message(bus: &BlarggBus) -> String {
