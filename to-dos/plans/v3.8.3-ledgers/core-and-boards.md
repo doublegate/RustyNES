@@ -67,7 +67,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-BO-14`: every addition is looked at for every pixel | low | real | Once a tile and picture | no |
 | `AG-BO-02`: QD disk images lose every block after the first | medium | partly: some CRC bytes read as further blocks | The CRCs are taken out; a side without them is taken as before | such images |
 | `AG-BO-03`: 248 of 256 KiB of CHR-RAM cannot be reached (176, 268) | medium | real | Banked, as much as the header states | such images |
-| `AG-BO-05`: most of the VRC6's `$B003` | medium | real | All of it. The licensed games use one mode and the RAM bit. One homebrew demo writes a style whose nametables the page has the other way round, and shows the seam it would show on the board | mappers 24 and 26 |
+| `AG-BO-05`: most of the VRC6's `$B003` | medium | real | All of it. The licensed games use one mode and the RAM bit. One homebrew demo writes a style (`$04`) whose nametables the page has the other way round, and shows the seam it would show on the board. The page as of 2026-12-28 confirms it: with bit 5 clear CIRAM A10 is the register's own lowest bit, and column "2, 3, or 4" gives R6, R7, R6, R7 | mappers 24 and 26 |
 | `AG-BO-07`: UNIF: one screen taken for four, RAM on multicarts without, sizes that wrap | medium | real | All three; the header cannot say one screen, so that is horizontal | such files |
 | `AG-BO-09`: a mapper number above 255 cut to eight bits | medium | real | The header becomes NES 2.0 | no |
 | `AG-BO-10`: chips of an NSF with several answer each other's ports | medium | real | Each has the lowest addresses alone, the VRC7 too | such tunes |
@@ -86,6 +86,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Ticket | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- |
+| `T-MMC5-SPLIT-PREFETCH-ROW` | matches | `Talk:MMC5`, pins 29 and 30: the split's line counter goes up at PPU cycle 336, after the two tiles in question. An editor's analysis, not a recording. A test holds the two columns | no |
 | `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory, whichever game wrote last; the older ones are kept beside it | no |
 | `T-HDPACK-CONTENT-AT-FETCH` | built | A tile's bytes are those of its fetch | no |
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load | no |
@@ -94,3 +95,17 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `T-FDS-WRITE-CORNERS` | done | Brad Taylor's *FDS technical reference* says what the drive records, which decides the first three (`docs/accuracy-ledger.md`, "The corners of a disk write"). The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write; `$4023.D1` stays as it is, on a hardware test | programs that write so |
 | NSF2's timer interrupt and non-returning INIT | built | Also the suppressed PLAY and the program's length | such tunes |
 | `$4083` bit 7 of the Disk System | open | The documents contradict each other (`docs/accuracy-ledger.md`); it needs a recording from the machine | would |
+
+## The wiki copy of 2026-12-28
+
+Statements of the refreshed pages that the boards did not follow, each read on its page.
+
+| Page | What became of it | Moves output |
+| --- | --- | --- |
+| *MMC5*, "CHR select": the bank registers are ten bits, put together at the write | Built (save state v10) | a program that changes `$5101` and not its banks |
+| *INES Mapper 019*: `$5800` bit 7 reads pin 22, 0 | Built; a test had held the opposite (`docs/accuracy-ledger.md`) | a program that uses the bit |
+| *Color Dreams*: submapper 1 has no bus conflicts | Built; submapper 0 keeps them | NES 2.0 images that state it |
+| *Taito X1-005*: the registers at `$7E7x`, none at `$7EF7` | Built | a program that writes there |
+| *INES Mapper 117*: any `$E000` write acknowledges | Built | neither of its two dumps, in two minutes of play |
+| *NSFe*: `RATE`, `BANK`, mandatory chunks, `INFO` first and nine bytes | Built | such files |
+| *INES Mapper 019*, CHR-RAM alone, and reads that do not acknowledge; *Taito X1-005*, one RAM register | Not built: `T-N163-CHR-RAM-CIRAM`, `T-N163-IRQ-READ-ACK`, `T-X1005-RAM-ENABLE` | would |

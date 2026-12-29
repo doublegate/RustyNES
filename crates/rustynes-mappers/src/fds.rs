@@ -6839,6 +6839,21 @@ mod tests {
     }
 
     #[test]
+    fn a_disk_that_counts_data_without_a_header_does_not_lose_it() {
+        // One file by its count, and that is a data block alone. Damaged, it is a loss,
+        // though what is left has the documented order.
+        let mut side = make_files_device(&[], &[]).disk.side(0)[..56].to_vec();
+        side.extend_from_slice(&[0x02, 0x01, 0x04]);
+        side.resize(FDS_SIDE_LEN, 0x00);
+        let mut fds = Fds::new(parse_fds(&side).unwrap(), &dummy_bios()).unwrap();
+        assert_eq!(fds.side_from_wire().as_deref(), Ok(&side[..]));
+        let lone = whole_wire_blocks(&fds.wire)[2].0;
+        fds.wire[lone] = 0x00;
+        assert_eq!(whole_wire_blocks(&fds.wire).len(), 2, "fixture");
+        assert!(fds.side_from_wire().is_err());
+    }
+
+    #[test]
     fn a_disk_with_its_own_block_order_can_take_a_new_file() {
         let mut side = make_files_device(&[&[0xA1; 20]], &[]).disk.side(0)[..58].to_vec();
         side.extend_from_slice(&[0x02, 0x00, 0x04]);
