@@ -95,10 +95,13 @@ pub fn set_aside_key(own: &str) -> String {
 }
 
 /// The key a game's record is kept under that an earlier version made longer than this one
-/// does ([`Nes::longer_save_len`]).
+/// does ([`Nes::longer_save_len`]): the `n`th copy, from 0.
 #[must_use]
-pub fn longer_key(own: &str) -> String {
-    format!("{own}:before-v3.8.3")
+pub fn longer_key(own: &str, n: usize) -> String {
+    match n {
+        0 => format!("{own}:before-v3.8.3"),
+        n => format!("{own}:before-v3.8.3.{}", n + 1),
+    }
 }
 
 /// A battery write taken by [`WebBattery::due`]: the ROM it belongs to and a

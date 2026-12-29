@@ -1118,6 +1118,9 @@ struct Inner {
     /// save (Copilot on #561; the desktop's `EmuCore::start_sandboxed_session` is
     /// the same rule).
     battery_held: Option<Vec<u8>>,
+    /// Why a save of an earlier version, longer than this one writes, could not be copied
+    /// (v3.8.3). It is not loaded then.
+    longer_not_kept: Option<String>,
     /// v3.8.2 — the same for an FDS game, whose save is its disk: what
     /// [`NesController::disk_image_bytes`], `disk_is_dirty` and
     /// `clear_disk_dirty` answer from while a session has the console. Until
@@ -1512,6 +1515,7 @@ impl NesController {
                 playback: None,
                 playback_player_options: None,
                 battery_held: None,
+                longer_not_kept: None,
                 disk_held: None,
                 hd_pack: None,
                 script: None,
@@ -1880,8 +1884,9 @@ impl NesController {
 
     /// v3.8.3 — make the `.sav` at `path` what this game should find, before the host reads
     /// it. For an MMC1 board with two RAM chips, a file with both, as up to v3.8.2, is copied
-    /// to `<path>.before-v3.8.3` (`Nes::longer_save_len`); it loads all the same if that
-    /// fails. For a Datach game (`T-DATACH-SHARED-MAIN-UNIT`): the
+    /// to `<path>.before-v3.8.3` or the next free name (`Nes::longer_save_len`). If that
+    /// fails, [`Self::load_battery_ram`] refuses it, so that the host does not write over it.
+    /// For a Datach game (`T-DATACH-SHARED-MAIN-UNIT`): the
     /// adapter's memory lies in one file for all of them beside their own, and a copy of
     /// its own that a game still had is kept as `<path>.before-shared`. Returns how many
     /// bytes the session shares, for `extras::give_out_shared_save`: 0 for every other game, and
@@ -1893,13 +1898,14 @@ impl NesController {
             let sizes = (g.nes.shared_save_len(), g.nes.save_data().len());
             (sizes.0, sizes.1, g.nes.longer_save_len())
         };
-        if let Some(longer) = longer {
-            let _ = rustynes_gamedb::shared_save::keep_longer(
+        let kept = longer.map_or(Ok(()), |longer| {
+            rustynes_gamedb::shared_save::keep_longer(
                 std::path::Path::new(&path),
                 longer,
                 rustynes_gamedb::shared_save::write,
-            );
-        }
+            )
+        });
+        self.lock().longer_not_kept = kept.err().map(|e| e.to_string());
         let taken = len > 0
             && rustynes_gamedb::shared_save::take_in(
                 std::path::Path::new(&path),
@@ -1947,6 +1953,14 @@ impl NesController {
             drop(g);
             return Err(MobileError::Battery {
                 reason: "this cartridge has no battery".into(),
+            });
+        }
+        if g.nes.longer_save_len() == Some(bytes.len())
+            && let Some(why) = g.longer_not_kept.take()
+        {
+            drop(g);
+            return Err(MobileError::Battery {
+                reason: format!("a save of an earlier version could not be copied: {why}"),
             });
         }
         // v3.4.0: the board loads the bytes and names the sizes it takes
@@ -4656,10 +4670,25 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rustynes-chips-{}.sav", std::process::id()));
         std::fs::write(&path, &both).unwrap();
         assert_eq!(ctrl.take_in_shared_save(path.display().to_string()), 0);
-        let kept = rustynes_gamedb::shared_save::longer_path(&path);
+        let kept = rustynes_gamedb::shared_save::longer_path(&path, 0);
         let copy = std::fs::read(&kept);
+        let _ = std::fs::remove_file(&kept);
+        // No copy: the app hears why, and does not save over the file.
+        let names = (0..rustynes_core::shared_save::COPIES)
+            .map(|n| rustynes_gamedb::shared_save::longer_path(&path, n));
+        for name in names.clone() {
+            std::fs::write(name, [0]).unwrap();
+        }
+        ctrl.take_in_shared_save(path.display().to_string());
+        let refused = ctrl.load_battery_ram(both.clone());
+        for name in names {
+            let _ = std::fs::remove_file(name);
+        }
+        ctrl.take_in_shared_save(path.display().to_string());
         let _ = (std::fs::remove_file(&path), std::fs::remove_file(&kept));
         assert_eq!(copy.unwrap(), both);
+        assert!(matches!(refused, Err(MobileError::Battery { .. })));
+        assert_eq!(ctrl.battery_ram(), [0; 0x2000], "not loaded");
         ctrl.load_battery_ram(both).expect("the earlier layout");
         assert_eq!(ctrl.battery_ram(), [0x22; 0x2000]);
     }

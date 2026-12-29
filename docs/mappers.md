@@ -1184,9 +1184,12 @@ in no save file (`Mmc1::with_one_battery_chip`).
 - **A Vs. System's** work RAM is the cabinet's, whatever the header's sizes say.
 - **Saves of up to v3.8.2** are 16 KiB, both banks. They load: the second half is the save.
   The one exception is an SZROM's whose second half is all zeros. Both of its banks were bank
-  0 then, so its first half is what the game saved. The file is kept as it was, once, as
+  0 then, so its first half is what the game saved. The file is kept as it was, as
   `<its .sav>.before-v3.8.3` (`<key>:before-v3.8.3` in a browser), and the next write is
-  8 KiB. An 8 KiB file goes into bank 1. A v3.8.2 or older RustyNES refuses the 8 KiB file
+  8 KiB. A 16 KiB file that is put there later is copied too: under the first free name of
+  `.before-v3.8.3`, `.before-v3.8.3.2` to `.9`, and the same bytes once, as with the Datach's
+  copies below. If a copy cannot be made, or no name is free, the file is left alone: the
+  session plays without it, saves nothing, and the player is told. An 8 KiB file goes into bank 1. A v3.8.2 or older RustyNES refuses the 8 KiB file
   and leaves it alone; give it the kept copy.
 - **libretro** goes on showing the frontend 16 KiB. RetroArch loads a `.srm` by copying its
   start into the buffer, so with 8 KiB asked for, bank 0's half of an older file would have

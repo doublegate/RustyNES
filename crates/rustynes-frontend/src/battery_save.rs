@@ -98,12 +98,20 @@ pub enum AttachError {
         /// The cartridge's `sram()` length.
         expected: usize,
     },
+    /// The `.sav` is one of an earlier version, longer than this one writes, and could not
+    /// be copied first ([`shared_save::keep_longer`]).
+    NotCopied(PathBuf, io::Error),
 }
 
 impl core::fmt::Display for AttachError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Unreadable(p, e) => write!(f, "{} is unreadable ({e})", p.display()),
+            Self::NotCopied(p, e) => write!(
+                f,
+                "{} is a save of an earlier version and could not be copied ({e})",
+                p.display()
+            ),
             Self::WrongSize {
                 path,
                 found,
@@ -201,13 +209,14 @@ impl BatterySave {
         // cartridge's X24C01 also takes the shorter file v3.3.0 wrote, and an
         // MMC1 board with two RAM chips the longer one of up to v3.8.2, which
         // is kept as it was.
-        let longest = nes.longer_save_len().map_or(expected, |longer| {
+        let mut longest = expected;
+        if let Some(longer) = nes.longer_save_len() {
+            longest = longer;
             let write = crate::atomic_write::write_atomic;
             if let Err(e) = shared_save::keep_longer(&path, longer, write) {
-                eprintln!("rustynes: the save of an earlier version was not copied: {e}");
+                return Err(AttachError::NotCopied(path, e));
             }
-            longer
-        });
+        }
         // v3.8.3: a Datach game's file is first made what the adapter holds. If that
         // cannot be done, the game runs and saves with its own copy, as before.
         let mut shared = nes.shared_save_len();
@@ -606,7 +615,7 @@ mod tests {
         let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
         assert_eq!(nes.save_data(), [0x22; 0x2000]);
         assert_eq!(nes.sram()[..0x2000], [0; 0x2000], "chip 1 has no battery");
-        let kept = shared_save::longer_path(&path);
+        let kept = shared_save::longer_path(&path, 0);
         assert_eq!(std::fs::read(&kept).unwrap(), v382);
         assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
         nes.save_data_mut()[7] = 0x33;
@@ -624,6 +633,19 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(std::fs::read(&kept).unwrap(), v382, "the first copy stays");
+        let second = std::fs::read(shared_save::longer_path(&path, 1)).unwrap();
+        assert_eq!(
+            second, [0x44; 0x4000],
+            "and a file put there later has its own"
+        );
+        // With no name left the file is not touched, and the session does not save.
+        for n in 2..rustynes_core::shared_save::COPIES {
+            std::fs::write(shared_save::longer_path(&path, n), [0]).unwrap();
+        }
+        std::fs::write(&path, [0x55; 0x4000]).unwrap();
+        let refused = BatterySave::attach(&mut again, dir.path());
+        assert!(matches!(refused, Err(AttachError::NotCopied(..))));
+        assert_eq!(std::fs::read(&path).unwrap(), [0x55; 0x4000]);
     }
 
     /// Both EEPROMs reach the `.sav` and come back in the next session:

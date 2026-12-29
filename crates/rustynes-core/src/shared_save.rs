@@ -21,6 +21,9 @@ use alloc::vec::Vec;
 /// The name a host files the Datach main unit's memory under.
 pub const DATACH_MAIN_UNIT: &str = "datach-main-unit";
 
+/// How many different saves of one game are set aside at the most.
+pub const COPIES: usize = 9;
+
 /// What becomes of a game's save when it is opened beside the shared one ([`join`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Joined {
@@ -60,9 +63,43 @@ pub fn join(own: Option<&[u8]>, shared: Option<&[u8]>, len: usize) -> Joined {
     }
 }
 
+/// One of the [`COPIES`] names a save can be set aside under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Copy {
+    /// Nothing has it.
+    Free,
+    /// A save set aside before.
+    Of(Vec<u8>),
+    /// Something that cannot be read: not to be written over.
+    Unknown,
+}
+
+/// Where `own` is to be set aside, from what the names hold, in their order. `Ok(None)`:
+/// it is there already.
+///
+/// # Errors
+///
+/// Every name is taken. The save must then not be replaced.
+pub fn place_for(
+    own: &[u8],
+    names: impl IntoIterator<Item = Copy>,
+) -> Result<Option<usize>, &'static str> {
+    let mut free = None;
+    for (i, name) in names.into_iter().take(COPIES).enumerate() {
+        match name {
+            Copy::Of(kept) if kept == own => return Ok(None),
+            Copy::Free if free.is_none() => free = Some(i),
+            _ => {}
+        }
+    }
+    free.map(Some)
+        .ok_or("every name for a copy of the game's own save is taken")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     #[test]
     fn the_first_used_copy_founds_the_shared_one_and_the_others_are_set_aside() {
@@ -103,5 +140,19 @@ mod tests {
         );
         // A record of another size is not one.
         assert_eq!(join(Some(&a), Some(&[1]), 2), joined(Some(&a), false, true));
+    }
+
+    #[test]
+    fn a_copy_is_kept_once_and_never_in_anothers_place() {
+        let of = |b: u8| Copy::Of(vec![b]);
+        assert_eq!(place_for(&[1], [Copy::Free]), Ok(Some(0)));
+        assert_eq!(
+            place_for(&[1], [of(2), Copy::Free, Copy::Free]),
+            Ok(Some(1))
+        );
+        assert_eq!(place_for(&[1], [Copy::Free, of(1)]), Ok(None), "there");
+        assert_eq!(place_for(&[1], [Copy::Unknown, Copy::Free]), Ok(Some(1)));
+        let full = core::iter::repeat_n(of(2), COPIES).chain([Copy::Free]);
+        assert!(place_for(&[1], full).is_err());
     }
 }

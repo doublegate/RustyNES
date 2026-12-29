@@ -342,8 +342,9 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 /// writing either would lose the other.
 ///
 /// `longer` is its `Nes::longer_save_len`: a record of that length is copied first, since
-/// the game loads a part of it and writes no more than that. If the copy cannot be stored,
-/// the game still gets its part.
+/// the game loads a part of it and writes no more than that. It goes under the first key that
+/// is free, and the same bytes once. If it cannot be stored, the read fails as a whole, and
+/// the session does not save.
 pub async fn get_battery(
     rom_sha256: [u8; 32],
     shared: usize,
@@ -358,10 +359,22 @@ pub async fn get_battery(
     );
     let own = get_record(&key, &ls_key).await?;
     if let Some(own) = own.as_deref().filter(|own| Some(own.len()) == longer) {
-        let (kept, ls_kept) = (longer_key(&key), longer_key(&ls_key));
-        let there = get_record(&kept, &ls_kept).await;
-        if there.is_ok_and(|there| there.is_none()) && !put_record(&kept, &ls_kept, own).await {
-            crate::wasm_io::log("the save of an earlier version could not be copied");
+        use rustynes_core::shared_save::{COPIES, Copy, place_for};
+        let keys = |n| (longer_key(&key, n), longer_key(&ls_key, n));
+        let mut names = Vec::new();
+        for n in 0..COPIES {
+            let (kept, ls_kept) = keys(n);
+            names.push(match get_record(&kept, &ls_kept).await {
+                Ok(None) => Copy::Free,
+                Ok(Some(bytes)) => Copy::Of(bytes),
+                Err(_) => Copy::Unknown,
+            });
+        }
+        if let Some(n) = place_for(own, names)? {
+            let (kept, ls_kept) = keys(n);
+            if !put_record(&kept, &ls_kept, own).await {
+                return Err("the save of an earlier version could not be copied".to_string());
+            }
         }
     }
     if shared == 0 {
