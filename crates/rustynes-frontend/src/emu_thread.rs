@@ -563,7 +563,7 @@ impl EmuControl {
     /// At normal speed, always: the picture is redrawn for it. While fast-forwarding,
     /// only if no wakeup is already pending, so at most one sits in the queue. (Until
     /// v3.8.3 a `RetroAchievements` session was an exception, for it counted wakeups. It
-    /// now counts frames, however many there are to a wakeup: [`crate::ra_frames`].)
+    /// now counts frames, however many there are to a wakeup: `ra_frames.rs`.)
     ///
     /// v3.8.2 (S4.1) — a frame the debugger stopped always gets its own.
     pub fn should_signal_frame(&self, fast_forward: bool) -> bool {
