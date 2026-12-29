@@ -58,7 +58,7 @@ impl<'a> Setup<'a> {
     }
 
     fn boot(self, rom_bytes: &[u8]) -> Result<Nes, RomError> {
-        let pal = self.pal.then(|| pal_forced_copy(rom_bytes)).flatten();
+        let pal = self.pal.then(|| pal_forced_copy(rom_bytes)).transpose()?;
         let mut nes = Nes::from_rom(pal.as_deref().unwrap_or(rom_bytes))?;
         (self.configure)(&mut nes);
         Ok(nes)
@@ -159,16 +159,29 @@ pub fn run_nes_blargg_with(
 /// make another cartridge of the image. A header that is NES 2.0 already keeps
 /// every other bit.
 ///
-/// Returns `None` when the buffer does not begin with a header, in which case
-/// callers fall back to the ROM as-is.
-fn pal_forced_copy(rom_bytes: &[u8]) -> Option<Vec<u8>> {
-    let (original, _) = rom_bytes.split_first_chunk::<16>()?;
-    let mut header = parse_header(original).ok()?;
+/// # Errors
+///
+/// What [`parse_header`] says of a buffer without a header, and
+/// [`RomError::InvalidConfig`] for an iNES 1.0 image of any board but NROM. That
+/// format does not say which RAM a board has. The mapper crate decides it by
+/// board, and NES 2.0 would have to state it, so a copy could have RAM where
+/// the board has a latch (mapper 22). Such a ROM needs a NES 2.0 header of its
+/// own.
+fn pal_forced_copy(rom_bytes: &[u8]) -> Result<Vec<u8>, RomError> {
+    let mut header = parse_header(rom_bytes)?;
+    if !header.is_nes2 && header.mapper_id != 0 {
+        return Err(RomError::InvalidConfig(format!(
+            "a PAL copy of an iNES 1.0 image of mapper {}: its RAM is not stated; give the ROM a NES 2.0 header",
+            header.mapper_id
+        )));
+    }
     header.is_nes2 = true;
     header.region = Region::Pal;
     let mut copy = rom_bytes.to_vec();
-    copy[..16].copy_from_slice(&serialize_header_preserving(&header, original));
-    Some(copy)
+    if let Some((original, _)) = rom_bytes.split_first_chunk::<16>() {
+        copy[..16].copy_from_slice(&serialize_header_preserving(&header, original));
+    }
+    Ok(copy)
 }
 
 /// Pass/fail verdict decoded from a blargg **on-screen** (PPU-reported) test
@@ -599,7 +612,7 @@ mod tests {
         let mut ines1 = [0u8; 16];
         // PRG-RAM of 2 x 8 KiB in byte 8, which NES 2.0 reads as mapper bits 8 to 11, and a
         // dumper's text in the tail.
-        ines1.copy_from_slice(b"NES\x1A\x02\x01\x13\x00\x02\x00\x00\x00Dude");
+        ines1.copy_from_slice(b"NES\x1A\x02\x01\x03\x00\x02\x00\x00\x00Dude");
         let mut nes2 = [0u8; 16];
         nes2.copy_from_slice(b"NES\x1A\x02\x01\x13\x08\x30\x00\x07\x00\x00\x00\x00\x01");
         for original in [ines1, nes2] {
@@ -611,7 +624,16 @@ mod tests {
             assert_eq!(after, want);
         }
         assert_eq!(pal_forced_copy(&nes2).unwrap()[..12], nes2[..12]);
-        assert_eq!(pal_forced_copy(b"no header at all"), None);
+        assert!(pal_forced_copy(b"no header at all").is_err());
+        // VRC2: a latch in an iNES 1.0 image, and RAM in one that states 8 KiB.
+        let mut vrc2 = [0u8; 16];
+        vrc2[..8].copy_from_slice(b"NES\x1A\x02\x01\x60\x10");
+        assert!(matches!(
+            pal_forced_copy(&vrc2),
+            Err(RomError::InvalidConfig(_))
+        ));
+        vrc2[7] |= 0x08;
+        assert!(pal_forced_copy(&vrc2).is_ok());
     }
 
     /// An NROM image that runs `parts` in order from `$8000` and then spins.
