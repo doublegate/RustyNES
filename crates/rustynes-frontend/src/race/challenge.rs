@@ -52,7 +52,8 @@
 //! | `sprite_limit_disabled`, `coherent_midline_copy` | taken | only the picture; two starts are compared whole, so they have to be alike |
 //!
 //! The region and every field of the board (mapper, submapper, mirroring, console type,
-//! `DualSystem`, PRG-RAM, CHR-RAM, battery, trainer, both ROM sizes, nametable wiring)
+//! `DualSystem`, PRG-RAM, CHR-RAM, battery, trainer, both ROM sizes, nametable wiring,
+//! and since v3.8.3 the header's format)
 //! are never applied. They are compared with what the player's own copy makes, and any
 //! difference refuses the start. Of the rest of the movie it is written as: no frames, no
 //! attestation and no re-records, started from power-on; the ROM has to be the
@@ -1027,7 +1028,8 @@ mod tests {
                 "has_trainer",
                 "prg_rom_len",
                 "chr_rom_len",
-                "nametable_wiring_bits"
+                "nametable_wiring_bits",
+                "format"
             ]
         );
     }
