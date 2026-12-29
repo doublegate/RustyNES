@@ -493,8 +493,8 @@ release), not per-PR-push.
    strictly: if it failed the first A/B and was too noisy to judge on the rerun, copies
    that disagree are more of the same noise, so the first failure stands and the job is
    red. A row that was slow on the rerun alone is asked for its copies too. Without
-   copies (`BENCH_COPIES=0`) a row that was slow in both A/Bs fails, and so does one whose
-   rerun was too noisy; one that was slow on the rerun alone passes with a warning, or has no
+   copies (`BENCH_COPIES=0`) a row that was slow in both A/Bs fails, and so does one that
+   was slow and whose rerun was too noisy; one that was slow on the rerun alone passes with a warning, or has no
    verdict if the first A/B was too noisy there. Every row has
    its own state, the header of `scripts/bench_relative_check.sh` has the whole table, and
    the self-test walks it. The self-test has a slow-down
