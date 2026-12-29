@@ -386,6 +386,7 @@ class FetchTest(unittest.TestCase):
         self.now = 1000.0
         self.sent: list[tuple[float, str, str]] = []
         self.answers: list[tuple[int, dict[str, str]]] = []
+        self.refuser = ""
         test = self
 
         class Clock:
@@ -401,13 +402,16 @@ class FetchTest(unittest.TestCase):
             status = 200
             headers: dict[str, str] = {}
 
+            def geturl(self) -> str:
+                return test.sent[-1][1]
+
         class Opener:
             @staticmethod
             def open(req, timeout):  # noqa: ANN001, ANN205
                 test.sent.append((test.now, req.full_url, req.get_header("User-agent")))
                 status, headers = test.answers.pop(0) if test.answers else (200, {})
                 if status != 200:
-                    raise urllib.error.HTTPError(req.full_url, status, "", headers, io.BytesIO(b"no"))
+                    raise urllib.error.HTTPError(test.refuser or req.full_url, status, "", headers, io.BytesIO(b"no"))
                 return Response(b"body")
 
         dl._opener, dl.time, dl._last_request = Opener, Clock, float("-inf")
@@ -459,6 +463,14 @@ class FetchTest(unittest.TestCase):
                     dl.fetch(self.URL)
                 self.assertIn("Server: x\n\nno", cm.exception.evidence)
                 self.assertEqual(len(self.sent), 1)
+
+    def test_a_refusal_names_the_address_that_refused(self) -> None:
+        self.refuser = f"{dl.NESDEV_BASE}/wiki/Final"
+        self.answers = [(403, {})]
+        with self.assertRaises(dl.StopFetching) as cm:
+            dl.fetch(self.URL)
+        for text in (str(cm.exception), cm.exception.evidence):
+            self.assertIn(f"{self.refuser} (redirected from {self.URL})", text)
 
     def test_an_overloaded_site_is_waited_for_then_left_alone(self) -> None:
         self.answers = [(503, {}), (503, {"Retry-After": "300"})]
@@ -743,9 +755,36 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(self.run_main("--listing", str(listing))[0], 0)
         self.assertEqual(self.pages_fetched(), set())
 
+    def test_a_listing_that_does_not_say_what_changed_says_nothing(self) -> None:
+        (self.mirror / "Talk_MMC5.xhtml").write_bytes(wiki_page("Talk:MMC5"))
+        listing = self.backup.parent / "listing.json"
+        for text, want in (('{"titles": {"Talk:MMC5": false}, "recent": []}', set()),
+                           ('{"titles": {"Talk:MMC5": false}}', {"Talk:MMC5"})):  # fmt: skip
+            listing.write_text(text)
+            self.assertEqual(self.run_main("--listing", str(listing))[0], 0)
+            self.assertEqual(self.pages_fetched(), want, text)
+
+    def test_the_list_of_files_is_read_to_its_end(self) -> None:
+        row = ('<td class="TablePager_col_img_timestamp">10:00, 1 July 2026</td>\n'
+               '<td class="TablePager_col_img_name"><a href="/wiki/x" title="File:{}">x</a></td>')
+        saved = dl.fetch_listing
+        self.addCleanup(setattr, dl, "fetch_listing", saved)
+        for quote in "'\"":
+            pages = [row.format("A.png") + f"<a href={quote}/w/i?a=b&amp;offset=2026{quote} rel=next><b>Next page</b></a>",
+                     row.format("B.png")]  # fmt: skip
+            dl.fetch_listing = lambda *_a, **_k: pages.pop(0)  # noqa: B023
+            self.assertEqual(set(dl.list_uploads()), {"A.png", "B.png"})
+        for text in ('<div id="mw-content-text"><td class="TablePager_col_x">new markup</td>',
+                     row.format("A.png") + "<a data-to='2'>Next page</a>"):  # fmt: skip
+            dl.fetch_listing = lambda *_a, **_k: text  # noqa: B023
+            with self.assertRaises(dl.StopFetching):
+                dl.list_uploads()
+
     def test_a_bad_listing_is_refused(self) -> None:
         listing = self.backup.parent / "listing.json"
         for text in ("no json", "[]", '{"edits": []}', '{"edits": {"A": 1}}', '{"recent": ["Special:X"]}',
+                     '{"titles": {" Special:AncientPages": false}}', '{"titles": {"special_:X": false}}',
+                     '{"titles": {":Special:X": false}}', '{"recent": "Talk:A"}',
                      '{"edits": {"A": "May"}}', '{"redirects": {"A?b": "C"}}'):
             with self.subTest(text):
                 listing.write_text(text)

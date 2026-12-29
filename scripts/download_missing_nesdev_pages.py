@@ -276,8 +276,8 @@ _interval = MIN_INTERVAL
 _last_request = float("-inf")
 
 
-def _get_once(url: str) -> tuple[int, bytes, object]:
-    """One paced HTTP GET: (status, body, headers)."""
+def _get_once(url: str) -> tuple[int, bytes, object, str]:
+    """One paced HTTP GET: (status, body, headers, the address that answered)."""
     global _last_request
     wait = _last_request + _interval - time.monotonic()
     if wait > 0:
@@ -285,16 +285,16 @@ def _get_once(url: str) -> tuple[int, bytes, object]:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with _opener.open(req, timeout=30) as resp:
-            return resp.status, resp.read(), resp.headers
+            return resp.status, resp.read(), resp.headers, resp.geturl()
     except urllib.error.HTTPError as e:
         try:
             body = e.read()
         except Exception:
             body = b""
-        return e.code, body, e.headers
+        return e.code, body, e.headers, e.url or url
     except Exception as e:
         print(f"  fetch error {url}: {e}", file=sys.stderr)
-        return 0, b"", None
+        return 0, b"", None, url
     finally:
         # From the END of a request, so a slow answer is not followed at once.
         _last_request = time.monotonic()
@@ -313,10 +313,11 @@ def fetch(url: str) -> tuple[int, bytes]:
     """
     check_allowed(url)
     for pause in (*BACKOFF_SECONDS, None):
-        status, body, headers = _get_once(url)
+        status, body, headers, answered = _get_once(url)
+        source = answered if answered == url else f"{answered} (redirected from {url})"
         if status in REFUSALS:
             raise StopFetching(
-                f"HTTP {status} from {url}", _evidence(url, status, headers, body)
+                f"HTTP {status} from {source}", _evidence(source, status, headers, body)
             )
         if status != 503:
             return status, body
@@ -327,8 +328,8 @@ def fetch(url: str) -> tuple[int, bytes]:
             asked = float(asked_text)
             if asked > BACKOFF_SECONDS[-1]:
                 raise StopFetching(
-                    f"HTTP 503 from {url}: asked to wait {asked:.0f} s",
-                    _evidence(url, status, headers, body),
+                    f"HTTP 503 from {source}: asked to wait {asked:.0f} s",
+                    _evidence(source, status, headers, body),
                 )
             pause = max(pause, asked)
         print(f"  HTTP 503: waiting {pause:.0f} s", file=sys.stderr)
@@ -568,14 +569,18 @@ def list_uploads() -> dict[str, datetime.datetime]:
     params: dict[str, object] = {"limit": LISTING_ROWS}
     while True:
         text = fetch_listing("ListFiles", **params)
-        for when, title in re.findall(
+        rows = re.findall(
             r'img_timestamp">([^<]+)</td>\s*<td class="TablePager_col_img_name">'
             r'<a [^>]*?title="File:([^"]+)"',
             text,
-        ):
+        )
+        _some_rows("ListFiles", rows, text)
+        for when, title in rows:
             uploads[html.unescape(title)] = _wiki_time(when)
-        following = re.search(r"href='[^']*?[?;&]offset=([^'&]+)[^']*'[^>]*>(?:(?!</a>).)*Next page",
-                              text, re.S)
+        link = re.search(r"<a ((?:(?!</a>).)*)Next page", text, re.S)
+        following = link and re.search(r"""href=["'][^"']*?[?;&]offset=([^"'&]+)""", link.group(1))
+        if link and not following:
+            raise StopFetching("Special:ListFiles has a next page this script cannot read")
         if not following:
             return uploads
         start = urllib.parse.unquote_plus(html.unescape(following.group(1)))
@@ -1153,14 +1158,14 @@ def update_index(target: Path, names: dict[str, str], titles: dict[str, bool]) -
     if not nav:
         return 0
     item = re.compile(r'<li id="[^"]*"><a href="([^"]+)" title="([^"]*)">.*?</a></li>', re.S)
-    entries = {m.group(1): (html.unescape(m.group(2)), m.group(0)) for m in item.finditer(nav.group(2))}
+    entries = {html.unescape(m.group(1)): (html.unescape(m.group(2)), m.group(0)) for m in item.finditer(nav.group(2))}
     before = len(entries)
     for name, title in names.items():
         if name in entries or titles[title] or not (target / name).exists():
             continue
         shown = html.escape(title)
         anchor = name.removesuffix(".xhtml")
-        entries[name] = (title, f'<li id="{anchor}"><a href="{name}" title="{shown}">{shown}</a></li>')
+        entries[name] = (title, f'<li id="{html.escape(anchor)}"><a href="{html.escape(name)}" title="{shown}">{shown}</a></li>')
     if len(entries) == before:
         return 0
     body = "".join(e[1] for e in sorted(entries.values(), key=lambda e: e[0].casefold()))
@@ -1209,7 +1214,8 @@ def load_listings(path: Path) -> dict:
     """Read a ``--listing`` file. Every key is optional.
 
     ``edits`` {title: ISO time of the last edit}, ``redirects`` {title:
-    target}, ``recent`` [titles of other namespaces known to have changed],
+    target}, ``recent`` [titles of other namespaces known to have changed;
+    without it that is not known, which is not the same as none],
     ``uploads`` {file: ISO time}, ``titles`` {title: is it a redirect}.
     Without ``titles`` the file is a part of the wiki: only what it names
     is fetched, and nothing is said about pages it does not name.
@@ -1222,7 +1228,11 @@ def load_listings(path: Path) -> dict:
         edits = {t: datetime.datetime.fromisoformat(d) for t, d in data.get("edits", {}).items()}
         uploads = {t: datetime.datetime.fromisoformat(d) for t, d in data.get("uploads", {}).items()}
         redirects = {str(a): str(b) for a, b in data.get("redirects", {}).items()}
-        recent = None if data.get("recent") is None else {str(t) for t in data["recent"]}
+        recent = data.get("recent")
+        if recent is not None:
+            if not isinstance(recent, list):
+                raise TypeError("`recent` is not a list")
+            recent = {str(t) for t in recent}
         titles = {str(t): bool(r) for t, r in data.get("titles", {}).items()}
     except (AttributeError, TypeError) as exc:
         raise ValueError(str(exc)) from exc
@@ -1230,8 +1240,10 @@ def load_listings(path: Path) -> dict:
     if not complete:
         titles = {**dict.fromkeys(edits, False), **dict.fromkeys(recent or (), False), **titles}
         titles.update(dict.fromkeys(redirects, True))
-        recent = recent or set()
-    bad = [t for t in titles if re.search(r"[#?<>\[\]{}|\x00-\x1f\x7f]", t) or t.startswith("Special:")]
+    # As the wiki reads a title: white space and `_` around its parts, a leading colon and the
+    # case of a namespace mean nothing.
+    special = re.compile(r"[\s_:]*special[\s_]*:", re.I)
+    bad = [t for t in titles if re.search(r"[#?<>\[\]{}|\x00-\x1f\x7f]", t) or special.match(t)]
     if bad:
         raise ValueError(f"not a page title: {bad[0]!r}")
     return {
