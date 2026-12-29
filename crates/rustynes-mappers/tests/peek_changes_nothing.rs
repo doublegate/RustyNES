@@ -14,16 +14,13 @@ use std::panic::{self, AssertUnwindSafe};
 
 use rustynes_mappers::{Mapper, parse};
 
-/// NES 2.0 image of `mapper` submapper `sub`: 256 KiB of PRG-ROM and 128 KiB of
+/// NES 2.0 image of no board yet ([`put_board`]): 256 KiB of PRG-ROM and 128 KiB of
 /// CHR-ROM, or 8 KiB of CHR-RAM, with 8 KiB of PRG-RAM.
-fn image(mapper: u16, sub: u8, chr_rom: bool) -> Vec<u8> {
+fn image(chr_rom: bool) -> Vec<u8> {
     let mut h = [0u8; 16];
     h[0..4].copy_from_slice(b"NES\x1A");
     h[4] = 16;
     h[5] = if chr_rom { 16 } else { 0 };
-    h[6] = ((mapper & 0x0F) as u8) << 4;
-    h[7] = (mapper & 0xF0) as u8 | 0x08;
-    h[8] = ((mapper >> 8) as u8 & 0x0F) | (sub << 4);
     h[10] = 0x07;
     h[11] = if chr_rom { 0 } else { 0x07 };
     let mut v = h.to_vec();
@@ -32,6 +29,12 @@ fn image(mapper: u16, sub: u8, chr_rom: bool) -> Vec<u8> {
         v.extend((0..16 * 0x2000usize).map(|i| (i ^ (i >> 7)) as u8));
     }
     v
+}
+
+const fn put_board(image: &mut [u8], mapper: u16, sub: u8) {
+    image[6] = ((mapper & 0x0F) as u8) << 4;
+    image[7] = (mapper & 0xF0) as u8 | 0x08;
+    image[8] = ((mapper >> 8) as u8 & 0x0F) | (sub << 4);
 }
 
 struct Lfsr(u64);
@@ -114,11 +117,12 @@ fn offence(m: &mut dyn Mapper) -> Option<String> {
 fn a_peek_changes_no_board() {
     let mut asked = 0;
     let mut wrong = Vec::new();
+    let mut images = [true, false].map(image);
     for mapper in 0u16..4096 {
         for sub in 0..16 {
-            for chr_rom in [true, false] {
-                let img = image(mapper, sub, chr_rom);
-                let Ok(Ok((_, mut m))) = panic::catch_unwind(|| parse(&img)) else {
+            for img in &mut images {
+                put_board(img, mapper, sub);
+                let Ok(Ok((_, mut m))) = panic::catch_unwind(|| parse(img)) else {
                     continue;
                 };
                 asked += 1;

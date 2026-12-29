@@ -135,6 +135,8 @@ pub struct BatteryWrite {
     bytes: Option<Vec<u8>>,
     /// v3.8.3: the Datach's memory, for its own file.
     unit: Option<(MainUnit, Vec<u8>)>,
+    /// Whether [`Self::write`] stored each of the two.
+    stored: (bool, bool),
 }
 
 impl BatteryWrite {
@@ -143,7 +145,7 @@ impl BatteryWrite {
     /// # Errors
     ///
     /// The directory creation or the atomic write failed.
-    pub fn write(&self) -> io::Result<()> {
+    pub fn write(&mut self) -> io::Result<()> {
         let write = |path: &Path, bytes: &[u8]| {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -156,6 +158,7 @@ impl BatteryWrite {
             .unit
             .as_ref()
             .map_or(Ok(()), |(unit, main)| unit.store(main, write));
+        self.stored = (own.is_ok(), unit.is_ok());
         own.and(unit)
     }
 
@@ -260,7 +263,7 @@ impl BatterySave {
         // file still begins with that memory as it was before, and goes on doing so.
         let len = nes.shared_save_len();
         let head = nes.save_data()[..len].to_vec();
-        let own = image(&head, nes.save_data());
+        let own = nes.save_data().to_vec();
         let opened = (len > 0).then(|| MainUnit::open(&path, &mut nes.save_data_mut()[..len]));
         let (unit, trouble) = match opened {
             Some(Err(e)) => (None, Some(shared_save::trouble(&e))),
@@ -322,6 +325,7 @@ impl BatterySave {
             path: self.path.clone(),
             bytes,
             unit,
+            stored: (false, false),
         })
     }
 
@@ -333,15 +337,16 @@ impl BatterySave {
     /// Returns `true` when this is the first failure after a success (or after
     /// attaching), so the caller can tell the player once; the retries that
     /// follow return `false` until a write succeeds again.
-    pub fn written(&mut self, write: BatteryWrite, result: &io::Result<()>) -> bool {
+    pub fn written(&mut self, write: BatteryWrite) -> bool {
         if write.path != self.path {
             return false;
         }
-        // Of two files, a failure is the failure of both: neither is known to be stored.
-        let ok = result.is_ok();
-        let own = write.bytes.is_some_and(|own| self.policy.written(own, ok));
+        let (own_ok, unit_ok) = write.stored;
+        let own = write
+            .bytes
+            .is_some_and(|own| self.policy.written(own, own_ok));
         let unit = match (write.unit, &mut self.unit) {
-            (Some((_, main)), Some(unit)) => unit.stored(&main, ok),
+            (Some((of, main)), Some(unit)) => unit.stored(&of, &main, unit_ok),
             _ => false,
         };
         own || unit
@@ -356,12 +361,12 @@ impl BatterySave {
     /// The directory creation or the atomic write failed. The baseline is not
     /// advanced, so the next flush retries.
     pub fn flush(&mut self, nes: &mut Nes, force: bool) -> io::Result<bool> {
-        let Some(write) = self.due_write(nes, force) else {
+        let Some(mut write) = self.due_write(nes, force) else {
             return Ok(false);
         };
         let result = write.write();
         let wrote = result.is_ok();
-        let _first_failure = self.written(write, &result);
+        let _first_failure = self.written(write);
         result.map(|()| wrote)
     }
 }
@@ -521,9 +526,9 @@ mod tests {
         let blocker = dir.path().join(BATTERY_DIR);
         std::fs::write(&blocker, b"not a directory").unwrap();
         let mut attempt = |save: &mut BatterySave| {
-            let write = save.due_write(&mut nes, true).expect("still due");
+            let mut write = save.due_write(&mut nes, true).expect("still due");
             let result = write.write();
-            (result.is_ok(), save.written(write, &result))
+            (result.is_ok(), save.written(write))
         };
         assert_eq!(attempt(&mut save), (false, true), "first failure: report");
         assert_eq!(attempt(&mut save), (false, false), "retry: quiet");
@@ -536,12 +541,9 @@ mod tests {
         nes.run_frame(); // the program changes the RAM again
         std::fs::remove_dir_all(&blocker).unwrap(); // the success created it
         std::fs::write(&blocker, b"not a directory").unwrap();
-        let write = save.due_write(&mut nes, true).expect("due again");
-        let result = write.write();
-        assert!(
-            save.written(write, &result),
-            "a new run of failures reports"
-        );
+        let mut write = save.due_write(&mut nes, true).expect("due again");
+        assert!(write.write().is_err());
+        assert!(save.written(write), "a new run of failures reports");
     }
 
     /// agy round 3 on #551: the read after the size check is bounded, so a
@@ -566,12 +568,12 @@ mod tests {
         for _ in 0..3 {
             nes.run_frame();
         }
-        let write = save.due_write(&mut nes, true).expect("RAM changed");
+        let mut write = save.due_write(&mut nes, true).expect("RAM changed");
         nes.run_frame(); // the console runs on while the file is written
         let result = write.write();
         assert!(result.is_ok());
         let on_disk = std::fs::read(write.path()).unwrap();
-        save.written(write, &result);
+        save.written(write);
         assert_eq!(on_disk[0], 0xA5);
         assert!(
             save.due_write(&mut nes, true).is_some(),
@@ -814,12 +816,16 @@ mod tests {
         std::fs::create_dir_all(&unit).unwrap(); // in the way
         nes.save_data_mut().fill(1);
         for first in [true, false] {
-            let write = save.due_write(&mut nes, true).unwrap();
+            let mut write = save.due_write(&mut nes, true).unwrap();
             let result = write.write();
             assert!(result.is_err());
-            assert_eq!(save.written(write, &result), first, "said once");
+            assert_eq!(save.written(write), first, "said once");
         }
         assert_eq!(std::fs::read(save.path()).unwrap()[256..], [1; 128]);
+        // Only the one that failed is written again.
+        std::fs::remove_file(save.path()).unwrap();
+        assert!(save.flush(&mut nes, true).is_err());
+        assert!(!save.path().exists());
         std::fs::remove_dir(&unit).unwrap();
         assert!(save.flush(&mut nes, true).unwrap());
         assert_eq!(std::fs::read(&unit).unwrap(), [1; 256]);

@@ -43,10 +43,13 @@ final class BatterySaver: @unchecked Sendable {
 
     /// Store the Datach's memory, which has a file of its own (v3.8.3); why not, if not.
     private let storeShared: () -> String?
+    /// Called on the main queue with that reason, once until a store succeeds again.
+    private let onTrouble: (String) -> Void
 
-    init(url: URL, storeShared: @escaping () -> String?) {
+    init(url: URL, storeShared: @escaping () -> String?, onTrouble: @escaping (String) -> Void) {
         self.url = url
         self.storeShared = storeShared
+        self.onTrouble = onTrouble
     }
 
     /// The `.sav` URL for the ROM with SHA-256 `sha`.
@@ -113,7 +116,10 @@ final class BatterySaver: @unchecked Sendable {
     /// it also syncs the file and its directory, which `.atomic` never did).
     private func writeIfChanged(_ current: Data) {
         guard !disabled else { return }
-        if let why = storeShared() { NSLog("%@", "RustyNES: \(why)") }
+        if let why = storeShared() {
+            NSLog("%@", "RustyNES: \(why)")
+            DispatchQueue.main.async { [onTrouble] in onTrouble(why) }
+        }
         guard !current.isEmpty, current != last else { return }
         do {
             try FileManager.default.createDirectory(

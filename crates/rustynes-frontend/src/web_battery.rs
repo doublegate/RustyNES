@@ -342,8 +342,9 @@ impl Slot {
         };
         let mut policy = BatteryPolicy::new(stored);
         if newest.is_some() {
-            // It differs from the baseline, so it is written again.
-            policy.distrust_clean();
+            // It is written again, also when it equals the baseline: that is what the game
+            // starts with, and need not be in a record.
+            policy.owe();
         }
         self.unusable.remove(&home);
         self.state = State::Armed {
@@ -1530,6 +1531,26 @@ pub(crate) mod tests {
         nes.save_data_mut()[..256].fill(0xFF);
         assert!(b.is_stored(&nes));
         assert_eq!(b.due(&mut nes, true), []);
+    }
+
+    /// The memory that was refused behind one game is the same as the next one's own old
+    /// bytes. It still has to become the record: a third game would not find it.
+    #[test]
+    fn a_held_datach_memory_becomes_the_record_whatever_it_is() {
+        let (mut b, mut store) = (WebBattery::new(), Store::default());
+        let (mut first, mut second) = (datach(1), datach(2));
+        let own = Home::Game(*second.rom_sha256());
+        store.0.insert(own.key(), vec![0x33; 384]);
+        store.open(&mut b, &mut first);
+        first.save_data_mut()[..256].fill(0x33);
+        let refused = b.detach(Some(&mut first));
+        store.end(&mut b, refused, false);
+        store.open(&mut b, &mut second);
+        assert!(!b.is_stored(&second));
+        let writes = b.due(&mut second, true);
+        store.end(&mut b, writes, true);
+        assert_eq!(store.get(Home::MainUnit), Some(vec![0x33; 256]));
+        assert!(b.is_stored(&second));
     }
 
     /// The Datach's record cannot be read: the game goes on with its own, and that record

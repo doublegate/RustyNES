@@ -1290,9 +1290,47 @@ pub struct NesController {
     /// `set_buttons` that waited for the lock used to land, so the emulated
     /// input timing is unchanged.
     masks: [AtomicU8; 4],
+    /// v3.8.3: held while this controller reads or writes the file of the Datach's memory,
+    /// and taken before `inner`. Without it, of two stores at once the one that had copied
+    /// the memory first could write last.
+    main_unit_file: Mutex<()>,
 }
 
 impl NesController {
+    fn store_main_unit_by(
+        &self,
+        write: impl Fn(&std::path::Path, &[u8]) -> std::io::Result<()>,
+    ) -> Option<String> {
+        // The copy is made in here as well: whoever comes later has the newer memory.
+        let _one = lock_file(&self.main_unit_file);
+        let (unit, main) = {
+            let g = self.lock();
+            let unit = g.main_unit.clone()?;
+            let ram = g
+                .battery_held
+                .as_deref()
+                .unwrap_or_else(|| g.nes.save_data());
+            let main = ram[..g.own_head.len()].to_vec();
+            drop(g);
+            (unit, main)
+        };
+        if !unit.due(&main) {
+            return None;
+        }
+        // With the console released: it plays on while the file is written.
+        let done = unit.store(&main, write);
+        // Of the session it was, which another cartridge can have ended meanwhile.
+        let mut g = self.lock();
+        let first = g
+            .main_unit
+            .as_mut()
+            .is_some_and(|now| now.stored(&unit, &main, done.is_ok()));
+        drop(g);
+        done.err()
+            .filter(|_| first)
+            .map(|e| shared_save::trouble(&e))
+    }
+
     /// v2.9.0 — what [`Inner::battery_held`] should hold for the current
     /// cartridge: a copy of its battery RAM, or `None` without a battery.
     fn held_battery(g: &Inner) -> Option<Vec<u8>> {
@@ -1543,6 +1581,7 @@ impl NesController {
         let power_on = Some(moment(&nes));
         Ok(Arc::new(Self {
             masks: [const { AtomicU8::new(0) }; 4],
+            main_unit_file: Mutex::new(()),
             inner: Mutex::new(Inner {
                 mirroring_at_load: nes.mirroring_override(),
                 own_head: nes.save_data()[..nes.shared_save_len()].to_vec(),
@@ -1938,6 +1977,7 @@ impl NesController {
     ///
     /// Returns why the file cannot be used, for the player. It is then not written either.
     pub fn open_main_unit(&self, path: String) -> Option<String> {
+        let _one = lock_file(&self.main_unit_file);
         let mut g = self.lock();
         let len = g.nes.shared_save_len();
         let opened = (len > 0).then(|| {
@@ -1954,29 +1994,10 @@ impl NesController {
     }
 
     /// v3.8.3 — store the Datach's memory if this game changed it. The host calls it
-    /// whenever it writes the `.sav`. Returns why it could not be stored; the next call
-    /// tries again. While a movie session holds the save, it is what was there before.
+    /// whenever it writes the `.sav`. Returns why it could not be stored, for the player,
+    /// and once: the calls that follow try again and say nothing until one succeeds. While a movie session holds the save, it is what was there before.
     pub fn store_main_unit(&self) -> Option<String> {
-        let (unit, main) = {
-            let g = self.lock();
-            let unit = g.main_unit.clone()?;
-            let ram = g
-                .battery_held
-                .as_deref()
-                .unwrap_or_else(|| g.nes.save_data());
-            let main = ram[..g.own_head.len()].to_vec();
-            drop(g);
-            (unit, main)
-        };
-        if !unit.due(&main) {
-            return None;
-        }
-        // With the console released: it plays on while the file is written.
-        let done = unit.store(&main, shared_save::write);
-        if let Some(unit) = self.lock().main_unit.as_mut() {
-            unit.stored(&main, done.is_ok());
-        }
-        done.err().map(|e| shared_save::trouble(&e))
+        self.store_main_unit_by(shared_save::write)
     }
 
     /// v3.4.0 — whether a `.sav` of `len` bytes is one
@@ -3777,6 +3798,12 @@ fn read_bk2_members(bytes: &[u8]) -> Result<(String, String), MobileError> {
 fn sync_hd_telemetry(g: &mut Inner) {
     let wanted = g.hd_pack.is_some();
     g.nes.set_hd_tile_telemetry(wanted);
+}
+
+/// The lock of a file. One whose holder panicked guards nothing that could be half done.
+fn lock_file(file: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    file.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The body of [`NesController::composite_hd_frame`], under the lock (a free
@@ -8136,6 +8163,88 @@ mod tests {
             .ctrl
             .resume_auto_state(auto.state, true);
         assert_eq!(went.unwrap(), ResumeOutcome::SaveIsNewer);
+    }
+
+    /// A host stores from the timer of its saver and from the switch of the games, on
+    /// different threads. What the game has last is what the file has in the end.
+    #[test]
+    fn two_stores_at_once_leave_the_newer_memory() {
+        let dir = Dir::new("datach-at-once");
+        let a = Playing::new(&dir, 1).open();
+        let path = dir.0.join("datach-main-unit.sav");
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let stale = std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    while !over.load(Ordering::Relaxed) {
+                        a.ctrl.store_main_unit();
+                    }
+                });
+            }
+            // Once this store is over, no other may put an older memory in its place.
+            let stale = (0..1500u32).find(|round| {
+                let value = (round % 200) as u8 + 1; // neither $00 nor $FF, the unused ones
+                a.fill(0..256, value);
+                a.ctrl.store_main_unit();
+                (0..3).any(|_| std::fs::read(&path).unwrap() != [value; 256])
+            });
+            over.store(true, Ordering::Relaxed);
+            stale
+        });
+        assert_eq!(stale, None, "an older memory was written last");
+    }
+
+    /// A record that is damaged during the game: the player hears of it once, until a store
+    /// has worked again.
+    #[test]
+    fn a_failing_store_is_said_once() {
+        let dir = Dir::new("datach-said");
+        let a = Playing::new(&dir, 1).open();
+        let path = dir.0.join("datach-main-unit.sav");
+        for _ in 0..2 {
+            std::fs::write(&path, [7; 100]).unwrap();
+            a.fill(0..256, 0x11);
+            let why = a.ctrl.store_main_unit();
+            assert!(why.is_some_and(|why| why.contains("not saved")));
+            assert_eq!(a.ctrl.store_main_unit(), None, "said");
+            assert_eq!(std::fs::read(&path).unwrap(), [7; 100]);
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(a.ctrl.store_main_unit(), None);
+            assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
+            a.fill(0..256, 0x22);
+            assert_eq!(a.ctrl.store_main_unit(), None);
+        }
+    }
+
+    /// The controller gets another cartridge while the store of the one before is under way:
+    /// that store says nothing about the new one's session.
+    #[test]
+    fn a_store_belongs_to_its_session() {
+        let dir = Dir::new("datach-session");
+        let a = Playing::new(&dir, 1).open();
+        a.fill(0..256, 0x11);
+        let next = dir.0.join("2.sav").to_str().unwrap().to_string();
+        std::thread::scope(|s| {
+            let (ctrl, next) = (&a.ctrl, &next);
+            a.ctrl.store_main_unit_by(|path, bytes| {
+                shared_save::write(path, bytes)?;
+                // On a thread of its own, as a host does; it may have to wait for this one.
+                let (done, waits) = std::sync::mpsc::channel();
+                s.spawn(move || {
+                    ctrl.load_rom(datach(2), 48_000).unwrap();
+                    ctrl.open_main_unit(next.clone());
+                    let _ = done.send(());
+                });
+                let _ = waits.recv_timeout(std::time::Duration::from_millis(300));
+                std::fs::write(path, [0x22; 256]) // and what is on file is another's now
+            });
+        });
+        // The new session knows the file as it read it, so this change is one.
+        let read = a.main();
+        a.fill(0..256, if read[0] == 0x11 { 0x22 } else { 0x11 });
+        a.ctrl.store_main_unit();
+        let path = dir.0.join("datach-main-unit.sav");
+        assert_eq!(std::fs::read(path).unwrap(), a.main());
     }
 
     /// While a movie has the console, the memory is what it was before, and a new cartridge

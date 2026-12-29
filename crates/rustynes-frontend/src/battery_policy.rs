@@ -152,6 +152,12 @@ impl BatteryPolicy {
         }
     }
 
+    /// The store is not known to hold the save, whatever it is: write it, also when it is
+    /// the baseline (v3.8.3).
+    pub const fn owe(&mut self) {
+        self.owed = true;
+    }
+
     /// Stop trusting the board's "clean" report until the next write reports
     /// back, so comparisons run on bytes. For a caller with several writes in
     /// flight: one that finishes out of order may have landed after a newer

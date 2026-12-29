@@ -31,6 +31,8 @@ pub struct SharedUnit {
     /// `None` until [`Self::open`].
     unit: Option<MainUnit>,
     frames: u32,
+    /// The memory was stored since the last state was loaded.
+    stored: bool,
 }
 
 impl SharedUnit {
@@ -49,6 +51,7 @@ impl SharedUnit {
             own: dir.join(name),
             unit: None,
             frames: 0,
+            stored: false,
         })
     }
 
@@ -72,7 +75,8 @@ impl SharedUnit {
         let srm = nes.save_data().to_vec();
         let unit = MainUnit::open(&self.own, &mut nes.save_data_mut()[..len])?;
         if is_used(&srm[..len]) && nes.save_data() != srm {
-            self.keep(&srm, write).inspect_err(|_| {
+            let kept = self.keep(&srm, |len| nes.accepts_save_len(len), write);
+            kept.inspect_err(|_| {
                 nes.load_save_data(&srm);
             })?;
         }
@@ -82,12 +86,23 @@ impl SharedUnit {
 
     /// The copy of the `.srm`, before the frontend writes the adapter's memory over its
     /// start. Once a game: what stands there afterwards came from the adapter.
-    fn keep(&self, srm: &[u8], write: impl Fn(&Path, &[u8]) -> io::Result<()>) -> io::Result<()> {
+    fn keep(
+        &self,
+        srm: &[u8],
+        accepts: impl Fn(usize) -> bool,
+        write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let copy = self.copy();
+        // One that is there has to be one: a whole save, which can be read.
+        let is_copy = |there: &std::fs::Metadata| {
+            let long = usize::try_from(there.len()).is_ok_and(&accepts);
+            there.is_file() && long && std::fs::read(&copy).is_ok_and(|b| accepts(b.len()))
+        };
         match std::fs::symlink_metadata(&copy) {
-            Ok(there) if there.is_file() => Ok(()),
+            Ok(there) if is_copy(&there) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => write(&copy, srm),
-            _ => Err(io::Error::other(format!(
+            Err(e) => Err(e),
+            Ok(_) => Err(io::Error::other(format!(
                 "{} is in the way of a copy of this game's save",
                 copy.display()
             ))),
@@ -96,6 +111,26 @@ impl SharedUnit {
 
     fn copy(&self) -> PathBuf {
         self.own.with_extension("before-shared.srm")
+    }
+
+    /// A state was loaded. Run-ahead does that every frame, to take back the frames it ran
+    /// to be shown: what was stored in one of them never happened.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::tick`].
+    pub fn restored(
+        &mut self,
+        nes: &Nes,
+        write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if !std::mem::take(&mut self.stored) {
+            return Ok(());
+        }
+        match self.try_store(nes, write) {
+            Err((e, true)) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Once a frame: [`Self::store`] a second after the last look. An error is the first
@@ -147,7 +182,8 @@ impl SharedUnit {
             return Ok(());
         }
         let done = unit.store(main, write);
-        let first = unit.stored(main, done.is_ok());
+        self.stored |= done.is_ok();
+        let first = unit.stored(&unit.clone(), main, done.is_ok());
         done.map_err(|e| (e, first))
     }
 }
@@ -270,6 +306,32 @@ mod tests {
         }
     }
 
+    /// Run-ahead stores in a frame it takes back. The file is then as the game is, and a
+    /// state that takes nothing back writes nothing.
+    #[test]
+    fn a_frame_that_is_taken_back_is_taken_back_on_file() {
+        let dir = Dir::new("datach-ahead");
+        let mut nes = game(1);
+        let mut unit = start(&dir, &mut nes, 0xFF);
+        let path = shared_path(&unit.own);
+        nes.save_data_mut()[..256].fill(0x11);
+        unit.store(&nes, write).unwrap();
+        unit.restored(&nes, write).unwrap();
+        nes.save_data_mut()[..256].fill(0x22);
+        for _ in 0..PERIOD {
+            unit.tick(&nes, write).unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), [0x22; 256]);
+        nes.save_data_mut()[..256].fill(0x11);
+        unit.restored(&nes, write).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
+        // With nothing to take back, a state writes nothing: there is one in every frame.
+        unit.restored(&nes, write).unwrap();
+        nes.save_data_mut()[..256].fill(0x33);
+        let none = |_: &Path, _: &[u8]| -> io::Result<()> { panic!("written") };
+        unit.restored(&nes, none).unwrap();
+    }
+
     /// No copy, no change: the player's bytes are only in the buffer.
     #[test]
     fn without_a_copy_the_buffer_stays_as_it_is() {
@@ -284,6 +346,13 @@ mod tests {
         std::fs::create_dir(unit.copy()).unwrap(); // in the way
         assert!(unit.open(&mut nes, write).is_err());
         assert_eq!(nes.save_data()[..256], [0x33; 256]);
+        // Nor is a file that holds no save a copy of one.
+        std::fs::remove_dir(unit.copy()).unwrap();
+        for len in [0, 100, 1 << 20] {
+            std::fs::write(unit.copy(), vec![0x33; len]).unwrap();
+            assert!(unit.open(&mut nes, write).is_err(), "{len}");
+            assert_eq!(nes.save_data()[..256], [0x33; 256]);
+        }
         assert!(unit.waits());
     }
 }

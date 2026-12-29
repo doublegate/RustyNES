@@ -84,6 +84,11 @@ impl HdContents {
         place
     }
 
+    /// The same number no longer means the same bytes.
+    pub const fn forget_last(&mut self) {
+        self.last = [(crate::ppu::HD_CHR_RAM, NONE); 512];
+    }
+
     /// Where to start looking for `bytes`.
     const fn hash(bytes: HdTileBytes) -> usize {
         // Both halves through an odd multiplier each, the top bits of their sum.

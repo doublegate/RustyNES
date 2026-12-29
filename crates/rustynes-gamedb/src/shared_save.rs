@@ -12,9 +12,15 @@ use std::sync::{Mutex, PoisonError};
 
 use rustynes_core::shared_save::{DATACH_MAIN_UNIT, changed};
 
-/// The number of the session that opened each file last. The lock is held over each reading and writing,
+/// For each file, the session that opened it last and the one that wrote it last. The lock is held over each reading and writing,
 /// so no two of them meet: a game that is being left may still store on another thread.
-static NEWEST: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+static NEWEST: Mutex<BTreeMap<PathBuf, Sessions>> = Mutex::new(BTreeMap::new());
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Sessions {
+    opened: u64,
+    wrote: u64,
+}
 
 /// One game's session with the Datach's memory.
 #[derive(Clone, Debug)]
@@ -42,9 +48,9 @@ impl MainUnit {
         if let Some(held) = read(&path, main.len())? {
             main.copy_from_slice(&held);
         }
-        let session = newest.entry(path.clone()).or_default();
-        *session += 1;
-        let session = *session;
+        let sessions = newest.entry(path.clone()).or_default();
+        sessions.opened += 1;
+        let session = sessions.opened;
         drop(newest);
         Ok(Self {
             path,
@@ -75,21 +81,28 @@ impl MainUnit {
         main: &[u8],
         write: impl Fn(&Path, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let newest = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut newest = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
         let held = read(&self.path, main.len())?;
-        let is_older = newest.get(&self.path) != Some(&self.session);
-        let done = if is_older && held.is_some_and(|held| held != self.seen) {
+        let sessions = newest.entry(self.path.clone()).or_default();
+        // The same bytes as then do not say that nobody wrote them since.
+        let is_late = sessions.wrote > self.session
+            || (sessions.opened != self.session && held.is_some_and(|held| held != self.seen));
+        let done = if is_late {
             Ok(())
         } else {
-            write(&self.path, main)
+            write(&self.path, main).inspect(|()| sessions.wrote = self.session)
         };
         drop(newest);
         done
     }
 
-    /// `main` was stored, or was not. `true` for the first failure of a row of them, so the
-    /// player is told once.
-    pub fn stored(&mut self, main: &[u8], ok: bool) -> bool {
+    /// The store of `main` that `of` made ended, and whether it did its part. `of` is this
+    /// session, or a copy of it from before; one of another session says nothing here. `true`
+    /// for the first failure of a row of them, so the player is told once.
+    pub fn stored(&mut self, of: &Self, main: &[u8], ok: bool) -> bool {
+        if (self.session, &self.path) != (of.session, &of.path) {
+            return false;
+        }
         if ok {
             self.seen = main.to_vec();
         }
@@ -144,15 +157,25 @@ fn read(path: &Path, len: usize) -> io::Result<Option<Vec<u8>>> {
 /// It could not be written; the old one is still there.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use io::Write as _;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
     // The parent of a bare file name is "", which cannot be made and need not be.
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::File::create(&tmp)
-        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+    // A file of this call's own: one that is there is another program's, or a link to the
+    // very file this is to replace, which would be cut short through it.
+    let (tmp, mut file) = (0..100)
+        .find_map(|n| {
+            let mut tmp = path.as_os_str().to_owned();
+            tmp.push(format!(".{}-{n}.tmp", std::process::id()));
+            let tmp = PathBuf::from(tmp);
+            match std::fs::File::create_new(&tmp) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+                made => Some(made.map(|file| (tmp, file))),
+            }
+        })
+        .unwrap_or_else(|| Err(io::ErrorKind::AlreadyExists.into()))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
         .and_then(|()| std::fs::rename(&tmp, path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
@@ -191,7 +214,7 @@ mod tests {
     fn save(unit: &mut MainUnit, main: &[u8]) {
         if unit.due(main) {
             let done = unit.store(main, write);
-            unit.stored(main, done.is_ok());
+            unit.stored(&unit.clone(), main, done.is_ok());
         }
     }
 
@@ -238,6 +261,38 @@ mod tests {
         assert_eq!(dir.held(), Some(vec![2; 4]), "older than what is there");
         save(&mut b, &[4; 4]);
         assert_eq!(dir.held(), Some(vec![4; 4]));
+        // Also when the next game has put back what the late one knew.
+        let (mut a, _) = dir.open("a.sav", 0xFF);
+        let (mut b, _) = dir.open("b.sav", 0xFF);
+        save(&mut b, &[5; 4]);
+        save(&mut b, &[4; 4]);
+        save(&mut a, &[6; 4]);
+        assert_eq!(dir.held(), Some(vec![4; 4]));
+        // What became of its store is nothing to another session.
+        assert!(!b.stored(&a, &[6; 4], false));
+        assert!(!b.due(&[4; 4]));
+    }
+
+    /// A link in the place of the scratch file leads to no other file, and stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_follows_no_link() {
+        let dir = Dir::new("unit-link");
+        let path = dir.0.join("a.sav");
+        std::fs::write(&path, [1; 4]).unwrap();
+        let old = dir.0.join("a.sav.tmp");
+        let own = dir.0.join(format!("a.sav.{}-0.tmp", std::process::id()));
+        for link in [&old, &own] {
+            std::os::unix::fs::symlink(&path, link).unwrap();
+        }
+        write(&path, &[2; 4]).unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
+        assert_eq!(std::fs::read(&path).unwrap(), [2; 4]);
+        assert_eq!(
+            std::fs::read_dir(&dir.0).unwrap().count(),
+            3,
+            "none is left over"
+        );
     }
 
     #[test]
@@ -248,8 +303,8 @@ mod tests {
             a.store(&[1; 4], |_, _| Err(io::Error::other("full")))
                 .is_err()
         );
-        assert!(a.stored(&[1; 4], false), "said");
-        assert!(!a.stored(&[1; 4], false), "once");
+        assert!(a.stored(&a.clone(), &[1; 4], false), "said");
+        assert!(!a.stored(&a.clone(), &[1; 4], false), "once");
         assert!(a.due(&main), "even when the game takes its change back");
         save(&mut a, &[1; 4]);
         assert!(!a.due(&[1; 4]));

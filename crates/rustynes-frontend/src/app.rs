@@ -3553,7 +3553,7 @@ impl App {
     /// The write that is due, or with `now` any there is.
     #[cfg(not(target_arch = "wasm32"))]
     fn write_battery(&mut self, now: bool) {
-        let Some(write) = self.emu.lock().battery_due_write(now) else {
+        let Some(mut write) = self.emu.lock().battery_due_write(now) else {
             return;
         };
         let result = write.write();
@@ -5167,6 +5167,8 @@ impl App {
     /// egui pass. Edits/seeks touch the `TasEditor` (and, for seek / branch, the
     /// `Nes`) under the emu lock; seeking re-derives state by replaying inputs,
     /// so determinism is preserved (no new non-deterministic surface).
+    // One arm for each kind of edit.
+    #[allow(clippy::too_many_lines)]
     fn handle_tas_requests(&mut self) {
         use crate::debugger::TasRequest;
         let reqs = match self.debugger.as_mut() {
@@ -5226,6 +5228,8 @@ impl App {
         // `SetInput`s per frame; per-edit seeks would replay repeatedly). This
         // mirrors the scripting path (`apply_tas_commands`).
         let mut input_dirty = false;
+        // An edit of the project alone leaves the console where it is.
+        let moved = edits.iter().any(TasRequest::moves_the_console);
         for edit in edits {
             match edit {
                 TasRequest::Seek(f) => {
@@ -5296,8 +5300,10 @@ impl App {
             let cursor = ed.cursor();
             ed.seek(nes, cursor);
         }
-        // A seek among them left other tiles in the console than those captured.
-        emu.seeked();
+        // It has other tiles then than those captured.
+        if moved || input_dirty {
+            emu.seeked();
+        }
     }
 
     /// v1.6.0 "Studio" A2 — write the active `TAStudio` project to a chosen

@@ -1993,6 +1993,15 @@ impl RustyNesLibretro {
         }
     }
 
+    /// Tell the player that the shared memory was not stored.
+    fn say_if_not_stored(&mut self, stored: std::io::Result<()>) {
+        if let Err(e) = stored {
+            let trouble = format!("The Datach's shared memory could not be saved: {e}");
+            self.log(retro_log_level::RETRO_LOG_ERROR, &trouble);
+            self.message = Some(trouble);
+        }
+    }
+
     /// The game goes: store the shared memory, and forget what its next frame was to say,
     /// which the next game's first frame would show as its own.
     fn leave_shared_unit(&mut self) {
@@ -2343,12 +2352,9 @@ impl RustyNesLibretro {
             // video copy disjoint from the audio drain.
             nes.run_frame();
         }
-        if let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_ref())
-            && let Err(e) = unit.tick(nes, write_file_atomically)
-        {
-            let trouble = format!("The Datach's shared memory could not be saved: {e}");
-            self.log(retro_log_level::RETRO_LOG_ERROR, &trouble);
-            self.message = Some(trouble);
+        if let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_ref()) {
+            let stored = unit.tick(nes, write_file_atomically);
+            self.say_if_not_stored(stored);
         }
         self.video_buffer.clear();
         let Some(nes) = self.nes.as_ref() else {
@@ -3612,7 +3618,16 @@ impl Core for RustyNesLibretro {
     }
 
     fn on_unserialize(&mut self, slice: &mut [u8], _ctx: &mut UnserializeContext) -> bool {
-        self.contained("retro_unserialize", false, |core| core.unserialize(slice))
+        self.contained("retro_unserialize", false, |core| {
+            let loaded = core.unserialize(slice);
+            if loaded
+                && let (Some(unit), Some(nes)) = (core.shared_unit.as_mut(), core.nes.as_ref())
+            {
+                let stored = unit.restored(nes, write_file_atomically);
+                core.say_if_not_stored(stored);
+            }
+            loaded
+        })
     }
 
     // --- Disk control (FDS multi-side swap) ---------------------------------------

@@ -544,7 +544,8 @@ async fn keep_longer(db: Option<&Db>, home: Home, own: &[u8]) -> Result<(), Stri
 /// The game goes on from the read of `home` that `session` came with.
 pub fn begin_session(home: Home, session: Session) {
     SESSIONS.with(|s| s.borrow_mut().insert(home, session));
-    if session.missed() {
+    // Said once a game: the Datach's memory has a session beside its own.
+    if session.missed() && matches!(home, Home::Game(_)) {
         push_battery_notice(
             "The browser's save store did not open: this session saves in its other store".into(),
         );

@@ -3329,6 +3329,9 @@ impl Nes {
         // v3.8.2 (`T-FDS-REFUSAL-REPORT`) — nor is what the disk drive has to
         // tell the host in a snapshot.
         let disk_refusal = self.bus.disk_refusal();
+        // Nor what the debugger knows of the picture being drawn (v3.8.3).
+        #[cfg(feature = "debug-hooks")]
+        let marks = self.bus.ppu.drawing_marks();
         let applied = self.apply_snapshot(data);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
@@ -3350,6 +3353,8 @@ impl Nes {
             );
             self.bus.apu.put_pending_audio(pending_audio);
             self.bus.set_disk_refusal(disk_refusal);
+            #[cfg(feature = "debug-hooks")]
+            self.bus.ppu.put_drawing_marks(&marks);
         }
         self.restore_backup = backup;
         applied?;
@@ -8850,6 +8855,21 @@ mod unsaved_tests {
             nes.step_instruction();
         }
         nes
+    }
+
+    /// A load that is refused undoes itself. The console knows again which tiles and sprites
+    /// it is drawing; the picture of the owners begins anew and says that it is not whole.
+    #[test]
+    fn a_refused_load_knows_what_is_being_drawn() {
+        let mut nes = at(200);
+        let marks = |nes: &Nes| alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
+        let (before, state) = (marks(&nes), nes.snapshot());
+        assert!(nes.restore(&state[..state.len() - 1]).is_err());
+        assert_eq!(marks(&nes), before);
+        nes.run_frame();
+        assert!(!nes.sprite_owner_frame().unwrap().is_whole());
+        nes.run_frame();
+        assert!(nes.sprite_owner_frame().unwrap().is_whole());
     }
 
     /// Undone, it leaves no trace: the picture goes on and is whole.
