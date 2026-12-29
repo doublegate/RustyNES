@@ -428,8 +428,9 @@ private fun NetplayStatusRow(status: NpStatus) {
                 )
             }
         }
-        // While negotiating (online room-code NAT traversal), show the sub-step.
-        if (status.phase == NpPhase.NEGOTIATING && status.detail.isNotEmpty()) {
+        // While negotiating (online room-code NAT traversal), show the sub-step; v3.8.3: and
+        // how many players of a LAN game of three or four are there.
+        if (status.phase in setOf(NpPhase.NEGOTIATING, NpPhase.CONNECTING) && status.detail.isNotEmpty()) {
             Text("${status.detail}…", fontSize = 12.sp, color = Color.Gray)
         }
         val ping = status.pingMs

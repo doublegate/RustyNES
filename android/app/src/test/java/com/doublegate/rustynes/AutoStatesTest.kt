@@ -178,14 +178,14 @@ class AutoStatesTest {
     @Test
     fun a_cloud_state_is_answered_and_a_refusal_is_said() {
         class Answering(val answer: () -> ResumeOutcome) : NesControllerInterface by bridge() {
-            override fun resumeCloudState(state: ByteArray, saveOnFile: Boolean, synced: String?): CloudResume {
-                assertTrue(saveOnFile)
+            override fun resumeCloudState(state: ByteArray, somethingToLose: Boolean, synced: String?): CloudResume {
+                assertTrue(somethingToLose)
                 assertEquals("common", synced)
                 return CloudResume(answer(), "theirs")
             }
         }
         fun ask(answer: () -> ResumeOutcome) =
-            resumeCloudState(Answering(answer), byteArrayOf(1), saveOnFile = true, synced = "common")
+            resumeCloudState(Answering(answer), byteArrayOf(1), somethingToLose = true, synced = "common")
         val taken = ask { ResumeOutcome.RESUMED }
         assertEquals(AutoResume.LOAD to "theirs", taken.resume to taken.savePrint)
         assertNull(taken.resume.notice)
@@ -204,14 +204,9 @@ class AutoStatesTest {
      *  a game writes because it began. */
     @Test
     fun a_new_device_has_no_save_to_lose() {
-        assertFalse(hasSaveToLose(savedBefore = false, openForMillis = 5_000))
-        assertTrue(hasSaveToLose(savedBefore = true, openForMillis = 0))
-        assertTrue(hasSaveToLose(savedBefore = false, openForMillis = 600_000))
-        val app = File("src/main/java/com/doublegate/rustynes/MainActivity.kt").readText()
-        assertFalse("each caller says it", "saveOnFile = true" in app)
-        // A game whose cloud copy was not taken sends none over it.
-        val pause = app.substringAfter("private fun onPauseSaveState()").substringBefore("override fun onKeyDown")
-        assertTrue("!emulator.cloudHeld" in pause.substringBefore("cloudSave.pushSlot("))
+        assertFalse(hasSaveToLose(unsent = false, openForMillis = 5_000))
+        assertTrue(hasSaveToLose(unsent = true, openForMillis = 0))
+        assertTrue(hasSaveToLose(unsent = false, openForMillis = 600_000))
     }
 
     /** No game identified is not "nothing unlocked", and a new session of the same game finds
@@ -223,7 +218,10 @@ class AutoStatesTest {
         assertEquals(0, kept.size)
         keepProgress(bridge("raSerializeProgress" to { byteArrayOf(5) })) { kept += it }
         assertArrayEquals(byteArrayOf(5), kept.single())
-        keepProgress(bridge("raSerializeProgress" to { byteArrayOf(5) })) { throw IOException("full") }
+        val failures = mutableListOf<Throwable>()
+        val asked = bridge("raSerializeProgress" to { byteArrayOf(5) })
+        keepProgress(asked, failures::add) { throw IOException("full") }
+        assertEquals("full", failures.single().message)
         val app = File("src/main/java/com/doublegate/rustynes/MainActivity.kt").readText()
         val publish = app.substringAfter("private fun publishRom(").substringBefore("\n}\n")
         val keep = publish.indexOf("keepProgress(outgoingCtrl)")

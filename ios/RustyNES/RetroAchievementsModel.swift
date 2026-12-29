@@ -142,6 +142,7 @@ final class RetroAchievementsModel: ObservableObject {
         saveProgress()
         if isGameLoaded { core?.raUnloadGame() }
         isGameLoaded = false
+        hardcoreWaits = false
         stopPolling()
         core = nil
         currentSha = nil

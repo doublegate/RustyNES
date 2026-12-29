@@ -199,8 +199,9 @@ struct NetplayView: View {
             if let status = netplay.status {
                 LabeledContent("State", value: phaseLabel(status.phase))
                 // The Negotiating sub-step (registering / discovering / punching /
-                // relaying) while NAT traversal runs on the room-code path.
-                if status.phase == .negotiating, !status.detail.isEmpty {
+                // relaying) while NAT traversal runs on the room-code path, or (v3.8.3)
+                // how many players of a LAN game of three or four are there.
+                if status.phase == .negotiating || status.phase == .connecting, !status.detail.isEmpty {
                     LabeledContent("Step", value: status.detail)
                 }
                 LabeledContent("Role", value: status.isHost ? "Host (P1)" : "Joiner")

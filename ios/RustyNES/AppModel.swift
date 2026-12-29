@@ -810,17 +810,20 @@ final class AppModel: ObservableObject {
     func startMovieRecordFromPowerOn() {
         emulator?.movieRecordFromPowerOn()
         syncMovieState()
+        if movieRecording { unsavedMovie = nil }
     }
 
     func startMovieRecordFromHere() {
         emulator?.movieRecordFromHere()
         syncMovieState()
+        if movieRecording { unsavedMovie = nil }
     }
 
     /// Stop recording, save the `.rnm` to the sandbox under the game's name.
     ///
     /// The core gives a recording away once. One whose file could not be written waits in
-    /// `unsavedMovie` (v3.8.3) and is written by the next call, unless a later one runs.
+    /// `unsavedMovie` (v3.8.3) and is written by the next call. A later recording, or the
+    /// player stopping one without saving it, ends the wait.
     func stopAndSaveMovie() {
         if let emulator, emulator.movieIsRecording {
             let bytes = emulator.movieStopRecording()
@@ -864,6 +867,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopMovie() {
+        if emulator?.movieIsRecording == true { unsavedMovie = nil }
         emulator?.movieStop()
         syncMovieState()
     }

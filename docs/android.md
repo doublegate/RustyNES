@@ -180,6 +180,58 @@ and rendering decisions (UniFFI bridge plus the hybrid wgpu/Compose host).
   Cast, Play Integrity, in-app update, cloud save), which use the network and
   Google-account data — with no ads, no tracking, and no billing.
 
+## The automatic state in the cloud
+
+`CloudSync.kt` (v3.8.3; the `play` build, when cloud saves are on). The cloud has one copy
+of the automatic state per game. Two rules hold whatever happens in between:
+
+- **Nothing in the cloud is replaced that this device has not sent, taken or been told to
+  replace.** The hash of that copy is remembered, and it is compared in the same open in
+  which the new one is written.
+- **A copy counts as taken once it is in this device's files**: first the save, then the
+  disk, then the state, then what is remembered of the two sides. A process that ends
+  between any two of these finds one side's save, and asks again.
+
+| state | meaning | is this device's state sent |
+| --- | --- | --- |
+| `FREE` | nothing is open between the two | yes |
+| `ASKING` | the game was opened and the cloud asked for its copy | no |
+| `TAKING` | the cloud's copy is being put into the game and the files | no |
+| `HELD` | the cloud has a copy that was not taken | no |
+
+Every event in every state (`-`: nothing changes, as for one that comes too late).
+`CloudSyncTest` reads this table.
+
+| event | `FREE` | `ASKING` | `TAKING` | `HELD` |
+| --- | --- | --- | --- | --- |
+| `ASK`: a game was opened | `ASKING` | - | - | - |
+| `NOTHING`: no copy, or no answer | - | `FREE` | - | - |
+| `KNOWN`: the copy this device sent or took last | - | `FREE` | - | - |
+| `NEW`: another copy | - | `TAKING` | - | - |
+| `TAKEN`: it is in the files | - | - | `FREE` | - |
+| `NOT_TAKEN`: refused, not stored, or the game is being replaced | - | `HELD` | `HELD` | - |
+| `CONFLICT`: Play Games itself reports two copies | `HELD` | `HELD` | `HELD` | - |
+| `KEEP_MINE`: the player keeps this device's | - | - | - | `FREE` |
+| `TAKE_THEIRS`: the player takes the cloud's | - | - | - | `TAKING` |
+| `REFUSED`: a push found a copy that is not this device's | `HELD` | - | - | - |
+
+A new copy is taken without a question where that costs nothing: there is no save here, both
+have the same one, or the save here is the one that both sides last had in common. A game
+that cannot save has only its state; there, nothing is lost if this device has not played
+since the two were the same. After a minute of play there is always something to lose.
+Otherwise the player is asked. A question that is not answered comes again when the game is
+opened the next time, and so does one that a push or a conflict raised while the app was
+leaving the screen.
+
+The files belong to one opening of the game (`GameSession`), and so does every answer. One
+that arrives after another game was opened, or the same one again, touches neither. A second
+state to send waits for the first.
+
+What this does not cover: `play/CloudSave.kt` opens with Play Games' "most recently modified"
+policy, so two devices that both wrote while offline are settled by Play Games before the app
+sees them. None of it has run against the Play Games service; run-sheet rows R9 and R10 of
+`docs/mobile-v2.9.3-run-sheet.md` are to do that.
+
 ## Prerequisites
 
 ```bash
@@ -425,12 +477,14 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   saved since, it starts from that save and says so: content decides, not a clock. Every
   place that ends a game (pause, close, another game, the app's end) keeps it by the one
   function.
-- **A state from the cloud (v3.8.3, `CloudMarks.kt`).** It is compared before anything is
-  written. It takes this device's place if there is no save here, if both have the same
-  one, or if the save here is the one that both sides last had in common, so that only the
-  cloud has gone on. Otherwise the player is asked which copy to keep, and until then this
-  device sends none, for that would replace the other. Files that two sessions of one game
-  share are written in turns (`Turns.kt`).
+- **A state from the cloud (v3.8.3, `CloudSync.kt`).** It is compared before anything is
+  written, and until the player has chosen between two that have both gone on, this device
+  sends none. States and events: "The automatic state in the cloud" below.
+- **One game in another's place (v3.8.3, `GameGate.kt`, `Turns.kt`).** The running game
+  stands still from the moment its save, disk and state are written until the next one is in
+  its place. The two can be the same game, and a frame in between made progress that one of
+  the two sessions then lost. A write that comes later still (one that had failed) does not
+  replace what the later session has written.
 - **The saved login (v3.8.3).** Every new game's controller logs in with it
   (`startSavedLogin`); it did only once the achievements sheet had been opened.
 - **Pace (v3.8.3).** A frame lasts what the core says for the game's region

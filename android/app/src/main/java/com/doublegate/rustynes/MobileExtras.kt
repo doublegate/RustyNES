@@ -122,6 +122,9 @@ enum class AutoResume {
 
     /** v3.8.3: a state from the cloud was not usable, or not now (another version, a movie, a session). */
     SKIP_FAILED,
+
+    /** v3.8.3: the game runs from the cloud's state, but it did not reach this device's files. */
+    NOT_STORED,
     ;
 
     companion object {
@@ -158,8 +161,14 @@ enum class AutoResume {
             SKIP_HARDCORE -> R.string.notice_hardcore_resume
             SKIP_OLDER -> R.string.notice_older_resume
             SKIP_FAILED -> R.string.notice_cloud_not_resumed
+            NOT_STORED -> R.string.notice_cloud_not_stored
             NONE, LOAD -> null
         }
+
+    /** v3.8.3: whether the player has to say which copy is kept, after this answer to a copy
+     *  from the cloud. One that cannot be read here would otherwise be in the way for good. */
+    val asks: Boolean
+        get() = this == SKIP_OLDER || this == SKIP_FAILED
 }
 
 /**

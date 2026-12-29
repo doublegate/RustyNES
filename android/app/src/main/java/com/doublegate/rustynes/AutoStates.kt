@@ -75,15 +75,15 @@ internal class CloudAnswer(val resume: AutoResume, val savePrint: String?)
 
 /**
  * Go on from a [state] that came from another device while the game was open.
- * [saveOnFile]: this device has a save to lose. [synced]: the save that both sides last had
+ * [somethingToLose]: this device has progress that it could cost. [synced]: the save that both sides last had
  * in common, if known (`resume.rs` has the rule).
  */
 internal fun resumeCloudState(
     ctrl: NesControllerInterface,
     state: ByteArray,
-    saveOnFile: Boolean,
+    somethingToLose: Boolean,
     synced: String?,
-): CloudAnswer = runCatching { ctrl.resumeCloudState(state, saveOnFile, synced) }.fold(
+): CloudAnswer = runCatching { ctrl.resumeCloudState(state, somethingToLose, synced) }.fold(
     {
         val loaded = it.outcome == ResumeOutcome.RESUMED
         CloudAnswer(if (loaded) AutoResume.LOAD else AutoResume.SKIP_OLDER, it.savePrint)
@@ -100,16 +100,21 @@ internal fun resumeCloudState(
  * from the cloud can take long. Not one that is there because the game began: most write
  * their save memory in the first second.
  */
-internal fun hasSaveToLose(savedBefore: Boolean, openForMillis: Long): Boolean =
-    savedBefore || openForMillis > 60_000
+internal fun hasSaveToLose(unsent: Boolean, openForMillis: Long): Boolean =
+    unsent || openForMillis > 60_000
 
 /**
  * Hand what the achievements of [ctrl]'s game have counted to [store]. Nothing when no game
  * is identified: what is stored stays.
  */
-internal fun keepProgress(ctrl: NesControllerInterface, store: (ByteArray) -> Unit) {
-    runCatching { ctrl.raSerializeProgress() }.getOrNull()?.takeIf { it.isNotEmpty() }
-        ?.let { blob -> runCatching { store(blob) } }
+internal fun keepProgress(
+    ctrl: NesControllerInterface,
+    onFailure: (Throwable) -> Unit = {
+        android.util.Log.w("RustyNES", "the achievements' progress was not kept", it)
+    },
+    store: (ByteArray) -> Unit,
+) {
+    runCatching { ctrl.raSerializeProgress().takeIf { it.isNotEmpty() }?.let(store) }.onFailure(onFailure)
 }
 
 /**

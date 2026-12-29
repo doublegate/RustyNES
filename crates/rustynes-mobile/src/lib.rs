@@ -1626,6 +1626,7 @@ impl NesController {
         g.netplay_desync = false;
         g.netplay_last_stalled = false;
         g.netplay_relayed = false;
+        g.netplay_port = 0;
         // Nor is the report of a match in the game before one of this game's.
         g.netplay_ended = None;
         // Drop any undrained warnings from the previous cartridge (they refer to a
@@ -1867,39 +1868,7 @@ impl NesController {
     /// hardcore `RetroAchievements` session is active (loading a state is the
     /// loosely-cheating affordance hardcore forbids; `save_state` stays allowed).
     pub fn load_state(&self, data: Vec<u8>) -> Result<(), MobileError> {
-        let mut g = self.lock();
-        // v1.8.6 — refuse a state load while a hardcore RA session is active.
-        if g.ra
-            .as_ref()
-            .is_some_and(rustynes_ra::RaSession::hardcore_blocks)
-        {
-            drop(g);
-            return Err(MobileError::HardcoreBlocked);
-        }
-        // v2.9.9 (NF-18) — nor during a movie or a netplay session.
-        if let Some(why) = timeline_refusal(&g) {
-            drop(g);
-            return Err(MobileError::SaveState {
-                reason: format!("state load refused: {why}"),
-            });
-        }
-        let disk = resume::disk_in(&g.nes);
-        with_cabinet(&mut g, |cab| cab.restore(&data))
-            .unwrap_or_else(|| g.nes.restore(&data))
-            .map_err(|e| MobileError::SaveState {
-                reason: e.to_string(),
-            })?;
-        g.disk_from_state |= resume::disk_in(&g.nes) != disk;
-        // A whole snapshot replaced whatever a contained panic left behind.
-        g.frozen = false;
-        // The restore overwrote the core's controller latch with the snapshot's
-        // state. Before v2.7.4 the host masks were re-applied here; they now
-        // live outside the lock and every frame latches them before it runs
-        // (MOB-01), so a held button survives the load with no step here.
-        // A re-latch at this point was measured redundant: removing it left
-        // every test green, because nothing emulates between the two.
-        drop(g);
-        Ok(())
+        resume::load(self, &data, &|_, _| true).map(|_| ())
     }
 
     /// v2.7.4 (frontend audit MOB-05) — whether the cartridge's header sets
@@ -4686,7 +4655,7 @@ mod tests {
     /// A minimal NROM-128 (mapper 0) image: 16 KiB PRG + 8 KiB CHR with the
     /// reset vector pointing at a tight `JMP $8000` loop, enough to boot and
     /// tick frames deterministically without any commercial ROM.
-    fn tiny_nrom() -> Vec<u8> {
+    pub fn tiny_nrom() -> Vec<u8> {
         let mut rom = vec![0u8; 16 + 16 * 1024 + 8 * 1024];
         rom[0..4].copy_from_slice(b"NES\x1a");
         rom[4] = 1; // 1 x 16 KiB PRG
@@ -6136,7 +6105,7 @@ mod tests {
     /// each a `JMP $8000` idle loop) and 8 KiB CHR-RAM. The same shape the
     /// core's snapshot bench builds; no commercial dump is needed because the
     /// NES 2.0 header alone routes the image to the cabinet.
-    fn synthetic_dual_cabinet() -> Vec<u8> {
+    pub fn synthetic_dual_cabinet() -> Vec<u8> {
         let mut rom = vec![0u8; 16 + 0x10000];
         rom[0..4].copy_from_slice(b"NES\x1a");
         rom[4] = 0x04; // 4 x 16 KiB PRG

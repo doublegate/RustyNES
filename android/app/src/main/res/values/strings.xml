@@ -172,7 +172,7 @@
     <!-- ===== Play Games / cloud saves (Workstream D+E) — DISTINCT from RetroAchievements ===== -->
     <string name="settings_play_games">Play Games</string>
     <string name="settings_cloud_saves">Cloud saves (Play Games)</string>
-    <string name="settings_cloud_saves_hint">Sync your save-states across devices via Google Play Games. Last write wins; a divergent conflict asks which copy to keep. Separate from RetroAchievements.</string>
+    <string name="settings_cloud_saves_hint">Sync your save-states across devices via Google Play Games. Where both sides have gone on, you are asked which copy to keep. Separate from RetroAchievements.</string>
     <string name="settings_play_games_signin">Sign in to Play Games</string>
     <string name="settings_play_games_signin_hint">Sign in to Google Play Games to enable cloud-synced save-states and Play achievements.</string>
 
@@ -236,6 +236,7 @@
     <string name="cheats_refused">Code not added: %1$s</string>
     <string name="cheats_not_removed">Code not removed: %1$s</string>
     <string name="notice_cloud_not_resumed">the copy from the cloud was not resumed; the game goes on with this device\'s</string>
+    <string name="notice_cloud_not_stored">the copy from the cloud runs, but could not be stored on this device; nothing is sent until the game is opened again</string>
     <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
 </resources>

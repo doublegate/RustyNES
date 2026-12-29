@@ -32,6 +32,10 @@ import com.google.android.gms.games.snapshot.SnapshotMetadataChange
  * ([snapshotName]); it is the same on every device, so the same logical save resolves
  * to the same Snapshot.
  *
+ * ## The automatic slot (v3.8.3)
+ * What may be sent, taken or replaced is decided by [CloudSync]; this class only carries it
+ * out. A [Push] names the copy it may replace, and any other is left in the cloud.
+ *
  * ## Conflict resolution
  * `open(...)` is called with `RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED`, so the common
  * case (no divergence, or one side strictly newer) resolves automatically to the most
@@ -86,40 +90,51 @@ class CloudSaveManager(
      * Push a local `.rns` slot to the cloud as its own Snapshot (one independently-
      * updatable unit). On a divergent conflict, [onConflict] is invoked with both
      * copies and resolution is deferred to the user's choice. No-op when inactive or
-     * the local slot is empty. [onDone] reports success (true) once committed.
+     * the local slot is empty. With a [push], its bytes are sent and not the slot's, and
+     * only over the copy it names. [onDone] reports what became of it.
      */
     fun pushSlot(
         sha: String,
         slot: String,
         settings: AppSettings,
+        push: Push? = null,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Sent) -> Unit = {},
     ) {
-        if (!isActive(settings)) { onDone(false); return }
-        val bytes = SaveStateStore.load(appContext, sha, slot)
-        if (bytes == null || bytes.isEmpty()) { onDone(false); return }
+        if (!isActive(settings)) { onDone(Sent.FAILED); return }
+        val bytes = push?.bytes ?: SaveStateStore.load(appContext, sha, slot)
+        if (bytes == null || bytes.isEmpty()) { onDone(Sent.FAILED); return }
         val client = pgs.snapshotsClientOrNull()
-        if (client == null) { onDone(false); return }
+        if (client == null) { onDone(Sent.FAILED); return }
         client.open(snapshotName(sha, slot), true, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
             .addOnSuccessListener { result ->
                 if (result.isConflict) {
                     surfaceConflict(sha, slot, result.conflict, onConflict)
-                    onDone(false)
+                    onDone(Sent.FAILED)
                     return@addOnSuccessListener
                 }
-                val snapshot = result.data ?: run { onDone(false); return@addOnSuccessListener }
+                val snapshot = result.data ?: run { onDone(Sent.FAILED); return@addOnSuccessListener }
+                if (push != null) {
+                    // One that cannot be read is not known to be ours either.
+                    val there = runCatching { snapshot.snapshotContents.readFully() }.getOrNull()
+                    if (there == null || !push.mayReplace(there)) {
+                        runCatching { client.discardAndClose(snapshot) }
+                        onDone(if (there == null) Sent.FAILED else Sent.REFUSED)
+                        return@addOnSuccessListener
+                    }
+                }
                 snapshot.snapshotContents.writeBytes(bytes)
                 client.commitAndClose(
                     snapshot,
                     SnapshotMetadataChange.Builder()
                         .setDescription("RustyNES save · slot $slot")
                         .build(),
-                ).addOnSuccessListener { onDone(true) }
-                    .addOnFailureListener { onDone(false) }
+                ).addOnSuccessListener { onDone(Sent.YES) }
+                    .addOnFailureListener { onDone(Sent.FAILED) }
             }
             .addOnFailureListener {
                 Log.w("RustyNES", "Cloud push failed for $sha/$slot", it)
-                onDone(false)
+                onDone(Sent.FAILED)
             }
     }
 
@@ -193,7 +208,9 @@ class CloudSaveManager(
      * Resolve a surfaced conflict by committing the user's chosen bytes (keep-local or
      * keep-cloud). The chosen bytes are written into the SDK-provided resolution
      * Snapshot and committed against the conflict id. Also writes the choice locally so
-     * the device's `.rns` matches what was kept.
+     * the device's `.rns` matches what was kept, except for the automatic slot (v3.8.3):
+     * the running game's own state is newer than the copy in the conflict, and a copy from
+     * the cloud gets there through the game ([CloudSync]).
      */
     fun resolveConflict(conflict: SaveConflict, keepLocal: Boolean, onDone: (Boolean) -> Unit = {}) {
         if (!BuildConfig.PGS_ENABLED || !pgs.isSignedIn) { onDone(false); return }
@@ -203,7 +220,9 @@ class CloudSaveManager(
         conflict.resolutionSnapshot.snapshotContents.writeBytes(chosen)
         client.resolveConflict(conflict.conflictId, conflict.resolutionSnapshot)
             .addOnSuccessListener {
-                SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
+                if (conflict.slot != SaveStateStore.AUTO_SLOT) {
+                    SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
+                }
                 onDone(true)
             }
             .addOnFailureListener { onDone(false) }

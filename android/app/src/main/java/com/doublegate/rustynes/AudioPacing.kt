@@ -77,7 +77,9 @@ class AudioPacer(
     }
 
     /** One emulated frame's period. The game sets it (`framePeriodNanos`, v3.8.3): at
-     *  the NTSC rate a silent or muted PAL game ran a fifth too fast. */
+     *  the NTSC rate a silent or muted PAL game ran a fifth too fast. Set and read on
+     *  different threads. */
+    @Volatile
     var frameNanos: Long = frameNanos
         set(value) {
             if (value > 0) field = value

@@ -62,10 +62,11 @@ class CloudSaveManager(
         sha: String,
         slot: String,
         settings: AppSettings,
+        push: Push? = null,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Sent) -> Unit = {},
     ) {
-        onDone(false)
+        onDone(Sent.FAILED)
     }
 
     fun pullSlot(

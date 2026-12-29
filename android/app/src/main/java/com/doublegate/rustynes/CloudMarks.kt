@@ -3,25 +3,23 @@ package com.doublegate.rustynes
 
 import android.content.Context
 
-/**
- * v3.8.3: which save this device and the cloud last had in common, by game, as a name that
- * the bridge gives a save (`NesController.savePrint`). SharedPreferences `cloud-saves`.
- *
- * It answers what neither the two saves nor the clocks of two devices can: whether the
- * save here has changed since. If it has not, one from the cloud is the newer.
- */
-object CloudMarks {
+/** v3.8.3: where [CloudMarks] are kept, by game: SharedPreferences `cloud-saves`. */
+internal object CloudBook {
     private fun prefs(context: Context) = context.getSharedPreferences("cloud-saves", Context.MODE_PRIVATE)
 
-    /** The save both sides last had, or null when that is not known. */
-    fun synced(context: Context, sha: String): String? = prefs(context).getString("synced.$sha", null)
-
-    /** The cloud has [print] now, and so has this device. */
-    fun setSynced(context: Context, sha: String, print: String) {
-        prefs(context).edit().putString("synced.$sha", print).apply()
+    fun marks(context: Context, sha: String): CloudMarks = prefs(context).run {
+        CloudMarks(getString("cloud.$sha", null), getString("own.$sha", null), getString("save.$sha", null))
     }
 
-    /** The save in the automatic state that is kept here, which is what a push sends. */
+    fun setMarks(context: Context, sha: String, marks: CloudMarks) {
+        prefs(context).edit()
+            .putString("cloud.$sha", marks.cloud)
+            .putString("own.$sha", marks.own)
+            .putString("save.$sha", marks.save)
+            .apply()
+    }
+
+    /** The save in the automatic state that is kept here ([KeptState.savePrint]). */
     fun kept(context: Context, sha: String): String? = prefs(context).getString("kept.$sha", null)
 
     fun setKept(context: Context, sha: String, print: String) {

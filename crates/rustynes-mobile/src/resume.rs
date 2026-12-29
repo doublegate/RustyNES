@@ -65,7 +65,7 @@ fn save_in(nes: &Nes) -> Save {
     (battery, disk_in(nes))
 }
 
-pub fn disk_in(nes: &Nes) -> Option<Vec<u8>> {
+fn disk_in(nes: &Nes) -> Option<Vec<u8>> {
     (nes.disk_side_count() != 0).then(|| nes.disk_image_bytes())
 }
 
@@ -87,48 +87,56 @@ fn print_of(save: &Save) -> String {
         })
 }
 
-/// Put `state` into the console if `may_replace` says so of the save that is there. The
-/// second value is the save in the state. A refused state leaves the console as it was.
-fn resume(
+/// Put `state` into the console if `may_replace` says so of the save that is there and the
+/// one in the state. The second value is the latter. A refused state leaves the console as
+/// it was.
+///
+/// Every state a host loads comes through here, [`NesController::load_state`] included, so
+/// that what has to follow a load does for each.
+pub fn load(
     ctrl: &NesController,
     state: &[u8],
-    may_replace: &dyn Fn(&Save) -> bool,
+    may_replace: &dyn Fn(&Save, &Save) -> bool,
 ) -> Result<(ResumeOutcome, Save), MobileError> {
     let refused = |reason: String| MobileError::SaveState { reason };
     let mut g = ctrl.lock();
+    // v1.8.6 - loading a state is what hardcore forbids.
     if hardcore_active(&g) {
         drop(g);
         return Err(MobileError::HardcoreBlocked);
     }
+    // v2.9.9 (NF-18) - nor during a movie or a netplay session.
     if let Some(why) = timeline_refusal(&g) {
         drop(g);
         return Err(refused(format!("state load refused: {why}")));
     }
-    // A cabinet's boards have no battery and no disk.
-    if let Some(loaded) = with_cabinet(&mut g, |cab| cab.restore(state)) {
-        drop(g);
-        return loaded
-            .map(|()| (ResumeOutcome::Resumed, (None, None)))
-            .map_err(|e| refused(e.to_string()));
-    }
-    let (own, before) = (save_in(&g.nes), g.nes.snapshot());
+    let restore = |g: &mut super::Inner, state: &[u8]| {
+        with_cabinet(g, |cab| cab.restore(state)).unwrap_or_else(|| g.nes.restore(state))
+    };
+    let own = save_in(&g.nes);
+    let before = with_cabinet(&mut g, |cab| cab.snapshot()).unwrap_or_else(|| g.nes.snapshot());
     // Nobody has played it since it was switched on.
     let fresh = g.power_on == Some(super::moment(&g.nes));
     // The state is only looked at by loading it. What the host has not collected of the
     // sound is in no snapshot, so it is put aside for a refusal.
     let mut sound = g.nes.drain_audio();
-    if let Err(e) = g.nes.restore(state) {
+    if let Err(e) = restore(&mut g, state) {
         g.audio_kept.append(&mut sound);
         drop(g);
         return Err(refused(e.to_string()));
     }
     let brought = save_in(&g.nes);
-    if brought == own || may_replace(&own) {
+    if may_replace(&own, &brought) {
         g.disk_from_state |= brought.1 != own.1;
+        // The whole machine is another one now: neither what stopped the last nor its
+        // sound is this one's. The snapshot's controller latch is not seen: every frame
+        // latches the buttons that are held before it runs (MOB-01).
+        g.frozen = false;
+        g.audio_kept.clear();
         drop(g);
         return Ok((ResumeOutcome::Resumed, brought));
     }
-    let back = g.nes.restore(&before).map_err(|e| refused(e.to_string()));
+    let back = restore(&mut g, &before).map_err(|e| refused(e.to_string()));
     g.audio_kept.append(&mut sound);
     if fresh {
         // The restores moved the timeline on, and it is still as it was switched on.
@@ -176,27 +184,37 @@ impl NesController {
         state: Vec<u8>,
         save_on_file: bool,
     ) -> Result<ResumeOutcome, MobileError> {
-        resume(self, &state, &|_| !save_on_file).map(|(outcome, _)| outcome)
+        load(self, &state, &|own, brought| {
+            !save_on_file || brought == own
+        })
+        .map(|(outcome, _)| outcome)
     }
 
     /// Go on from `state`, which came from another device while this game was open.
     ///
     /// Which of two different saves is the newer cannot be read off them, and the clocks
     /// of two devices do not say it. So the state's replaces this console's only where
-    /// this one's is known to be older: there was none (`save_on_file` is false), or it
-    /// is `synced`, the save that this device and the others last had in common
-    /// ([`Self::save_print`]), and only the other side has gone on since.
+    /// nothing is lost: there was none (`something_to_lose` is false), both are the same,
+    /// or this one's is `synced`, the save that this device and the others last had in
+    /// common ([`Self::save_print`]), and only the other side has gone on since.
+    ///
+    /// A game that cannot save has its state alone. Its save says nothing then, and
+    /// `something_to_lose` alone decides.
     ///
     /// # Errors
     /// As [`Self::load_state`]. The console is then as it was.
     pub fn resume_cloud_state(
         &self,
         state: Vec<u8>,
-        save_on_file: bool,
+        something_to_lose: bool,
         synced: Option<String>,
     ) -> Result<CloudResume, MobileError> {
-        let older = |own: &Save| !save_on_file || synced.as_deref() == Some(&print_of(own));
-        let (outcome, save) = resume(self, &state, &older)?;
+        let older = |own: &Save, brought: &Save| {
+            let saves = own.0.is_some() || own.1.is_some();
+            !something_to_lose
+                || saves && (brought == own || synced.as_deref() == Some(&print_of(own)))
+        };
+        let (outcome, save) = load(self, &state, &older)?;
         Ok(CloudResume {
             outcome,
             save_print: print_of(&save),
@@ -214,7 +232,10 @@ impl NesController {
 mod tests {
     use super::*;
     use crate::DEFAULT_SAMPLE_RATE;
-    use crate::tests::{battery_nrom, disk_writing_game, put_other_disk_in, synthetic_fds_disk};
+    use crate::tests::{
+        battery_nrom, disk_writing_game, put_other_disk_in, synthetic_dual_cabinet,
+        synthetic_fds_disk, tiny_nrom,
+    };
     use std::sync::Arc;
 
     const AT: usize = 0x10; // `battery_nrom` never writes $6010
@@ -375,6 +396,86 @@ mod tests {
             c.resume_auto_state(vec![1, 2, 3], true).unwrap_err();
         });
         assert_eq!(broken, undisturbed);
+    }
+
+    /// A state that is taken up starts afresh, by whichever call: a game that an internal
+    /// error had stopped runs again, and nothing is heard from before it.
+    #[test]
+    fn every_loaded_state_leaves_the_past_behind() {
+        type Load = fn(&NesController, Vec<u8>);
+        let loads: [(&str, Load); 3] = [
+            ("load_state", |c, s| c.load_state(s).unwrap()),
+            ("auto", |c, s| {
+                assert_eq!(
+                    c.resume_auto_state(s, false).unwrap(),
+                    ResumeOutcome::Resumed
+                );
+            }),
+            ("cloud", |c, s| {
+                let got = c.resume_cloud_state(s, false, None).unwrap();
+                assert_eq!(got.outcome, ResumeOutcome::Resumed);
+            }),
+        ];
+        for (name, load) in loads {
+            let (ctrl, _) = game(3);
+            let own = ctrl.auto_state().unwrap().state;
+            let other = game(4).0.auto_state().unwrap().state;
+            ctrl.set_buttons(0, 0x81).unwrap();
+            for _ in 0..5 {
+                ctrl.run_frame();
+            }
+            // A refusal keeps what was not collected yet.
+            let refused = ctrl.resume_auto_state(other, true).unwrap();
+            assert_eq!(refused, ResumeOutcome::SaveIsNewer);
+            assert_ne!(ctrl.lock().audio_kept.len(), 0, "{name}");
+            crate::panic_in_next_frame();
+            ctrl.run_frame();
+            assert!(ctrl.lock().frozen, "{name}");
+
+            load(&ctrl, own.clone());
+            assert_eq!(ctrl.drain_audio().len(), 0, "{name}: old sound");
+            assert!(!ctrl.lock().frozen, "{name}: still stopped");
+            // The buttons are what is held now, and not what was when it was taken.
+            let (fresh, _) = game(3);
+            fresh.load_state(own).unwrap();
+            fresh.set_buttons(0, 0x81).unwrap();
+            for _ in 0..3 {
+                assert!(ctrl.run_frame() == fresh.run_frame(), "{name}");
+            }
+            assert_eq!(ctrl.drain_audio(), fresh.drain_audio(), "{name}");
+        }
+    }
+
+    /// A game that cannot save has its state alone, so that one is the progress: another
+    /// device's replaces it only where the host says that there is none.
+    #[test]
+    fn a_game_without_a_save_is_asked_about_too() {
+        for rom in [tiny_nrom(), synthetic_dual_cabinet()] {
+            without_a_save(&|| NesController::new(rom.clone(), DEFAULT_SAMPLE_RATE).unwrap());
+        }
+    }
+
+    fn without_a_save(open: &dyn Fn() -> Arc<NesController>) {
+        let theirs = open();
+        theirs.step_frame();
+        let cloud = theirs.auto_state().unwrap();
+        for synced in [None, Some(cloud.save_print.clone())] {
+            let ours = open();
+            for _ in 0..5 {
+                ours.step_frame();
+            }
+            let before = ours.save_state();
+            let got = ours.resume_cloud_state(cloud.state.clone(), true, synced.clone());
+            assert_eq!(got.unwrap().outcome, ResumeOutcome::SaveIsNewer);
+            assert!(ours.save_state() == before, "left as it was");
+            let got = ours.resume_cloud_state(cloud.state.clone(), false, synced);
+            assert_eq!(got.unwrap().outcome, ResumeOutcome::Resumed);
+            assert!(ours.save_state() == cloud.state);
+            assert!(ours.resume_cloud_state(vec![1, 2], true, None).is_err());
+        }
+        // And its own is always taken up again, there being no file it could contradict.
+        let again = open().resume_auto_state(cloud.state, true).unwrap();
+        assert_eq!(again, ResumeOutcome::Resumed);
     }
 
     /// While a movie or a netplay session has the console, and after it until the
