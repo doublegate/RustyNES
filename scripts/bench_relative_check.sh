@@ -92,10 +92,9 @@
 #                             pass/fail (default BENCH_MAX_REGRESSION_PCT / 3)
 #   BENCH_MEASUREMENT_TIME    criterion measurement seconds (default 3)
 #   BENCH_RETRY               1 (default): a bench over the limit on the first
-#                             A/B makes the gate bench BOTH commits once more and
-#                             decide on that second A/B; 0: decide on the first
+#                             A/B makes the gate bench BOTH commits once more; 0: no
 #   BENCH_COPIES              how many fresh copies of each program decide on a row
-#                             that would fail (default 6; 0: none, the A/B decides)
+#                             that would fail (default 6; 0: none, the A/Bs decide)
 #   BENCH_SETS                which builds to compare (default "core shipped
 #                             frontend", see SETS below)
 #   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base is built
@@ -135,43 +134,64 @@
 # ROMs), and the two must differ. Either failing means the gate would compare a
 # commit with itself, and it exits 1 rather than report a pass.
 #
-# ## A failing row is decided by copies (v3.8.3, `T-CI-BENCH-ZEN5-PLACEMENT`)
+# ## One state per row (v3.8.3)
+#
+# A row is looked at up to three times, and each look reads one of a few things:
+#
+#   first A/B, rerun:  pass | slow (over the limit) | noisy (see above) | missing (no estimate)
+#   fresh copies:      pass | slow | unclear
+#
+# A slow reading is never the last look: after the first A/B it asks for the rerun, after the
+# rerun (or without one) for copies. The verdict of a row is this table and nothing else
+# (`verdict_of`), and the verdict of the gate is that of its worst row.
+#
+#   first               rerun   copies    verdict
+#   pass                -       -         pass
+#   noisy               -       -         no verdict
+#   pass, noisy, slow   pass    -         pass (a slow first A/B is reported)
+#   pass, noisy         noisy   -         no verdict
+#   any, one is slow            slow      fail
+#   any, one is slow            pass      pass (reported)
+#   slow                noisy   unclear   fail: the first A/B stands
+#   any other with a slow one   unclear   no verdict
+#   missing in either A/B       -         fail at once
+#
+# "One is slow" is slow then slow or noisy, pass or noisy then slow, and slow alone with
+# BENCH_RETRY=0.
+#
+# Without copies (BENCH_COPIES=0) slow, slow and slow, noisy fail; pass, slow is a pass, which
+# is reported, and noisy, slow is no verdict. A program that crashes, in any look, or a copy
+# that writes no estimate, stops the gate with an error.
+#
+# Only the sets with a slow row are run again, and the others keep their first reading.
+#
+# ### Why the rerun (v3.8.1, `T-CI-FRAMETIME-RETRY`)
+#
+# On `main` at 854497d3 (2026-12-20, documents and strings only) the gate failed
+# `nestest_fast` at +12.10 % against its 10 % limit, and the rerun of the same commit read
+# -0.47 %: one slow first A/B on a quiet-looking runner, not a regression. So there is
+# exactly ONE more A/B of both commits (base first, then head, as before). A pass on it is
+# reported, never silent: a NOTE in the log, a `::warning::` annotation and a line in the
+# step summary, naming the bench and its first delta. The price: a regression near the
+# limit that one A/B misses can pass, as it could without the rerun. A noisy rerun clears
+# nothing.
+#
+# ### Why the copies (v3.8.3, `T-CI-BENCH-ZEN5-PLACEMENT`)
 #
 # On an AMD EPYC 9V45 (Zen 5) the speed of a program belongs to the COPY of its file:
 # of 32 copies of one bench binary, byte for byte the same, 12 took 2.2 ms a frame in
 # every round and 20 took 3.2 to 5.1 (docs/performance.md). A file keeps its physical
-# pages in the page cache between processes, so the rerun below runs the same slow copy
+# pages in the page cache between processes, so the rerun runs the same slow copy
 # again and agrees with the first A/B. So a row that would fail is timed once more on
-# BENCH_COPIES new copies of each binary, in turn (the other one first each time), and
-# the copies decide. The slowest copy of each program is left out if there are four or
-# more: one copy that shared its second with something else must not hide a slow-down.
+# BENCH_COPIES new copies of each binary, in turn (the other one first each time). The
+# slowest copy of each program is left out if there are four or more: one copy that
+# shared its second with something else must not hide a slow-down. They read
 #
-#   * every copy of the head slower than every copy of the base, by more than the
-#     limit: FAIL, whatever the copies of one binary do among themselves;
-#   * else, copies of ONE binary further apart than the limit: NO VERDICT, because the
-#     same program differs from itself by more than what is being looked for;
-#   * else the medians: over the limit is a FAIL, under it a pass, which is reported.
-#
-# ## Why a failing first run is repeated once (v3.8.1, `T-CI-FRAMETIME-RETRY`)
-#
-# On `main` at 854497d3 (2026-12-20, documents and strings only) the gate
-# failed `nestest_fast` at +12.10 % against its 10 % limit, and the rerun of
-# the same commit read -0.47 %: one slow first A/B on a quiet-looking runner,
-# not a regression. A real regression is slow on every A/B, so a bench over
-# the limit now triggers exactly ONE more A/B of both commits (base first,
-# then head, as before), and a row fails the gate only when it is over the limit
-# on BOTH (v3.8.2; the header said so before, but a row that had passed the first
-# A/B and was slow on the rerun alone failed it too: with six more rows the same
-# single slow run the rerun exists for). Such a row is reported as a warning. The
-# price: a regression that one A/B misses, being near the limit, can pass, as it
-# could without the rerun. A pass on the
-# rerun is reported, never silent: a NOTE in the log, a `::warning::`
-# annotation and a line in the step summary, naming the bench and its first
-# delta. Only the sets with such a row are benched again. The rerun is not a second chance for a noisy host either: only a
-# QUIET rerun can clear a failure. A contended rerun cannot overturn the first
-# A/B, so its verdict stands, row by row, whatever the other rows did, and the gate
-# fails unless fresh copies agree that there is no difference; a missing estimate
-# fails at once, with no rerun.
+#   * slow, if every copy of the head is slower than every copy of the base by more than
+#     the limit, whatever the copies of one binary do among themselves;
+#   * else unclear, if copies of ONE binary are further apart than the limit: the same
+#     program differs from itself by more than what is being looked for;
+#   * else what the medians say.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -646,31 +666,32 @@ print(f"{outliers / len(avgs) * 100:.1f} {cv:.2f}")
 PY
 }
 
-failed=()
-missing=0
-# Compare one A/B (two saved baselines). Sets `rc` (1 = a bench failed),
-# `contended` (1 = a row was too noisy to resolve the effect; `noisy` names
-# them), `missing`
-# (1 = criterion wrote no estimate for a bench) and `failed` (each bench over
-# the limit with its delta).
-compare_ab() {
-    local suffix="$1"
-    rc=0
-    contended=0
-    noisy=()
-    missing=0
-    failed=()
+# What each look read, by the row's place in BENCH_IDS (see the table in the header), and the
+# deltas of the two A/Bs. `-` is a look that was not taken.
+FIRST=() RERUN=() FRESH=() FIRST_PCT=() RERUN_PCT=()
+READ=() PCT=()
+for (( row = 0; row < ${#BENCH_IDS[@]}; row++ )); do
+    FIRST[row]=- RERUN[row]=- FRESH[row]=- FIRST_PCT[row]="" RERUN_PCT[row]=""
+done
+
+# Read one A/B (two saved baselines) into READ and PCT, for the rows of the sets named
+# after the suffix; the others get `-`.
+read_ab() {
+    local suffix="$1" id over dwarfs
+    shift
     printf '\n%-46s %11s %11s %9s %9s %8s\n' \
         "bench" "base (ms)" "head (ms)" "delta" "outliers" "noise"
     printf '%-46s %11s %11s %9s %9s %8s\n' \
         "-----" "---------" "---------" "-----" "--------" "-----"
-    for id in "${BENCH_IDS[@]}"; do
+    for (( row = 0; row < ${#BENCH_IDS[@]}; row++ )); do
+        id="${BENCH_IDS[row]}"
+        READ[row]=- PCT[row]=""
+        [[ " $* " == *" ${id%%:*} "* ]] || continue
         base_ns="$(mean_ns "${id}" base "${suffix}")"
         head_ns="$(mean_ns "${id}" head "${suffix}")"
         if [[ "${base_ns}" == "MISSING" || "${head_ns}" == "MISSING" ]]; then
             echo "FAIL: ${id}: criterion estimates missing (base=${base_ns} head=${head_ns})"
-            rc=1
-            missing=1
+            READ[row]=missing
             continue
         fi
 
@@ -696,7 +717,6 @@ out, cv = max(bo, ho), max(bc, hc)
 print(f"{out:.1f} {cv:.2f} {1 if cv > limit else 0}")
 PY
     )"
-            if (( bench_contended )); then contended=1; noisy+=("${id}"); fi
         fi
 
         read -r base_ms head_ms delta_pct <<<"$(python3 - "$base_ns" "$head_ns" <<'PY'
@@ -708,14 +728,16 @@ PY
         printf '%-46s %11s %11s %8s%% %8s%% %7s%%\n' \
             "${id}" "${base_ms}" "${head_ms}" "${delta_pct}" "${out_pct}" "${noise_pct}"
 
+        PCT[row]="${delta_pct}%"
         over="$(python3 -c "print('1' if ${delta_pct} > ${MAX_REGRESSION_PCT} else '0')")"
-        [[ "${over}" == "1" ]] || continue
 
         # Over the limit on a QUIET host is a regression. Over the limit on a noisy
         # one is only a regression if it is too large for that noise to explain —
         # 3x the measured robust CV. Contention inflates a measurement; it does not
         # invent a 40% one.
         if (( bench_contended )); then
+            READ[row]=noisy
+            [[ "${over}" == "1" ]] || continue
             dwarfs="$(python3 -c "print('1' if ${delta_pct} > 3 * ${noise_pct} else '0')")"
             if [[ "${dwarfs}" != "1" ]]; then
                 echo "NOTE: ${id} is ${delta_pct}% slower, but the host was contended"
@@ -723,106 +745,106 @@ PY
                 echo "      within 3x that noise — not attributable to the code change."
                 continue
             fi
-            echo "FAIL: ${id} regressed ${delta_pct}% — beyond 3x the ${noise_pct}% measured"
+            echo "SLOW: ${id} regressed ${delta_pct}% — beyond 3x the ${noise_pct}% measured"
             echo "      noise, so host contention cannot account for it."
-            failed+=("${id} ${delta_pct}%")
-            rc=1
-            continue
+            READ[row]=slow
+        elif [[ "${over}" == "1" ]]; then
+            echo "SLOW: ${id} regressed ${delta_pct}% (limit ${MAX_REGRESSION_PCT}%)"
+            READ[row]=slow
+        else
+            READ[row]=pass
         fi
-        echo "FAIL: ${id} regressed ${delta_pct}% (limit ${MAX_REGRESSION_PCT}%)"
-        failed+=("${id} ${delta_pct}%")
-        rc=1
     done
     echo
 }
 
-compare_ab ""
+# The table of the header: FIRST RERUN COPIES in, one of `pass`, `fail`, `noisy` and
+# `unclear` out. The last two are both no verdict, for the host's noise and for copies that
+# differ. `trial` is a row whose last look was slow: the copies have to be asked, if they are on.
+verdict_of() {
+    case "$1 $2 $3" in
+        missing\ * | *\ missing\ *) echo fail ;;
+        "pass - -" | "pass pass -" | "noisy pass -" | "slow pass -") echo pass ;;
+        "noisy - -" | "pass noisy -" | "noisy noisy -") echo noisy ;;
+        "slow - -" | "slow slow -" | "slow noisy -" | "pass slow -" | "noisy slow -")
+            if (( COPIES )); then echo trial; return; fi
+            case "$1" in
+                slow) echo fail ;;
+                pass) echo pass ;;
+                noisy) echo noisy ;;
+            esac ;;
+        "slow - "* | *" slow "* | "slow noisy "*)
+            case "$3" in
+                slow) echo fail ;;
+                pass) echo pass ;;
+                unclear) if [[ "$2" == noisy ]]; then echo fail; else echo unclear; fi ;;
+                *) echo "bench_relative_check: no such state: $1 $2 $3" >&2; return 1 ;;
+            esac ;;
+        *) echo "bench_relative_check: no such state: $1 $2 $3" >&2; return 1 ;;
+    esac
+}
+# VERDICT, by row.
+VERDICT=()
+decide() {
+    for (( row = 0; row < ${#BENCH_IDS[@]}; row++ )); do
+        VERDICT[row]="$(verdict_of "${FIRST[row]}" "${RERUN[row]}" "${FRESH[row]}")"
+    done
+}
+# The rows whose "FIRST RERUN COPIES VERDICT" matches a pattern, with a comma between
+# them, and with the delta of the `first` or `rerun` A/B if that is asked for.
+rows() {
+    local out="" pct
+    for (( row = 0; row < ${#BENCH_IDS[@]}; row++ )); do
+        # shellcheck disable=SC2053 # a pattern
+        [[ "${FIRST[row]} ${RERUN[row]} ${FRESH[row]} ${VERDICT[row]}" == $1 ]] || continue
+        pct=""
+        [[ "${2:-}" != first ]] || pct=" ${FIRST_PCT[row]}"
+        [[ "${2:-}" != rerun ]] || pct=" ${RERUN_PCT[row]}"
+        out+="${out:+, }${BENCH_IDS[row]}${pct}"
+    done
+    echo "${out}"
+}
+# Say it in the log, as an annotation and in the step summary.
+report() {
+    echo "NOTE: $1."
+    echo "::warning title=Relative frame-time gate::$1"
+    [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: $1." >> "${GITHUB_STEP_SUMMARY}"
+}
 
-# One rerun of both commits when the first A/B failed (see the header). Only a
-# bench over the limit earns it: a missing estimate is a broken harness, not a
-# slow runner, and fails at once (Antigravity on #808). The `${arr[@]+...}`
-# forms keep `set -u` quiet on an empty array under bash 3.2 (macOS).
-retried=0
-# The rows whose first failure stands, because the rerun was too noisy to say anything.
-standing=()
-again=()
-only_now=()
-if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
-    retried=1
-    first_failed=(${failed[@]+"${failed[@]}"})
-    first_list="$(IFS=,; echo "${first_failed[*]+"${first_failed[*]}"}")"
-    first_list="${first_list//,/, }"
-    echo "==> First A/B over the limit (${first_list}); benching both commits once more."
-    echo "    A row fails only if it is over the limit on both: a real regression is."
-    # Only the sets with a row that failed: the others are judged already, and another
+read_ab "" "${RUN_SETS[@]}"
+FIRST=(${READ[@]+"${READ[@]}"})
+FIRST_PCT=(${PCT[@]+"${PCT[@]}"})
+decide
+
+# One rerun of both commits when a row was slow (see the header). A missing estimate is a
+# broken harness, not a slow runner, and fails at once (Antigravity on #808).
+slow_rows="$(rows "slow - *" first)"
+if [[ -n "${slow_rows}" && -z "$(rows "missing *")" && "${RETRY}" == "1" ]]; then
+    echo "==> First A/B over the limit (${slow_rows}); benching both commits once more."
+    # Only the sets with a slow row: the others are judged already, and another
     # look at them could only bring their noise in.
     retry_sets=()
     for bench_set in "${RUN_SETS[@]}"; do
-        [[ " ${first_failed[*]}" != *" ${bench_set}:"* ]] || retry_sets+=("${bench_set}")
+        [[ " ${slow_rows}" != *" ${bench_set}:"* ]] || retry_sets+=("${bench_set}")
     done
-    retry_ids=()
-    for id in "${BENCH_IDS[@]}"; do
-        [[ " ${retry_sets[*]} " != *" ${id%%:*} "* ]] || retry_ids+=("${id}")
-    done
-    # What was too noisy to judge in a set that is not benched again still is.
-    unjudged=()
-    for id in ${noisy[@]+"${noisy[@]}"}; do
-        [[ " ${retry_sets[*]} " == *" ${id%%:*} "* ]] || unjudged+=("${id}")
-    done
-    BENCH_IDS=("${retry_ids[@]}")
     bench_both "_retry" "${retry_sets[@]}"
-    compare_ab "_retry"
-    # Of what the rerun found too slow, only what the first A/B did too counts. A
-    # missing estimate fails whatever the rows say.
-    again=()
-    only_now=()
-    for now in ${failed[@]+"${failed[@]}"}; do
-        known=0
-        for was in ${first_failed[@]+"${first_failed[@]}"}; do
-            [[ "${was%% *}" == "${now%% *}" ]] && known=1
-        done
-        if (( known )); then again+=("${now}"); else only_now+=("${now}"); fi
-    done
-    (( ${#again[@]} || missing )) || rc=0
-    if (( ${#only_now[@]} )); then
-        note="only the rerun read $(IFS=,; echo "${only_now[*]}") over the ${MAX_REGRESSION_PCT}% limit, not the first A/B"
-        echo "NOTE: ${note//,/, }: not a failure."
-        echo "::warning title=Relative frame-time gate::${note//,/, }"
-        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note//,/, }." >> "${GITHUB_STEP_SUMMARY}"
-    fi
-    # Only the rows that failed the first A/B are on trial here, so only noise on
-    # one of them counts: a noisy ghost row must not turn a quiet, passing rerun of
-    # another into a failure (v3.8.2; Antigravity on #835).
-    for was in ${first_failed[@]+"${first_failed[@]}"}; do
-        # Over the limit in both is judged already.
-        [[ " ${again[*]+"${again[*]}"} " != *" ${was%% *} "* ]] || continue
-        for id in ${noisy[@]+"${noisy[@]}"}; do
-            [[ "${was}" != "${id} "* ]] || standing+=("${was}")
-        done
-    done
-    if (( ${#unjudged[@]} )); then
-        contended=1
-        noisy+=("${unjudged[@]}")
-    fi
-    # A contended rerun is not a pass, and it does not overturn the first A/B
-    # either: only a quiet rerun can clear a failure, so the first verdict
-    # stands and the gate fails (Antigravity on #808, rounds 1 and 5).
-    if (( ${#standing[@]} )); then
-        note="the first A/B read $(IFS=,; echo "${standing[*]}") over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
-        echo "FAIL: ${note//,/, }."
-        rc=1
-    elif (( rc == 0 )); then
-        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed there"
-        echo "NOTE: ${note}."
-        echo "::warning title=Relative frame-time gate::${note} (one slow run, not a regression)"
-        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
-        fi
-    fi
+    read_ab "_retry" "${retry_sets[@]}"
+    RERUN=("${READ[@]}")
+    RERUN_PCT=("${PCT[@]}")
+    decide
+    over="over the ${MAX_REGRESSION_PCT}% limit"
+    said="$(rows "slow pass *" first)"
+    [[ -z "${said}" ]] || report "the first A/B read ${said} ${over}; the rerun of both commits passed there (one slow run, not a regression)"
+    said="$(rows "slow noisy *" first)"
+    [[ -z "${said}" ]] || report "the first A/B read ${said} ${over}; the rerun of both commits was too noisy to decide, so the first A/B stands unless fresh copies clear it"
+    said="$(rows "pass slow *" rerun)"
+    [[ -z "${said}" ]] || report "only the rerun read ${said} ${over}, not the first A/B"
+    said="$(rows "noisy slow *" rerun)"
+    [[ -z "${said}" ]] || report "the rerun read ${said} ${over}, and the first A/B was too noisy there"
 fi
 
 # Time one row ("SET:criterion id") on fresh copies of both binaries, and print
-# `fail`, `pass` or `unclear` and the figures (see the header).
+# `slow`, `pass` or `unclear` and the figures (see the header).
 judge_by_copies() {
     # It runs in a command substitution, and there bash switches this off: a copy that
     # fails would be passed over.
@@ -874,11 +896,11 @@ def apart(xs):
 
 pct = (statistics.median(head) / statistics.median(base) - 1) * 100
 if (min(head) / max(base) - 1) * 100 > limit:
-    verdict = "fail"
+    verdict = "slow"
 elif max(apart(base), apart(head)) > limit:
     verdict = "unclear"
 else:
-    verdict = "fail" if pct > limit else "pass"
+    verdict = "slow" if pct > limit else "pass"
 print(
     f"{verdict} {timed} fresh copies of each: {pct:+.2f}%; copies of the base are up to "
     f"{apart(base):.1f}% apart, of the head {apart(head):.1f}%"
@@ -886,59 +908,38 @@ print(
 PY
 }
 
-unclear=()
-if (( rc != 0 && ! missing && COPIES )); then
-    # What failed: both A/Bs, or the first one where the rerun decided nothing.
-    on_trial=(${failed[@]+"${failed[@]}"})
-    if (( retried )); then
-        on_trial=(${again[@]+"${again[@]}"} ${standing[@]+"${standing[@]}"})
-    fi
+if [[ -n "$(rows "* trial")" && -z "$(rows "*missing*")" ]]; then
     echo "==> Over the limit; timing ${COPIES} fresh copies of each program"
-    rc=0
-    for row in "${on_trial[@]}"; do
-        id="${row%% *}"
+    for (( at = 0; at < ${#BENCH_IDS[@]}; at++ )); do
+        [[ "${VERDICT[at]}" == trial ]] || continue
         # Not in a condition: a copy that writes no result has to stop the script.
-        verdict="$(judge_by_copies "${id}")"
-        note="${id}: ${verdict#* }"
-        case "${verdict%% *}" in
-            fail) echo "FAIL: ${note}"; rc=1 ;;
-            # After a rerun that was too noisy, copies that disagree are more of the same
-            # noise, and the first, quiet A/B stands.
-            unclear)
-                if [[ " ${standing[*]+"${standing[*]}"} " == *" ${id} "* ]]; then
-                    echo "FAIL: ${note}; the first A/B stands"
-                    rc=1
-                else
-                    echo "NO VERDICT: ${note}"
-                    unclear+=("${id}")
-                fi ;;
-            pass)
-                echo "NOTE: ${note}: not the change, but the copy that was timed."
-                echo "::warning title=Relative frame-time gate::${note}"
-                [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}" ;;
-            *) echo "bench_relative_check: no verdict from the copies: ${verdict}" >&2; exit 1 ;;
+        copies="$(judge_by_copies "${BENCH_IDS[at]}")"
+        FRESH[at]="${copies%% *}"
+        VERDICT[at]="$(verdict_of "${FIRST[at]}" "${RERUN[at]}" "${FRESH[at]}")"
+        note="${BENCH_IDS[at]}: ${copies#* }"
+        case "${VERDICT[at]} ${FRESH[at]}" in
+            fail\ unclear) echo "FAIL: ${note}; the first A/B stands" ;;
+            fail\ *) echo "FAIL: ${note}" ;;
+            unclear\ *) echo "NO VERDICT: ${note}" ;;
+            pass\ *) report "${note}: not the change, but the copy that was timed" ;;
         esac
     done
-    if (( rc == 0 && ${#unclear[@]} )); then
-        note="NO VERDICT on ${unclear[*]}: copies of one program differ by more than ${MAX_REGRESSION_PCT}% on this machine"
-        echo "==> Relative frame-time gate: ${note}."
-        echo "    Neither a pass nor a failure. Run it again on another machine, or count"
-        echo "    the instructions of both builds (docs/performance.md)."
-        echo "::warning title=Relative frame-time gate::${note}"
-        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
-        exit 0
-    fi
 fi
 
-if (( rc != 0 )); then
+# The verdict of the gate: the worst of its rows.
+failed="$(rows "* fail")"
+unclear="$(rows "* unclear")"
+too_noisy="$(rows "* noisy")"
+if [[ -n "${failed}" || -n "$(rows "*missing*")" ]]; then
+    echo "FAIL: ${failed}"
     # Said in a variable, not a substitution inside the heredoc.
     detail=""
-    if (( retried && missing )); then
+    if [[ -n "$(rows "* missing *")" ]]; then
         detail="; on the rerun, criterion estimates were missing"
-    elif (( ${#standing[@]} && ! ${#again[@]} )); then
-        detail=", and the rerun of both commits was too noisy to overturn it"
-    elif (( retried )); then
+    elif [[ -n "$(rows "slow slow * fail")" ]]; then
         detail=", and the rerun of both commits failed too"
+    elif [[ -n "$(rows "slow noisy * fail")" ]]; then
+        detail=", and the rerun of both commits was too noisy to overturn it"
     fi
     cat <<EOF
 ==> Relative frame-time gate FAILED.
@@ -962,14 +963,22 @@ EOF
     exit 1
 fi
 
-if (( contended )); then
+if [[ -n "${unclear}" ]]; then
+    note="NO VERDICT on ${unclear}: copies of one program differ by more than ${MAX_REGRESSION_PCT}% on this machine"
+    [[ -z "${too_noisy}" ]] || note+="; nor on ${too_noisy}: too noisy"
+    report "${note}"
+    echo "    Neither a pass nor a failure. Run it again on another machine, or count"
+    echo "    the instructions of both builds (docs/performance.md)."
+    exit 0
+fi
+
+if [[ -n "${too_noisy}" ]]; then
     others="No row regressed; the rows not named here are a pass."
-    if (( ${#only_now[@]} )); then
-        others="The rows not named here are a pass, but for ${only_now[*]} on the rerun alone (above)."
-    fi
+    once="$(rows "pass slow - pass" rerun)"
+    [[ -z "${once}" ]] || others="The rows not named here are a pass, but for ${once} on the rerun alone (above)."
     cat <<EOF
 ==> Relative frame-time gate: NO VERDICT (host too noisy to resolve the effect)
-    on ${noisy[*]}.
+    on ${too_noisy}.
     ${others}
 
 Measured sample spread exceeded ${MAX_NOISE_CV_PCT}% robust CV, so the noise band

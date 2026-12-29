@@ -103,12 +103,32 @@ for id in ${ids}; do
     [[ "${name}" != *_copy* ]] || row="${STUB_ROW_COPY:-${row}}"
     ns="${slow}"
     [[ "${id}" =~ ${row} ]] || ns=4000000
+    # STUB_NESTEST and STUB_FLOWING, "FIRST RERUN COPIES": what each look at that row reads, one
+    # of pass, slow, noisy, missing, unclear (copies alone) and crash.
+    says=""
+    case "${id}" in
+        *nestest_fast) says="${STUB_NESTEST:-}" ;;
+        *flowing_palette_fast) says="${STUB_FLOWING:-}" ;;
+    esac
+    if [[ -n "${says}" ]]; then
+        read -r says_first says_rerun says_copies <<<"${says}"
+        says="${says_first}"
+        [[ "${name}" != *_retry ]] || says="${says_rerun}"
+        [[ "${name}" != *_copy* ]] || says="${says_copies}"
+        case "${says} ${name}" in
+            slow\ relgate_head_*) ns=5000000 ;;
+            missing\ *) ns=MISSING ;;
+            "unclear "relgate_base_*_copy1) ns=2200000 ;;
+            crash\ relgate_head_*) echo "stub: the bench crashed" >&2; exit 134 ;;
+            *) ns=4000000 ;;
+        esac
+    fi
     d="${CRITERION_HOME}/${id}/${name}"
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
     # STUB_FIRST_NOISY=REGEX: those rows are noisy on the first A/B.
-    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
+    if [[ "${says}" == noisy ]] || [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
             && "${id}" =~ ${STUB_NOISY_ROW:-.} ]] \
         || [[ "${name}" != *_retry && "${id}" =~ ${STUB_FIRST_NOISY:-^$} ]]; then
         # Ten one-iteration samples spread +-30 % around the mean: a robust
@@ -234,7 +254,7 @@ check failing_benches_are_comma_separated 0 4500000 4000000 4 \
 STUB_COPIES="4000000 4040000 4000000 4040000" check a_slow_copy_is_not_the_change 0 5000000 5000000 12 \
     "not the change, but the copy that was timed"
 STUB_COPIES="2200000 4000000 4000000 2200000" check copies_that_differ_give_no_verdict 0 5000000 5000000 12 \
-    "NO VERDICT on core:nes_run_frame_nestest_fast core:nes_run_frame_flowing_palette_fast" 1 0 "gate passed"
+    "NO VERDICT on core:nes_run_frame_nestest_fast, core:nes_run_frame_flowing_palette_fast" 1 0 "gate passed"
 STUB_COPIES="2200000 4000000 4500000 9000000" check a_slowdown_beyond_every_copy_fails 1 5000000 5000000 12 \
     "Relative frame-time gate FAILED"
 STUB_COPIES="4000000 4100000 4500000 4600000" check copies_that_agree_on_a_slowdown_fail 1 5000000 5000000 12 \
@@ -244,14 +264,6 @@ STUB_COPIES="4000000 4000000 4000000 MISSING" check a_copy_without_a_result_fail
 # The first A/B was quiet and the rerun was not. Copies that disagree are the same noise.
 STUB_COPIES="2200000 4000000 4000000 2200000" check noisy_copies_do_not_clear_a_quiet_failure 1 4500000 4500000 12 \
     "the first A/B stands" 1 1 "NO VERDICT on"
-# One row fails both A/Bs and its copies clear it; the other failed the first one and was too
-# noisy on the rerun. That failure stands: another row's good end does not settle it.
-STUB_NOISY_ROW=flowing STUB_ROW_RETRY=nestest STUB_COPIES="2200000 4000000 4000000 2200000" \
-    check a_noisy_row_is_not_cleared_by_another 1 5000000 5000000 12 \
-    "FAIL: core:nes_run_frame_flowing_palette_fast" 1 1 "NO VERDICT on"
-STUB_NOISY_ROW=flowing STUB_ROW_RETRY=nestest STUB_COPIES="4000000 4000000 4000000 4000000" \
-    check a_noisy_row_is_cleared_by_its_own_copies 0 5000000 5000000 12 \
-    "core:nes_run_frame_flowing_palette_fast: 2 fresh copies" 1 1 "Relative frame-time gate FAILED"
 # One copy of the base shared its second with something else; the head is 20 % slower.
 BENCH_COPIES=5 STUB_COPIES="4000000 4000000 5000000 4000000 4000000 4800000 4800000 4800000 4800000 4800000" \
     check one_disturbed_copy_does_not_hide_a_slowdown 1 5000000 5000000 24 \
@@ -264,6 +276,64 @@ if [[ "$(grep -o 'relgate_[a-z]*_core_copy[12]' "${scratch}/a_slow_copy_is_not_t
 else
     echo "FAIL the_copies_take_turns_in_going_first"; fail=$((fail + 1))
 fi
+# The table in the header of the script, every line of it: what each look reads, and the verdict
+# of the row. The other row passes; where the first look at this one is not slow, it is the one
+# that asks for the rerun, and the rerun clears it.
+table_case() { # FIRST RERUN COPIES VERDICT [the other row, "FIRST RERUN COPIES"]
+    local want_rc=0 text runs=2 other="${5:-pass - -}" retry=1
+    if [[ "$2" != - ]]; then
+        runs=4
+        [[ "$1" == slow || -n "${5:-}" ]] || other="slow pass -"
+    elif [[ "$1" == slow ]]; then
+        retry=0
+    fi
+    [[ "$3" == - ]] || runs=$(( runs + 2 * BENCH_COPIES ))
+    [[ -z "${5:-}" || "$5" == *" -" ]] || runs=$(( runs + 2 * BENCH_COPIES ))
+    case "$4" in
+        pass) text="Relative frame-time gate passed" ;;
+        fail) want_rc=1 text="Relative frame-time gate FAILED" ;;
+        noisy) text="NO VERDICT (host too noisy to resolve the effect)" ;;
+        unclear) text="NO VERDICT on core:nes_run_frame_nestest_fast" ;;
+        missing) want_rc=1 text="criterion estimates missing" ;;
+        crash) want_rc=134 text="stub: the bench crashed"; [[ "$3" == - ]] || runs=6 ;;
+    esac
+    STUB_NESTEST="$1 $2 $3" STUB_FLOWING="${other}" \
+        check "table_$1_$2_$3_copies_${BENCH_COPIES}_with_${other// /_}" "${want_rc}" 0 0 "${runs}" "${text}" "${retry}"
+}
+table_case pass  -     - pass
+table_case noisy -     - noisy
+table_case slow  pass  - pass
+table_case pass  pass  - pass
+table_case noisy pass  - pass
+table_case pass  noisy - noisy
+table_case noisy noisy - noisy
+for seen in "slow -" "slow slow" "slow noisy" "pass slow" "noisy slow"; do
+    # shellcheck disable=SC2086 # two words
+    {
+        table_case ${seen} slow fail
+        table_case ${seen} pass pass
+        case "${seen}" in
+            "slow noisy") table_case ${seen} unclear fail ;;
+            *) table_case ${seen} unclear unclear ;;
+        esac
+        case "${seen}" in
+            slow*) BENCH_COPIES=0 table_case ${seen} - fail ;;
+            pass*) BENCH_COPIES=0 table_case ${seen} - pass ;;
+            noisy*) BENCH_COPIES=0 table_case ${seen} - noisy ;;
+        esac
+    }
+done
+table_case missing -       - missing
+for first in slow pass noisy; do table_case "${first}" missing - missing; done
+table_case crash   -       - crash
+table_case slow    crash   - crash
+table_case slow    slow    crash crash
+# The gate has the verdict of its worst row, whichever comes first.
+table_case slow slow  pass    fail    "pass slow slow"
+table_case pass slow  slow    fail    "slow slow pass"
+table_case slow slow  unclear fail    "slow noisy unclear"
+table_case slow slow  unclear unclear "slow slow pass"
+table_case slow noisy pass    pass    "slow slow pass"
 # A copy that fails after it wrote its result is no result.
 STUB_COPIES="4000000 4000000 4000000 4000000" STUB_COPY_CRASH=relgate_head_core_copy2 \
     check a_copy_that_crashes_fails 134 5000000 5000000 7 "stub: a copy crashed" 1 0 "gate passed"
@@ -493,8 +563,8 @@ sets_case() {
     fi
 }
 all="rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;rustynes-frontend frame_turn full;"
-sets_case only_the_shipped_build_is_slow HEAD~1 shipped 1 "FAIL: shipped:nes_run_frame_nestest_fast regressed +25.00%" "${all}"
-sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "FAIL: frontend:frontend/turn_race regressed +25.00%" "${all}"
+sets_case only_the_shipped_build_is_slow HEAD~1 shipped 1 "SLOW: shipped:nes_run_frame_nestest_fast regressed +25.00%" "${all}"
+sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "SLOW: frontend:frontend/turn_race regressed +25.00%" "${all}"
 sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
 # A base from before the frontend had the bench: said, and the rest compared.
 sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
@@ -592,7 +662,7 @@ other_row_case slow_on_the_rerun_alone_is_no_failure flowing 0 \
 other_row_case slow_on_both_fails nestest 1 "and the rerun of both commits failed too"
 # With a third row too noisy there is no verdict, and it does not call the row that was
 # slow on the rerun a pass.
-other_row_case no_verdict_names_what_was_slow_once turn_race 0 \
+BENCH_COPIES=0 other_row_case no_verdict_names_what_was_slow_once turn_race 0 \
     "are a pass, but for frontend:frontend/turn_race +25.00% on the rerun alone" \
     frontend turn_plain ghost_block
 # A frontend row too noisy on the first A/B, and a core row that the rerun clears: the
