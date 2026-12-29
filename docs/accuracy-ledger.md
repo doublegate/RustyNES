@@ -649,15 +649,34 @@ FDS-Mirroring-Test now passes all three lines (it passed one).
 `fds_mirroring_test_with_real_bios` and `fds_4023_test_with_real_bios` assert the
 screens.
 
-**Open: `$4083.7` and the envelopes.** The wiki gives three answers on one page:
-the register table says the bit makes the envelopes "run 4x faster", the text
-above it asks "which ones?", and the same section says "The envelopes are not
-ticked while the waveform is halted", under a note asking whether to remove that.
-The 4x comes from loopy's 2019 measurements, the halt from rainwarrior's of 2013,
-and the editor who last touched the section (revision 23770) says it "leaves more
-unanswered questions". No test ROM reaches it. Games set this bit for rests, so a
-wrong choice would be heard widely; the model keeps the halt. A recording of
-`$4090` and `$4092` with the bit set, on hardware, would settle it.
+**`$4083.7` and the envelopes: changed in v3.8.3, `BestEffort`.** The *FDS audio* page
+contradicts itself: the register table says the bit makes "envelopes run 4x faster", the
+text above it asks "which ones?", and the same section keeps "The envelopes are not ticked
+while the waveform is halted", under a note asking whether to remove that.
+
+The two are not equal evidence. The first is loopy's (forum thread 10233, 22 January 2019),
+who read the chip's test registers and used an oscilloscope: "When 4083.7=1, envelopes run
+4x faster (envelopes are NOT disabled). 4083.7 also stops the mod table accumulator." The
+second is rainwarrior's of July 2013, from recordings and hedged: "Volume envelopes seem to
+be disabled when $4083 bit 7 is set". He answered the later post without disputing it. No
+later measurement was found: TakuikaNinja's test programs leave the bit alone, and no
+published trace of the die covers the sound unit.
+
+So both envelopes run on, at a quarter of their period, and the modulation accumulator
+stops. Bit 6 and a master speed of 0 stop the envelopes all the same.
+
+- **No recording of ours confirms it.** One of `$4090` and `$4092` with the bit set would.
+- What is not said: how a period under way changes its speed. Here its remaining part runs
+  four times as fast.
+- Not built: "I'm guessing there's a 4-bit free running counter, held in reset by 4083.7
+  (haven't fully analyzed this yet)", which would move the first tick after a rest by up to
+  16 cycles.
+
+Games set the bit for rests, so it is heard. Over the 24 staged disk images, a minute each
+with button presses, five change their sound and none its picture. Four of them keep their
+level within 1 dB in every tenth of a second; three of those by less than 0.0001 RMS.
+`9a523757` differs most: 0.0123 RMS beside 0.0219, from 11 to 15 seconds in, mostly another
+phase and depth of the same notes, and 1 dB louder in three tenths of 89.
 
 ### The Namco 163's `$5800` bit 7, read (v3.8.3)
 

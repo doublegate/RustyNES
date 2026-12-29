@@ -940,8 +940,9 @@ pub(crate) struct FdsAudio {
     // --- Frequency ($4082/$4083) ---
     /// 12-bit wave (carrier) pitch.
     wave_pitch: u16,
-    /// $4083 bit 7 — disable channel: halts the wave unit + resets its
-    /// accumulator (output holds the `$4040` value).
+    /// $4083 bit 7: holds the wave accumulator at 0 (the output is the
+    /// `$4040` value), stops the mod accumulator, and runs both envelopes four
+    /// times as fast ([`Self::clock_envelopes`]).
     wave_halt: bool,
     /// $4083 bit 6 — disable volume + mod envelopes (envelopes do not tick).
     env_halt: bool,
@@ -1221,9 +1222,8 @@ impl FdsAudio {
 
     /// CPU clocks between volume-envelope ticks: `c = 8 * (e + 1) * (m + 1)`
     /// where `e` is the volume envelope speed and `m` the master multiplier
-    /// (`$408A`). Halved (4x faster) when `$4083` bit 7 is set — wait, that is
-    /// the wave-halt path; per the wiki the 4x speed-up is governed by the same
-    /// bit. We keep envelopes at the base rate here (see [`Self::clock_env`]).
+    /// (`$408A`). A quarter of it while `$4083` bit 7 is set, which
+    /// [`Self::clock_envelopes`] sees to.
     fn vol_env_period(&self) -> u32 {
         8 * (u32::from(self.vol_env_speed) + 1) * (u32::from(self.env_speed_mult) + 1)
     }
@@ -1284,12 +1284,13 @@ impl FdsAudio {
     /// Advance the modulation unit by one CPU cycle. On the unit's `tick`,
     /// every 16 cycles, the mod pitch goes into the accumulator. A carry out of
     /// bit 11 steps the table and applies the next entry, and `$4087.6` forces
-    /// that carry: "Force a carry out from bit 11 of mod accumulator. Step every
+    /// that carry, and `$4083.7` stops the accumulator (loopy, as below):
+    /// "Force a carry out from bit 11 of mod accumulator. Step every
     /// clock." Loopy, whose measurements the page follows, calls the 16-cycle
     /// tick "every 16 M2 clocks" in the same post, so a clock is one CPU cycle.
     #[cfg(feature = "mapper-audio")]
     fn clock_mod(&mut self, tick: bool) {
-        if self.mod_halt {
+        if self.mod_halt || self.wave_halt {
             return;
         }
         let pitch = if tick { u32::from(self.mod_pitch) } else { 0 };
@@ -1324,19 +1325,25 @@ impl FdsAudio {
         }
     }
 
-    /// Advance a single envelope (volume or mod) by one CPU cycle. Returns the
-    /// updated `(timer, gain)`. The envelope ticks when its timer reaches 0,
-    /// then reloads. Disabled envelopes (mode bit set) or a zero master speed
+    /// Advance a single envelope (volume or mod) by `steps` CPU cycles of its
+    /// period. The envelope ticks when its timer reaches 0, then reloads. Disabled envelopes (mode bit set) or a zero master speed
     /// hold the gain.
     #[cfg(feature = "mapper-audio")]
-    fn clock_one_env(timer: &mut u32, gain: &mut u8, disabled: bool, increase: bool, period: u32) {
+    fn clock_one_env(
+        timer: &mut u32,
+        gain: &mut u8,
+        disabled: bool,
+        increase: bool,
+        period: u32,
+        steps: u32,
+    ) {
         if disabled || period == 0 {
             return;
         }
         if *timer == 0 {
             *timer = period;
         }
-        *timer -= 1;
+        *timer = timer.saturating_sub(steps);
         if *timer == 0 {
             *timer = period;
             if increase {
@@ -1350,13 +1357,21 @@ impl FdsAudio {
     }
 
     /// Tick the volume + mod envelopes for one CPU cycle.
+    ///
+    /// "When 4083.7=1, envelopes run 4x faster (envelopes are NOT disabled)" (loopy,
+    /// NESdev forum thread 10233, 22 January 2019, measured with the test registers and
+    /// an oscilloscope). **`BestEffort`**: the *FDS audio* page has both this and the
+    /// older "not ticked while the waveform is halted" (rainwarrior, 2013, by ear), and
+    /// no recording of ours decides (`docs/accuracy-ledger.md`). How a period under way
+    /// changes its speed is not said; here its remaining part runs four times as fast.
     #[cfg(feature = "mapper-audio")]
     fn clock_envelopes(&mut self) {
-        // Envelopes are halted while the waveform is halted or via $4083 bit 6,
-        // and disabled when the master envelope speed ($408A) is 0.
-        if self.env_halt || self.wave_halt || self.env_speed_mult == 0 {
+        // Halted via $4083 bit 6, and disabled when the master envelope speed
+        // ($408A) is 0.
+        if self.env_halt || self.env_speed_mult == 0 {
             return;
         }
+        let steps = if self.wave_halt { 4 } else { 1 };
         let vol_period = self.vol_env_period();
         Self::clock_one_env(
             &mut self.vol_timer,
@@ -1364,6 +1379,7 @@ impl FdsAudio {
             self.vol_env_disabled,
             self.vol_env_increase,
             vol_period,
+            steps,
         );
         let mod_period = self.mod_env_period();
         Self::clock_one_env(
@@ -1372,6 +1388,7 @@ impl FdsAudio {
             self.mod_env_disabled,
             self.mod_env_increase,
             mod_period,
+            steps,
         );
     }
 
@@ -6163,6 +6180,68 @@ mod tests {
         fds.cpu_write(0x4087, 0x00);
         run_cycles(&mut fds, 5 * 16);
         assert_eq!(fds.audio.mod_acc & 0x0FFF, 5 * 0x21);
+    }
+
+    /// `$4083.7`: "envelopes run 4x faster (envelopes are NOT disabled). 4083.7 also
+    /// stops the mod table accumulator" (loopy, on hardware).
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn the_wave_halt_runs_both_envelopes_four_times_as_fast() {
+        // Speed 1 and master speed 1: a tick every 8 * 2 * 2 = 32 cycles.
+        for (gain, direction, start, step) in
+            [(0x4090, 0x40u8, 0x40u8, 1i16), (0x4092, 0x00, 0x60, -1)]
+        {
+            let write = gain - 0x10 + if gain == 0x4092 { 2 } else { 0 };
+            let mut fds = make_device(1);
+            enable_sound_io(&mut fds);
+            fds.cpu_write(0x408A, 0x01);
+            let gain_after = |fds: &mut Fds, control: u8, cycles: u32| {
+                fds.cpu_write(write, 0x80 | (start & 0x3F));
+                fds.cpu_write(0x4083, control);
+                fds.cpu_write(write, direction | 0x01);
+                run_cycles(fds, cycles);
+                (i16::from(fds.cpu_read(gain)) - i16::from(start)) * step
+            };
+            assert_eq!(gain_after(&mut fds, 0x00, 31), 0, "{gain:04X}");
+            assert_eq!(gain_after(&mut fds, 0x00, 128), 4, "{gain:04X}");
+            assert_eq!(gain_after(&mut fds, 0x80, 7), 0, "{gain:04X} halted");
+            assert_eq!(gain_after(&mut fds, 0x80, 8), 1, "{gain:04X} halted");
+            assert_eq!(gain_after(&mut fds, 0x80, 128), 16, "{gain:04X} halted");
+            // Bit 6 stops them all the same, and so does a master speed of 0.
+            assert_eq!(gain_after(&mut fds, 0xC0, 128), 0, "{gain:04X} bit 6");
+            fds.cpu_write(0x408A, 0x00);
+            assert_eq!(gain_after(&mut fds, 0x80, 128), 0, "{gain:04X} $408A");
+            // Half a period at the usual speed leaves the other half: 16 cycles, or 4.
+            fds.cpu_write(0x408A, 0x01);
+            assert_eq!(gain_after(&mut fds, 0x00, 16), 0);
+            fds.cpu_write(0x4083, 0x80);
+            run_cycles(&mut fds, 3);
+            assert_eq!(fds.cpu_read(gain), start, "{gain:04X}");
+            run_cycles(&mut fds, 1);
+            assert_ne!(fds.cpu_read(gain), start, "{gain:04X}");
+        }
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn the_wave_halt_stops_the_mod_accumulator() {
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        fds.cpu_write(0x4087, 0x80);
+        for _ in 0..32 {
+            fds.cpu_write(0x4088, 0x01); // every entry: +1
+        }
+        fds.cpu_write(0x4086, 0x21);
+        for forced in [0x00, 0x40] {
+            fds.cpu_write(0x4087, forced);
+            fds.cpu_write(0x4083, 0x80);
+            let before = (fds.audio.mod_acc, fds.cpu_read(0x4097));
+            run_cycles(&mut fds, 64);
+            assert_eq!((fds.audio.mod_acc, fds.cpu_read(0x4097)), before);
+            fds.cpu_write(0x4083, 0x00);
+            run_cycles(&mut fds, 64);
+            assert_ne!(fds.audio.mod_acc, before.0, "{forced:02X}");
+        }
     }
 
     #[cfg(feature = "mapper-audio")]
