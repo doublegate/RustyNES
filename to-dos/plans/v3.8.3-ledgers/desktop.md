@@ -78,6 +78,6 @@ console moves in any row.
 | `AG-UN-12`: the TAStudio cell callbacks are never asked (`T-LUA-TAS-CELLS`) | real | They are, between two passes |
 | `T-NETPLAY-PING` | done for the desktop | Measured by the sealed UDP transports, without a new protocol number. Open: Android and iOS, where the bridge still returns no `ping_ms` during a match (`Transport::round_trip` has it) |
 | `T-RACE-BENCH-FOLLOWUPS`, `T-GFX-SHADER-COUNT` | done | |
-| `T-FRONTEND-REVIEW-834` | in part | Open: the maintainer scripts with fixed names under `/tmp`. The arithmetic on an HD pack's coordinates is with the core's HD work |
+| `T-FRONTEND-REVIEW-834` | done | The frame dumps of the test harness still go to a fixed folder under `/tmp`. The arithmetic on an HD pack's coordinates is with the core's HD work |
 | `T-FINDER-FOLLOWUPS` | in part | Open: a camera shift over the seam (needs a recording that shows it), a witness with nothing in common, `Follower::step`'s allocation (needs a measurement) |
 | `T-MARK-FOLLOWUPS` | in part | Open: what changes which answer is found (the order in `Solver::held`, the reasons of `first_to_race`), which needs the recordings measured again, and the tidying from #840 |

@@ -20,7 +20,7 @@
 #     self-relaunching `until` loop. One bless at a time, full stop.
 #
 # Usage:
-#   scripts/coverage/bless.sh [log-path]          # default log: /tmp/RustyNES/bless.log
+#   scripts/coverage/bless.sh [log-path]          # default log: target/bless.log
 # Then, after reviewing the dumped PNGs:
 #   cargo insta accept
 #   python3 scripts/coverage/coverage.py categorize
@@ -29,7 +29,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
-LOG="${1:-/tmp/RustyNES/bless.log}"
+LOG="${1:-$REPO/target/bless.log}"
 LOCK="$REPO/target/.coverage-bless.lock"
 DUMP="/tmp/rustynes-baseline-screenshots/external"
 SNAP_DIR="crates/rustynes-test-harness/tests/snapshots"

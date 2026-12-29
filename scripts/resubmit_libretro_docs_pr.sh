@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# The clone of libretro/docs with the branch in it.
+DOCS=$(realpath "${1:?usage: resubmit_libretro_docs_pr.sh <clone of libretro/docs>}")
+
 echo "======================================================"
 echo " Resubmitting Pull Request to libretro/docs           "
 echo "======================================================"
@@ -9,7 +12,7 @@ echo ""
 echo "Closing original PR #1154 on libretro/docs..."
 gh pr close 1154 --repo libretro/docs || echo "(PR might already be closed, continuing...)"
 
-cd /tmp/docs
+cd "$DOCS"
 
 # Wait a second for github's backend to process
 sleep 2

@@ -226,10 +226,16 @@ impl App {
         self.quit_asked = true;
     }
 
-    /// From `about_to_wait`: whether the program ends now.
+    /// From `about_to_wait`: whether the program ends now. If so it has been shut down, with
+    /// the game held since its save was written: a frame in between could write into a save
+    /// that then fails, with nobody left to ask.
     pub(super) fn about_to_quit(&mut self) -> bool {
-        if std::mem::take(&mut self.quit_asked) && self.may_leave(&Leave::Quit) {
-            self.should_exit = true;
+        if std::mem::take(&mut self.quit_asked) {
+            let _still = self.hold_game();
+            if self.may_leave(&Leave::Quit) {
+                self.should_exit = true;
+                self.shut_down();
+            }
         }
         self.should_exit
     }
@@ -376,8 +382,9 @@ impl App {
         // A race finished since the last redraw is still kept.
         self.race_collect_result();
         self.race_keep_waiting(true);
-        // Set here only by a quit the player has let something go for.
-        if self.let_go.is_none() {
+        // Only a quit that came about was asked about everything there is. A loop that ends
+        // while one waits for an encode was not: the game went on behind that.
+        if !self.should_exit || self.let_go.is_none() {
             self.recover_unsaved();
         }
         #[cfg(feature = "av-record")]
@@ -424,7 +431,7 @@ impl App {
             Err(e) => eprintln!("rustynes: unsaved work lost, {}: {e}", path.display()),
         };
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            say(&dir, Err(e.to_string()));
+            return say(&dir, Err(e.to_string()));
         }
         let movies = movies.iter().map(|m| (m.serialize(), "rnm"));
         let files = movies.chain(project.map(|bytes| (bytes, "rnmproj")));

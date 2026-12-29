@@ -14778,7 +14778,6 @@ impl ApplicationHandler<AppEvent> for App {
         self.run_after_ui();
         #[cfg(not(target_arch = "wasm32"))]
         if self.about_to_quit() {
-            self.shut_down();
             event_loop.exit();
             return;
         }
