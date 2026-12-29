@@ -247,6 +247,7 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
         check_allowed(newurl)
+        time.sleep(_interval)  # The next address is a request like any other.
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -341,10 +342,14 @@ def page_problem(status: int, body: bytes) -> str | None:
 
 def last_edited(text: str) -> str | None:
     """The page's own "last edited on" date as YYYY-MM-DD, or None."""
-    m = re.search(r"last edited on (\d{1,2} \w+ \d{4})", text)
+    # The footer's own line; an article may hold the words too.
+    m = re.search(r"<li[^>]*>\s*This page was last edited on (\d{1,2} \w+ \d{4})", text)
     if not m:
         return None
-    return datetime.datetime.strptime(m.group(1), "%d %B %Y").date().isoformat()
+    try:
+        return datetime.datetime.strptime(m.group(1), "%d %B %Y").date().isoformat()
+    except ValueError:
+        return None
 
 
 def redirect_stub(title: str, body: bytes) -> bytes | None:
@@ -428,9 +433,22 @@ def fetch_listing(special: str, **params: object) -> str:
         url += "?" + urllib.parse.urlencode(params)
     status, body = fetch(url)
     text = body.decode("utf-8", errors="replace")
-    if status != 200 or not page_config(text, "wgCanonicalSpecialPageName"):
-        raise StopFetching(f"no listing from {url} (HTTP {status})")
+    if (
+        status != 200
+        or not page_config(text, "wgCanonicalSpecialPageName")
+        or not text.rstrip().endswith("</html>")
+        or 'id="mw-content-text"' not in text
+    ):
+        raise StopFetching(f"no whole listing from {url} (HTTP {status})")
     return text
+
+
+def _some_rows(special: str, rows: list, text: str) -> None:
+    """A listing without a row is an empty one only if it holds no list. Otherwise its markup is
+    not what this script reads, and it would take every page for missing or unlisted."""
+    content = text.partition('id="mw-content-text"')[2].partition("printfooter")[0]
+    if not rows and re.search(r'<li[ >]|TablePager_col', content):
+        raise StopFetching(f"Special:{special} has rows this script cannot read")
 
 
 def _wiki_time(text: str) -> datetime.datetime:
@@ -448,6 +466,7 @@ def list_last_edits() -> dict[str, datetime.datetime]:
             r"(?:</bdi>)?[^(<]*\((\d\d:\d\d, \d{1,2} \w+ \d{4})\)</li>",
             text,
         )
+        _some_rows("AncientPages", rows, text)
         for title, when in rows:
             edits[html.unescape(title)] = _wiki_time(when)
         if len(rows) < LISTING_ROWS:
@@ -461,9 +480,11 @@ def list_titles(namespace: int) -> dict[str, bool]:
     params: dict[str, object] = {"namespace": namespace}
     while True:
         text = fetch_listing("AllPages", **params)
-        for css, title in re.findall(
+        rows = re.findall(
             r'<li(?: class="([^"]*)")?><a href="/wiki/[^"]+"[^>]*? title="([^"]+)"', text
-        ):
+        )
+        _some_rows("AllPages", rows, text)
+        for css, title in rows:
             title = html.unescape(title)
             if namespace_of(title) == namespace:
                 titles[title] = "redirect" in css
@@ -485,6 +506,7 @@ def list_redirects() -> dict[str, str]:
     while True:
         text = fetch_listing("ListRedirects", limit=LISTING_ROWS, offset=offset)
         rows = re.findall(r"<li>(?:<bdi[^>]*>)?<a [^>]*redirect=no.*?</li>", text, re.S)
+        _some_rows("ListRedirects", rows, text)
         for row in rows:
             ends = re.findall(r'title="([^"]+)"', row)
             if len(ends) >= 2:
@@ -993,7 +1015,14 @@ def plan_changes(
             if goal is None:
                 changed = stub is None or (recent is not None and title in recent)
             else:
-                changed = stub is None or html.unescape(stub.group(1)) != title_to_local_filename(goal)
+                # The listing names the page a redirect leads to and not the section. So one that
+                # was edited is fetched, and where that is not known, each of them, if they are
+                # not too many.
+                changed = (
+                    stub is None
+                    or html.unescape(stub.group(1)) != title_to_local_filename(goal)
+                    or (title in recent if recent is not None else len(redirects) <= refetch_limit)
+                )
             if changed:
                 wanted[name] = "redirect changed"
         elif stub:
@@ -1015,11 +1044,21 @@ def plan_changes(
 def stage_pages(stage: Path, wanted: dict[str, str], names: dict[str, str]) -> list[str]:
     """Fetch every wanted page into ``stage``; returns the failures.
 
-    A page staged by an earlier run is not fetched again.
+    A page staged by an earlier run is not fetched again, if it was the page
+    of the same title: two titles can have one file, and which of them has it
+    can change between two runs.
     """
     failed: list[str] = []
     in_a_row = 0
-    todo = [n for n in sorted(wanted) if not (stage / n).exists()]
+    of = stage.with_name(f"{stage.name}-titles")
+    of.mkdir(exist_ok=True)
+    todo = []
+    for name in sorted(wanted):
+        note = of / name
+        if (stage / name).exists() and note.exists() and note.read_text(encoding="utf-8") == names[name]:
+            continue
+        (stage / name).unlink(missing_ok=True)
+        todo.append(name)
     for i, name in enumerate(todo, 1):
         url = page_url(names[name])
         status, body = fetch(url)
@@ -1032,6 +1071,8 @@ def stage_pages(stage: Path, wanted: dict[str, str], names: dict[str, str]) -> l
                 raise StopFetching(f"{in_a_row} failures in a row, the last from {url}")
             continue
         in_a_row = 0
+        # The title first: a page without one is fetched again.
+        atomic_write(of / name, names[name].encode())
         atomic_write(stage / name, body)
         print(f"  [{i}/{len(todo)}] {name}", flush=True)
     return failed

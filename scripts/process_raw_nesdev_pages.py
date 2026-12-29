@@ -223,7 +223,7 @@ VOID_TAGS = frozenset(
     "area base br col embed hr img input link meta param source track wbr".split()
 )
 # Characters XML 1.0 has no way to write.
-NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+NOT_XML = dict.fromkeys([*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), 0xFFFE, 0xFFFF])
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
 
@@ -245,7 +245,7 @@ class _ToXhtml(HTMLParser):
         for key, value in attrs:
             if NAME.fullmatch(key) and key != "srcset" and not key.startswith("on"):
                 seen.setdefault(key, value if value is not None else key)
-        return "".join(f' {k}="{html.escape(NOT_XML.sub("", v))}"' for k, v in seen.items())
+        return "".join(f' {k}="{html.escape(v.translate(NOT_XML))}"' for k, v in seen.items())
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "script":
@@ -277,7 +277,7 @@ class _ToXhtml(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if not self.in_script:
-            self.out.append(html.escape(NOT_XML.sub("", data), quote=False))
+            self.out.append(html.escape(data.translate(NOT_XML), quote=False))
 
     def finish(self) -> str:
         self.close()
@@ -321,7 +321,7 @@ def to_offline_page(text: str, file_name: str) -> str | None:
     edited = re.search(r"last edited on ([^<]+?)\.?\s*<", text)
     if edited:
         of = f" (revision id {revision.group(1)})" if revision else ""
-        tail += f'<p class="lastmod">Last edited on {edited.group(1)}{of}.</p>'
+        tail += f'<p class="lastmod">Last edited on {html.escape(html.unescape(edited.group(1)))}{of}.</p>'
     block = re.search(r'<div id="mw-normal-catlinks"[^>]*>(.*?)</div>', text, re.S)
     if block:
         links = re.findall(r"<li>(.*?)</li>", block.group(1), re.S)
@@ -336,7 +336,7 @@ def to_offline_page(text: str, file_name: str) -> str | None:
         '<link rel="stylesheet" type="text/css" href="fd.css"/>\n'
         f'</head><body><h1>{name}</h1><nav class="fromwiki">\n'
         f'From <a href="Main_Page.xhtml">NesDev Wiki</a> | {current}View '
-        f'<a href="Special_AllPages.xhtml#{file_name.removesuffix(".xhtml")}">other pages</a> | '
+        f'<a href="Special_AllPages.xhtml#{html.escape(file_name.removesuffix(".xhtml"))}">other pages</a> | '
         'Switch to <a href="#" id="cssswitch" onclick="switchStyle(event)">Narrow Style</a>\n'
         f'</nav><div class="article">\n{to_xhtml(text[start.end() : stop])}{tail}'
         "</div></body></html>\n"

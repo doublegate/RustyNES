@@ -24,6 +24,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -433,6 +434,15 @@ class FetchTest(unittest.TestCase):
         agent = self.sent[0][2]
         self.assertEqual(agent, "wiki-mirror-refresh/1.0 (personal offline copy; one request at a time)")
 
+    def test_a_redirect_waits_like_any_request(self) -> None:
+        handler = dl._CheckedRedirects()
+        before = self.now
+        request = urllib.request.Request(self.URL)
+        handler.redirect_request(request, None, 302, "", {}, f"{dl.NESDEV_BASE}/wiki/Other")
+        self.assertEqual(self.now - before, dl.MIN_INTERVAL)
+        with self.assertRaises(ValueError):
+            handler.redirect_request(request, None, 302, "", {}, "https://example.org/wiki/Other")
+
     def test_the_first_403_or_401_stops(self) -> None:
         for status in (401, 403):
             with self.subTest(status):
@@ -472,6 +482,7 @@ class FakeWiki:
         }
         self.redirects = {"INES Mapper 185": "CNROM", "INES Mapper 003": "CNROM"}
         self.others = ["Talk:MMC5", "User:A/B.c"]
+        self.recent = ["Talk:MMC5"]
         self.files = {"Here.png": "10:00, 1 July 2026", "New.png": "11:00, 2 July 2026"}
         self.calls: list[str] = []
         self.refuse_after: int | None = None
@@ -528,7 +539,7 @@ class FakeWiki:
         )
 
     def RecentChanges(self, p: dict[str, str]) -> str:
-        return '<table data-target-page="Talk:MMC5"></table>'
+        return "".join(f'<table data-target-page="{t}"></table>' for t in self.recent)
 
     def ListFiles(self, p: dict[str, str]) -> str:
         return "".join(
@@ -578,7 +589,9 @@ class ChangedSinceTest(unittest.TestCase):
         rc, out = self.run_main()
         self.assertEqual(rc, 0, out)
         self.assertEqual(
-            self.pages_fetched(), {"CNROM", "New_page", "INES_Mapper_003", "Talk:MMC5", "User:A/B.c"}
+            self.pages_fetched(),
+            # INES Mapper 185 leads where it did, and nothing says whether to the same section.
+            {"CNROM", "New_page", "INES_Mapper_003", "INES_Mapper_185", "Talk:MMC5", "User:A/B.c"},
         )
         self.assertEqual((self.backup / "CNROM.xhtml").read_text(), "OLD CNROM")
         self.assertIn("NEW", (self.mirror / "CNROM.xhtml").read_text())
@@ -622,6 +635,53 @@ class ChangedSinceTest(unittest.TestCase):
         rc, _ = self.run_main()
         self.assertEqual(rc, 3)
         self.assertFalse(self.backup.exists())
+
+    def test_half_a_listing_decides_nothing(self) -> None:
+        whole = self.wiki.fetch
+        for what, damage in {
+            "cut off": lambda body: body[: len(body) // 2],
+            "no content": lambda body: body.replace(b'id="mw-content-text"', b'id="x"'),
+            "other markup": lambda body: body.replace(b"<li><", b"<li data-x><").replace(b"<li>", b"<li data-x>"),
+        }.items():
+            for special in ("AncientPages", "AllPages", "ListRedirects"):
+                def fetch(url: str) -> tuple[int, bytes]:
+                    status, body = whole(url)
+                    return status, damage(body) if f"Special:{special}" in url else body
+                dl.fetch = fetch
+                with self.subTest(what, special=special):
+                    rc, out = self.run_main("--dry-run")
+                    self.assertEqual(rc, 3, out)
+
+    def test_an_edited_redirect_is_fetched_for_its_section(self) -> None:
+        # The listing says that it leads to the same page as before.
+        self.assertNotIn("INES_Mapper_185", self.pages_wanted())
+        self.wiki.recent = ["INES Mapper 185"]
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        dl.LISTING_ROWS = 3
+        self.run_main(since=(today - datetime.timedelta(days=10)).isoformat())
+        self.assertIn("INES_Mapper_185", self.pages_fetched())
+
+    def pages_wanted(self) -> str:
+        return self.run_main("--dry-run", "--refetch-limit", "1")[1]
+
+    def test_a_staged_page_of_another_title_is_not_taken(self) -> None:
+        listings = len([1 for _ in self._listing_calls()])
+        self.wiki.calls.clear()
+        self.wiki.refuse_after = listings + 2
+        self.assertEqual(self.run_main()[0], 3)
+        first = sorted(self.pages_fetched())
+        (self.backup / "staged-titles" / f"{first[0]}.xhtml").write_text("Another title")
+        self.wiki.calls.clear()
+        self.wiki.refuse_after = None
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertIn(first[0], self.pages_fetched())
+        self.assertNotIn(first[1], self.pages_fetched())
+
+    def test_the_words_of_the_footer_in_an_article_are_no_date(self) -> None:
+        for text in (b"<p>last edited on 1 Foo 2020</p>", b"<li>last edited on 1 May 2020</li>"):
+            self.assertIsNone(dl.last_edited(text.decode()))
+        page = wiki_page("X", "<p>It was last edited on 1 Foo 2020.</p>").decode()
+        self.assertEqual(dl.last_edited(page), "2026-10-24")
 
     def test_dry_run_reads_only_listings(self) -> None:
         rc, out = self.run_main("--dry-run")
@@ -707,6 +767,12 @@ class OfflinePageTest(unittest.TestCase):
         self.assertIn("24 October 2026, at 17:36 (revision id 24507)", text)
         self.assertIn("Categories: ", text)
         self.assertIn("a < b\n  c", "".join(root.itertext()))
+
+    def test_an_entity_in_the_footer_does_not_break_the_page(self) -> None:
+        text = self.page.read_text().replace("24 October 2026, at", "24&nbsp;October 2026 &amp; at")
+        self.page.write_text(text)
+        self.assertEqual(self.process(), 0)
+        self.assertIn("24\xa0October 2026 & at", "".join(ET.fromstring(self.page.read_text()).itertext()))
 
     def test_a_second_run_changes_nothing(self) -> None:
         self.process()
