@@ -209,7 +209,7 @@ Every event in every state (`-`: nothing changes, as for one that comes too late
 | --- | --- | --- | --- |
 | `ASK`: a game was opened | `ASKING` | - | - |
 | `NOTHING_NEW`: no copy, no answer, or a copy of this device's own | - | `FREE` | - |
-| `ANOTHER`: a copy that is not, met in the answer, by a push, or reported by Play Games | `HELD` | `HELD` | - |
+| `ANOTHER`: a copy that is not, two copies, or one that cannot be read, met in the answer or by a push | `HELD` | `HELD` | - |
 | `SETTLED`: the player keeps this device's, or the cloud's is in this device's files | - | - | `FREE` |
 
 If the player takes the cloud's copy, the game stands still while it is loaded and written to
@@ -222,9 +222,29 @@ The files belong to one opening of the game (`GameSession`), and so does every a
 opening that has ended sends, takes and writes down nothing more. A second state to send waits
 for the first.
 
-What this does not cover: `play/CloudSave.kt` opens with Play Games' "most recently modified"
-policy, so two devices that both wrote while offline are settled by Play Games before the app
-sees them. None of it has run against the Play Games service; run-sheet rows R9 and R10 of
+**Two copies of one slot.** Two devices that both wrote while they were offline leave two
+copies in Play Games. The app opens with the policy "manual" (until v3.8.3 "most recently
+modified", with which Play Games threw one away by its time stamp before the app saw it), gets
+both, and `settle` in `CloudConflict.kt` says what is done. Time stamps have no say. A copy is
+`past` if this device has sent it, taken it or given it up: then it holds that copy or a later
+state itself, and nothing is lost with it. `CloudConflictTest` reads this table; the columns
+are this device's copy, as Play Games holds it.
+
+| the cloud's copy | cannot be read | empty | past | unknown |
+| --- | --- | --- | --- | --- |
+| cannot be read | `LEAVE` | `LEAVE` | `LEAVE` | `LEAVE` |
+| empty | `LEAVE` | `SERVER` | `MINE` | `MINE` |
+| past | `LEAVE` | `SERVER` | `SERVER` | `MINE` |
+| unknown | `LEAVE` | `SERVER` | `SERVER` | `ASK` |
+
+`SERVER` and `MINE` keep that one, and the same bytes on both sides are one copy. What is
+kept then goes through the events above, so another device's copy is still a question. `ASK`
+is the same question with the two copies in it; closing the dialog leaves both in place. `LEAVE`
+changes nothing, and no state is sent (`ANOTHER`). Play Games may answer a settled pair with
+another pair: that is settled again, up to four times, and then left. The automatic push
+settles nothing: it leaves the two as they are, and the next opening of the game sees to them.
+
+None of it has run against the Play Games service. Run-sheet rows R9 and R10 of
 `docs/mobile-v2.9.3-run-sheet.md` are to do that.
 
 ## Prerequisites

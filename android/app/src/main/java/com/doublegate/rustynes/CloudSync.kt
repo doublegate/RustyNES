@@ -77,7 +77,7 @@ enum class Sent {
     /** The cloud has it. */
     YES,
 
-    /** The cloud has a copy that is not this device's, and still has it. */
+    /** The cloud has a copy that is not this device's, or two, and still has them. */
     REFUSED,
 
     /** It did not arrive, as far as is known. */
@@ -118,7 +118,12 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
     /** The cloud is asked for its copy; false when it has been already. */
     fun ask(): Boolean = on(CloudEvent.ASK)
 
-    /** Play Games says that there are two copies; whether the player is to be asked. */
+    /** The hashes of the copies that this device is past ([settle]). */
+    fun past(): List<String> =
+        // The slot as well: v3.8.2 sent its content and remembered nothing.
+        files.ours + listOfNotNull(files.slot()?.let(::sha256Hex))
+
+    /** The cloud has two copies, or one that cannot be read; whether that is news. */
     fun conflict(): Boolean = on(CloudEvent.ANOTHER)
 
     /**
@@ -126,8 +131,7 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
      * the player is to be asked which copy to keep. The game is not touched.
      */
     fun arrived(copy: ByteArray?): Boolean {
-        // The slot as well: v3.8.2 sent its content and remembered nothing.
-        val known = copy == null || sha256Hex(copy) in files.ours || files.slot()?.contentEquals(copy) == true
+        val known = copy == null || sha256Hex(copy) in past()
         if (!known) return on(CloudEvent.ANOTHER)
         if (on(CloudEvent.NOTHING_NEW) && copy != null) files.addOurs(sha256Hex(copy))
         return false

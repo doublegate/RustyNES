@@ -494,11 +494,8 @@ class MainActivity : AppCompatActivity() {
         val push = session.cloud.startPush() ?: return
         cloudSave.pushSlot(
             session.sha, SaveStateStore.AUTO_SLOT, cfg, push,
-            // Asked about when the game is opened the next time: nobody is looking now.
-            onConflict = {
-                session.cloud.conflict()
-                cloudSave.leaveConflict(it)
-            },
+            // A copy that is not this device's is asked about when the game is opened the next
+            // time: nobody is looking now.
             onDone = { if (session.cloud.sent(it)) sendToCloud(session, cfg) },
         )
     }
@@ -2390,27 +2387,31 @@ private fun EmulatorScreen(
             // into the running controller, and into the local slot only then. Until v3.8.3
             // it replaced the slot first, whatever became of it. What may happen when is
             // CloudSync's; a call for a game that is no longer open changes nothing.
-            host.cloudSave.pullSlot(
-                session.sha,
-                SaveStateStore.AUTO_SLOT,
-                settings,
-                onConflict = { c ->
-                    if (session.cloud.conflict() && emulator.session === session) {
-                        cloudConflict = session to c
-                    } else {
-                        host.cloudSave.leaveConflict(c)
+            scope.launch {
+                val past = withContext(Dispatchers.IO) { session.cloud.past() }
+                host.cloudSave.pullSlot(session.sha, SaveStateStore.AUTO_SLOT, settings, past) { pulled ->
+                    when (pulled) {
+                        is Pulled.Conflict ->
+                            if (session.cloud.conflict() && emulator.session === session) {
+                                cloudConflict = session to pulled.conflict
+                            } else {
+                                host.cloudSave.leaveConflict(pulled.conflict)
+                            }
+                        // Neither replaced nor asked about: nobody knows what it is.
+                        Pulled.Unsettled -> if (session.cloud.conflict() && emulator.session === session) {
+                            status = context.getString(R.string.notice_cloud_unsettled)
+                        }
+                        Pulled.Nothing, is Pulled.Copy -> scope.launch {
+                            val copy = (pulled as? Pulled.Copy)?.bytes
+                            if (copy != null) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC)
+                            // By now the game runs, so another device's copy is the player's to
+                            // take or to leave.
+                            val another = withContext(Dispatchers.IO) { session.cloud.arrived(copy) }
+                            if (copy != null && another && emulator.session === session) cloudChoice = session to copy
+                        }
                     }
-                },
-                onDone = { copy ->
-                    if (copy != null) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC)
-                    scope.launch {
-                        // By now the game runs, so another device's copy is the player's to
-                        // take or to leave.
-                        val another = withContext(Dispatchers.IO) { session.cloud.arrived(copy) }
-                        if (copy != null && another && emulator.session === session) cloudChoice = session to copy
-                    }
-                },
-            )
+                }
+            }
         }
     }
 
@@ -3244,6 +3245,14 @@ private fun EmulatorScreen(
     // which copy to keep (last-write-wins is the auto path; this is the manual
     // fallback). A 3-way merge does not apply to a binary save state (MOB-08).
     cloudConflict?.let { (session, conflict) ->
+        // Two copies again, one of which nobody has seen: a new question.
+        val another: (SaveConflict) -> Unit = { next ->
+            if (session == null || emulator.session === session) {
+                cloudConflict = session to next
+            } else {
+                host?.cloudSave?.leaveConflict(next)
+            }
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
                 host?.cloudSave?.leaveConflict(conflict)
@@ -3253,7 +3262,7 @@ private fun EmulatorScreen(
             text = { Text(stringResource(R.string.cloud_conflict_body)) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    host?.cloudSave?.resolveConflict(conflict, keepLocal = true) { done ->
+                    host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
                         if (done) session?.cloud?.keepMine(conflict.localBytes)
                     }
                     cloudConflict = null
@@ -3261,7 +3270,7 @@ private fun EmulatorScreen(
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    host?.cloudSave?.resolveConflict(conflict, keepLocal = false) { done ->
+                    host?.cloudSave?.resolveConflict(conflict, keepLocal = false, another) { done ->
                         // v3.8.3: the running game goes on from it as well. It played on from
                         // its own, and its next state replaced the one just chosen.
                         if (done && session != null) {

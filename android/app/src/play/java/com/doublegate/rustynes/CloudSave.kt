@@ -37,15 +37,13 @@ import com.google.android.gms.games.snapshot.SnapshotMetadataChange
  * out. A [Push] names the copy it may replace, and any other is left in the cloud.
  *
  * ## Conflict resolution
- * `open(...)` is called with `RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED`, so the common
- * case (no divergence, or one side strictly newer) resolves automatically to the most
- * recently modified copy — a sensible **last-write-wins** for a single user across
- * their own devices. On a true divergent conflict the SDK hands BOTH copies to us via
- * `DataOrConflict.getConflict()`; we surface that to the caller through [onConflict]
- * with a [SaveConflict] offering **keep-local** / **keep-cloud**, then call
- * `resolveConflict`. (v3.7.0, MOB-08: the "3-way merge UI" TODO is recorded as not
- * applicable: a save state is an opaque binary snapshot with no stored common
- * ancestor, so there is nothing to merge; keep-local / keep-cloud is the resolution.)
+ * `open(...)` is called with `RESOLUTION_POLICY_MANUAL` (v3.8.3), so Play Games decides
+ * nothing: two devices that both wrote while they were offline leave two copies, and it hands
+ * over both. With "most recently modified", as before, it threw one away by its time stamp
+ * before the app saw either. [settle] says what is done with the two; where that is
+ * [Settle.ASK], the caller gets a [SaveConflict] and calls [resolveConflict] with the
+ * player's answer, or [leaveConflict]. (v3.7.0, MOB-08: there is nothing to merge in two
+ * save states with no common ancestor, so one of the two is the resolution.)
  *
  * Snapshot APIs are blocking Tasks; run [pushSlot]/[pullSlot] off the main thread
  * (the callers already use the SAF/background executor pattern).
@@ -53,16 +51,15 @@ import com.google.android.gms.games.snapshot.SnapshotMetadataChange
 
 /** A divergent cloud-save conflict surfaced to the UI (Workstream D). The caller picks
  *  a side and the chosen bytes are committed back to resolve it. */
-data class SaveConflict(
-    val conflictId: String,
+class SaveConflict internal constructor(
     val sha: String,
     val slot: String,
     /** The locally-modified copy's bytes (this device). */
     val localBytes: ByteArray,
     /** The server copy's bytes (another device / a prior sync). */
     val cloudBytes: ByteArray,
-    /** The Snapshot the chosen bytes are written into + committed via `resolveConflict`. */
-    internal val resolutionSnapshot: Snapshot,
+    /** The two as Play Games handed them over, still open. */
+    internal val copies: TwoCopies<Snapshot>,
 )
 
 class CloudSaveManager(
@@ -86,12 +83,72 @@ class CloudSaveManager(
      */
     private fun snapshotName(sha: String, slot: String): String = "rns.$sha.$slot"
 
+    /** Open a slot, as it is: what Play Games says, and never a choice of its own. */
+    private fun open(client: SnapshotsClient, sha: String, slot: String, create: Boolean, then: (Opened<Snapshot>) -> Unit) {
+        client.open(snapshotName(sha, slot), create, SnapshotsClient.RESOLUTION_POLICY_MANUAL)
+            .addOnSuccessListener { then(opened(client, it)) }
+            .addOnFailureListener {
+                // Without [create], a slot that is not there comes back as this.
+                if (create) Log.w("RustyNES", "Cloud open failed for $sha/$slot", it)
+                then(Opened.None)
+            }
+    }
+
+    private fun opened(client: SnapshotsClient, result: SnapshotsClient.DataOrConflict<Snapshot>): Opened<Snapshot> {
+        val conflict = if (result.isConflict) result.conflict else null
+        if (conflict == null) return result.data?.let { Opened.One(it) } ?: Opened.None
+        return Opened.Two(PlayCopies(client, conflict))
+    }
+
+    /** `getSnapshot()` is the copy of the server, `getConflictingSnapshot()` this device's. */
+    private inner class PlayCopies(
+        private val client: SnapshotsClient,
+        private val conflict: SnapshotsClient.SnapshotConflict,
+    ) : TwoCopies<Snapshot> {
+        override val server by lazy { read(conflict.snapshot) }
+        override val mine by lazy { read(conflict.conflictingSnapshot) }
+
+        override fun keep(mine: Boolean, then: (Opened<Snapshot>) -> Unit) {
+            val kept = if (mine) conflict.conflictingSnapshot else conflict.snapshot
+            client.resolveConflict(conflict.conflictId, kept)
+                .addOnSuccessListener { then(opened(client, it)) }
+                .addOnFailureListener {
+                    Log.w("RustyNES", "a cloud conflict was not settled", it)
+                    then(Opened.Unsettled)
+                }
+        }
+
+        override fun leave() {
+            close(client, conflict.snapshot)
+            close(client, conflict.conflictingSnapshot)
+        }
+    }
+
+    private fun read(snapshot: Snapshot): ByteArray? = runCatching { snapshot.snapshotContents.readFully() }
+        .onFailure { Log.w("RustyNES", "a cloud copy is not readable", it) }
+        .getOrNull()
+
+    private fun close(client: SnapshotsClient, snapshot: Snapshot) {
+        runCatching { client.discardAndClose(snapshot) }
+    }
+
+    private fun ask(sha: String, slot: String, two: Opened.Two<Snapshot>): SaveConflict = SaveConflict(
+        sha = sha,
+        slot = slot,
+        // Neither is null: such a pair is left alone ([settle]).
+        localBytes = two.copies.mine ?: ByteArray(0),
+        cloudBytes = two.copies.server ?: ByteArray(0),
+        copies = two.copies,
+    )
+
     /**
      * Push a local `.rns` slot to the cloud as its own Snapshot (one independently-
-     * updatable unit). On a divergent conflict, [onConflict] is invoked with both
-     * copies and resolution is deferred to the user's choice. No-op when inactive or
-     * the local slot is empty. With a [push], its bytes are sent and not the slot's, and
-     * only over the copy it names. [onDone] reports what became of it.
+     * updatable unit). No-op when inactive or the local slot is empty. [onDone] reports what
+     * became of it.
+     *
+     * With a [push] (the automatic slot, sent while the app leaves the screen) its bytes are
+     * sent, only over the copy it names, and two copies are left as they are: the next
+     * opening of the game settles them. Without, two different copies go to [onConflict].
      */
     fun pushSlot(
         sha: String,
@@ -106,133 +163,126 @@ class CloudSaveManager(
         if (bytes == null || bytes.isEmpty()) { onDone(Sent.FAILED); return }
         val client = pgs.snapshotsClientOrNull()
         if (client == null) { onDone(Sent.FAILED); return }
-        client.open(snapshotName(sha, slot), true, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
-            .addOnSuccessListener { result ->
-                if (result.isConflict) {
-                    surfaceConflict(sha, slot, result.conflict, onConflict)
-                    onDone(Sent.FAILED)
-                    return@addOnSuccessListener
+        fun write(opened: Opened<Snapshot>) {
+            when (opened) {
+                is Opened.Two -> {
+                    onConflict(ask(sha, slot, opened))
+                    onDone(Sent.REFUSED)
                 }
-                val snapshot = result.data ?: run { onDone(Sent.FAILED); return@addOnSuccessListener }
-                if (push != null) {
-                    // One that cannot be read is not known to be ours either.
-                    val there = runCatching { snapshot.snapshotContents.readFully() }
-                        .onFailure { Log.w("RustyNES", "Cloud copy of $sha/$slot not readable", it) }
-                        .getOrNull()
-                    if (there == null || !push.mayReplace(there)) {
-                        runCatching { client.discardAndClose(snapshot) }
-                        onDone(if (there == null) Sent.FAILED else Sent.REFUSED)
-                        return@addOnSuccessListener
+                Opened.None, Opened.Unsettled -> onDone(Sent.FAILED)
+                is Opened.One -> {
+                    val snapshot = opened.snapshot
+                    if (push != null) {
+                        // One that cannot be read is not known to be ours either.
+                        val there = read(snapshot)
+                        if (there == null || !push.mayReplace(there)) {
+                            close(client, snapshot)
+                            onDone(Sent.REFUSED)
+                            return
+                        }
                     }
+                    snapshot.snapshotContents.writeBytes(bytes)
+                    client.commitAndClose(
+                        snapshot,
+                        SnapshotMetadataChange.Builder()
+                            .setDescription("RustyNES save · slot $slot")
+                            .build(),
+                    ).addOnSuccessListener { onDone(Sent.YES) }
+                        .addOnFailureListener { onDone(Sent.FAILED) }
                 }
-                snapshot.snapshotContents.writeBytes(bytes)
-                client.commitAndClose(
-                    snapshot,
-                    SnapshotMetadataChange.Builder()
-                        .setDescription("RustyNES save · slot $slot")
-                        .build(),
-                ).addOnSuccessListener { onDone(Sent.YES) }
-                    .addOnFailureListener { onDone(Sent.FAILED) }
             }
-            .addOnFailureListener {
-                Log.w("RustyNES", "Cloud push failed for $sha/$slot", it)
-                onDone(Sent.FAILED)
+        }
+        open(client, sha, slot, create = true) { opened ->
+            if (push != null && opened is Opened.Two) {
+                opened.copies.leave()
+                onDone(Sent.REFUSED)
+            } else {
+                settleAll(opened, emptyList(), done = ::write)
             }
+        }
     }
 
     /**
-     * Fetch a cloud Snapshot (e.g. on first open of a ROM on a new device). On a
-     * divergent conflict, [onConflict] is invoked. [onDone] gets a non-empty cloud copy,
-     * or null. Nothing is written here (v3.8.3): whether it may take the place of the local
-     * `.rns` is only known once it is compared. No-op when inactive.
+     * Fetch a cloud Snapshot (on opening a ROM). Nothing is written here (v3.8.3): whether it
+     * takes the place of the local `.rns` is the player's to say. [past]: see [settle].
      */
     fun pullSlot(
         sha: String,
         slot: String,
         settings: AppSettings,
-        onConflict: (SaveConflict) -> Unit = {},
-        onDone: (ByteArray?) -> Unit = {},
+        past: Collection<String>,
+        onDone: (Pulled) -> Unit,
     ) {
-        if (!isActive(settings)) { onDone(null); return }
+        if (!isActive(settings)) { onDone(Pulled.Nothing); return }
         val client = pgs.snapshotsClientOrNull()
-        if (client == null) { onDone(null); return }
-        // createIfMissing=false: pulling a non-existent cloud save is just "nothing to do".
-        client.open(snapshotName(sha, slot), false, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
-            .addOnSuccessListener { result ->
-                if (result.isConflict) {
-                    surfaceConflict(sha, slot, result.conflict, onConflict)
-                    onDone(null)
-                    return@addOnSuccessListener
-                }
-                val snapshot = result.data ?: run { onDone(null); return@addOnSuccessListener }
-                val bytes = runCatching { snapshot.snapshotContents.readFully() }.getOrNull()
-                // Close the read-only open without committing a change.
-                runCatching { client.discardAndClose(snapshot) }
-                if (bytes != null && bytes.isNotEmpty()) {
-                    onDone(bytes)
-                } else {
-                    onDone(null)
+        if (client == null) { onDone(Pulled.Nothing); return }
+        // create = false: a cloud save that is not there is just "nothing to do".
+        open(client, sha, slot, create = false) { opened ->
+            settleAll(opened, past) {
+                when (it) {
+                    Opened.None -> onDone(Pulled.Nothing)
+                    Opened.Unsettled -> onDone(Pulled.Unsettled)
+                    is Opened.Two -> onDone(Pulled.Conflict(ask(sha, slot, it)))
+                    is Opened.One -> {
+                        val bytes = read(it.snapshot)
+                        // Close the read-only open without committing a change.
+                        close(client, it.snapshot)
+                        onDone(
+                            when {
+                                bytes == null -> Pulled.Unsettled
+                                bytes.isEmpty() -> Pulled.Nothing
+                                else -> Pulled.Copy(bytes)
+                            },
+                        )
+                    }
                 }
             }
-            .addOnFailureListener {
-                // A missing snapshot surfaces as a failure here; that is benign (no cloud copy yet).
-                onDone(null)
-            }
+        }
     }
 
-    /** Map an SDK SnapshotConflict to our [SaveConflict] and hand it to the UI.
-     *  `getSnapshot()` is the server copy, `getConflictingSnapshot()` is this device's
-     *  local copy; the server snapshot doubles as the handle we write the chosen bytes
-     *  into and commit via `resolveConflict`. */
-    private fun surfaceConflict(
-        sha: String,
-        slot: String,
-        conflict: SnapshotsClient.SnapshotConflict?,
-        onConflict: (SaveConflict) -> Unit,
-    ) {
-        if (conflict == null) return
-        val serverSnapshot = conflict.snapshot
-        val server = runCatching { serverSnapshot.snapshotContents.readFully() }.getOrNull() ?: ByteArray(0)
-        val local = runCatching { conflict.conflictingSnapshot.snapshotContents.readFully() }.getOrNull() ?: ByteArray(0)
-        onConflict(
-            SaveConflict(
-                conflictId = conflict.conflictId,
-                sha = sha,
-                slot = slot,
-                localBytes = local,
-                cloudBytes = server,
-                resolutionSnapshot = serverSnapshot,
-            ),
-        )
-    }
-
-    /** v3.8.3: the [conflict] is not settled now; it comes again with the next open. */
-    fun leaveConflict(conflict: SaveConflict) {
-        val client = pgs.snapshotsClientOrNull() ?: return
-        runCatching { client.discardAndClose(conflict.resolutionSnapshot) }
-    }
+    /** v3.8.3: the [conflict] is not settled now: both copies stay, and it comes again with the
+     *  next open. */
+    fun leaveConflict(conflict: SaveConflict) = conflict.copies.leave()
 
     /**
-     * Resolve a surfaced conflict by committing the user's chosen bytes (keep-local or
-     * keep-cloud). The chosen bytes are written into the SDK-provided resolution
-     * Snapshot and committed against the conflict id. Also writes the choice locally so
-     * the device's `.rns` matches what was kept, except for the automatic slot (v3.8.3):
-     * the running game's own state is newer than the copy in the conflict, and a copy from
-     * the cloud gets there through the game ([CloudSync]).
+     * Resolve a surfaced conflict by keeping the copy the user chose. If Play Games answers
+     * with two copies once more, they are settled by the same choice where it covers them;
+     * a copy that nobody has seen yet goes to [onConflict]. Also writes the choice locally so
+     * the device's `.rns` matches what was kept, except for the automatic slot (v3.8.3): the
+     * running game's own state is newer than the copy in the conflict, and a copy from the
+     * cloud gets there through the game ([CloudSync]).
      */
-    fun resolveConflict(conflict: SaveConflict, keepLocal: Boolean, onDone: (Boolean) -> Unit = {}) {
-        if (!BuildConfig.PGS_ENABLED || !pgs.isSignedIn) { onDone(false); return }
+    fun resolveConflict(
+        conflict: SaveConflict,
+        keepLocal: Boolean,
+        onConflict: (SaveConflict) -> Unit = {},
+        onDone: (Boolean) -> Unit = {},
+    ) {
         val client = pgs.snapshotsClientOrNull()
-        if (client == null) { onDone(false); return }
+        if (!BuildConfig.PGS_ENABLED || !pgs.isSignedIn || client == null) {
+            leaveConflict(conflict)
+            onDone(false)
+            return
+        }
         val chosen = if (keepLocal) conflict.localBytes else conflict.cloudBytes
-        conflict.resolutionSnapshot.snapshotContents.writeBytes(chosen)
-        client.resolveConflict(conflict.conflictId, conflict.resolutionSnapshot)
-            .addOnSuccessListener {
-                if (conflict.slot != SaveStateStore.AUTO_SLOT) {
-                    SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
+        val givenUp = if (keepLocal) conflict.cloudBytes else conflict.localBytes
+        conflict.copies.keep(keepLocal) { opened ->
+            settleAll(opened, listOf(sha256Hex(givenUp))) {
+                when (it) {
+                    is Opened.One -> {
+                        close(client, it.snapshot)
+                        if (conflict.slot != SaveStateStore.AUTO_SLOT) {
+                            SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
+                        }
+                        onDone(true)
+                    }
+                    is Opened.Two -> {
+                        onConflict(ask(conflict.sha, conflict.slot, it))
+                        onDone(false)
+                    }
+                    Opened.None, Opened.Unsettled -> onDone(false)
                 }
-                onDone(true)
             }
-            .addOnFailureListener { onDone(false) }
+        }
     }
 }

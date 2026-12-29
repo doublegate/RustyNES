@@ -237,6 +237,7 @@
     <string name="cheats_not_removed">Code not removed: %1$s</string>
     <string name="notice_cloud_not_resumed">the copy from the cloud was not resumed; the game goes on with this device\'s</string>
     <string name="notice_cloud_not_stored">the copy from the cloud runs, but could not be stored on this device; nothing is sent until the game is opened again</string>
+    <string name="notice_cloud_unsettled">the cloud has a copy that could not be read; it is left as it is, and nothing is sent until the game is opened again</string>
     <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
 </resources>

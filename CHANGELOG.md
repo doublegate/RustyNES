@@ -123,7 +123,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
 - **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
-  cloud is replaced that this device has not sent, taken or been told to replace.
+  cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both
+  played offline no longer lose one of the two: Play Games used to keep the one with the later time.
 - **Android:** opening the running game again no longer loses the moment in between.
 - **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
   heard after it. A local match of three or four shows how many players are there.
