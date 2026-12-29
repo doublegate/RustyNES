@@ -149,9 +149,10 @@ fn a_tile_changed_after_its_prefetch_is_not_named_by_what_replaced_it() {
             nes.step_instruction();
         }
     };
-    let change: [fn(&mut Nes); 3] = [
+    let change: [fn(&mut Nes); 4] = [
         |_| {},
         |nes| (0..16).for_each(|a| nes.debug_poke_ppu(a, 0xF2)),
+        |nes| (8..16).for_each(|a| nes.debug_poke_ppu(a, 0xF2)),
         |nes| rustynes_core::rustynes_cpu::Bus::write(nes.bus_mut(), 0x2000, 0x10),
     ];
     for (n, change) in change.into_iter().enumerate() {
@@ -173,6 +174,9 @@ fn a_tile_changed_after_its_prefetch_is_not_named_by_what_replaced_it() {
             assert_eq!(tile, [0xF1; 16]);
         } else {
             assert_eq!(rec.chr_addr, HD_TILE_NONE, "case {n}");
+            // The one behind it waited in the latches.
+            let next = nes.hd_tile_source()[9];
+            assert_eq!(next.chr_addr, HD_TILE_NONE, "case {n}: the second");
             assert_eq!(
                 pattern,
                 rustynes_core::rustynes_ppu::PATTERN_ADDR_NONE,

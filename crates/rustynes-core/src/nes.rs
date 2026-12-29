@@ -363,19 +363,6 @@ pub struct Unsaved {
     logs_mid_frame: bool,
 }
 
-impl Unsaved {
-    /// For a console that was switched on again: the record of what ran before is empty.
-    #[cfg_attr(
-        not(feature = "debug-hooks"),
-        allow(unused_mut, clippy::missing_const_for_fn)
-    )]
-    pub(crate) fn without_trace(mut self) -> Self {
-        #[cfg(feature = "debug-hooks")]
-        self.trace.clear();
-        self
-    }
-}
-
 impl Nes {
     /// The current timeline generation — see the field's documentation.
     ///
@@ -8866,5 +8853,29 @@ mod unsaved_tests {
             marks.contains(&alloc::format!("nt: {}", waiting[0].0)),
             "{marks}"
         );
+    }
+
+    /// A movie from power-on: nothing of the run before is left in the trace, whose first
+    /// instruction began at the very cycle the console now stands at.
+    #[test]
+    fn a_power_on_movie_begins_with_an_empty_trace() {
+        use crate::{Buttons, FrameInput, Movie, StartPoint};
+        let rom = include_bytes!("../../../tests/roms/ghost/ghost_demo.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        nes.set_trace_enabled(true);
+        for _ in 0..3 {
+            nes.run_frame();
+        }
+        assert!(!nes.trace_records().is_empty(), "fixture");
+        let movie = Movie::new(
+            nes.region(),
+            *nes.rom_sha256(),
+            crate::HardwareOptions::capture(&nes),
+            None,
+            StartPoint::PowerOn,
+            alloc::vec![FrameInput::new(Buttons::empty(), Buttons::empty())],
+        );
+        movie.seek_to_start(&mut nes).unwrap();
+        assert_eq!(nes.trace_records().len(), 0);
     }
 }

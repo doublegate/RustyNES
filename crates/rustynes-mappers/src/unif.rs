@@ -610,6 +610,16 @@ mod tests {
             (1, 0xF00),
             (0x1000, 0),
         ] {
+            // The older form has the low 12 bits of a count, whatever that then says.
+            let old = unif_to_ines(&image(prg, chr));
+            assert_eq!(
+                usize::from(old[4]) | usize::from(old[9] & 0xF) << 8,
+                prg & 0xFFF
+            );
+            assert_eq!(
+                usize::from(old[5]) | usize::from(old[9] >> 4) << 8,
+                chr & 0xFFF
+            );
             match try_unif_to_ines(&image(prg, chr)) {
                 Ok(rom) => {
                     let h = crate::parse_header(&rom).unwrap();
