@@ -20,9 +20,11 @@ set -euo pipefail
 
 usage="usage: pr-review-round.sh <pr> [owner/repo] [minutes]"
 pr=${1:?$usage}
-repo=${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
+# Exit 2, from wherever GitHub gave no answer: 1 is "no review", a statement about the review.
+no_answer() { echo "GitHub did not answer $1 (above): not the same as no review" >&2; exit 2; }
+repo=${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)} || no_answer "which repository this is"
 minutes=${3:-25}
-[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
+[[ $repo =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
 [[ $pr =~ ^[1-9][0-9]*$ && $minutes =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,12 +61,13 @@ while :; do
             echo "the reviewer found an empty diff on $head: there is no round" >&2
             exit 3
         fi
-    elif ((++silent == 3)); then
-        # One failed answer in a long wait is ordinary. The first one is a wrong name or login.
-        echo "GitHub did not answer $silent times in a row (above): not the same as no review" >&2
-        exit 2
+    else
+        # A failed answer or two in a long wait are ordinary. Three in a row are a wrong name,
+        # a login or an outage; and so is one with no time left to ask again.
+        silent=$((silent + 1))
+        if ((silent == 3 || SECONDS >= end)); then no_answer "$silent times in a row"; fi
     fi
-    if ((SECONDS >= end)); then
+    if ((silent == 0 && SECONDS >= end)); then
         echo "no review of ${head:-the head} after $minutes minutes${said:+; its status is: $said}" >&2
         exit 1
     fi
@@ -75,15 +78,15 @@ printf '%s\n' "$round"
 echo "--- open threads (id, file, first line) ---"
 # The title is the first bold line, or the first line with any text.
 # shellcheck disable=SC2016 # GraphQL variables, not the shell's
-gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
+threads=$(gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
   query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
-        isResolved comments(first: 1) { nodes { databaseId path body } } } } } } }' \
-    | jq -r '.data.repository.pullRequest.reviewThreads.nodes[]
+        isResolved comments(first: 1) { nodes { databaseId path body } } } } } } }') || no_answer "with the threads"
+jq -r '.data.repository.pullRequest.reviewThreads.nodes[]
           | select(.isResolved | not) | .comments.nodes[0] | select(. != null)
           | [(.body // "") | split("\n")[] | sub("\r$"; "")] as $lines
           | "\(.databaseId) \(.path): \(
               [$lines[] | select(test("^\\*\\*[^<]"))][0]
-              // [$lines[] | select(test("[^ \t]") and (test("^ *<") | not))][0]
-              // "(no text)")"'
+              // [$lines[] | select(test("[^ \t]") and (test("^[ \t]*<") | not))][0]
+              // "(no text)")"' <<<"$threads"

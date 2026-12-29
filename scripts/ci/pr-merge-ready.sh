@@ -43,7 +43,8 @@
 # so a green PR said nothing about whether the final round was read. 17 merged PRs (#695-#714)
 # had an unanswered final round, two with blocking items. Run this before every merge.
 #
-# Requires bash, gh (authenticated) and jq. Read-only: it never writes to GitHub.
+# Requires bash, gh (authenticated, by someone with push access: GitHub tells nobody else who may
+# write, and rule 1 asks) and jq. Read-only: it never writes to GitHub.
 # Self-test (offline, `gh` replaced by a fixture stub): bash scripts/ci/pr-merge-ready-selftest.sh
 set -euo pipefail
 # Every verdict here compares ISO-8601 timestamps as strings (`sort`, awk `>=`, `[[ < ]]`), which
@@ -182,24 +183,44 @@ has_write_access() {
 # agy-review.sh's `agy_ack_parse` reads the same first line; an ack it would refuse for a missing
 # reason or another commit is not one here either. It refuses for more than that (a review still
 # running, a round that finished after the ack), so its own reply has to follow the ack.
+#
+# WHICH ack a reply answers is not written in it, so the comments are walked in their order, with
+# the acks each person still waits for. An "Acknowledged" names its writer (`by `login``) and
+# settles that person's ack if it is the only one waiting; of two in a row the answer may be the
+# other's. A "Not acknowledged" names nobody and takes one off everybody's list; where there were
+# more, it is not known which are left ("?"). That can only lose an acceptance, never lend one. Prints "<time> <login> yes|no" for each ack.
 acks="$(jq -r --arg head "$head" --arg posted "$agy_posted" --arg cut "$cutoff" '
-  [.[] | select(.user.type != "Bot" and ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR")))
-       | select($posted != "" and .created_at > $posted and .created_at <= $cut)
-       | . as $c
-       | ((.body // "") | split("\n")[0] | sub("\r$"; "")
-          | capture("^/agy-ack[ \t]+(?<sha>[0-9a-fA-F]{7,40})[ \t]+[^ \t]")? // empty)
-       | .sha | ascii_downcase | . as $sha | select($head | startswith($sha)) | "\($c.created_at) \($c.user.login)"]
-  | sort | .[]' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
-accepted="$(jq -r --arg cut "$cutoff" --arg said "Acknowledged: \`agy-review\` is now \`success\` on \`${head}\`" '
-  [.[] | select(.user.type == "Bot" and .user.login == "github-actions[bot]")
-       | select(((.body // "") | startswith($said)) and .created_at <= $cut) | .created_at] | sort | last // ""' "$TMP/ic.json")" \
-  || api_die "reading the reviewer's replies failed"
+  def line: (.body // "") | split("\n")[0] | sub("\r$"; "");
+  [.[] | select(.created_at <= $cut)
+       | if .user.type != "Bot" then
+           select((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR"))
+           | select(line | test("^/agy-ack([ \t]|$)"))
+           | {at: .created_at, turn: 0, who: .user.login,
+              sha: ((line | capture("^/agy-ack[ \t]+(?<sha>[0-9a-fA-F]{7,40})[ \t]+[^ \t]")? // {sha: ""}).sha | ascii_downcase)}
+         elif .user.login == "github-actions[bot]" then
+           (line | capture("^Acknowledged: `agy-review` is now `success` on `(?<on>[0-9a-f]+)` [(]by `(?<by>[^`]+)`[)]")
+             // (if startswith("Not acknowledged") then {on: "", by: ""} else empty end))
+             as $r | {at: .created_at, turn: 1, on: $r.on, by: $r.by}
+         else empty end]
+  | sort_by(.at, .turn)
+  | reduce .[] as $c ({waiting: {}, out: {}};
+      if $c.turn == 0 then
+        .waiting[$c.who] += [$c.at]
+        | if $c.sha != "" and ($c.sha as $sha | $head | startswith($sha)) and $posted != "" and $c.at > $posted
+          then .out["\($c.at) \($c.who)"] = "no" else . end
+      elif $c.by == "" then .waiting |= map_values(if length > 1 then .[1:] | map("?") else [] end)
+      else (.waiting[$c.by] // []) as $w
+        | if ($w | length) == 1 and $c.on == $head and .out["\($w[0]) \($c.by)"]
+          then .out["\($w[0]) \($c.by)"] = "yes" else . end
+        | .waiting[$c.by] = $w[1:]
+      end)
+  | .out | to_entries | sort_by(.key)[] | "\(.key) \(.value)"' "$TMP/ic.json")" || api_die "reading the /agy-ack comments failed"
 own_ack_at="" ack_refused=""
-while read -r at who; do
+while read -r at who accepted; do
   [ -n "$at" ] || continue
   if ! has_write_access "$who"; then
     ack_refused="the /agy-ack at ${at} is by someone without write access"
-  elif [[ ! $accepted > $at && $accepted != "$at" ]]; then
+  elif [ "$accepted" != yes ]; then
     ack_refused="the reviewer has not accepted the /agy-ack at ${at}"
   else
     own_ack_at="$at"
@@ -345,10 +366,17 @@ done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
 
 # --- 5. required checks and mergeability --------------------------------------------------
 # A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
+# `gh` gives a commit status the time of its posting as `startedAt` and no `completedAt`; a time
+# that is not set is "", null or the year 1.
+# shellcheck disable=SC2016 # $cut is jq's
+ROLLUP='def rollup: (.statusCheckRollup // [])[]
+  | ([.completedAt, .startedAt, .createdAt] | map(select(. != null and . != "" and (startswith("0001-") | not))) | first // "") as $at
+  | {n: (.name // .context), w: (.workflowName // ""),
+     c: (if $at > $cut then "NOT FINISHED BEFORE THE MERGE"
+         elif (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end | ascii_upcase)}; '
 for check in "${REQUIRED_CHECKS[@]}"; do
-  ci="$(jq -r --arg name "$check" --arg cut "$cutoff" '[(.statusCheckRollup // [])[] | select((.name // .context) == $name)
-                | (if (.completedAt // .startedAt // "") > $cut then "NOT FINISHED BEFORE THE MERGE"
-                   elif (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
+  ci="$(jq -r --arg name "$check" --arg cut "$cutoff" "$ROLLUP"'
+          [rollup | select(.n == $name) | .c] | if length == 0 then "MISSING" else (unique | join(",")) end' \
           <<< "$pr_json")"
   if [ "$ci" = SUCCESS ]; then
     ok "required check '${check}' is SUCCESS"

@@ -30,6 +30,8 @@ case "$1 $2" in
   "api graphql")
     if [[ "$*" == *resolveReviewThread* ]]; then
       jq -n --argjson r "$(cat "$FX/resolves")" '{data: {resolveReviewThread: {thread: {isResolved: $r}}}}'
+    elif [[ -e "$FX/no-threads" ]]; then
+      echo "stub: HTTP 502" >&2; exit 1
     else
       jq '{data: {repository: {pullRequest: {reviewThreads: {nodes: .}}}}}' "$FX/threads"
     fi
@@ -111,14 +113,34 @@ check "the time-out says what the status is" '[ "$RC" = 1 ] && has "its status i
 reset; echo 99 > "$FX/silent"
 run pr-review-round.sh 7 o/r 1
 check "GitHub not answering is not 'no review yet'" '[ "$RC" = 2 ] && has "not the same as no review"'
+reset; echo 99 > "$FX/silent"
+run pr-review-round.sh 7 o/r 0
+check "nor is it with no time to ask again" '[ "$RC" = 2 ] && ! has "no review of"'
+reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "THE ROUND")"; touch "$FX/no-threads"
+run pr-review-round.sh 7 o/r 0
+check "nor when only the threads are not to be had" '[ "$RC" = 2 ] && has "THE ROUND"'
+reset; echo 99 > "$FX/silent"
+run pr-review-round.sh 7
+check "nor when the repository is asked for" '[ "$RC" = 2 ]'
 reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "THE ROUND")"; echo 2 > "$FX/silent"
 run pr-review-round.sh 7 o/r 1
 check "two failed answers are waited out" '[ "$RC" = 0 ] && has "THE ROUND"'
-for bad in "7x o/r" "0 o/r" "7 owner" "7 o/r/x" "7 o/r x"; do
+for bad in "7 o/.." "7 ../r" "7 o/." "7x o/r" "0 o/r" "7 owner" "7 o/r/x" "7 o/r x"; do
   reset
   # shellcheck disable=SC2086 # Several arguments.
   run pr-review-round.sh $bad
   check "refused: $bad" '[ "$RC" = 2 ] && [ ! -s "$FX/calls" ]'
+done
+
+# A review may quote either sentinel on a line of its own (one of _agy_comment_body.sh did).
+START='<!-- agy-archive-start -->' SECTION='<!-- agy-archive-section -->' END_='<!-- agy-archive-end -->'
+for quoted in "$START" "$SECTION" "$SECTION"$'\n\n'"text"$'\n'"$START" "$END_" "$START"$'\n'"$END_"; do
+  for archive in "" "$ARCHIVE" "$DROPPED"; do
+    reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "$(printf 'FIRST\n```\n%s\n```\nLAST FINDING' "$quoted")" "$archive")"
+    run pr-review-round.sh 7 o/r 0
+    check "a round that quotes ${quoted//$'\n'/ } is whole" \
+      '[ "$RC" = 0 ] && has "LAST FINDING" && ! has "OLDER ROUND"'
+  done
 done
 
 # --- pr-thread-answer.sh

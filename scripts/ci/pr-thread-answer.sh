@@ -15,7 +15,7 @@ pr=${1:?$usage}
 comment=${2:?$usage}
 text=${3:?$usage}
 repo=${4:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
+[[ $repo =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || { echo "the repository is owner/repo, not $repo" >&2; exit 2; }
 [[ $pr =~ ^[1-9][0-9]*$ && $comment =~ ^[1-9][0-9]*$ ]] || { echo "$usage" >&2; exit 2; }
 
 # shellcheck disable=SC2016 # GraphQL variables, not the shell's

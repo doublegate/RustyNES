@@ -111,7 +111,7 @@ reset_fixtures() {
            body: "Actionable comments posted: 0\n\n<details><summary>Minor comments (1)</summary></details>",
            submitted_at: "2026-12-12T09:30:00Z", html_url: "https://example.invalid/review/1"}]' > "$STUB_DIR/rv.json"
   # Who may do what, by login; anyone else is a 404.
-  jq -n '{doublegate: "admin", triager: "triage"}' > "$STUB_DIR/access.json"
+  jq -n '{doublegate: "admin", triager: "read"}' > "$STUB_DIR/access.json"
   jq -n '{commit: {committer: {date: "2026-12-12T09:50:00Z"}}}' > "$STUB_DIR/commit.json"
   # The PRs that hold the head commit (this one and a stacked one, whose own head is another
   # commit), and every status that commit was given.
@@ -203,14 +203,15 @@ check "a success status with no review comment on the PR fails" \
 BLOCKING_ROUND=$'### Blocking issues\n\n- `a.rs:1`: this loses a save.\n\n### Suggestions\n\nNone.'
 CLEAN_ROUND=$'### Blocking issues\n\nNone found.\n\n### Suggestions\n\nNone.'
 # The reviewer answers an ack it accepts in a comment of its own, a few seconds later.
-own_ack() { # $1 the comment's first line, $2 created_at, $3 association, $4 login, $5 "refused"
+own_ack() { # $1 the comment's first line, $2 created_at, $3 association, $4 login, $5 "refused", "silent" or "late"
   fx ic.json --arg b "$1" --arg at "$2" --arg as "$3" --arg who "${4:-doublegate}" \
     '. + [{user: {login: $who, type: "User"}, author_association: $as, body: $b, created_at: $at, updated_at: $at}]'
   local reply="Acknowledged: \`agy-review\` is now \`success\` on \`$HEAD_SHA\` (by \`${4:-doublegate}\`)."
   [ "${5:-}" != refused ] || reply="Not acknowledged: a review of \`$HEAD_SHA\` is still running."
-  fx ic.json --arg b "$reply" --arg at "${2%Z}" \
+  [ "${5:-}" != silent ] || return 0
+  fx ic.json --arg b "$reply" --arg at "${2%Z}" --argjson after "$([ "${5:-}" = late ] && echo 30 || echo 5)" \
     '. + [{user: {login: "github-actions[bot]", type: "Bot"}, author_association: "NONE", body: $b,
-           created_at: ($at + "Z" | fromdate + 5 | todate), updated_at: ($at + "Z" | fromdate + 5 | todate)}]'
+           created_at: ($at + "Z" | fromdate + $after | todate), updated_at: ($at + "Z" | fromdate + $after | todate)}]'
 }
 blocked_round() { reset_fixtures; fx ic.json --arg b "$(agy_body "$HEAD_SHA" "$BLOCKING_ROUND")" '.[1].body = $b'; }
 
@@ -243,6 +244,19 @@ check "an /agy-ack by a collaborator without write access does not" '[ "$RC" = 1
 blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" COLLABORATOR stranger
 run 7
 check "nor one by someone GitHub knows no access of" '[ "$RC" = 1 ] && has "without write access"'
+# Whose answer it is: another ack's acceptance, posted late, settles nothing.
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} x" "2026-12-12T10:20:00Z" OWNER doublegate late
+own_ack "/agy-ack ${HEAD_SHA:0:12} y" "2026-12-12T10:20:20Z" OWNER doublegate refused
+run 7
+check "an earlier ack's late acceptance is not the refused one's" '[ "$RC" = 1 ] && has "the reviewer has not accepted"'
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} x" "2026-12-12T10:20:00Z" COLLABORATOR triager refused
+own_ack "/agy-ack ${HEAD_SHA:0:12} y" "2026-12-12T10:21:00Z" OWNER
+run 7
+check "an ack accepted after another one was refused counts" '[ "$RC" = 0 ] && ! has FAIL'
+blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} x" "2026-12-12T10:20:00Z" COLLABORATOR triager silent
+own_ack "/agy-ack ${HEAD_SHA:0:12} y" "2026-12-12T10:21:00Z" OWNER
+run 7
+check "and one after an ack that got no answer" '[ "$RC" = 0 ] && ! has FAIL'
 blocked_round; own_ack "/agy-ack ${HEAD_SHA:0:12} false positive" "2026-12-12T10:20:00Z" OWNER doublegate refused
 run 7
 check "an /agy-ack the reviewer did not accept does not" '[ "$RC" = 1 ] && has "the reviewer has not accepted"'
@@ -370,6 +384,16 @@ merged; fx history.json '[{context: "agy-review", state: "success", description:
   {context: "agy-review", state: "failure", description: "1 blocking issue", created_at: "2026-12-12T10:00:01Z"}]'
 run 7
 check "a review status set after the merge does not count" '[ "$RC" = 1 ] && has "FAIL: agy-review is failure on"'
+# The same for a commit status, which has no completedAt, and for a check whose times are blank.
+merged; fx pr.json '.statusCheckRollup[0] = {__typename: "StatusContext", context: "CI success", state: "SUCCESS", startedAt: "2026-12-12T10:30:00Z"}'
+run 7
+check "a required commit status from after the merge does not count" '[ "$RC" = 1 ] && has "NOT FINISHED BEFORE THE MERGE"'
+merged; fx pr.json '.statusCheckRollup[0] = {context: "CI success", state: "SUCCESS", createdAt: "2026-12-12T10:05:00Z"}'
+run 7
+check "one from before it does" '[ "$RC" = 0 ]'
+merged; fx pr.json '.statusCheckRollup[0] += {completedAt: "", startedAt: "2026-12-12T10:30:00Z"}'
+run 7
+check "a blank time is no time" '[ "$RC" = 1 ] && has "NOT FINISHED BEFORE THE MERGE"'
 merged; fx pr.json '.statusCheckRollup[0].completedAt = "2026-12-12T10:30:00Z"'
 run 7
 check "a check that finished after the merge does not count" '[ "$RC" = 1 ] && has "is NOT FINISHED BEFORE THE MERGE"'
