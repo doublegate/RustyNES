@@ -121,10 +121,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **iOS** waits for a disk save that is still being written when the app goes to the background, and
   a save from iCloud does not replace a newer one on the phone.
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
-- **Cloud saves on phones:** a save from another device is taken only where this device's save is known
-  to be the older one, and it is stored here before it counts as taken. Otherwise you are asked which
-  copy to keep. Nothing in the cloud is replaced that this device has not sent, taken or been told to
-  replace.
+- **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
+  you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
+  cloud is replaced that this device has not sent, taken or been told to replace.
 - **Android:** opening the running game again no longer loses the moment in between.
 - **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
   heard after it. A local match of three or four shows how many players are there.

@@ -79,6 +79,8 @@ class CloudSaveManager(
         onDone(null)
     }
 
+    fun leaveConflict(conflict: SaveConflict) = Unit
+
     fun resolveConflict(conflict: SaveConflict, keepLocal: Boolean, onDone: (Boolean) -> Unit = {}) {
         onDone(false)
     }

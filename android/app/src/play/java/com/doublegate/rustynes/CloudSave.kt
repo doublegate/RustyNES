@@ -206,6 +206,12 @@ class CloudSaveManager(
         )
     }
 
+    /** v3.8.3: the [conflict] is not settled now; it comes again with the next open. */
+    fun leaveConflict(conflict: SaveConflict) {
+        val client = pgs.snapshotsClientOrNull() ?: return
+        runCatching { client.discardAndClose(conflict.resolutionSnapshot) }
+    }
+
     /**
      * Resolve a surfaced conflict by committing the user's chosen bytes (keep-local or
      * keep-cloud). The chosen bytes are written into the SDK-provided resolution

@@ -9,7 +9,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import uniffi.rustynes_mobile.AutoState
-import uniffi.rustynes_mobile.CloudResume
 import uniffi.rustynes_mobile.MobileException
 import uniffi.rustynes_mobile.NesControllerInterface
 import uniffi.rustynes_mobile.ResumeOutcome
@@ -52,7 +51,7 @@ class AutoStatesTest {
         val ctrl = bridge(
             "autoState" to {
                 ram++
-                AutoState(byteArrayOf(9, ram.toByte()), byteArrayOf(ram.toByte()), "p$ram")
+                AutoState(byteArrayOf(9, ram.toByte()), byteArrayOf(ram.toByte()))
             },
         )
         val file = tmp.newFile("game.sav")
@@ -60,7 +59,6 @@ class AutoStatesTest {
         assertTrue(keepAutoState(ctrl, saver(file), ::fail) { state = it })
         assertArrayEquals(byteArrayOf(1), file.readBytes())
         assertArrayEquals(byteArrayOf(9, 1), state?.state)
-        assertEquals("p1", state?.savePrint)
         assertEquals(listOf("autoState", "diskIsDirty"), calls)
     }
 
@@ -75,7 +73,7 @@ class AutoStatesTest {
                 "autoState" to {
                     // The game writes just before the state is taken.
                     if (left-- > 0) disk++
-                    AutoState(byteArrayOf(disk.toByte()), ByteArray(0), "")
+                    AutoState(byteArrayOf(disk.toByte()), ByteArray(0))
                 },
                 "diskIsDirty" to { file.last() != disk },
             )
@@ -120,7 +118,7 @@ class AutoStatesTest {
     /** No battery, a save that may not be written, and a file that fails: a state all the same. */
     @Test
     fun without_a_save_to_write_there_is_still_a_state() {
-        val answer: (Array<Any?>) -> Any? = { AutoState(byteArrayOf(9), byteArrayOf(1), "") }
+        val answer: (Array<Any?>) -> Any? = { AutoState(byteArrayOf(9), byteArrayOf(1)) }
         val off = saver(tmp.newFile("off.sav")).also { it.disable() }
         for (saver in listOf(null, off)) {
             var kept = 0
@@ -174,39 +172,21 @@ class AutoStatesTest {
         assertFalse("raLoginToken(" in app)
     }
 
-    /** The answer to a state from the cloud, of which none goes without a word but a yes. */
+    /** A state from the cloud that the player chose: a refusal is said. */
     @Test
-    fun a_cloud_state_is_answered_and_a_refusal_is_said() {
-        class Answering(val answer: () -> ResumeOutcome) : NesControllerInterface by bridge() {
-            override fun resumeCloudState(state: ByteArray, somethingToLose: Boolean, synced: String?): CloudResume {
-                assertTrue(somethingToLose)
-                assertEquals("common", synced)
-                return CloudResume(answer(), "theirs")
-            }
+    fun a_chosen_cloud_state_is_loaded_or_the_refusal_is_said() {
+        class Answering(val answer: () -> Unit) : NesControllerInterface by bridge() {
+            override fun loadState(data: ByteArray) = answer()
         }
-        fun ask(answer: () -> ResumeOutcome) =
-            resumeCloudState(Answering(answer), byteArrayOf(1), somethingToLose = true, synced = "common")
-        val taken = ask { ResumeOutcome.RESUMED }
-        assertEquals(AutoResume.LOAD to "theirs", taken.resume to taken.savePrint)
-        assertNull(taken.resume.notice)
-        for ((wanted, answer) in listOf<Pair<AutoResume, () -> ResumeOutcome>>(
-            AutoResume.SKIP_OLDER to { ResumeOutcome.SAVE_IS_NEWER },
+        for ((wanted, answer) in listOf<Pair<AutoResume, () -> Unit>>(
+            AutoResume.LOAD to {},
             AutoResume.SKIP_HARDCORE to { throw MobileException.HardcoreBlocked() },
             AutoResume.SKIP_FAILED to { throw MobileException.SaveState("a movie plays") },
         )) {
-            val refused = ask(answer).resume
-            assertEquals(wanted, refused)
-            assertTrue("$refused is said", refused.notice != null)
+            val got = loadCloudState(Answering(answer), byteArrayOf(1))
+            assertEquals(wanted, got)
+            assertEquals(wanted == AutoResume.LOAD, got.notice == null)
         }
-    }
-
-    /** What the cloud could cost: the save from before, or one made since; not the file that
-     *  a game writes because it began. */
-    @Test
-    fun a_new_device_has_no_save_to_lose() {
-        assertFalse(hasSaveToLose(unsent = false, openForMillis = 5_000))
-        assertTrue(hasSaveToLose(unsent = true, openForMillis = 0))
-        assertTrue(hasSaveToLose(unsent = false, openForMillis = 600_000))
     }
 
     /** No game identified is not "nothing unlocked", and a new session of the same game finds

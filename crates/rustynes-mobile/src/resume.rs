@@ -17,8 +17,7 @@
 //! and [`NesController::resume_auto_state`] takes none that would replace a save on file.
 //!
 //! What decides is the content and not a time: a state follows from the save on file
-//! exactly when it holds the same save. That also covers a state that came from another
-//! device, one that an earlier version wrote, and a clock that was changed.
+//! exactly when it holds the same save. That also covers a state that an earlier version wrote, and a clock that was changed.
 
 use super::{MobileError, NesController, hardcore_active, timeline_refusal, with_cabinet};
 use rustynes_core::Nes;
@@ -43,18 +42,6 @@ pub struct AutoState {
     /// battery RAM all the time has other bytes by the next call, and the state would
     /// then not be the save's.
     pub battery: Vec<u8>,
-    /// Which save is in it ([`NesController::save_print`]).
-    pub save_print: String,
-}
-
-/// What became of a state from another device, and which save is in it.
-#[derive(uniffi::Record, Clone, Debug)]
-pub struct CloudResume {
-    /// As for an automatic state. [`ResumeOutcome::SaveIsNewer`] means here that neither
-    /// is known to follow from the other, and that the player has to say.
-    pub outcome: ResumeOutcome,
-    /// [`NesController::save_print`] of the state's save.
-    pub save_print: String,
 }
 
 /// The save that `nes` holds: its battery RAM and its disk, as far as it has them.
@@ -69,27 +56,8 @@ fn disk_in(nes: &Nes) -> Option<Vec<u8>> {
     (nes.disk_side_count() != 0).then(|| nes.disk_image_bytes())
 }
 
-/// A save's name: the SHA-256 of its parts, each with its length before it.
-fn print_of(save: &Save) -> String {
-    use sha2::{Digest as _, Sha256};
-    let mut all = Vec::new();
-    for part in [&save.0, &save.1] {
-        let part = part.as_deref().unwrap_or_default();
-        all.extend_from_slice(&(part.len() as u64).to_le_bytes());
-        all.extend_from_slice(part);
-    }
-    Sha256::digest(&all)
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            use std::fmt::Write as _;
-            let _ = write!(hex, "{b:02x}");
-            hex
-        })
-}
-
 /// Put `state` into the console if `may_replace` says so of the save that is there and the
-/// one in the state. The second value is the latter. A refused state leaves the console as
-/// it was.
+/// one in the state. A refused state leaves the console as it was.
 ///
 /// Every state a host loads comes through here, [`NesController::load_state`] included, so
 /// that what has to follow a load does for each.
@@ -97,7 +65,7 @@ pub fn load(
     ctrl: &NesController,
     state: &[u8],
     may_replace: &dyn Fn(&Save, &Save) -> bool,
-) -> Result<(ResumeOutcome, Save), MobileError> {
+) -> Result<ResumeOutcome, MobileError> {
     let refused = |reason: String| MobileError::SaveState { reason };
     let mut g = ctrl.lock();
     // v1.8.6 - loading a state is what hardcore forbids.
@@ -134,7 +102,7 @@ pub fn load(
         g.frozen = false;
         g.audio_kept.clear();
         drop(g);
-        return Ok((ResumeOutcome::Resumed, brought));
+        return Ok(ResumeOutcome::Resumed);
     }
     let back = restore(&mut g, &before).map_err(|e| refused(e.to_string()));
     g.audio_kept.append(&mut sound);
@@ -148,7 +116,7 @@ pub fn load(
         g.power_on = Some(super::moment(&g.nes));
     }
     drop(g);
-    back.map(|()| (ResumeOutcome::SaveIsNewer, brought))
+    back.map(|()| ResumeOutcome::SaveIsNewer)
 }
 
 #[uniffi::export]
@@ -167,13 +135,8 @@ impl NesController {
         }
         let battery = Self::held_battery(&g).unwrap_or_default();
         let state = with_cabinet(&mut g, |cab| cab.snapshot()).unwrap_or_else(|| g.nes.snapshot());
-        let save_print = print_of(&save_in(&g.nes));
         drop(g);
-        Some(AutoState {
-            state,
-            battery,
-            save_print,
-        })
+        Some(AutoState { state, battery })
     }
 
     /// Go on from `state`, right after the game was opened and its save on file loaded.
@@ -192,44 +155,6 @@ impl NesController {
         load(self, &state, &|own, brought| {
             !save_on_file || brought == own
         })
-        .map(|(outcome, _)| outcome)
-    }
-
-    /// Go on from `state`, which came from another device while this game was open.
-    ///
-    /// Which of two different saves is the newer cannot be read off them, and the clocks
-    /// of two devices do not say it. So the state's replaces this console's only where
-    /// nothing is lost: there was none (`something_to_lose` is false), both are the same,
-    /// or this one's is `synced`, the save that this device and the others last had in
-    /// common ([`Self::save_print`]), and only the other side has gone on since.
-    ///
-    /// A game that cannot save has its state alone. Its save says nothing then, and
-    /// `something_to_lose` alone decides.
-    ///
-    /// # Errors
-    /// As [`Self::load_state`]. The console is then as it was.
-    pub fn resume_cloud_state(
-        &self,
-        state: Vec<u8>,
-        something_to_lose: bool,
-        synced: Option<String>,
-    ) -> Result<CloudResume, MobileError> {
-        let older = |own: &Save, brought: &Save| {
-            let saves = own.0.is_some() || own.1.is_some();
-            !something_to_lose
-                || saves && (brought == own || synced.as_deref() == Some(&print_of(own)))
-        };
-        let (outcome, save) = load(self, &state, &older)?;
-        Ok(CloudResume {
-            outcome,
-            save_print: print_of(&save),
-        })
-    }
-
-    /// A name for the save this console holds, the same on every device: a hash of its
-    /// battery RAM and its disk.
-    pub fn save_print(&self) -> String {
-        print_of(&save_in(&self.lock().nes))
     }
 }
 
@@ -279,36 +204,6 @@ mod tests {
         assert_eq!(now[AT], 0xB2, "the newer save is still there");
     }
 
-    /// A state from another device. This device's save gives way only where it is known
-    /// to be the older one, and the player is asked where it is not.
-    #[test]
-    fn a_state_from_another_device_replaces_only_an_older_save() {
-        let (theirs, _) = game(0xC3);
-        theirs.step_frame();
-        let cloud = theirs.auto_state().expect("a state");
-        assert_eq!(cloud.save_print, theirs.save_print());
-        let ask = |on_file: bool, synced: Option<String>| {
-            let (ours, _) = game(0xA1);
-            let got = ours
-                .resume_cloud_state(cloud.state.clone(), on_file, synced)
-                .expect("an answer");
-            assert_eq!(got.save_print, cloud.save_print);
-            (got.outcome, ours.battery_ram()[AT])
-        };
-        let (ours, _) = game(0xA1);
-        let common = Some(ours.save_print());
-        assert_ne!(common, Some(cloud.save_print.clone()));
-        // A new device; and one that has not saved since the two were the same.
-        assert_eq!(ask(false, None), (ResumeOutcome::Resumed, 0xC3));
-        assert_eq!(ask(true, common), (ResumeOutcome::Resumed, 0xC3));
-        // Both have gone on, or nothing is known.
-        for synced in [None, Some(cloud.save_print.clone()), Some(String::new())] {
-            assert_eq!(ask(true, synced), (ResumeOutcome::SaveIsNewer, 0xA1));
-        }
-        let same = theirs.resume_cloud_state(cloud.state.clone(), true, None);
-        assert_eq!(same.unwrap().outcome, ResumeOutcome::Resumed);
-    }
-
     /// A disk that a state brought is another save, and is said to be still to store:
     /// the file would otherwise keep the one from before, and win at the next start.
     #[test]
@@ -320,17 +215,15 @@ mod tests {
         assert!(!ctrl.disk_is_dirty(), "nothing new");
         put_other_disk_in(&ctrl, &bios);
         ctrl.clear_disk_dirty();
-        let second = ctrl.save_print();
         ctrl.load_state(first.state.clone()).expect("loads");
-        assert_eq!(ctrl.save_print(), first.save_print);
         assert!(ctrl.disk_is_dirty(), "another disk than the file has");
         ctrl.clear_disk_dirty();
         assert!(!ctrl.disk_is_dirty());
 
         put_other_disk_in(&ctrl, &bios);
         ctrl.clear_disk_dirty();
-        let got = ctrl.resume_cloud_state(first.state, true, Some(second));
-        assert_eq!(got.unwrap().outcome, ResumeOutcome::Resumed);
+        let got = ctrl.resume_auto_state(first.state, false);
+        assert_eq!(got.unwrap(), ResumeOutcome::Resumed);
         assert!(ctrl.disk_is_dirty());
         // Over a movie, whose disk is not the player's.
         ctrl.movie_record_from_power_on();
@@ -354,15 +247,15 @@ mod tests {
         let other = other.auto_state().expect("a state").state;
         let loads: [(&str, Vec<u8>, Load); 4] = [
             ("refused", other.clone(), |c, s| {
-                let got = c.resume_cloud_state(s, true, None).unwrap();
-                assert_eq!(got.outcome, ResumeOutcome::SaveIsNewer);
+                let got = c.resume_auto_state(s, true).unwrap();
+                assert_eq!(got, ResumeOutcome::SaveIsNewer);
             }),
             ("unreadable", vec![1, 2, 3], |c, s| {
                 c.load_state(s).unwrap_err();
             }),
             ("the same disk", same.clone(), |c, s| {
-                let got = c.resume_cloud_state(s, true, None).unwrap();
-                assert_eq!(got.outcome, ResumeOutcome::Resumed);
+                let got = c.resume_auto_state(s, true).unwrap();
+                assert_eq!(got, ResumeOutcome::Resumed);
             }),
             ("loaded by hand", same, |c, s| c.load_state(s).unwrap()),
         ];
@@ -375,8 +268,8 @@ mod tests {
             ctrl.clear_disk_dirty();
             assert!(!ctrl.disk_is_dirty(), "{what}");
         }
-        let got = ctrl.resume_cloud_state(other, true, None).unwrap();
-        assert_eq!(got.outcome, ResumeOutcome::SaveIsNewer);
+        let got = ctrl.resume_auto_state(other, true).unwrap();
+        assert_eq!(got, ResumeOutcome::SaveIsNewer);
         assert!(!ctrl.disk_is_dirty(), "a refusal leaves nothing to store");
     }
 
@@ -449,17 +342,13 @@ mod tests {
     #[test]
     fn every_loaded_state_leaves_the_past_behind() {
         type Load = fn(&NesController, Vec<u8>);
-        let loads: [(&str, Load); 3] = [
+        let loads: [(&str, Load); 2] = [
             ("load_state", |c, s| c.load_state(s).unwrap()),
             ("auto", |c, s| {
                 assert_eq!(
                     c.resume_auto_state(s, false).unwrap(),
                     ResumeOutcome::Resumed
                 );
-            }),
-            ("cloud", |c, s| {
-                let got = c.resume_cloud_state(s, false, None).unwrap();
-                assert_eq!(got.outcome, ResumeOutcome::Resumed);
             }),
         ];
         for (name, load) in loads {
@@ -492,36 +381,23 @@ mod tests {
         }
     }
 
-    /// A game that cannot save has its state alone, so that one is the progress: another
-    /// device's replaces it only where the host says that there is none.
+    /// A game that cannot save has no file that its state could contradict, so it is always
+    /// taken up again; one that cannot be read leaves the console as it was.
     #[test]
-    fn a_game_without_a_save_is_asked_about_too() {
+    fn a_game_without_a_save_goes_on_from_its_state() {
         for rom in [tiny_nrom(), synthetic_dual_cabinet()] {
-            without_a_save(&|| NesController::new(rom.clone(), DEFAULT_SAMPLE_RATE).unwrap());
+            let open = || NesController::new(rom.clone(), DEFAULT_SAMPLE_RATE).unwrap();
+            let played = open();
+            played.step_frame();
+            let state = played.auto_state().unwrap().state;
+            let again = open();
+            let before = again.save_state();
+            again.resume_auto_state(vec![1, 2], true).unwrap_err();
+            assert!(again.save_state() == before);
+            let outcome = again.resume_auto_state(state.clone(), true).unwrap();
+            assert_eq!(outcome, ResumeOutcome::Resumed);
+            assert!(again.save_state() == state);
         }
-    }
-
-    fn without_a_save(open: &dyn Fn() -> Arc<NesController>) {
-        let theirs = open();
-        theirs.step_frame();
-        let cloud = theirs.auto_state().unwrap();
-        for synced in [None, Some(cloud.save_print.clone())] {
-            let ours = open();
-            for _ in 0..5 {
-                ours.step_frame();
-            }
-            let before = ours.save_state();
-            let got = ours.resume_cloud_state(cloud.state.clone(), true, synced.clone());
-            assert_eq!(got.unwrap().outcome, ResumeOutcome::SaveIsNewer);
-            assert!(ours.save_state() == before, "left as it was");
-            let got = ours.resume_cloud_state(cloud.state.clone(), false, synced);
-            assert_eq!(got.unwrap().outcome, ResumeOutcome::Resumed);
-            assert!(ours.save_state() == cloud.state);
-            assert!(ours.resume_cloud_state(vec![1, 2], true, None).is_err());
-        }
-        // And its own is always taken up again, there being no file it could contradict.
-        let again = open().resume_auto_state(cloud.state, true).unwrap();
-        assert_eq!(again, ResumeOutcome::Resumed);
     }
 
     /// While a movie or a netplay session has the console, and after it until the

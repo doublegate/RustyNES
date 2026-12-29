@@ -70,38 +70,15 @@ internal fun resumeAutoState(
     { AutoResume.afterRefusal(it is MobileException.HardcoreBlocked) },
 )
 
-/** What [resumeCloudState] made of a state, and the name of the save in it, if it was read. */
-internal class CloudAnswer(val resume: AutoResume, val savePrint: String?)
-
 /**
- * Go on from a [state] that came from another device while the game was open.
- * [somethingToLose]: this device has progress that it could cost. [synced]: the save that both sides last had
- * in common, if known (`resume.rs` has the rule).
+ * Go on from a [state] that came from another device, which the player has chosen over the
+ * one that runs.
  */
-internal fun resumeCloudState(
-    ctrl: NesControllerInterface,
-    state: ByteArray,
-    somethingToLose: Boolean,
-    synced: String?,
-): CloudAnswer = runCatching { ctrl.resumeCloudState(state, somethingToLose, synced) }.fold(
-    {
-        val loaded = it.outcome == ResumeOutcome.RESUMED
-        CloudAnswer(if (loaded) AutoResume.LOAD else AutoResume.SKIP_OLDER, it.savePrint)
-    },
-    {
-        val hardcore = it is MobileException.HardcoreBlocked
-        CloudAnswer(if (hardcore) AutoResume.SKIP_HARDCORE else AutoResume.SKIP_FAILED, null)
-    },
-)
-
-/**
- * Whether this device has a save that a cloud state could cost. One that was there when the
- * game was opened is; and so is one the player has had time to make since, for the answer
- * from the cloud can take long. Not one that is there because the game began: most write
- * their save memory in the first second.
- */
-internal fun hasSaveToLose(unsent: Boolean, openForMillis: Long): Boolean =
-    unsent || openForMillis > 60_000
+internal fun loadCloudState(ctrl: NesControllerInterface, state: ByteArray): AutoResume =
+    runCatching { ctrl.loadState(state) }.fold(
+        { AutoResume.LOAD },
+        { if (it is MobileException.HardcoreBlocked) AutoResume.SKIP_HARDCORE else AutoResume.SKIP_FAILED },
+    )
 
 /**
  * Hand what the achievements of [ctrl]'s game have counted to [store]. Nothing when no game

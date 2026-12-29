@@ -3,26 +3,24 @@ package com.doublegate.rustynes
 
 import android.content.Context
 
-/** v3.8.3: where [CloudMarks] are kept, by game: SharedPreferences `cloud-saves`. */
+/** v3.8.3: where [CloudFiles.ours] is kept, by game: SharedPreferences `cloud-saves`. */
 internal object CloudBook {
     private fun prefs(context: Context) = context.getSharedPreferences("cloud-saves", Context.MODE_PRIVATE)
 
-    fun marks(context: Context, sha: String): CloudMarks = prefs(context).run {
-        CloudMarks(getString("cloud.$sha", null), getString("own.$sha", null), getString("save.$sha", null))
-    }
+    fun ours(context: Context, sha: String): List<String> =
+        prefs(context).getString("ours.$sha", null)?.split(',').orEmpty()
 
-    fun setMarks(context: Context, sha: String, marks: CloudMarks) {
-        prefs(context).edit()
-            .putString("cloud.$sha", marks.cloud)
-            .putString("own.$sha", marks.own)
-            .putString("save.$sha", marks.save)
-            .apply()
-    }
-
-    /** The save in the automatic state that is kept here ([KeptState.savePrint]). */
-    fun kept(context: Context, sha: String): String? = prefs(context).getString("kept.$sha", null)
-
-    fun setKept(context: Context, sha: String, print: String) {
-        prefs(context).edit().putString("kept.$sha", print).apply()
+    /** On the drive when this returns (`commit`): see [CloudFiles.addOurs]. */
+    @Synchronized
+    fun add(context: Context, sha: String, hash: String) {
+        val all = withHash(ours(context, sha), hash)
+        prefs(context).edit().putString("ours.$sha", all.joinToString(",")).commit()
     }
 }
+
+/** How many are remembered. One is enough while every push has an outcome; more are for those
+ *  that seemed to fail and arrived. */
+internal const val OURS_KEPT = 16
+
+/** [ours] with [hash] as the newest. */
+internal fun withHash(ours: List<String>, hash: String): List<String> = (ours - hash + hash).takeLast(OURS_KEPT)

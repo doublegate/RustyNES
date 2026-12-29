@@ -8,12 +8,16 @@ import uniffi.rustynes_mobile.NesControllerInterface
  * end. `docs/android.md` ("The automatic state in the cloud") has the states, every event in
  * every state, and the reasons; `CloudSyncTest` reads that table and holds this file to it.
  *
- * Two rules carry all of it:
+ * Three rules carry all of it:
  *
+ * - A copy of another device never gets into the game by itself. The answer of the cloud
+ *   comes when the game already runs, and which of two copies is wanted is the player's to
+ *   say.
  * - Nothing in the cloud is replaced that this device has not sent, taken or been told to
- *   replace. That is checked where the copy is written ([Push.over]), so that it holds
- *   whatever was missed before: an answer that never came, or another device meanwhile.
- * - A copy counts as taken when it is in this device's files, and not when it is running.
+ *   replace. That is checked where the copy is written ([Push.mayReplace]), so that it holds
+ *   whatever was missed before.
+ * - What this device sends is its own from before it leaves, so nobody has to wait for the
+ *   outcome to know it again.
  */
 
 /** Where this device stands with the cloud's copy of the game that is open. */
@@ -24,84 +28,48 @@ internal enum class CloudState {
     /** The game was opened and the cloud has been asked for its copy. */
     ASKING,
 
-    /** A copy is being put into the game and into this device's files. */
-    TAKING,
-
-    /** The cloud has a copy that this device has not taken: none is sent over it. */
+    /** The cloud has a copy that is not this device's: none is sent over it. */
     HELD,
 }
 
 internal enum class CloudEvent {
     ASK,
-    NOTHING,
-    KNOWN,
-    NEW,
-    TAKEN,
-    NOT_TAKEN,
-    CONFLICT,
-    KEEP_MINE,
-    TAKE_THEIRS,
-    REFUSED,
+    NOTHING_NEW,
+    ANOTHER,
+    SETTLED,
 }
 
 /** The state after [event], or null when it changes nothing, as one that comes too late. */
-internal fun CloudState.after(event: CloudEvent): CloudState? = when (this) {
-    CloudState.FREE -> when (event) {
-        CloudEvent.ASK -> CloudState.ASKING
-        CloudEvent.CONFLICT, CloudEvent.REFUSED -> CloudState.HELD
-        else -> null
-    }
-    CloudState.ASKING -> when (event) {
-        CloudEvent.NOTHING, CloudEvent.KNOWN -> CloudState.FREE
-        CloudEvent.NEW -> CloudState.TAKING
-        CloudEvent.NOT_TAKEN, CloudEvent.CONFLICT -> CloudState.HELD
-        else -> null
-    }
-    CloudState.TAKING -> when (event) {
-        CloudEvent.TAKEN -> CloudState.FREE
-        CloudEvent.NOT_TAKEN, CloudEvent.CONFLICT -> CloudState.HELD
-        else -> null
-    }
-    CloudState.HELD -> when (event) {
-        CloudEvent.KEEP_MINE -> CloudState.FREE
-        CloudEvent.TAKE_THEIRS -> CloudState.TAKING
-        else -> null
-    }
+internal fun CloudState.after(event: CloudEvent): CloudState? = when (event) {
+    CloudEvent.ASK -> CloudState.ASKING.takeIf { this == CloudState.FREE }
+    CloudEvent.NOTHING_NEW -> CloudState.FREE.takeIf { this == CloudState.ASKING }
+    CloudEvent.ANOTHER -> CloudState.HELD.takeIf { this != CloudState.HELD }
+    CloudEvent.SETTLED -> CloudState.FREE.takeIf { this == CloudState.HELD }
 }
-
-/**
- * What is known of a game's two copies, kept across openings. It answers what neither the
- * copies nor the clocks of two devices can: which side has changed since.
- */
-internal data class CloudMarks(
-    /** The hash of the cloud's copy that this device last sent, took, or may replace. */
-    val cloud: String? = null,
-    /** The hash of the automatic state here when both sides were last the same. */
-    val own: String? = null,
-    /** The save that both had then (`NesController.savePrint`). */
-    val save: String? = null,
-)
-
-/** A state in the automatic slot, and the name of the save in it. */
-internal class KeptState(val bytes: ByteArray, val savePrint: String?)
 
 /** This device's files of the game. */
 internal interface CloudFiles {
-    var marks: CloudMarks
+    /**
+     * The hashes of the copies that are this device's own: sent, taken, or given up by the
+     * player for its own. Kept across openings. Only [addOurs] changes it.
+     */
+    val ours: List<String>
+
+    /** Remember [hash], on the drive when this returns. */
+    fun addOurs(hash: String)
 
     /** The automatic slot. */
-    fun slot(): KeptState?
+    fun slot(): ByteArray?
 
-    /** Write save, disk and automatic state of this moment; the state, or null when any of
-     *  them did not reach its file. */
-    fun store(): ByteArray?
+    /** Write save, disk and automatic state of this moment; whether all of them reached
+     *  their files. */
+    fun store(): Boolean
 }
 
-/** What to send: [bytes], and only over the copy with the hash `over`, or over none. */
-class Push(internal val bytes: ByteArray, private val over: String?) {
+/** What to send: [bytes], and only over a copy whose hash is one of [over], or over none. */
+class Push(internal val bytes: ByteArray, private val over: List<String>) {
     /** Whether the copy that is [there] may be replaced. Empty: there is none. */
-    internal fun mayReplace(there: ByteArray): Boolean =
-        there.isEmpty() || there.contentEquals(bytes) || sha256Hex(there) == over
+    internal fun mayReplace(there: ByteArray): Boolean = there.isEmpty() || sha256Hex(there) in over
 }
 
 /** What became of a push. */
@@ -112,40 +80,28 @@ enum class Sent {
     /** The cloud has a copy that is not this device's, and still has it. */
     REFUSED,
 
-    /** It did not arrive. */
+    /** It did not arrive, as far as is known. */
     FAILED,
 }
 
 /**
- * The cloud and one opening of a game, whose console is [ctrl]. [unsent]: when it was opened,
- * this device had progress of its own that a copy from the cloud could cost. [openFor]: how
- * long the game has been open, in milliseconds.
- *
- * Calls come from the main thread and, for [arrived] and [take], from one that may block.
+ * The cloud and one opening of a game, whose console is [ctrl]. Calls come from the main
+ * thread and, for [arrived] and [take], from one that may block.
  */
-internal class CloudSync(
-    private val ctrl: NesControllerInterface,
-    private val files: CloudFiles,
-    private val unsent: Boolean,
-    private val openFor: () -> Long,
-) {
+internal class CloudSync(private val ctrl: NesControllerInterface, private val files: CloudFiles) {
     @Volatile
     var state = CloudState.FREE
         private set
 
-    private var sending: KeptState? = null
+    private var sending = false
     private var again = false
-
-    /** The marks when [sending] left. */
-    private var before = CloudMarks()
 
     @Volatile
     private var ended = false
 
     /**
-     * The game was closed or another opening took its place. The files and the marks are the
-     * next one's from here on: nothing more is sent, and what the player chose too late is not
-     * written down. Only the outcome of a push that was under way still is ([sent]).
+     * The game was closed or another opening took its place. The files are the next one's from
+     * here on: nothing more is sent, asked or written down.
      */
     @Synchronized
     fun end() {
@@ -159,104 +115,67 @@ internal class CloudSync(
         return true
     }
 
-    /** The cloud is asked for its copy. */
-    fun ask() = on(CloudEvent.ASK)
+    /** The cloud is asked for its copy; false when it has been already. */
+    fun ask(): Boolean = on(CloudEvent.ASK)
 
-    /** Both the cloud's store and this device say that there are two copies; whether the
-     *  player is to be asked. */
-    fun conflict(): Boolean = on(CloudEvent.CONFLICT)
-
-    /** The answer came at a time when the game may not be touched. */
-    fun postponed() = on(CloudEvent.NOT_TAKEN)
+    /** Play Games says that there are two copies; whether the player is to be asked. */
+    fun conflict(): Boolean = on(CloudEvent.ANOTHER)
 
     /**
-     * The answer: the cloud's copy, or null when there is none or it could not be had. It is
-     * taken if it costs nothing here. Returns what became of it, or null when it was nothing
-     * new.
+     * The answer: the cloud's copy, or null when there is none or it could not be had. Whether
+     * the player is to be asked which copy to keep. The game is not touched.
      */
-    fun arrived(copy: ByteArray?): AutoResume? {
-        if (copy == null) {
-            on(CloudEvent.NOTHING)
-            return null
-        }
-        val hash = sha256Hex(copy)
-        if (files.marks.cloud == hash) {
-            // What this device has gone on from since, or is on its way to replace.
-            on(CloudEvent.KNOWN)
-            return null
-        }
-        val own = files.slot()
-        if (own != null && own.bytes.contentEquals(copy)) {
-            files.marks = CloudMarks(hash, hash, own.savePrint)
-            on(CloudEvent.KNOWN)
-            return null
-        }
-        return put(copy, CloudEvent.NEW, hasSaveToLose(unsent, openFor()))
+    fun arrived(copy: ByteArray?): Boolean {
+        // The slot as well: v3.8.2 sent its content and remembered nothing.
+        val known = copy == null || sha256Hex(copy) in files.ours || files.slot()?.contentEquals(copy) == true
+        if (!known) return on(CloudEvent.ANOTHER)
+        if (on(CloudEvent.NOTHING_NEW) && copy != null) files.addOurs(sha256Hex(copy))
+        return false
     }
 
-    /** The player has chosen the cloud's copy. */
-    fun take(copy: ByteArray): AutoResume? = put(copy, CloudEvent.TAKE_THEIRS, somethingToLose = false)
+    /**
+     * The player has chosen the cloud's [copy]: into the game, and into this device's files.
+     * Only then is it settled. What became of it, or null when there is no such question.
+     */
+    fun take(copy: ByteArray): AutoResume? {
+        if (ended || state != CloudState.HELD) return null
+        val resumed = loadCloudState(ctrl, copy)
+        if (resumed != AutoResume.LOAD) return resumed
+        if (!runCatching { files.store() }.getOrDefault(false)) return AutoResume.NOT_STORED
+        files.addOurs(sha256Hex(copy))
+        on(CloudEvent.SETTLED)
+        return AutoResume.LOAD
+    }
 
     /** The player has chosen this device's: [copy], which the cloud has, may be replaced. */
     @Synchronized
     fun keepMine(copy: ByteArray) {
-        if (ended) return
-        files.marks = files.marks.copy(cloud = sha256Hex(copy))
-        on(CloudEvent.KEEP_MINE)
-    }
-
-    private fun put(copy: ByteArray, event: CloudEvent, somethingToLose: Boolean): AutoResume? {
-        if (!on(event)) return null
-        var end = CloudEvent.NOT_TAKEN
-        try {
-            val answer = resumeCloudState(ctrl, copy, somethingToLose, files.marks.save)
-            if (answer.resume != AutoResume.LOAD) return answer.resume
-            // Into the files before anything else: a process that ends here must find the
-            // save and the state of one side, and the marks of before.
-            val stored = runCatching { files.store() }.getOrNull() ?: return AutoResume.NOT_STORED
-            files.marks = CloudMarks(sha256Hex(copy), sha256Hex(stored), answer.savePrint)
-            end = CloudEvent.TAKEN
-            return AutoResume.LOAD
-        } finally {
-            on(end)
-        }
+        if (!on(CloudEvent.SETTLED)) return
+        files.addOurs(sha256Hex(copy))
     }
 
     /** What is to be sent now, if anything. Then [sent] has to be called with the outcome. */
     @Synchronized
     fun startPush(): Push? {
         if (ended || state != CloudState.FREE) return null
-        if (sending != null) {
-            // Two at once would each be a stranger's copy to the other.
+        if (sending) {
+            // One at a time: of two, the older could arrive last.
             again = true
             return null
         }
         val slot = files.slot() ?: return null
-        val marks = files.marks
-        val over = marks.cloud
-        if (sha256Hex(slot.bytes) == over) return null
-        sending = slot
-        before = marks
-        return Push(slot.bytes, over)
+        // Before it leaves. Whether it arrives may never be known, and if it does, the next
+        // opening of the game may see it before the outcome comes back.
+        files.addOurs(sha256Hex(slot))
+        sending = true
+        return Push(slot, files.ours)
     }
 
-    /**
-     * What became of the push; whether another state waits to be sent. That the cloud has it
-     * is true whoever is open by now, and the next opening must know it, or it would take this
-     * device's own copy for another's. But not where the marks have moved on since: then the
-     * other side of them is a later copy.
-     */
+    /** What became of the push; whether another state waits to be sent. */
     @Synchronized
     fun sent(outcome: Sent): Boolean {
-        val slot = sending ?: return false
-        sending = null
-        when (outcome) {
-            Sent.YES -> if (files.marks == before) {
-                files.marks = sha256Hex(slot.bytes).let { CloudMarks(it, it, slot.savePrint) }
-            }
-            Sent.REFUSED -> on(CloudEvent.REFUSED)
-            Sent.FAILED -> Unit
-        }
+        sending = false
+        if (outcome == Sent.REFUSED) on(CloudEvent.ANOTHER)
         return again.also { again = false } && !ended && state == CloudState.FREE
     }
 }

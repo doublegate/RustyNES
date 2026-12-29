@@ -172,7 +172,7 @@
     <!-- ===== Play Games / cloud saves (Workstream D+E) — DISTINCT from RetroAchievements ===== -->
     <string name="settings_play_games">Play Games</string>
     <string name="settings_cloud_saves">Cloud saves (Play Games)</string>
-    <string name="settings_cloud_saves_hint">Sync your save-states across devices via Google Play Games. Where both sides have gone on, you are asked which copy to keep. Separate from RetroAchievements.</string>
+    <string name="settings_cloud_saves_hint">Sync your save-states across devices via Google Play Games. When the cloud has another device\'s copy, you are asked which one to keep. Separate from RetroAchievements.</string>
     <string name="settings_play_games_signin">Sign in to Play Games</string>
     <string name="settings_play_games_signin_hint">Sign in to Google Play Games to enable cloud-synced save-states and Play achievements.</string>
 

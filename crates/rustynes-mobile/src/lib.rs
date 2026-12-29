@@ -1862,7 +1862,7 @@ impl NesController {
     /// hardcore `RetroAchievements` session is active (loading a state is the
     /// loosely-cheating affordance hardcore forbids; `save_state` stays allowed).
     pub fn load_state(&self, data: Vec<u8>) -> Result<(), MobileError> {
-        resume::load(self, &data, &|_, _| true).map(|_| ())
+        resume::load(self, &data, &|_, _| true).map(drop)
     }
 
     /// v2.7.4 (frontend audit MOB-05) — whether the cartridge's header sets
@@ -2888,8 +2888,11 @@ impl NesController {
         if local_port != 0 && local_port == g.netplay_port {
             g.netplay = None;
             g.netplay_ended = None;
-            // Nor is the port any more, should it not be had again.
+            // Nor is anything else of it left, should the port not be had again.
             g.netplay_port = 0;
+            g.netplay_desync = false;
+            g.netplay_last_stalled = false;
+            g.netplay_relayed = false;
         }
         let socket = UdpSocket::bind(local).map_err(failed)?;
         socket.set_nonblocking(true).map_err(failed)?;

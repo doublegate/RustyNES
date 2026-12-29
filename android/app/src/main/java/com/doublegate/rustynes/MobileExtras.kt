@@ -164,11 +164,6 @@ enum class AutoResume {
             NOT_STORED -> R.string.notice_cloud_not_stored
             NONE, LOAD -> null
         }
-
-    /** v3.8.3: whether the player has to say which copy is kept, after this answer to a copy
-     *  from the cloud. One that cannot be read here would otherwise be in the way for good. */
-    val asks: Boolean
-        get() = this == SKIP_OLDER || this == SKIP_FAILED
 }
 
 /**
