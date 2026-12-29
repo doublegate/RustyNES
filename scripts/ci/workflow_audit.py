@@ -149,12 +149,15 @@ def downloads(name: str, text: str) -> list[str]:
     for number, script in run_blocks(text):
         lines = joined_lines(script)
         whole = "\n".join(lines)
+        # One check for each download. A list of sums can hold several, but none of ours does.
+        fetched = sum(bool(re.search(r"\b(curl|wget)\b", line)) for line in lines)
+        checked = len(re.findall(r"\b(?:sha256sum|shasum -a 256) -c\b", whole))
         for line in lines:
             if re.search(r"\b(curl|wget)\b", line):
-                if re.search(r"\|\s*(sudo\s+)?(tar|bash|sh|python3?|gunzip)\b", line):
+                if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", line):
                     bad(number, f"unpacked or run as it arrives, unchecked: `{line}`")
-                elif not re.search(r"\b(sha256sum|shasum -a 256) -c\b", whole):
-                    bad(number, f"no checksum in the same step: `{line}`")
+                elif checked < fetched:
+                    bad(number, f"{checked} checksums for {fetched} downloads in this step: `{line}`")
             if re.search(r"\bpip3? install\b", line) and "--require-hashes" not in line:
                 bad(number, f"pip without --require-hashes: `{line}`")
             if re.search(r"\bgem install\b", line):
@@ -267,7 +270,7 @@ def included_files(root: Path) -> set[str]:
     for source in sorted(p for p in tracked if p.endswith(".rs")):
         text = (root / source).read_text(encoding="utf-8", errors="replace")
         for call, end in include_calls(text):
-            if re.match(r'\s*concat!\(\s*env!\(\s*"OUT_DIR"', text[end:]):
+            if re.match(r'\s*concat!\(\s*env!\(\s*(?:r#*)?"OUT_DIR"', text[end:]):
                 continue  # written by a build script
             # The strings up to the parenthesis that closes the macro.
             parts, depth, at = [], 1, end
@@ -342,11 +345,37 @@ def job(text: str, name: str) -> str:
     return m[1]
 
 
+# Settings that decide what a check finds, by the commands they matter to.
+STRICTNESS = {"RUSTDOCFLAGS": "cargo doc", "WASM_OPT": "wasm_core_bench"}
+
+
+def strictness(jobs: str, line: int) -> str:
+    """The settings that the `env:` of a job and of its step at this line give a command."""
+    lines = jobs.split("\n")
+    steps = [n for n, text in enumerate(lines) if re.match(r"^      - ", text)] + [len(lines)]
+    first = max((n for n in steps if n < line), default=0)
+    own = range(first, min(n for n in steps if n > first))
+    found = {}
+    for n, text in enumerate(lines):
+        m = re.match(rf"^( +)({'|'.join(STRICTNESS)}):\s*(.+)$", text)
+        if m and (len(m[1]) == 6 or n in own):
+            found[m[2]] = plain_scalar(m[3])
+    return "".join(f"{name}={shlex.quote(value)} " for name, value in found.items())
+
+
 def canonical(command: str) -> str:
-    """One spelling for one check: wrappers and the order of arguments do not count."""
+    """One spelling for one check: wrappers and the order of arguments do not count, nor does the
+    environment, but for what STRICTNESS names."""
     words = shlex.split(command)
+    strict = []
     while words and (words[0] == "env" or re.match(r"^[A-Z_]+=", words[0])):
+        if STRICTNESS.get(words[0].partition("=")[0], "\0") in command:
+            strict.append(words[0])
         words = words[1:]
+    return " ".join([*sorted(strict), canonical_words(words)])
+
+
+def canonical_words(words: list[str]) -> str:
     if words[:2] == ["bash", "scripts/ci/isolated-home.sh"]:
         words = words[2:]
     if words[:1] == ["bash"]:
@@ -369,10 +398,10 @@ def ci_checks(ci: str) -> dict[str, str]:
     """Canonical command -> the job that runs it."""
     checks: dict[str, str] = {}
     for name in GATE_JOBS:
-        for _, script in run_blocks(job(ci, name)):
+        for number, script in run_blocks(job(ci, name)):
             for line in joined_lines(script):
                 if CHECK.match(line) and not any(re.search(p, line) for p in GATES_ELSEWHERE):
-                    checks.setdefault(canonical(line), name)
+                    checks.setdefault(canonical(strictness(job(ci, name), number) + line), name)
     return checks
 
 
