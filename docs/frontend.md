@@ -3568,6 +3568,14 @@ or the program, goes by itself.
   the next console is installed or the load has failed. An FDS disk that is opened again is
   built from its `.fds.sav`; the game used to run on between that read and its own last
   write, which the new console then wrote over.
+- **The disk's file follows the disk in the drive (v3.8.3).** Whether there is something to
+  store is the host's question, and a snapshot can only say what was so when it was made. So
+  `Nes::restore` (a loaded state, a step back in the rewind buffer) answers it anew, for every
+  host in one place: yes if a write still waited, and yes if the state brought another disk.
+  `Nes::restore_quiet` leaves it: run-ahead and netplay go back to where the game stands, and
+  the flag of that moment is in their snapshot. The libretro core loads every state quietly and
+  compares contents instead (`persist_fds_disk`), for it cannot tell a player's load from
+  run-ahead's. Neither is part of the state format.
 - **Shutting down happens once, however the event loop ends** (`App::shut_down`): from
   `about_to_wait` on a quit, and again after `run_app` returned, for winit need not come to
   `about_to_wait` after an exit it was told of elsewhere. If nobody could be asked, an

@@ -1720,7 +1720,9 @@ impl RustyNesLibretro {
             );
             self.options = recorded;
         }
-        self.fds_restored = self.fds_save_path.is_some();
+        // With one content filed, there is no earlier one that the file could go back to,
+        // and run-ahead loads a state every frame.
+        self.fds_restored |= self.fds_save_path.is_some() && self.fds_filed.len() > 1;
         true
     }
 

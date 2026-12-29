@@ -1146,11 +1146,6 @@ struct Inner {
     /// a disk game had its disk writes stored over the player's (the desktop
     /// had the same defect until v2.9.9, NF-16).
     disk_held: Option<DiskHeld>,
-    /// v3.8.3 — a state brought another disk than there was, and the host has not stored
-    /// it. The disk itself is as clean as it was when the state was made, so it does not
-    /// say so; the file then kept the disk from before, and the next start took it for
-    /// the newer one.
-    disk_from_state: bool,
     /// v3.8.3 — sound that is due before the console's own: it was taken out of it while a
     /// state was looked at (`resume.rs`).
     audio_kept: Vec<f32>,
@@ -1308,7 +1303,7 @@ impl NesController {
             g.nes.set_disk_refusal(told);
             DiskHeld {
                 image: g.nes.disk_image_bytes(),
-                dirty: g.nes.disk_is_dirty() || g.disk_from_state,
+                dirty: g.nes.disk_is_dirty(),
                 console,
                 lost,
             }
@@ -1345,8 +1340,9 @@ impl NesController {
         g.nes.power_cycle();
         if disk_back && let Some(held) = g.disk_held.take() {
             // Still to be stored only if it was when the session began.
-            g.disk_from_state = held.dirty;
-            if !held.dirty {
+            if held.dirty {
+                g.nes.mark_disk_dirty();
+            } else {
                 g.nes.clear_disk_dirty();
             }
         }
@@ -1549,7 +1545,6 @@ impl NesController {
                 playback_player_options: None,
                 battery_held: None,
                 disk_held: None,
-                disk_from_state: false,
                 audio_kept: Vec::new(),
                 hd_pack: None,
                 script: None,
@@ -1615,7 +1610,6 @@ impl NesController {
         g.playback_player_options = None;
         g.battery_held = None;
         g.disk_held = None;
-        g.disk_from_state = false;
         g.audio_kept.clear();
         g.hd_pack = None;
         g.script = None;
@@ -2060,10 +2054,9 @@ impl NesController {
     /// [`Self::disk_image_bytes`].
     pub fn disk_is_dirty(&self) -> bool {
         let g = self.lock();
-        g.disk_held.as_ref().map_or_else(
-            || g.nes.disk_is_dirty() || g.disk_from_state,
-            |held| held.dirty,
-        )
+        g.disk_held
+            .as_ref()
+            .map_or_else(|| g.nes.disk_is_dirty(), |held| held.dirty)
     }
 
     /// v2.9.7 — clear the disk's dirty flag after the host saved the image.
@@ -2073,7 +2066,6 @@ impl NesController {
             held.dirty = false;
         } else {
             g.nes.clear_disk_dirty();
-            g.disk_from_state = false;
         }
     }
 
@@ -2896,6 +2888,8 @@ impl NesController {
         if local_port != 0 && local_port == g.netplay_port {
             g.netplay = None;
             g.netplay_ended = None;
+            // Nor is the port any more, should it not be had again.
+            g.netplay_port = 0;
         }
         let socket = UdpSocket::bind(local).map_err(failed)?;
         socket.set_nonblocking(true).map_err(failed)?;
@@ -4909,11 +4903,14 @@ mod tests {
         *other.last_mut().expect("disk") = 0x5A;
         let mut theirs = Nes::from_disk(&other, bios).expect("disk");
         theirs.set_rom_identity(*ctrl.lock().nes.rom_sha256());
-        ctrl.lock().nes.restore(&theirs.snapshot()).expect("state");
+        let mut g = ctrl.lock();
+        g.nes.restore(&theirs.snapshot()).expect("state");
+        g.nes.clear_disk_dirty(); // what counts below is the game's own write
+        drop(g);
         run_until_disk_dirty(ctrl);
     }
 
-    fn run_until_disk_dirty(ctrl: &NesController) {
+    pub fn run_until_disk_dirty(ctrl: &NesController) {
         for _ in 0..600 {
             if ctrl.lock().nes.disk_is_dirty() {
                 return;

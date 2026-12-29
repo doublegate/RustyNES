@@ -117,6 +117,7 @@ pub fn load(
     let before = with_cabinet(&mut g, |cab| cab.snapshot()).unwrap_or_else(|| g.nes.snapshot());
     // Nobody has played it since it was switched on.
     let fresh = g.power_on == Some(super::moment(&g.nes));
+    let waited = g.nes.disk_is_dirty();
     // The state is only looked at by loading it. What the host has not collected of the
     // sound is in no snapshot, so it is put aside for a refusal.
     let mut sound = g.nes.drain_audio();
@@ -127,7 +128,6 @@ pub fn load(
     }
     let brought = save_in(&g.nes);
     if may_replace(&own, &brought) {
-        g.disk_from_state |= brought.1 != own.1;
         // The whole machine is another one now: neither what stopped the last nor its
         // sound is this one's. The snapshot's controller latch is not seen: every frame
         // latches the buttons that are held before it runs (MOB-01).
@@ -138,6 +138,11 @@ pub fn load(
     }
     let back = restore(&mut g, &before).map_err(|e| refused(e.to_string()));
     g.audio_kept.append(&mut sound);
+    if !waited {
+        // The core has seen the disk change twice (`Nes::disk_is_dirty`), and it is the
+        // one from before again.
+        g.nes.clear_disk_dirty();
+    }
     if fresh {
         // The restores moved the timeline on, and it is still as it was switched on.
         g.power_on = Some(super::moment(&g.nes));
@@ -233,8 +238,8 @@ mod tests {
     use super::*;
     use crate::DEFAULT_SAMPLE_RATE;
     use crate::tests::{
-        battery_nrom, disk_writing_game, put_other_disk_in, synthetic_dual_cabinet,
-        synthetic_fds_disk, tiny_nrom,
+        battery_nrom, disk_writing_game, put_other_disk_in, run_until_disk_dirty,
+        synthetic_dual_cabinet, synthetic_fds_disk, tiny_nrom,
     };
     use std::sync::Arc;
 
@@ -332,6 +337,47 @@ mod tests {
         ctrl.movie_stop();
         ctrl.power_cycle();
         assert!(ctrl.disk_is_dirty(), "still to be stored");
+    }
+
+    /// What the game wrote and the host has not stored yet is still to be stored, whatever
+    /// becomes of a state: refused, unreadable, or taken with the very same disk in it.
+    #[test]
+    fn a_disk_write_that_waits_outlives_a_loaded_state() {
+        type Load = fn(&NesController, Vec<u8>);
+        let (ctrl, bios) = disk_writing_game();
+        run_until_disk_dirty(&ctrl);
+        let waiting = ctrl.save_state();
+        ctrl.clear_disk_dirty();
+        let same = ctrl.auto_state().expect("a state").state;
+        let (other, _) = disk_writing_game();
+        put_other_disk_in(&other, &bios);
+        let other = other.auto_state().expect("a state").state;
+        let loads: [(&str, Vec<u8>, Load); 4] = [
+            ("refused", other.clone(), |c, s| {
+                let got = c.resume_cloud_state(s, true, None).unwrap();
+                assert_eq!(got.outcome, ResumeOutcome::SaveIsNewer);
+            }),
+            ("unreadable", vec![1, 2, 3], |c, s| {
+                c.load_state(s).unwrap_err();
+            }),
+            ("the same disk", same.clone(), |c, s| {
+                let got = c.resume_cloud_state(s, true, None).unwrap();
+                assert_eq!(got.outcome, ResumeOutcome::Resumed);
+            }),
+            ("loaded by hand", same, |c, s| c.load_state(s).unwrap()),
+        ];
+        for (what, state, load) in loads {
+            ctrl.lock().nes.restore_quiet(&waiting).unwrap();
+            let disk = ctrl.disk_image_bytes();
+            load(&ctrl, state);
+            assert!(ctrl.disk_image_bytes() == disk, "{what}");
+            assert!(ctrl.disk_is_dirty(), "{what}: still to be stored");
+            ctrl.clear_disk_dirty();
+            assert!(!ctrl.disk_is_dirty(), "{what}");
+        }
+        let got = ctrl.resume_cloud_state(other, true, None).unwrap();
+        assert_eq!(got.outcome, ResumeOutcome::SaveIsNewer);
+        assert!(!ctrl.disk_is_dirty(), "a refusal leaves nothing to store");
     }
 
     /// A refused state leaves nothing behind: the game starts as if there were none.
