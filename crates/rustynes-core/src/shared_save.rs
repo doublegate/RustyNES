@@ -10,7 +10,9 @@
 //!
 //! 1. A game's own file goes on holding the whole save, the shared part included. An older
 //!    version and another emulator read it as before.
-//! 2. The first game opened whose copy was ever used founds the shared file.
+//! 2. The first game opened whose copy was ever used founds the shared file. A copy that
+//!    never was does not: a game that has saved only to its own cartridge would otherwise
+//!    put erased memory in the place of what the next game brings.
 //! 3. From then on the shared file is what every game gets. What a game's own file holds
 //!    instead is an old version of it, or something that was never shared: a v3.8.2 save,
 //!    a file the player put there, the progress of a session that could not share. The
@@ -38,13 +40,15 @@ pub struct Joined {
     /// The game's own copy of the shared part is replaced and is not known to be an old
     /// version of it: keep its file as it was ([`place_for`]).
     pub set_aside: bool,
-    /// Nothing is shared yet, and this game's copy is what will be: store it.
+    /// Nothing is shared yet, or nothing that was ever used, and this game's copy is what
+    /// will be: store it.
     pub found: bool,
 }
 
-/// Whether memory was ever written: an EEPROM leaves the factory all ones, and a file may
+/// Whether an adapter's memory was ever written: an EEPROM leaves the factory all ones, and a file may
 /// have been made of zeros.
-fn used(bytes: &[u8]) -> bool {
+#[must_use]
+pub fn is_used(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b != 0xFF) && bytes.iter().any(|&b| b != 0)
 }
 
@@ -56,18 +60,23 @@ fn used(bytes: &[u8]) -> bool {
 #[must_use]
 pub fn join(own: Option<&[u8]>, shared: Option<&[u8]>, had: Option<&[u8]>, len: usize) -> Joined {
     let mine = own.and_then(|own| own.get(..len));
-    let Some(shared) = shared else {
+    // A copy that is not an old version of the shared memory. Such a version may be used
+    // where the shared one is not: another game has erased it since.
+    let brings = mine.is_some_and(|mine| is_used(mine) && Some(mine) != had);
+    let founds = brings && !shared.is_some_and(is_used);
+    let Some(shared) = shared.filter(|_| !founds) else {
         return Joined {
             image: own.map(<[u8]>::to_vec),
             set_aside: false,
-            found: mine.is_some_and(used),
+            // Also an old version, if the file is gone.
+            found: mine.is_some_and(is_used),
         };
     };
     let mut image = shared.to_vec();
     image.extend_from_slice(own.and_then(|own| own.get(len..)).unwrap_or(&[]));
     Joined {
         image: Some(image),
-        set_aside: mine.is_some_and(|mine| mine != shared && used(mine) && Some(mine) != had),
+        set_aside: brings && mine != Some(shared),
         found: false,
     }
 }
@@ -152,6 +161,15 @@ mod tests {
         let had = |had: &[u8]| join(Some(&b), Some(&[1, 2]), Some(had), 2).set_aside;
         assert!(!had(&[3, 4]));
         assert!(had(&[1, 2]), "the player's own file, say");
+        // A shared one that was never used gives way to a used copy, unless that is the
+        // version from before it was erased.
+        for unused in [[0xFF; 2], [0; 2]] {
+            let join = |had| join(Some(&b), Some(&unused), had, 2);
+            assert_eq!(join(None), joined(Some(&b), false, true));
+            let erased = [unused[0], unused[1], 8, 8];
+            assert_eq!(join(Some(&[3, 4])), joined(Some(&erased), false, false));
+        }
+        assert!(!join(Some(&blank), Some(&[0xFF; 2]), None, 2).found);
     }
 
     #[test]

@@ -344,6 +344,7 @@ pub async fn get_battery(
     sharing: crate::web_battery::Sharing,
 ) -> Result<(Option<Vec<u8>>, Option<String>), String> {
     use crate::web_battery::Record;
+    use rustynes_core::shared_save::Copy;
     let get = async |record: Record| {
         let (key, ls_key) = record.keys(&rom_sha256);
         get_record(&key, &ls_key).await
@@ -355,12 +356,19 @@ pub async fn get_battery(
     let settled = async {
         let shared = get(Record::Shared).await?;
         let had = get(Record::Had).await.unwrap_or(None);
+        let (mine, unit, had) = (own.as_deref(), shared.as_deref(), had.as_deref());
         let mut set_aside = Vec::new();
-        for n in 0..rustynes_core::shared_save::COPIES {
-            set_aside.push(get(Record::SetAside(n)).await?);
+        if sharing.copies(mine, unit, had) {
+            for n in 0..rustynes_core::shared_save::COPIES {
+                set_aside.push(match get(Record::SetAside(n)).await {
+                    Ok(None) => Copy::Free,
+                    Ok(Some(bytes)) => Copy::Of(bytes),
+                    // Not to be written over, and no reason not to share.
+                    Err(_) => Copy::Unknown,
+                });
+            }
         }
-        let settled =
-            sharing.settle(own.as_deref(), shared.as_deref(), had.as_deref(), set_aside)?;
+        let settled = sharing.settle(mine, unit, had, set_aside)?;
         let records: Vec<_> = settled
             .store
             .iter()

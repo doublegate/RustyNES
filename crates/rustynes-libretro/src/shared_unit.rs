@@ -197,9 +197,14 @@ mod tests {
     /// the column this host has: the frontend answers for the `.srm` itself.
     #[test]
     fn every_state_of_the_shared_file() {
-        for own in [None, Some(0x11)] {
+        for (own, theirs) in [
+            (None, 0x22),
+            (Some(0x11), 0x22),
+            (None, 0xFF),
+            (Some(0x11), 0xFF),
+        ] {
             for shared in [None, Some(256), Some(100), Some(300), Some(0)] {
-                let case = format!("own {own:?}, shared {shared:?}");
+                let case = format!("own {own:?}, shared {shared:?} {theirs:X}");
                 let dir = Dir::new("datach-table");
                 let mut nes = game(1);
                 if let Some(byte) = own {
@@ -212,7 +217,7 @@ mod tests {
                     None => {}
                     // One that cannot be read.
                     Some(0) => std::fs::create_dir_all(&path).unwrap(),
-                    Some(n) => write(&path, &vec![0x22; n]).unwrap(),
+                    Some(n) => write(&path, &vec![theirs; n]).unwrap(),
                 }
                 let joined = unit.put_together(&mut nes, write);
                 if !matches!(shared, None | Some(256)) {
@@ -221,18 +226,50 @@ mod tests {
                     assert!(!kept.exists() && unit.waits(), "{case}");
                     nes.save_data_mut()[0] = 0x77;
                     unit.store(&nes, write).unwrap();
-                    let bytes = shared.filter(|&n| n > 0).map(|n| vec![0x22; n]);
+                    let bytes = shared.filter(|&n| n > 0).map(|n| vec![theirs; n]);
                     assert_eq!(std::fs::read(&path).ok(), bytes, "{case}: left alone");
                     continue;
                 }
-                let gets = if shared.is_some() { 0x22 } else { before[0] };
+                let copied = own.is_some() && shared.is_some() && theirs != 0xFF;
+                let theirs_wins = shared.is_some() && (own.is_none() || copied);
+                let gets = if theirs_wins { theirs } else { before[0] };
                 assert_eq!(nes.save_data()[..256], [gets; 256], "{case}");
-                assert_eq!(kept.exists(), own.is_some() && shared.is_some(), "{case}");
+                assert_eq!(kept.exists(), copied, "{case}");
                 assert_eq!(path.exists(), own.is_some() || shared.is_some(), "{case}");
                 nes.save_data_mut()[0] = 0x77;
                 unit.store(&nes, write).unwrap();
                 assert_eq!(std::fs::read(&path).unwrap()[0], 0x77, "{case}");
             }
+        }
+    }
+
+    /// Two games in turn, more often than there are names for a copy, and neither has a
+    /// save of its own that nobody else had (review on #859).
+    #[test]
+    fn going_to_and_fro_uses_up_no_copies() {
+        let dir = Dir::new("datach-turns");
+        // What the frontend kept of each game's buffer.
+        let mut kept: [Vec<u8>; 2] = Default::default();
+        for turn in 0..24u8 {
+            let which = usize::from(turn % 2);
+            let mut nes = game(turn % 2);
+            if !kept[which].is_empty() {
+                nes.save_data_mut().copy_from_slice(&kept[which]);
+            }
+            let mut unit = SharedUnit::new(Some(&dir.0), &nes).unwrap();
+            let joined = unit.put_together(&mut nes, write);
+            joined.unwrap_or_else(|e| panic!("turn {turn}: {e}"));
+            assert!(
+                !set_aside_path(&unit.own, 0).exists(),
+                "turn {turn}: a copy"
+            );
+            // One of them only ever reads it.
+            if which == 0 {
+                nes.save_data_mut()[0] = turn + 1;
+            }
+            unit.store(&nes, write).unwrap();
+            assert_eq!(nes.save_data()[0], turn / 2 * 2 + 1, "turn {turn}");
+            kept[which] = nes.save_data().to_vec();
         }
     }
 }

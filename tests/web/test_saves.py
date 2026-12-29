@@ -299,12 +299,16 @@ class Saves(unittest.TestCase):
         shared = "datach-main-unit:battery"
         ours, theirs = [0x11] * 384, [0x22] * 256
         joined = {own: theirs + ours[256:], shared: theirs, f"{own}:shared": theirs}
+        founded = {own: ours, shared: ours[:256], f"{own}:shared": ours[:256]}
+        unused = [0xFF] * 256 + ours[256:]
         p = self.player("datach")
         # What is there, what it becomes, and what the player is told.
         for before, after, said in [
-            ({own: ours}, {own: ours, shared: ours[:256], f"{own}:shared": ours[:256]}, None),
+            ({own: ours}, founded, None),
             ({own: ours, shared: theirs}, joined | {f"{own}:before-shared": ours}, None),
             ({own: ours, shared: theirs, f"{own}:shared": ours[:256]}, joined, None),
+            ({own: unused}, {own: unused}, None),
+            ({own: ours, shared: [0xFF] * 256}, founded, None),
             ({own: ours[:100], shared: theirs}, None, "is 100 bytes"),
             ({own: ours[:300]}, None, "is 300 bytes"),
             ({own: ours, shared: theirs[:100]}, None, "shared memory is not used"),

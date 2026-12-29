@@ -1182,15 +1182,20 @@ every power-off (it was kept only in save states).
   | the game's own save | the shared one | the session | the files |
   |---|---|---|---|
   | none | none | starts erased, shares | none is made before a change |
-  | none | right | gets the shared bytes | the own one is made |
+  | none | right | gets the shared bytes | the own one is made, in a browser and in libretro with the game's first write |
   | right, used | none | keeps its bytes, shares | the shared one is made from it |
-  | right, never used | none | keeps its bytes, shares | unchanged |
+  | right, never used | none | keeps its bytes, shares | unchanged; the shared one is made when a game first uses that memory |
   | right | right, the same | shares | unchanged |
-  | right | right, other bytes | gets the shared ones | the own one is replaced, after a copy where the bullet above asks for one |
+  | right | right, used, other bytes | gets the shared ones | the own one is replaced, after a copy where the bullet above asks for one |
+  | right, used, no old version | right, never used | keeps its bytes, shares | the shared one is made anew from it |
+  | right, never used or an old version | right, never used | gets the shared, erased ones | the own one is replaced, no copy |
   | none, or right | short, odd, too long, unreadable | plays and saves with its own copy; the player is told | the shared one is never written, and the own one only by the game |
   | short, odd, too long, unreadable | any | plays without a save, and saves nothing; the player is told | both unchanged, no copy, nothing founded |
   | right | right, but a copy is due and cannot be written (or all nine names are taken) | as with an unusable shared one | both unchanged |
 
+  "Used" and "never used" are said of the adapter's part. A game that saves only to its own
+  chip (*Battle Rush*) therefore leaves no shared file behind, which would put erased
+  memory in the place of the next game's older save.
   "Right" is a length the board takes: 256, or 384 on *Battle Rush*, which takes 256 as
   well. libretro has no file for the first column: the frontend reads the `.srm` into the
   buffer and answers for its length. A shared file that turns bad during a session is not

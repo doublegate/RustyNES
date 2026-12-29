@@ -13,7 +13,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustynes_core::shared_save::{COPIES, Copy as Kept, DATACH_MAIN_UNIT, join, place_for};
+use rustynes_core::shared_save::{
+    COPIES, Copy as Kept, DATACH_MAIN_UNIT, is_used, join, place_for,
+};
 
 /// A session's right to write the shared file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +31,14 @@ struct Sessions {
     begun: u64,
     /// The newest session that has written each shared file.
     wrote: BTreeMap<PathBuf, u64>,
+}
+
+impl Sessions {
+    const fn begin(&mut self, len: usize) -> Share {
+        self.begun += 1;
+        let session = self.begun;
+        Share { len, session }
+    }
 }
 
 static SESSIONS: Mutex<Sessions> = Mutex::new(Sessions {
@@ -134,7 +144,9 @@ fn note(own: &Path, shared: &[u8], write: &impl Fn(&Path, &[u8]) -> io::Result<(
 /// What a game whose own save is `mine` starts with, and its session's share.
 ///
 /// A copy that has to be set aside is there, and a shared file that this save founds, when
-/// it returns. `own` is where the save is or would be; it is not touched.
+/// it returns. `own` is where the save is or would be; it is not touched, and the shared
+/// bytes in it are noted as what the game last had. For a host that does not write the
+/// `.sav` itself.
 ///
 /// # Errors
 ///
@@ -147,24 +159,28 @@ pub fn settle(
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
 ) -> io::Result<(Option<Vec<u8>>, Share)> {
     let mut sessions = sessions();
-    let settled = settle_locked(own, mine, len, &write)?;
-    sessions.begun += 1;
-    let session = sessions.begun;
+    let (image, shares) = settle_locked(own, mine, len, &write)?;
+    if let Some(image) = image.as_ref().filter(|_| shares) {
+        note(own, &image[..len], &write);
+    }
+    let share = sessions.begin(len);
     drop(sessions);
-    Ok((settled, Share { len, session }))
+    Ok((image, share))
 }
 
+/// The save to start with, and whether its shared part is that of the shared file.
 fn settle_locked(
     own: &Path,
     mine: Option<&[u8]>,
     len: usize,
     write: &impl Fn(&Path, &[u8]) -> io::Result<()>,
-) -> io::Result<Option<Vec<u8>>> {
+) -> io::Result<(Option<Vec<u8>>, bool)> {
     let shared = read_shared(own, len)?;
     let had = read(&had_path(own), len).ok().flatten();
     let joined = join(mine, shared.as_deref(), had.as_deref(), len);
+    let shares = shared.is_some() || joined.found;
     let Some(mine) = mine else {
-        return Ok(joined.image);
+        return Ok((joined.image, shares));
     };
     if joined.set_aside {
         let names = (0..COPIES).map(|n| match read(&set_aside_path(own, n), mine.len()) {
@@ -178,9 +194,8 @@ fn settle_locked(
     }
     if joined.found {
         write(&shared_path(own), &mine[..len])?;
-        note(own, &mine[..len], write);
     }
-    Ok(joined.image)
+    Ok((joined.image, shares))
 }
 
 /// Before a game whose first `len` save bytes are shared reads its `.sav`: make that file
@@ -205,19 +220,22 @@ pub fn take_in(
     accepts: impl Fn(usize) -> bool,
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
 ) -> io::Result<Option<Share>> {
+    let mut sessions = sessions();
     // Before anything else is looked at: a save the board does not take founds nothing,
     // and is not made into one that it does (review on #859).
     let mine = read(own, max)?;
     if mine.as_ref().is_some_and(|mine| !accepts(mine.len())) {
         return Ok(None);
     }
-    let (image, share) = settle(own, mine.as_deref(), len, &write)?;
-    if let Some(image) = &image
-        && mine.as_ref() != Some(image)
-    {
-        write(own, image)?;
+    let (image, shares) = settle_locked(own, mine.as_deref(), len, &write)?;
+    if let Some(image) = image.filter(|_| shares) {
+        if mine.as_ref() != Some(&image) {
+            write(own, &image)?;
+        }
         note(own, &image[..len], &write);
     }
+    let share = sessions.begin(len);
+    drop(sessions);
     Ok(Some(share))
 }
 
@@ -230,7 +248,8 @@ pub fn trouble(why: &io::Error) -> String {
 /// After the game's `.sav` at `own` was written with `image`: store the shared bytes.
 ///
 /// Not if a session that began later has written them. What this one still had is then in
-/// the game's own file, and is set aside when that is replaced.
+/// the game's own file, and is set aside when that is replaced. Nor is a shared file made
+/// of memory that was never used.
 ///
 /// # Errors
 ///
@@ -253,7 +272,11 @@ pub fn give_out(
     {
         return Ok(());
     }
-    if read_shared(own, share.len)?.as_deref() != Some(shared) {
+    let there = read_shared(own, share.len)?;
+    if there.is_none() && !is_used(shared) {
+        return Ok(());
+    }
+    if there.as_deref() != Some(shared) {
         write(&path, shared)?;
     }
     sessions.wrote.insert(path, share.session);

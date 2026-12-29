@@ -672,73 +672,81 @@ mod tests {
     /// is the other one because of it.
     #[test]
     fn every_state_of_the_two_datach_files() {
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        enum File {
-            None,
-            Len(usize),
-            /// Something that opens and cannot be read.
-            Unreadable,
-        }
-        use File::{Len, None as Absent, Unreadable};
-        let put = |path: &Path, file: File, byte: u8| match file {
-            Absent => {}
-            Len(n) => std::fs::write(path, vec![byte; n]).unwrap(),
-            Unreadable => std::fs::create_dir_all(path).unwrap(),
+        // A length and the byte the adapter's part is full of (`$FF`: never used), or
+        // `None` for something that opens and cannot be read.
+        type File = Option<(usize, u8)>;
+        let image = |(n, byte): (usize, u8)| {
+            let mut image = vec![byte; n];
+            if let Some(own) = image.get_mut(256..) {
+                own.fill(0x11);
+            }
+            image
         };
-        let is = |path: &Path, file: File, byte: u8| match file {
-            Absent => !path.exists(),
-            Len(n) => std::fs::read(path).is_ok_and(|b| b == vec![byte; n]),
-            Unreadable => path.is_dir(),
+        let put = |path: &Path, file: Option<File>| match file {
+            None => {}
+            Some(Some(file)) => std::fs::write(path, image(file)).unwrap(),
+            Some(None) => std::fs::create_dir_all(path).unwrap(),
         };
-        for own in [
-            Absent,
-            Len(384),
-            Len(256),
-            Len(100),
-            Len(300),
-            Len(385),
-            Unreadable,
-        ] {
-            for shared in [Absent, Len(256), Len(100), Len(300), Unreadable] {
-                let case = format!("own {own:?}, shared {shared:?}");
+        let is = |path: &Path, file: Option<File>| match file {
+            None => !path.exists(),
+            Some(Some(file)) => std::fs::read(path).is_ok_and(|b| b == image(file)),
+            Some(None) => path.is_dir(),
+        };
+        let right = |byte| [Some(Some((384, byte))), Some(Some((256, byte)))];
+        let wrong = [100, 300, 385].map(|n| Some(Some((n, 0x11))));
+        let owns = [&[None, Some(None)], &right(0x11)[..], &right(0xFF), &wrong].concat();
+        let units = [(256, 0x22), (256, 0xFF), (100, 0x22), (300, 0x22)].map(|f| Some(Some(f)));
+        for own in owns {
+            for unit in [&[None, Some(None)], &units[..]].concat() {
+                let case = format!("own {own:?}, shared {unit:?}");
                 let dir = tempfile::tempdir().unwrap();
                 let mut nes = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
                 let path = sav_path(dir.path(), nes.rom_sha256());
-                let unit = shared_save::shared_path(&path);
+                let unit_path = shared_save::shared_path(&path);
                 let kept = shared_save::set_aside_path(&path, 0);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                put(&path, own, 0x11);
-                put(&unit, shared, 0x22);
-                let own_ok = matches!(own, Absent | Len(256 | 384));
-                let shared_ok = matches!(shared, Absent | Len(256));
+                put(&path, own);
+                put(&unit_path, unit);
+                let own_ok = matches!(own, None | Some(Some((256 | 384, _))));
+                let unit_ok = matches!(unit, None | Some(Some((256, _))));
                 let attached = BatterySave::attach(&mut nes, dir.path());
                 assert_eq!(attached.is_ok(), own_ok, "{case}");
                 let Ok(save) = attached else {
-                    assert!(is(&path, own, 0x11), "{case}: own");
-                    assert!(is(&unit, shared, 0x22), "{case}: shared");
+                    assert!(is(&path, own), "{case}: own");
+                    assert!(is(&unit_path, unit), "{case}: shared");
                     assert!(!kept.exists(), "{case}");
                     continue;
                 };
                 let mut save = save.unwrap();
-                assert_eq!(save.take_trouble().is_none(), shared_ok, "{case}: told");
-                let gets = match (own, shared) {
-                    (_, Len(256)) => 0x22,
-                    (Absent, _) => 0xFF,
-                    _ => 0x11,
-                };
+                assert_eq!(save.take_trouble().is_none(), unit_ok, "{case}: told");
+                let byte = |file: Option<File>| file.flatten().map_or(0xFF, |f| f.1);
+                let unit_byte = if unit_ok { byte(unit) } else { 0xFF };
+                let (own_used, unit_used) = (byte(own) != 0xFF, unit_byte != 0xFF);
+                let gets = if unit_used { unit_byte } else { byte(own) };
                 assert!(nes.save_data()[..256].iter().all(|&b| b == gets), "{case}");
-                assert_eq!(kept.exists(), own != Absent && shared == Len(256), "{case}");
-                if own == Len(384) {
-                    assert!(nes.save_data()[256..].iter().all(|&b| b == 0x11), "{case}");
+                assert_eq!(kept.exists(), own_used && unit_used, "{case}: a copy");
+                if byte(own) != 0xFF || own.flatten().is_some_and(|f| f.0 == 384) {
+                    let whole = own.flatten().is_some_and(|f| f.0 == 384);
+                    let want = if whole { 0x11 } else { 0xFF };
+                    assert!(nes.save_data()[256..].iter().all(|&b| b == want), "{case}");
                 }
-                // What the game saves goes where the session may write.
+                // Only what the cartridge has of its own: no reason to found anything.
+                nes.save_data_mut()[256] = 0x55;
+                assert!(save.flush(&mut nes, true).unwrap(), "{case}");
+                assert_eq!(std::fs::read(&path).unwrap()[256], 0x55, "{case}");
+                if unit_ok {
+                    let there = std::fs::read(&unit_path).ok();
+                    let want = (unit.is_some() || own_used).then(|| vec![gets; 256]);
+                    assert_eq!(there, want, "{case}: founded by a used one alone");
+                }
+                // And then the adapter's.
                 nes.save_data_mut()[0] = 0x77;
                 assert!(save.flush(&mut nes, true).unwrap(), "{case}");
                 assert_eq!(std::fs::read(&path).unwrap()[0], 0x77, "{case}");
-                if shared_ok {
-                    assert_eq!(std::fs::read(&unit).unwrap()[0], 0x77, "{case}");
+                if unit_ok {
+                    assert_eq!(std::fs::read(&unit_path).unwrap()[0], 0x77, "{case}");
                 } else {
-                    assert!(is(&unit, shared, 0x22), "{case}: not ours to write");
+                    assert!(is(&unit_path, unit), "{case}: not ours to write");
                 }
             }
         }

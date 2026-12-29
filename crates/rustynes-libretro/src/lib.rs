@@ -486,6 +486,9 @@ pub struct RustyNesLibretro {
     /// The memory a Datach game shares with the others (v3.8.3); `None` for every other
     /// game, without a save directory, and after its file could not be used.
     shared_unit: Option<shared_unit::SharedUnit>,
+    /// What the player has to be told, for the next frame to put on the screen: not every
+    /// call has a way to.
+    message: Option<String>,
 
     /// Frames left before a dirty FDS disk is written (see
     /// [`Self::tick_fds_flush`]); 0 while the disk is clean.
@@ -550,6 +553,7 @@ impl Default for RustyNesLibretro {
             options_declared: false,
             fds_save_path: None,
             shared_unit: None,
+            message: None,
             fds_flush_countdown: 0,
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
@@ -1961,10 +1965,9 @@ impl RustyNesLibretro {
             && let Err(e) = unit.put_together(nes, write_file_atomically)
         {
             self.shared_unit = None;
-            self.log(
-                retro_log_level::RETRO_LOG_ERROR,
-                &format!("the Datach's shared memory is not used this session: {e}"),
-            );
+            let trouble = rustynes_gamedb::shared_save::trouble(&e);
+            self.log(retro_log_level::RETRO_LOG_ERROR, &trouble);
+            self.message = Some(trouble);
         }
     }
 
@@ -2275,10 +2278,9 @@ impl RustyNesLibretro {
         if let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_ref())
             && let Err(e) = unit.tick(nes, write_file_atomically)
         {
-            self.log(
-                retro_log_level::RETRO_LOG_ERROR,
-                &format!("could not save the Datach's shared memory: {e}"),
-            );
+            let trouble = format!("The Datach's shared memory could not be saved: {e}");
+            self.log(retro_log_level::RETRO_LOG_ERROR, &trouble);
+            self.message = Some(trouble);
         }
         self.video_buffer.clear();
         let Some(nes) = self.nes.as_ref() else {
@@ -3235,6 +3237,16 @@ impl Core for RustyNesLibretro {
                 core.put_shared_unit_together();
                 core.run_single(ctx);
             }
+            if let Some(message) = core.message.take() {
+                let generic_ctx: GenericContext = (&*ctx).into();
+                // SAFETY: `ctx` carries the frontend's own environment callback, valid for
+                // the duration of `retro_run`; the text is copied into a C string that
+                // outlives the call.
+                unsafe {
+                    let cb = *generic_ctx.environment_callback();
+                    rust_libretro::environment::set_message(cb, &message, 480); // eight seconds
+                }
+            }
         });
     }
 
@@ -3674,6 +3686,7 @@ retro_core!(RustyNesLibretro {
     options_declared: false,
     fds_save_path: None,
     shared_unit: None,
+    message: None,
     fds_flush_countdown: 0,
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],

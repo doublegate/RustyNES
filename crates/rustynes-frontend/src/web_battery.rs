@@ -53,7 +53,7 @@
 use std::time::Duration;
 
 use rustynes_core::Nes;
-use rustynes_core::shared_save::{Copy, join, place_for};
+use rustynes_core::shared_save::{Copy, is_used, join, place_for};
 use web_time::Instant;
 
 use crate::battery_policy::{BatteryPolicy, persists};
@@ -158,9 +158,17 @@ impl Sharing {
         self.len > 0 && own.is_none_or(|own| self.accepted.contains(&own.len()))
     }
 
+    /// Whether [`Self::settle`] has a save to set aside, and so has to know what the names
+    /// for one hold.
+    #[must_use]
+    pub fn copies(&self, own: Option<&[u8]>, shared: Option<&[u8]>, had: Option<&[u8]>) -> bool {
+        join(own, shared, had, self.len).set_aside
+    }
+
     /// Put the game's own record and the shared one together, by the table in
     /// `docs/mappers.md`: the save to start with, and what to store first, all of it or
-    /// nothing. `set_aside` are the names of [`Record::SetAside`] in order.
+    /// nothing. `set_aside` is what the names of [`Record::SetAside`] hold, in order;
+    /// nothing asks for it unless [`Self::copies`].
     ///
     /// # Errors
     ///
@@ -171,7 +179,7 @@ impl Sharing {
         own: Option<&[u8]>,
         shared: Option<&[u8]>,
         had: Option<&[u8]>,
-        set_aside: impl IntoIterator<Item = Option<Vec<u8>>>,
+        set_aside: impl IntoIterator<Item = Copy>,
     ) -> Result<Settled, String> {
         if shared.is_some_and(|s| s.len() != self.len) {
             return Err("the shared record has another size".into());
@@ -182,13 +190,10 @@ impl Sharing {
             let image = joined.image;
             return Ok(Settled { image, store });
         };
-        if joined.set_aside {
-            let names = set_aside
-                .into_iter()
-                .map(|c| c.map_or(Copy::Free, Copy::Of));
-            if let Some(n) = place_for(own, names)? {
-                store.push((Record::SetAside(n), own.to_vec()));
-            }
+        if joined.set_aside
+            && let Some(n) = place_for(own, set_aside)?
+        {
+            store.push((Record::SetAside(n), own.to_vec()));
         }
         let unit = &image[..self.len];
         if joined.found {
@@ -318,6 +323,9 @@ pub struct WebBattery {
     /// The bound cartridge's [`Nes::shared_save_len`], 0 for a session that leaves the
     /// shared record alone.
     shared: usize,
+    /// Whether that part was ever used. Until then it is not stored, so that it cannot
+    /// found the shared record; from then on it is, also when the game erases it.
+    used: bool,
     /// Last saves of games that are gone, or whose save RAM a session has, and
     /// that the browser has not said it stored. Written again until it does, and
     /// taken back by the game if it is loaded before that.
@@ -407,6 +415,7 @@ impl WebBattery {
         Self {
             state: State::Off,
             shared: 0,
+            used: false,
             unstored: Vec::new(),
             retry_calls: 0,
         }
@@ -531,6 +540,7 @@ impl WebBattery {
                         policy.distrust_clean();
                     }
                 }
+                self.used = is_used(&nes.save_data()[..self.shared]);
                 // From here on this session has the shared bytes.
                 if self.shared > 0 {
                     for save in &mut self.unstored {
@@ -578,10 +588,11 @@ impl WebBattery {
             None => policy.due_and_mark_clean(nes, force)?,
         };
         *in_flight = Some(bytes.clone());
+        self.used |= is_used(&bytes[..self.shared]);
         Some(WebBatteryWrite {
             sha: *sha,
+            shared: if self.used { self.shared } else { 0 },
             bytes,
-            shared: self.shared,
         })
     }
 
@@ -644,7 +655,7 @@ impl WebBattery {
 
     /// Unbind, and hold on to a save that is not known to be stored.
     fn let_go(&mut self) {
-        let shared = self.shared;
+        let shared = if self.used { self.shared } else { 0 };
         let save = match core::mem::take(&mut self.state) {
             State::Armed {
                 sha,
@@ -1106,7 +1117,7 @@ pub(crate) mod tests {
             return (own, None);
         }
         let names: Vec<_> = (0..rustynes_core::shared_save::COPIES)
-            .map(|n| get(store, Record::SetAside(n)))
+            .map(|n| get(store, Record::SetAside(n)).map_or(Copy::Free, Copy::Of))
             .collect();
         let (shared, had) = (get(store, Record::Shared), get(store, Record::Had));
         match sharing.settle(own.as_deref(), shared.as_deref(), had.as_deref(), names) {
@@ -1137,63 +1148,76 @@ pub(crate) mod tests {
     /// the browser's path.
     #[test]
     fn every_state_of_the_two_datach_records() {
-        for own in [
-            None,
-            Some(384),
-            Some(256),
-            Some(0),
-            Some(100),
-            Some(300),
-            Some(385),
-        ] {
-            for shared in [None, Some(256), Some(100), Some(300)] {
-                let case = format!("own {own:?}, shared {shared:?}");
-                let mut nes = datach(1);
-                let sha = *nes.rom_sha256();
-                let [own_key, unit_key, kept] =
-                    [Record::Own, Record::Shared, Record::SetAside(0)].map(|r| r.keys(&sha).0);
-                let mut store = Store::new();
-                store.extend(own.map(|n| (own_key.clone(), vec![0x11; n])));
-                store.extend(shared.map(|n| (unit_key.clone(), vec![0x22; n])));
-                let before = store.clone();
-                let mut b = WebBattery::new();
-                b.begin(&nes).unwrap();
-                let (image, trouble) = read(&mut store, &nes);
-                let own_ok = matches!(own, None | Some(256 | 384));
-                let shared_ok = matches!(shared, None | Some(256));
-                assert_eq!(trouble.is_some(), own_ok && !shared_ok, "{case}: told");
-                if trouble.is_some() {
-                    assert!(b.do_not_share(sha));
-                }
-                let restored = b.restore(&mut nes, sha, Ok(image));
-                assert_eq!(b.is_armed(), own_ok, "{case}: {restored:?}");
-                if !own_ok {
-                    assert_eq!(store, before, "{case}: untouched");
-                    continue;
-                }
-                let gets = match (own, shared) {
-                    (_, Some(256)) => 0x22,
-                    (None, _) => 0xFF,
-                    _ => 0x11,
-                };
-                assert!(nes.save_data()[..256].iter().all(|&b| b == gets), "{case}");
-                let replaced = own.is_some() && shared == Some(256);
-                assert_eq!(store.contains_key(&kept), replaced, "{case}");
-                assert!(b.due(&mut nes, true).is_none(), "{case}: nothing to write");
-                nes.save_data_mut()[0] = 0x77;
-                let w = b.due(&mut nes, true).expect("a change");
-                write(&mut store, &w);
-                assert!(!b.written(w, true));
-                assert_eq!(store[&own_key][0], 0x77, "{case}");
-                if shared_ok {
-                    assert_eq!(store[&unit_key][0], 0x77, "{case}");
-                    // Its own record is an old version of the shared one now.
-                    store.insert(unit_key, vec![0x44; 256]);
-                    store.remove(&kept);
-                    read(&mut store, &nes);
-                    assert!(!store.contains_key(&kept), "{case}: no copy is due");
-                } else {
-                    assert_eq!(store.get(&unit_key), before.get(&unit_key), "{case}");
+        // What the adapter's part and the shared one are full of; `$FF` was never used.
+        for (mine, theirs) in [(0x11, 0x22), (0xFF, 0x22), (0x11, 0xFF), (0xFF, 0xFF)] {
+            for own in [
+                None,
+                Some(384),
+                Some(256),
+                Some(0),
+                Some(100),
+                Some(300),
+                Some(385),
+            ] {
+                for shared in [None, Some(256), Some(100), Some(300)] {
+                    let case = format!("own {own:?} {mine:X}, shared {shared:?} {theirs:X}");
+                    let mut nes = datach(1);
+                    let sha = *nes.rom_sha256();
+                    let [own_key, unit_key, kept] =
+                        [Record::Own, Record::Shared, Record::SetAside(0)].map(|r| r.keys(&sha).0);
+                    let mut store = Store::new();
+                    store.extend(own.map(|n| (own_key.clone(), vec![mine; n])));
+                    store.extend(shared.map(|n| (unit_key.clone(), vec![theirs; n])));
+                    let before = store.clone();
+                    let mut b = WebBattery::new();
+                    b.begin(&nes).unwrap();
+                    let (image, trouble) = read(&mut store, &nes);
+                    let own_ok = matches!(own, None | Some(256 | 384));
+                    let shared_ok = matches!(shared, None | Some(256));
+                    assert_eq!(trouble.is_some(), own_ok && !shared_ok, "{case}: told");
+                    if trouble.is_some() {
+                        assert!(b.do_not_share(sha));
+                    }
+                    let restored = b.restore(&mut nes, sha, Ok(image));
+                    assert_eq!(b.is_armed(), own_ok, "{case}: {restored:?}");
+                    if !own_ok {
+                        assert_eq!(store, before, "{case}: untouched");
+                        continue;
+                    }
+                    let (founds, theirs_used) = (own.is_some() && mine != 0xFF, theirs != 0xFF);
+                    let gets = match shared {
+                        Some(256) if theirs_used || !founds => theirs,
+                        _ if own.is_some() => mine,
+                        _ => 0xFF,
+                    };
+                    assert!(nes.save_data()[..256].iter().all(|&b| b == gets), "{case}");
+                    let replaced = founds && theirs_used && shared == Some(256);
+                    assert_eq!(store.contains_key(&kept), replaced, "{case}");
+                    assert!(b.due(&mut nes, true).is_none(), "{case}: nothing to write");
+                    // A write to the cartridge's own part founds nothing.
+                    nes.save_data_mut()[300] = 0x55;
+                    let w = b.due(&mut nes, true).expect("a change");
+                    write(&mut store, &w);
+                    assert!(!b.written(w, true));
+                    if shared_ok {
+                        let want = (shared.is_some() || founds).then(|| vec![gets; 256]);
+                        assert_eq!(store.get(&unit_key), want.as_ref(), "{case}");
+                    }
+                    nes.save_data_mut()[0] = 0x77;
+                    let w = b.due(&mut nes, true).expect("a change");
+                    write(&mut store, &w);
+                    assert!(!b.written(w, true));
+                    assert_eq!(store[&own_key][0], 0x77, "{case}");
+                    if shared_ok {
+                        assert_eq!(store[&unit_key][0], 0x77, "{case}");
+                        // Its own record is an old version of the shared one now.
+                        store.insert(unit_key, vec![0x44; 256]);
+                        store.remove(&kept);
+                        read(&mut store, &nes);
+                        assert!(!store.contains_key(&kept), "{case}: no copy is due");
+                    } else {
+                        assert_eq!(store.get(&unit_key), before.get(&unit_key), "{case}");
+                    }
                 }
             }
         }

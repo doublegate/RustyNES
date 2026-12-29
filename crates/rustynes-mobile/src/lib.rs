@@ -7520,63 +7520,73 @@ mod tests {
             Some(0) => path.is_dir(),
             Some(n) => std::fs::read(path).is_ok_and(|b| b == vec![byte; n]),
         };
-        for own in [
-            None,
-            Some(384),
-            Some(256),
-            Some(100),
-            Some(300),
-            Some(385),
-            Some(0),
-        ] {
-            for shared in [None, Some(256), Some(100), Some(300), Some(0)] {
-                let case = format!("own {own:?}, shared {shared:?}");
-                let dir = Dir::new("datach-table");
-                let (path, unit) = (dir.0.join("a.sav"), dir.0.join("datach-main-unit.sav"));
-                put(&path, own, 0x11);
-                put(&unit, shared, 0x22);
-                let ctrl = NesController::new(datach(1), 48_000).unwrap();
-                let name = path.to_str().unwrap().to_string();
-                let share = ctrl.take_in_shared_save(name.clone());
-                let own_ok = matches!(own, None | Some(256 | 384));
-                let shared_ok = matches!(shared, None | Some(256));
-                // The host reads the save, and refuses one of another length itself.
-                let found = std::fs::read(&path).ok();
-                let taken = found
-                    .as_ref()
-                    .is_none_or(|b| ctrl.accepts_battery_ram_len(b.len() as u64));
-                assert_eq!(taken && !path.is_dir(), own_ok, "{case}");
-                // One that cannot be read is said by both.
-                let told = share.trouble.is_some();
-                assert_eq!(told, own == Some(0) || own_ok && !shared_ok, "{case}: told");
-                assert_eq!(share.len > 0, own_ok && shared_ok, "{case}");
-                if !own_ok {
-                    assert!(is(&path, own, 0x11) && is(&unit, shared, 0x22), "{case}");
-                    continue;
-                }
-                if let Some(found) = found {
-                    ctrl.load_battery_ram(found).unwrap();
-                }
-                let gets = match (own, shared) {
-                    (_, Some(256)) => 0x22,
-                    (None, _) => 0xFF,
-                    _ => 0x11,
-                };
-                let mut ram = ctrl.battery_ram();
-                assert_eq!(ram[..256], [gets; 256], "{case}");
-                let kept = dir.0.join("a.sav.before-shared");
-                assert_eq!(
-                    kept.exists(),
-                    own.is_some() && shared == Some(256),
-                    "{case}"
-                );
-                ram[0] = 0x77;
-                std::fs::write(&path, &ram).unwrap();
-                assert_eq!(give_out_shared_save(name, ram, share), None, "{case}");
-                if shared_ok {
-                    assert_eq!(std::fs::read(&unit).unwrap()[0], 0x77, "{case}");
-                } else {
-                    assert!(is(&unit, shared, 0x22), "{case}: not ours to write");
+        // What the adapter's part and the shared one are full of; `$FF` was never used.
+        for (mine, theirs) in [(0x11, 0x22), (0xFF, 0x22), (0x11, 0xFF), (0xFF, 0xFF)] {
+            for own in [
+                None,
+                Some(384),
+                Some(256),
+                Some(100),
+                Some(300),
+                Some(385),
+                Some(0),
+            ] {
+                for shared in [None, Some(256), Some(100), Some(300), Some(0)] {
+                    let case = format!("own {own:?} {mine:X}, shared {shared:?} {theirs:X}");
+                    let dir = Dir::new("datach-table");
+                    let (path, unit) = (dir.0.join("a.sav"), dir.0.join("datach-main-unit.sav"));
+                    put(&path, own, mine);
+                    put(&unit, shared, theirs);
+                    let ctrl = NesController::new(datach(1), 48_000).unwrap();
+                    let name = path.to_str().unwrap().to_string();
+                    let share = ctrl.take_in_shared_save(name.clone());
+                    let own_ok = matches!(own, None | Some(256 | 384));
+                    let shared_ok = matches!(shared, None | Some(256));
+                    // The host reads the save, and refuses one of another length itself.
+                    let found = std::fs::read(&path).ok();
+                    let taken = found
+                        .as_ref()
+                        .is_none_or(|b| ctrl.accepts_battery_ram_len(b.len() as u64));
+                    assert_eq!(taken && !path.is_dir(), own_ok, "{case}");
+                    // One that cannot be read is said by both.
+                    let told = share.trouble.is_some();
+                    assert_eq!(told, own == Some(0) || own_ok && !shared_ok, "{case}: told");
+                    assert_eq!(share.len > 0, own_ok && shared_ok, "{case}");
+                    if !own_ok {
+                        assert!(is(&path, own, mine) && is(&unit, shared, theirs), "{case}");
+                        continue;
+                    }
+                    if let Some(found) = found {
+                        ctrl.load_battery_ram(found).unwrap();
+                    }
+                    let (founds, theirs_used) = (own.is_some() && mine != 0xFF, theirs != 0xFF);
+                    let gets = match shared {
+                        Some(256) if theirs_used || !founds => theirs,
+                        _ if own.is_some() => mine,
+                        _ => 0xFF,
+                    };
+                    let mut ram = ctrl.battery_ram();
+                    assert_eq!(ram[..256], [gets; 256], "{case}");
+                    let kept = dir.0.join("a.sav.before-shared");
+                    let copied = founds && theirs_used && shared == Some(256);
+                    assert_eq!(kept.exists(), copied, "{case}");
+                    // A write to the cartridge's own part founds nothing.
+                    ram[300] = 0x55;
+                    std::fs::write(&path, &ram).unwrap();
+                    let why = give_out_shared_save(name.clone(), ram.clone(), share.clone());
+                    assert_eq!(why, None, "{case}");
+                    if shared_ok {
+                        let want = (shared.is_some() || founds).then(|| vec![gets; 256]);
+                        assert_eq!(std::fs::read(&unit).ok(), want, "{case}");
+                    }
+                    ram[0] = 0x77;
+                    std::fs::write(&path, &ram).unwrap();
+                    assert_eq!(give_out_shared_save(name, ram, share), None, "{case}");
+                    if shared_ok {
+                        assert_eq!(std::fs::read(&unit).unwrap()[0], 0x77, "{case}");
+                    } else {
+                        assert!(is(&unit, shared, theirs), "{case}: not ours to write");
+                    }
                 }
             }
         }
