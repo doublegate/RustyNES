@@ -588,6 +588,9 @@ Each has a test in `crates/rustynes-mappers/tests/board_rules_v3_8_3.rs`.
   has "?" for the bits below the larger banks: they are 0 here (`BestEffort`), and show
   only after a change to a mode of smaller banks. Save state v10; v7 to v9 load as if their
   banks had been written in the mode they are in.
+- **The Namco 163's `$5800` bit 7** is the IRQ enable when written and pin 22 of the chip
+  when read, which "all commercial boards" have on GND: it reads 0. It read back the
+  enable from v2.9.8 to v3.8.2 (`docs/accuracy-ledger.md`).
 - **The two RAM chips of an MMC1 SOROM or SZROM** are told apart: the battery is on the
   second. See "MMC1 boards with two RAM chips" below.
 

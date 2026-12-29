@@ -659,6 +659,23 @@ unanswered questions". No test ROM reaches it. Games set this bit for rests, so 
 wrong choice would be heard widely; the model keeps the halt. A recording of
 `$4090` and `$4092` with the bit set, on hardware, would settle it.
 
+### The Namco 163's `$5800` bit 7, read (v3.8.3)
+
+**DEFECT-FIXED.** v2.9.8 made bit 7 of `$5800` the IRQ enable, which it is when written, and
+had a read give it back; the test `namco163_5800_bit7_is_the_irq_enable` held both. The write
+came from a game that turns its raster interrupt off with `$00`. The read came from the page
+alone: *INES Mapper 019* as it was then, one drawing `EIII IIII` under a heading that ends in
+"r/w". No program or recording was behind it.
+
+The page of today draws the two apart. "Note that the bit 7 of $5800 has completely different
+meaning when reading. In all commercial boards, pin 22 is wired to GND, therefore this bit
+always returns 0 regardless of the current value of $E000.7." Its ground is a die shot by
+Quietust (17 November 2026), after which pin 22 is an I/O pin with `$E000` bit 7 as its
+direction: an input with 0, and an output that always gives 0 with 1. So 0 either way, unless
+a board of someone's own wires the pin.
+
+The renamed test holds the enable on the write and 0 on the read.
+
 ### The corners of a disk write (`T-FDS-WRITE-CORNERS`, v3.8.3)
 
 What a program gets that does not write as the BIOS does, or that damages the disk. Brad

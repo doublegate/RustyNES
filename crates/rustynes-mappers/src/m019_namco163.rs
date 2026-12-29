@@ -635,6 +635,14 @@ impl Namco163 {
             .map_err(|ciram| ciram * NAMETABLE_SIZE + usize::from(addr) % CHR_BANK_1K)
     }
 
+    /// `$5800` as read, `SHHH HHHH`: the counter's high bits, and in bit 7 not the enable a
+    /// write puts there but pin 22 of the chip. "In all commercial boards, pin 22 is wired
+    /// to GND, therefore this bit always returns 0" (*INES Mapper 019*, "IRQ Counter and IRQ
+    /// Enable"; v3.8.3). With `$E000` bit 7 set the pin is an output and it reads 0 too.
+    const fn irq_counter_high(&self) -> u8 {
+        (self.irq_counter >> 8) as u8 & 0x7F
+    }
+
     /// "The upper nybble must be equal to b0100 to enable writes", and bits 3 to 0 protect
     /// a 2 KiB window each, `$7800` to `$6000` (`INES_Mapper_019`; v3.8.3, when every write
     /// had gone through). The byte is also the sound RAM's address, so a game sets it
@@ -696,7 +704,7 @@ impl Mapper for Namco163 {
         match addr {
             0x4800..=0x4FFF => self.audio.peek_data_port(),
             0x5000..=0x57FF => (self.irq_counter & 0xFF) as u8,
-            0x5800..=0x5FFF => (self.irq_counter >> 8) as u8,
+            0x5800..=0x5FFF => self.irq_counter_high(),
             _ => self.cpu_read(addr),
         }
     }
@@ -714,9 +722,7 @@ impl Mapper for Namco163 {
                 v
             }
             0x5800..=0x5FFF => {
-                // `EHHH HHHH`: the enable in bit 7, the counter's high bits
-                // below it (bit 15 of `irq_counter` holds the enable).
-                let v = (self.irq_counter >> 8) as u8;
+                let v = self.irq_counter_high();
                 self.irq_pending = false;
                 v
             }
@@ -1115,8 +1121,8 @@ mod tests {
     }
 
     #[test]
-    fn namco163_5800_bit7_is_the_irq_enable() {
-        // NESdev "INES Mapper 019", $5800-$5FFF (read/write) is `EHHH HHHH`:
+    fn namco163_5800_bit7_written_is_the_irq_enable_and_read_is_0() {
+        // NESdev "INES Mapper 019", $5800-$5FFF as written is `EHHH HHHH`:
         // bit 7 is the IRQ enable (0: disabled) and bits 6-0 the counter's
         // high bits. Until v2.9.8 every $5800 write enabled the counter, so a
         // game that disables its raster IRQ with $5800 = $00 kept counting
@@ -1141,7 +1147,10 @@ mod tests {
             "a disabled counter does not count"
         );
         m.cpu_write(0x5800, 0xFF); // same count, enable set
-        assert_eq!(m.cpu_read(0x5800), 0xFF, "bit 7 reads back the enable");
+        // As read bit 7 is pin 22, which every commercial board has on GND. (v2.9.8 read
+        // the enable back there; the page's one drawing, `EHHH HHHH`, was for both then.)
+        assert_eq!(m.cpu_peek(0x5800), 0x7F);
+        assert_eq!(m.cpu_read(0x5800), 0x7F, "not the enable");
         m.notify_cpu_cycle(); // $7FFE -> $7FFF
         m.notify_cpu_cycle(); // at $7FFF: fire
         assert!(m.irq_pending(), "an enabled counter fires at $7FFF");
