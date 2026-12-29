@@ -928,6 +928,17 @@ mod tests {
             Plan::new(&m).map(|p| (p.first, p.end, p.every, p.work()))
         };
         assert_eq!(plan(299, false), None);
+        // And that is what a kept run is chosen by (v3.8.3).
+        for (frames, enough) in [(299, false), (300, true)] {
+            let mut m = power_on();
+            m.frames = vec![FrameInput::default(); frames];
+            assert_eq!(is_long_enough(&m), enough, "{frames}");
+        }
+        let choose = include_str!("../app/find_ops.rs");
+        assert!(
+            choose
+                .contains("            crate::race::find::is_long_enough(&run.movie)\n        })")
+        );
         assert_eq!(plan(300, false), Some((0, 300, 12, 300 + 25 * 96)));
         assert_eq!(plan(1800, false), Some((0, 1800, 20, 1800 + 90 * 96)));
         assert_eq!(plan(3600, false), Some((0, 3600, 40, 3600 + 90 * 96)));
