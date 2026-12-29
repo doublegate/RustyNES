@@ -1461,7 +1461,8 @@ impl SystemBus {
         // mapper's banking + CHR-RAM survive, so two netplay peers that power-
         // cycled from different running states would desync. The existing `cart`
         // metadata (incl. any post-load `set_vs_ppu_type` override) is kept; only
-        // the mapper is replaced. FDS (`rom_bytes == None`) keeps its mapper.
+        // the mapper is replaced. A disk drive and an NSF player (`rom_bytes == None`) are
+        // kept, and clear what is volatile themselves ([`Mapper::power_cycle`], v3.8.3).
         //
         // v2.9.0 — battery-backed PRG-RAM SURVIVES, as it does on a console.
         // Until v2.9.0 the rebuild cleared it too ("a battery-pull"), which was
@@ -1503,11 +1504,14 @@ impl SystemBus {
                 self.mapper.set_mmc5_revision(self.mmc5_revision);
             }
             self.rom_bytes = Some(bytes);
-        } else if let VsRamSite::Bus(ram) = &mut self.vs_ram
-            && !self.cart.has_battery
-        {
+        } else {
             // A bus built around a board has no ROM to build another from.
-            ram.fill(0);
+            self.mapper.power_cycle();
+            if let VsRamSite::Bus(ram) = &mut self.vs_ram
+                && !self.cart.has_battery
+            {
+                ram.fill(0);
+            }
         }
         self.fit_four_screens();
     }
@@ -5690,8 +5694,16 @@ impl Bus for SystemBus {
                 if let Some(port) = self.epsm.as_deref_mut() {
                     port.write(addr & 0x02 != 0, addr & 0x01 != 0, value);
                 }
+                if self.apu_window_reads {
+                    self.mapper.cpu_write(addr, value);
+                }
             }
-            0x4018..=0x401B => {}
+            // The NSF player's IRQ timer starts at $401B.
+            0x4018..=0x401B => {
+                if self.apu_window_reads {
+                    self.mapper.cpu_write(addr, value);
+                }
+            }
             0x6000..=0x7FFF if self.vs_ram.is_fitted() => self.vs_ram_write(addr, value),
             0x4020..=0xFFFF => self.mapper.cpu_write(addr, value),
         }

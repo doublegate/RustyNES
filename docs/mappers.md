@@ -2324,11 +2324,16 @@ The player does what `nesdev_wiki/NSF.xhtml` asks, since v3.8.0 in all of these:
 | PLAY at 1,000,000 / speed Hz, from the header's word for the console | Counted in CPU cycles with no rounding left over. A speed of 0 is the console's frame rate, 16,639 or 19,997 us |
 | "If PLAY takes longer to finish than the specified interval, that interval may be skipped" | One call waits and is made as soon as PLAY returns; more are dropped. PLAY is never entered a second time |
 | PLAY "is not required to" return | It runs on undisturbed: the driver uses no interrupt |
-| INIT "MUST finish with an RTS instruction before music playback will begin" | One that does not return never gets a PLAY. NSF2's non-returning INIT is not built, nor is its IRQ |
+| INIT "MUST finish with an RTS instruction before music playback will begin" | One that does not return never gets a PLAY, unless the file is an NSF2 that says so (the next three rows) |
+| NSF2 `$07C` bit 4: the IRQ timer at `$401B-$401D` and a vector in RAM at `$FFFE`, "with the starting contents" | Done (v3.8.3); the DMC's and the frame counter's IRQs come through the same vector |
+| NSF2 bit 5: INIT is called with `$80` in Y, and again with `$81`, and need not return; PLAY interrupts it | Done (v3.8.3), from the vertical blank's NMI, where a call is due by the header's speed. The player waits for the PPU to warm up first, so such a tune starts two frames later. No call is lost when the two rates drift past each other, but a speed above the picture's is not reached |
+| NSF2 bit 6: "the PLAY routine will never be called" | Done (v3.8.3) |
+| NSF2 `$07D-$07F`: the program's length, with metadata after it | The metadata is not taken for program (v3.8.3), and is not read |
 | A PAL tune (`$07A` bit 0) | Runs on the PAL console, whose CPU clock its pitch tables are for |
 | A dual tune (bit 1), where bit 0 "may be interpreted as a preference" | NTSC, or PAL if bit 0 is set too |
 | FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done, as bankswitched RAM; see below. A new song starts from the file again |
-| `$8000-$FFFF` is read-only on other tunes, and `$5FF8-$5FFF` are write-only | Done |
+| `$8000-$FFFF` is read-only on other tunes, and `$5FF8-$5FFF` are write-only | Done. A program that loads below `$8000` is in RAM there, and can be written to (v3.8.3) |
+| Several expansion chips: "many NSF players only support the lowest address, which avoids these conflicts" | Each has the addresses the page lists and no mirrors (v3.8.3); a chip alone keeps its mirrors |
 | Reads: `$4040-$407F`, `$4090`, `$4092` (FDS); `$4800` (N163); `$5205-$5206`, `$5C00-$5FF5` (MMC5) | Done; the last two as the multiplier and as RAM |
 
 **FDS banks.** The page allows more than one reading: "Some NSF player

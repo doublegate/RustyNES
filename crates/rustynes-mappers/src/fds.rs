@@ -3020,6 +3020,34 @@ const FDS_V5_TAIL_LEN: usize = 1 + 2 + 1;
 const FDS_V6_FIXED_LEN: usize = 2 + 1 + 4 + 4;
 
 impl Mapper for Fds {
+    /// The drive and the RAM adapter as at power-on; the disk stays in the drive as it is,
+    /// what is written on it and not saved yet too, and the host's settings (v3.8.3; the
+    /// bus keeps the device, and all of it went on as before).
+    fn power_cycle(&mut self) {
+        self.commit_wire();
+        let none = FdsDisk {
+            sides: Vec::new(),
+            declared_side_count: 0,
+        };
+        let Ok(fresh) = Self::new(core::mem::replace(&mut self.disk, none), &self.bios) else {
+            return; // the BIOS was the right size before
+        };
+        let was = core::mem::replace(self, fresh);
+        self.inserted_side = was.inserted_side;
+        self.wire = was.wire;
+        self.wire_edited = was.wire_edited;
+        self.wire_state_len = was.wire_state_len;
+        self.wire_uncommitted = was.wire_uncommitted;
+        self.disk_dirty = was.disk_dirty;
+        self.refusal = was.refusal;
+        self.refusal_recorded = was.refusal_recorded;
+        self.write_protected = was.write_protected;
+        self.quirk = was.quirk;
+        self.analog_head_seek = was.analog_head_seek;
+        self.trace_on = was.trace_on;
+        self.trace = was.trace;
+    }
+
     fn sram(&self) -> &[u8] {
         &self.prg_ram
     }
