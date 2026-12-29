@@ -178,7 +178,8 @@ Added in v3.8.2 ([ADR 0058](adr/0058-the-player-says-which-character-is-theirs.m
 For a game with no ghost map, press **Find my character** in the Ghost Race window.
 
 1. RustyNES searches a recording of the game: the ghost's, else your last run, else the
-   best kept one. If there is none, record a run first. It takes a minute or two, shows
+   best kept one; one shorter than five seconds only if there is no other. If there is
+   none, record a run first. It takes a minute or two, shows
    how far it is, and can be cancelled. You can go on playing or racing; the search
    touches neither your game nor the recording.
 2. It shows four frames of the recording with a character outlined and asks **Is this
@@ -198,7 +199,8 @@ Nothing is drawn or saved before you say yes.
 **Tools, Ghost Race**, during the race or after it. The ghost is gone at once, the saved answer is
 removed, and you can look again; it is there too when you have loaded a map of your own
 since, and stays there if the answer could not be removed; what you took back is not suggested again until the game is
-closed. Your run, its time and its recording are not affected.
+closed. Your run, its time and its recording are not affected. If another window of
+RustyNES has saved a newer answer for the game in the meantime, that one stays.
 
 **Look for another character** searches again and adds to the answer: for a second
 character you play, or a part of the game that was not in the first recording.

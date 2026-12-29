@@ -553,7 +553,7 @@ mod tests {
             assert!(t.contains(want), "{want:?} not in {t}");
         }
         let t = text(&asking(false, true));
-        assert!(t.contains("Saved. Is this you too?") && t.contains("Done"));
+        assert!(t.contains("Thank you. Is this you too?") && t.contains("Done"));
         assert!(!t.contains("show another"));
         // What the player's own clicks led to, and that they have a map of their own.
         let mut view = asking(true, false);

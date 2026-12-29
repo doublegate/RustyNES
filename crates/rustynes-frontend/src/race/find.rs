@@ -156,6 +156,11 @@ struct Plan {
     pictures: usize,
 }
 
+/// Whether there is enough in `movie` to search, or to be marked in.
+pub fn is_long_enough(movie: &Movie) -> bool {
+    Plan::new(movie).is_some()
+}
+
 impl Plan {
     fn new(movie: &Movie) -> Option<Self> {
         let frames = movie.len();
