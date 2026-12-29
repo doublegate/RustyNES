@@ -7,9 +7,10 @@ name: CI
 # filter) decides whether any BUILD-affecting file changed; if a change touches
 # only `**/*.md` / `**/*.txt` (the bulk of the docs/ + to-dos/ + ref-docs/ trees),
 # screenshots/, LICENSE*, NOTICE, .gitignore, or .codegraph/, every heavy job is
-# skipped and `CI success` passes trivially, so the doc-only PR can still merge.
-# (This mirrors the old `paths-ignore` set exactly — a non-md/txt asset placed
-# under docs/ etc., e.g. a tarball, still runs full CI, which is intentional.)
+# skipped and the doc-only PR runs only the jobs about documents (`prose`, `reuse`,
+# `mermaid`, `markdownlint`). The text files that the sources compile in are the
+# exception, and `compiled` below lists them. (A non-md/txt asset placed under docs/
+# etc., e.g. a tarball, still runs full CI, which is intentional.)
 # This is the branch-protection-safe replacement for the old `paths-ignore`
 # (which was fine only while `main` had no required checks).
 on:
@@ -143,10 +144,8 @@ jobs:
       pull-requests: read
     outputs:
       # Forced on for `schedule` / `workflow_dispatch`: see the note above.
-      # Also on for any change under tests/roms/epsm/ (the `epsm` filter below):
-      # the `code` filter excludes *.txt, and epsm_writes.txt is a generated
-      # output that dap-fixtures' `build.py --check` must see.
-      code: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.filter-targets.outputs.epsm == 'true') && 'true' || steps.filter-code.outputs.code }}
+      # Also on for the text files that ARE code (the `compiled` filter below).
+      code: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.filter-targets.outputs.compiled == 'true') && 'true' || steps.filter-code.outputs.code }}
       accuracy: ${{ steps.filter-accuracy.outputs.accuracy }}
       libretro: ${{ steps.filter-targets.outputs.libretro }}
       nostd: ${{ steps.filter-targets.outputs.nostd }}
@@ -339,11 +338,25 @@ jobs:
             # the 91-runs-in-24-days figure) would have skipped 54, but it left
             # out ten of the thirteen OS-specific files and every dependency
             # change.
-            # v3.7.5: the EPSM test ROMs and their generated tables, `.txt`
-            # included. Feeds the `code` output above, so a change to only
-            # epsm_writes.txt still schedules dap-fixtures' freshness check.
-            epsm:
+            # Text files that the `code` filter calls documents and that are
+            # compiled in, or read by a crate's tests: the game database, the
+            # tables of the test ROMs, the licence texts in the libretro core,
+            # the documents a test compares the code with. Until v3.8.3 a change of
+            # one of them alone ran no Rust job at all, and `CI success` was green
+            # (only the EPSM tables had an exception, v3.7.5).
+            # scripts/ci/workflow_audit.py (`lint`, `prose`) finds every
+            # `include_str!` and fails when one is missing here.
+            compiled:
+              - 'crates/**/*.txt'
+              - 'crates/rustynes-cheevos/vendor/PATCHES.md'
+              - 'tests/**/*.txt'
               - 'tests/roms/epsm/**'
+              - 'docs/epsm.md'
+              - 'docs/memory-export-interface.md'
+              - 'docs/user-guide/configuration.md'
+              - 'docs/user-guide/save-states-and-rewind.md'
+              - 'LICENSE'
+              - 'NOTICE'
             platform:
               - *shared
               - 'crates/rustynes-cheevos/**'
@@ -528,6 +541,23 @@ jobs:
       # gives when. ~1 s; no build, no window.
       - name: race_bench rules
         run: python3 -B scripts/perf/test_race_bench.py
+      # v3.8.3: the rules the workflows themselves keep, and that run_gates.sh runs
+      # what this file runs. Also in `prose`, for a change of documents alone.
+      - name: workflow rules
+        run: |
+          python3 -B scripts/ci/test_workflow_audit.py
+          python3 -B scripts/ci/workflow_audit.py
+      # v3.8.3: what decides whether a profile-guided build replaces the Linux file.
+      - name: profile-guided build gate tests
+        run: python3 -B scripts/pgo/test_gate.py
+      # v3.8.3: the absolute frame-time ceiling refuses a result it cannot read.
+      - name: absolute frame-time gate selftest
+        run: bash scripts/bench_regression_check-selftest.sh
+      # v3.8.3 (`T-CI-REVIEW-HELPERS`): the two scripts of the review ceremony.
+      - name: review helpers selftest
+        run: bash scripts/ci/review-helpers-selftest.sh
+      - name: macOS bundle version check selftest
+        run: bash scripts/package/macos-app-selftest.sh
       - name: coverage runner tests
         run: python3 -B scripts/ci/test_coverage.py
       # v3.8.2 (`T-RA-PROXY-PATH`): the example RetroAchievements proxy reaches one
@@ -1369,6 +1399,16 @@ jobs:
     # gate build both commits (it had been running the base twice) and gave it
     # the two shipped builds it never had, the frontend's among them.
     timeout-minutes: 90
+    env:
+      # v3.8.2: both commits are built with the code alignment of the Linux
+      # release (release.yml; check-release-align.sh keeps the copies equal).
+      # Without it a change anywhere can move the code after it, which is the
+      # likely reason why #838 read 33 to 36 % slower on one kind of runner and
+      # 2 to 6 % on another while it ran the same instructions (docs/performance.md,
+      # "v3.8.2: a speed gate that timed where the code lay"). For the whole job since
+      # v3.8.3: the absolute gate times what ships too, and the relative one finds
+      # the head's core built.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1409,13 +1449,6 @@ jobs:
       # itself, and in the weekly run, HEAD~1 is the last change merged.
       - name: Relative frame-time A/B (base vs HEAD, same runner)
         env:
-          # v3.8.2: both commits are built with the code alignment of the Linux
-          # release (release.yml; check-release-align.sh keeps the copies equal).
-          # Without it a change anywhere can move the code after it, which is the
-          # likely reason why #838 read 33 to 36 % slower on one kind of runner and
-          # 2 to 6 % on another while it ran the same instructions (docs/performance.md, "v3.8.2: a speed gate that timed
-          # where the code lay").
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
           BENCH_BASE_REF: >-
             ${{ github.event.pull_request.base.sha || github.event.before
             || (github.ref != 'refs/heads/main' && 'origin/main') || 'HEAD~1' }}
@@ -1673,6 +1706,34 @@ jobs:
           path: ${{ runner.temp }}/mermaid-renders
           retention-days: 7
 
+  # v3.8.3: the tests that read our documents, for a change of documents alone. They
+  # live in the test harness (`cargo test --workspace` runs them), and that runs for a
+  # change of code only, so a release note with a placeholder left in it passed CI and
+  # Auto Release would have published it. Only the audits, on a crate without a system
+  # library: about two minutes. `workflow_audit.py` too, whose lists name documents.
+  prose:
+    name: audits of the documents
+    needs: changes
+    if: ${{ needs.changes.outputs.code != 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-setup
+        with:
+          apt: "false"
+          cache: "false"
+      - run: python3 -B scripts/ci/workflow_audit.py
+      - run: >-
+          cargo test -p rustynes-test-harness
+          --test contribution_checklist_audit --test feature_flag_audit
+          --test libretro_info_audit --test mister_source_map_audit
+          --test personal_path_audit --test provenance_record_audit
+          --test release_anchor_audit --test release_notes_render_audit
+          --test release_state_prose_audit
+
   # REUSE 3.3 compliance (2026-11-15): every tracked file must state its
   # copyright holder and licence, in its own SPDX header or in REUSE.toml, and
   # every licence named must have its text under LICENSES/. Deliberately NOT
@@ -1760,7 +1821,7 @@ jobs:
   ci-success:
     name: CI success
     if: ${{ always() }}
-    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse, mermaid, markdownlint]
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, prose, reuse, mermaid, markdownlint]
     runs-on: ubuntu-26.04
     # Typical: instant. Bounded so a hung job cannot hold the
     # concurrency group -- see the block comment above `concurrency`.
@@ -1789,9 +1850,17 @@ jobs:
       # `code` false, and `setup` is skipped for exactly that reason.
       - name: Fail unless the code-change detection ran
         if: ${{ needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.setup.result != 'success') }}
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "changes: ${{ needs.changes.result }} (code=${{ needs.changes.outputs.code }}), setup: ${{ needs.setup.result }}"
+          echo "changes: ${{ needs.changes.result }} (code=${CODE}), setup: ${{ needs.setup.result }}"
           echo "The detection that decides what to test did not complete, so nothing was tested."
+          exit 1
+      - name: Fail unless a change of documents alone had its audits
+        if: ${{ needs.changes.outputs.code != 'true' && needs.prose.result != 'success' }}
+        run: |
+          echo "prose: ${{ needs.prose.result }}"
+          echo "The tests that read the documents did not run."
           exit 1
       # v3.7.2 (T-REUSE-FOLLOWUPS item 2, from the PR #664/#665 review): `reuse`,
       # like `changes`, has no `if:` and runs on EVERY event, so its only

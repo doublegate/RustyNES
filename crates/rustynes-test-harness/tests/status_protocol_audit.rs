@@ -7,16 +7,8 @@
 //! time, and each has its audit here: the runner refuses such a ROM by its
 //! bytes, and nobody but the runner and a few listed files names the address.
 
-#![cfg(feature = "test-roms")]
-
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use rustynes_test_harness::{Outcome, run_blargg_until_complete, run_nes_blargg};
-
-fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// Every file below `dir` with extension `ext`.
 fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
@@ -35,6 +27,7 @@ fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 ///
 /// Written down by hand from how the suites judge them, not computed with the
 /// byte check that this file is about.
+#[cfg(feature = "test-roms")]
 const REPORT_AT_6000: &[(&str, usize)] = &[
     ("blargg/apu_mixer", 4),
     ("blargg/apu_test", 8),
@@ -55,6 +48,7 @@ const REPORT_AT_6000: &[(&str, usize)] = &[
     ("nes-test-roms/oam_read", 1),
     ("nes-test-roms/sprdma_and_dmc_dma", 2),
 ];
+#[cfg(feature = "test-roms")]
 const REPORT_ELSEWHERE: &[(&str, usize)] = &[
     ("blargg/branch_timing_tests", 3),
     ("blargg/cpu_dummy_reads", 1),
@@ -72,15 +66,18 @@ const REPORT_ELSEWHERE: &[(&str, usize)] = &[
     ("nes-test-roms/vbl_nmi_timing", 7),
 ];
 
+#[cfg(feature = "test-roms")]
 #[test]
 fn the_6000_runners_refuse_the_roms_that_report_elsewhere() {
+    use rustynes_test_harness::{Outcome, run_blargg_until_complete, run_nes_blargg};
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lists = [
         (REPORT_AT_6000, Outcome::NeverStarted),
         (REPORT_ELSEWHERE, Outcome::NotThisProtocol),
     ];
     for (dirs, expected) in lists {
         for (dir, count) in dirs {
-            let path = workspace().join("tests/roms").join(dir);
+            let path = workspace.join("tests/roms").join(dir);
             let roms: Vec<PathBuf> = fs::read_dir(&path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
                 .map(|e| e.expect("directory entry").path())
@@ -112,8 +109,6 @@ const NAMES_6000: &[&str] = &[
     // Stops recording a trace once the ROM has finished; asserts nothing about
     // the status.
     "tests/irq_trace_fixture.rs",
-    // Needs its machine after the run; requires the signature.
-    "tests/mmc3_r1r2_phase_probe.rs",
     // Cartridge RAM, disk images and mapper registers: no status byte.
     "tests/battery_save.rs",
     "tests/data_recorder.rs",
@@ -127,6 +122,27 @@ const NAMES_6000: &[&str] = &[
     "tests/status_protocol_audit.rs",
 ];
 
+/// Whether `source` holds one of the numbers `$6000` to `$6003`, as Rust writes them:
+/// either case, with `_` anywhere, and not as the start of a longer number.
+fn names_the_status(source: &str) -> bool {
+    let text = source.replace('_', "").to_ascii_lowercase();
+    text.match_indices("0x600").any(|(at, _)| {
+        let mut rest = text[at + 5..].chars();
+        rest.next().is_some_and(|c| ('0'..='3').contains(&c))
+            && !rest.next().is_some_and(|c| c.is_ascii_hexdigit())
+    })
+}
+
+#[test]
+fn the_address_is_found_in_every_spelling_and_nowhere_else() {
+    for yes in ["0x6000", "0X6001", "0x60_02u16", "0x6003)", "0x6000_usize"] {
+        assert!(names_the_status(yes), "{yes}");
+    }
+    for no in ["0x60000", "0x6004", "0x600", "0x6000F", "6000"] {
+        assert!(!names_the_status(no), "{no}");
+    }
+}
+
 /// A test that reads `$6000` by itself can take the 0 of untouched RAM for a
 /// pass. So a new file that names the address has to be entered above by hand,
 /// whether it looks at the signature or not.
@@ -139,12 +155,7 @@ fn only_known_files_name_the_status_address() {
     assert!(sources.len() > 100, "found only {} sources", sources.len());
     let mut found: Vec<String> = sources
         .iter()
-        .filter(|p| {
-            let text = fs::read_to_string(p).expect("read source").replace('_', "");
-            ["0x6000", "0x6001", "0x6002", "0x6003"]
-                .iter()
-                .any(|a| text.contains(a))
-        })
+        .filter(|p| names_the_status(&fs::read_to_string(p).expect("read source")))
         .map(|p| {
             let below = p.strip_prefix(root).expect("below the crate");
             below.to_string_lossy().replace('\\', "/")

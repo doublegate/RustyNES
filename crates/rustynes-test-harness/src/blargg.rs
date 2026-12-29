@@ -134,7 +134,7 @@ fn follow_protocol(bus: &mut BlarggBus, max_cycles: u64) -> Outcome {
             Step::Done(outcome) => return outcome,
         }
         if cpu.is_jammed() {
-            return protocol.jammed();
+            return Outcome::Jammed;
         }
     }
     protocol.out_of_time()

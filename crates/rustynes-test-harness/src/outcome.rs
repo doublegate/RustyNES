@@ -19,7 +19,10 @@ pub enum Outcome {
     /// still running (`$80`), still asking for a reset (`$81`), or had lost the
     /// signature again when the budget ran out.
     TimedOut,
-    /// The CPU executed a JAM opcode before the ROM gave a result.
+    /// The CPU executed a JAM opcode before the ROM gave a result. A code that
+    /// had not stood long enough to be a result is none: the 0 of a RAM clear is
+    /// at `$6000` a moment before the signature goes, and a stop in that moment
+    /// would keep it there for ever.
     Jammed,
     /// The budget ran out and the signature `$DE $B0 $61` never appeared.
     NeverStarted,
@@ -120,7 +123,7 @@ impl Protocol {
             code => self.result = Some((code, now)),
         }
         if let Some((code, since)) = self.result {
-            return if now - since >= self.settle {
+            return if now.saturating_sub(since) >= self.settle {
                 Step::Done(Outcome::Finished(code))
             } else {
                 Step::Run
@@ -128,7 +131,7 @@ impl Protocol {
         }
         if status == 0x81
             && !self.stale_request
-            && now - *self.asked_at.get_or_insert(now) >= self.reset_delay
+            && now.saturating_sub(*self.asked_at.get_or_insert(now)) >= self.reset_delay
         {
             if self.resets == Self::MAX_RESETS {
                 return Step::Done(Outcome::TimedOut);
@@ -139,13 +142,6 @@ impl Protocol {
             return Step::PressReset;
         }
         Step::Run
-    }
-
-    /// The outcome when the CPU has jammed. A result that is there stays: a
-    /// stopped CPU cannot change it any more.
-    pub fn jammed(&self) -> Outcome {
-        self.result
-            .map_or(Outcome::Jammed, |(code, _)| Outcome::Finished(code))
     }
 
     /// The outcome when the budget has run out.
@@ -163,6 +159,8 @@ impl Protocol {
 /// True for `STA`, `STX` or `STY` `$6000`, and for an indexed `STA` whose base
 /// lies at most 255 below. PRG-ROM only: graphics would match by chance.
 ///
+/// False for anything without the `NES` magic: its bytes have no program to look in.
+///
 /// It errs on the side of `true`: data that looks like a store passes, and the
 /// signature then decides at run time. What it cannot see is a store through a
 /// zero-page pointer (`STA ($nn),Y`). A ROM that reports in no other way would be
@@ -170,22 +168,25 @@ impl Protocol {
 /// ROMs does, and blargg's shell stores absolutely.
 #[must_use]
 pub fn stores_to_6000(rom_bytes: &[u8]) -> bool {
-    prg_rom(rom_bytes).windows(3).any(|w| {
-        let addr = u16::from_le_bytes([w[1], w[2]]);
-        match w[0] {
-            0x8C..=0x8E => addr == 0x6000,
-            0x99 | 0x9D => (0x5F01..=0x6000).contains(&addr),
-            _ => false,
-        }
+    prg_rom(rom_bytes).is_some_and(|prg| {
+        prg.windows(3).any(|w| {
+            let addr = u16::from_le_bytes([w[1], w[2]]);
+            match w[0] {
+                0x8C..=0x8E => addr == 0x6000,
+                0x99 | 0x9D => (0x5F01..=0x6000).contains(&addr),
+                _ => false,
+            }
+        })
     })
 }
 
 /// The PRG-ROM of an iNES or NES 2.0 image; everything after the header where the
-/// size is not a plain number of 16 KiB banks.
-fn prg_rom(rom_bytes: &[u8]) -> &[u8] {
-    let Some((header, rest)) = rom_bytes.split_first_chunk::<16>() else {
-        return rom_bytes;
-    };
+/// size is not a plain number of 16 KiB banks. `None` without the `NES` magic.
+fn prg_rom(rom_bytes: &[u8]) -> Option<&[u8]> {
+    let (header, rest) = rom_bytes.split_first_chunk::<16>()?;
+    if !header.starts_with(b"NES\x1a") {
+        return None;
+    }
     let trainer = if header[6] & 0x04 == 0 { 0 } else { 512 };
     let rest = rest.get(trainer..).unwrap_or_default();
     let high = if header[7] & 0x0C == 0x08 {
@@ -194,10 +195,10 @@ fn prg_rom(rom_bytes: &[u8]) -> &[u8] {
         0
     };
     if high == 0x0F {
-        return rest; // NES 2.0's exponent form
+        return Some(rest); // NES 2.0's exponent form
     }
     let len = (usize::from(high) << 8 | usize::from(header[4])) * 0x4000;
-    rest.get(..len).unwrap_or(rest)
+    Some(rest.get(..len).unwrap_or(rest))
 }
 
 #[cfg(test)]
@@ -249,8 +250,16 @@ mod tests {
         assert_eq!(p.observe(2, [0; 4]), Step::Run, "it was a RAM clear");
         assert_eq!(p.observe(3, at(0)), Step::Run);
         assert_eq!(p.observe(5, at(2)), Step::Run, "it changed");
-        assert_eq!(p.jammed(), Outcome::Finished(2));
         assert_eq!(p.observe(8, at(2)), Step::Done(Outcome::Finished(2)));
+    }
+
+    #[test]
+    fn a_clock_that_goes_back_is_no_time_at_all() {
+        let mut p = Protocol::new(6, 3);
+        assert_eq!(p.observe(5, at(0)), Step::Run);
+        assert_eq!(p.observe(1, at(0)), Step::Run);
+        assert_eq!(p.observe(5, at(0x81)), Step::Run);
+        assert_eq!(p.observe(1, at(0x81)), Step::Run);
     }
 
     /// 16 KiB of PRG-ROM with `code` at its end, then 8 KiB of CHR-ROM with
@@ -275,6 +284,10 @@ mod tests {
         assert!(stores_to_6000(&image(4, store, &[])), "behind a trainer");
         assert!(!stores_to_6000(&image(0, &[], store)), "CHR-ROM");
         assert!(!stores_to_6000(&image(4, &[], store)));
+        let mut other = image(0, store, &[]);
+        other[0] = b'X';
+        assert!(!stores_to_6000(&other), "not a NES image");
+        assert!(!stores_to_6000(store), "no header at all");
         // Half in PRG-ROM and half in CHR-ROM.
         assert!(!stores_to_6000(&image(0, &[0x8D], &[0x00, 0x60])));
     }

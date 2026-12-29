@@ -49,7 +49,7 @@ use rustynes_test_harness::{CodeVerdict, Outcome, run_nes_blargg, run_nes_result
 fn run_blargg_apu_2005(name: &str) -> (CodeVerdict, String) {
     let path = rom_path(&format!("nes-test-roms/blargg_apu_2005.07.30/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_result_code(&bytes, 600, &|_| {}).expect("rom must parse + run");
+    let r = run_nes_result_code(&bytes, 600).expect("rom must parse + run");
     (r.verdict, r.text)
 }
 

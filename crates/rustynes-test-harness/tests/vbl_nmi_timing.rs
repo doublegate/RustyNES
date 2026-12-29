@@ -41,7 +41,7 @@ fn rom_path(rel: &str) -> PathBuf {
 fn run(name: &str, max_frames: u64) -> (ScreenVerdict, String, u64) {
     let path = rom_path(&format!("nes-test-roms/vbl_nmi_timing/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_screen(&bytes, max_frames, false).expect("rom must parse + run");
+    let r = run_nes_screen(&bytes, max_frames).expect("rom must parse + run");
     (r.verdict, r.text, r.frames)
 }
 

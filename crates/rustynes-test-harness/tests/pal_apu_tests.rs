@@ -3,8 +3,8 @@
 //! The PAL counterpart of `blargg_apu_2005`: the same APU length-counter /
 //! frame-IRQ / timing checks, rebuilt by blargg with the expected values
 //! calibrated for **PAL** frame-counter timing. These ROMs ship as plain iNES
-//! 1.0 with no NES-2.0 region byte, so [`run_nes_screen`] with `force_pal =
-//! true` stamps a throwaway header copy (NES-2.0 marker + PAL region nibble)
+//! 1.0 with no NES-2.0 region byte, so [`run_nes_screen_with`] with
+//! [`Setup::PAL`] stamps a throwaway header copy (NES-2.0 marker + PAL region nibble)
 //! so the core selects the PAL dividers (3.2:1 CPU:PPU, 50 Hz, PAL DMC/noise
 //! rate tables).
 //!
@@ -19,7 +19,7 @@
 //! revision of this file asserted `status == 0` and so claimed "all ten PASS"
 //! — a **false oracle** that validated nothing. The ROMs actually report their
 //! verdict on-screen (`APU <title>` then `PASSED` / `FAILED: #<n>`), which
-//! [`run_nes_screen`] decodes from the nametable. See
+//! [`run_nes_screen_with`] decodes from the nametable. See
 //! `docs/testing-strategy.md` §Layer 3 and `docs/accuracy-ledger.md`.
 //!
 //! ## Current state (v2.1.5 "Regression Net & Residual") — 10 / 10 PASS
@@ -60,10 +60,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::{ScreenVerdict, run_nes_screen};
+use rustynes_test_harness::{ScreenVerdict, Setup, run_nes_screen_with};
 
-/// Frame budget. The on-screen runner early-returns the instant the verdict
-/// text appears (blargg writes the `PASSED`/`FAILED` line only once, at the
+/// Frame budget. The on-screen runner returns once the verdict's text has
+/// stood unchanged for a few frames (blargg writes the `PASSED`/`FAILED` line only once, at the
 /// end), so this is only a safety ceiling; every ROM here settles well under
 /// it. A ROM that never settles yields [`ScreenVerdict::Missing`], which
 /// every assertion below treats as a hard failure — never a silent pass.
@@ -83,7 +83,7 @@ fn rom_path(rel: &str) -> PathBuf {
 fn run(name: &str) -> (ScreenVerdict, String) {
     let path = rom_path(&format!("nes-test-roms/pal_apu_tests/{name}"));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_screen(&bytes, MAX_FRAMES, true).expect("rom must parse + run");
+    let r = run_nes_screen_with(&bytes, MAX_FRAMES, Setup::PAL).expect("rom must parse + run");
     eprintln!(
         "PAL {name}: verdict={:?} frames={} screen={:?}",
         r.verdict, r.frames, r.text

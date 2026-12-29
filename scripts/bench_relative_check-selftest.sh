@@ -34,6 +34,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
 # And no caller's own gate settings: every run below sets what it needs. Most
 # cases are about the verdict, which is the same for every build: they run one.
 export BENCH_SETS=core
+# Two copies of each program where a row fails (v3.8.3): enough for every rule.
+export BENCH_COPIES=2
 unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
     BENCH_MEASUREMENT_TIME GITHUB_STEP_SUMMARY
 repo="${scratch}/repo"
@@ -74,13 +76,23 @@ case "${name}" in
     relgate_head_*) ns="${STUB_HEAD_FIRST_NS}" ;;
     *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
 esac
+# A row that fails is timed again on copies of each binary (`..._copy1`, `..._copy2`). They read
+# as the first A/B did, unless STUB_COPIES names them: those of the base, then of the head.
+if [[ "${name}" == *_copy[1-9] && -n "${STUB_COPIES:-}" ]]; then
+    read -r -a copies <<<"${STUB_COPIES}"
+    at=$(( ${name##*_copy} - 1 ))
+    [[ "${name}" != relgate_head_* ]] || at=$(( at + BENCH_COPIES ))
+    ns="${copies[at]}"
+fi
 # STUB_ONLY=SET: only that build of the head is the slow one.
 case "${name}" in
     relgate_head_"${STUB_ONLY:-}"*) ;;
+    relgate_*_copy[1-9]) [[ -n "${STUB_COPIES:-}" ]] || ns=4000000 ;;
     *) ns=4000000 ;;
 esac
 case "${name}" in
     *_frontend*) ids="frontend/turn_plain frontend/turn_run_ahead_1 frontend/turn_race frontend/race_ghost_block" ;;
+    *_shipped*) ids="nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast nes_run_frame_nestest_fast_hd" ;;
     *) ids="nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast" ;;
 esac
 slow="${ns}"
@@ -88,14 +100,35 @@ for id in ${ids}; do
     # STUB_ROW=REGEX: only those rows are slow; STUB_ROW_RETRY: others on the rerun.
     row="${STUB_ROW:-.}"
     [[ "${name}" != *_retry ]] || row="${STUB_ROW_RETRY:-${row}}"
+    [[ "${name}" != *_copy* ]] || row="${STUB_ROW_COPY:-${row}}"
     ns="${slow}"
     [[ "${id}" =~ ${row} ]] || ns=4000000
+    # STUB_NESTEST and STUB_FLOWING, "FIRST RERUN COPIES": what each look at that row reads, one
+    # of pass, slow, noisy, missing, unclear (copies alone) and crash.
+    says=""
+    case "${id}" in
+        *nestest_fast) says="${STUB_NESTEST:-}" ;;
+        *flowing_palette_fast) says="${STUB_FLOWING:-}" ;;
+    esac
+    if [[ -n "${says}" ]]; then
+        read -r says_first says_rerun says_copies <<<"${says}"
+        says="${says_first}"
+        [[ "${name}" != *_retry ]] || says="${says_rerun}"
+        [[ "${name}" != *_copy* ]] || says="${says_copies}"
+        case "${says} ${name}" in
+            slow\ relgate_head_*) ns=5000000 ;;
+            missing\ *) ns=MISSING ;;
+            "unclear "relgate_base_*_copy1) ns=2200000 ;;
+            crash\ relgate_head_*) echo "stub: the bench crashed" >&2; exit 134 ;;
+            *) ns=4000000 ;;
+        esac
+    fi
     d="${CRITERION_HOME}/${id}/${name}"
     mkdir -p "${d}"
     [[ "${ns}" == "MISSING" ]] && continue
     printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
     # STUB_FIRST_NOISY=REGEX: those rows are noisy on the first A/B.
-    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
+    if [[ "${says}" == noisy ]] || [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" \
             && "${id}" =~ ${STUB_NOISY_ROW:-.} ]] \
         || [[ "${name}" != *_retry && "${id}" =~ ${STUB_FIRST_NOISY:-^$} ]]; then
         # Ten one-iteration samples spread +-30 % around the mean: a robust
@@ -108,6 +141,7 @@ for id in ${ids}; do
         printf '[0,1,100000000000,100000000000]\n' > "${d}/tukey.json"
     fi
 done
+if [[ "${name}" == "${STUB_COPY_CRASH:-}" ]]; then echo "stub: a copy crashed" >&2; exit 134; fi
 STUB
 cat > "${stub}" <<'STUB'
 #!/usr/bin/env bash
@@ -126,6 +160,11 @@ for (( i = 1; i <= $#; i++ )); do
         --features) features="${!next}" ;;
     esac
 done
+# A bench that uses what only the head has does not build in the base's worktree.
+source="crates/${package}/benches/${bench}.rs"
+if [[ -f "${source}" ]] && grep -q "NEEDS THE HEAD" "${source}" && [[ "$(pwd -P)" == */base ]] \
+    && { [[ "${features}" == *hd-pack* ]] || ! grep -q "WITH HD" "${source}"; }; then exit 101; fi
+[[ -z "${STUB_SOURCES:-}" || ! -f "${source}" ]] || grep -o "MARK [A-Z]*" "${source}" >> "${STUB_SOURCES}" || true
 [[ -z "${STUB_BUILDS:-}" ]] || echo "${package} ${bench} ${features}" >> "${STUB_BUILDS}"
 exe="${CARGO_TARGET_DIR}/${bench}-stub-${features//,/_}"
 mkdir -p "${CARGO_TARGET_DIR}"
@@ -156,7 +195,7 @@ check() {
     out="${scratch}/${name}.out"
     log="${scratch}/${name}.runs"
     : > "${log}"
-    rm -rf "${scratch}/target"
+    [[ -n "${KEEP_TARGET:-}" ]] || rm -rf "${scratch}/target"
     set +e
     # The limits are pinned, so a caller's own BENCH_* values cannot move a
     # verdict (Antigravity on #808).
@@ -184,7 +223,7 @@ check() {
 }
 
 # A real regression: 25 % slower on both A/Bs. Fails, after exactly one rerun.
-check planted_slowdown_fails 1 5000000 5000000 4 \
+check planted_slowdown_fails 1 5000000 5000000 12 \
     "and the rerun of both commits failed too"
 # The 854497d3 shape: +12.5 % on the first A/B, flat on the rerun. Passes, and
 # says so: the log, the annotation and the step summary.
@@ -193,14 +232,14 @@ check one_slow_run_passes_and_is_reported 0 4500000 4000000 4 \
 # No regression: one A/B, no rerun.
 check clean_run_does_not_rerun 0 4040000 4000000 2 \
     "Relative frame-time gate passed"
-# BENCH_RETRY=0 restores the single-A/B gate: the slow first run fails.
-check retry_off_fails_on_first_run 1 4500000 4000000 2 \
+# BENCH_RETRY=0 restores the single-A/B gate: the slow first run fails, if the copies agree.
+check retry_off_fails_on_first_run 1 4500000 4000000 10 \
     "Relative frame-time gate FAILED" 0
 # A missing estimate is a broken harness: it fails at once, with no rerun.
 check missing_estimate_fails_without_rerun 1 MISSING 4000000 2 \
     "criterion estimates missing" 1 0 "benching both commits once more"
 # A rerun on a noisy host neither passes nor clears the quiet first failure.
-check contended_rerun_keeps_the_first_failure 1 4500000 4500000 4 \
+check contended_rerun_keeps_the_first_failure 1 4500000 4500000 12 \
     "the rerun of both commits was too noisy to overturn it" 1 1 \
     "the rerun of both commits passed"
 # A rerun whose estimates are missing fails, and says so.
@@ -209,6 +248,105 @@ check missing_on_the_rerun_fails 1 4500000 MISSING 4 \
 # Two benches over the limit are listed with a comma between them.
 check failing_benches_are_comma_separated 0 4500000 4000000 4 \
     "core:nes_run_frame_nestest_fast +12.50%, core:nes_run_frame_flowing_palette_fast +12.50%"
+
+# v3.8.3 (T-CI-BENCH-ZEN5-PLACEMENT): the copies decide. Both A/Bs read 25 % slower in
+# each case, which is what one slow copy of the head does on that processor.
+STUB_COPIES="4000000 4040000 4000000 4040000" check a_slow_copy_is_not_the_change 0 5000000 5000000 12 \
+    "not the change, but the copy that was timed"
+STUB_COPIES="2200000 4000000 4000000 2200000" check copies_that_differ_give_no_verdict 0 5000000 5000000 12 \
+    "NO VERDICT on core:nes_run_frame_nestest_fast, core:nes_run_frame_flowing_palette_fast" 1 0 "gate passed"
+STUB_COPIES="2200000 4000000 4500000 9000000" check a_slowdown_beyond_every_copy_fails 1 5000000 5000000 12 \
+    "Relative frame-time gate FAILED"
+STUB_COPIES="4000000 4100000 4500000 4600000" check copies_that_agree_on_a_slowdown_fail 1 5000000 5000000 12 \
+    "Relative frame-time gate FAILED"
+STUB_COPIES="4000000 4000000 4000000 MISSING" check a_copy_without_a_result_fails 1 5000000 5000000 8 \
+    "a copy wrote no estimate"
+# The first A/B was quiet and the rerun was not. Copies that disagree are the same noise.
+STUB_COPIES="2200000 4000000 4000000 2200000" check noisy_copies_do_not_clear_a_quiet_failure 1 4500000 4500000 12 \
+    "the first A/B stands" 1 1 "NO VERDICT on"
+# One copy of the base shared its second with something else; the head is 20 % slower.
+BENCH_COPIES=5 STUB_COPIES="4000000 4000000 5000000 4000000 4000000 4800000 4800000 4800000 4800000 4800000" \
+    check one_disturbed_copy_does_not_hide_a_slowdown 1 5000000 5000000 24 \
+    "Relative frame-time gate FAILED" 1 0 "NO VERDICT"
+BENCH_COPIES=5 STUB_COPIES="2200000 2200000 2200000 4000000 4000000 4000000 4000000 4000000 4000000 4000000" \
+    check copies_at_two_speeds_are_still_no_verdict 0 5000000 5000000 24 "NO VERDICT on"
+if [[ "$(grep -o 'relgate_[a-z]*_core_copy[12]' "${scratch}/a_slow_copy_is_not_the_change.runs" | head -4 | paste -sd' ' -)" \
+    == "relgate_base_core_copy1 relgate_head_core_copy1 relgate_head_core_copy2 relgate_base_core_copy2" ]]; then
+    echo "ok   the_copies_take_turns_in_going_first"; pass=$((pass + 1))
+else
+    echo "FAIL the_copies_take_turns_in_going_first"; fail=$((fail + 1))
+fi
+# The table in the header of the script, every line of it: what each look reads, and the verdict
+# of the row. The other row passes; where the first look at this one is not slow, it is the one
+# that asks for the rerun, and the rerun clears it.
+table_case() { # FIRST RERUN COPIES VERDICT [the other row, "FIRST RERUN COPIES"]
+    local want_rc=0 text runs=2 other="${5:-pass - -}" retry=1
+    if [[ "$2" != - ]]; then
+        runs=4
+        [[ "$1" == slow || -n "${5:-}" ]] || other="slow pass -"
+    elif [[ "$1" == slow ]]; then
+        retry=0
+    fi
+    [[ "$3" == - ]] || runs=$(( runs + 2 * BENCH_COPIES ))
+    [[ -z "${5:-}" || "$5" == *" -" ]] || runs=$(( runs + 2 * BENCH_COPIES ))
+    case "$4" in
+        pass) text="Relative frame-time gate passed" ;;
+        fail) want_rc=1 text="Relative frame-time gate FAILED" ;;
+        noisy) text="NO VERDICT (host too noisy to resolve the effect)" ;;
+        unclear) text="NO VERDICT on core:nes_run_frame_nestest_fast" ;;
+        missing) want_rc=1 text="criterion estimates missing" ;;
+        crash) want_rc=134 text="stub: the bench crashed"; [[ "$3" == - ]] || runs=6 ;;
+    esac
+    STUB_NESTEST="$1 $2 $3" STUB_FLOWING="${other}" \
+        check "table_$1_$2_$3_copies_${BENCH_COPIES}_with_${other// /_}" "${want_rc}" 0 0 "${runs}" "${text}" "${retry}"
+}
+table_case pass  -     - pass
+table_case noisy -     - noisy
+table_case slow  pass  - pass
+table_case pass  pass  - pass
+table_case noisy pass  - pass
+table_case pass  noisy - noisy
+table_case noisy noisy - noisy
+for seen in "slow -" "slow slow" "slow noisy" "pass slow" "noisy slow"; do
+    # shellcheck disable=SC2086 # two words
+    {
+        table_case ${seen} slow fail
+        table_case ${seen} pass pass
+        case "${seen}" in
+            "slow noisy") table_case ${seen} unclear fail ;;
+            *) table_case ${seen} unclear unclear ;;
+        esac
+        case "${seen}" in
+            slow*) BENCH_COPIES=0 table_case ${seen} - fail ;;
+            pass*) BENCH_COPIES=0 table_case ${seen} - pass ;;
+            noisy*) BENCH_COPIES=0 table_case ${seen} - noisy ;;
+        esac
+    }
+done
+table_case missing -       - missing
+for first in slow pass noisy; do table_case "${first}" missing - missing; done
+table_case crash   -       - crash
+table_case slow    crash   - crash
+table_case slow    slow    crash crash
+# The gate has the verdict of its worst row, whichever comes first.
+table_case slow slow  pass    fail    "pass slow slow"
+table_case pass slow  slow    fail    "slow slow pass"
+table_case slow slow  unclear fail    "slow noisy unclear"
+table_case slow slow  unclear unclear "slow slow pass"
+table_case slow noisy pass    pass    "slow slow pass"
+# A copy that fails after it wrote its result is no result.
+STUB_COPIES="4000000 4000000 4000000 4000000" STUB_COPY_CRASH=relgate_head_core_copy2 \
+    check a_copy_that_crashes_fails 134 5000000 5000000 7 "stub: a copy crashed" 1 0 "gate passed"
+BENCH_COPIES=0 check no_copies_leaves_it_to_the_rerun 1 5000000 5000000 4 \
+    "and the rerun of both commits failed too"
+BENCH_COPIES=1 check one_copy_is_no_comparison 2 5000000 5000000 0 "BENCH_COPIES must be 0 or 2 to 99"
+# A result of an earlier run, still in the target directory, is not this run's.
+mkdir -p "${scratch}/target/criterion/nes_run_frame_nestest_fast"/relgate_{base,head}_core
+for side in base head; do
+    echo '{"mean":{"point_estimate":4000000}}' \
+        > "${scratch}/target/criterion/nes_run_frame_nestest_fast/relgate_${side}_core/estimates.json"
+done
+KEEP_TARGET=1 check an_old_result_does_not_fill_in 1 MISSING 4000000 2 "criterion estimates missing"
 
 # A BENCH_RETRY that is neither 0 nor 1 is refused before anything runs.
 : > "${scratch}/badretry.runs"
@@ -238,7 +376,7 @@ set +e
 relrc=$?
 set -e
 if [[ "${relrc}" == "0" ]] \
-    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base_core/estimates.json" ]]; then
+    && [[ -f "${repo}/tgt-rel/full_frame-stub--" ]]; then
     echo "ok   relative_target_dir_is_taken_from_the_repository_root"
     pass=$((pass + 1))
 else
@@ -315,12 +453,12 @@ same="core: both commits compile the same files"
 slower="Relative frame-time gate FAILED"
 source_case only_a_guide_changed 0 0 "${same}" docs/guide.md "more"
 source_case only_an_unrelated_crate_changed 0 0 "${same}" crates/other/src/lib.rs "// more"
-source_case a_dependency_changed 1 4 "${slower}" crates/chip/src/lib.rs "// more"
-source_case a_dependency_of_one_target_changed 1 4 "${slower}" crates/data/src/lib.rs "// more"
-source_case an_included_file_changed 1 4 "${slower}" docs/table.txt "more"
-source_case the_benchs_rom_changed 1 4 "${slower}" tests/roms/a.nes "more"
-source_case the_profile_changed 1 4 "${slower}" Cargo.toml "[profile.release]"
-source_case the_lock_file_changed 1 4 "${slower}" Cargo.lock "version = 4"
+source_case a_dependency_changed 1 12 "${slower}" crates/chip/src/lib.rs "// more"
+source_case a_dependency_of_one_target_changed 1 12 "${slower}" crates/data/src/lib.rs "// more"
+source_case an_included_file_changed 1 12 "${slower}" docs/table.txt "more"
+source_case the_benchs_rom_changed 1 12 "${slower}" tests/roms/a.nes "more"
+source_case the_profile_changed 1 12 "${slower}" Cargo.toml "[profile.release]"
+source_case the_lock_file_changed 1 12 "${slower}" Cargo.lock "version = 4"
 # A release changes the workspace's version and no code (T-CI-BENCH-ZEN5-PLACEMENT). The
 # version of a package from elsewhere is another matter.
 set_lock() {
@@ -343,25 +481,44 @@ set_lock 1.0.1 0.1.0
 set_version 1.0.1
 source_case only_our_version_changed 0 0 "${same}" docs/guide.md "more"
 set_lock 1.0.1 0.2.0
-source_case the_version_of_a_dependency_changed 1 4 "${slower}" docs/guide.md "more"
+source_case the_version_of_a_dependency_changed 1 12 "${slower}" docs/guide.md "more"
 set_version 1.0.2
-source_case our_version_and_a_crate_changed 1 4 "${slower}" crates/chip/src/lib.rs "// more"
+# A crate of this repository that is not the workspace's keeps a version of its own.
+printf '[[package]]\nname = "vendored"\nversion = "0.3.2"\n' >> "${src}/Cargo.lock"
+in_src commit -qam "a vendored crate"
+python3 - "${src}/Cargo.lock" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+open(p, "w").write(t.replace('version = "0.3.2"', 'version = "0.3.3"'))
+PY
+source_case a_vendored_crates_version_changed 1 12 "${slower}" docs/guide.md "more"
+# A version that is there on one side only is a difference.
+in_src rm -q --cached Cargo.lock
+python3 - "${src}/Cargo.lock" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+open(p, "w").write(t.replace('name = "chip"\nversion = "1.0.1"', 'name = "chip"', 1))
+PY
+source_case a_version_that_went_away 1 12 "${slower}" docs/guide.md "more"
+source_case our_version_and_a_crate_changed 1 12 "${slower}" crates/chip/src/lib.rs "// more"
 set_version 1.0.3
-source_case our_version_and_a_profile_changed 1 4 "${slower}" Cargo.toml $'[profile.bench]\ndebug = 1'
+source_case our_version_and_a_profile_changed 1 12 "${slower}" Cargo.toml $'[profile.bench]\ndebug = 1'
 sed 's/^debug = 1$/debug = true/' "${src}/Cargo.toml" > "${scratch}/Cargo.toml"
 cp "${scratch}/Cargo.toml" "${src}/Cargo.toml"
-source_case one_is_not_true 1 4 "${slower}" docs/guide.md "more"
+source_case one_is_not_true 1 12 "${slower}" docs/guide.md "more"
 # What cannot be read is not called equal: a manifest with an error in it, unchanged
 # by the commit that is timed.
 echo "[broken" >> "${src}/crates/chip/Cargo.toml"
 in_src commit -qam "a manifest that does not parse"
-source_case an_unreadable_manifest_is_timed 1 4 "${slower}" docs/guide.md "more"
+source_case an_unreadable_manifest_is_timed 1 12 "${slower}" docs/guide.md "more"
 # The caller's tree is what gets built: an edit not committed yet counts.
 in_src revert --no-edit HEAD~1 > /dev/null
 source_case a_mended_manifest_is_read_again 0 0 "${same}" docs/guide.md "more"
-AFTER_COMMIT=crates/data/src/new.rs source_case a_file_git_does_not_know_is_timed 1 4 "${slower}" docs/guide.md "more"
+AFTER_COMMIT=crates/data/src/new.rs source_case a_file_git_does_not_know_is_timed 1 12 "${slower}" docs/guide.md "more"
 rm "${src}/crates/data/src/new.rs"
-AFTER_COMMIT=crates/chip/src/lib.rs source_case an_uncommitted_edit_is_timed 1 4 "${slower}" docs/guide.md "more"
+AFTER_COMMIT=crates/chip/src/lib.rs source_case an_uncommitted_edit_is_timed 1 12 "${slower}" docs/guide.md "more"
 
 # Each side is built into a target directory of its own.
 if [[ -f "${repo}/tgt-rel/full_frame-stub--" ]] \
@@ -406,13 +563,51 @@ sets_case() {
     fi
 }
 all="rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;rustynes-frontend frame_turn full;"
-sets_case only_the_shipped_build_is_slow HEAD~1 shipped 1 "FAIL: shipped:nes_run_frame_nestest_fast regressed +25.00%" "${all}"
-sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "FAIL: frontend:frontend/turn_race regressed +25.00%" "${all}"
+sets_case only_the_shipped_build_is_slow HEAD~1 shipped 1 "SLOW: shipped:nes_run_frame_nestest_fast regressed +25.00%" "${all}"
+sets_case only_the_frontend_is_slow HEAD~1 frontend 1 "SLOW: frontend:frontend/turn_race regressed +25.00%" "${all}"
 sets_case all_three_builds_are_compared HEAD~1 none 0 "gate passed" "${all}"
 # A base from before the frontend had the bench: said, and the rest compared.
 sets_case a_bench_the_base_lacks_is_named HEAD~2 none 0 \
     "::warning title=Relative frame-time gate::PARTIAL: frontend: the base has no bench 'frame_turn'" \
     "rustynes-core full_frame -;rustynes-core full_frame hd-pack,debug-hooks;"
+# Both commits are measured by the head's bench; a base that cannot build it has its own,
+# and a row that its own does not have is left out, by name.
+bench_file="${repo}/crates/rustynes-core/benches/full_frame.rs"
+mkdir -p "${bench_file%/*}"
+bench_case() { # NAME, the head's bench, WANT_TEXT, the marks built from, in order, the sets
+    local name="$1" rc
+    printf '// MARK OLD\n"nes_run_frame_nestest_fast" "nes_run_frame_flowing_palette_fast"\n' > "${bench_file}"
+    git -C "${repo}" add -A
+    git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+        -c core.hooksPath=/dev/null commit -q --allow-empty -m "the base of ${name}"
+    echo "$2" > "${bench_file}"
+    git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false \
+        -c core.hooksPath=/dev/null commit -qam "${name}"
+    rm -rf "${scratch}/target"; : > "${scratch}/${name}.sources"
+    set +e
+    env BENCH_SETS="${5:-shipped}" STUB_SOURCES="${scratch}/${name}.sources" CARGO_TARGET_DIR="${scratch}/target" \
+        BENCH_STUB_CARGO="${stub}" BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 STUB_LOG=/dev/null \
+        STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+        bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/${name}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "${rc}" == 0 ]] && grep -qE -- "$3" "${scratch}/${name}.out" \
+        && [[ "$(uniq "${scratch}/${name}.sources" | tr '\n' ';')" == "$4" ]]; then
+        echo "ok   ${name}"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc}, built from $(uniq "${scratch}/${name}.sources" | tr '\n' ';')"
+        sed 's/^/     | /' "${scratch}/${name}.out"
+        fail=$((fail + 1))
+    fi
+}
+bench_case both_commits_have_one_bench "// MARK NEW" "^shipped:nes_run_frame_nestest_fast_hd +4.000" "MARK NEW;"
+bench_case a_base_that_cannot_build_it_has_its_own "// MARK NEW, NEEDS THE HEAD" \
+    "PARTIAL: shipped:nes_run_frame_nestest_fast_hd: the base's bench has no such row" "MARK OLD;MARK NEW;"
+# With two sets, the second one is asked for itself.
+bench_case each_set_is_asked_for_itself "// MARK NEW, NEEDS THE HEAD WITH HD" \
+    "PARTIAL: shipped:nes_run_frame_nestest_fast_hd: the base's bench has no such row" \
+    "MARK NEW;MARK OLD;MARK NEW;" "core shipped"
 # One slow first run of one row, a quiet rerun of it, and noise on another row: the
 # noise is not on the row on trial, so the rerun clears it. Noise on that row does not.
 noise_case() {
@@ -467,7 +662,7 @@ other_row_case slow_on_the_rerun_alone_is_no_failure flowing 0 \
 other_row_case slow_on_both_fails nestest 1 "and the rerun of both commits failed too"
 # With a third row too noisy there is no verdict, and it does not call the row that was
 # slow on the rerun a pass.
-other_row_case no_verdict_names_what_was_slow_once turn_race 0 \
+BENCH_COPIES=0 other_row_case no_verdict_names_what_was_slow_once turn_race 0 \
     "are a pass, but for frontend:frontend/turn_race +25.00% on the rerun alone" \
     frontend turn_plain ghost_block
 # A frontend row too noisy on the first A/B, and a core row that the rerun clears: the
@@ -492,7 +687,7 @@ else
     fail=$((fail + 1))
 fi
 # The rerun benches `core` only: four runs of it, two of the frontend.
-if [[ "$(grep -c _core "${scratch}/slow_on_both_fails.runs")" == 4 \
+if [[ "$(grep -v _copy "${scratch}/slow_on_both_fails.runs" | grep -c _core)" == 4 \
     && "$(grep -c _frontend "${scratch}/slow_on_both_fails.runs")" == 2 ]]; then
     echo "ok   only_the_failing_set_is_benched_again"
     pass=$((pass + 1))

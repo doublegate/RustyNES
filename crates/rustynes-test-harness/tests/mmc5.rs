@@ -46,7 +46,10 @@ fn smoke_mmc5(rel: &str) {
     assert!(!nes.cpu().is_jammed(), "{rel} jammed the CPU");
     let fb = nes.framebuffer();
     assert!(
-        fb.as_chunks::<4>().0.iter().any(|px| px[..] != fb[..4]),
+        fb.as_chunks::<4>()
+            .0
+            .split_first()
+            .is_some_and(|(first, rest)| rest.iter().any(|px| px != first)),
         "{rel} drew one flat colour"
     );
 }

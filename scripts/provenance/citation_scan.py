@@ -40,7 +40,7 @@ import argparse
 import re
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,11 +165,20 @@ CLAIM_REACH = 60  # characters between a claim and the emulator it is about
 NOT_EMULATOR = re.compile(
     r"^(?:\w*libretro|rc_\w+|rcheevos|consoleinfo|hash\w*|md5|aes|cdreader|static_asserts|lstrlib"
     r"|math|stdlib|stdint|errno|processthreadsapi|checkpoint\w*|rustynes_\w+|RustyNESCore|RustyNES-Bridging-Header"
-    r"|dapdemo|hello|game|main|runloop|core_info|user_io|file_io|cart_map|verivalue_elab)\.(?:c|h|cpp)$"
+    r"|dapdemo|hello|game|main|runloop|core_info|user_io|file_io|cart_map|verivalue_elab"
+    r"|libc-header-start|start|cdefs)\.(?:c|h|cpp)$"
 )
 
-CODE_DIRS = ("crates/", "scripts/", "android/", "ios/")
-CODE_EXT = (".rs", ".py", ".lua", ".sh", ".wgsl", ".kt", ".swift", ".txt", ".tsv")
+# Everything of ours that is a program, or the data of one (since v3.8.3 the web page, the
+# services, the fuzz targets, the examples and the tests too).
+CODE_DIRS = (
+    "crates/", "scripts/", "android/", "ios/", "services/", "fuzz/", "examples/", "tests/",
+    "deploy/", ".github/",
+)  # fmt: skip
+CODE_EXT = (
+    ".rs", ".py", ".lua", ".sh", ".wgsl", ".kt", ".swift", ".txt", ".tsv",
+    ".js", ".mjs", ".cjs", ".ts", ".c", ".h", ".css", ".kts", ".yml", ".toml", ".s", ".asm",
+)  # fmt: skip
 DATA_EXT = (".txt", ".tsv")
 SKIP = ("/vendor/", "/target/")
 SELF = ("scripts/provenance/", RECORD)
@@ -180,6 +189,8 @@ RECORD_SECTIONS = ("## 1. ", "## 3. ", "## 9. ")
 LINE_COMMENT = {
     ".rs": "//", ".wgsl": "//", ".kt": "//", ".swift": "//",
     ".py": "#", ".sh": "#", ".lua": "--", ".txt": "#", ".tsv": "#",
+    ".js": "//", ".mjs": "//", ".cjs": "//", ".ts": "//", ".c": "//", ".h": "//", ".css": "",
+    ".kts": "//", ".yml": "#", ".toml": "#", ".s": ";", ".asm": ";",
 }  # fmt: skip
 
 
@@ -196,6 +207,38 @@ def tracked_files(root: Path) -> list[str]:
         ):
             keep.append(f)
     return keep
+
+
+# The marks of the languages that have `/* ... */`; CSS has no other comment.
+STARS = ("//", "")
+
+
+def inline_comments(line: str, ext: str) -> tuple[list[str], str | None]:
+    """The comments behind code on a line that has a `/*`: the whole ones, a `//` at the end
+    included, and the start of one that goes on over the next lines. Not what a string holds, such
+    as the glob "src/**/*.ts" or the address "https://x"."""
+    # In Rust, Kotlin and Swift a single quote is a lifetime or a character, and opens no string.
+    quotes = '"`' if ext in (".rs", ".kt", ".kts", ".swift") else "\"`'"
+    character = r"'(?:[^'\\]|\\.[^']*)'|" if "'" not in quotes else ""
+    strings = character + "|".join(rf"{q}(?:[^{q}\\]|\\.)*(?:{q}|$)" for q in quotes)
+    # A `//` needs white space or the end of a comment before it, to be told from an address.
+    slashes = r"|(?:(?<=\s)|(?<=\*/))//[/!#-]*(?P<rest>.*)" if LINE_COMMENT[ext] == "//" else ""
+    whole: list[str] = []
+    for m in re.finditer(rf"/\*(?P<text>.*?)(?P<end>\*/|$){slashes}|{strings}", line):
+        found = m.groupdict()
+        if found.get("rest") is not None:
+            whole.append(found["rest"].strip())
+        elif found["text"] is not None:
+            if not found["end"]:
+                return whole, found["text"].strip("* ")
+            whole.append(found["text"].strip("* "))
+    return whole, None
+
+
+def goes_on(line: str) -> bool:
+    """Whether a `/*` comment that this line begins or is part of is open at its end, or another
+    one that the line opens behind it."""
+    return "*/" not in line or line.rfind("/*") > line.rfind("*/")
 
 
 def uncomment(line: str) -> str:
@@ -230,7 +273,7 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             mark = LINE_COMMENT[ext]
             if in_star:
                 piece = line.strip("*/ ")
-                in_star = "*/" not in line
+                in_star = goes_on(line)
             elif in_long:
                 piece = line.strip("] ")
                 in_long = "]]" not in line
@@ -240,15 +283,22 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             elif ext == ".lua" and line.startswith("--[["):
                 piece = line.strip("-[] ")
                 in_long = "]]" not in line
-            elif line.startswith(mark):
+            elif mark and line.startswith(mark):
                 piece = uncomment(line)
-            elif mark == "//" and line.startswith("/*"):
+            elif mark in STARS and line.startswith("/*"):
                 piece = line.strip("*/ ")
-                in_star = "*/" not in line
+                in_star = goes_on(line)
             elif ext == ".py" and re.match(r'[rRbBfF]?"""', line):
                 piece = line.replace('"""', " ").strip()
                 in_doc = line.count('"""') == 1
-            elif ext not in DATA_EXT and (
+            elif mark in STARS and "/*" in line and (inline := inline_comments(line, ext)) != ([], None):
+                flush()
+                whole, piece = inline
+                out.extend((n, text) for text in whole if text)
+                if piece is None:
+                    continue
+                in_star = True
+            elif ext not in DATA_EXT and mark and (
                 trailing := re.search(rf"\s{re.escape(mark)}[/!#-]*\s*(\S.*)", line)
             ):
                 # A trailing comment stands alone. The space before the marker is what tells it
@@ -474,17 +524,20 @@ def scan(root: Path) -> list[tuple[str, int, str, list[str], str]]:
     return out
 
 
-def read_reviewed(path: Path) -> dict[tuple[str, str], str]:
+def read_reviewed(path: Path) -> dict[tuple[str, str], tuple[str, int]]:
+    """(file, emulator) -> its class, and how many citations were read when it was given."""
     out = {}
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line or line.startswith("#"):
             continue
         cells = line.split("\t")
-        if len(cells) != 4 or cells[2] not in CLASSES or not cells[3].strip():
-            sys.exit(f"{path}:{n}: want file<TAB>emulator<TAB>{'|'.join(CLASSES)}<TAB>reason")
+        if len(cells) != 5 or not cells[2].isdigit() or cells[3] not in CLASSES or not cells[4].strip():
+            sys.exit(
+                f"{path}:{n}: want file<TAB>emulator<TAB>count<TAB>{'|'.join(CLASSES)}<TAB>reason"
+            )
         if (cells[0], cells[1]) in out:
             sys.exit(f"{path}:{n}: {cells[0]} / {cells[1]} is listed twice")
-        out[cells[0], cells[1]] = cells[2]
+        out[cells[0], cells[1]] = (cells[3], int(cells[2]))
     return out
 
 
@@ -505,6 +558,19 @@ def check(root: Path, reviewed_path: Path) -> int:
         print(f"{f}:{line}: [{emu}] {', '.join(sig)}\n    {block[:300]}")
     for f, emu in stale:
         print(f"{reviewed_path.name}: {f} / {emu} matches nothing now")
+    # One reason was given for the citations that were there. Another in the same file, of the
+    # same emulator, is a new question (v3.8.3: before, it passed unseen).
+    now = Counter((f, emu) for f, _, emu, _, _ in found)
+    moved = [(k, n, now[k]) for k, (_, n) in sorted(reviewed.items()) if now[k] and now[k] != n]
+    for (f, emu), n, count in moved:
+        print(f"{f}: {count} citation(s) of {emu} now, and {n} were reviewed:")
+        for line, sig, block in ((x[1], x[3], x[4]) for x in found if (x[0], x[2]) == (f, emu)):
+            print(f"    {line}: {', '.join(sig)}: {block[:160]}")
+    if moved:
+        print(
+            f"\nRead them. If the reason in {reviewed_path.name} holds for each, write the new count;\n"
+            "if one is gone, ask why before you do.\n"
+        )
     if new:
         print(
             f"\n{len(new)} citation(s) of emulator source that nothing attributes or records.\n"
@@ -518,9 +584,9 @@ def check(root: Path, reviewed_path: Path) -> int:
             "\nA listed citation is gone. If its file was attributed or moved, update the line. If\n"
             "the comment was reworded or deleted, put it back (the firewall: never launder)."
         )
-    n_open = sum(c == "open" for c in reviewed.values())
+    n_open = sum(c == "open" for c, _ in reviewed.values())
     print(f"{len(found)} citation(s), {len(reviewed)} reviewed, {n_open} of those open")
-    return 1 if new or stale or wrong else 0
+    return 1 if new or stale or wrong or moved else 0
 
 
 def main() -> int:
