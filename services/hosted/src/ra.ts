@@ -111,13 +111,17 @@ export async function handleRa(request: Request, env: Env, ip: string, cors: str
   if (params.getAll("r").length > 1 || params.getAll("h").length > 1) {
     return json(400, { Success: false, Error: "A field is repeated." }, h);
   }
+  // Nor is the flag read as one value and sent as another: upstream has its own
+  // idea of what " 0" is.
+  const flag = params.get("h")?.trim();
+  if (flag !== undefined) params.set("h", flag);
   const body = params.toString();
 
   const r = params.get("r") ?? "";
   if (!RA_ALLOWED_REQUESTS.has(r)) {
     return json(403, { Success: false, Error: "This request type is not available through the browser proxy." }, h);
   }
-  if (params.getAll("h").some((v) => v.trim() !== "0" && v.trim() !== "")) {
+  if (flag !== undefined && flag !== "0" && flag !== "") {
     return json(403, { Success: false, Error: "Hardcore is not available in the browser." }, h);
   }
 

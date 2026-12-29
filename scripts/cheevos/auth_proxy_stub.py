@@ -158,10 +158,12 @@ def checked_form(body: bytes, enforce_casual_only: bool) -> bytes:
         raise Refused(400, "unexpected field name")
     if names.count("r") > 1 or names.count("h") > 1:
         raise Refused(400, "a field is repeated")
+    # The value that is checked below is the one that is sent.
+    fields = [(name, value.strip() if name == "h" else value) for name, value in fields]
     form = dict(fields)
     if form.get("r") not in ALLOWED_REQUESTS:
         raise Refused(403, "this request type is not available through the browser proxy")
-    if enforce_casual_only and form.get("h", "0").strip() not in {"0", ""}:
+    if enforce_casual_only and form.get("h", "0") not in {"0", ""}:
         raise Refused(403, "hardcore is not available in the browser")
     return urllib.parse.urlencode(fields).encode()
 

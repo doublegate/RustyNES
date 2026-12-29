@@ -183,6 +183,20 @@ class Proxy(unittest.TestCase):
         casual = b"r=awardachievement&a=1&h=0&auth=1&m=h%3D1"
         self.assertEqual(self.ask("/dorequest.php", casual)[0], 200)
         self.assertEqual(self.seen[0][3], casual)
+        # What was read as casual is sent on as that, and not as it was written.
+        for h, sent in (
+            ("+", ""),
+            ("%0A", ""),
+            ("+0", "0"),
+            ("0%20", "0"),
+            ("%090%0D", "0"),
+            ("", ""),
+        ):
+            with self.subTest(h=h):
+                self.seen.clear()
+                body = f"r=ping&h={h}&u=me".encode()
+                self.assertEqual(self.ask("/dorequest.php", body)[0], 200)
+                self.assertEqual(self.seen[0][3], f"r=ping&h={sent}&u=me".encode())
 
     def test_only_what_the_runtime_asks_is_forwarded(self) -> None:
         for body, status in (
