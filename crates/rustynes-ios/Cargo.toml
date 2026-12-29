@@ -49,4 +49,4 @@ bytemuck = { version = "1", features = ["derive"] }
 cpal = "0.18"
 # Shared CRT/scanline/NTSC WGSL (single source of truth with the desktop
 # frontend + the Android host) — WGSL -> Metal via wgpu.
-rustynes-gfx-shaders.workspace = true
+rustynes-gfx-shaders = { workspace = true, features = ["frame-texture"] }

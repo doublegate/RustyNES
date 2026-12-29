@@ -53,9 +53,10 @@
 //! end-to-end retry test drives).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::raw::c_void;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use crate::ffi;
@@ -117,6 +118,8 @@ pub struct HttpTransport {
     /// The requests rcheevos has had no answer to. Each is taken out when it is
     /// answered, so none is answered twice.
     waiting: RefCell<HashMap<u64, Waiting>>,
+    /// The requests given up that the worker has not come to yet. It leaves them out.
+    given_up: Arc<Mutex<HashSet<u64>>>,
 }
 
 impl HttpTransport {
@@ -136,9 +139,11 @@ impl HttpTransport {
         let (job_tx, job_rx) = std::sync::mpsc::channel::<HttpJob>();
         let (completion_tx, completion_rx) = std::sync::mpsc::channel::<HttpCompletion>();
 
+        let given_up = Arc::<Mutex<HashSet<u64>>>::default();
+        let skip = Arc::clone(&given_up);
         let worker = std::thread::Builder::new()
             .name("ra-http".into())
-            .spawn(move || worker_loop(&job_rx, &completion_tx, fetch))
+            .spawn(move || worker_loop(&job_rx, &completion_tx, &skip, fetch))
             .expect("spawn ra-http worker thread");
 
         Self {
@@ -147,6 +152,7 @@ impl HttpTransport {
             worker: Some(worker),
             next_id: Cell::new(0),
             waiting: RefCell::default(),
+            given_up,
         }
     }
 
@@ -178,13 +184,20 @@ impl HttpTransport {
     /// current (main) thread.
     pub(crate) fn poll_completions(&self) {
         while let Ok(done) = self.completion_rx.try_recv() {
+            // Given up after the worker had it, and answered then.
+            lock(&self.given_up).remove(&done.id);
             self.answer(done.id, &done.body, done.http_status_code);
         }
     }
 
     /// Answer request `id` now, as failed, if it has had no answer yet. What the
-    /// server says to it later is dropped.
+    /// server says to it later is dropped, and if it has not been asked yet it is not
+    /// (v3.8.3): the next request does not wait behind it. One that is under way does
+    /// keep the worker for as long as it takes, at most its timeout.
     pub(crate) fn give_up(&self, id: u64) {
+        if self.waiting.borrow().contains_key(&id) {
+            lock(&self.given_up).insert(id);
+        }
         let why = b"given up";
         self.answer(id, why, ffi::RC_API_SERVER_RESPONSE_CLIENT_ERROR);
     }
@@ -443,14 +456,24 @@ fn ureq_fetch() -> Fetch {
     })
 }
 
+/// The set, whatever became of a thread that held it: it is whole after every change.
+fn lock(set: &Mutex<HashSet<u64>>) -> MutexGuard<'_, HashSet<u64>> {
+    set.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn worker_loop(
     job_rx: &Receiver<HttpJob>,
     completion_tx: &Sender<HttpCompletion>,
+    given_up: &Mutex<HashSet<u64>>,
     mut fetch: Fetch,
 ) {
     // Exits when the job sender is dropped (transport Drop).
     while let Ok(job) = job_rx.recv() {
+        if lock(given_up).remove(&job.id) {
+            continue; // It has had its answer.
+        }
         let (body, status) = perform(&mut fetch, &job);
+        lock(given_up).remove(&job.id);
         let _ = completion_tx.send(HttpCompletion {
             id: job.id,
             body,
@@ -570,6 +593,62 @@ mod tests {
         };
         assert_eq!(names(provider), names(&ring));
         assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
+    }
+
+    /// v3.8.3: a request given up while another one is under way is never sent, and the
+    /// next one is asked right after.
+    #[test]
+    fn a_request_given_up_before_it_is_sent_is_left_out() {
+        use super::{HttpTransport, Waiting, lock};
+        let (asked_tx, asked) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let mut http = HttpTransport::with_fetch(Box::new(move |r| {
+            let _ = asked_tx.send(r.url.to_string());
+            let _ = wait.recv();
+            Ok((Vec::new(), 200))
+        }));
+        let nobody = Waiting {
+            callback: None,
+            callback_data: std::ptr::null_mut(),
+        };
+        let ask = |url: &str| {
+            let id = http.next_id();
+            http.enqueue(url.into(), None, String::new(), nobody);
+            id
+        };
+        let patience = std::time::Duration::from_secs(10);
+        ask("first");
+        assert_eq!(asked.recv_timeout(patience).as_deref(), Ok("first"));
+        let abandoned = ask("abandoned");
+        ask("next");
+        http.give_up(abandoned);
+        for _ in 0..2 {
+            let _ = go.send(());
+        }
+        assert_eq!(asked.recv_timeout(patience).as_deref(), Ok("next"));
+        // Given up once it is answered, or twice, it leaves nothing behind.
+        http.give_up(abandoned);
+        while !http.waiting.borrow().is_empty() {
+            http.poll_completions();
+            std::thread::yield_now();
+        }
+        http.give_up(0);
+        assert!(lock(&http.given_up).is_empty());
+        // Nor does one whose answer has come and was not looked at yet.
+        let late = ask("late");
+        let _ = go.send(());
+        // It is there: seen, and put back for the poll.
+        let done = http
+            .completion_rx
+            .recv_timeout(patience)
+            .expect("an answer");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(done).expect("goes in");
+        http.completion_rx = rx;
+        http.give_up(late);
+        assert_eq!(lock(&http.given_up).len(), 1);
+        http.poll_completions();
+        assert!(lock(&http.given_up).is_empty());
     }
 
     /// v2.7.4 (MOB-04): a worker still busy is detached after the grace period

@@ -31,7 +31,8 @@ upstream = "https://retroachievements.org"
 
 # CORS: only serve the page origin(s) that host the wasm frontend. The browser
 # fetch from `ra_glue.js` is cross-origin to the proxy, so the proxy must answer
-# the preflight + echo an allowlisted `Access-Control-Allow-Origin`.
+# the preflight + echo an allowlisted `Access-Control-Allow-Origin`. A request from any
+# other origin, or with none, is refused.
 allowed_origins = [
   "https://doublegate.github.io",
   "http://127.0.0.1:8081",

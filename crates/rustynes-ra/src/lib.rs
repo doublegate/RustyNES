@@ -1200,10 +1200,13 @@ mod tests {
             let (go, wait) = std::sync::mpsc::channel::<()>();
             let (first, second) = (FakeServer::new(late), FakeServer::default());
             let mut slow = Some(wait);
+            // One that has not been sent yet would not be sent at all.
+            let (sent_tx, sent) = std::sync::mpsc::channel::<()>();
             let mut s = RaSession::with_fetch(
                 &cfg(true, false, "", ""),
                 Box::new(move |r| {
                     if let Some(wait) = slow.take() {
+                        let _ = sent_tx.send(());
                         let _ = wait.recv_timeout(Duration::from_secs(20));
                         return first.answer(r.url, r.post);
                     }
@@ -1211,6 +1214,7 @@ mod tests {
                 }),
             );
             s.begin_login_password("Old", "dummy");
+            sent.recv_timeout(Duration::from_secs(20)).unwrap();
             s.login_began = Instant::now().checked_sub(LOGIN_LIMIT);
             let _ = s.do_frame(&mut |_| 0);
             assert!(matches!(s.login, LoginState::Error(_)), "given up");

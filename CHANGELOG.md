@@ -69,22 +69,23 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
-### Security
-
-- A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
-  could be the one with the RetroAchievements login.
-
 ### Added
 
 - The Netplay window shows the time to the furthest player and back.
 - Lua: `tastudio:onqueryitembg`, `onqueryitemtext` and `onqueryitemicon` decorate the piano roll.
+- **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
+  it on devices yet.
+- **Online races** say which cartridge board they are for, and a copy of the game with another
+  header is told before the start (once the online service is updated).
 
 ### Fixed
 
 - **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a
   TAStudio project or a save would be lost, and quitting also for a movie or an HD pack being built.
   Closing a game or opening another ends a movie, which is then offered for saving.
-- **Disk games:** opening the disk that is running no longer brings back an older save.
+- **Disk games:** opening the disk that is running no longer brings back an older save. After a
+  loaded state or a rewind the save file follows the disk in the drive, as a battery save does; on
+  the desktop it kept what had been taken back, on the phones after a rewind.
 - **A/V recordings** no longer share files, end with their game, and are kept when writing or
   encoding fails.
 - **Races:** "That's not me" no longer deletes a newer answer, and a run whose saving was not
@@ -105,9 +106,48 @@ Each release section opens with a theme in its heading, and the longest ones wit
   Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
 - Lua's `emu:setScreenBuffer` is shown on the desktop.
 - `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
+- **Android** no longer resumes a state that is older than the game's own save, or one taken in a
+  movie or a netplay match.
+- **The web version** never replaces a save that it could not read, and finds a save that the
+  browser had first refused to give.
+- **iOS** waits for a disk save that is still being written when the app goes to the background, and
+  a save from iCloud does not replace a newer one on the phone.
+- **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
+- **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
+  you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
+  cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both
+  played offline no longer lose one of the two: Play Games used to keep the one with the later time.
+- **Android:** opening the running game again no longer loses the moment in between, and is refused
+  while its save cannot be written.
+- **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
+  heard after it. A local match of three or four shows how many players are there.
+- **Races:** the challenges you keep are listed in one order on every system, and the oldest day is
+  dropped first even when file times are wrong.
+- **A movie whose file could not be written** is kept and can be saved again (iOS and the web), and on
+  Android a kept one no longer takes the place of a later recording.
+- **Disk games on phones:** loading a state also updates the disk's save file.
+- **Red and blue were swapped** by the iOS picture, and by Android's optional GPU renderer on some
+  devices.
+- **PAL and Dendy games** ran 20 % too fast on iOS, and on Android with the sound off.
+- **RetroAchievements on phones:** Android uses the saved login for every game, and iOS no longer
+  runs a paused game while you log in.
+- **Netplay on phones:** a mistyped room code or a port in use no longer ends a running match.
+- **In the browser:** sound comes back at a click, a missing WebGL is said on the page, the status
+  bar names the game, a file that does not load leaves the running game alone, a match outlives its
+  signalling server, and gamepad and touch input survive an error at the start.
 - **Quitting** holds the game from the last write of its save until the program has ended. If the
   program is ended while a quit waits for an A/V recording, unsaved work is recovered.
 - `rustynes nsf-rip` finds an init routine that is called from an interrupt.
+
+### Security
+
+- A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
+  could be the one with the RetroAchievements login.
+- **For those who host the example servers themselves:** the RetroAchievements proxy refuses
+  requests from other pages, kinds of request it does not know and every hardcore request, and
+  it and the signalling server refuse connections and messages past their limits. The proxy serves nobody until
+  `RA_ALLOWED_ORIGINS` names your page; the compose file sets it.
+  The casual flag is forwarded as it was checked.
 
 ### Accuracy
 

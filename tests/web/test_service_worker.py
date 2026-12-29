@@ -179,7 +179,7 @@ class ServiceWorker(unittest.TestCase):
 
     def test_the_page_leaves_the_program_alone_until_it_has_started(self) -> None:
         # trunk 0.22.3 sets `window.wasmBindings` before the wasm has arrived. A call through it
-        # then throws, and the gamepad poll, which asks for its next frame last, stops for good.
+        # then throws.
         errors: list[str] = []
         self.page.on("pageerror", lambda e: errors.append(str(e)))
         self.site.faults.wasm_delay = 3.0

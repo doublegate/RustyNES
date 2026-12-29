@@ -55,8 +55,8 @@ fn from_service(
         goal: Some(board.goal),
         limit_frames: board.limit,
         closes_at: Some(closes_at),
-        // The service does not say.
         machine: None,
+        print: board.machine,
     })
 }
 
@@ -82,6 +82,7 @@ fn board_of(c: &Challenge) -> Result<Board, String> {
         epoch: c.epoch,
         goal: goal.clone(),
         limit: c.limit_frames,
+        machine: c.print.clone(),
     })
 }
 
@@ -96,12 +97,19 @@ pub fn while_unchanged(generation: &Arc<AtomicU64>) -> impl Fn() -> bool + Send 
     move || generation.load(Ordering::Acquire) == began
 }
 
-/// Today's challenge, for the loaded game and `goal`.
+/// Today's challenge, for the loaded game and `goal`, on the machine of `print`
+/// ([`super::challenge::machine_print`]): the daily has a board for each.
 ///
 /// # Errors
 ///
 /// The reason, in words.
-pub fn daily(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Challenge, String> {
+pub fn daily(
+    base: &str,
+    rom: &[u8; 32],
+    print: String,
+    goal: &str,
+    limit: u32,
+) -> Result<Challenge, String> {
     let limit = limit.min(service::MAX_LIMIT_FRAMES);
     check_goal(goal)?;
     check_limit(limit)?;
@@ -112,20 +120,29 @@ pub fn daily(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Chall
         epoch: EMULATION_EPOCH,
         goal: goal.to_string(),
         limit,
+        machine: Some(print),
     };
     from_service(board, d.seed, d.closes_at, rom)
 }
 
-/// Create a race others can join by its id.
+/// Create a race others can join by its id, for the machine of `print`. Somebody whose
+/// copy of the game makes another one is told so when they join, before the start.
 ///
 /// # Errors
 ///
 /// The reason, in words.
-pub fn create(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Challenge, String> {
+pub fn create(
+    base: &str,
+    rom: &[u8; 32],
+    print: &str,
+    goal: &str,
+    limit: u32,
+) -> Result<Challenge, String> {
     let limit = limit.min(service::MAX_LIMIT_FRAMES);
     check_goal(goal)?;
     check_limit(limit)?;
-    let r = service::create_race(base, rom, EMULATION_EPOCH, goal, limit, TIMEOUT)
+    let print = Some(print);
+    let r = service::create_race(base, rom, EMULATION_EPOCH, goal, limit, print, TIMEOUT)
         .map_err(|e| e.to_string())?;
     from_service(r.board, r.seed, r.closes_at, rom)
 }
@@ -346,11 +363,49 @@ mod tests {
         (base, server)
     }
 
+    fn print() -> String {
+        super::super::challenge::machine_print(&rom()).expect("loads")
+    }
+
+    /// `T-RACE-ONLINE-MACHINE`: a race says which copy of the game it is for, and its
+    /// board is asked for by that. One from before says nothing and runs as it did.
+    #[test]
+    fn a_race_is_for_one_machine() {
+        let race = |machine: &str| {
+            format!(
+                r#"{{"id":"r-ABCD2345","seed":"0000000000000007","rom":"{}","epoch":{EMULATION_EPOCH},"goal":"0xH0015=1","limit":600,"closesAt":5{machine}}}"#,
+                hex::encode(sha())
+            )
+            .into_bytes()
+        };
+        let mine = format!(r#","machine":"{}""#, print());
+        let (base, server) = serve(vec![
+            (200, race(&mine)),
+            (200, race("")),
+            (200, br#"{"seed":"0000000000000007","results":[]}"#.to_vec()),
+        ]);
+        let mut other = rom().to_vec();
+        other[6] ^= 1; // the mirroring
+        let c = join(&base, &sha(), "r-ABCD2345").expect("read");
+        assert!(c.start_movie(&rom()).is_ok());
+        let e = c.start_movie(&other).expect_err("another machine");
+        assert!(e.contains("the same copy"), "{e}");
+        let old = join(&base, &sha(), "r-ABCD2345").expect("read");
+        assert!(old.start_movie(&other).is_ok());
+        assert_ne!(board_of(&c), board_of(&old));
+        board(&base, &c).expect("a board");
+        let asked = server.join().expect("served");
+        assert!(
+            asked[2].contains(&format!("&machine={}", print())),
+            "{asked:?}"
+        );
+    }
+
     /// What the service would refuse is not sent to it.
     #[test]
     fn a_goal_is_looked_at_before_the_network_is_asked() {
         let nobody = "http://127.0.0.1:1";
-        let e = daily(nobody, &[0; 32], "junk", 900).expect_err("no goal");
+        let e = daily(nobody, &[0; 32], print(), "junk", 900).expect_err("no goal");
         assert_eq!(Err(e), check_goal("junk"));
     }
 
@@ -359,7 +414,7 @@ mod tests {
         let sha = sha();
         let answer = br#"{"id":"d-20261218","seed":"00000000000000ff","closesAt":9}"#;
         let (base, server) = serve(vec![(200, answer.to_vec())]);
-        let c = daily(&base, &sha, "0xH0015=1", 999_999).expect("a challenge");
+        let c = daily(&base, &sha, print(), "0xH0015=1", 999_999).expect("a challenge");
         assert_eq!(c.start, ChallengeStart::Seed(0xFF));
         assert_eq!(c.limit_frames, service::MAX_LIMIT_FRAMES);
         assert!(c.start_movie(&rom()).is_ok());
@@ -376,7 +431,8 @@ mod tests {
         let off = br#"{"error":"disabled","message":"Online challenges are switched off."}"#;
         let old = br#"{"error":"not-found"}"#;
         let (base, server) = serve(vec![(503, off.to_vec()), (404, old.to_vec())]);
-        let ask = |base: &str| daily(base, &[0; 32], "0xH0015=1", 600).expect_err("refused");
+        let ask =
+            |base: &str| daily(base, &[0; 32], print(), "0xH0015=1", 600).expect_err("refused");
         assert_eq!(ask(&base), "Online challenges are switched off.");
         assert!(ask(&base).contains("not-found"));
         server.join().expect("served");
@@ -418,10 +474,11 @@ mod tests {
             .into_bytes()
         };
         let (base, server) = serve(vec![(200, race("0xH0015=1")), (200, race("0xH0016=1"))]);
-        let c = create(&base, &[0xAB; 32], "0xH0015=1", 600).expect("created");
+        let c = create(&base, &[0xAB; 32], &print(), "0xH0015=1", 600).expect("created");
         assert_eq!(c.id.as_deref(), Some("r-ABCD2345"));
         assert_eq!(c.start, ChallengeStart::Seed(7));
-        let e = create(&base, &[0xAB; 32], "0xH0015=1", 600).expect_err("not what was asked");
+        let e =
+            create(&base, &[0xAB; 32], &print(), "0xH0015=1", 600).expect_err("not what was asked");
         assert!(e.contains("different race"), "{e}");
         let asked = server.join().expect("served");
         assert_eq!(asked, ["POST /challenge/races HTTP/1.1"; 2]);
@@ -702,7 +759,7 @@ mod tests {
     fn an_error_page_is_not_an_answer() {
         let page = br#"{"id":"d-20261218","seed":"00ff00ff00ff00ff","closesAt":1}"#.to_vec();
         let (base, server) = serve(vec![(502, page)]);
-        let e = daily(&base, &[0; 32], "0xH0015=1", 900).expect_err("not a success");
+        let e = daily(&base, &[0; 32], print(), "0xH0015=1", 900).expect_err("not a success");
         assert!(e.contains("unexpected"), "{e}");
         server.join().expect("served");
     }
@@ -755,9 +812,9 @@ mod tests {
         let base = std::env::var("RUSTYNES_CHALLENGE_BASE").expect("RUSTYNES_CHALLENGE_BASE");
         let sha = sha();
         let goal = "0xH0015=1";
-        let today = daily(&base, &sha, goal, 900).expect("today's");
-        assert_eq!(daily(&base, &sha, goal, 900), Ok(today));
-        let made = create(&base, &sha, goal, 900).expect("created");
+        let today = daily(&base, &sha, print(), goal, 900).expect("today's");
+        assert_eq!(daily(&base, &sha, print(), goal, 900), Ok(today));
+        let made = create(&base, &sha, &print(), goal, 900).expect("created");
         let id = made.id.clone().expect("an id");
         let joined = join(&base, &sha, &id).expect("joined");
         assert_eq!(joined, made, "both entrants hold the same challenge");

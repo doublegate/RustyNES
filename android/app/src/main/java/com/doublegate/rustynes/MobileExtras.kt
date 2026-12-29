@@ -80,6 +80,15 @@ object CheatPicks {
     fun decode(stored: String?): Set<String> =
         stored.orEmpty().split(',').map { it.trim().uppercase() }.filter { CODE.matches(it) }.toSortedSet()
 
+    /**
+     * What to store after a change of the codes: the set the bridge has [now], or null
+     * for "leave what is stored" (v3.8.3). A change that was [refused] is no change, and
+     * the bridge names no code while hardcore is in force or when it cannot be read, so
+     * storing what it said then lost the player's whole selection.
+     */
+    fun toStore(refused: Boolean, hardcore: Boolean, now: Result<Set<String>>): Set<String>? =
+        if (refused || hardcore) null else now.getOrNull()
+
     /** The new set after toggling [code] on or off in [current]. */
     fun toggle(current: Set<String>, code: String, on: Boolean): Set<String> {
         val c = code.trim().uppercase()
@@ -107,6 +116,15 @@ enum class AutoResume {
 
     /** Hardcore is on: start from power-on and say so in one line. */
     SKIP_HARDCORE,
+
+    /** v3.8.3: the state holds another in-game save than the file does, so the game starts from its save. */
+    SKIP_OLDER,
+
+    /** v3.8.3: a state from the cloud was not usable, or not now (another version, a movie, a session). */
+    SKIP_FAILED,
+
+    /** v3.8.3: the game runs from the cloud's state, but it did not reach this device's files. */
+    NOT_STORED,
     ;
 
     companion object {
@@ -137,8 +155,15 @@ enum class AutoResume {
         fun afterRefusal(refusedForHardcore: Boolean): AutoResume = if (refusedForHardcore) SKIP_HARDCORE else NONE
     }
 
-    /** Whether this decision puts the one-line notice (`R.string.notice_hardcore_resume`) on the status line. */
-    val showsNotice: Boolean get() = this == SKIP_HARDCORE
+    /** The line this decision puts on the status line, or null. */
+    val notice: Int?
+        get() = when (this) {
+            SKIP_HARDCORE -> R.string.notice_hardcore_resume
+            SKIP_OLDER -> R.string.notice_older_resume
+            SKIP_FAILED -> R.string.notice_cloud_not_resumed
+            NOT_STORED -> R.string.notice_cloud_not_stored
+            NONE, LOAD -> null
+        }
 }
 
 /**

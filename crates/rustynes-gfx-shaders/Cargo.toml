@@ -15,5 +15,22 @@ categories = ["emulators"]
 # frontend and the Android renderer can share the exact same shader text.
 [lib]
 
+[features]
+# The texture the two phone renderers put the picture into (`frame_texture`). The only
+# part that needs wgpu, whose features are its user's.
+frame-texture = ["dep:wgpu"]
+
+[dependencies]
+wgpu = { version = "30", default-features = false, optional = true }
+
+[dev-dependencies]
+pollster = "1.0"
+wgpu = "30"
+
 [lints]
 workspace = true
+
+# Draws off screen; needs the texture type.
+[[test]]
+name = "frame_colours"
+required-features = ["frame-texture"]

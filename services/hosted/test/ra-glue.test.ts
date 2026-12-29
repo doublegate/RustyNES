@@ -11,6 +11,7 @@ import {
   ra_shutdown,
   raProxyBase,
   rcheevosBase,
+  readMemory,
   resolveProxyBase,
   // @ts-expect-error -- a plain ES module without type declarations
 } from "../../../crates/rustynes-frontend/web/cheevos/ra_glue.js";
@@ -115,5 +116,21 @@ describe("ra_glue.js rcheevos base", () => {
   it("treats a blank meta value as absent", () => {
     withMeta("   ");
     expect(rcheevosBase()).toBe("https://doublegate.github.io/RustyNES/cheevos/");
+  });
+});
+
+describe("ra_glue.js memory", () => {
+  it("ends a read at the top of the console's memory, as the native client does", () => {
+    const asked: number[] = [];
+    const read = (address: number, count: number) => {
+      const m = { HEAPU8: new Uint8Array(16).fill(0xee) };
+      const n = readMemory(m, (a: number) => (asked.push(a), 0x5a), address, 4, count);
+      return [n, [...m.HEAPU8.slice(4, 4 + count)]];
+    };
+    expect(read(0x07ff, 2)).toEqual([2, [0x5a, 0x5a]]);
+    expect(read(0xffff, 2)).toEqual([1, [0x5a, 0xee]]);
+    expect(read(0x10000, 1)).toEqual([0, [0xee]]);
+    expect(read(-1, 1)).toEqual([0, [0xee]]); // 0xffffffff, as wasm hands it over
+    expect(asked).toEqual([0x07ff, 0x0800, 0xffff]);
   });
 });

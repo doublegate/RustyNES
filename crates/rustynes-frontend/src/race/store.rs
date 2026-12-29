@@ -7,7 +7,7 @@
 //!     pb-<start>-<goal>-e<epoch>-<frames>.rnm   the best runs of a start and goal
 //!     run-<start>-e<epoch>-<sequence>.rnm       runs kept with no goal to time
 //!     <either>.race.toml                        its run record (`super::record`)
-//!     challenge-<id>-<goal>.toml        challenges from the online service
+//!     challenge-<id>-<goal>[-<print>].toml  challenges from the online service
 //! <data>/ghost-maps/<rom sha-256>.toml  the game's ghost map: the player's own, or
 //!                                       the answer "Find my character" kept
 //! ```
@@ -400,7 +400,14 @@ impl RaceStore {
             .ok_or("only a challenge from the service is kept automatically")?;
         let dir = self.rom_dir(&challenge.rom_sha256);
         let goal = goal_key(challenge.goal.as_deref().unwrap_or_default());
-        let path = dir.join(format!("challenge-{id}-{goal}.toml"));
+        // v3.8.3: and the machine it is for. The folder is the ROM's, and its hash is the
+        // same for copies with different headers, for each of which the day has a challenge.
+        let print = challenge
+            .print
+            .as_deref()
+            .and_then(|p| p.get(..8))
+            .map_or_else(String::new, |p| format!("-{p}"));
+        let path = dir.join(format!("challenge-{id}-{goal}{print}.toml"));
         // The day's id and the goal name the file; the limit can change under them.
         let file = challenge.to_file()?;
         let _alone = self.alone()?;
@@ -421,6 +428,21 @@ impl RaceStore {
             })
             .collect();
         kept.sort();
+        // v3.8.3: a day's challenge says itself how old it is. Where those stand in the row,
+        // the oldest day goes first: file times are the same for all in a copied folder,
+        // and wrong after a clock that was.
+        let daily = |p: &Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("challenge-d-"))
+        };
+        let mut days: Vec<PathBuf> = kept.iter().map(|(_, p)| p.clone()).collect();
+        days.retain(|p| daily(p));
+        days.sort();
+        let mut days = days.into_iter();
+        for (_, p) in kept.iter_mut().filter(|(_, p)| daily(p)) {
+            *p = days.next().expect("as many as there are");
+        }
         let excess = (kept.len() + 1).saturating_sub(KEEP_CHALLENGES);
         for (_, old) in kept.iter().take(excess) {
             let _ = std::fs::remove_file(old);
@@ -429,7 +451,8 @@ impl RaceStore {
     }
 
     /// The challenges kept for a ROM that this version can run, newest id
-    /// first.
+    /// first. Several can have one id (another goal, a copy of the game with another
+    /// header): those are in one order on every machine, the general one first.
     #[must_use]
     pub fn challenges(&self, rom_sha256: &[u8; 32]) -> Vec<Arc<Challenge>> {
         let mut found: Vec<Arc<Challenge>> = shown(challenge_files(&self.rom_dir(rom_sha256)))
@@ -438,7 +461,10 @@ impl RaceStore {
             .filter(|c| c.rom_sha256 == *rom_sha256)
             .map(Arc::new)
             .collect();
-        found.sort_by(|a, b| b.id.cmp(&a.id));
+        found.sort_by(|a, b| {
+            b.id.cmp(&a.id)
+                .then_with(|| (&a.print, &a.goal).cmp(&(&b.print, &b.goal)))
+        });
         found
     }
 
@@ -892,7 +918,12 @@ fn challenge_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
             n.strip_prefix("challenge-")
                 .and_then(|r| r.strip_suffix(".toml"))
                 .and_then(|r| r.rsplit_once('-'))
-                .is_some_and(|(id, goal)| valid_id(id) && is_hex(goal, 8))
+                .is_some_and(|(id, last)| {
+                    let goal = |id, goal| valid_id(id) && is_hex(goal, 8);
+                    // `last` is the goal, or the print behind it.
+                    goal(id, last)
+                        || is_hex(last, 8) && id.rsplit_once('-').is_some_and(|(id, g)| goal(id, g))
+                })
         })
         .map(|n| dir.join(n))
         .collect())

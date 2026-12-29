@@ -317,12 +317,13 @@ fn load_rom_bytes(bytes: Vec<u8>) {
             // which no native feature combo compiles.)
             EMU.with(|emu| {
                 let mut emu = emu.borrow_mut();
+                // A movie belongs to the console it runs on. A cabinet refuses
+                // every movie hotkey as well (ADR 0032), so a session left
+                // running could never be stopped (CodeRabbit on #624); on
+                // another cartridge it went on, one game's input on the next
+                // (v3.8.3). A ROM that does not load never gets here.
+                end_movie_session(&mut emu);
                 if let Some(dual) = cabinet {
-                    // A cabinet refuses every movie hotkey (ADR 0032), so a
-                    // session left running here could never be saved or
-                    // stopped. End it first, against the console it ran on
-                    // (CodeRabbit on #624).
-                    end_movie_session(&mut emu);
                     emu.nes = None;
                     emu.dual = Some(dual);
                 } else {
@@ -614,12 +615,19 @@ fn load_state() {
         return;
     };
     wasm_bindgen_futures::spawn_local(async move {
-        let Some(blob) = crate::wasm_idb::get_state(sha, CANVAS_SLOT).await else {
-            log("load state: no saved state");
-            return;
+        let blob = match crate::wasm_idb::get_state(sha, CANVAS_SLOT).await {
+            Ok(Some(blob)) => blob,
+            Ok(None) => return log("load state: no saved state"),
+            Err(why) => return log(&format!("load state: the slot could not be read ({why})")),
         };
         EMU.with(|emu| {
             let mut emu = emu.borrow_mut();
+            // Asked here and not at the key: a movie can begin while the browser
+            // reads (v3.8.3; this embed did not ask at all).
+            if emu.movie.is_recording() || emu.movie.is_playing() {
+                log("load state: not during a movie");
+                return;
+            }
             if let Some(dual) = emu.dual.as_mut() {
                 if *dual.main().rom_sha256() != sha {
                     log("load state: ROM changed during load — skipped");
@@ -657,7 +665,14 @@ fn dual_refuses_movies() -> bool {
     dual
 }
 
-/// End any movie session before the console is replaced by a cabinet: a
+/// What became of a recording's file. One that was not written is kept for F6.
+fn movie_ended(outcome: crate::wasm_io::SaveOutcome) {
+    if matches!(outcome, crate::wasm_io::SaveOutcome::Failed) {
+        log("the movie could not be written; it is kept: press F6 to try again");
+    }
+}
+
+/// End any movie session before the console is replaced: a
 /// recording is finished and offered for download, playback is stopped on the
 /// console it was driving.
 fn end_movie_session(emu: &mut Emu) {
@@ -665,21 +680,14 @@ fn end_movie_session(emu: &mut Emu) {
         if let Some(movie) = emu.movie.finish_recording() {
             let bytes = movie.serialize();
             log(&format!(
-                "movie finished ({} frames) — a Vs. DualSystem cabinet was loaded",
+                "movie finished ({} frames): another game was loaded",
                 movie.len()
             ));
-            crate::wasm_io::save_file_with_fallback(
-                "rustynes-movie.rnm",
-                "RustyNES TAS movie",
-                ".rnm",
-                "application/octet-stream",
-                bytes,
-                |_| (),
-            );
+            crate::wasm_io::save_movie(bytes, movie_ended);
         }
     } else if emu.movie.is_playing() {
         emu.movie.stop_playback(emu.nes.as_mut());
-        log("movie playback stopped — a Vs. DualSystem cabinet was loaded");
+        log("movie playback stopped: another game was loaded");
     }
 }
 
@@ -703,19 +711,16 @@ fn movie_record_toggle() {
             // v1.7.0 "Forge" beta.5 Workstream H6 — File System Access "Save As"
             // where supported, falling back to the synthetic-anchor download.
             // `bytes` is moved in (owned), avoiding an extra copy.
-            crate::wasm_io::save_file_with_fallback(
-                "rustynes-movie.rnm",
-                "RustyNES TAS movie",
-                ".rnm",
-                "application/octet-stream",
-                bytes,
-                |_| (),
-            );
+            crate::wasm_io::save_movie(bytes, movie_ended);
             log(&format!(
                 "movie finished ({} frames, {byte_len} bytes) — save triggered",
                 movie.len(),
             ));
         } else {
+            if let Some(bytes) = crate::wasm_io::take_unsaved_movie() {
+                crate::wasm_io::save_movie(bytes, movie_ended);
+                return;
+            }
             let Some(nes) = emu.nes.as_mut() else {
                 log("movie record: no ROM loaded");
                 return;

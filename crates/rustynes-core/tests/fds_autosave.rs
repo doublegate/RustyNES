@@ -90,6 +90,77 @@ fn a_save_in_the_middle_of_a_write_does_not_lose_it() {
     assert_eq!(nes.take_disk_save_refusal(), None);
 }
 
+/// The host's question "is there something to store?" outlives a loaded state, which
+/// knows only what was so when it was made (v3.8.3).
+#[test]
+fn a_loaded_state_does_not_forget_what_is_to_be_stored() {
+    let mut nes = Nes::from_disk(&disk(), &bios()).expect("the disk opens");
+    let start = nes.snapshot();
+    let old = nes.disk_image_bytes();
+    while nes.cpu_snapshot().pc != IDLE {
+        nes.step_instruction();
+    }
+    let waiting = nes.snapshot();
+    assert!(nes.disk_is_dirty());
+    let new = nes.disk_image_bytes();
+    assert!(new != old, "fixture: it wrote");
+
+    // Stored, and a state made: the same disk again is nothing new.
+    nes.clear_disk_dirty();
+    let stored = nes.snapshot();
+    nes.restore(&stored).expect("its own");
+    assert!(!nes.disk_is_dirty());
+
+    // A write waits, and a state with the same disk is loaded, or one is refused.
+    nes.restore_quiet(&waiting).expect("its own");
+    nes.restore(&stored[..stored.len() / 2]).unwrap_err();
+    assert!(nes.disk_is_dirty(), "refused");
+    nes.restore(&stored).expect("its own");
+    assert!(nes.disk_is_dirty(), "the same disk");
+    assert!(nes.snapshot() == stored, "and it is in no state");
+    nes.clear_disk_dirty();
+    nes.restore(&stored[..stored.len() / 2]).unwrap_err();
+    assert!(!nes.disk_is_dirty(), "a refusal brings nothing either");
+
+    // Back to before the write, which is in the file by now.
+    nes.restore(&start).expect("its own");
+    assert!(nes.disk_image_bytes() == old);
+    assert!(
+        nes.disk_is_dirty(),
+        "the file has the write that is no more"
+    );
+    nes.clear_disk_dirty();
+
+    // Frames that are taken back by the machine itself say nothing of their own.
+    nes.restore_quiet(&stored).expect("its own");
+    assert!(nes.disk_image_bytes() == new);
+    assert!(!nes.disk_is_dirty());
+    nes.mark_disk_dirty();
+    nes.restore_quiet(&stored).expect("its own");
+    assert!(nes.disk_is_dirty(), "nor do they answer for the host");
+}
+
+/// A step back in the rewind buffer to before a write that the host has stored: the file has
+/// a write that is no more.
+#[test]
+fn a_step_back_over_a_stored_write_is_to_be_stored() {
+    let mut nes = Nes::from_disk(&disk(), &bios()).expect("the disk opens");
+    nes.enable_rewind();
+    let old = nes.disk_image_bytes();
+    for _ in 0..2_000 {
+        nes.run_frame();
+        if nes.disk_image_bytes() != old {
+            break;
+        }
+    }
+    assert!(nes.disk_image_bytes() != old, "fixture: it wrote");
+    nes.clear_disk_dirty();
+    while nes.disk_image_bytes() != old {
+        assert!(nes.rewind_step_back(), "fixture: to before the write");
+    }
+    assert!(nes.disk_is_dirty());
+}
+
 /// The program's write loop, where a byte is on its way to the disk.
 fn in_the_middle_of_the_write() -> Nes {
     let mut nes = Nes::from_disk(&disk(), &bios()).expect("the disk opens");
