@@ -1175,7 +1175,7 @@ pub struct App {
     /// tile-hash + blit) runs *after* the lock is dropped, honouring the
     /// frontend's "never hold the emu lock during heavy work" discipline.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    present_chr_snapshot: Vec<u8>,
+    present_chr_snapshot: HdTileData,
     /// v1.8.9 — the frame's BG scroll `(x, y)` captured under the emu lock, used
     /// to offset parallax HD-pack `<background>` layers in the unlocked composite.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -1740,7 +1740,7 @@ impl App {
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_hd_tiles: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-            present_chr_snapshot: Vec::new(),
+            present_chr_snapshot: HdTileData::default(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_bg_scroll: (0, 0),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -1928,7 +1928,7 @@ impl App {
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_hd_tiles: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-            present_chr_snapshot: Vec::new(),
+            present_chr_snapshot: HdTileData::default(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_bg_scroll: (0, 0),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -3008,7 +3008,7 @@ impl App {
         emu: &mut crate::emu::EmuCore,
         (comp, building): (Option<&crate::hdpack::HdCompositor>, bool),
         tiles: &mut Vec<rustynes_core::rustynes_ppu::HdTileSource>,
-        chr: &mut Vec<u8>,
+        chr: &mut HdTileData,
         watched: &mut crate::hdpack::WatchedMemory,
         scroll: &mut (i32, i32),
         shown: &mut HdShown,
@@ -3035,7 +3035,9 @@ impl App {
             }
             shown.frame = seen.frame;
             *scroll = seen.scroll;
-            chr.clone_from(&seen.chr);
+            chr.bytes.clone_from(&seen.chr);
+            chr.ids.clear();
+            chr.ids.extend_from_slice(nes.hd_tile_content_ids());
             watched.clone_from(&seen.watched);
             tiles.clear();
             tiles.extend_from_slice(nes.hd_tile_source());
@@ -3044,7 +3046,8 @@ impl App {
             shown.new |= core::mem::replace(&mut shown.frame, frame) != frame;
             shown.new |= core::mem::replace(scroll, now) != now;
             shown.new |= Self::refresh(tiles, nes.hd_tile_source());
-            shown.new |= crate::emu::EmuCore::peek_chr(chr, nes);
+            shown.new |= Self::refresh(&mut chr.ids, nes.hd_tile_content_ids());
+            shown.new |= crate::emu::EmuCore::peek_chr(&mut chr.bytes, nes);
             if let Some(comp) = comp {
                 shown.new |=
                     crate::emu::EmuCore::peek_watched(comp.watched_addresses(), watched, nes);
@@ -3070,7 +3073,7 @@ impl App {
     fn composite_hd_frame(
         comp: Option<&mut crate::hdpack::HdCompositor>,
         (picture, tiles): (&[u8], &[rustynes_core::rustynes_ppu::HdTileSource]),
-        chr: &[u8],
+        chr: &HdTileData,
         watched: &crate::hdpack::WatchedMemory,
         scroll: (i32, i32),
         shown: &mut HdShown,
@@ -3101,9 +3104,7 @@ impl App {
         #[allow(clippy::cast_possible_truncation)] // it counts round, as the pack's own did
         comp.set_frame_number(shown.frame as u32);
         comp.set_frame_scroll(scroll.0, scroll.1);
-        comp.composite(picture, tiles, watched, |addr| {
-            chr.get(addr as usize).copied().unwrap_or(0)
-        });
+        comp.composite_fetched(picture, tiles, chr.fetched(), watched);
         Some(comp.dimensions())
     }
 
@@ -3114,7 +3115,7 @@ impl App {
         self.hd_compositor = None;
         self.hd_shown.forget();
         self.present_hd_tiles.clear();
-        self.present_chr_snapshot.clear();
+        self.present_chr_snapshot = HdTileData::default();
         {
             let mut emu = self.emu.lock();
             emu.drop_hd_pack();
@@ -13682,10 +13683,8 @@ impl ApplicationHandler<AppEvent> for App {
                     // the lock drops (CPU-heavy hashing) like the composite.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     if let Some(builder) = self.hd_pack_builder.as_mut() {
-                        let chr = &self.present_chr_snapshot;
-                        builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
-                            chr.get(addr as usize).copied().unwrap_or(0)
-                        });
+                        let fetched = self.present_chr_snapshot.fetched();
+                        builder.observe(&self.present_staging, &self.present_hd_tiles, fetched);
                     }
                     // v2.3.0 "Datum II" (perf) — the emulator lock is NOT taken here.
                     // It is acquired below, scoped to phase 1 (the egui UI build, the
@@ -13740,7 +13739,7 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let hd_watched = &self.present_watched_mem;
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let hd_chr = &self.present_chr_snapshot;
+                    let hd_chr = self.present_chr_snapshot.fetched();
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let mut hd_pixel_open_after = hd_pixel_open;
                     let gfx = self.gfx.as_mut().expect("checked above");
@@ -14087,10 +14086,8 @@ impl ApplicationHandler<AppEvent> for App {
                     // the lock drops (CPU-heavy hashing) like the composite.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     if let Some(builder) = self.hd_pack_builder.as_mut() {
-                        let chr = &self.present_chr_snapshot;
-                        builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
-                            chr.get(addr as usize).copied().unwrap_or(0)
-                        });
+                        let fetched = self.present_chr_snapshot.fetched();
+                        builder.observe(&self.present_staging, &self.present_hd_tiles, fetched);
                     }
                     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
                     let script_draws = &self.script_draws;
@@ -14134,7 +14131,7 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let hd_watched = &self.present_watched_mem;
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let hd_chr = &self.present_chr_snapshot;
+                    let hd_chr = self.present_chr_snapshot.fetched();
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let mut hd_pixel_open_after = hd_pixel_open;
                     let gfx = self.gfx.as_mut().expect("checked above");
@@ -14942,6 +14939,25 @@ pub fn run_wasm() -> winit::event_loop::EventLoopProxy<AppEvent> {
     let app = App::new_empty(proxy.clone());
     event_loop.spawn_app(app);
     proxy
+}
+
+/// The tiles of the picture on the screen by what was in them when they were fetched
+/// (v3.8.3): the owned form of [`crate::hdpack::HdFetched`].
+#[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+#[derive(Clone, Default, PartialEq, Eq)]
+struct HdTileData {
+    ids: Vec<u16>,
+    bytes: Vec<u8>,
+}
+
+#[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+impl HdTileData {
+    fn fetched(&self) -> crate::hdpack::HdFetched<'_> {
+        crate::hdpack::HdFetched {
+            ids: &self.ids,
+            bytes: &self.bytes,
+        }
+    }
 }
 
 /// v3.8.2 (S3.9) — what the HD compositor's picture shows, so that a redraw with
@@ -15800,10 +15816,8 @@ mod tests {
             );
         }
         if let Some(builder) = app.hd_pack_builder.as_mut() {
-            let chr = &app.present_chr_snapshot;
-            builder.observe(&app.present_staging, &app.present_hd_tiles, |addr| {
-                chr.get(addr as usize).copied().unwrap_or(0)
-            });
+            let fetched = app.present_chr_snapshot.fetched();
+            builder.observe(&app.present_staging, &app.present_hd_tiles, fetched);
         }
         super::App::composite_hd_frame(
             app.hd_compositor.as_mut(),
@@ -15880,7 +15894,7 @@ mod tests {
         }
         assert_eq!(hd_redraw(&mut app), None, "no pack");
         assert_eq!(app.present_hd_tiles.len(), 256 * 240);
-        app.present_chr_snapshot[0] ^= 0xFF;
+        app.present_chr_snapshot.bytes[0] ^= 0xFF;
         let marked = app.present_chr_snapshot.clone();
         hd_redraw(&mut app);
         assert!(app.present_chr_snapshot == marked, "not read again");
@@ -15911,7 +15925,7 @@ mod tests {
                 let nes = core.nes.as_ref().expect("a game");
                 app.present_hd_tiles.clear();
                 app.present_hd_tiles.extend_from_slice(nes.hd_tile_source());
-                app.present_chr_snapshot.clone_from(&core.hd_seen.chr);
+                app.present_chr_snapshot.bytes.clone_from(&core.hd_seen.chr);
                 app.present_watched_mem.clone_from(&core.hd_seen.watched);
                 std::hint::black_box(&app.present_hd_tiles);
                 continue;

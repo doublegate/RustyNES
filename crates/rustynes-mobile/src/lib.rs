@@ -3678,11 +3678,12 @@ fn composite_hd_locked(g: &mut Inner) -> Vec<u8> {
     injected_frame_fault();
     let hd_tiles = g.nes.hd_tile_source();
     let framebuffer = g.nes.framebuffer();
-    let contents = g.nes.hd_tile_contents().as_flattened();
-    comp.composite(framebuffer, hd_tiles, &watched, |at| {
-        contents.get(at as usize).copied().unwrap_or(0)
-    })
-    .to_vec()
+    let fetched = rustynes_hdpack::hdpack::HdFetched {
+        ids: g.nes.hd_tile_content_ids(),
+        bytes: g.nes.hd_tile_contents().as_flattened(),
+    };
+    comp.composite_fetched(framebuffer, hd_tiles, fetched, &watched)
+        .to_vec()
 }
 
 /// Apply movie playback (drive input from the loaded movie) and recording (capture

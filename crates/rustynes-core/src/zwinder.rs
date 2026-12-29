@@ -420,7 +420,13 @@ impl ZwinderStateManager {
             .position(|e| e.is_keyframe)
             .map_or(self.entries.len(), |n| first + n);
         let states = (first..end)
-            .filter_map(|i| Some((self.entries[i].frame, self.decode_at(i).ok()?)))
+            .filter_map(|i| {
+                let state = self.decode_at(i);
+                // It was packed here. One that will not unpack is no state any more: the
+                // editor finds a gap and replays it.
+                debug_assert!(state.is_ok(), "a kept state does not unpack: {state:?}");
+                Some((self.entries[i].frame, state.ok()?))
+            })
             .collect();
         for e in self.entries.drain(first..end) {
             self.used_bytes -= e.approx_bytes;

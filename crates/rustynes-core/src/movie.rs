@@ -1446,7 +1446,14 @@ impl Movie {
             debug_assert!(options_back.is_ok() && state_back.is_ok());
             nes.put_unsaved(unsaved);
         } else {
-            nes.drop_unsaved(unsaved);
+            // A console switched on again counts its cycles anew, so the instructions of
+            // the run before cannot be told from its own by those.
+            let on_from = matches!(self.start, StartPoint::SaveState(_));
+            nes.drop_unsaved(if on_from {
+                unsaved
+            } else {
+                unsaved.without_trace()
+            });
         }
         result
     }

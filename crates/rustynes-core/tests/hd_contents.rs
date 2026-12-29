@@ -29,6 +29,11 @@ fn chr_ram() -> Nes {
     nes
 }
 
+/// The bytes of the tile that pixel `at` shows.
+fn tile_at(nes: &Nes, at: usize) -> [u8; 16] {
+    nes.hd_tile_contents()[usize::from(nes.hd_tile_content_ids()[at])]
+}
+
 /// A tile is written over in the middle of the picture, as a game that switches CHR banks
 /// there does to it. The top is of the old one, the bottom of the new one.
 #[test]
@@ -42,9 +47,9 @@ fn a_tile_changed_in_mid_picture_is_two_tiles() {
     }
     nes.run_frame();
     let shown = |line: usize| {
-        let rec = nes.hd_tile_source()[line * 256 + 96];
-        assert_eq!(rec.chr_addr, 0, "one address");
-        nes.hd_tile_contents()[usize::from(rec.content)]
+        let at = line * 256 + 96;
+        assert_eq!(nes.hd_tile_source()[at].chr_addr, 0, "one address");
+        tile_at(&nes, at)
     };
     // Line 0 is the next picture's by now.
     for line in (1..240).filter(|&line| line != 100) {
@@ -164,7 +169,7 @@ fn a_tile_changed_after_its_prefetch_is_not_named_by_what_replaced_it() {
         let pattern = prov.expect("on screen").pattern_addr;
         if n == 0 {
             assert_eq!((rec.chr_addr, pattern & 0x1FF0), (0, 0), "unchanged: named");
-            let tile = nes.hd_tile_contents()[usize::from(rec.content)];
+            let tile = tile_at(&nes, 1);
             assert_eq!(tile, [0xF1; 16]);
         } else {
             assert_eq!(rec.chr_addr, HD_TILE_NONE, "case {n}");
@@ -213,12 +218,13 @@ fn an_mmc5_sprites_bytes_are_from_its_own_banks() {
     }
     nes.run_frame();
     nes.run_frame();
-    let line = &nes.hd_tile_source()[104 * 256..105 * 256];
+    let line = 104 * 256;
     let tile = |sprite| {
-        let rec = line
-            .iter()
-            .find(|r| r.is_sprite == sprite && r.chr_addr != HD_TILE_NONE);
-        nes.hd_tile_contents()[usize::from(rec.expect("drawn").content)]
+        let at = (line..line + 256).find(|&at| {
+            let rec = nes.hd_tile_source()[at];
+            rec.is_sprite == sprite && rec.chr_addr != HD_TILE_NONE
+        });
+        tile_at(&nes, at.expect("drawn"))
     };
     assert_eq!((tile(false), tile(true)), ([0x11; 16], [0x22; 16]));
 }

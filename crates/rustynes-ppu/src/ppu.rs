@@ -93,9 +93,6 @@ pub struct HdTileSource {
     /// data)` for CHR-RAM (Mesen `HdTileKey`). Captured at fetch (the only point
     /// with mapper access). Output-only.
     pub chr_tile_index: u32,
-    /// Which of [`Ppu::hd_tile_contents`] the tile's 16 bytes are, as they were when it
-    /// was fetched (v3.8.3). Means nothing where `chr_addr` is [`HD_TILE_NONE`].
-    pub content: u16,
     /// v1.8.9 — the `$2001` grayscale + emphasis bits at this pixel
     /// (`mask.bits() & 0xE1`: bit 0 = grayscale, bits 5-7 = R/G/B emphasis). The
     /// HD compositor re-applies them to the replacement texel (Mesen
@@ -144,7 +141,6 @@ impl Default for HdTileSource {
             offset_x: 0,
             offset_y: 0,
             chr_tile_index: HD_CHR_RAM,
-            content: 0,
             color_mask: 0,
             sprites: [HdSprite::default(); 4],
             sprite_count: 0,
@@ -1401,6 +1397,9 @@ pub struct Ppu {
     /// v3.8.2: a whole frame of records while `hd_armed`, empty otherwise.
     #[cfg(feature = "hd-pack")]
     pub(crate) hd_tile_source: Box<[HdTileSource]>,
+    /// v3.8.3: beside each of those records, which of [`Self::hd_contents`] its tile is.
+    #[cfg(feature = "hd-pack")]
+    pub(crate) hd_tile_content: Box<[u16]>,
     /// v3.8.2 (S3.1): whether the HD-pack telemetry runs. ON in a new PPU, as it
     /// always was, so that a host that knows nothing of the switch loses nothing.
     ///
@@ -1999,6 +1998,8 @@ impl Ppu {
             fetch_trace: None,
             #[cfg(feature = "hd-pack")]
             hd_tile_source: Self::blank_hd_frame(),
+            #[cfg(feature = "hd-pack")]
+            hd_tile_content: vec![0; FRAMEBUFFER_PIXELS].into_boxed_slice(),
             #[cfg(feature = "hd-pack")]
             hd_armed: true,
             #[cfg(feature = "hd-pack")]
@@ -2965,10 +2966,12 @@ impl Ppu {
         self.hd_armed = enabled;
         if !enabled {
             self.hd_tile_source = Box::default();
+            self.hd_tile_content = Box::default();
             *self.hd_contents = crate::hd_contents::HdContents::new();
             return;
         }
         self.hd_tile_source = Self::blank_hd_frame();
+        self.hd_tile_content = vec![0; FRAMEBUFFER_PIXELS].into_boxed_slice();
         *self.hd_contents = crate::hd_contents::HdContents::ready();
         self.forget_hd_tiles();
     }
@@ -2985,6 +2988,11 @@ impl Ppu {
         self.hd_bg_idx_next = HD_CHR_RAM;
         self.hd_spr_addr = [HD_TILE_NONE; 8];
         self.hd_spr_idx = [HD_CHR_RAM; 8];
+        // Whose these places are is forgotten, so they must not keep a tile listed.
+        self.hd_bg_con_latch = crate::hd_contents::NONE;
+        self.hd_bg_con_cur = crate::hd_contents::NONE;
+        self.hd_bg_con_next = crate::hd_contents::NONE;
+        self.hd_spr_con = [crate::hd_contents::NONE; 8];
         self.hd_extra.clear();
         self.hd_spr_x = [0; 8];
         self.hd_spr_off_y = [0; 8];
@@ -3005,12 +3013,22 @@ impl Ppu {
     }
 
     /// v3.8.3 (`T-HDPACK-CONTENT-AT-FETCH`) — the 16 bytes of each tile the records of
-    /// [`Self::hd_tile_source`] name by [`HdTileSource::content`], as they were when the
-    /// PPU fetched it. Goes with the records: a load leaves both, for the picture it leaves.
+    /// [`Self::hd_tile_source`] name by [`Self::hd_tile_content_ids`], as they were when
+    /// the PPU fetched it. Goes with the records: a load leaves both, for the picture it
+    /// leaves.
     #[cfg(feature = "hd-pack")]
     #[must_use]
     pub fn hd_tile_contents(&self) -> &[crate::HdTileBytes] {
         self.hd_contents.tiles()
+    }
+
+    /// Which of [`Self::hd_tile_contents`] each pixel's tile is, one for each record of
+    /// [`Self::hd_tile_source`]; it means nothing where that names no tile. Beside the
+    /// records and not in them: `HdTileSource` is a public struct that others build.
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn hd_tile_content_ids(&self) -> &[u16] {
+        &self.hd_tile_content
     }
 
     /// Once a frame: drop the tiles nothing shows, if there are many.
@@ -3020,9 +3038,7 @@ impl Ppu {
             return;
         }
         self.hd_contents.compact(|see| {
-            for rec in &mut self.hd_tile_source {
-                see(&mut rec.content);
-            }
+            self.hd_tile_content.iter_mut().for_each(&mut *see);
             see(&mut self.hd_bg_con_latch);
             see(&mut self.hd_bg_con_cur);
             see(&mut self.hd_bg_con_next);
@@ -3100,7 +3116,10 @@ impl Ppu {
         let dot = if self.scanline == 0 { self.dot } else { 0 };
         // Shifted once at each dot, the one of the reload included.
         let shifts = if dot == 0 { 0 } else { (dot - 1) % 8 + 1 };
-        let mut are = [true, true, self.bg_lo_latch == rows[2][0]];
+        // The high plane is read last of a tile's bytes, at each eighth dot; from the next
+        // on the latches are the tile's that was reloaded.
+        let high = dot % 8 != 0 || self.bg_hi_latch == rows[2][1];
+        let mut are = [true, true, self.bg_lo_latch == rows[2][0] && high];
         for (plane, held) in [self.bg_shift_lo, self.bg_shift_hi].into_iter().enumerate() {
             // What is left of the first tile, and all of the second.
             let held = held >> shifts;
@@ -3143,7 +3162,7 @@ impl Ppu {
     pub fn set_fetched_tiles(&mut self, tiles: [Option<(u16, u32, crate::HdTileBytes)>; 3]) {
         let [cur, next, latch] = tiles.map(|tile| {
             let Some((addr, index, bytes)) = tile else {
-                return (HD_TILE_NONE, HD_CHR_RAM, 0);
+                return (HD_TILE_NONE, HD_CHR_RAM, crate::hd_contents::NONE);
             };
             let place = self.hd_contents.place(addr & 0x1FF0, index, || bytes);
             (addr, index, place)
@@ -6726,6 +6745,7 @@ impl Ppu {
             arr
         };
         let hd_sprite_n = u8::try_from(p.covering_n).unwrap_or(4);
+        let mut content = 0;
         let rec = if shows_sprite {
             let sprite = self.hd_slot(p.spr_slot);
             let flip_h = (sprite.attr & 0x40) != 0;
@@ -6743,6 +6763,7 @@ impl Ppu {
                 p.x.wrapping_sub(u16::from(sprite.x)) & 7
             };
             let off_x = if flip_h { 7 - col } else { col };
+            content = sprite.content;
             HdTileSource {
                 chr_addr: sprite.chr_addr,
                 palette: p.spr_pal,
@@ -6753,7 +6774,6 @@ impl Ppu {
                 offset_x: u8::try_from(off_x).unwrap_or(0),
                 offset_y: sprite.offset_y, // already flip-baked at fetch
                 chr_tile_index: sprite.chr_tile_index,
-                content: sprite.content,
                 color_mask: self.mask.bits() & 0xE1,
                 sprites: hd_sprite_list,
                 sprite_count: hd_sprite_n,
@@ -6762,7 +6782,7 @@ impl Ppu {
             // Fine-X picks which of the two shifter tiles this pixel shows +
             // the column within it (Mesen usePrev / OffsetX); fine-Y is the row.
             let pos = u16::from(self.x) + (p.x & 7);
-            let (chr, chr_tile_index, content) = if pos < 8 {
+            let (chr, chr_tile_index, place) = if pos < 8 {
                 (self.hd_bg_addr_cur, self.hd_bg_idx_cur, self.hd_bg_con_cur)
             } else {
                 (
@@ -6771,6 +6791,7 @@ impl Ppu {
                     self.hd_bg_con_next,
                 )
             };
+            content = place;
             HdTileSource {
                 chr_addr: if chr == HD_TILE_NONE {
                     chr
@@ -6791,7 +6812,6 @@ impl Ppu {
                     (chr & 7) as u8
                 },
                 chr_tile_index,
-                content,
                 color_mask: self.mask.bits() & 0xE1,
                 sprites: hd_sprite_list,
                 sprite_count: hd_sprite_n,
@@ -6807,7 +6827,6 @@ impl Ppu {
                 offset_x: 0,
                 offset_y: 0,
                 chr_tile_index: HD_CHR_RAM,
-                content: 0,
                 palette_colors: 0,
                 color_mask: 0,
                 sprites: hd_sprite_list,
@@ -6815,6 +6834,7 @@ impl Ppu {
             }
         };
         self.hd_tile_source[p.px] = rec;
+        self.hd_tile_content[p.px] = content;
     }
 
     // ------------------------------------------------------------------
@@ -10314,7 +10334,7 @@ mod tests {
             p.hd_contents.place(0, HD_CHR_RAM, || tile)
         };
         let places: alloc::vec::Vec<u16> = (0..45_000).map(&mut bytes).collect();
-        p.hd_tile_source[7].content = places[44_000];
+        p.hd_tile_content[7] = places[44_000];
         p.hd_spr_con[3] = places[5];
         p.compact_hd_contents();
         assert!(
@@ -10323,7 +10343,7 @@ mod tests {
             p.hd_tile_contents().len()
         );
         let named = |place: u16| p.hd_tile_contents()[usize::from(place)][..2].to_vec();
-        assert_eq!(named(p.hd_tile_source[7].content), 44_000u16.to_le_bytes());
+        assert_eq!(named(p.hd_tile_content[7]), 44_000u16.to_le_bytes());
         assert_eq!(named(p.hd_spr_con[3]), 5u16.to_le_bytes());
     }
 

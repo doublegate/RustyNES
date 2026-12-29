@@ -3405,9 +3405,10 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   number may not be past the master clock, which starts with them and runs
   several times as fast; the APU's two copies of the sample rate must agree and
   be one the region's clock can feed; the frame counter must stand inside its
-  sequence. A Vs. DualSystem's two consoles must be within a frame of each
-  other, unless one has jammed. Each value on its own is well formed, and each
-  accepted one stalled the emulator or panicked later.
+  sequence. Each value on its own is well formed, and each accepted one
+  stalled the emulator or panicked later. A Vs. DualSystem's two consoles may
+  stand any distance apart, as they do after one jammed: `run_frame` lets the
+  one behind catch up by at most 150,000 CPU cycles a call.
 - **What waits for the host survives a refused load** (v3.8.3) whoever started
   it: `Nes::restore`, `SystemBus::restore`, a movie that cannot start, and both
   consoles of a DualSystem, whose timeline numbers and debugger records stay as

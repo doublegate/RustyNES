@@ -45,11 +45,10 @@ fn crowded() -> Vec<u8> {
 
 /// `(ROM, sprite limit disabled, hash)`: the buffer after each of the first
 /// [`FRAMES`] frames that draw, folded into one FNV-1a value, measured at `bec6e221`
-/// (v3.8.1 plus its closing documents), where the telemetry always ran. All moved in
-/// v3.8.3, by the row (`offset_y`) of a background pixel alone: it is the one that was
-/// fetched, which in the last column was a row too far, and wherever a program writes the
-/// scroll in mid-line, as `scanline.nes` does. With the last column's row put back, the
-/// other six are what they were.
+/// (v3.8.1 plus its closing documents), where the telemetry always ran. Two moved in v3.8.3,
+/// `scanline.nes` and the `M9` image, by the row (`offset_y`) of a background pixel alone: it
+/// is the one that was fetched, which in the last column was a row too far, and wherever a
+/// program writes the scroll in mid-line.
 const PINNED: &[(&str, bool, u64)] = &[
     ("ghost/ghost_demo.nes", false, 0x074b_c769_9819_2ba9),
     (
@@ -100,14 +99,15 @@ fn fold(mut h: u64, bytes: &[u8]) -> u64 {
 /// console's own affair.
 fn resolved(nes: &Nes) -> Vec<(HdTileSource, HdTileBytes)> {
     let tiles = nes.hd_tile_contents();
-    let named = |rec: &HdTileSource| {
+    let named = |(rec, id): (&HdTileSource, &u16)| {
         let bytes = match rec.chr_addr {
             HD_TILE_NONE => HdTileBytes::default(),
-            _ => tiles[usize::from(rec.content)],
+            _ => tiles[usize::from(*id)],
         };
-        (HdTileSource { content: 0, ..*rec }, bytes)
+        (*rec, bytes)
     };
-    nes.hd_tile_source().iter().map(named).collect()
+    let records = nes.hd_tile_source().iter();
+    records.zip(nes.hd_tile_content_ids()).map(named).collect()
 }
 
 /// Every field of every record, so no part of one can change unseen.
@@ -336,8 +336,7 @@ fn check_prefetched(nes: &mut Nes, rom: &str) {
     while nes.bus().ppu().scanline() != 2 {
         nes.step_instruction();
     }
-    let whole = nes.hd_tile_source().to_vec();
-    let tiles = nes.hd_tile_contents().to_vec();
+    let whole = resolved(nes);
     assert!(states.len() > 10, "{rom}: {}", states.len());
     let first = states.len();
     for (n, state) in states.iter().enumerate() {
@@ -353,19 +352,9 @@ fn check_prefetched(nes: &mut Nes, rom: &str) {
         while nes.bus().ppu().scanline() != 2 {
             nes.step_instruction();
         }
-        let shown = nes.hd_tile_source();
-        // The telemetry counts its tiles anew once it was off: compare the bytes.
-        let same = |i: usize| {
-            let bytes = nes.hd_tile_contents()[usize::from(shown[i].content)];
-            let content = whole[i].content;
-            HdTileSource {
-                content,
-                ..shown[i]
-            } == whole[i]
-                && (shown[i].chr_addr == HD_TILE_NONE || bytes == tiles[usize::from(content)])
-        };
+        let shown = resolved(nes);
         let wrong: Vec<usize> = (drawn..256)
-            .filter(|&i| !whole[i].is_sprite && !same(i))
+            .filter(|&i| shown[i] != whole[i] && !whole[i].0.is_sprite)
             .collect();
         assert_eq!(
             wrong, [0usize; 0],

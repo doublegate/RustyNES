@@ -27,6 +27,7 @@ use std::path::Path;
 use rustynes_core::rustynes_ppu::{HD_CHR_RAM, HD_TILE_NONE, HdTileSource};
 
 use crate::gfx::{NES_H, NES_W};
+use crate::hdpack::HdFetched;
 
 /// NES tiles are 8x8.
 const TILE: usize = 8;
@@ -173,20 +174,15 @@ impl HdPackBuilder {
     /// Observe one presented frame. `framebuffer` is the stock 256x240 RGBA8 NES
     /// image (NOT the HD-composited output — we want the native pixels). `tiles`
     /// is the per-pixel [`HdTileSource`] telemetry (parallel to `framebuffer`),
-    /// and `chr_peek` reads a byte of the tiles they name, 16 a tile
-    /// (exactly the closure [`crate::hdpack::HdCompositor::composite`] is fed).
+    /// and `fetched` the bytes of the tiles they show, as for
+    /// [`crate::hdpack::HdCompositor::composite_fetched`].
     ///
     /// Every pixel that shows a tile gives the texel of that tile it samples, so a
     /// scrolled background and a sprite at any position are captured straight.
     /// (Until v3.8.2 the screen's own 8x8 cells were cut out, which is the tile
     /// only when nothing is scrolled.) The first palette a tile is seen in wins:
     /// the emitted rules match at any palette.
-    pub fn observe(
-        &mut self,
-        framebuffer: &[u8],
-        tiles: &[HdTileSource],
-        mut chr_peek: impl FnMut(u32) -> u8,
-    ) {
+    pub fn observe(&mut self, framebuffer: &[u8], tiles: &[HdTileSource], fetched: HdFetched<'_>) {
         // Guard against a short/missing buffer (e.g. a black no-ROM frame).
         let want = NES_W as usize * NES_H as usize;
         if !self.active || framebuffer.len() < want * 4 || tiles.len() < want {
@@ -196,16 +192,18 @@ impl HdPackBuilder {
 
         // Neighbouring pixels mostly show the same tile.
         let mut last: Option<((u16, u32, u16), usize)> = None;
-        for (rec, pixel) in tiles[..want].iter().zip(framebuffer.as_chunks::<4>().0) {
+        let pixels = framebuffer.as_chunks::<4>().0;
+        for (i, (rec, pixel)) in tiles[..want].iter().zip(pixels).enumerate() {
             if rec.chr_addr == HD_TILE_NONE {
                 continue;
             }
             // The content too: a game can write a tile between two pixels of it.
-            let source = (rec.chr_addr, rec.chr_tile_index, rec.content);
+            let content = fetched.ids.get(i).copied().unwrap_or(0);
+            let source = (rec.chr_addr, rec.chr_tile_index, content);
             let at = match last {
                 Some((s, at)) if s == source => at,
                 _ => {
-                    let at = self.slot_for(rec, &mut chr_peek);
+                    let at = self.slot_for(rec, content, fetched.bytes);
                     last = Some((source, at));
                     at
                 }
@@ -222,12 +220,10 @@ impl HdPackBuilder {
     }
 
     /// The captured tile `rec` shows, a new one if it was not seen before.
-    fn slot_for(&mut self, rec: &HdTileSource, chr_peek: &mut impl FnMut(u32) -> u8) -> usize {
+    fn slot_for(&mut self, rec: &HdTileSource, content: u16, bytes: &[u8]) -> usize {
         let id = if rec.chr_tile_index == HD_CHR_RAM {
-            let base = u32::from(rec.content) * 16;
-            TileId::Ram(core::array::from_fn(|i| {
-                chr_peek(base + u32::try_from(i).unwrap_or(0))
-            }))
+            let tile = bytes.as_chunks::<16>().0.get(usize::from(content));
+            TileId::Ram(tile.copied().unwrap_or_default())
         } else {
             TileId::Rom(rec.chr_tile_index)
         };
@@ -378,6 +374,14 @@ fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, BuilderError> {
 mod tests {
     use super::*;
 
+    /// Show the builder a picture whose tiles are those at their addresses.
+    fn look(b: &mut HdPackBuilder, fb: &[u8], ts: &[HdTileSource]) {
+        let ids: Vec<u16> = ts.iter().map(|t| t.chr_addr >> 4).collect();
+        let bytes: Vec<u8> = (0..0x2000).map(chr_for).collect();
+        let (ids, bytes) = (&ids[..], &bytes[..]);
+        b.observe(fb, ts, HdFetched { ids, bytes });
+    }
+
     /// Build a framebuffer + tile-source where cell (cx, cy) shows tile `chr`
     /// with a distinctive solid colour, and a CHR snapshot where each tile index
     /// has unique bytes (so distinct tiles get distinct keys).
@@ -394,7 +398,6 @@ mod tests {
                     let px = (cy * TILE + ty) * NES_W as usize + (cx * TILE + tx);
                     fb[px * 4..px * 4 + 4].copy_from_slice(&colour);
                     ts[px].chr_addr = chr;
-                    ts[px].content = chr >> 4;
                     ts[px].chr_tile_index = HD_CHR_RAM;
                     ts[px].offset_x = u8::try_from(tx).unwrap();
                     ts[px].offset_y = u8::try_from(ty).unwrap();
@@ -420,7 +423,7 @@ mod tests {
             (1, 0, 0x0010, [0, 255, 0, 255]),
             (2, 0, 0x0000, [0, 0, 255, 255]), // same chr as cell 0 -> deduped
         ]);
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(
             b.tile_count(),
             2,
@@ -429,7 +432,7 @@ mod tests {
         assert_eq!(b.frame_count(), 1);
 
         // A second identical frame must not grow the set.
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(b.tile_count(), 2);
         assert_eq!(b.frame_count(), 2);
     }
@@ -451,12 +454,12 @@ mod tests {
                 ..*t
             })
             .collect();
-        b.observe(&fb, &hidden, chr_for);
+        look(&mut b, &fb, &hidden);
         let red: Vec<u8> = fb.iter().map(|c| c / 2).collect();
         for t in &mut ts {
             t.color_mask = 0x20;
         }
-        b.observe(&red, &ts, chr_for);
+        look(&mut b, &red, &ts);
         let (w, _, sheet) = HdPackBuilder::render_sheet(&b.tiles);
         let texel = |x: usize| &sheet[x * 4..x * 4 + 4];
         assert!(w >= 8);
@@ -465,7 +468,7 @@ mod tests {
         for t in &mut ts {
             t.color_mask = 0;
         }
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(
             HdPackBuilder::render_sheet(&b.tiles).2[7 * 4..8 * 4],
             [10, 20, 30, 255]
@@ -486,7 +489,7 @@ mod tests {
             (0, 0, 0x0000, [255, 0, 0, 255]),
             (1, 0, 0x0010, [0, 255, 0, 255]),
         ]);
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         let text = b.manifest_text();
         let tile_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("<tile>")).collect();
         assert_eq!(tile_lines.len(), 2);
@@ -541,7 +544,7 @@ mod tests {
             (1, 0, 0x0010, [40, 50, 60, 255]),
             (0, 1, 0x0020, [70, 80, 90, 255]),
         ]);
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(b.tile_count(), 3);
 
         let dir = std::env::temp_dir().join(format!(
@@ -566,7 +569,11 @@ mod tests {
     fn short_framebuffer_is_ignored() {
         let mut b = HdPackBuilder::new([0; 32]);
         // A too-short buffer (e.g. a black no-ROM present) must be a no-op.
-        b.observe(&[0u8; 16], &[HdTileSource::default(); 4], |_| 0);
+        b.observe(
+            &[0u8; 16],
+            &[HdTileSource::default(); 4],
+            HdFetched::default(),
+        );
         assert_eq!(b.tile_count(), 0);
         assert_eq!(b.frame_count(), 0);
     }
@@ -574,15 +581,12 @@ mod tests {
     /// A tile is written over between two pixels of it: one address, two tiles.
     #[test]
     fn two_contents_at_one_address_are_two_tiles() {
-        let (fb, mut ts) =
-            synth_frame(&[(0, 0, 0x10, [1, 2, 3, 255]), (1, 0, 0x10, [4, 5, 6, 255])]);
-        for rec in ts.iter_mut().filter(|r| r.content == 1) {
-            if rec.offset_x >= 4 {
-                rec.content = 2;
-            }
-        }
+        let (fb, ts) = synth_frame(&[(0, 0, 0x10, [1, 2, 3, 255]), (1, 0, 0x10, [4, 5, 6, 255])]);
+        let ids: Vec<u16> = ts.iter().map(|t| u16::from(t.offset_x >= 4)).collect();
+        let bytes = [[1; 16], [2; 16]].concat();
         let mut b = HdPackBuilder::new([0; 32]);
-        b.observe(&fb, &ts, |addr| u8::try_from(addr / 16).unwrap());
+        let (ids, bytes) = (&ids[..], &bytes[..]);
+        b.observe(&fb, &ts, HdFetched { ids, bytes });
         assert_eq!(b.tiles.len(), 2);
     }
 }

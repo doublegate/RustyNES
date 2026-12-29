@@ -363,6 +363,19 @@ pub struct Unsaved {
     logs_mid_frame: bool,
 }
 
+impl Unsaved {
+    /// For a console that was switched on again: the record of what ran before is empty.
+    #[cfg_attr(
+        not(feature = "debug-hooks"),
+        allow(unused_mut, clippy::missing_const_for_fn)
+    )]
+    pub(crate) fn without_trace(mut self) -> Self {
+        #[cfg(feature = "debug-hooks")]
+        self.trace.clear();
+        self
+    }
+}
+
 impl Nes {
     /// The current timeline generation — see the field's documentation.
     ///
@@ -1746,6 +1759,14 @@ impl Nes {
     #[must_use]
     pub fn hd_tile_contents(&self) -> &[rustynes_ppu::HdTileBytes] {
         self.bus.ppu().hd_tile_contents()
+    }
+
+    /// v3.8.3 — which of [`Self::hd_tile_contents`] each pixel's tile is; see
+    /// [`rustynes_ppu::Ppu::hd_tile_content_ids`].
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn hd_tile_content_ids(&self) -> &[u16] {
+        self.bus.ppu().hd_tile_content_ids()
     }
 
     /// v3.8.2 (S3.1) — turn the HD-pack telemetry behind

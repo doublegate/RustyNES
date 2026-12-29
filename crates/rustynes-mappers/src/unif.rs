@@ -452,13 +452,39 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
 /// banks (> 255 × 16 KiB) that iNES 1.0 cannot, and its 12-bit mapper number
 /// and submapper nibble hold every board in the table.
 ///
+/// ROM of a size no NES 2.0 header can state gives an image whose header states another
+/// one: [`try_unif_to_ines`] refuses it.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)] // the low 12 bits, as the header has them
+pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
+    let counted = |bytes: usize, unit: usize| {
+        let banks = bytes / unit;
+        Ok(((banks & 0xFF) as u8, ((banks >> 8) & 0x0F) as u8))
+    };
+    synthesize(img, counted).unwrap_or_default()
+}
+
+/// [`unif_to_ines`] for ROM of any size (v3.8.3).
+///
 /// # Errors
 ///
-/// [`RomError::InvalidConfig`] for ROM of a size no NES 2.0 header can state (v3.8.3).
+/// [`RomError::InvalidConfig`] for a size no NES 2.0 header can state.
+pub fn try_unif_to_ines(img: &UnifImage) -> Result<Vec<u8>, RomError> {
+    synthesize(img, |bytes, unit| {
+        crate::header::encode_exact_size(bytes, unit, true).ok_or_else(|| {
+            RomError::InvalidConfig(format!("UNIF: no NES 2.0 header can state {bytes} bytes"))
+        })
+    })
+}
+
+/// The one conversion behind both: `size` gives a ROM's size byte and its high nibble.
 // Every `as u8` below extracts a masked header byte-field (`& 0xFF` / `& 0x0F`),
 // so the truncation is the intended field slice, not a lossy cast.
 #[allow(clippy::cast_possible_truncation)]
-pub fn unif_to_ines(img: &UnifImage) -> Result<Vec<u8>, RomError> {
+fn synthesize(
+    img: &UnifImage,
+    size: impl Fn(usize, usize) -> Result<(u8, u8), RomError>,
+) -> Result<Vec<u8>, RomError> {
     const PRG_UNIT: usize = 16 * 1024;
     const CHR_UNIT: usize = 8 * 1024;
 
@@ -482,11 +508,6 @@ pub fn unif_to_ines(img: &UnifImage) -> Result<Vec<u8>, RomError> {
     if chr_rem != 0 {
         chr.resize(chr.len() + (CHR_UNIT - chr_rem), 0);
     }
-    let size = |bytes: usize, unit| {
-        crate::header::encode_exact_size(bytes, unit, true).ok_or_else(|| {
-            RomError::InvalidConfig(format!("UNIF: no NES 2.0 header can state {bytes} bytes"))
-        })
-    };
     let (prg_low, prg_high) = size(prg.len(), PRG_UNIT)?;
     let (chr_low, chr_high) = size(chr.len(), CHR_UNIT)?;
     let mapper = img.mapper_id;
@@ -589,7 +610,7 @@ mod tests {
             (1, 0xF00),
             (0x1000, 0),
         ] {
-            match unif_to_ines(&image(prg, chr)) {
+            match try_unif_to_ines(&image(prg, chr)) {
                 Ok(rom) => {
                     let h = crate::parse_header(&rom).unwrap();
                     assert_eq!(h.prg_size, prg * PRG_UNIT);
@@ -772,7 +793,6 @@ mod tests {
                 ]))
                 .unwrap(),
             )
-            .unwrap()
         };
         for (name, main, chip) in [
             ("BTL-MARIO1-MALEE2", 0x8000, 0x0800),

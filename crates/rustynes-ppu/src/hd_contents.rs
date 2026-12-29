@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 pub type HdTileBytes = [u8; 16];
 
 /// A place that is no tile's: an empty cell, or a tile there was no room for.
-const NONE: u16 = u16::MAX;
+pub const NONE: u16 = u16::MAX;
 
 /// The tiles fetched lately, each once.
 #[derive(Clone, Debug)]

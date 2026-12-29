@@ -978,9 +978,10 @@ release and both mobile apps built the records every frame with no pack loaded, 
   split and extended attributes. The bus looks the nametable up without a bus access.
 - **A tile's bytes are those of its fetch** (v3.8.3, `T-HDPACK-CONTENT-AT-FETCH`). A pack
   names a CHR-RAM tile by its 16 bytes. They were read at the end of the frame, through
-  the banks mapped by then. Each record now has `content`, a place in
-  `Ppu::hd_tile_contents`, filled by a peek at the fetch. The list goes on from frame to
-  frame and is cut to the tiles shown when it passes 40,000.
+  the banks mapped by then. A second list, `Ppu::hd_tile_content_ids`, now says for each
+  record which of `Ppu::hd_tile_contents` its tile is; a peek at the fetch fills it. The
+  tiles go on from frame to frame and are cut to those shown when they pass 24,576 of the
+  49,152 there is room for.
 - **The row is that of the fetch too** (v3.8.3), in the HD records and in the debugger's
   pixel provenance, which also chooses the second tile of the shifters where fine X has
   crossed into it. Read from `v`, it was a row too far in the last column.

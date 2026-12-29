@@ -521,7 +521,7 @@ fn make_nes2(bytes: &mut [u8]) -> bool {
     if (bytes[7] & 0x0C) == 0x08 {
         return false;
     }
-    bytes[7] = (bytes[7] & 0xF0) | 0x08;
+    bytes[7] = (bytes[7] & 0xF3) | 0x08; // the console type means the same in both
     bytes[8..16].fill(0);
     bytes[10] = if bytes[6] & 0x02 != 0 { 0x70 } else { 0x07 };
     if bytes[5] == 0 {
