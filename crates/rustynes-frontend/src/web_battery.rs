@@ -195,6 +195,11 @@ pub struct WebBattery {
     /// that the browser has not said it stored. Written again until it does, and
     /// taken back by the game if it is loaded before that.
     unstored: Vec<Unstored>,
+    /// The games whose record is there and could not be used. A write would replace it, so
+    /// their unstored saves are only kept, for the game to take back. That belongs to the
+    /// record and not to the save that waits: until a read of it succeeds, whatever becomes
+    /// of the game (v3.8.3).
+    unusable: std::collections::BTreeSet<[u8; 32]>,
     /// Calls of [`WebBattery::retry`] since the last one that gave a write.
     retry_calls: u32,
     /// Saves given up because there were too many ([`MAX_UNSTORED`]), and not yet
@@ -210,9 +215,6 @@ struct Unstored {
     in_flight: bool,
     /// The player has been told that it was refused.
     said: bool,
-    /// The store holds a record of this game that could not be used. Writing this
-    /// save would replace it, so it is only kept, for the game to take back.
-    blocked: bool,
 }
 
 /// How many games' saves are held for another try. More would mean a browser that
@@ -275,6 +277,7 @@ impl WebBattery {
         Self {
             state: State::Off,
             unstored: Vec::new(),
+            unusable: std::collections::BTreeSet::new(),
             retry_calls: 0,
             dropped: 0,
         }
@@ -286,7 +289,7 @@ impl WebBattery {
     /// and no frame may be produced. Returns `None` (and binds nothing) for a
     /// cartridge without a battery.
     pub fn begin(&mut self, nes: &Nes) -> Option<[u8; 32]> {
-        self.let_go(false);
+        self.let_go();
         if persists(nes) {
             let sha = *nes.rom_sha256();
             let mine = self.unstored.iter().position(|u| u.write.sha == sha);
@@ -390,6 +393,7 @@ impl WebBattery {
                     policy.distrust_clean();
                 }
                 nes.clear_save_data_dirty();
+                self.unusable.remove(&sha);
                 State::Armed {
                     sha,
                     policy,
@@ -399,7 +403,10 @@ impl WebBattery {
             Restored::Refused(ref why) => {
                 // A store that did not answer may take the held save later. A
                 // record that is there and cannot be used is not overwritten.
-                self.let_go(!matches!(why, RestoreError::Store(StoreError::Unread(_))));
+                if !matches!(why, RestoreError::Store(StoreError::Unread(_))) {
+                    self.unusable.insert(sha);
+                }
+                self.let_go();
                 State::Off
             }
             Restored::Stale => unreachable!("returned above"),
@@ -493,13 +500,12 @@ impl WebBattery {
     /// was bound.
     pub fn release(&mut self) -> bool {
         let bound = !matches!(self.state, State::Off);
-        self.let_go(false);
+        self.let_go();
         bound
     }
 
-    /// Unbind, and hold on to a save that is not known to be stored. `blocked`:
-    /// its place is taken by a record that must stay ([`Unstored::blocked`]).
-    fn let_go(&mut self, blocked: bool) {
+    /// Unbind, and hold on to a save that is not known to be stored.
+    fn let_go(&mut self) {
         let (write, in_flight) = match core::mem::take(&mut self.state) {
             State::Armed {
                 sha,
@@ -521,7 +527,6 @@ impl WebBattery {
             write,
             in_flight,
             said: false,
-            blocked,
         });
     }
 
@@ -546,9 +551,10 @@ impl WebBattery {
 
     /// The saves that may be written now; one that is taken is in flight.
     fn waiting(&mut self) -> impl Iterator<Item = WebBatteryWrite> + '_ {
+        let unusable = &self.unusable;
         self.unstored
             .iter_mut()
-            .filter(|u| !u.in_flight && !u.blocked)
+            .filter(|u| !u.in_flight && !unusable.contains(&u.write.sha))
             .map(|u| {
                 u.in_flight = true;
                 u.write.clone()
@@ -565,7 +571,7 @@ impl WebBattery {
     /// save changed), then unbind. Call before a new ROM replaces `nes`.
     pub fn detach(&mut self, nes: Option<&mut Nes>) -> Option<WebBatteryWrite> {
         let write = nes.and_then(|nes| self.due(nes, true));
-        self.let_go(false);
+        self.let_go();
         write
     }
 }
@@ -879,6 +885,63 @@ pub(crate) mod tests {
                 b.due(&mut nes, true).is_none(),
                 "and nothing will be written"
             );
+        }
+    }
+
+    /// A record that is there and could not be used stays, whatever the game that has a
+    /// save waiting does: it is opened again and left, before the read or after a store that
+    /// did not answer, or a session takes its save RAM. Only a read that succeeds ends that.
+    #[test]
+    fn an_unusable_record_stays_until_it_was_read() {
+        let size = Nes::from_rom(&rom(true)).unwrap().save_data().len();
+        let unusable = [
+            Ok(Some(vec![0x11u8; 100])),
+            Err(StoreError::Unusable("no base64".into())),
+        ];
+        for stored in unusable {
+            for way in 0..4 {
+                let mut nes = Nes::from_rom(&rom(true)).unwrap();
+                let mut b = armed(&mut nes);
+                nes.save_data_mut()[0] = 7;
+                let write = b.due(&mut nes, true).expect("due");
+                b.written(write.clone(), false);
+                let last = b.due(&mut nes, true).expect("tried again");
+                // The game is opened again, and by now the record is another.
+                let mut nes = Nes::from_rom(&rom(true)).unwrap();
+                let sha = b.begin(&nes).unwrap();
+                assert_eq!(last.bytes(), write.bytes());
+                b.written(last, false);
+                b.restore(&mut nes, sha, stored.clone());
+                assert!(b.retry(true).is_none(), "at once");
+                // Opened once more, and left again without a good read.
+                assert_eq!(b.begin(&nes), Some(sha));
+                match way {
+                    0 => assert_eq!(b.begin(&Nes::from_rom(&rom(false)).unwrap()), None),
+                    1 => assert!(b.release()),
+                    2 => {
+                        b.restore(&mut nes, sha, Err(StoreError::Unread("busy".into())));
+                    }
+                    _ => {
+                        b.begin(&nes);
+                        b.release();
+                    }
+                }
+                assert!(b.retry(true).is_none(), "way {way}");
+                assert!(b.retry_all().is_empty(), "way {way}: nor as the page goes");
+                // The game takes its save back with a read that succeeds, and writes it.
+                let mut nes = Nes::from_rom(&rom(true)).unwrap();
+                b.begin(&nes);
+                b.restore(&mut nes, sha, Ok(Some(vec![0x22; size])));
+                assert_eq!(nes.save_data()[0], 7, "way {way}");
+                assert!(b.release());
+                assert_eq!(b.begin(&nes), Some(sha));
+                b.restore(&mut nes, sha, Ok(None));
+                nes.save_data_mut()[0] = 8;
+                let write = b.due(&mut nes, true).expect("due");
+                assert!(b.release());
+                b.written(write, false);
+                assert!(b.retry(true).is_some(), "way {way}: the record may go now");
+            }
         }
     }
 
