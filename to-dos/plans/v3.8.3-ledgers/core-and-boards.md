@@ -67,7 +67,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-BO-14`: every addition is looked at for every pixel | low | real | Once a tile and picture | no |
 | `AG-BO-02`: QD disk images lose every block after the first | medium | partly: some CRC bytes read as further blocks | The CRCs are taken out; a side without them is taken as before | such images |
 | `AG-BO-03`: 248 of 256 KiB of CHR-RAM cannot be reached (176, 268) | medium | real | Banked, as much as the header states | such images |
-| `AG-BO-05`: most of the VRC6's `$B003` | medium | real | All of it. The licensed games use one mode and the RAM bit | mappers 24 and 26 |
+| `AG-BO-05`: most of the VRC6's `$B003` | medium | real | All of it. The licensed games use one mode and the RAM bit. One homebrew demo writes a style whose nametables the page has the other way round, and shows the seam it would show on the board | mappers 24 and 26 |
 | `AG-BO-07`: UNIF: one screen taken for four, RAM on multicarts without, sizes that wrap | medium | real | All three; the header cannot say one screen, so that is horizontal | such files |
 | `AG-BO-09`: a mapper number above 255 cut to eight bits | medium | real | The header becomes NES 2.0 | no |
 | `AG-BO-10`: chips of an NSF with several answer each other's ports | medium | real | Each has the lowest addresses alone, the VRC7 too | such tunes |
@@ -91,6 +91,6 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load | no |
 | `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |
 | `T-EPOCH15-FOLLOWUPS` | built, but for one item | An ADC on a kept place can still come out a page off: the byte does not say which way, and the nearer is taken (`stack_follow.rs`) | no |
-| `T-FDS-WRITE-CORNERS` | open | See below | would |
+| `T-FDS-WRITE-CORNERS` | open | Carried. Each corner is a choice about a damaged disk that no document makes and the BIOS never reaches; the image of before stays whole. The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write | would |
 | NSF2's timer interrupt and non-returning INIT | built | Also the suppressed PLAY and the program's length | such tunes |
 | `$4083` bit 7 of the Disk System | open | The documents contradict each other (`docs/accuracy-ledger.md`); it needs a recording from the machine | would |
