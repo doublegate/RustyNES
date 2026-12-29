@@ -426,7 +426,7 @@ impl NetplayUi {
         self.awaiting_match = false;
         self.last_peer_activity = std::time::Instant::now();
         self.before_session = Some(crate::emu::BeforeSession::of(nes));
-        cold_boot(nes);
+        rustynes_core::power_on_for_movie(nes);
     }
 
     /// v3.7.0 — drive a relay viewer one tick.
@@ -816,7 +816,7 @@ impl NetplayUi {
         // its save (CodeRabbit on #561). The app keeps that cleared RAM off the
         // `.sav` (`EmuCore::release_battery_for_session`).
         self.before_session = Some(crate::emu::BeforeSession::of(nes));
-        cold_boot(nes);
+        rustynes_core::power_on_for_movie(nes);
         let mut session = RollbackSession::new(self.config, transport, self.identity);
         if self.desync_forensics {
             session.enable_forensics(rustynes_netplay::ForensicsConfig::default());
@@ -1212,13 +1212,6 @@ impl NetplayUi {
         };
         self.state = NetplayState::Error(message);
     }
-}
-
-/// The power-on every console of a match begins from: cleared save RAM, and v3.8.3 the
-/// microphone let go, which a console kept from the game before and no message carries.
-fn cold_boot(nes: &mut Nes) {
-    rustynes_core::power_on_for_movie(nes);
-    nes.set_microphone(false);
 }
 
 /// v1.3.0 Workstream G1 — build the read-only [`NetplayDiagnosticsView`] from a

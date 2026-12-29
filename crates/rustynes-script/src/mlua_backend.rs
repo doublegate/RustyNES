@@ -275,6 +275,8 @@ pub struct MluaBackend {
     /// function read the live value — so `setInput` is gated identically to
     /// `write` (T-110-E2), not merely at the host.
     writes_locked: SharedFlag,
+    /// `setScreenBuffer` has painted since the host last asked.
+    screen_painted: std::cell::Cell<bool>,
     /// v1.5.0 B4 — `emu:on_breakpoint(addr, fn)` callbacks, keyed by CPU
     /// address. Observational: replayed from the per-frame exec-PC log exactly
     /// like `onExec` (the host arms the exec log when any are registered), so a
@@ -1574,6 +1576,7 @@ impl MluaBackend {
             budget,
             budget_tripped: SharedFlag::new(false),
             writes_locked: SharedFlag::new(false),
+            screen_painted: std::cell::Cell::new(false),
             breakpoint_cbs: Shared::new(HashMap::new()),
             pause_frames: Shared::new(Vec::new()),
             state_slots: Shared::new(HashMap::new()),
@@ -1799,6 +1802,10 @@ impl VmBackend for MluaBackend {
         std::mem::take(&mut self.draws.borrow_mut())
     }
 
+    fn take_screen_painted(&self) -> bool {
+        self.screen_painted.take()
+    }
+
     fn needs_exec_log(&self) -> bool {
         // `on_breakpoint` replays from the same per-frame exec-PC log as
         // `onExec`, so either kind of registration arms it (B4).
@@ -1829,6 +1836,7 @@ impl VmBackend for MluaBackend {
         let frame = nes.frame();
         let cycle = nes.cycle();
         let writes_locked = self.writes_locked.get();
+        let screen_painted = &self.screen_painted;
 
         // Snapshot the just-finished frame's exec PCs + bus accesses (owned, so
         // they don't tie up the `nes` borrow inside the scope) for the
@@ -2017,6 +2025,7 @@ impl VmBackend for MluaBackend {
                             rgba.extend_from_slice(&argb.to_be_bytes());
                         }
                         nes_cell.borrow_mut().debug_set_framebuffer(&rgba);
+                        screen_painted.set(true);
                     }
                     Ok(())
                 })?,

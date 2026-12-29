@@ -2831,7 +2831,20 @@ impl Config {
                 }
                 cfg
             }
-            Err(e) => Self::instead_of(path, bytes.as_bytes(), &e.to_string()),
+            Err(e) => {
+                let reason = e.to_string();
+                let Some((cfg, bad)) = Self::without_what_does_not_fit(&bytes) else {
+                    return Self::instead_of(path, bytes.as_bytes(), &reason);
+                };
+                // The next save writes the file without them, so a copy is kept; where
+                // none can be made, no save replaces the file.
+                let reason = format!("left out: {}: {reason}", bad.join(", "));
+                let kept = Self::instead_of(path, bytes.as_bytes(), &reason).kept_file;
+                Self {
+                    kept_file: kept,
+                    ..cfg
+                }
+            }
         }
     }
 
@@ -2846,13 +2859,13 @@ impl Config {
         tighten_damaged_copies(path);
         match copy {
             Ok(backup) => eprintln!(
-                "rustynes: config {} unusable, using defaults (original kept as {}): {reason}",
+                "rustynes: config {} cannot be used as it is (original kept as {}): {reason}",
                 path.display(),
                 backup.display()
             ),
             Err(be) => {
                 eprintln!(
-                    "rustynes: config {} unusable, using defaults; could NOT keep a copy ({be}), so it will not be written: {reason}",
+                    "rustynes: config {} cannot be used as it is; could NOT keep a copy ({be}), so it will not be written: {reason}",
                     path.display()
                 );
                 defaults.kept_file = Some(path.to_path_buf());
@@ -2989,15 +3002,76 @@ impl Config {
     /// Read the text of a config file. An entry of one of the player's own lists
     /// that does not load is logged and kept ([`Self::to_text`]).
     fn from_text(text: &str) -> Result<Self, toml::de::Error> {
-        let mut cfg: Self = toml::from_str(text)?;
-        let file: toml::Table = toml::from_str(text)?;
-        cfg.keep_unread::<CustomPalette>(&file, &["graphics", "palettes", "palettes"]);
+        let cfg: Self = toml::from_str(text)?;
+        Ok(cfg.with_unread(&toml::from_str(text)?))
+    }
+
+    /// v3.8.3 — a file that is TOML, but where some value is of the wrong kind
+    /// (`scale = "big"`): the settings without those values, and their names. One such
+    /// value used to put every setting back to its default. `None` if it cannot be read
+    /// that way either.
+    fn without_what_does_not_fit(text: &str) -> Option<(Self, Vec<String>)> {
+        /// Drop from `file` what does not fit where it stands, tried in `whole`, which is
+        /// good without it. `at` is the way there.
+        fn drop_bad(
+            file: &mut toml::Table,
+            whole: &toml::Table,
+            at: &mut Vec<String>,
+            bad: &mut Vec<String>,
+        ) {
+            let fits = |at: &[String], key: &str, value: &toml::Value| {
+                let mut tried = whole.clone();
+                let mut table = &mut tried;
+                for step in at {
+                    let next = table
+                        .entry(step.clone())
+                        .or_insert_with(|| toml::Table::new().into());
+                    let Some(next) = next.as_table_mut() else {
+                        return false;
+                    };
+                    table = next;
+                }
+                table.insert(key.into(), value.clone());
+                tried.try_into::<Config>().is_ok()
+            };
+            file.retain(|key, value| {
+                if fits(at, key, value) {
+                    return true;
+                }
+                if let Some(table) = value.as_table_mut() {
+                    at.push(key.into());
+                    drop_bad(table, whole, at, bad);
+                    at.pop();
+                    if fits(at, key, value) {
+                        return true;
+                    }
+                }
+                let mut name = at.join(".");
+                if !name.is_empty() {
+                    name.push('.');
+                }
+                bad.push(name + key);
+                false
+            });
+        }
+        let mut file: toml::Table = toml::from_str(text).ok()?;
+        let whole = toml::Table::try_from(Self::default()).ok()?;
+        let mut bad = Vec::new();
+        drop_bad(&mut file, &whole, &mut Vec::new(), &mut bad);
+        let cfg: Self = file.clone().try_into().ok()?;
+        Some((cfg.with_unread(&file), bad))
+    }
+
+    /// With the entries of the open tables in `file` that could not be read set aside.
+    fn with_unread(self, file: &toml::Table) -> Self {
+        let mut cfg = self;
+        cfg.keep_unread::<CustomPalette>(file, &["graphics", "palettes", "palettes"]);
         cfg.keep_unread::<crate::shader_pass::ShaderStackConfig>(
-            &file,
+            file,
             &["graphics", "shader_presets", "presets"],
         );
-        cfg.keep_unread::<RememberedLatency>(&file, &["input", "latency_reports"]);
-        Ok(cfg)
+        cfg.keep_unread::<RememberedLatency>(file, &["input", "latency_reports"]);
+        cfg
     }
 
     /// Set aside the entries of `file`'s `table` that are no `T`.
@@ -5611,6 +5685,53 @@ start = "Start"
         }
         // `AppTheme::all()` covers every variant exactly once.
         assert_eq!(AppTheme::all().len(), 5);
+    }
+
+    /// v3.8.3 — a value of the wrong kind costs that setting alone, and a copy of the
+    /// file is kept, for the next save writes it without the value.
+    #[test]
+    fn a_value_that_does_not_fit_costs_only_itself() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut mine = Config::default();
+        mine.audio.latency_ms = 77;
+        mine.input.player1.a = "KeyQ".into();
+        mine.netplay.last_join_address = "1.2.3.4:7000".into();
+        let mut file = toml::Table::try_from(&mine).unwrap();
+        let set = |file: &mut toml::Table, table: &str, key: &str, value: toml::Value| {
+            file[table]
+                .as_table_mut()
+                .unwrap()
+                .insert(key.into(), value);
+        };
+        set(&mut file, "netplay", "host_port", "seven".into());
+        set(&mut file, "input", "turbo_period", (-3).into());
+        file["input"]["player1"]["b"] = 5.into();
+        file.insert("ui".into(), "none".into());
+        let text = toml::to_string(&file).unwrap();
+        fs::write(&path, &text).unwrap();
+        let cfg = Config::load_or_default_at(&path);
+        assert_eq!(cfg.audio.latency_ms, 77);
+        assert_eq!(cfg.input.player1.a, "KeyQ");
+        assert_eq!(cfg.netplay.last_join_address, "1.2.3.4:7000");
+        let default = Config::default();
+        assert_eq!(cfg.input.player1.b, default.input.player1.b);
+        assert_eq!(cfg.input.turbo_period, default.input.turbo_period);
+        assert_eq!(cfg.netplay.host_port, default.netplay.host_port);
+        let bad = Config::without_what_does_not_fit(&text).unwrap().1;
+        assert_eq!(
+            bad,
+            [
+                "input.player1.b",
+                "input.turbo_period",
+                "netplay.host_port",
+                "ui"
+            ]
+        );
+        let copy = fs::read(tmp.path().join("config.toml.corrupt.bak")).unwrap();
+        assert_eq!(copy, text.as_bytes());
+        // What is no TOML at all has nothing to keep.
+        assert!(Config::without_what_does_not_fit("[ui\n").is_none());
     }
 
     /// The copy holds what the file held, the `RetroAchievements` token included: it is

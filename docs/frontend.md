@@ -111,7 +111,9 @@ or after Close ROM) calls `resolve_pacing` itself, after the install has set
 startup path's `resolve_pacing` lives in `finish_start_nes`, which a bare launch
 never reaches, so before this the first game kept the constructor's
 `Wallclock` placeholder whatever `[graphics] pacing_mode` said. A reload over a
-running game keeps its regime, as before. The game-database overlay directory
+running game keeps its regime unless the new game runs at another rate, and is resolved
+anew then (v3.8.3): a PAL game loaded after an NTSC one on a 60 Hz display kept one frame
+per refresh, a fifth too fast. The game-database overlay directory
 is configured on both constructor paths, so a menu-loaded ROM sees the same
 overlay a command-line ROM would. The window title is plain `RustyNES` with no
 ROM (also after Close ROM) and `RustyNES - <game>` with one.
@@ -1205,6 +1207,15 @@ ring. `produce_dual_frame` routes `rewind_held` and the run-ahead depth to
 them; the cabinet still keeps stock timing (no overclock). Real-cabinet boot stays fixture-limited (the circulating
 dumps are the MAME maincpu half only).
 
+**A cabinet is a loaded game to the shell (v3.8.3).** Whoever asks whether there is a
+game asks `EmuCore::is_loaded`, and the menus and the status bar show
+`EmuCore::game_facts`: the main console's, with `cabinet` set. They looked at `nes`, which
+a cabinet leaves empty, so save states, coins and Reset were greyed out or did nothing,
+screenshots said that no ROM was loaded, and a build without the emulation thread never ran
+the cabinet. Reset presses the button of both consoles; a screenshot, to a file or the
+clipboard, is both screens in the chosen layout. What works on one console only stays
+off, and the F6/F7/F8 keys say so.
+
 **Present-path parity (v2.1.10 "Web Parity").** The **libretro** core
 (`crates/rustynes-libretro`) now presents Vs. `DualSystem` cabinets too: it detects
 them with the same `Emu::from_rom` and composes the two 256×240 framebuffers
@@ -1698,7 +1709,8 @@ FPS counter (I7). The **Keyboard Shortcuts** window reads the live `[input]` /
 `[input.system]` bindings with a Player/device selector (I9). The **Input
 Display** uses a per-group palette (D-pad green / Select-Start yellow / B-A
 Nintendo red) (I5; the two HUDs were later merged into one "Input Display" panel
-in v1.7.0 beta.5 #51). Settings: the
+in v1.7.0 beta.5 #51). Since v3.8.3 the shortcuts window also has the speed keys and the
+microphone, and shows the Power Pad and Family BASIC keys as they are bound. Settings: the
 Shaders "Shader stack" header defaults open, the Input tab auto-saves every
 control in both the Settings window and the standalone window, and the old "Save
 to disk" button is now "Export config..." (I3).
@@ -1972,6 +1984,11 @@ Pausing parks the emu thread (no `EmuFrame` pings), so the shell keeps
 repainting on input via `egui_wants_repaint` and draws a translucent
 centred **PAUSED** overlay. Fullscreen is a native borderless window mode
 (`F11`); the menu item is a read-only mirror that emits `ToggleFullscreen`.
+A key or mouse button that is let go counts wherever the keyboard and the pointer are by
+then (v3.8.3): a window, menu or text field that opened while it was down swallowed the
+release, and the game saw it held until it was pressed again. When the window loses the
+focus everything held on the keyboard and the mouse is let go; a gamepad stays as it is.
+
 Optional **pause-on-focus-loss** (`[ui] pause_on_focus_loss`, default off)
 auto-pauses on a `WindowEvent::Focused(false)` and auto-resumes on regaining
 focus, leaving a manual pause and netplay sessions untouched.
@@ -3232,6 +3249,10 @@ name since takes its place. A cheat file or an FDS disk save that does not load
 is copied to `<name>.corrupt.bak` before anything replaces it. Where that name
 is taken it is `<name>.corrupt.2.bak`, up to `.corrupt.9.bak`: no copy is
 replaced, and the same content is not copied twice (`atomic_write::set_aside`).
+A value of the wrong kind in `config.toml` costs that setting alone (v3.8.3,
+`Config::without_what_does_not_fit`): the log names it, and the file is copied the same
+way, since the next save writes it without the value. Until then it put every setting back
+to its default.
 A copy is readable by its owner only, and copies of `config.toml` that were
 wider are narrowed. Where no copy can be made, nothing replaces it: the cheats
 are not saved, which the Cheats panel says, and the disk game plays on without

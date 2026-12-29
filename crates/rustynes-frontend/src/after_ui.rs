@@ -609,6 +609,12 @@ mod tests {
     /// so when one tries; this says so when nobody has pressed the button.
     #[test]
     fn no_panel_does_its_own_file_work() {
+        // The save-state files are read by `read_slots`, which `App` calls before the pass.
+        let states = include_str!("save_states_ui.rs");
+        assert_eq!(states.matches("save_state::slot_meta(").count(), 1);
+        let app = include_str!("app.rs");
+        let read = app.find("self.save_states_ui.read_slots(").expect("read");
+        assert!(read < app.find("save_states_ui.show(").expect("shown"));
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src.join("ui_shell.rs"), src.join("save_states_ui.rs")];
         for entry in std::fs::read_dir(src.join("debugger")).expect("there") {
@@ -655,6 +661,7 @@ mod tests {
                     "fs::write(",
                     "File::create(",
                     "temp_dir(",
+                    "load_from_slot(",
                     "upsert_user_entry(",
                     "remove_user_entry(",
                     // And what it does elsewhere than in the pass goes through this

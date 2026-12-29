@@ -688,9 +688,10 @@ catalog! {
     ShellPowerPadMiddleRow => "Middle row (5-8)", Some("Fila central (5-8)");
     ShellPowerPadBottomRow => "Bottom row (9-12)", Some("Fila inferior (9-12)");
     ShellNote => "Note", Some("Nota");
-    ShellPowerPadNote => "12-button mat; fixed default keys", Some("Tapete de 12 botones; teclas predeterminadas fijas");
+    ShellPowerPadNote => "12-button mat; change its keys under Input", Some("Tapete de 12 botones; sus teclas se cambian en Entrada");
     ShellLayout => "Layout", Some("Distribución");
     ShellKeyboardMatrix => "Host keyboard maps to the matrix", Some("El teclado del equipo se asigna a la matriz");
+    ShellKeyboardKeys => "Keys in use", Some("Teclas en uso");
     ShellLettersDigits => "Letters / digits", Some("Letras / dígitos");
     ShellAsLabelled => "as labelled on your keyboard", Some("según las etiquetas de tu teclado");
     ShellKeyboardDeviceNote => "Active only with the Family BASIC / Subor keyboard device", Some("Activo solo con el dispositivo de teclado Family BASIC / Subor");
@@ -852,6 +853,8 @@ catalog! {
     MovieNotOpened => "Movie not opened: {0}", Some("No se pudo abrir la película: {0}");
     MovieRefusedNetplay => "Leave netplay before using movies", Some("Sal del juego en red antes de usar películas");
     MovieRefusedNoGame => "Load a game before using movies", Some("Carga un juego antes de usar películas");
+    FdsNotSaved => "The disk could not be saved ({0}); trying again", Some("No se pudo guardar el disco ({0}); se vuelve a intentar");
+    MovieRefusedCabinet => "Not available with a Vs. DualSystem cabinet", Some("No disponible con una cabina Vs. DualSystem");
     MovieRefusedRecording => "Stop the movie recording first", Some("Detén primero la grabación de la película");
     ProjectSaved => "TAStudio project saved: {0}", Some("Proyecto de TAStudio guardado: {0}");
     ProjectNotSaved => "TAStudio project not saved: {0}", Some("No se guardó el proyecto de TAStudio: {0}");

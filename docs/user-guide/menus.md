@@ -189,7 +189,7 @@ window; there is no overlay to toggle first.
 | Item | Notes |
 |------|-------|
 | Documentation… | The in-app manual (native only) |
-| Keyboard Shortcuts | The full default-bindings table |
+| Keyboard Shortcuts | The keys as they are bound now, for the emulator, the pads, the Power Pad, the Family BASIC keyboard and the microphone |
 | About | Version, license, and project link |
 
 ## Status bar

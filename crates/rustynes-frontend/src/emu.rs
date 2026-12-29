@@ -1341,6 +1341,23 @@ impl FdsWrite {
     }
 }
 
+/// What the shell shows of a loaded game ([`EmuCore::game_facts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameFacts {
+    /// A Vs. `DualSystem` cabinet: two consoles, of which these are the main one's.
+    pub cabinet: bool,
+    /// Sides of the disk, 0 for a cartridge.
+    pub disk_sides: usize,
+    /// The one in the drive.
+    pub inserted_disk_side: Option<usize>,
+    /// It takes coins.
+    pub vs_system: bool,
+    /// The cartridge has a barcode reader.
+    pub barcode_reader: bool,
+    /// The region's name.
+    pub region: &'static str,
+}
+
 /// v2.9.9 (NF-17) — the save identity of `nes`: the key of its save-state
 /// slots and its cheat file.
 ///
@@ -1569,6 +1586,57 @@ impl EmuCore {
             f(main);
             f(sub);
         }
+    }
+
+    /// v3.8.3 — whether a game is loaded: a console, or a Vs. `DualSystem` cabinet, which
+    /// is in `dual` and leaves `nes` empty. The shell asked `nes` alone, so with a cabinet
+    /// running its menus said that nothing was loaded, and without the emulation thread
+    /// the cabinet never ran.
+    #[must_use]
+    pub const fn is_loaded(&self) -> bool {
+        self.nes.is_some() || self.dual.is_some()
+    }
+
+    /// v3.8.3 — what the shell's menus and status bar show of the loaded game. `None`
+    /// without one.
+    #[must_use]
+    pub fn game_facts(&self) -> Option<GameFacts> {
+        let cabinet = self.dual.as_deref();
+        let nes = self
+            .nes
+            .as_ref()
+            .or_else(|| cabinet.map(rustynes_core::VsDualSystem::main))?;
+        Some(GameFacts {
+            cabinet: cabinet.is_some(),
+            disk_sides: nes.disk_side_count(),
+            inserted_disk_side: nes.inserted_disk_side(),
+            vs_system: cabinet.is_some() || nes.is_vs_system(),
+            barcode_reader: nes.has_barcode_reader(),
+            region: match nes.region() {
+                rustynes_core::Region::Pal => "PAL",
+                rustynes_core::Region::Dendy => "Dendy",
+                rustynes_core::Region::Ntsc => "NTSC",
+            },
+        })
+    }
+
+    /// v3.8.3 — the picture of the game as RGBA with its width and height: the console's,
+    /// or both screens of a cabinet arranged as `layout` says. `None` without a game.
+    #[must_use]
+    pub fn picture(&self, layout: crate::gfx::DualLayout) -> Option<(Vec<u8>, u32, u32)> {
+        if let Some(nes) = self.nes.as_ref() {
+            let (w, h) = (crate::gfx::NES_W, crate::gfx::NES_H);
+            return Some((nes.framebuffer().to_vec(), w, h));
+        }
+        let dual = self.dual.as_ref()?;
+        let mut both = Vec::new();
+        let (w, h) = crate::gfx::compose_dual_into(
+            &mut both,
+            dual.main_framebuffer(),
+            dual.sub_framebuffer(),
+            layout,
+        );
+        Some((both, w, h))
     }
 
     /// v2.9.7 — the loaded game's identity (the save-state slot key): the
@@ -3495,18 +3563,25 @@ impl EmuCore {
 
     /// v2.9.9 (NF-16) — record the outcome of a write taken by
     /// [`Self::fds_due_write`]: a failure is logged and retried at the next
-    /// check, even though the disk's dirty latch was already cleared.
+    /// check, even though the disk's dirty latch was already cleared. v3.8.3: the first
+    /// failure of a run has a message for the status bar, as
+    /// [`Self::battery_written`] has.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn fds_written(&mut self, write: &FdsWrite, result: &std::io::Result<()>) {
-        if let Err(e) = result {
-            eprintln!(
-                "rustynes: FDS disk save failed {}: {e}",
-                write.path.display()
-            );
-        }
-        if let Some(save) = self.fds_save.as_mut() {
-            save.retry = result.is_err();
-        }
+    pub fn fds_written(
+        &mut self,
+        write: &FdsWrite,
+        result: &std::io::Result<()>,
+    ) -> Option<String> {
+        let failed_before = self
+            .fds_save
+            .as_mut()
+            .is_some_and(|save| std::mem::replace(&mut save.retry, result.is_err()));
+        let e = result.as_ref().err()?;
+        eprintln!(
+            "rustynes: FDS disk save failed {}: {e}",
+            write.path.display()
+        );
+        (!failed_before).then(|| crate::tf!(FdsNotSaved, e))
     }
 
     /// v2.9.9 (NF-16) — write the disk now, under the caller's lock, if it
@@ -3530,7 +3605,7 @@ impl EmuCore {
             return Ok(());
         };
         let result = write.write();
-        self.fds_written(&write, &result);
+        let _told = self.fds_written(&write, &result);
         result
     }
 
@@ -4022,11 +4097,12 @@ impl EmuCore {
     /// written is gone after this: the app asks [`Self::write_save_now`] first.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn detach_battery(&mut self) {
-        let _ = self.flush_battery(true);
+        // (Each has said on stderr what went wrong.)
+        let _told = self.flush_battery(true);
         self.battery = None;
         // v2.9.9 (NF-16) — the outgoing FDS disk's final write. The periodic
         // check is throttled, so up to a second of writes can be pending.
-        let _ = self.flush_fds_now(true);
+        let _told = self.flush_fds_now(true);
         self.fds_save = None;
     }
 
@@ -5556,6 +5632,31 @@ pub(crate) mod tests {
             assert_eq!(nes.cpu_overclock(), 1);
             assert!(!nes.sprite_limit_disabled());
         }
+    }
+
+    /// v3.8.3 (S5.4) — a cabinet is a loaded game to whoever asks, with the facts of its
+    /// main console and a picture of both screens.
+    #[test]
+    fn a_dual_cabinet_is_a_loaded_game() {
+        let rom = synth_nrom();
+        let mut core = EmuCore::new();
+        let side = crate::gfx::DualLayout::from_config("side_by_side");
+        assert!(!core.is_loaded() && core.game_facts().is_none() && core.picture(side).is_none());
+        core.set_nes(Nes::from_rom(&rom).unwrap());
+        let facts = core.game_facts().unwrap();
+        assert!(core.is_loaded() && !facts.cabinet && !facts.vs_system);
+        let (one, w, h) = core.picture(side).unwrap();
+        assert_eq!((w, h, one.len()), (256, 240, 256 * 240 * 4));
+        core.set_dual(Box::new(
+            rustynes_core::VsDualSystem::from_rom(&rom).unwrap(),
+        ));
+        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        let facts = core.game_facts().unwrap();
+        assert!(core.is_loaded() && facts.cabinet && facts.vs_system);
+        assert_eq!(facts.region, "NTSC");
+        let (both, w, h) = core.picture(side).unwrap();
+        assert!(w * h >= 2 * 256 * 240, "both screens: {w}x{h}");
+        assert_eq!(both.len(), (w * h * 4) as usize);
     }
 
     /// v2.9.7 (`T-PS-dual-savestate`) — a Vs. `DualSystem` cabinet saves and

@@ -375,7 +375,10 @@ Before each save the previous file is kept as `config.toml.bak` (see
 
 A saved palette, shader preset or latency measurement with a mistake in it, or
 without a value it needs, is not used, and its values stay in the file; the
-status bar says how many there are, and the log names each one. A file that
+status bar says how many there are, and the log names each one. Any other setting whose
+value is of the wrong kind (text where a number belongs) starts from its default, and the
+rest are used as they are; the log names it, and the file is kept as described next, since
+the next change you make saves it without that value. A file that
 cannot be read at all is kept as `config.toml.corrupt.bak` (`.corrupt.2.bak` to
 `.corrupt.9.bak` for later ones), and the settings start from their defaults. If
 no copy can be made, the file is left alone and settings are not saved.

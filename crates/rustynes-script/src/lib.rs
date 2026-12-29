@@ -366,6 +366,15 @@ impl ScriptEngine {
         self.inner.drain_draws()
     }
 
+    /// v3.8.3 — whether the script has painted the console's framebuffer
+    /// (`emu:setScreenBuffer`) since the last call. A host that shows a copy it took
+    /// before the script ran has to take another. Always `false` on the piccolo
+    /// backend, which has no such function.
+    #[must_use]
+    pub fn take_screen_painted(&self) -> bool {
+        self.inner.take_screen_painted()
+    }
+
     /// `true` if any `onExec` callback is registered — the host should enable
     /// [`rustynes_core::Nes::set_exec_logging`]. Always `false` on the piccolo
     /// backend (per-access callbacks are native-only; ADR 0012).
@@ -2447,6 +2456,7 @@ mod tests {
         assert_eq!(log[0], format!("len={}", 256 * 240));
         assert!(log[1].starts_with("px="));
         assert_eq!(log[2], "oob=nil");
+        assert!(eng.take_screen_painted() && !eng.take_screen_painted());
         // The paint landed: top-left pixel is now opaque red.
         assert_eq!(&nes.framebuffer()[0..4], &[0xFF, 0x00, 0x00, 0xFF]);
 
@@ -2460,6 +2470,10 @@ mod tests {
             &nes.framebuffer()[0..4],
             before.as_slice(),
             "setScreenBuffer must be a no-op when locked"
+        );
+        assert!(
+            !eng.take_screen_painted(),
+            "and says that nothing was painted"
         );
     }
 

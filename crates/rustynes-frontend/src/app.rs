@@ -1234,6 +1234,9 @@ pub struct App {
     /// egui pass and refreshed on each pump.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     script_draws: Vec<rustynes_script::DrawCmd>,
+    /// v3.8.3 — what the script painted with `emu:setScreenBuffer` in this redraw's
+    /// pump: shown in place of the frame, which was copied before the script ran.
+    script_screen: Option<Vec<u8>>,
     /// The `TasEditor` revision (or `None` for no editor) the last pushed
     /// `TasSnapshot` was built from. Lets `pump_scripts` skip the per-frame
     /// rebuild-and-clone of the whole editor when its state is unchanged — an
@@ -1748,6 +1751,7 @@ impl App {
             script: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_draws: Vec::new(),
+            script_screen: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
@@ -1926,6 +1930,7 @@ impl App {
             script: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_draws: Vec::new(),
+            script_screen: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
@@ -2678,6 +2683,8 @@ impl App {
         // pacing regime itself; see below.
         #[cfg(not(target_arch = "wasm32"))]
         let had_console;
+        #[cfg(not(target_arch = "wasm32"))]
+        let rate_changed;
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         let hardcore_began;
         {
@@ -2687,7 +2694,7 @@ impl App {
             let emu = &mut *guard;
             #[cfg(not(target_arch = "wasm32"))]
             {
-                had_console = emu.nes.is_some() || emu.dual.is_some();
+                had_console = emu.is_loaded();
             }
             // v2.7.3 (FE-01) — the outgoing cartridge's final battery write,
             // before its `Nes` is replaced.
@@ -2698,6 +2705,10 @@ impl App {
             {
                 let dir = data_dir.as_deref().filter(|_| !fds_keep);
                 emu.bind_fds_save(fds_key, dir);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                rate_changed = emu.frame_duration != nes.frame_duration();
             }
             emu.frame_duration = nes.frame_duration();
             emu.next_frame_time = Some(Instant::now() + emu.frame_duration);
@@ -2788,10 +2799,12 @@ impl App {
         // `frame_duration` from the new console (the rate `resolve_pacing`
         // matches against the refresh), and BEFORE `set_has_rom(true)` below
         // lets the emulation thread produce (`resolve_pacing` publishes the
-        // regime to it). A reload over a running game keeps its regime, as
-        // before.
+        // regime to it). A reload over a running game keeps its regime, unless
+        // the game runs at another rate (v3.8.3): a PAL game loaded after an
+        // NTSC one on a 60 Hz display kept one frame per refresh, a fifth too
+        // fast, and the other way round it kept the wall clock.
         #[cfg(not(target_arch = "wasm32"))]
-        if !had_console {
+        if !had_console || rate_changed {
             self.resolve_pacing();
         }
         // v2.8.0 Phase 5 increment 3 — a reload keeps the pacing regime but
@@ -3555,18 +3568,21 @@ impl App {
     /// the battery is -- `write_atomic` fsyncs, and this used to run after
     /// every produced frame with the emulation thread waiting on the lock.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_fds_save(&self, force: bool) {
+    fn flush_fds_save(&mut self, force: bool) {
         let Some(write) = self.emu.lock().fds_due_write(force) else {
             return;
         };
         let result = write.write();
-        self.emu.lock().fds_written(&write, &result);
+        let notice = self.emu.lock().fds_written(&write, &result);
+        if let Some(notice) = notice {
+            self.ui.set_status(StatusMessage::error(notice));
+        }
     }
 
     /// Cycle the inserted FDS disk side: ejected -> side 0 -> side 1 -> ... ->
     /// wrap back to ejected. A no-op for non-FDS games. Flushes any pending
     /// writes to the `.fds.sav` (native) before swapping so they aren't lost.
-    fn cycle_disk_side(&self) {
+    fn cycle_disk_side(&mut self) {
         let next = self.emu.lock().next_disk_side();
         if let Some(next) = next {
             self.set_disk_side(next);
@@ -3674,7 +3690,11 @@ impl App {
     /// Since v3.5.0 a movie records the swap and the history timeline keeps
     /// it (`EmuCore::swap_disk`; it cleared the timeline under
     /// `T-HISTORY-DISK-SWAP`, v3.3.0 to v3.4.x).
-    fn set_disk_side(&self, side: Option<usize>) {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(clippy::needless_pass_by_ref_mut) // the desktop's half needs it
+    )]
+    fn set_disk_side(&mut self, side: Option<usize>) {
         // Flush before swapping so an in-progress write isn't lost across the
         // eject. Native-only (the wasm build has no `.fds.sav` filesystem).
         #[cfg(not(target_arch = "wasm32"))]
@@ -3799,6 +3819,14 @@ impl App {
         });
     }
 
+    /// The game's picture as it is now ([`crate::emu::EmuCore::picture`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn game_picture(&self) -> Option<(Vec<u8>, u32, u32)> {
+        let layout = &self.config.graphics.dual_screen_layout;
+        let layout = crate::gfx::DualLayout::from_config(layout);
+        self.emu.lock().picture(layout)
+    }
+
     /// v1.0.0 — capture the current framebuffer to a PNG under
     /// `<data_dir>/screenshots/<rom>-<utc>.png` and toast the path. Native-only
     /// (the wasm build has no filesystem; the menu item is gated out there).
@@ -3806,11 +3834,7 @@ impl App {
     fn take_screenshot(&mut self) {
         // Copy the framebuffer under a brief lock; the encode + write run with
         // the guard dropped.
-        let frame = {
-            let guard = self.emu.lock();
-            guard.nes.as_ref().map(|nes| nes.framebuffer().to_vec())
-        };
-        let Some(frame) = frame else {
+        let Some((frame, width, height)) = self.game_picture() else {
             self.ui
                 .set_status(StatusMessage::info("Screenshot: no ROM loaded"));
             return;
@@ -3837,7 +3861,7 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let path = shots.join(format!("{stem}-{secs}.png"));
-        match encode_png_rgba(&frame, NES_W, NES_H) {
+        match encode_png_rgba(&frame, width, height) {
             Ok(png) => match crate::atomic_write::write_atomic(&path, &png) {
                 Ok(()) => {
                     eprintln!("rustynes: screenshot -> {}", path.display());
@@ -3861,7 +3885,7 @@ impl App {
     }
 
     /// v1.0.0 — copy the current framebuffer to the system clipboard as a raw
-    /// RGBA8 image (256x240, the NES native resolution), in addition to the
+    /// RGBA8 image (the NES's native 256x240, or a cabinet's two), in addition to the
     /// save-to-PNG path. Native-only (the wasm build has no `arboard` / system
     /// clipboard for images; the menu item is gated out there). Reuses the same
     /// brief-lock framebuffer grab as [`Self::take_screenshot`]. The `arboard`
@@ -3870,30 +3894,16 @@ impl App {
     fn screenshot_to_clipboard(&mut self) {
         // Copy the framebuffer under a brief lock; the clipboard set runs with
         // the guard dropped.
-        let frame = {
-            let guard = self.emu.lock();
-            guard.nes.as_ref().map(|nes| nes.framebuffer().to_vec())
-        };
-        let Some(frame) = frame else {
+        let Some((frame, width, height)) = self.game_picture() else {
             self.ui
                 .set_status(StatusMessage::info("Clipboard: no ROM loaded"));
             return;
         };
-        // `arboard` wants the bytes as `Cow<[u8]>`; the framebuffer is already
-        // tightly-packed RGBA8 (256 * 240 * 4 = NES_W * NES_H * 4).
-        let expected = NES_W as usize * NES_H as usize * 4;
-        if frame.len() != expected {
-            eprintln!(
-                "rustynes: clipboard screenshot: unexpected framebuffer size {} (want {expected})",
-                frame.len()
-            );
-            self.ui
-                .set_status(StatusMessage::info("Clipboard failed (bad frame)"));
-            return;
-        }
+        // `arboard` wants the bytes as `Cow<[u8]>`; the picture is already
+        // tightly-packed RGBA8.
         let image = arboard::ImageData {
-            width: NES_W as usize,
-            height: NES_H as usize,
+            width: width as usize,
+            height: height as usize,
             bytes: std::borrow::Cow::Owned(frame),
         };
         // v1.5.0 I1 — use the PERSISTENT clipboard handle (lazily created). On
@@ -4250,7 +4260,9 @@ impl App {
             crate::t!(MovieRefusedNetplay)
         } else {
             let emu = self.emu.lock();
-            if emu.nes.is_none() {
+            if emu.dual.is_some() {
+                crate::t!(MovieRefusedCabinet)
+            } else if emu.nes.is_none() {
                 crate::t!(MovieRefusedNoGame)
             // (A race has its own answer: `EmuCore::session_refusal`.)
             } else if over_recording && emu.movie.is_recording() && !emu.race.is_active() {
@@ -5795,6 +5807,63 @@ impl App {
         }
     }
 
+    /// A key for the game: the pads, the devices, and the system keys, of which the
+    /// action is returned.
+    fn game_key(
+        &mut self,
+        key: winit::keyboard::PhysicalKey,
+        state: winit::event::ElementState,
+    ) -> Option<SysAction> {
+        // v1.2.0 Workstream D — Family BASIC keyboard matrix: map the
+        // host key to a matrix index and set/clear the row bit. Tracked
+        // unconditionally (cheap); consumed only when a Family BASIC
+        // keyboard is the active device. Native-only.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let winit::keyboard::PhysicalKey::Code(code) = key {
+            // v3.5.0 (`FE-07`): the live, rebindable layout.
+            let pressed = state == winit::event::ElementState::Pressed;
+            for idx in self.input.family_keyboard_positions(code) {
+                let (row, bit) = (idx / 8, 1u8 << (idx % 8));
+                if pressed {
+                    self.family_keyboard[row] |= bit;
+                } else {
+                    self.family_keyboard[row] &= !bit;
+                }
+            }
+        }
+        let action = self.input.handle_key(key, state);
+        self.input_changed();
+        action
+    }
+
+    /// What is held has changed: the game sees it with its next frame.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(clippy::needless_pass_by_ref_mut) // the desktop's half needs it
+    )]
+    fn input_changed(&mut self) {
+        // v2.8.0 Phase 5 increment 3 — when the emu thread drives, publish
+        // the new input into its SharedInput immediately so a key press
+        // doesn't wait a full frame for the next `EmuFrame` republish; the
+        // direct latch is the synchronous-path write.
+        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+        self.publish_shared_input();
+        self.latch_input();
+    }
+
+    /// v3.8.3 — the window has lost the keyboard and the mouse, and will not hear of what
+    /// is let go from here on. A gamepad is not the window's, and stays as it is.
+    fn let_go_of_everything(&mut self) {
+        self.input.release_keys();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.mouse_pressed = false;
+            self.mouse_right_pressed = false;
+            self.family_keyboard = [0; 9];
+        }
+        self.input_changed();
+    }
+
     /// v3.8.3 — the settings of the console itself that were changed while netplay ran it.
     /// They are part of what the peers agreed on, so a change on one side parted them. They
     /// wait until the session is over.
@@ -7040,6 +7109,12 @@ impl App {
         {
             let mut guard = self.emu.lock();
             guard.leave_split_frame();
+            // v3.8.3 — a cabinet's Reset button is on both of its consoles.
+            if let Some(dual) = guard.dual.as_mut() {
+                for console in <[&mut Nes; 2]>::from(dual.split_mut()) {
+                    console.reset();
+                }
+            }
             if let Some(nes) = guard.nes.as_mut() {
                 nes.reset();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
@@ -7695,6 +7770,9 @@ impl App {
             if let Err(e) = engine.on_frame(nes) {
                 err = Some(e.to_string());
             }
+            self.script_screen = engine
+                .take_screen_painted()
+                .then(|| nes.framebuffer().to_vec());
             // v2.1.10 (B9) — sample the sprite-0 hit verdict for the `spriteZeroHit`
             // event only when a script armed it (no cost otherwise). PPUSTATUS
             // bit 6 (`0x40`) is the sprite-0 hit flag; it is set once the hit
@@ -8172,6 +8250,7 @@ impl App {
                     self.script_host = None;
                 }
                 self.script_draws.clear();
+                self.script_screen = None;
                 if let Some(dbg) = self.debugger.as_mut() {
                     let p = dbg.script_panel();
                     p.set_unloaded();
@@ -8202,6 +8281,7 @@ impl App {
         self.tas_snapshot_revision = None;
         self.script_no = self.script_no.wrapping_add(1);
         self.script_draws.clear();
+        self.script_screen = None;
         let src = match crate::bounded_read::read_to_string(path) {
             Ok(s) => s,
             Err(e) => {
@@ -10015,10 +10095,10 @@ impl App {
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         let no_rom = match self.emu_thread.as_ref() {
             Some(thread) => !thread.control().has_rom(),
-            None => self.emu.lock().nes.is_none(),
+            None => !self.emu.lock().is_loaded(),
         };
         #[cfg(not(all(not(target_arch = "wasm32"), feature = "emu-thread")))]
-        let no_rom = self.emu.lock().nes.is_none();
+        let no_rom = !self.emu.lock().is_loaded();
         if no_rom {
             #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
             self.poll_ra_login();
@@ -10979,7 +11059,7 @@ impl App {
         if self.active_pacing != ActivePacing::Display
             || self.netplay.is_active()
             || self.ui.paused
-            || self.emu.lock_timed(lock_wait).nes.is_none()
+            || !self.emu.lock_timed(lock_wait).is_loaded()
         {
             return;
         }
@@ -11446,7 +11526,7 @@ impl App {
             .browser_netplay
             .as_ref()
             .is_some_and(crate::wasm_netplay::BrowserNetplay::is_active);
-        if self.emu.lock().nes.is_some() && (!self.ui.paused || netplay_active) {
+        if self.emu.lock().is_loaded() && (!self.ui.paused || netplay_active) {
             // Latch the browser-sourced input just before producing.
             self.latch_input();
             let now = Instant::now();
@@ -12774,6 +12854,8 @@ impl ApplicationHandler<AppEvent> for App {
                     .debugger
                     .as_ref()
                     .is_some_and(DebuggerOverlay::wants_egui_input);
+                // v3.8.3 — a release counts wherever the pointer is by then.
+                let egui_pointer = egui_pointer && state == winit::event::ElementState::Pressed;
                 if button == winit::event::MouseButton::Left && !egui_pointer {
                     self.mouse_pressed = state == winit::event::ElementState::Pressed;
                     // v2.3.6 workstream 0, defect 2 — clicking the game view pins
@@ -12839,6 +12921,15 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = path;
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                // v3.8.3 — a key let go is let go, whatever has the keyboard by then. A
+                // window that opened while it was down swallowed the release, and the
+                // button stayed held until the key was pressed again.
+                if event.state == winit::event::ElementState::Released {
+                    if let Some(action) = self.game_key(event.physical_key, event.state) {
+                        self.dispatch_sys_action(action, event_loop);
+                    }
+                    return;
+                }
                 // If the debugger is capturing a key for rebinding, route
                 // every key press there and skip emulator input.
                 let dbg_capturing = self
@@ -12913,38 +13004,16 @@ impl ApplicationHandler<AppEvent> for App {
                     self.publish_shared_input();
                     return;
                 }
-                // v1.2.0 Workstream D — Family BASIC keyboard matrix: map the
-                // host key to a matrix index and set/clear the row bit. Tracked
-                // unconditionally (cheap); consumed only when a Family BASIC
-                // keyboard is the active device. Native-only.
-                #[cfg(not(target_arch = "wasm32"))]
-                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key {
-                    // v3.5.0 (`FE-07`): the live, rebindable layout.
-                    let pressed = event.state == winit::event::ElementState::Pressed;
-                    for idx in self.input.family_keyboard_positions(code) {
-                        let (row, bit) = (idx / 8, 1u8 << (idx % 8));
-                        if pressed {
-                            self.family_keyboard[row] |= bit;
-                        } else {
-                            self.family_keyboard[row] &= !bit;
-                        }
-                    }
-                }
-                let action = self.input.handle_key(event.physical_key, event.state);
-                if let Some(act) = action {
-                    self.dispatch_sys_action(act, event_loop);
-                }
                 // BUG-6 — reaching here means this key was NOT claimed by egui as
                 // text input, so the NES controller may latch it.
-                // v2.8.0 Phase 5 increment 3 — when the emu thread drives, publish
-                // the new input into its SharedInput immediately so a key press
-                // doesn't wait a full frame for the next `EmuFrame` republish; the
-                // direct latch is the synchronous-path write.
-                #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                self.publish_shared_input();
-                self.latch_input();
+                if let Some(act) = self.game_key(event.physical_key, event.state) {
+                    self.dispatch_sys_action(act, event_loop);
+                }
             }
             WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.let_go_of_everything();
+                }
                 // Pause-on-focus-loss (opt-in): auto-pause when the window
                 // loses focus and auto-resume when it regains focus. Never
                 // fights a manual user pause (only auto-resume what auto-pause
@@ -13179,66 +13248,26 @@ impl ApplicationHandler<AppEvent> for App {
                 // labels). Capture them under a brief lock BEFORE the egui pass
                 // so the build closure never re-locks. The owned `String`s live
                 // in locals that outlive `shell_frame` (which borrows them).
-                let (
-                    rom_loaded,
-                    fps,
-                    disk_sides,
-                    inserted_disk_side,
-                    vs_system,
-                    // v3.2.0 — a Datach cart (shows "Scan Barcode...").
-                    barcode_reader,
-                    mapper_label,
-                    region_label,
-                    movie_recording,
-                    movie_playing,
-                    // v1.7.0 H4 — running lag-frame tally (independent of `nes`).
-                    lag_frames,
-                ) = {
-                    let mut emu = self.emu.lock();
-                    let f = emu.current_fps();
-                    let rec = emu.movie.is_recording();
-                    let play = emu.movie.is_playing();
-                    let lag = emu.lag_frames();
-                    // v2.3.3 F3 — read the name cached at ROM load rather than
-                    // rebuilding it from `mapper_info()` here. See `EmuCore::mapper_name`.
-                    let mapper_name = emu.mapper_name.clone();
-                    emu.nes.as_mut().map_or_else(
-                        || {
-                            (
-                                false,
-                                f,
-                                0usize,
-                                None,
-                                false,
-                                false,
-                                String::new(),
-                                String::new(),
-                                rec,
-                                play,
-                                lag,
-                            )
-                        },
-                        |nes| {
-                            let region = match nes.region() {
-                                rustynes_core::Region::Pal => "PAL",
-                                rustynes_core::Region::Dendy => "Dendy",
-                                rustynes_core::Region::Ntsc => "NTSC",
-                            };
-                            (
-                                true,
-                                f,
-                                nes.disk_side_count(),
-                                nes.inserted_disk_side(),
-                                nes.is_vs_system(),
-                                nes.has_barcode_reader(),
-                                mapper_name,
-                                region.to_string(),
-                                rec,
-                                play,
-                                lag,
-                            )
-                        },
+                let (facts, fps, mapper_name, movie_recording, movie_playing, lag_frames) = {
+                    let emu = self.emu.lock();
+                    (
+                        emu.game_facts(),
+                        emu.current_fps(),
+                        // v2.3.3 F3 — read the name cached at ROM load rather than
+                        // rebuilding it from `mapper_info()` here. See
+                        // `EmuCore::mapper_name`.
+                        emu.mapper_name.clone(),
+                        emu.movie.is_recording(),
+                        emu.movie.is_playing(),
+                        // v1.7.0 H4 — running lag-frame tally (independent of `nes`).
+                        emu.lag_frames(),
                     )
+                };
+                let rom_loaded = facts.is_some();
+                let mapper_label = if rom_loaded {
+                    mapper_name
+                } else {
+                    String::new()
                 };
                 let netplay_active = self.netplay_is_active();
                 if let Some(debugger) = self.debugger.as_mut() {
@@ -13258,18 +13287,20 @@ impl ApplicationHandler<AppEvent> for App {
                 let shell_frame = crate::ui_shell::ShellFrame {
                     rom_label: &self.rom_label,
                     rom_loaded,
+                    cabinet: facts.is_some_and(|f| f.cabinet),
                     fps,
                     netplay_active,
-                    disk_sides,
-                    inserted_disk_side,
+                    disk_sides: facts.map_or(0, |f| f.disk_sides),
+                    inserted_disk_side: facts.and_then(|f| f.inserted_disk_side),
                     disk_side_names: &bundle_side_names,
                     bundle_slots: &bundle_slots,
                     bundle_slot,
-                    vs_system,
-                    barcode_reader,
+                    vs_system: facts.is_some_and(|f| f.vs_system),
+                    // v3.2.0 — a Datach cart (shows "Scan Barcode...").
+                    barcode_reader: facts.is_some_and(|f| f.barcode_reader),
                     tape,
                     mapper_label: &mapper_label,
-                    region_label: &region_label,
+                    region_label: facts.map_or("", |f| f.region),
                     run_ahead,
                     speed: self.speed,
                     paused: self.ui.paused,
@@ -13346,13 +13377,16 @@ impl ApplicationHandler<AppEvent> for App {
                 let ss_slot = self.active_save_slot;
                 #[cfg(not(target_arch = "wasm32"))]
                 let race_osd = self.race_ui.osd.clone();
+                // v3.8.3 — read here: not in the interface pass, nor under the core's lock.
+                #[cfg(not(target_arch = "wasm32"))]
+                self.save_states_ui.read_slots(ss_dir.as_deref(), ss_sha);
                 // v1.4.0 E2 — the wasm Save-States grid needs only the active
                 // slot + a rom-loaded flag (its slot data is held in the
                 // `wasm_save_states` thread-local, populated by the async scan).
                 #[cfg(target_arch = "wasm32")]
                 let ss_slot_wasm = self.active_save_slot;
                 #[cfg(target_arch = "wasm32")]
-                let ss_rom_loaded_wasm = self.emu.lock().nes.is_some();
+                let ss_rom_loaded_wasm = self.emu.lock().is_loaded();
                 // v1.0.0 — render-branch selection: take the LOCKED branch (which
                 // passes a live `&mut Nes` to the egui pass) when EITHER the deep
                 // overlay is visible OR a tool panel that reads `nes` (Cheats) is
@@ -13594,6 +13628,12 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let virtual_pad = &mut self.virtual_pad;
                     let index_arg = want_index.then_some(self.present_index_staging.as_slice());
+                    // v3.8.3 — what a script painted takes the frame's place, an HD
+                    // pack's as well.
+                    let painted = self.script_screen.as_deref();
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_dims = hd_dims.filter(|_| painted.is_none());
+                    let shown = painted.unwrap_or(&self.present_staging);
                     let video_phase = self.present_phase;
                     // ---- PHASE 1 — build the egui UI under a SCOPED emulator lock ----
                     // `run_shell_ui` is the only phase that needs `&mut Nes`, so the
@@ -13618,13 +13658,7 @@ impl ApplicationHandler<AppEvent> for App {
                         };
                         #[cfg(not(target_arch = "wasm32"))]
                         let extra = |ctx: &egui::Context, _cfg: &mut crate::config::Config| {
-                            save_states_ui.show(
-                                ctx,
-                                ss_dir.as_deref(),
-                                ss_sha,
-                                ss_slot,
-                                rom_loaded,
-                            );
+                            save_states_ui.show(ctx, ss_slot, rom_loaded);
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
@@ -13767,20 +13801,11 @@ impl ApplicationHandler<AppEvent> for App {
                             h,
                             overlay,
                         ),
-                        _ => gfx.render_with_overlay(
-                            &self.present_staging,
-                            index_arg,
-                            video_phase,
-                            overlay,
-                        ),
+                        _ => gfx.render_with_overlay(shown, index_arg, video_phase, overlay),
                     };
                     #[cfg(not(all(feature = "hd-pack", not(target_arch = "wasm32"))))]
-                    let render_result = gfx.render_with_overlay(
-                        &self.present_staging,
-                        index_arg,
-                        video_phase,
-                        overlay,
-                    );
+                    let render_result =
+                        gfx.render_with_overlay(shown, index_arg, video_phase, overlay);
                     debugger.free_shell_textures(texture_frees);
                     render_result
                 } else {
@@ -13990,6 +14015,12 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let virtual_pad = &mut self.virtual_pad;
                     let index_arg = want_index.then_some(self.present_index_staging.as_slice());
+                    // v3.8.3 — what a script painted takes the frame's place, an HD
+                    // pack's as well.
+                    let painted = self.script_screen.as_deref();
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_dims = hd_dims.filter(|_| painted.is_none());
+                    let shown = painted.unwrap_or(&self.present_staging);
                     let video_phase = self.present_phase;
                     let overlay = |device: &wgpu::Device,
                                    queue: &wgpu::Queue,
@@ -14014,13 +14045,7 @@ impl ApplicationHandler<AppEvent> for App {
                         };
                         #[cfg(not(target_arch = "wasm32"))]
                         let extra = |ctx: &egui::Context, _cfg: &mut crate::config::Config| {
-                            save_states_ui.show(
-                                ctx,
-                                ss_dir.as_deref(),
-                                ss_sha,
-                                ss_slot,
-                                rom_loaded,
-                            );
+                            save_states_ui.show(ctx, ss_slot, rom_loaded);
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
@@ -14109,24 +14134,14 @@ impl ApplicationHandler<AppEvent> for App {
                                 h,
                                 overlay,
                             ),
-                            _ => gfx.render_with_overlay(
-                                &self.present_staging,
-                                index_arg,
-                                video_phase,
-                                overlay,
-                            ),
+                            _ => gfx.render_with_overlay(shown, index_arg, video_phase, overlay),
                         }
                     };
                     #[cfg(all(not(feature = "hd-pack"), not(target_arch = "wasm32")))]
                     let render_result = if let Some((dw, dh)) = dual_present_dims {
                         gfx.render_dual(&self.present_dual, dw, dh, overlay)
                     } else {
-                        gfx.render_with_overlay(
-                            &self.present_staging,
-                            index_arg,
-                            video_phase,
-                            overlay,
-                        )
+                        gfx.render_with_overlay(shown, index_arg, video_phase, overlay)
                     };
                     // v2.9.7 "Tandem" — the browser presents a Vs. `DualSystem`
                     // cabinet through the same two-screen blit as the desktop.
@@ -14134,12 +14149,7 @@ impl ApplicationHandler<AppEvent> for App {
                     let render_result = if let Some((dw, dh)) = dual_present_dims {
                         gfx.render_dual(&self.present_dual, dw, dh, overlay)
                     } else {
-                        gfx.render_with_overlay(
-                            &self.present_staging,
-                            index_arg,
-                            video_phase,
-                            overlay,
-                        )
+                        gfx.render_with_overlay(shown, index_arg, video_phase, overlay)
                     };
                     // v1.5.0 A4 — write the HD pixel-inspector state (px/py/blend)
                     // + the (possibly closed) open flag back into the debugger now
@@ -14888,12 +14898,16 @@ mod leave_ops;
 #[cfg(not(target_arch = "wasm32"))]
 mod race_ops;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cabinet_tests;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "retroachievements"))]
 mod hardcore_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod leave_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod netplay_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod shell_tests;
 
 #[cfg(test)]
 mod tests {
@@ -17668,9 +17682,15 @@ mod tests {
             .map(|(_, rest)| rest.split_once(" fn ").map_or(rest, |(b, _)| b))
             .expect("handle_movie_branch exists");
         assert!(
-            body.contains("self.netplay.is_active()"),
+            body.trim_start()
+                .starts_with("if self.refuse_movie_action(true) {"),
             "the F8 movie branch starts a recording during netplay"
         );
+        let refuses = prod
+            .split_once("fn refuse_movie_action(&mut self, over_recording: bool) -> bool {")
+            .and_then(|(_, rest)| rest.split_once(" fn "))
+            .expect("refuse_movie_action exists");
+        assert!(refuses.0.contains("self.netplay.is_active()"));
     }
 
     /// v2.9.9 (NF-23) — the per-game overlay's post-construction settings go
