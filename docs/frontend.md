@@ -3605,7 +3605,11 @@ ADR 0045. **v3.1.0 moved it to format 6** (`MOVIE_FORMAT_VERSION` 6, minimum
 option, so a format-5 movie is refused as too old (every one of them was
 recorded under epoch 1 or 2, which v3.1.0 refuses anyway). Unlike the
 extra-scanline overclock, which a recording holds at stock, the CPU
-overclock is recorded as set and replayed with it.
+overclock is recorded as set and replayed with it. Since
+v3.8.3 it says which header format the board came from, whether an EPSM is attached and
+how much of the RAM keeps its contents: one body under two such headers had passed for one
+machine. Bit 7 of its last byte announces them, so older files read as before and say
+nothing about them.
 
 - **Playback applies the options before frame 0** (`Movie::seek_to_start`), so
   the replay does not depend on the player's settings, and the desktop and mobile
@@ -3787,7 +3791,7 @@ compared.
 | `set_mirroring_override` | yes: nametable mapping | option |
 | `add_genie_code` / `remove_genie_code` / `clear_genie_codes` | yes: CPU reads are substituted | option |
 | Region (header, after game-database correction) | yes: clock dividers | checked, not applied |
-| Cartridge header (mapper, submapper, mirroring, RAM, battery, trainer, console type) | yes: the machine built | checked (`BoardDescription`) |
+| Cartridge header (mapper, submapper, mirroring, RAM, battery, trainer, console type, format) | yes: the machine built | checked (`BoardDescription`) |
 | `set_buttons` ports 0-3 | yes: input | the per-frame input stream |
 | `set_expansion_device`, `set_zapper`, `set_paddle`, `set_power_pad`, `set_snes_mouse`, keyboards, Family Trainer, Hyper Shots | yes: input | the per-frame input stream (`ExtraInput::devices`, format 7; v3.5.0) |
 | `set_microphone` | yes: `$4016` bit 2 | the per-frame input stream (`ExtraInput::microphone`, format 7) |

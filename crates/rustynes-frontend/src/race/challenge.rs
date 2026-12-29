@@ -296,7 +296,10 @@ impl Challenge {
             closes_at: of.closes_at,
             machine,
         };
-        (challenge.start_movie(rom) == Ok(start_of(movie))).then_some(challenge)
+        let same = challenge
+            .start_movie(rom)
+            .is_ok_and(|start| same_start(movie, &start));
+        same.then_some(challenge)
     }
 
     /// Parse and validate a challenge file.
@@ -722,16 +725,35 @@ pub fn start_of(movie: &Movie) -> Movie {
     )
 }
 
-/// A short name for a start: equal exactly when two runs start the same.
+/// Whether `movie` starts as `start` does. A movie from before v3.8.3 does not say which
+/// header format its board came from ([`BoardDescription::format`]), and is not taken for
+/// another start by that.
+#[must_use]
+pub fn same_start(movie: &Movie, start: &Movie) -> bool {
+    let mut own = start_of(movie);
+    let mut start = start_of(start);
+    if let (Some(a), Some(b)) = (own.board.as_mut(), start.board.as_mut())
+        && (a.format.is_none() || b.format.is_none())
+    {
+        (a.format, b.format) = (None, None);
+    }
+    own == start
+}
+
+/// A short name for a start: equal when two runs start the same.
 ///
 /// It covers the ROM, the options, the board and the start point, and not the
 /// epoch, which is kept beside it, nor the movie format: times are filed under
 /// this name, so it must stay the same in every later version. An option added
-/// to a later format has to be left out here while it is at its default.
+/// to a later format has to be left out here while it is at its default, and the
+/// header's format, which v3.8.3 added to the board, always is.
 #[must_use]
 pub fn start_key(movie: &Movie) -> String {
     let mut start = start_of(movie);
     start.epoch = 0;
+    if let Some(board) = start.board.as_mut() {
+        board.format = None;
+    }
     let mut bytes = start.serialize();
     // The format version, after the 8-byte magic.
     bytes[8..10].fill(0);
@@ -785,7 +807,7 @@ pub fn verify_run_while(
         .as_deref()
         .ok_or("the challenge has no goal to check")?;
     let start = challenge.start_movie_while(rom, wanted)?;
-    if start_of(movie) != start {
+    if !same_start(movie, &start) {
         if let Some(what) = another_machine(movie, &start) {
             return Err(format!(
                 "the run was made with a copy of this game whose header says something else \
