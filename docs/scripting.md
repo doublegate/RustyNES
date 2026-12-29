@@ -458,18 +458,25 @@ end)
 ### `tastudio` analysis-canvas callbacks (B2)
 
 The event callbacks are observational: they are told what happened. The cell-query
-callbacks are meant to annotate the piano roll, as **pure overlay** that can never
-mutate state. **The desktop does not ask them yet**, so nothing they return is drawn
-(`T-LUA-TAS-CELLS`).
+callbacks annotate the piano roll, as **pure overlay** that can never mutate state; the
+desktop asks them and draws what they return (below the table).
 
 | Call | Effect |
 |---|---|
 | `tastudio:onqueryitembg(fn)` | `fn(frame, column)` returns a `0xRRGGBBAA` cell background, or `nil`. |
 | `tastudio:onqueryitemtext(fn)` | `fn(frame, column)` returns replacement cell text, or `nil`. |
-| `tastudio:onqueryitemicon(fn)` | `fn(frame, column)` returns an icon key, or `nil`. |
-| `tastudio:clearIconCache()` | Ask the host to drop its cached cell icons. |
+| `tastudio:onqueryitemicon(fn)` | `fn(frame, column)` returns an icon's name, or `nil`: `bug`, `branch`, `clock`, `eye`, `gamepad`, `info`, `pause`, `play`, `question`, `save`, `stop`, `trophy`, `x`. Another name shows nothing. |
+| `tastudio:clearIconCache()` | Ask again about every cell in sight. |
 | `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is called when an edit, a merge, a branch load or a project load makes a cached state stale. `firstFrame` is the frame after the edit: from there on, states are run again. Several edits at once are one call, with the earliest. |
 | `tastudio:onbranchload(fn)` | `fn(index)` is called for each branch loaded, by the player or a script, with the number `tastudio:getbranches()` gives it by then. A branch removed before the call is not told. |
+
+The three `onqueryitem` callbacks are asked about the cells the piano roll shows
+(desktop, since v3.8.3; before, nothing asked them). Column 0 is the frame number,
+1 to 8 are player 1's A, B, Select, Start, Up, Down, Left and Right, and 9 to 16
+player 2's while they are shown. A cell is asked about once, and again after an edit
+or a `clearIconCache()`, between two redraws and for at most 700 cells in one; so a
+script whose answer depends on anything else has to call that. An error is shown in
+the script console.
 
 Both are called when the window is next redrawn, also while the game is paused, after the
 script's own callbacks and the `tastudio` commands they queued: a branch a frame callback
@@ -485,7 +492,7 @@ before.)
 |---|---|
 | `emu.getScreenBuffer()` | The 256×240 frame as a flat array (1-based) of `0xRRGGBBAA` pixels. Read-only. |
 | `emu.getPixel(x, y)` | One `0xRRGGBBAA` pixel, or `nil` if out of the 256×240 frame. |
-| `emu:setScreenBuffer(t)` | Paint the **display** framebuffer from such an array (output only — never a register/latch; a later real frame fully repaints). **Gated** like `emu.write`. |
+| `emu:setScreenBuffer(t)` | Paint the **display** framebuffer from such an array (output only — never a register/latch; a later real frame fully repaints). Shown in the redraw it was called in, in place of the frame and of an HD pack's; call it every frame to keep it there (v3.8.3; before, the desktop showed the frame as it was). The composite NTSC filters draw from palette indices and still show the game. **Gated** like `emu.write`. |
 | `emu:getState()` | A structured map: CPU `a`/`x`/`y`/`s`/`p`/`pc` + `frameCount` / `cycle` / `region`. Read-only. |
 | `emu:setState(t)` | Write back the CPU register file from such a map (a partial table leaves the rest untouched). **Gated** like `emu.write`. |
 | `emu.addEventCallback(fn, type)` | Register `fn` for an event. Engine-fired: `startFrame`, `endFrame`, `inputPolled`, `nmi`, `irq`, `stateLoaded`, `stateSaved`. Host-fired *(v2.1.10)*: `reset` (soft-reset / power-cycle), `spriteZeroHit` (`fn(frame)`, once per frame the PPU sprite-0 hit flag was set — sampled non-destructively), `codeBreak` (`fn(pc)`, on a debugger breakpoint). All observational (no live `Nes`). An unknown type errors at load. |

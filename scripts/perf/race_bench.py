@@ -20,8 +20,8 @@ What is compared
     checked out into a folder of its own and gets the same driver
     (``race_bench/race_driver.rs``) and the two lines that call it. The script proves
     that nothing else differs from the commit and refuses the build otherwise. They
-    are built as a release is (``--release``, ``--features full``, the baseline CPU),
-    without the profile-guided step some release archives add, in a folder under
+    are built as a release is (``--release``, ``--features full``, the baseline CPU, and on
+    x86-64 Linux the release's code alignment), without the profile-guided step some release archives add, in a folder under
     ``~/.cache`` (``XDG_CACHE_HOME``): cargo reads the settings of every folder above a
     build, and this checkout has some. The programs are kept under
     ``target/race-bench/`` and used again while nothing that made them has changed.
@@ -108,10 +108,20 @@ KNOWN_SLOW = "b88c195839d6f239885f410eadde5641ea14f643"
 BEHIND = 4
 # What the driver's lines begin with. The program and its libraries print others.
 MARK = "RACE_BENCH "
-# What the program prints, with a reason, when it does not take its settings file.
-NOT_TAKEN = "unusable, using defaults"
+# What the program prints, with a reason, when it does not take its settings file, or not
+# all of it: until v3.8.2 and since.
+NOT_TAKEN = ("unusable, using defaults", "cannot be used as it is")
 # One busy process.
 HOG = ["sha256sum", "/dev/zero"]
+
+
+# How a release is built for each system: the processor, and on x86-64 Linux where the code
+# lies (release.yml; a test compares the two). Without it two builds also differ by where
+# the linker happened to put the same loop.
+FLAGS = {
+    "x86_64-unknown-linux-gnu": "-C target-cpu=x86-64"
+    " -C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5",
+}
 
 
 class Refused(Exception):
@@ -250,8 +260,13 @@ def settings_for(tree: Path) -> str:
                 )
     found = []
     for name in names:
-        text = (home / name).read_text() if os.path.lexists(home / name) else None
-        if text is not None and "include" in tomllib.loads(text):
+        try:
+            text = (home / name).read_text() if os.path.lexists(home / name) else None
+            includes = text is not None and "include" in tomllib.loads(text)
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+            # Not what the error says of a file's text, which may be a secret.
+            raise Refused(f"cannot read {home / name}: {type(e).__name__}") from None
+        if includes:
             raise Refused(f"{home / name} includes other files, which this script does not follow")
         found.append(text and hashlib.sha256(text.encode()).hexdigest())
     return f"cargo settings {found}"
@@ -273,7 +288,7 @@ def build(name: str, sha: str, store: Path, jobs: int) -> Path:
     if host is None:
         raise Refused("rustc does not say what it builds for")
     triple = host.group(1)
-    flags = "-C target-cpu=x86-64" if triple.startswith("x86_64") else "-C target-cpu=generic"
+    flags = FLAGS.get(triple, "-C target-cpu=generic")
     # The compiler by name: a `rustup override` goes before the commit's own choice.
     command = ["cargo", toolchain, "build", "--locked", "--release", "-p", "rustynes-frontend"]
     command += ["--features", "full", "--target", triple]
@@ -668,7 +683,8 @@ def follow(program: Path, sha: str, home: Path, hogs: int, user: dict) -> dict:
                 if "commit" in event:
                     if event["commit"] != sha:
                         raise Refused(f"the program is {event['commit']}, not {sha}")
-                    if NOT_TAKEN in (home / "err").read_text(errors="replace"):
+                    err = (home / "err").read_text(errors="replace")
+                    if any(words in err for words in NOT_TAKEN):
                         raise Refused(f"the program did not take the settings, see {home}/err")
                 elif event and "commit" not in said:
                     raise Refused(f"the program does not say which commit it is, see {home}/out")
@@ -820,7 +836,7 @@ def not_a_race(run: dict, name: str) -> list[str]:
             seldom = plain["seconds"] <= 0 or "fps" not in loss(got, plain)
         if got["looks"] < 8 or got["seconds"] > 15 or seldom:
             wrong.append(f"{name}: the window was hardly drawn in '{phase}'; keep it in sight")
-        if where == "plain" and fps(got) > CONSOLE_FPS * 1.05:
+        if fps(got) > CONSOLE_FPS * 1.05:
             wrong.append(
                 f"{name}: the game ran too fast in '{phase}', {fps(got):.1f} frames a second"
             )
@@ -1043,6 +1059,12 @@ def prepare(args: argparse.Namespace) -> None:
         raise Refused("--hidden needs XDG_RUNTIME_DIR, where the display's socket goes")
     if args.repeat < 1 or args.hogs < 1 or args.jobs < 1:
         raise Refused("--repeat, --hogs and --jobs are at least 1")
+    # What would only be found after ten minutes of building.
+    for file in (DRIVER, ROM, GHOST_MAP):
+        if not file.is_file():
+            raise Refused(f"{file} is missing")
+    if not args.build_only:
+        alone()
     limit = quiet_load()
     if limit != QUIET_LOAD:
         print(f"QUIET_LOAD: a load average up to {limit} counts as quiet, not {QUIET_LOAD}")

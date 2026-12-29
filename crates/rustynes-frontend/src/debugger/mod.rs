@@ -172,6 +172,7 @@ mod settings_panel;
 // v1.7.0 "Forge" Workstream C (C3) — ca65/cc65 `.dbg` source-line mapping
 // (frontend parser; annotates the disassembly with original source lines).
 mod source_map;
+pub mod tas_cells;
 mod tastudio_panel;
 mod trace_panel;
 // v1.6.0 "Studio" Workstream C (C1 keystone + C4 free riders) — the
@@ -1320,6 +1321,16 @@ impl DebuggerOverlay {
     /// `Nes`-touching requests (seek / branch / record) after the egui pass.
     pub const fn tas_editor_mut(&mut self) -> Option<&mut crate::tastudio::TasEditor> {
         self.tas_editor.as_mut()
+    }
+
+    /// v3.8.3 — the program ends: what was changed in a window and waits to be saved.
+    pub fn save_changes(&mut self) {
+        self.netplay_ui.save_changes();
+    }
+
+    /// v3.8.3 — what a script says the piano roll's cells look like.
+    pub const fn tas_cells(&mut self) -> &mut tas_cells::TasCells {
+        &mut self.tas_ui.cells
     }
 
     /// v1.7.0 "Forge" Workstream B (B1) — read-only access to the editor so the
@@ -3089,6 +3100,8 @@ impl DebuggerOverlay {
                 &mut self.show_race,
                 &mut self.race_ui,
             );
+        } else {
+            self.race_ui.find.drop_pictures();
         }
         if self.show_tas {
             // v1.6.0 "Studio" A2 — renders the editor model read-only and queues
@@ -3214,6 +3227,8 @@ impl DebuggerOverlay {
                 &mut self.netplay_ui,
                 config,
             );
+        } else {
+            self.netplay_ui.save_changes();
         }
         if self.show_perf {
             perf_panel::show(

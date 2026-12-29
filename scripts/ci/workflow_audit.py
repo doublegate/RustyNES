@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rules the workflows keep, checked against the tree on every pull request.
+
+Each rule is a defect this repository had (v3.8.3), in a place no run of the workflow
+itself would show it before a release:
+
+  * shell-expression  An expression with outside text (an input, a step's output, an
+                      event field, a ref name) pasted into a `run:` script. The runner
+                      substitutes it before the shell parses the line, so quoting does
+                      not help. Bind it in `env:` and read a shell variable.
+  * bare-tag          A checkout of a tag by its short name. A branch of that name wins.
+  * download          A tool fetched without a pinned version, or without a checksum.
+  * compiled-input    A text file that the Rust sources compile in, or that their tests
+                      read, and that `ci.yml`'s `code` filter calls documentation: a
+                      change of it alone skipped every Rust job.
+  * gate-parity       A check that `ci.yml` runs and `run_gates.sh` does not, or runs
+                      differently. `GATES_ELSEWHERE` names the ones left out, and why.
+
+  * lost-failure      A self-test whose `check` is the end of a pipe. It runs in a subshell
+                      there, so the failure it notes is gone and the self-test passes.
+
+The files are read as text, with the standard library only: a YAML parser is not on every
+runner, and the shapes read here (`run:` blocks, `ref:` lines, one filter list) are held
+by actionlint. A shape that is not recognised is an error, never "nothing found".
+
+  python3 -I scripts/ci/workflow_audit.py          # check the tree, exit 1 on a finding
+"""
+
+from __future__ import annotations
+
+import os
+import posixpath
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+# ---- reading -----------------------------------------------------------------
+
+
+def run_blocks(text: str) -> list[tuple[int, str]]:
+    """Every `run:` script of a workflow or action: (line number, script)."""
+    lines = text.split("\n")
+    blocks: list[tuple[int, str]] = []
+    at = 0
+    while at < len(lines):
+        m = re.match(r"^(\s*)(- )?run:\s*(.*)$", lines[at])
+        if not m:
+            at += 1
+            continue
+        indent = len(m[1]) + len(m[2] or "")
+        head, start = m[3], at + 1
+        at += 1
+        body: list[str] = []
+        while at < len(lines) and (
+            not lines[at].strip() or len(lines[at]) - len(lines[at].lstrip()) > indent
+        ):
+            body.append(lines[at])
+            at += 1
+        if re.match(r"^\|[+-]?\d*[+-]?\s*(#.*)?$", head):
+            script = "\n".join(body)
+        elif re.match(r"^>[+-]?\d*[+-]?\s*(#.*)?$", head):
+            script = " ".join(line.strip() for line in body)
+        else:
+            script = plain_scalar(" ".join([head, *(line.strip() for line in body)]).strip())
+        blocks.append((start, script))
+    return blocks
+
+
+def plain_scalar(text: str) -> str:
+    """What YAML makes of a value on one line: without its quotes, or without its comment."""
+    if text[:1] == "'" and (m := re.match(r"'((?:[^']|'')*)'", text)):
+        return m[1].replace("''", "'")
+    if text[:1] == '"' and (m := re.match(r'"((?:[^"\\]|\\.)*)"', text)):
+        return re.sub(r'\\(["\\/])', r"\1", m[1]).replace("\\n", "\n")
+    return re.sub(r"\s+#.*$", "", text)
+
+
+def without_comments(script: str) -> str:
+    """The script without the lines that are only a comment."""
+    return "\n".join(x for x in script.split("\n") if not x.lstrip().startswith("#"))
+
+
+def joined_lines(script: str) -> list[str]:
+    """Logical lines: a trailing backslash continues, and comment lines go."""
+    return [
+        " ".join(line.split())
+        for line in re.sub(r"\\\n", " ", without_comments(script)).split("\n")
+        if line.strip()
+    ]
+
+
+# ---- shell-expression --------------------------------------------------------
+
+# What an expression inside a script may name: values that GitHub or the workflow file
+# sets, never a person. `needs.*.result` is one of four words.
+SAFE_EXPRESSION = re.compile(
+    r"^(needs\.[\w-]+\.result|toJSON\(needs\)|runner\.[\w-]+"
+    r"|matrix\.[\w-]+( == '[^']*' && '[^']*' \|\| '[^']*')?"
+    r"|github\.(run_id|run_number|sha|repository|workspace|action_path))$"
+)
+
+
+def shell_expressions(name: str, text: str) -> list[str]:
+    found = []
+    for line, script in run_blocks(text):
+        # Comments too: GitHub puts the value in before the shell reads anything, and a line
+        # break in it ends the comment.
+        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", script, re.DOTALL):
+            if not SAFE_EXPRESSION.match(expression):
+                found.append(
+                    f"shell-expression: {name}:{line}: ${{{{ {expression} }}}} is pasted "
+                    "into the script; bind it in `env:` and read the shell variable"
+                )
+    return found
+
+
+# ---- bare-tag ----------------------------------------------------------------
+
+
+def bare_tags(name: str, text: str) -> list[str]:
+    """Checkouts whose `ref:` names a tag without `refs/tags/`."""
+    found = []
+    for number, line in enumerate(text.split("\n"), 1):
+        m = re.match(r"^\s*ref:\s*(.*\btag\b.*)$", line)
+        if m and "refs/tags/" not in m[1]:
+            found.append(
+                f"bare-tag: {name}:{number}: `ref: {m[1]}` takes a branch of the same "
+                "name before the tag; qualify it as refs/tags/..."
+            )
+    return found
+
+
+# ---- download ----------------------------------------------------------------
+
+
+def downloads(name: str, text: str) -> list[str]:
+    found = []
+
+    def bad(line: int, why: str) -> None:
+        found.append(f"download: {name}:{line}: {why}")
+
+    for number, script in run_blocks(text):
+        lines = joined_lines(script)
+        whole = "\n".join(lines)
+        for line in lines:
+            if re.search(r"\b(curl|wget)\b", line):
+                if re.search(r"\|\s*(sudo\s+)?(tar|bash|sh|python3?|gunzip)\b", line):
+                    bad(number, f"unpacked or run as it arrives, unchecked: `{line}`")
+                elif not re.search(r"\b(sha256sum|shasum -a 256) -c\b", whole):
+                    bad(number, f"no checksum in the same step: `{line}`")
+            if re.search(r"\bpip3? install\b", line) and "--require-hashes" not in line:
+                bad(number, f"pip without --require-hashes: `{line}`")
+            if re.search(r"\bgem install\b", line):
+                bad(number, f"gem resolves the dependencies anew each time: `{line}`")
+            if re.search(r"\bcargo (\+\S+ )?install\b", line) and not (
+                "--locked" in line and re.search(r"(--version[ =]|@)=?\d", line)
+            ):
+                bad(number, f"cargo install without a version and --locked: `{line}`")
+            if re.search(r"\bbrew install\b", line):
+                bad(number, f"brew installs whatever is newest: `{line}`")
+    return found
+
+
+# ---- compiled-input ----------------------------------------------------------
+
+
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    """A pattern as dorny/paths-filter reads it, for the forms used here."""
+    out, at = "", 0
+    while at < len(pattern):
+        if pattern.startswith("**/", at):
+            out, at = out + r"(?:.*/)?", at + 3
+        elif pattern.startswith("**", at):
+            out, at = out + ".*", at + 2
+        elif pattern[at] == "*":
+            out, at = out + "[^/]*", at + 1
+        elif pattern[at] in "?[]{}()!+@":
+            raise ValueError(f"glob form not modelled here: {pattern}")
+        else:
+            out, at = out + re.escape(pattern[at]), at + 1
+    return re.compile(f"^{out}$")
+
+
+def filter_list(text: str, key: str) -> list[str]:
+    """The patterns under `key:` in one of ci.yml's paths-filter lists."""
+    m = re.search(rf"^( +){re.escape(key)}:[ ]*\n((?:\1 +[^\n]*\n)+)", text, re.M)
+    if not m:
+        raise ValueError(f"no filter list `{key}:`")
+    patterns = re.findall(r"^\s*- '([^']+)'\s*$", m[2], re.M)
+    if not patterns:
+        raise ValueError(f"filter list `{key}:` is empty")
+    return patterns
+
+
+def is_code(ci: str, path: str) -> bool:
+    """Whether a change of `path` alone turns `ci.yml`'s `code` output on."""
+    if any(glob_regex(p).match(path) for p in filter_list(ci, "compiled")):
+        return True
+    # Quantifier `every`: the path has to satisfy all of them.
+    for pattern in filter_list(ci, "code"):
+        wanted = not pattern.startswith("!")
+        if bool(glob_regex(pattern.lstrip("!")).match(path)) != wanted:
+            return False
+    return True
+
+
+# Read by a test of a crate at run time, not compiled in.
+READ_BY_TESTS = (
+    "crates/rustynes-cheevos/vendor/PATCHES.md",
+    "docs/user-guide/configuration.md",
+    "docs/user-guide/save-states-and-rewind.md",
+)
+# Compiled in, and still left to the `prose` job.
+LEFT_TO_PROSE = {
+    # The in-app viewer embeds it. Nearly every change edits it, so a documentation change
+    # would run the whole matrix; `prose` runs the audits that read its form.
+    "CHANGELOG.md",
+}
+
+
+# What decides where Rust text is code: comments, strings of every kind, character literals.
+RUST_TOKEN = re.compile(
+    r"""//[^\n]*|(?P<block>/\*)"""
+    r"""|\b(?:b|c)?r(?P<hashes>\#*)"(?P<raw>.*?)"(?P=hashes)"""
+    r"""|"(?P<string>(?:[^"\\]|\\.)*)\""""
+    r"""|'(?:[^'\\\n]|\\[^\n][^'\n]*)'"""
+    r"""|(?P<call>\binclude(?:_str|_bytes)?!\s*\()|[()]""",
+    re.DOTALL,
+)
+
+
+def after_token(text: str, token: re.Match[str]) -> int:
+    """Where the text goes on behind a token; Rust's block comments nest."""
+    if not token["block"]:
+        return token.end()
+    depth, at = 1, token.end()
+    while depth and (m := re.compile(r"/\*|\*/").search(text, at)):
+        depth += 1 if m[0] == "/*" else -1
+        at = m.end()
+    return len(text) if depth else at
+
+
+def include_calls(text: str) -> list[tuple[str, int]]:
+    """Each include*!( of the code, not of a comment or a string, and where its argument begins."""
+    calls, at = [], 0
+    while token := RUST_TOKEN.search(text, at):
+        at = after_token(text, token)
+        if token["call"]:
+            calls.append((token["call"], at))
+    return calls
+
+
+def included_files(root: Path) -> set[str]:
+    """Every tracked file that a Rust source compiles in with include*!()."""
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True
+    ).stdout.decode()
+    tracked = set(listed.split("\0")) - {""}
+    found = {p for p in tracked if re.search(r"(^|/)proptest-regressions/.*\.txt$", p)}
+    for source in sorted(p for p in tracked if p.endswith(".rs")):
+        text = (root / source).read_text(encoding="utf-8", errors="replace")
+        for call, end in include_calls(text):
+            if re.match(r'\s*concat!\(\s*env!\(\s*"OUT_DIR"', text[end:]):
+                continue  # written by a build script
+            # The strings up to the parenthesis that closes the macro.
+            parts, depth, at = [], 1, end
+            while depth and (token := RUST_TOKEN.search(text, at)):
+                at = after_token(text, token)
+                depth += {"(": 1, ")": -1}.get(token[0], 0)
+                for kind in ("string", "raw"):
+                    if token[kind] is not None:
+                        parts.append(token[kind])
+            if any("$" in p for p in parts) or not parts:
+                continue  # inside a macro of ours, whose caller gives the name
+            base = os.path.dirname(source)
+            if "CARGO_MANIFEST_DIR" in parts:
+                parts.remove("CARGO_MANIFEST_DIR")
+                while base and f"{base}/Cargo.toml" not in tracked:
+                    base = os.path.dirname(base)
+            path = posixpath.normpath(posixpath.join(base, "".join(parts).lstrip("/")))
+            if path not in tracked:
+                # Read wrongly, it would be missed without a word.
+                raise ValueError(f"{source}: cannot tell which file {call}{parts} takes in")
+            found.add(path)
+    return found
+
+
+def compiled_inputs(root: Path, ci: str) -> list[str]:
+    inputs = included_files(root)
+    if len(inputs) < 10:
+        return [f"compiled-input: only {len(inputs)} include files found; the scan is broken"]
+    return [
+        f"compiled-input: a change of {path} alone runs no Rust job; add it to the "
+        "`compiled` filter in ci.yml"
+        for path in sorted(inputs | set(READ_BY_TESTS))
+        if path not in LEFT_TO_PROSE and not is_code(ci, path)
+    ]
+
+
+def prose_tests(root: Path, ci: str) -> list[str]:
+    """Tests of the harness that read a Markdown file and that `prose` does not run."""
+    listed = set(re.findall(r"--test (\w+)", job(ci, "prose")))
+    found = []
+    for path in sorted((root / "crates/rustynes-test-harness/tests").glob("*.rs")):
+        text = re.sub(r"(?m)^\s*//.*$", "", path.read_text(encoding="utf-8"))
+        if re.search(r'\.md"', text) and path.stem not in listed:
+            found.append(
+                f"compiled-input: {path.name} reads a document; ci.yml's `prose` job does "
+                "not run it, so a change of documents alone does not meet it"
+            )
+    return found
+
+
+# ---- gate-parity -------------------------------------------------------------
+
+# Jobs of ci.yml that check the code, and so belong in the local run as well. `prose` is not
+# one of them: `cargo test --workspace` runs its tests too.
+GATE_JOBS = ("lint", "test", "test-roms", "no_std", "wasm", "reuse")
+# A command of those jobs that `run_gates.sh` leaves out, as a regex, and why.
+GATES_ELSEWHERE = {
+    r"--no-run\b": "the build half of a step whose run half is compared",
+}
+
+CHECK = re.compile(
+    r"^(bash scripts/ci/isolated-home\.sh |bash |env )*"
+    r"(cargo (fmt|clippy|test|doc|build|check|deny) |python3 -\w+ \S+\.py\b"
+    r"|(\./)?\.github/scripts/\S+\.sh|(\./)?scripts/\S+\.(sh|py))"
+)
+
+
+def job(text: str, name: str) -> str:
+    m = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.M | re.S)
+    if not m:
+        raise ValueError(f"ci.yml has no job `{name}`")
+    return m[1]
+
+
+def canonical(command: str) -> str:
+    """One spelling for one check: wrappers and the order of arguments do not count."""
+    words = shlex.split(command)
+    while words and (words[0] == "env" or re.match(r"^[A-Z_]+=", words[0])):
+        words = words[1:]
+    if words[:2] == ["bash", "scripts/ci/isolated-home.sh"]:
+        words = words[2:]
+    if words[:1] == ["bash"]:
+        words = words[1:]
+    if words and words[0].startswith("./"):
+        words[0] = words[0][2:]
+    if words[:1] != ["cargo"]:
+        return " ".join(words)
+    head, _, tail = " ".join(words).partition(" -- ")
+    if words[:2] == ["cargo", "fmt"]:
+        head, tail = head.replace(" --check", ""), "--check"
+    pieces = re.sub(r" (-p|--features|--manifest-path|--target|--test) ", r" \1=", head).split()
+    for at, piece in enumerate(pieces):
+        if piece.startswith("--features="):
+            pieces[at] = "--features=" + ",".join(sorted(piece[11:].split(",")))
+    return " ".join([*pieces[:2], *sorted(pieces[2:])]) + (f" -- {tail}" if tail else "")
+
+
+def ci_checks(ci: str) -> dict[str, str]:
+    """Canonical command -> the job that runs it."""
+    checks: dict[str, str] = {}
+    for name in GATE_JOBS:
+        for _, script in run_blocks(job(ci, name)):
+            for line in joined_lines(script):
+                if CHECK.match(line) and not any(re.search(p, line) for p in GATES_ELSEWHERE):
+                    checks.setdefault(canonical(line), name)
+    return checks
+
+
+def local_checks(gates: str) -> dict[str, str]:
+    """Canonical command -> gate name, from `run_gates.sh`'s `gate NAME COMMAND` lines."""
+    cosim = re.search(r"^cosim=(\S+)$", gates, re.M)
+    checks: dict[str, str] = {}
+    variable, values = "", [""]
+    for line in joined_lines(gates):
+        m = re.match(r"^for (\w+) in (.*); do$", line)
+        if m:
+            variable, values = f"${m[1]}", m[2].split()
+        elif line == "done":
+            variable, values = "", [""]
+        if not line.startswith("gate "):
+            continue
+        for value in values:
+            text = line.replace(variable, value) if variable else line
+            if cosim:
+                text = text.replace('"$cosim"', cosim[1])
+            name, _, command = text[5:].partition(" ")
+            checks[canonical(command)] = name.strip('"')
+    return checks
+
+
+def gate_parity(ci: str, gates: str) -> list[str]:
+    wanted, have = ci_checks(ci), local_checks(gates)
+    if len(wanted) < 40:
+        return [f"gate-parity: only {len(wanted)} checks read from ci.yml; the reader is broken"]
+    return [
+        f"gate-parity: ci.yml's `{where}` runs `{command}`, and run_gates.sh does not"
+        for command, where in wanted.items()
+        if command not in have
+    ]
+
+
+# ---- main --------------------------------------------------------------------
+
+
+def lost_failures(name: str, text: str) -> list[str]:
+    """`... | check NAME` in a self-test that counts its failures in a variable."""
+    if not re.search(r"(?m)^ *check\(\)", text):
+        return []
+    return [
+        f"lost-failure: {name}: `{line.strip()[:60]}` runs `check` in a subshell; give it its "
+        "input with `< <(...)`"
+        for line in joined_lines(text)
+        # One `|`, or `|&`. What follows `||` runs in the same shell.
+        if re.search(r"(?<!\|)\|&?\s*check\s", line)
+    ]
+
+
+def audit(root: Path) -> list[str]:
+    found: list[str] = []
+    workflows = sorted((root / ".github").glob("workflows/*.yml"))
+    actions = sorted((root / ".github").glob("actions/*/action.yml"))
+    if not workflows:
+        return ["no workflow found"]
+    for path in [*workflows, *actions]:
+        text, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
+        found += shell_expressions(name, text) + bare_tags(name, text) + downloads(name, text)
+    for path in sorted([*root.glob("scripts/**/*selftest*.sh"), *root.glob(".github/**/*selftest*.sh")]):
+        found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
+    ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    gates = (root / "scripts/release-automation/run_gates.sh").read_text(encoding="utf-8")
+    return found + compiled_inputs(root, ci) + prose_tests(root, ci) + gate_parity(ci, gates)
+
+
+def main() -> int:
+    found = audit(ROOT)
+    for line in found:
+        print(line)
+    print(f"workflow_audit: {len(found)} findings")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

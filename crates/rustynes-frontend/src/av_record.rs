@@ -574,19 +574,18 @@ fn wav_args(params: &AvParams, audio_raw: &Path) -> Vec<String> {
 /// Buffers rawvideo + mono-`f32le` audio to two temp files while recording; no
 /// child process is alive until [`AvRecorder::stop`] muxes the two completed
 /// files with a single `ffmpeg` invocation. `ffmpeg` presence is verified at
-/// [`AvRecorder::start`]. Dropping without [`AvRecorder::stop`] removes both
+/// [`AvRecorder::start`]. Dropping without [`AvRecorder::stop`] removes the
 /// temp files (no encode is produced).
 pub struct AvRecorder {
     params: AvParams,
-    /// Buffered writer for the rawvideo capture (input 0). Taken (closed) in
-    /// [`AvRecorder::stop`] before `ffmpeg` runs, so the muxer sees a fully
-    /// flushed file.
-    video: Option<io::BufWriter<std::fs::File>>,
-    video_path: PathBuf,
-    /// Buffered writer for the mono-`f32le` audio capture (input 1). Closed in
-    /// [`AvRecorder::stop`] before `ffmpeg` runs.
-    audio: Option<io::BufWriter<std::fs::File>>,
-    audio_path: PathBuf,
+    /// The rawvideo capture (input 0); `None` for a container without a picture.
+    video: Option<Capture>,
+    /// The mono-`f32le` audio capture (input 1); `None` for one without sound.
+    audio: Option<Capture>,
+    /// The number in the names of this take's files ([`take_name`]).
+    take: String,
+    /// The captures are the player's: [`Self::stop`] failed, and named them.
+    keep: bool,
     /// Frames written so far (informational / status reporting).
     frames: u64,
     /// Audio samples written so far (informational).
@@ -614,28 +613,39 @@ impl AvRecorder {
 
     /// [`Self::start`] past the check for `ffmpeg`, which only
     /// [`Self::stop`] runs.
+    ///
+    /// v3.8.3: the captures live next to the output, under names no other take has,
+    /// and are created exclusively. They used to be named after the output alone, so
+    /// two copies of the program recording to one file emptied and then removed each
+    /// other's, and a link planted under the name was written through. Only what the
+    /// container holds is captured: a WAV wrote 14.7 MB of picture a second for
+    /// nothing.
     pub(crate) fn open(params: AvParams) -> Result<Self, AvError> {
-        // Capture temps live next to the output so they share its filesystem
-        // (cheap cleanup) and are unique per recording.
-        let video_path = capture_path(&params.out_path, ".video.rustynes-avtmp");
-        let audio_path = capture_path(&params.out_path, ".audio.rustynes-avtmp");
-
-        let video_file = std::fs::File::create(&video_path).map_err(AvError::Sidecar)?;
-        let audio_file = std::fs::File::create(&audio_path).map_err(|e| {
-            // Don't leak the video temp if the audio temp create fails.
-            let _ = std::fs::remove_file(&video_path);
-            AvError::Sidecar(e)
-        })?;
-
-        Ok(Self {
+        let container = Container::from_path(&params.out_path);
+        let take = take_name();
+        let create = |params: &AvParams, kind: &str, unit: usize| {
+            Capture::create(capture_path(&params.out_path, &take, kind), unit)
+                .map_err(AvError::Sidecar)
+        };
+        let video = container
+            .has_video()
+            .then(|| create(&params, "video", FRAME_BYTES))
+            .transpose()?;
+        let mut this = Self {
             params,
-            video: Some(io::BufWriter::new(video_file)),
-            video_path,
-            audio: Some(io::BufWriter::new(audio_file)),
-            audio_path,
+            video,
+            audio: None,
+            take: take.clone(),
+            keep: false,
             frames: 0,
             samples: 0,
-        })
+        };
+        // Set after, so that a failure here drops `this`, and the video capture with it.
+        this.audio = container
+            .has_audio()
+            .then(|| create(&this.params, "audio", size_of::<f32>()))
+            .transpose()?;
+        Ok(this)
     }
 
     /// Run `ffmpeg -version` to confirm the binary is on `PATH` and spawnable.
@@ -665,13 +675,10 @@ impl AvRecorder {
             // Defensive: never feed ffmpeg a frame of the wrong stride.
             return Ok(());
         }
-        let Some(video) = self.video.as_mut() else {
-            return Err(AvError::Sidecar(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "video capture already closed",
-            )));
-        };
-        video.write_all(framebuffer).map_err(AvError::Sidecar)?;
+        if let Some(video) = self.video.as_mut() {
+            video.write(framebuffer).map_err(AvError::Sidecar)?;
+        }
+        // Counted without a picture too: a silence is as long as the frames it is for.
         self.frames += 1;
         Ok(())
     }
@@ -682,16 +689,15 @@ impl AvRecorder {
     /// Returns [`AvError::Sidecar`] on an audio temp write failure.
     pub fn push_audio(&mut self, samples: &[f32]) -> Result<(), AvError> {
         // f32le: little-endian IEEE-754, exactly what ffmpeg's `f32le` expects.
-        let Some(audio) = self.audio.as_mut() else {
-            return Err(AvError::Sidecar(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "audio capture already closed",
-            )));
-        };
-        for &s in samples {
-            audio
-                .write_all(&s.to_le_bytes())
-                .map_err(AvError::Sidecar)?;
+        if let Some(audio) = self.audio.as_mut() {
+            for some in samples.chunks(512) {
+                let mut bytes = [[0; 4]; 512];
+                for (four, s) in bytes.iter_mut().zip(some) {
+                    *four = s.to_le_bytes();
+                }
+                let bytes = bytes[..some.len()].as_flattened();
+                audio.write(bytes).map_err(AvError::Sidecar)?;
+            }
         }
         self.samples += samples.len() as u64;
         Ok(())
@@ -739,23 +745,77 @@ impl AvRecorder {
         &self.params.out_path
     }
 
-    /// Finalize: flush + close both temp capture files, spawn `ffmpeg` once to
-    /// mux the two COMPLETE files, wait for it, then delete the temps. Consumes
+    /// Finalize: flush + close the capture files, spawn `ffmpeg` once to
+    /// mux the COMPLETE files, wait for it, then delete them. Consumes
     /// `self`.
     ///
+    /// v3.8.3: also after a write has failed, when it encodes what was captured until
+    /// then. And when it fails itself the captures are kept and the error names them:
+    /// they are all there is of the recording.
+    ///
     /// # Errors
-    /// Returns [`AvError::Sidecar`] on a final flush failure, or
-    /// [`AvError::Encode`] if `ffmpeg` cannot be spawned or exits non-zero.
-    pub fn stop(mut self) -> Result<PathBuf, AvError> {
-        // Flush + close both inputs (taking the Option drops the BufWriter,
-        // closing the file handle) so ffmpeg reads two fully-written files.
-        if let Some(mut video) = self.video.take() {
-            video.flush().map_err(AvError::Sidecar)?;
-        }
-        if let Some(mut audio) = self.audio.take() {
-            audio.flush().map_err(AvError::Sidecar)?;
-        }
+    /// [`AvError::Encode`] if `ffmpeg` cannot be spawned or exits non-zero, or if its
+    /// output cannot be put in place.
+    pub fn stop(self) -> Result<Saved, AvError> {
+        self.stop_with("ffmpeg")
+    }
 
+    /// Nothing can encode it, for the reason `why`: keep the captures. Returns the reason
+    /// with where they are.
+    pub fn give_up(mut self, why: &str) -> String {
+        self.close();
+        self.keep = true;
+        format!("{why}; {}", self.kept_at())
+    }
+
+    /// Close the captures, so that ffmpeg reads fully written files. Returns what of
+    /// their end was lost.
+    fn close(&mut self) -> Option<String> {
+        let captures = [self.video.as_mut(), self.audio.as_mut()];
+        let lost = captures.into_iter().flatten().filter_map(Capture::close);
+        lost.reduce(|all, one| format!("{all}; {one}"))
+    }
+
+    /// Where the captures are, for the player, and what they are.
+    fn kept_at(&self) -> String {
+        let picture = format!(
+            "{NES_W}x{NES_H} rgba at {}/{} frames a second",
+            self.params.fps_num, self.params.fps_den
+        );
+        let sound = format!("f32le mono at {} Hz", self.params.sample_rate);
+        let kept: Vec<String> = [(&self.video, picture), (&self.audio, sound)]
+            .into_iter()
+            .filter_map(|(c, what)| Some(format!("{} ({what})", c.as_ref()?.path.display())))
+            .collect();
+        format!("what was captured is kept at {}", kept.join(" and "))
+    }
+
+    /// [`Self::stop`] with another program in the place of `ffmpeg`.
+    fn stop_with(mut self, encoder: &str) -> Result<Saved, AvError> {
+        let lost = self.close();
+        // By what is in the files: frames and samples are counted for a stream that is
+        // not captured as well.
+        let captures = [self.video.as_ref(), self.audio.as_ref()];
+        if captures.into_iter().flatten().all(|c| c.len == 0) {
+            // Nothing to encode or to keep.
+            return Err(AvError::Encode("nothing was recorded".into()));
+        }
+        let outcome = self.encode(encoder);
+        self.keep = matches!(&outcome, Err((_, false)));
+        outcome
+            .map(|path| Saved { path, lost })
+            .map_err(|(why, published)| {
+                if published {
+                    return why;
+                }
+                AvError::Encode(format!("{why}; {}", self.kept_at()))
+            })
+    }
+
+    /// Run `encoder` over the closed captures and put its output in place. An error says
+    /// as well whether the finished encode is kept somewhere, so that the captures need
+    /// not be.
+    fn encode(&self, encoder: &str) -> Result<PathBuf, (AvError, bool)> {
         // ffmpeg writes to a STAGING sibling, never to the chosen path: with
         // `-y` it truncates its output first, so an encode that fails or is
         // killed part-way would otherwise destroy a recording the user already
@@ -763,11 +823,15 @@ impl AvRecorder {
         // once ffmpeg exits 0 (see `publish_output`), the same
         // write-then-rename rule `atomic_write` applies to every other user
         // file.
-        let staged = staging_path(&self.params.out_path);
+        let staged = staging_path(&self.params.out_path, &self.take);
+        // Ours before ffmpeg opens it: what is there under that name is not.
+        create_new(&staged).map_err(|e| (AvError::Sidecar(e), false))?;
         let mut staged_params = self.params.clone();
         staged_params.out_path.clone_from(&staged);
-        let args = ffmpeg_args(&staged_params, &self.video_path, &self.audio_path);
-        let result = Command::new("ffmpeg")
+        let path_of =
+            |c: &Option<Capture>| c.as_ref().map_or_else(PathBuf::new, |c| c.path.clone());
+        let args = ffmpeg_args(&staged_params, &path_of(&self.video), &path_of(&self.audio));
+        let result = Command::new(encoder)
             .args(&args)
             .stdin(Stdio::null())
             // ffmpeg is chatty on stderr; silence it (errors surface via the
@@ -775,10 +839,6 @@ impl AvRecorder {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-
-        // Best-effort temp cleanup regardless of the encode outcome.
-        let _ = std::fs::remove_file(&self.video_path);
-        let _ = std::fs::remove_file(&self.audio_path);
 
         let outcome = match result {
             Ok(status) if status.success() => Ok(()),
@@ -788,22 +848,124 @@ impl AvRecorder {
             ))),
             Err(e) => Err(AvError::Encode(format!("ffmpeg spawn failed: {e}"))),
         };
-        publish_output(&staged, &self.params.out_path, outcome)?;
+        let encoded = outcome.is_ok();
+        publish_output(&staged, &self.params.out_path, outcome).map_err(|e| (e, encoded))?;
         Ok(self.params.out_path.clone())
     }
 }
 
-/// The sibling path ffmpeg encodes into: `<stem>.rustynes-partial.<ext>`, in
+/// A recording that was encoded ([`AvRecorder::stop`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    /// The file.
+    pub path: PathBuf,
+    /// What of its end is missing, if it could not be written.
+    pub lost: Option<String>,
+}
+
+/// One stream's capture file.
+struct Capture {
+    path: PathBuf,
+    /// `None` once it is closed.
+    file: Option<io::BufWriter<std::fs::File>>,
+    /// The bytes of one frame or sample.
+    unit: u64,
+    /// The bytes it was given, whether they arrived or not, and once closed those it holds.
+    len: u64,
+}
+
+impl Capture {
+    /// Create `path`, which must not exist.
+    fn create(path: PathBuf, unit: usize) -> io::Result<Self> {
+        let file = create_new(&path)?;
+        Ok(Self {
+            path,
+            file: Some(io::BufWriter::new(file)),
+            unit: unit as u64,
+            len: 0,
+        })
+    }
+
+    /// Append whole frames or samples.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let file = self.file.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        // Before it is tried: one that fails may have put some of it into the file.
+        self.len += bytes.len() as u64;
+        file.write_all(bytes)
+    }
+
+    /// Write what is buffered, as far as that goes, and close the file. Where a full disk
+    /// ended it inside a frame, that rest is cut off: whatever this flush says, for a
+    /// frame is larger than the buffer and went to the file past it.
+    ///
+    /// Returns what could not be done. The file still counts as holding what it was given:
+    /// one whose length nobody could read or cut is not an empty one, to be deleted.
+    fn close(&mut self) -> Option<String> {
+        let mut file = self.file.take()?;
+        let mut lost = file.flush().err().map(|e| {
+            let path = self.path.display();
+            format!("the end of {path} could not be written: {e}")
+        });
+        // Not dropped as it is: that would try once more.
+        let (file, _) = file.into_parts();
+        match cut_to_whole(&file, self.unit) {
+            Ok(len) => self.len = len,
+            Err(e) => {
+                let path = self.path.display();
+                lost.get_or_insert_with(|| format!("{path} may end inside a frame: {e}"));
+            }
+        }
+        if let Some(lost) = &lost {
+            eprintln!("rustynes: {lost}");
+        }
+        lost
+    }
+}
+
+/// Shorten `file` to a whole number of `unit`s. Returns its length.
+fn cut_to_whole(file: &std::fs::File, unit: u64) -> io::Result<u64> {
+    let len = file.metadata()?.len();
+    let whole = len - len % unit.max(1);
+    if whole < len {
+        file.set_len(whole)?;
+    }
+    Ok(whole)
+}
+
+/// Create `path` for writing, and fail if anything, a link too, has that name.
+fn create_new(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
+/// What sets the files of one take apart from those of every other, also of another
+/// copy of the program, and of one that had this one's process number before.
+fn take_name() -> String {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static TAKES: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{}-{}-{nanos:x}",
+        std::process::id(),
+        TAKES.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// The sibling path ffmpeg encodes into: `<stem>.<take>.rustynes-partial.<ext>`, in
 /// the output's own directory. The extension is KEPT because ffmpeg picks the
 /// muxer from it; the same directory is required because `rename` is atomic
 /// only within one filesystem.
 #[must_use]
-fn staging_path(out_path: &Path) -> PathBuf {
+fn staging_path(out_path: &Path, take: &str) -> PathBuf {
     let stem = out_path
         .file_stem()
         .map_or_else(|| "recording".into(), std::ffi::OsStr::to_os_string);
     let mut name = stem;
-    name.push(".rustynes-partial");
+    name.push(format!(".{take}.rustynes-partial"));
     if let Some(ext) = out_path.extension() {
         name.push(".");
         name.push(ext);
@@ -854,21 +1016,23 @@ fn discard_staged(staged: &Path) {
 
 impl Drop for AvRecorder {
     fn drop(&mut self) {
-        // If the session was dropped without stop() (e.g. ROM closed mid-record
-        // or the app exiting), drop the writers and remove both temp files so
-        // we don't leak stray captures. No child process is alive to reap.
-        self.video.take();
-        self.audio.take();
-        let _ = std::fs::remove_file(&self.video_path);
-        let _ = std::fs::remove_file(&self.audio_path);
+        // Encoded, or dropped without stop(): the captures go, so that none are left
+        // lying about. No child process is alive to reap.
+        for capture in [self.video.take(), self.audio.take()].into_iter().flatten() {
+            let path = capture.path.clone();
+            drop(capture);
+            if !self.keep {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 }
 
-/// Derive a capture-temp path for an output path: `<out><suffix>`.
+/// The path of one capture of `take`: `<out>.<take>.<kind>.rustynes-avtmp`.
 #[must_use]
-fn capture_path(out_path: &Path, suffix: &str) -> PathBuf {
+fn capture_path(out_path: &Path, take: &str, kind: &str) -> PathBuf {
     let mut p = out_path.as_os_str().to_os_string();
-    p.push(suffix);
+    p.push(format!(".{take}.{kind}.rustynes-avtmp"));
     PathBuf::from(p)
 }
 
@@ -1136,8 +1300,8 @@ mod tests {
     #[test]
     fn ffmpeg_args_describe_both_inputs_and_codecs() {
         let p = params();
-        let video = capture_path(&p.out_path, ".video.rustynes-avtmp");
-        let audio = capture_path(&p.out_path, ".audio.rustynes-avtmp");
+        let video = capture_path(&p.out_path, "1-0-a", "video");
+        let audio = capture_path(&p.out_path, "1-0-a", "audio");
         let args = ffmpeg_args(&p, &video, &audio);
 
         // Two inputs: rawvideo file + the f32le audio file (both complete on
@@ -1217,8 +1381,8 @@ mod tests {
     #[test]
     fn ffmpeg_args_inputs_are_the_video_then_audio_files() {
         let p = params();
-        let video = capture_path(&p.out_path, ".video.rustynes-avtmp");
-        let audio = capture_path(&p.out_path, ".audio.rustynes-avtmp");
+        let video = capture_path(&p.out_path, "1-0-a", "video");
+        let audio = capture_path(&p.out_path, "1-0-a", "audio");
         let args = ffmpeg_args(&p, &video, &audio);
         // The first `-i` is the video file; the second `-i` is the audio file.
         let positions: Vec<usize> = args
@@ -1235,11 +1399,201 @@ mod tests {
     #[test]
     fn capture_paths_are_derived_from_output_and_distinct() {
         let out = Path::new("/x/y/rec.mp4");
-        let v = capture_path(out, ".video.rustynes-avtmp");
-        let a = capture_path(out, ".audio.rustynes-avtmp");
-        assert_eq!(v, PathBuf::from("/x/y/rec.mp4.video.rustynes-avtmp"));
-        assert_eq!(a, PathBuf::from("/x/y/rec.mp4.audio.rustynes-avtmp"));
+        let v = capture_path(out, "7-2-ff", "video");
+        let a = capture_path(out, "7-2-ff", "audio");
+        assert_eq!(v, PathBuf::from("/x/y/rec.mp4.7-2-ff.video.rustynes-avtmp"));
+        assert_eq!(a, PathBuf::from("/x/y/rec.mp4.7-2-ff.audio.rustynes-avtmp"));
         assert_ne!(v, a);
+        assert_ne!(take_name(), take_name());
+    }
+
+    fn recorder(out: &Path) -> AvRecorder {
+        let mut p = params();
+        p.out_path = out.to_path_buf();
+        AvRecorder::open(p).unwrap()
+    }
+
+    fn files(dir: &Path) -> Vec<(String, u64)> {
+        let mut all: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                (name, e.metadata().unwrap().len())
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// v3.8.3 — two takes with the same destination, as two copies of the program make
+    /// them: neither empties nor removes the other's captures.
+    #[test]
+    fn two_takes_of_one_name_leave_each_other_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("rec.mp4");
+        let mut first = recorder(&out);
+        first.push_video(&vec![7; FRAME_BYTES]).unwrap();
+        first.push_audio(&[0.5; 4]).unwrap();
+        let second = recorder(&out);
+        drop(second);
+        let left = files(dir.path());
+        assert_eq!(left.len(), 2, "{left:?}");
+        // No program of this name: what was captured is kept, and whole.
+        let why = first.stop_with("rustynes-no-such-encoder").unwrap_err();
+        let left = files(dir.path());
+        let sizes: Vec<u64> = left.iter().map(|f| f.1).collect();
+        assert_eq!(sizes, [16, FRAME_BYTES as u64], "{left:?}");
+        for (name, _) in &left {
+            assert!(why.to_string().contains(name), "{why}");
+        }
+    }
+
+    /// v3.8.3 — a file or a link that is there under a name of ours is not written to.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_planted_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"precious").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        assert!(Capture::create(link, 1).is_err());
+        let mut rec = recorder(&dir.path().join("rec.mp4"));
+        rec.push_video(&vec![7; FRAME_BYTES]).unwrap();
+        let staged = staging_path(rec.out_path(), &rec.take);
+        std::os::unix::fs::symlink(&victim, staged).unwrap();
+        assert!(rec.stop_with("true").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+    }
+
+    /// v3.8.3 — only what the container holds is captured, and the length of a silence
+    /// still goes by the frames.
+    #[test]
+    fn a_wav_captures_no_picture_and_a_gif_no_sound() {
+        for (name, kinds) in [
+            ("a.wav", &["audio"][..]),
+            ("a.gif", &["video"]),
+            ("a.mkv", &["audio", "video"]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rec = recorder(&dir.path().join(name));
+            for _ in 0..3 {
+                rec.push_silent_frame().unwrap();
+                rec.push_video(&vec![7; FRAME_BYTES]).unwrap();
+            }
+            assert_eq!(rec.frames(), 3);
+            assert_eq!(rec.samples(), 3 * 48_000 * 1_000_000 / 60_098_814);
+            let left = files(dir.path());
+            let got: Vec<&str> = left
+                .iter()
+                .map(|(f, _)| f.rsplit('.').nth(1).unwrap())
+                .collect();
+            assert_eq!(got, kinds, "{name}");
+        }
+    }
+
+    /// v3.8.3 — a capture a full disk ended inside a frame is cut to whole ones.
+    #[test]
+    fn half_a_frame_at_the_end_is_cut_off() {
+        let file = tempfile::tempfile().unwrap();
+        for (len, whole) in [(0, 0), (9, 0), (10, 10), (25, 20)] {
+            file.set_len(len).unwrap();
+            cut_to_whole(&file, 10).unwrap();
+            assert_eq!(file.metadata().unwrap().len(), whole);
+        }
+    }
+
+    /// The same of a capture: a frame is larger than the buffer, so it goes to the file
+    /// past it, and closing finds nothing left to write and no error.
+    #[test]
+    fn a_capture_ends_with_a_whole_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        for (unit, writes, whole) in [
+            (FRAME_BYTES, vec![FRAME_BYTES, 100_000], FRAME_BYTES),
+            (FRAME_BYTES, vec![100], 0),
+            (4, vec![4, 4, 3], 8),
+        ] {
+            let path = dir.path().join(format!("{unit}-{}", writes.len()));
+            let mut capture = Capture::create(path.clone(), unit).unwrap();
+            for len in writes {
+                capture.write(&vec![7; len]).unwrap();
+            }
+            capture.close();
+            assert_eq!(std::fs::metadata(path).unwrap().len(), whole as u64);
+        }
+    }
+
+    /// What cannot be cut, or measured, is kept, and said to be short. A file opened for
+    /// reading stands for a disk that takes nothing any more.
+    #[test]
+    fn a_capture_that_cannot_be_closed_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        for encoder in ["true", "false"] {
+            let mut rec = recorder(&dir.path().join("a.gif"));
+            rec.push_video(&vec![0; FRAME_BYTES]).unwrap();
+            let video = rec.video.as_mut().unwrap();
+            video.write(&[0; 9]).unwrap();
+            video.file.as_mut().unwrap().flush().unwrap();
+            let path = video.path.clone();
+            video.file = Some(io::BufWriter::new(std::fs::File::open(&path).unwrap()));
+            match rec.stop_with(encoder) {
+                Ok(saved) => assert!(saved.lost.unwrap().contains("inside a frame")),
+                Err(e) => {
+                    assert!(e.to_string().contains("is kept at"), "{e}");
+                    assert!(path.exists());
+                }
+            }
+        }
+        // Nor what nothing could be started to encode.
+        let mut rec = recorder(&dir.path().join("b.gif"));
+        rec.push_video(&vec![0; FRAME_BYTES]).unwrap();
+        let path = rec.video.as_ref().unwrap().path.clone();
+        assert!(
+            rec.give_up("no thread")
+                .starts_with("no thread; what was captured")
+        );
+        assert_eq!(std::fs::metadata(path).unwrap().len(), FRAME_BYTES as u64);
+    }
+
+    /// Nor one whose very first write failed on the way: some of it may be in the file.
+    #[test]
+    fn a_first_write_that_fails_does_not_make_it_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rec = recorder(&dir.path().join("a.gif"));
+        let video = rec.video.as_mut().unwrap();
+        let path = video.path.clone();
+        std::fs::write(&path, [7; 9]).unwrap();
+        video.file = Some(io::BufWriter::new(std::fs::File::open(&path).unwrap()));
+        assert!(rec.push_video(&vec![0; FRAME_BYTES]).is_err());
+        let why = rec.stop_with("false").unwrap_err().to_string();
+        assert!(why.contains("is kept at"), "{why}");
+        assert!(path.exists());
+    }
+
+    /// Sound that a picture-only take was given is nothing recorded.
+    #[test]
+    fn a_take_without_its_own_stream_is_empty() {
+        for (name, picture) in [("a.gif", false), ("a.wav", true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rec = recorder(&dir.path().join(name));
+            if picture {
+                rec.push_video(&vec![0; FRAME_BYTES]).unwrap();
+            } else {
+                rec.push_audio(&[0.5; 64]).unwrap();
+            }
+            assert!(rec.stop_with("true").is_err());
+            assert_eq!(files(dir.path()), [], "{name}");
+        }
+    }
+
+    /// v3.8.3 — a take that recorded nothing leaves nothing.
+    #[test]
+    fn an_empty_take_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = recorder(&dir.path().join("rec.mp4"));
+        assert!(rec.stop_with("true").is_err());
+        assert_eq!(files(dir.path()), []);
     }
 
     #[test]
@@ -1247,20 +1601,20 @@ mod tests {
         // Same directory: rename is atomic only within one filesystem.
         // Same extension: ffmpeg chooses the muxer from it, and the GIF / WAV
         // argument vectors are selected from it too.
-        let s = staging_path(Path::new("/x/y/rec.gif"));
-        assert_eq!(s, PathBuf::from("/x/y/rec.rustynes-partial.gif"));
+        let s = staging_path(Path::new("/x/y/rec.gif"), "7-2-ff");
+        assert_eq!(s, PathBuf::from("/x/y/rec.7-2-ff.rustynes-partial.gif"));
         assert_eq!(Container::from_path(&s), Container::Gif);
         let mut p = params();
         p.out_path = s;
         let args = ffmpeg_args(&p, Path::new("/v"), Path::new("/a"));
-        assert_eq!(args.last().unwrap(), "/x/y/rec.rustynes-partial.gif");
+        assert_eq!(args.last().unwrap(), "/x/y/rec.7-2-ff.rustynes-partial.gif");
     }
 
     #[test]
     fn a_failed_encode_leaves_the_previous_recording_untouched() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("rec.mp4");
-        let staged = staging_path(&out);
+        let staged = staging_path(&out, "1-0-a");
         std::fs::write(&out, b"the recording the user already had").unwrap();
         std::fs::write(&staged, b"half an enc").unwrap();
 
@@ -1291,7 +1645,7 @@ mod tests {
     fn a_successful_encode_replaces_the_target() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("rec.mp4");
-        let staged = staging_path(&out);
+        let staged = staging_path(&out, "1-0-a");
         std::fs::write(&out, b"old").unwrap();
         std::fs::write(&staged, b"new encode").unwrap();
 

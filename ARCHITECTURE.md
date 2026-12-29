@@ -35,11 +35,11 @@ The reader should keep the [load-bearing decisions](#the-load-bearing-decisions)
 
 These cross-cutting choices span many files and are not negotiable without re-deriving large parts of the system.
 
-1. **Tight lockstep at PPU-dot resolution.** Of the three viable scheduling strategies (lockstep with PPU as master, catch-up at CPU-instruction granularity, hybrid), **lockstep is selected.** It is the only model that makes mid-instruction PPU events — sprite-zero hit at a precise dot, mid-scanline scroll writes, MMC3 IRQ at PPU dot 260 — trivially correct rather than requiring per-quirk patches. Mesen2 and ares both use it. The performance cost is modest (target ≤ 2 ms/frame core work).
+1. **Tight lockstep at PPU-dot resolution.** Of the three viable scheduling strategies (lockstep with PPU as master, catch-up at CPU-instruction granularity, hybrid), **lockstep is selected.** It is the only model that makes mid-instruction PPU events — sprite-zero hit at a precise dot, mid-scanline scroll writes, MMC3 IRQ at PPU dot 260 — trivially correct rather than requiring per-quirk patches. Mesen2 and ares both use it. It costs about 4 ms a frame on a 2020 desktop (`docs/performance.md`); the design's target of 2 ms was not met, and accuracy is not traded for it.
 
 2. **The Bus owns everything mutable.** The bus type owns the PPU, APU, mapper-via-cart, WRAM, controllers, and open-bus latch; the CPU borrows `&mut Bus` during `tick()`. Per the TetaNES postmortem, splitting the bus from the CPU was the most consequential mistake to avoid, because the alternative ("CPU holds PPU, but PPU also needs the CPU bus") creates an unwinnable borrow-checker fight.
 
-3. **One-directional crate graph.** `rustynes-cpu` has no PPU/APU dependency; `rustynes-ppu` depends on `rustynes-mappers` only; `rustynes-apu` is independent. Each chip is fuzzable and benchmarkable in isolation, and a future non-NES 6502 host port stays structurally possible.
+3. **One-directional crate graph.** `rustynes-cpu`, `rustynes-ppu` and `rustynes-apu` depend on no other crate of the workspace: the PPU reaches the cartridge through its own `PpuBus` trait, which the core implements. `rustynes-mappers` depends on `rustynes-apu`, for the sound chips on cartridges. Each chip is fuzzable and benchmarkable in isolation, and a future non-NES 6502 host port stays structurally possible.
 
 4. **Mapper IRQ logic lives in the mapper.** The PPU emits A12 transitions and scanline/vblank notifications; each mapper owns its own IRQ filter (MMC3's 3-falling-edges-of-M2, MMC5's scanline counter, the VRC/FME-7/N163 per-CPU-cycle counters).
 
@@ -58,15 +58,21 @@ rustynes/
 │   ├── rustynes-core/          # Glue: Nes struct, run loop, scheduler, Bus,
 │   │                           #   save state, region config. Re-exports chip crates.
 │   ├── rustynes-cpu/           # Ricoh 2A03 / 6502 CPU. No PPU/APU deps.
-│   ├── rustynes-ppu/           # 2C02 PPU. Depends on rustynes-mappers only.
-│   ├── rustynes-apu/           # 2A03 APU (incl. clean-room OPLL FM synthesis).
-│   ├── rustynes-mappers/       # Cartridge + Mapper trait + 51 mapper families + FDS.
-│   ├── rustynes-netplay/       # GGPO-style rollback netcode (UDP + WebRTC).
-│   ├── rustynes-cheevos/       # RetroAchievements (opt-in, native-only, rcheevos FFI).
+│   ├── rustynes-ppu/           # 2C02 PPU. No workspace deps.
+│   ├── rustynes-apu/           # 2A03 APU, and the OPLL and YMF288 FM synthesis.
+│   ├── rustynes-mappers/       # Cartridge + Mapper trait + 265 mapper families + FDS.
 │   ├── rustynes-frontend/      # winit + wgpu + cpal + egui (native) + wasm32 (web).
 │   │                           #   Builds the `rustynes` binary.
+│   ├── rustynes-libretro/      # The RetroArch core.
+│   ├── rustynes-mobile/        # The bridge of the Android and iOS apps
+│   │                           #   (with rustynes-android/ and rustynes-ios/).
+│   ├── rustynes-netplay/       # Rollback netcode (UDP + WebRTC).
+│   ├── rustynes-cheevos/       # RetroAchievements (rcheevos FFI; rustynes-ra/ on top).
+│   ├── rustynes-script/        # Sandboxed Lua.
 │   └── rustynes-test-harness/  # Test ROM runner, golden-master comparator, oracle diff.
 ```
+
+The rest (`gamedb`, `gfx-shaders`, `hdpack`, `probe`, `mcp`, `dap`, and `cosim` outside the workspace) and every crate's dependencies are in the table of [`docs/architecture.md`](docs/architecture.md#workspace-shape).
 
 **Why this split.** `rustynes-cpu` / `rustynes-ppu` / `rustynes-mappers` stand alone so each can be fuzzed and benchmarked in isolation and so adding a mapper touches no chip code (it implements a trait). `rustynes-frontend` is separate from the core so the chip stack stays `#![no_std]` + `alloc` (cross-compiled in CI to `thumbv7em-none-eabihf`) and so the test harness never pulls `wgpu` into CI. `rustynes-core` re-exports the public types from the chip crates, so consumers (frontend, harness, embedders) need only depend on `rustynes-core`.
 
@@ -121,7 +127,7 @@ Nes::tick_one_dot() {
 }
 ```
 
-`cpu_phase_offset` accounts for the random initial CPU/PPU alignment at power-on (seeded so save states stay deterministic; cold reset re-randomizes). In the dot-lockstep model above, the bus fanned a CPU access out to the right device without re-syncing the PPU or APU, because both had already been advanced by the enclosing dot loop.
+`cpu_phase_offset` was that model's alignment of the CPU and the PPU at power-on. Today both clocks start together at power-on, in one fixed alignment, and the power-on seed fills the work RAM and the open-bus latch, not the timing. (With `debug-hooks`, `Nes::power_cycle_aligned` starts in another alignment, for the hazard check.) In the dot-lockstep model above, the bus fanned a CPU access out to the right device without re-syncing the PPU or APU, because both had already been advanced by the enclosing dot loop.
 
 Under the shipped one-clock model that ordering is explicit rather than implicit: `start_cycle` pulls the PPU forward, the bus access happens, then `end_cycle` pulls it forward again. That is what makes a register write land at a defined dot instead of at whatever dot the loop happened to be on — and it is why `SystemBus::cycle` has to be the single counter, since two counters advanced by two rules is exactly the bug the split is designed to make unrepresentable.
 
@@ -129,28 +135,28 @@ Under the shipped one-clock model that ordering is explicit rather than implicit
 
 ## Public API Surface
 
-`rustynes-core` exposes the embedder-facing interface; the frontend, harness, and any future embedder consume it:
+`rustynes-core` exposes the embedder-facing interface; the frontend, harness, and any future embedder consume it. The part that every one of them uses (the rest is in the crate's documentation):
 
 ```rust
 pub struct Nes { /* opaque */ }
 
 impl Nes {
     pub fn from_rom(bytes: &[u8]) -> Result<Self, RomError>;
-    pub fn from_rom_with_region(bytes: &[u8], region: Region) -> Result<Self, RomError>;
     pub fn from_disk(disk: &[u8], bios: &[u8]) -> Result<Self, RomError>;  // FDS
+    pub fn from_nsf(nsf: &[u8]) -> Result<Self, RomError>;
     pub fn reset(&mut self);
     pub fn power_cycle(&mut self);
 
-    pub fn run_frame(&mut self) -> &Framebuffer;
-    pub fn audio_samples(&mut self) -> &[i16];   // band-limited, drained on read
-    pub fn set_buttons(&mut self, port: u8, buttons: Buttons);
+    pub fn run_frame(&mut self) -> &[u8];          // RGBA, 256 x 240
+    pub fn drain_audio(&mut self) -> Vec<f32>;     // band-limited, mono
+    pub fn set_buttons(&mut self, player: usize, b: Buttons);
 
-    pub fn snapshot(&self) -> SaveState;
-    pub fn restore(&mut self, state: &SaveState) -> Result<(), SaveStateError>;
+    pub fn snapshot(&self) -> Vec<u8>;             // the `.rns` format
+    pub fn restore(&mut self, data: &[u8]) -> Result<(), SnapshotError>;
 }
-
-pub enum Region { Ntsc, Pal, Dendy }
 ```
+
+The region comes from the ROM's header, which the hosts correct from the game database before they load it (`rustynes-gamedb`).
 
 Internally `Nes::from_rom` delegates to `rustynes_mappers::parse(bytes) -> Result<(Cartridge, Box<dyn Mapper>), RomError>`. The tuple shape is deliberate: `Cartridge` metadata is cheap to clone and used by the bus, save-state path, and debugger, while the `Box<dyn Mapper>` is the live mutable state owned exclusively by the bus.
 
@@ -228,7 +234,7 @@ DMC playback, sprite evaluation, the DMA controller, and the netplay/movie UIs a
 
 - **Hot paths** (`Cpu::tick`, `Ppu::tick`, mapper register access) avoid allocation and prefer fixed arrays. A `MapperCaps` capability cache skips per-CPU-cycle virtual calls a mapper does not use; a `(emphasis, color) → RGBA` LUT drives pixel emit; fat LTO and auto-vectorization apply across the chip stack.
 - **Determinism over micro-tricks** — any optimization must be byte-identical by construction, and frame output is gated by the commercial-ROM oracle.
-- **Profiling** — `cargo bench` (criterion, per chip + full-frame) plus `perf record` on the rendering-heavy bench; target ≤ 2 ms/frame headless.
+- **Profiling** — `cargo bench` (criterion, per chip + full-frame) plus `perf record` on the rendering-heavy bench. The figures are in `docs/performance.md`.
 
 ---
 

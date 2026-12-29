@@ -16,7 +16,12 @@
 # native target), the trace features of `rustynes-core`, the `no_std` thumbv7em
 # build, and the cosim crate, which `--workspace` does not include. The list
 # below was transcribed from ci.yml for the v3.2.0 cut. When ci.yml gains a
-# gate, add it here in the same change.
+# gate, add it here in the same change: scripts/ci/workflow_audit.py (v3.8.3) reads
+# both files and fails on a check of ci.yml's code jobs that is missing here. It found
+# fifteen on its first run.
+#
+# Every `cargo test` runs through scripts/ci/isolated-home.sh, as in ci.yml: a scratch
+# home, so that no test reads or writes the settings of whoever runs this.
 #
 # It never stops early: a red gate is reported and the next one still runs, so
 # one invocation gives the whole picture. Each gate's full output goes to its
@@ -63,6 +68,9 @@ gate() {
   local name="$1"; shift
   if [ -n "$only" ] && ! [[ "$name" =~ $only ]]; then return; fi
   local t0=$SECONDS
+  if [ "$1 ${2:-}" = "cargo test" ]; then
+    set -- env "RUNNER_TEMP=$log_dir" bash scripts/ci/isolated-home.sh "$@"
+  fi
   "$@" > "$log_dir/$name.log" 2>&1
   local rc=$?
   ran=$((ran + 1))
@@ -82,6 +90,15 @@ cosim=crates/rustynes-cosim/Cargo.toml
 
 gate citation-scan python3 -I scripts/provenance/citation_scan.py --check
 # The tools' own tests that ci.yml's lint job runs; no build, about a minute together.
+gate workflow-audit-test python3 -B scripts/ci/test_workflow_audit.py
+gate workflow-audit python3 -B scripts/ci/workflow_audit.py
+gate platform-filter .github/scripts/check-platform-filter.sh
+gate release-align bash .github/scripts/check-release-align.sh
+gate pgo-gate-test python3 -B scripts/pgo/test_gate.py
+gate bench-ceiling-selftest bash scripts/bench_regression_check-selftest.sh
+gate review-helpers-selftest bash scripts/ci/review-helpers-selftest.sh
+gate macos-app-selftest bash scripts/package/macos-app-selftest.sh
+gate figure-test python3 -IB docs/images/test_figure_scripts.py
 gate web-perf-tools-test python3 -B scripts/perf/test_web_perf_tools.py
 gate coverage-test python3 -B scripts/ci/test_coverage.py
 gate ra-proxy-test python3 -B scripts/cheevos/test_auth_proxy_stub.py
@@ -97,13 +114,36 @@ gate docs-site-test python3 -B scripts/test_build_docs_site.py
 gate rustdoc-theme-test python3 -B scripts/test_rustdoc_theme.py
 gate wiki-fetch-test python3 -I scripts/test_download_missing_nesdev_pages.py
 gate web-harness-test python3 -B tests/web/test_harness.py
+# ci.yml's jobs about documents, where the tool is installed.
+if command -v pre-commit >/dev/null; then
+  gate markdownlint pre-commit run markdownlint --all-files
+else
+  skip markdownlint "no pre-commit"
+fi
+if command -v reuse >/dev/null; then
+  gate reuse reuse lint
+elif command -v uvx >/dev/null; then
+  gate reuse uvx reuse lint
+else
+  skip reuse "neither reuse nor uvx"
+fi
+if [ -d docs/images/mermaid-cli/node_modules ]; then
+  gate mermaid python3 -IB docs/images/render_mermaid.py --check
+else
+  skip mermaid "docs/images/mermaid-cli is not installed"
+fi
 gate fmt cargo fmt --all --check
 gate fmt-cosim cargo fmt --manifest-path "$cosim" --check
 gate clippy-workspace cargo clippy --workspace --all-targets -- -D warnings
-gate clippy-cosim cargo clippy --manifest-path "$cosim" --all-targets --all-features -- -D warnings
-for f in cpu-boot-trace irq-timing-trace ppu-state-trace ppu-fetch-trace; do
+gate clippy-cosim cargo clippy --manifest-path "$cosim" --all-targets -- -D warnings
+gate clippy-cosim-all cargo clippy --manifest-path "$cosim" --all-targets --all-features -- -D warnings
+for f in cpu-boot-trace irq-timing-trace ppu-state-trace ppu-fetch-trace guest-profiler; do
   gate "clippy-core-$f" cargo clippy -p rustynes-core --all-targets --features "$f" -- -D warnings
 done
+gate clippy-servers-profiler cargo clippy -p rustynes-mcp -p rustynes-dap --all-targets --features rustynes-mcp/guest-profiler,rustynes-dap/guest-profiler -- -D warnings
+gate clippy-frontend-profiler cargo clippy -p rustynes-frontend --all-targets --features guest-profiler -- -D warnings
+gate clippy-script cargo clippy -p rustynes-script --all-targets --features script-sqlite,script-ipc -- -D warnings
+gate clippy-dap-no-lua cargo clippy -p rustynes-dap --no-default-features --all-targets -- -D warnings
 gate clippy-harness-traces cargo clippy -p rustynes-test-harness --all-targets --features cpu-boot-trace,irq-timing-trace,ppu-state-trace -- -D warnings
 gate clippy-harness-phi2 cargo clippy -p rustynes-test-harness --all-targets --features test-roms,phi2-write-sweep -- -D warnings
 gate clippy-ppu-phi2-pst cargo clippy -p rustynes-ppu --all-targets --features ppu-state-trace,phi2-write-sweep -- -D warnings
@@ -123,6 +163,7 @@ gate rustdoc-cosim env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --manifest
 # The fuzz targets run on nightly (CI's `fuzz` job), but they compile on the pinned
 # toolchain, and a changed signature breaks them there first (v3.8.2).
 gate check-fuzz cargo check --manifest-path fuzz/Cargo.toml
+gate wasm-core-bench env "WASM_BENCH_DIR=$log_dir/wasm-core-bench" WASM_OPT=none bash scripts/perf/wasm_core_bench/build.sh . ci debug-hooks
 gate no-std cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-features
 # The iOS FFI is `#[cfg(target_os = "ios")]`, so no cargo invocation above
 # compiles it; this script type-checks it on the host against a stub renderer.
@@ -132,6 +173,10 @@ gate ios-host-typecheck scripts/ios-host-typecheck.sh
 gate deny cargo deny check
 gate test-workspace cargo test --workspace
 gate test-cosim cargo test --manifest-path "$cosim"
+gate test-cosim-ppu-trace cargo test --manifest-path "$cosim" --features ppu-state-trace
+gate test-dap-no-lua cargo test -p rustynes-dap --no-default-features --test no_lua
+gate test-core-profiler cargo test -p rustynes-core --features guest-profiler --test guest_profiler
+gate test-servers-profiler cargo test -p rustynes-mcp -p rustynes-dap --features rustynes-mcp/guest-profiler,rustynes-dap/guest-profiler
 gate test-mappers-noaudio cargo test -p rustynes-mappers --no-default-features
 gate test-frontend-full cargo test -p rustynes-frontend --lib --features full
 gate test-core-features cargo test -p rustynes-core --features debug-hooks,hd-pack
@@ -139,7 +184,8 @@ gate test-ppu-features cargo test -p rustynes-ppu --features debug-hooks,hd-pack
 gate test-apu-features cargo test -p rustynes-apu --features debug-hooks
 gate test-script-features cargo test -p rustynes-script --features script-ipc,script-sqlite
 if [ $roms -eq 1 ]; then
-  gate test-roms cargo test --workspace --features test-roms
+  # Release, and the two packages that have the feature, as ci.yml's test-roms job.
+  gate test-roms cargo test --release -p rustynes-test-harness -p rustynes-mappers --features rustynes-test-harness/test-roms,rustynes-mappers/test-roms
   if [ -d tests/roms/external ] && [ -n "$(ls -A tests/roms/external 2>/dev/null)" ]; then
     gate test-roms-commercial cargo test --workspace --features test-roms,commercial-roms
   else

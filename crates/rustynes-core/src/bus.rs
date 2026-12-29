@@ -5834,43 +5834,12 @@ impl Bus for SystemBus {
     /// R1 double catch-up: tick whole PPU dots while
     /// `ppu_clock + ppu_divider <= target`.
     ///
-    /// R1c-3 (v2.0.0's `mmc3-m2-phase-irq`, removed at v2.9.9; now
-    /// `mmc3-a12-phase-probe` only): when the feature is enabled, `sub_dot` is seeded from the REAL M2-phase of this catch-up
-    /// call (`0` = pre-access / M2-low, called from `Cpu::start_cycle`
-    /// before the bus access; `2` = post-access / M2-high, called from
-    /// `Cpu::end_cycle` after it) instead of always restarting at `0`. Prior
-    /// to this experiment `sub_dot` was a call-LOCAL counter that reset to
-    /// zero on every invocation of this function — since `run_ppu_to` is
-    /// called twice per CPU cycle (once per half) and each half typically
-    /// ticks at most one PPU dot, the value threaded to
-    /// `Mapper::notify_a12_at_sub_dot` was almost always `0` regardless of
-    /// which half of the cycle actually produced the A12 transition. That
-    /// meant the M2-phase plumbing ADR-0002 describes ("sub-dot 0/1 is
-    /// M2-low, 2 is M2-high") was never actually true on the live R1
-    /// (non-DMA) scheduler path — only on the legacy `tick_one_cpu_cycle`
-    /// DMA-burst path (removed at v2.9.8, ADR 0042), which genuinely walked
-    /// all 3 dots of a cycle in one call with a persistent counter. This experiment closes that gap so
-    /// MMC3's (default-off) M2-phase-aware IRQ-visibility pipeline can be
-    /// evaluated against real phase data on the promoted core. See
-    /// `docs/adr/0002-irq-timing-coordination.md` and
-    /// `docs/audit/r1r2-per-dot-scheduler-attempt-2026-07-02.md`.
-    ///
-    /// When the feature is OFF this compiles to the exact prior
-    /// call-local-counter behavior (`sub_dot` always starts at `0`) —
-    /// byte-identical default build, per the project's additive/off-by-
-    /// default convention.
-    fn run_ppu_to(&mut self, target: u64, is_post_access: bool) {
+    /// `sub_dot` counts the dots of ONE call from 0, so it does not tell a mapper
+    /// which half of the CPU cycle an A12 edge fell in. Two experiments seeded it with
+    /// the real M2 half (`mmc3-m2-phase-irq`, removed at v2.9.9, and the counting-only
+    /// `mmc3-a12-phase-probe`, removed at v3.8.3); no board needs it (ADR 0002).
+    fn run_ppu_to(&mut self, target: u64, _is_post_access: bool) {
         let ppu_div = u64::from(self.ppu_div_cached);
-        // Seed the real M2-phase into `sub_dot` (0 = pre-access/M2-low catch-up,
-        // 2 = post-access/M2-high catch-up) for the v2.1.5 F5.0
-        // `mmc3-a12-phase-probe` observational tally (v2.0.0's
-        // `mmc3-m2-phase-irq` deferral also read it; removed at v2.9.9).
-        // The probe only counts, so the emulated timeline stays byte-identical
-        // even with its feature on. See ADR 0002.
-        #[cfg(feature = "mmc3-a12-phase-probe")]
-        let sub_dot = if is_post_access { 2u8 } else { 0u8 };
-        #[cfg(not(feature = "mmc3-a12-phase-probe"))]
-        let (sub_dot, _) = (0u8, is_post_access);
         // Built once for the whole catch-up: nothing in it changes between dots
         // but the sub-dot.
         let mut adapter = PpuBusAdapter {
@@ -5882,7 +5851,7 @@ impl Bus for SystemBus {
                 None
             },
             snoop_reads: self.ppu_read_snoop,
-            sub_dot,
+            sub_dot: 0,
         };
         while self.ppu_clock + ppu_div <= target {
             // No per-dot /NMI sampling here: the CPU reads the live level

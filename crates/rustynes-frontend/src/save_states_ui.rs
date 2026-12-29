@@ -17,7 +17,8 @@
 //! Texture lifetime: each thumbnail is decoded into an [`egui::ColorImage`]
 //! and uploaded once via `ctx.load_texture`, then CACHED keyed by slot. The
 //! cache is invalidated for a slot when it is (re)saved, dropped wholesale on
-//! ROM change, and lazily (re)built on window open — never per frame.
+//! ROM change, and lazily (re)built on window open — never per frame. The files are
+//! read outside the interface pass ([`SaveStatesUi::read_slots`]).
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +48,8 @@ pub enum SaveStateRequest {
 /// human-readable save time, refreshed when the window opens / the slot is
 /// saved.
 struct SlotTile {
+    /// The thumbnail as read, until it is uploaded.
+    picture: Option<Vec<u8>>,
     /// Uploaded thumbnail handle, or `None` for an empty / thumbnail-less slot.
     texture: Option<egui::TextureHandle>,
     /// Whether a slot file exists at all (drives "Empty" vs the placeholder).
@@ -74,17 +77,6 @@ pub struct SaveStatesUi {
 }
 
 impl SaveStatesUi {
-    /// Open the window and (re)build the slot cache for `rom_sha256`.
-    pub fn open(
-        &mut self,
-        ctx: &egui::Context,
-        data_dir: Option<&Path>,
-        rom_sha256: Option<[u8; 32]>,
-    ) {
-        self.open = true;
-        self.rebuild(ctx, data_dir, rom_sha256);
-    }
-
     /// Drop every cached texture (called on ROM change to avoid leaking the
     /// old game's thumbnails) — the next open rebuilds.
     pub fn invalidate_all(&mut self) {
@@ -105,78 +97,57 @@ impl SaveStatesUi {
         self.request.take()
     }
 
-    /// Rebuild the slot cache (thumbnails + timestamps) for the current ROM.
-    /// Drops textures wholesale when the ROM changed.
-    fn rebuild(
-        &mut self,
-        ctx: &egui::Context,
-        data_dir: Option<&Path>,
-        rom_sha256: Option<[u8; 32]>,
-    ) {
+    /// Read the slots that are not known, for the game `rom_sha256`: all of them once the
+    /// window is open or shows another game, and one that was saved. Called before the
+    /// interface pass, without the core's lock (v3.8.3); it was done in the pass, and with
+    /// a debugger window open under the lock, so the game waited for eight files.
+    pub fn read_slots(&mut self, data_dir: Option<&Path>, rom_sha256: Option<[u8; 32]>) {
+        if !self.open {
+            return;
+        }
         if self.cached_for != rom_sha256 {
             self.tiles.clear();
             self.cached_for = rom_sha256;
         }
         self.tiles.resize_with(MANAGED_SLOTS as usize, || None);
-        let (Some(dir), Some(sha)) = (data_dir, rom_sha256.as_ref()) else {
-            // No data dir / no ROM: every tile is empty.
-            for t in &mut self.tiles {
-                *t = Some(SlotTile {
-                    texture: None,
-                    occupied: false,
-                    when: "Empty".into(),
-                });
-            }
-            return;
-        };
-        for slot in 0..MANAGED_SLOTS {
-            // Only (re)build a slot that has no cached tile (keeps the
-            // per-frame cost zero on a window that is merely open).
-            if self.tiles[slot as usize].is_some() {
+        for (slot, tile) in (0..).zip(&mut self.tiles) {
+            if tile.is_some() {
                 continue;
             }
-            let tile = match save_state::slot_meta(dir, sha, slot) {
-                Ok(Some(meta)) => {
-                    let texture = meta
-                        .thumbnail
-                        .as_deref()
-                        .and_then(|rgba| upload_thumbnail(ctx, slot, rgba));
-                    SlotTile {
-                        texture,
-                        occupied: true,
-                        when: format_modified(meta.modified),
-                    }
-                }
-                _ => SlotTile {
+            // No data dir / no ROM: every tile is empty.
+            let meta = data_dir
+                .zip(rom_sha256.as_ref())
+                .and_then(|(dir, sha)| save_state::slot_meta(dir, sha, slot).ok().flatten());
+            *tile = Some(meta.map_or_else(
+                || SlotTile {
+                    picture: None,
                     texture: None,
                     occupied: false,
                     when: "Empty".into(),
                 },
-            };
-            self.tiles[slot as usize] = Some(tile);
+                |meta| SlotTile {
+                    picture: meta.thumbnail,
+                    texture: None,
+                    occupied: true,
+                    when: format_modified(meta.modified),
+                },
+            ));
         }
     }
 
     /// Render the window. `active_slot` is highlighted; clicks queue a request
     /// (drained via [`Self::take_request`]) for the app to act on after the
     /// egui pass.
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        data_dir: Option<&Path>,
-        rom_sha256: Option<[u8; 32]>,
-        active_slot: u8,
-        rom_loaded: bool,
-    ) {
+    pub fn show(&mut self, ctx: &egui::Context, active_slot: u8, rom_loaded: bool) {
         if !self.open {
             return;
         }
-        // Re-resolve the cache if the ROM changed since it was built (e.g. the
-        // user loaded a different game with the window left open), and v3.8.2
-        // where a slot was invalidated: it was drawn as empty until the window
-        // was opened again.
-        if self.cached_for != rom_sha256 || self.tiles.iter().any(Option::is_none) {
-            self.rebuild(ctx, data_dir, rom_sha256);
+        for (slot, tile) in (0..).zip(&mut self.tiles) {
+            if let Some(tile) = tile
+                && let Some(rgba) = tile.picture.take()
+            {
+                tile.texture = upload_thumbnail(ctx, slot, &rgba);
+            }
         }
         let mut open = self.open;
         egui::Window::new("Save States")
@@ -369,6 +340,7 @@ mod tests {
         // Mark two tiles "present" (texture None is fine for this test).
         for slot in [2usize, 5] {
             ui.tiles[slot] = Some(SlotTile {
+                picture: None,
                 texture: None,
                 occupied: true,
                 when: "now".into(),
@@ -401,7 +373,8 @@ mod tests {
                 });
             }
         }
-        let mut out = ctx.run_ui(input, |_| ui.show(ctx, Some(dir), Some(SHA), 0, true));
+        ui.read_slots(Some(dir), Some(SHA));
+        let mut out = ctx.run_ui(input, |_| ui.show(ctx, 0, true));
         out.textures_delta.clear();
     }
 

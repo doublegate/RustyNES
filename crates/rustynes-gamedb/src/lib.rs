@@ -22,11 +22,12 @@
 //! Every platform applies it the same way since v2.9.8, through [`correct_rom`]
 //! (the header, before the core parses it) and [`correct_console`] (the
 //! mirroring, on the built console): the desktop and both browser builds, the
-//! Android / iOS bridge (`rustynes-mobile`), the libretro core and the coverage
-//! harness. Before v2.9.8 the mobile bridge and the libretro core applied none
-//! of it. It is still a **host** concern, not a core one: the core test suites
-//! (AccuracyCoin, the commercial oracle, `nestest`) construct the `Nes` directly
-//! and never consult this DB, so they stay byte-identical. The override is deterministic (same CRC ⇒ same
+//! Android / iOS bridge (`rustynes-mobile`), the libretro core, and the test
+//! harness for the commercial dumps, whose kept pictures and coverage sweep load a
+//! dump as a player's program does. Before v2.9.8 the mobile bridge and the libretro
+//! core applied none of it. It is still a **host** concern, not a core one: the suites
+//! on committed ROMs (AccuracyCoin, `nestest`, blargg) construct the `Nes` directly
+//! and never consult this DB. The override is deterministic (same CRC ⇒ same
 //! mirroring) and persisted in the save-state, so netplay + rollback stay
 //! consistent. Both peers in a netplay session resolve the same override from
 //! the shared ROM.
@@ -51,9 +52,8 @@ const DB_TEXT: &str = include_str!("game_database.txt");
 /// header." `mirroring` is applied post-construction via
 /// [`rustynes_core::Nes::set_mirroring_override`]; `region` / `mapper` /
 /// `submapper` are applied by patching the iNES header bytes before the core
-/// parses them (see [`apply_header_overrides`]). This is **frontend-only**: the
-/// core test suites construct the `Nes` directly and never consult the DB, so
-/// `AccuracyCoin` / the commercial oracle stay byte-identical.
+/// parses them (see [`apply_header_overrides`]). The core never does this by itself;
+/// who does is in the crate's documentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameDbEntry {
     /// CRC32 of PRG-ROM + CHR-ROM (header/trainer excluded) — the key.

@@ -37,28 +37,55 @@ AGY_ARCHIVE_END='<!-- agy-archive-end -->'
 # round six: seven "Earlier review rounds" wrappers, 15 `<details>` against 13 `</details>`.
 AGY_ARCHIVE_SECTION='<!-- agy-archive-section -->'
 
+# The text of a review, on stdin, as it may go into a comment: every hidden line of ours that it
+# quotes is broken (`<!- - agy-...`), so that a real one is only ever one that agy-review.sh wrote.
+# A reader cannot tell a quoted sentinel from a real one whatever it looks at (reviews of this very
+# file have quoted each of them, alone, together and as a whole archive); a writer can.
+#
+# Comments posted before this existed (v3.8.3) may hold a quoted sentinel on a line of its own.
+# Such a round can be read as ending there, until the reviewer has edited the comment once.
+agy_escape_sentinels() {
+  sed -E 's/<!--([[:space:]]*(agy-|antigravity-pr-review))/<!- -\1/g'
+}
+
+# Where the archive of a comment body is, for the three readers below: awk functions that take the
+# body in `L[1..N]` and set `from`, the first line that is not the newest round, `start`, the line
+# of the start sentinel, and `stop`, the line of the end sentinel; 0, 0 and 0 without an archive.
+#
+# The first section sentinel is ours, because the text above it is escaped. A body from before that
+# sentinel existed has none, and is split at the start sentinel. The end is the LAST one: rounds
+# archived before the escaping may quote it. WHOLE LINES are matched, not a pattern. This is the ONE
+# rule for where a round ends: agy-review.sh, pr-merge-ready.sh and pr-review-round.sh read by it.
+# shellcheck disable=SC2016 # awk's own variables
+AGY_FIND_ARCHIVE='
+  { sub(/\r$/, ""); L[++N] = $0 }
+  function find_archive(   i) {
+    from = start = stop = 0
+    for (i = 1; i <= N; i++) {
+      if (L[i] == sec && !from) from = i
+      if (L[i] == s && !start) start = i
+      if (L[i] == e) stop = i
+    }
+    if (!from) from = start
+  }'
+
 # The newest round of a comment body: everything after the marker, before the archive.
 #
-# `awk` matching WHOLE LINES rather than `sed` with a pattern, because a review body
-# legitimately contains regex metacharacters, backslashes and HTML, and the sentinels must not
-# match a line that merely mentions one.
+# It stops at the SECTION sentinel, not the start sentinel: the `<details>` wrapper lives between
+# the two, and capturing it here would append a stray opener to the newest round. It drops the CR
+# of a body edited in a browser, or the marker's line would not be known below. It reads to the
+# end of its input: `exit` would kill a writer still writing (SIGPIPE).
 agy_body_head() {
   local marker="$1"
-  # Stops at the SECTION sentinel, not the start sentinel: the `<details>` wrapper lives
-  # between the two, and capturing it here would append a stray opener to the newest round.
-  # Drops the CR of a body edited in a browser, or the marker's line would not be known below.
-  # Reads to the end of its input either way: `exit` would kill a writer still writing (SIGPIPE).
-  # Falls back to the start sentinel so a body written before the section sentinel existed
-  # still splits correctly.
-  awk -v s="$AGY_ARCHIVE_START" -v sec="$AGY_ARCHIVE_SECTION" \
-      'done { next } { sub(/\r$/, "") } $0 == sec || $0 == s { done = 1; next } { print }' \
+  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" "$AGY_FIND_ARCHIVE"'
+      END {
+        find_archive()
+        for (i = 1; i <= N && (!from || i < from); i++) print L[i]
+      }' \
     | grep -v -F -x "$marker" || true
 }
 
 # The archived rounds of a comment body: everything strictly between the sentinels.
-#
-# The `$0 == e` test comes FIRST so a body whose archive is empty yields nothing rather than
-# emitting its own end sentinel.
 agy_body_archive() {
   # Emits only whole rounds: inside the sentinels, output starts at the FIRST round mark.
   #
@@ -67,18 +94,24 @@ agy_body_archive() {
   # inside the sentinels ahead of the first round; starting at the round mark discards them,
   # so a corrupted archive heals on its first pass instead of needing a manual edit. The
   # matching stray `</details>` is dropped by the tail filter below for the same reason.
-  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v r="$AGY_ROUND_MARK" '
-    { sub(/\r$/, "") }
-    $0 == e { inside = 0 }
-    inside  { buf[n++] = $0; if (first < 0 && $0 == r) first = n - 1 }
-    $0 == s { inside = 1 }
-    BEGIN   { first = -1; n = 0 }
+  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" \
+      -v r="$AGY_ROUND_MARK" "$AGY_FIND_ARCHIVE"'
     END {
+      find_archive()
+      first = -1
+      n = 0
+      if (start) {
+        if (stop < start) stop = N + 1
+        for (i = start + 1; i < stop; i++) {
+          buf[n++] = L[i]
+          if (first < 0 && L[i] == r) first = n - 1
+        }
+      }
       # With round marks present, start at the first one: that discards a wrapper captured
       # by an older layout. With NONE present the archive predates round marks entirely, so
       # emit it verbatim -- dropping it would silently destroy the review history, which is
       # a worse failure than the nesting this guards against.
-      start = (first >= 0) ? first : 0
+      at = (first >= 0) ? first : 0
       # Trim a trailing wrapper close (plus blank lines before it) ONLY when an older wrapper
       # was actually skipped above (first > 0): that is the one case with a stray close to
       # remove. The trim used to run on every archive, guarded by a whole-archive count of
@@ -86,10 +119,10 @@ agy_body_archive() {
       # a standalone `</details>` or uses `<details open>` tipped that count and lost a
       # legitimate closing tag (agy reviews of SLAC #24 and Rusty2600 #53).
       if (first > 0) {
-        while (n > start && buf[n-1] == "") n--
-        if (n > start && buf[n-1] == "</details>") n--
+        while (n > at && buf[n-1] == "") n--
+        if (n > at && buf[n-1] == "</details>") n--
       }
-      for (i = start; i < n; i++) print buf[i]
+      for (i = at; i < n; i++) print buf[i]
     }' || true
 }
 
@@ -106,16 +139,16 @@ agy_body_archive() {
 # that legacy preamble is read too -- up to the first round mark only, so a note quoted inside a
 # round's text is still never counted -- or a migrated comment would lose its disclosure.
 agy_body_dropped_count() {
-  awk -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" -v r="$AGY_ROUND_MARK" '
-    done { next }
-    { sub(/\r$/, "") }
-    $0 == sec { between = 1; next }
-    $0 == s   { between = 0; pre = 1; next }
-    pre && $0 == r { done = 1; next }
-    (between || pre) && match($0, /^<sub>[0-9]+ earlier round\(s\) dropped/) {
-      n = substr($0, 6); sub(/[^0-9].*$/, "", n); print n + 0; found = 1; done = 1; next
-    }
-    END { if (!found) print 0 }'
+  awk -v s="$AGY_ARCHIVE_START" -v e="$AGY_ARCHIVE_END" -v sec="$AGY_ARCHIVE_SECTION" \
+      -v r="$AGY_ROUND_MARK" "$AGY_FIND_ARCHIVE"'
+    END {
+      find_archive()
+      for (i = from; from && i <= N && !(i > start && L[i] == r); i++)
+        if (L[i] ~ /^<sub>[0-9]+ earlier round\(s\) dropped/) {
+          n = substr(L[i], 6); sub(/[^0-9].*$/, "", n); print n + 0; exit
+        }
+      print 0
+    }'
 }
 
 # Prefix of the hidden line that records when a review was posted. The comment head carries

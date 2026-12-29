@@ -32,6 +32,12 @@ pub trait Transport {
     /// Return all messages that have arrived from the remote peer since the
     /// previous call. Never blocks.
     fn poll(&mut self) -> Vec<NetMessage>;
+
+    /// v3.8.3 — how long a datagram takes to the furthest peer and back, where the
+    /// transport measures it: the sealed UDP ones do. `None` where it is not known.
+    fn round_trip(&self) -> Option<core::time::Duration> {
+        None
+    }
 }
 
 /// v3.4.0 — a boxed transport is a transport, so a frontend can hold one
@@ -44,6 +50,10 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 
     fn poll(&mut self) -> Vec<NetMessage> {
         (**self).poll()
+    }
+
+    fn round_trip(&self) -> Option<core::time::Duration> {
+        (**self).round_trip()
     }
 }
 

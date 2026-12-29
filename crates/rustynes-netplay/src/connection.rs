@@ -102,6 +102,7 @@ struct Sealed {
     /// evidently still handshaking.
     handshake_reply: Vec<u8>,
     last_reply: Option<Instant>,
+    ping: crate::ping::Ping,
 }
 
 /// The datagram backend a [`UdpTransport`] rides on. Either a plain
@@ -313,6 +314,7 @@ impl UdpTransport {
             auth,
             handshake_reply,
             last_reply: None,
+            ping: crate::ping::Ping::new(1),
         }));
     }
 
@@ -367,8 +369,9 @@ impl UdpTransport {
         };
         match sealed.auth.open(data) {
             Ok((_sender, payload)) => {
+                let ping = sealed.ping.hear(0, payload, Instant::now());
                 let msg = NetMessage::from_bytes(payload);
-                if msg.is_none() {
+                if msg.is_none() && ping.is_none() {
                     self.dropped_invalid = self.dropped_invalid.saturating_add(1);
                     return None;
                 }
@@ -380,6 +383,10 @@ impl UdpTransport {
                 {
                     self.remote = Some(from);
                     self.roamed = self.roamed.saturating_add(1);
+                }
+                if let Some(Some(answer)) = ping {
+                    let answer = sealed.auth.seal(&answer);
+                    self.send_raw(&answer);
                 }
                 msg
             }
@@ -412,6 +419,12 @@ impl UdpTransport {
     /// source-aware primitive [`poll`](Transport::poll) is built on, and the
     /// one the connection uses to ADOPT a peer in host-listen mode.
     fn poll_with_source(&mut self) -> Vec<(NetMessage, SocketAddr)> {
+        if let Some(sealed) = self.sealed.as_mut()
+            && let Some(ask) = sealed.ping.ask(Instant::now())
+        {
+            let ask = sealed.auth.seal(&ask);
+            self.send_raw(&ask);
+        }
         let mut out = Vec::new();
         let mut buf = [0u8; RECV_BUF_LEN];
         for _ in 0..MAX_DATAGRAMS_PER_POLL {
@@ -502,6 +515,10 @@ impl Transport for UdpTransport {
             .into_iter()
             .map(|(msg, _from)| msg)
             .collect()
+    }
+
+    fn round_trip(&self) -> Option<Duration> {
+        self.sealed.as_ref()?.ping.round_trip()
     }
 }
 
@@ -1775,6 +1792,9 @@ mod tests {
             DatagramAuth::pair(&SessionIdentity::new([1; 32], [2; 32]), [1; 16], [2; 16]).unwrap();
         t.enable_auth(auth, b"REPLY".to_vec());
         let mut buf = [0u8; 64];
+        // The first poll asks how far the peer is (`crate::ping`), and the next in a second.
+        assert_eq!(t.poll(), Vec::new());
+        peer.recv_from(&mut buf).expect("the question");
 
         peer.send_to(&[NetMessage::TAG_SYNC], me).unwrap();
         std::thread::sleep(Duration::from_millis(5));

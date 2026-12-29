@@ -64,7 +64,7 @@ A bare `cargo build` from the root builds only `rustynes-libretro`
 | Format apply | `cargo fmt --all` |
 | Generate docs | `cargo doc --workspace --no-deps --open` |
 | Bench | `cargo bench --workspace` |
-| Fuzz (one harness) | `cargo +nightly fuzz run cartridge_parse` |
+| Fuzz (one harness) | `cargo +nightly fuzz run cartridge_parser` |
 
 ## Cargo features of the binary
 
@@ -217,9 +217,13 @@ cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-feature
   10% slower; `docs/benchmarks.md` §7) + the fuzz job. Runs the
   feature-combo clippy gates (`scripting`, `hd-pack`, `retroachievements`, and
   both wasm flavours) — never `--all-features` (the `scripting`/mlua and
-  `script-wasm`/piccolo backends are mutually exclusive). Skips
-  entirely on documentation-only pushes (`paths-ignore`), and cancels
-  superseded PR runs (`concurrency`).
+  `script-wasm`/piccolo backends are mutually exclusive). It always starts,
+  because branch protection waits for its `CI success`. A job named `changes`
+  sees what was touched. A change of documents alone skips the compiled jobs and
+  runs `prose`, the tests of this repository that read documents (v3.8.3). Text that
+  is compiled into the program, such as the game database, counts as code; the list is
+  checked by `scripts/ci/workflow_audit.py`. Superseded PR runs are cancelled
+  (`concurrency`).
 - `workflows/android.yml` — `cargo ndk` cross-compiles `rustynes-mobile` +
   `rustynes-android`, generates the UniFFI Kotlin
   bindings once, and runs the Gradle build on those (`-PrustynesPrebuiltLibs`) (AGP 9.5.3 / Gradle 9.9.4 / compileSdk 37.1

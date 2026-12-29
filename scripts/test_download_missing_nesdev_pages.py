@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for the ``--pages`` refresh mode of `download_missing_nesdev_pages.py`.
+"""Tests for `download_missing_nesdev_pages.py` and `process_raw_nesdev_pages.py`.
 
 Stdlib only, no network (``fetch`` is replaced), so this runs anywhere the
 tool does:
@@ -15,15 +15,48 @@ directory equal to the mirror destroyed the only copy.
 
 from __future__ import annotations
 
+import contextlib
+import datetime
+import io
+import json
 import os
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import download_missing_nesdev_pages as dl  # noqa: E402
+import process_raw_nesdev_pages as raw  # noqa: E402
+import restore_nesdev_wiki_image_links as links  # noqa: E402
+
+
+def wiki_page(title: str, content: str = "NEW", redirect: str | None = None, **config: object) -> bytes:
+    """A page as the live wiki sends it, reduced to what the scripts read."""
+    values: dict[str, object] = {
+        "wgCanonicalSpecialPageName": False,
+        "wgPageName": title.replace(" ", "_"),
+        "wgRevisionId": 24507,
+        "wgArticleId": 45,
+        "wgIsArticle": True,
+        **config,
+    }
+    if redirect:
+        values |= {"wgRedirectedFrom": title, "wgInternalRedirectTargetUrl": redirect}
+    return (
+        f"<!DOCTYPE html>\n<html><head><title>{title} - NESdev Wiki</title>"
+        f"<script>RLCONF={json.dumps(values, separators=(',', ':'))};</script>"
+        f'<meta property="og:url" content="https://www.nesdev.org/wiki/{title}"></head><body>'
+        f'<div id="mw-content-text" class="mw-body-content">{content}'
+        '<div class="printfooter">Retrieved</div></div>'
+        '<div id="mw-normal-catlinks" class="mw-normal-catlinks"><a href="/wiki/Special:Categories">'
+        'Categories</a>: <ul><li><a href="/wiki/Category:APU">APU</a></li></ul></div>'
+        "<li> This page was last edited on 24 October 2026, at 17:36.</li></body></html>\n"
+    ).encode()
 
 
 class RefreshPagesTest(unittest.TestCase):
@@ -39,7 +72,7 @@ class RefreshPagesTest(unittest.TestCase):
 
         def fake_fetch(url: str) -> tuple[int, bytes]:
             self.calls.append(url)
-            return self.responses.get(url, (200, b"NEW:" + url.encode()))
+            return self.responses.get(url, (200, wiki_page(url.rsplit("/", 1)[1])))
 
         dl.fetch = fake_fetch
 
@@ -63,7 +96,7 @@ class RefreshPagesTest(unittest.TestCase):
         rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.backup))
         self.assertEqual(rc, 0)
         self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"OLD")
-        self.assertTrue((self.mirror / "RAMBO_1.xhtml").read_bytes().startswith(b"NEW:"))
+        self.assertTrue((self.mirror / "RAMBO_1.xhtml").read_bytes().startswith(b"<!DOCTYPE html>"))
         self.assertFalse(list(self.mirror.glob(".*.tmp")))
 
     def test_existing_page_needs_a_backup_dir(self) -> None:
@@ -207,7 +240,7 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"RACE")
         self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
         # The run goes on past the clash, and the report is still written.
-        self.assertTrue((self.mirror / "CNROM.xhtml").read_bytes().startswith(b"NEW:"))
+        self.assertTrue((self.mirror / "CNROM.xhtml").read_bytes().startswith(b"<!DOCTYPE html>"))
         self.assertIn("FAILED RAMBO_1.xhtml", report.read_text())
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
@@ -302,6 +335,584 @@ class RefreshPagesTest(unittest.TestCase):
                 self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 2)
         self.assertEqual(self.calls, [])
         self.assertFalse((self.mirror / "CNROM.xhtml").exists())
+
+    def test_a_200_that_is_no_page_keeps_the_old_copy(self) -> None:
+        good = wiki_page("CNROM")
+        for name, body in {
+            "login or error page": b"<!DOCTYPE html><html><body>Please log in</body></html>",
+            "cut off": good[: len(good) // 2],
+            "special page": wiki_page("CNROM", wgIsArticle=False),
+            "no such page": wiki_page("CNROM", wgArticleId=0),
+        }.items():
+            with self.subTest(name):
+                (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+                self.responses[f"{dl.NESDEV_BASE}/wiki/CNROM"] = (200, body)
+                rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
+                self.assertEqual(rc, 1)
+                self.assertEqual((self.mirror / "CNROM.xhtml").read_bytes(), b"OLDC")
+
+    def test_a_redirect_becomes_the_crawlers_small_page(self) -> None:
+        url = f"{dl.NESDEV_BASE}/wiki/INES_Mapper_185"
+        self.responses[url] = (200, wiki_page("INES Mapper 185", redirect="/wiki/CNROM#CHR_disable"))
+        self.assertEqual(self.run_main("--pages", "INES Mapper 185"), 0)
+        text = (self.mirror / "INES_Mapper_185.xhtml").read_text()
+        self.assertIn('See <a href="CNROM.xhtml#CHR_disable">CNROM</a>.', text)
+        self.assertEqual(dl.STUB_RE.search(text).group(1), "CNROM.xhtml")
+        ET.fromstring(text)
+
+    def test_a_redirect_to_a_redirect_names_its_target(self) -> None:
+        body = wiki_page("Huang-1 pinout", redirect="/w/index.php?title=Huang_pinout&redirect=no")
+        stub = dl.redirect_stub("Huang-1 pinout", body).decode()
+        self.assertIn('See <a href="Huang_pinout.xhtml">Huang pinout</a>.', stub)
+
+    def test_a_refusal_ends_the_run(self) -> None:
+        def refuse(url: str) -> tuple[int, bytes]:
+            self.calls.append(url)
+            raise dl.StopFetching(f"HTTP 403 from {url}")
+
+        dl.fetch = refuse
+        self.assertEqual(self.run_main("--pages", "CNROM", "RAMBO-1"), 3)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(list(self.mirror.iterdir()), [])
+
+
+class FetchTest(unittest.TestCase):
+    """The real ``fetch`` over a fake opener and a fake clock."""
+
+    URL = f"{dl.NESDEV_BASE}/wiki/CNROM"
+
+    def setUp(self) -> None:
+        self.saved = (dl._opener, dl.time, dl._last_request, dl._interval)
+        self.now = 1000.0
+        self.sent: list[tuple[float, str, str]] = []
+        self.answers: list[tuple[int, dict[str, str]]] = []
+        self.refuser = ""
+        test = self
+
+        class Clock:
+            @staticmethod
+            def monotonic() -> float:
+                return test.now
+
+            @staticmethod
+            def sleep(seconds: float) -> None:
+                test.now += seconds
+
+        class Response(io.BytesIO):
+            status = 200
+            headers: dict[str, str] = {}
+
+            def geturl(self) -> str:
+                return test.sent[-1][1]
+
+        class Opener:
+            @staticmethod
+            def open(req, timeout):  # noqa: ANN001, ANN205
+                test.sent.append((test.now, req.full_url, req.get_header("User-agent")))
+                status, headers = test.answers.pop(0) if test.answers else (200, {})
+                if status != 200:
+                    raise urllib.error.HTTPError(test.refuser or req.full_url, status, "", headers, io.BytesIO(b"no"))
+                return Response(b"body")
+
+        dl._opener, dl.time, dl._last_request = Opener, Clock, float("-inf")
+        self.quiet = contextlib.redirect_stderr(io.StringIO())
+        self.quiet.__enter__()
+
+    def tearDown(self) -> None:
+        self.quiet.__exit__(None, None, None)
+        dl._opener, dl.time, dl._last_request, dl._interval = self.saved
+
+    def test_only_page_addresses_are_requested(self) -> None:
+        base = dl.NESDEV_BASE
+        for url in (
+            f"{base}/w/api.php?action=opensearch",
+            f"{base}/w/index.php?title=CNROM",
+            f"{base}/w/images/default/7/72/A.jpg",
+            f"{base}/wiki/../w/api.php",
+            f"{base}/wiki/%2e%2e/w/api.php",
+            "http://www.nesdev.org/wiki/CNROM",
+            "https://example.org/wiki/CNROM",
+        ):
+            with self.subTest(url), self.assertRaises(ValueError):
+                dl.fetch(url)
+        self.assertEqual(self.sent, [])
+
+    def test_requests_are_paced_and_name_nobody(self) -> None:
+        for _ in range(3):
+            self.assertEqual(dl.fetch(self.URL), (200, b"body"))
+        times = [t for t, _, _ in self.sent]
+        self.assertEqual([b - a for a, b in zip(times, times[1:])], [1.5, 1.5])
+        agent = self.sent[0][2]
+        self.assertEqual(agent, "wiki-mirror-refresh/1.0 (personal offline copy; one request at a time)")
+
+    def test_a_redirect_waits_like_any_request(self) -> None:
+        handler = dl._CheckedRedirects()
+        before = self.now
+        request = urllib.request.Request(self.URL)
+        handler.redirect_request(request, None, 302, "", {}, f"{dl.NESDEV_BASE}/wiki/Other")
+        self.assertEqual(self.now - before, dl.MIN_INTERVAL)
+        with self.assertRaises(ValueError):
+            handler.redirect_request(request, None, 302, "", {}, "https://example.org/wiki/Other")
+
+    def test_the_first_refusal_stops(self) -> None:
+        for status in (401, 403, 429):
+            with self.subTest(status):
+                self.sent.clear()
+                self.answers = [(status, {"Server": "x"})]
+                with self.assertRaisesRegex(dl.StopFetching, f"HTTP {status} from {self.URL}") as cm:
+                    dl.fetch(self.URL)
+                self.assertIn("Server: x\n\nno", cm.exception.evidence)
+                self.assertEqual(len(self.sent), 1)
+
+    def test_a_refusal_names_the_address_that_refused(self) -> None:
+        self.refuser = f"{dl.NESDEV_BASE}/wiki/Final"
+        self.answers = [(403, {})]
+        with self.assertRaises(dl.StopFetching) as cm:
+            dl.fetch(self.URL)
+        for text in (str(cm.exception), cm.exception.evidence):
+            self.assertIn(f"{self.refuser} (redirected from {self.URL})", text)
+
+    def test_an_overloaded_site_is_waited_for_then_left_alone(self) -> None:
+        self.answers = [(503, {}), (503, {"Retry-After": "300"})]
+        self.assertEqual(dl.fetch(self.URL), (200, b"body"))
+        times = [t for t, _, _ in self.sent]
+        self.assertEqual([b - a for a, b in zip(times, times[1:])], [60.0, 300.0])
+
+        self.sent.clear()
+        self.answers = [(503, {})] * 9
+        with self.assertRaises(dl.StopFetching):
+            dl.fetch(self.URL)
+        self.assertEqual(len(self.sent), len(dl.BACKOFF_SECONDS) + 1)
+
+    def test_a_very_long_retry_after_stops_at_once(self) -> None:
+        self.answers = [(503, {"Retry-After": "86400"})]
+        with self.assertRaises(dl.StopFetching):
+            dl.fetch(self.URL)
+        self.assertEqual(len(self.sent), 1)
+
+
+class FakeWiki:
+    """Listings and pages in the wiki's markup, two rows to a listing page."""
+
+    def __init__(self) -> None:
+        self.articles = {
+            "New page": "10:00, 1 June 2026",
+            "CNROM": "08:55, 8 December 2026",
+            "Old page": "10:00, 1 January 2020",
+        }
+        self.redirects = {"INES Mapper 185": "CNROM", "INES Mapper 003": "CNROM"}
+        self.others = ["Talk:MMC5", "User:A/B.c"]
+        self.recent = ["Talk:MMC5"]
+        self.files = {"Here it is.png": "10:00, 1 July 2026", "New.png": "11:00, 2 July 2026"}
+        self.calls: list[str] = []
+        self.refuse_after: int | None = None
+
+    def fetch(self, url: str) -> tuple[int, bytes]:
+        dl.check_allowed(url)
+        if self.refuse_after is not None and len(self.calls) >= self.refuse_after:
+            raise dl.StopFetching("HTTP 403")
+        self.calls.append(url)
+        path = dl.urllib.parse.unquote_plus(url.split("/wiki/")[1])
+        name, _, query = path.partition("?")
+        params = dict(p.split("=", 1) for p in query.split("&") if p)
+        if not name.startswith("Special:"):
+            title = name.replace("_", " ")
+            goal = self.redirects.get(title)
+            return 200, wiki_page(title, redirect=f"/wiki/{goal}" if goal else None)
+        body = getattr(self, name.removeprefix("Special:"))(params)
+        return 200, wiki_page(name, body, wgCanonicalSpecialPageName=name, wgIsArticle=False)
+
+    def AncientPages(self, p: dict[str, str]) -> str:
+        rows = list(self.articles.items())[int(p["offset"]) :][:2]
+        return "".join(
+            f'<li><bdi dir="ltr"><a href="/wiki/{t}" title="{t}">{t}</a></bdi> ({when})</li>'
+            for t, when in rows
+        )
+
+    def AllPages(self, p: dict[str, str]) -> str:
+        namespace = int(p["namespace"])
+        titles = sorted(
+            t
+            for t in [*self.articles, *self.redirects, *self.others]
+            if dl.namespace_of(t) == namespace and t >= p.get("from", "")
+        )
+        nav = ""
+        if len(titles) > 2:
+            start = titles[2].replace(" ", "+")
+            nav = (
+                f'<div class="mw-allpages-nav"><a href="/w/index.php?title=Special:AllPages&amp;'
+                f'from={start}" title="Special:AllPages">Next page ({titles[2]})</a></div>'
+            )
+        return nav + "".join(
+            '<li class="allpagesredirect"><a href="/wiki/x" class="mw-redirect" '
+            f'title="{t}">{t}</a></li>'
+            if t in self.redirects
+            else f'<li><a href="/wiki/x" title="{t}">{t}</a></li>'
+            for t in titles[:2]
+        )
+
+    def ListRedirects(self, p: dict[str, str]) -> str:
+        return "".join(
+            f'<li><bdi><a href="/w/index.php?title={a}&amp;redirect=no" title="{a}">{a}</a></bdi> → '
+            f'<bdi><a href="/wiki/{b}" title="{b}">{b}</a></bdi></li>'
+            for a, b in list(self.redirects.items())[int(p["offset"]) :][:2]
+        )
+
+    def RecentChanges(self, p: dict[str, str]) -> str:
+        return "".join(f'<table data-target-page="{t}"></table>' for t in self.recent)
+
+    def ListFiles(self, p: dict[str, str]) -> str:
+        return "".join(
+            f'<td class="TablePager_col_img_timestamp">{when}</td>\n'
+            f'<td class="TablePager_col_img_name"><a href="/wiki/x" title="File:{t}">{t}</a></td>'
+            for t, when in self.files.items()
+        )
+
+
+class ChangedSinceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.mirror = root / "nesdev_wiki"
+        self.mirror.mkdir()
+        self.backup = root / "backup"
+        for name in ("CNROM", "Old_page", "Talk_MMC5", "User_A_B_c", "Deleted_page"):
+            (self.mirror / f"{name}.xhtml").write_text(f"OLD {name}")
+        stub = dl.redirect_stub("INES Mapper 185", wiki_page("INES Mapper 185", redirect="/wiki/CNROM"))
+        (self.mirror / "INES_Mapper_185.xhtml").write_bytes(stub)
+        (self.mirror / "Here_it_is.png").write_bytes(b"PNG")
+        (self.mirror / "Special_AllPages.xhtml").write_text(
+            '<nav class="allpages"><ul><li id="CNROM"><a href="CNROM.xhtml" title="CNROM">CNROM</a></li>'
+            '<li id="Old_page"><a href="Old_page.xhtml" title="Old page">Old page</a></li></ul></nav>'
+        )
+        self.wiki = FakeWiki()
+        self.saved = (dl.fetch, dl.LISTING_ROWS)
+        dl.fetch, dl.LISTING_ROWS = self.wiki.fetch, 2
+
+    def tearDown(self) -> None:
+        dl.fetch, dl.LISTING_ROWS = self.saved
+        self._tmp.cleanup()
+
+    def run_main(self, *extra: str, since: str = "2026-05-22") -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = dl.main(
+                ["--target", str(self.mirror), "--backup-dir", str(self.backup)]
+                + ["--changed-since", since, *extra]
+            )
+        return rc, out.getvalue()
+
+    def pages_fetched(self) -> set[str]:
+        return {u.split("/wiki/")[1] for u in self.wiki.calls if "Special:" not in u}
+
+    def test_what_changed_is_replaced_and_what_is_missing_is_added(self) -> None:
+        rc, out = self.run_main()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(
+            self.pages_fetched(),
+            # INES Mapper 185 leads where it did, and nothing says whether to the same section.
+            {"CNROM", "New_page", "INES_Mapper_003", "INES_Mapper_185", "Talk:MMC5", "User:A/B.c"},
+        )
+        self.assertEqual((self.backup / "CNROM.xhtml").read_text(), "OLD CNROM")
+        self.assertIn("NEW", (self.mirror / "CNROM.xhtml").read_text())
+        self.assertEqual((self.mirror / "Old_page.xhtml").read_text(), "OLD Old_page")
+        self.assertEqual((self.mirror / "Deleted_page.xhtml").read_text(), "OLD Deleted_page")
+        self.assertTrue(dl.STUB_RE.search((self.mirror / "INES_Mapper_003.xhtml").read_text()))
+        index = (self.mirror / "Special_AllPages.xhtml").read_text()
+        self.assertLess(index.index('id="New_page"'), index.index('id="Old_page"'))
+        self.assertNotIn("Mapper_003", index)
+        record = (self.mirror / "REFRESHED.md").read_text()
+        self.assertIn("- `Deleted_page.xhtml`", record)
+        self.assertIn("| CNROM | `CNROM.xhtml` | 2026-10-24 | refreshed |", record)
+        self.assertIn("| Old page | `Old_page.xhtml` | 2020-01-01 | unchanged |", record)
+        self.assertIn("- New.png (2026-07-02)", record)
+        self.assertIn("## Images uploaded again since (1)\n\n- Here it is.png (2026-07-01)", record)
+
+    def test_a_refusal_changes_nothing_and_the_next_run_goes_on(self) -> None:
+        before = {p.name: p.read_bytes() for p in self.mirror.iterdir()}
+        listings = len([1 for _ in self._listing_calls()])
+        self.wiki.calls.clear()
+        self.wiki.refuse_after = listings + 2
+        rc, out = self.run_main()
+        self.assertEqual(rc, 3)
+        self.assertIn("HTTP 403", out)
+        self.assertEqual({p.name: p.read_bytes() for p in self.mirror.iterdir()}, before)
+        first = self.pages_fetched()
+        self.assertEqual(len(first), 2)
+
+        self.wiki.calls.clear()
+        self.wiki.refuse_after = None
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertFalse(first & self.pages_fetched())
+        self.assertIn("NEW", (self.mirror / "CNROM.xhtml").read_text())
+
+    def _listing_calls(self) -> list[str]:
+        self.run_main("--dry-run")
+        return list(self.wiki.calls)
+
+    def test_a_refused_listing_changes_nothing(self) -> None:
+        self.wiki.refuse_after = 0
+        rc, _ = self.run_main()
+        self.assertEqual(rc, 3)
+        self.assertFalse(self.backup.exists())
+
+    def test_half_a_listing_decides_nothing(self) -> None:
+        whole = self.wiki.fetch
+        for what, damage in {
+            "cut off": lambda body: body[: len(body) // 2],
+            "no content": lambda body: body.replace(b'id="mw-content-text"', b'id="x"'),
+            "other markup": lambda body: body.replace(b"<li><", b"<li data-x><").replace(b"<li>", b"<li data-x>"),
+        }.items():
+            for special in ("AncientPages", "AllPages", "ListRedirects"):
+                def fetch(url: str) -> tuple[int, bytes]:
+                    status, body = whole(url)
+                    return status, damage(body) if f"Special:{special}" in url else body
+                dl.fetch = fetch
+                with self.subTest(what, special=special):
+                    rc, out = self.run_main("--dry-run")
+                    self.assertEqual(rc, 3, out)
+
+    def test_an_edited_redirect_is_fetched_for_its_section(self) -> None:
+        # The listing says that it leads to the same page as before.
+        self.assertNotIn("INES_Mapper_185", self.pages_wanted())
+        self.wiki.recent = ["INES Mapper 185"]
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        dl.LISTING_ROWS = 3
+        self.run_main(since=(today - datetime.timedelta(days=10)).isoformat())
+        self.assertIn("INES_Mapper_185", self.pages_fetched())
+
+    def pages_wanted(self) -> str:
+        return self.run_main("--dry-run", "--refetch-limit", "1")[1]
+
+    def test_a_staged_page_of_another_title_is_not_taken(self) -> None:
+        listings = len([1 for _ in self._listing_calls()])
+        self.wiki.calls.clear()
+        self.wiki.refuse_after = listings + 2
+        self.assertEqual(self.run_main()[0], 3)
+        first = sorted(self.pages_fetched())
+        (self.backup / "staged-titles" / f"{first[0]}.xhtml").write_text("Another title")
+        self.wiki.calls.clear()
+        self.wiki.refuse_after = None
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertIn(first[0], self.pages_fetched())
+        self.assertNotIn(first[1], self.pages_fetched())
+
+    def test_the_words_of_the_footer_in_an_article_are_no_date(self) -> None:
+        for text in (b"<p>last edited on 1 Foo 2020</p>", b"<li>last edited on 1 May 2020</li>"):
+            self.assertIsNone(dl.last_edited(text.decode()))
+        page = wiki_page("X", "<p>It was last edited on 1 Foo 2020.</p>").decode()
+        self.assertEqual(dl.last_edited(page), "2026-10-24")
+
+    def test_a_refused_listing_names_its_address(self) -> None:
+        self.wiki.refuse_after = 0
+        real = self.wiki.fetch
+
+        def refuse(url: str) -> tuple[int, bytes]:
+            try:
+                return real(url)
+            except dl.StopFetching:
+                raise dl.StopFetching(f"HTTP 403 from {url}", "cf-ray: 1") from None
+
+        dl.fetch = refuse
+        rc, out = self.run_main()
+        self.assertEqual(rc, 3)
+        self.assertIn("HTTP 403 from https://www.nesdev.org/wiki/Special:AncientPages?", out)
+        self.assertIn("cf-ray: 1", out)
+        self.assertIn("--listing", out)
+
+    def test_a_saved_listing_needs_no_special_page(self) -> None:
+        listing = self.backup.parent / "listing.json"
+        listing.write_text(
+            json.dumps(
+                {
+                    "edits": {"New page": "2026-06-01T10:00:00", "Old page": "2020-01-01T10:00:00"},
+                    "redirects": {"INES Mapper 003": "CNROM", "INES Mapper 185": "CNROM"},
+                    "recent": ["Talk:MMC5"],
+                }
+            )
+        )
+        rc, out = self.run_main("--listing", str(listing))
+        self.assertEqual(rc, 0, out)
+        self.assertFalse([u for u in self.wiki.calls if "Special:" in u])
+        self.assertEqual(self.pages_fetched(), {"New_page", "INES_Mapper_003", "Talk:MMC5"})
+        record = (self.mirror / "REFRESHED.md").read_text()
+        self.assertIn("## Not compared with the wiki", record)
+        self.assertIn("- `CNROM.xhtml`", record)
+        self.assertNotIn("no longer (or never) listed", record)
+
+    def test_the_listings_a_run_read_can_be_given_to_the_next(self) -> None:
+        self.assertEqual(self.run_main()[0], 0)
+        first = self.pages_fetched()
+        self.wiki.calls.clear()
+        rc, out = self.run_main("--listing", str(self.backup / "listing.json"), "--dry-run")
+        self.assertEqual((rc, self.wiki.calls), (0, []), out)
+        self.assertIn("The wiki names", out)
+        self.assertEqual(len(first), 6)
+
+    def test_a_redirect_that_only_respells_a_title_leaves_the_page_alone(self) -> None:
+        listing = self.backup.parent / "listing.json"
+        listing.write_text(json.dumps({"redirects": {"Old-page": "Old page"}}))
+        self.assertEqual(self.run_main("--listing", str(listing))[0], 0)
+        self.assertEqual(self.pages_fetched(), set())
+
+    def test_a_listing_that_does_not_say_what_changed_says_nothing(self) -> None:
+        (self.mirror / "Talk_MMC5.xhtml").write_bytes(wiki_page("Talk:MMC5"))
+        listing = self.backup.parent / "listing.json"
+        for text, want in (('{"titles": {"Talk:MMC5": false}, "recent": []}', set()),
+                           ('{"titles": {"Talk:MMC5": false}}', {"Talk:MMC5"})):  # fmt: skip
+            listing.write_text(text)
+            self.assertEqual(self.run_main("--listing", str(listing))[0], 0)
+            self.assertEqual(self.pages_fetched(), want, text)
+
+    def test_the_list_of_files_is_read_to_its_end(self) -> None:
+        row = ('<td class="TablePager_col_img_timestamp">10:00, 1 July 2026</td>\n'
+               '<td class="TablePager_col_img_name"><a href="/wiki/x" title="File:{}">x</a></td>')
+        saved = dl.fetch_listing
+        self.addCleanup(setattr, dl, "fetch_listing", saved)
+        for quote in "'\"":
+            pages = [row.format("A.png") + f"<a href={quote}/w/i?a=b&amp;offset=2026{quote} rel=next><b>Next page</b></a>",
+                     row.format("B.png")]  # fmt: skip
+            dl.fetch_listing = lambda *_a, **_k: pages.pop(0)  # noqa: B023
+            self.assertEqual(set(dl.list_uploads()), {"A.png", "B.png"})
+        for text in ('<div id="mw-content-text"><td class="TablePager_col_x">new markup</td>',
+                     row.format("A.png") + "<a data-to='2'>Next page</a>"):  # fmt: skip
+            dl.fetch_listing = lambda *_a, **_k: text  # noqa: B023
+            with self.assertRaises(dl.StopFetching):
+                dl.list_uploads()
+
+    def test_a_bad_listing_is_refused(self) -> None:
+        listing = self.backup.parent / "listing.json"
+        for text in ("no json", "[]", '{"edits": []}', '{"edits": {"A": 1}}', '{"recent": ["Special:X"]}',
+                     '{"titles": {" Special:AncientPages": false}}', '{"titles": {"special_:X": false}}',
+                     '{"titles": {":Special:X": false}}', '{"recent": "Talk:A"}',
+                     '{"edits": {"A": "May"}}', '{"redirects": {"A?b": "C"}}'):
+            with self.subTest(text):
+                listing.write_text(text)
+                self.assertEqual(self.run_main("--listing", str(listing))[0], 2)
+        self.assertEqual(self.wiki.calls, [])
+
+    def test_a_challenge_page_ends_the_run_and_is_kept(self) -> None:
+        real = self.wiki.fetch
+        challenge = b"<!DOCTYPE html><html><title>Just a moment...</title></html>"
+        dl.fetch = lambda url: real(url) if "Special:" in url else (200, challenge)
+        rc, _ = self.run_main()
+        self.assertEqual(rc, 3)
+        self.assertIn("Just a moment", (self.backup / "refused.txt").read_text())
+        self.assertEqual((self.mirror / "CNROM.xhtml").read_text(), "OLD CNROM")
+
+    def test_dry_run_reads_only_listings(self) -> None:
+        rc, out = self.run_main("--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.pages_fetched(), set())
+        self.assertIn("New_page.xhtml", out)
+        self.assertFalse(self.backup.exists())
+
+    def test_recent_changes_narrow_the_other_namespaces(self) -> None:
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        dl.LISTING_ROWS = 3
+        rc, _ = self.run_main(since=(today - datetime.timedelta(days=10)).isoformat())
+        self.assertEqual(rc, 0)
+        self.assertIn("Talk:MMC5", self.pages_fetched())
+        self.assertNotIn("User:A/B.c", self.pages_fetched())
+
+    def test_a_large_namespace_is_reported_not_fetched(self) -> None:
+        rc, _ = self.run_main("--refetch-limit", "0")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Talk:MMC5", self.pages_fetched())
+        self.assertIn("Not covered: Talk, User (too many pages", (self.mirror / "REFRESHED.md").read_text())
+
+    def test_an_old_backup_is_never_overwritten(self) -> None:
+        self.backup.mkdir()
+        (self.backup / "CNROM.xhtml").write_text("EARLIER")
+        self.assertEqual(self.run_main()[0], 1)
+        self.assertEqual((self.backup / "CNROM.xhtml").read_text(), "EARLIER")
+        self.assertEqual((self.mirror / "CNROM.xhtml").read_text(), "OLD CNROM")
+
+    def test_two_titles_with_one_filename_keep_the_page_already_held(self) -> None:
+        (self.mirror / "A_B.xhtml").write_text(
+            '<link rel="canonical" href="https://www.nesdev.org/wiki/A-B"/>'
+        )
+        names, left_out = dl.pick_filenames({"A B": False, "A-B": False, "A.B": True}, self.mirror)
+        self.assertEqual(names, {"A_B.xhtml": "A-B"})
+        self.assertEqual(left_out, [("A B", "A_B.xhtml"), ("A.B", "A_B.xhtml")])
+
+    def test_usage_errors(self) -> None:
+        for argv in (["--changed-since", "2026-05-22"], ["--changed-since", "May"]):
+            with self.subTest(argv), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                dl.main(["--target", str(self.mirror), *argv])
+        self.assertEqual(self.run_main(since="2999-01-01")[0], 2)
+        self.assertEqual(self.wiki.calls, [])
+
+
+class OfflinePageTest(unittest.TestCase):
+    CONTENT = (
+        '<p>One<br>two &amp; &nbsp;three<p>four</i> <img src="/w/images/default/thumb/a/ab/Pic(1).png/300px-Pic(1).png"'
+        ' srcset="/w/images/default/thumb/a/ab/Pic(1).png/600px-Pic(1).png 2x" alt="x">'
+        '<img src="/w/images/default/a/ab/Absent.png"><a href="/wiki/Old_page#S">old</a>'
+        '<a href="/wiki/Nowhere">new</a><script>track("</p>")</script><!-- a -- b --><pre>a < b\n  c</pre>'
+    )
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.mirror = Path(self._tmp.name)
+        (self.mirror / "Pic(1).png").write_bytes(b"PNG")
+        (self.mirror / "Old_page.xhtml").write_text('<?xml version="1.0" ?><html/>')
+        self.page = self.mirror / "APU_DMC.xhtml"
+        self.page.write_bytes(wiki_page("APU DMC", self.CONTENT))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def process(self) -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return raw.main(["--target", str(self.mirror)])
+
+    def test_the_page_opens_offline(self) -> None:
+        with self.assertRaises(ET.ParseError):
+            ET.parse(self.page)
+        self.assertEqual(self.process(), 0)
+        text = self.page.read_text()
+        root = ET.fromstring(text)
+        self.assertNotIn("srcset", text)
+        self.assertNotIn("track(", text)
+        self.assertNotIn("load.php", text)
+        self.assertIn('src="Pic%281%29.png"', text)
+        self.assertIn('src="https://www.nesdev.org/w/images/default/a/ab/Absent.png"', text)
+        self.assertIn('href="Old_page.xhtml#S"', text)
+        self.assertIn('href="https://www.nesdev.org/wiki/Nowhere"', text)
+        self.assertIn("<h1>APU DMC</h1>", text)
+        self.assertIn("24 October 2026, at 17:36 (revision id 24507)", text)
+        self.assertIn("Categories: ", text)
+        self.assertIn("a < b\n  c", "".join(root.itertext()))
+
+    def test_an_entity_in_the_footer_does_not_break_the_page(self) -> None:
+        text = self.page.read_text().replace("24 October 2026, at", "24&nbsp;October 2026 &amp; at")
+        self.page.write_text(text)
+        self.assertEqual(self.process(), 0)
+        self.assertIn("24\xa0October 2026 & at", "".join(ET.fromstring(self.page.read_text()).itertext()))
+
+    def test_a_picture_added_later_is_linked(self) -> None:
+        self.process()
+        before = self.page.read_text()
+        (self.mirror / "Absent.png").write_bytes(b"PNG")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(links.main(["--target", str(self.mirror), "--no-backup"]), 0)
+        text = self.page.read_text()
+        self.assertIn('src="Absent.png"', text)
+        self.assertEqual(
+            text, before.replace("https://www.nesdev.org/w/images/default/a/ab/Absent.png", "Absent.png")
+        )
+
+    def test_a_second_run_changes_nothing(self) -> None:
+        self.process()
+        once = self.page.read_bytes()
+        self.assertEqual(self.process(), 0)
+        self.assertEqual(self.page.read_bytes(), once)
+
+    def test_a_page_without_an_article_is_reported(self) -> None:
+        self.page.write_text("<!DOCTYPE html><html><head><title>x</title></head><body></body></html>")
+        self.assertEqual(self.process(), 1)
+        self.assertIn("<title>x</title>", self.page.read_text())
 
 
 if __name__ == "__main__":

@@ -225,8 +225,16 @@ def _tracked_files_under(path: Path) -> bool:
     return bool(out.stdout.strip())
 
 
+# Every handbook has it, and it is how a folder that this script wrote is known again.
+_BUILT_HERE = ("index.html", "404.html", "assets/javascripts")
+
+
 def _safe_output(site_dir: Path, stage_dir: Path, src_docs: Path = ROOT / "docs") -> Path:
     """The output directory is replaced wholesale, so it must be one of its own."""
+    # Before it is resolved: what is removed below would be the link's target, which may be
+    # any folder on the machine (v3.8.3). A link further up the path is the caller's own.
+    if site_dir.is_symlink():
+        raise SystemExit(f"refusing to replace {site_dir}: it is a symlink to {site_dir.resolve()}")
     site_dir = site_dir.resolve()
     if site_dir.exists() and not site_dir.is_dir():
         raise SystemExit(f"refusing to replace {site_dir}: it is not a directory")
@@ -244,6 +252,15 @@ def _safe_output(site_dir: Path, stage_dir: Path, src_docs: Path = ROOT / "docs"
             f"refusing to replace {site_dir}: choose an output directory of its own "
             "(not the repository, docs/, the stage, or anything git tracks)"
         )
+    if (
+        site_dir.exists()
+        and any(site_dir.iterdir())
+        and not all((site_dir / name).exists() for name in _BUILT_HERE)
+    ):
+        raise SystemExit(
+            f"refusing to replace {site_dir}: it holds something that is no built handbook. "
+            "Remove it yourself, or choose another --site-dir"
+        )
     return site_dir
 
 
@@ -256,7 +273,7 @@ _FETCHING_ATTRS = {
     "image": ("href", "xlink:href"),  # SVG
     "img": ("src", "srcset"),
     "input": ("src",),
-    "link": ("href",),
+    "link": ("href", "imagesrcset"),
     "object": ("data",),
     "script": ("src",),
     "source": ("src", "srcset"),
@@ -270,11 +287,19 @@ _FETCHING_RELS = frozenset(
     "dns-prefetch".split()
 )
 _REMOTE_HOST = re.compile(r"\s*(?:https?:)?//([^/?#\s\"'),]+)", re.IGNORECASE)
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-# `url(x)` with or without quotes, and `@import "x"`.
+# `url(x)` with or without quotes, `@import "x"`, and what only looks like them: a comment, and a
+# string that stands anywhere else (`content: "url(...)"` fetches nothing).
+# A comment can stand behind the string in `url("x" /* c */)`; before it, `url(/* c */ "x")`, it is
+# the start of an unquoted address, which the quote then spoils: a browser fetches nothing.
+_CSS_STRING = r"""(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')"""
+# To the FIRST `*/`, whatever follows: with `.*?` a run of comments can be cut in 2^n ways.
+_CSS_COMMENT = r"/\*(?:[^*]|\*(?!/))*\*/"
+_CSS_GAP = rf"(?:\s|{_CSS_COMMENT})*"
 _CSS_URL = re.compile(
-    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""",
-    re.IGNORECASE,
+    rf"url\(\s*(?:{_CSS_STRING}{_CSS_GAP}|([^\"')\s]+)\s*)\)"
+    rf"|@import{_CSS_GAP}{_CSS_STRING}"
+    rf"|{_CSS_COMMENT}|{_CSS_STRING.replace('((', '(?:(')}",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -300,7 +325,7 @@ def _srcset_urls(srcset: str) -> list[str]:
 def _css_hosts(css: str) -> list[str]:
     """The other hosts a stylesheet fetches from, comments aside."""
     urls = (
-        next(filter(None, m.groups()), "") for m in _CSS_URL.finditer(_CSS_COMMENT.sub("", css))
+        next(filter(None, m.groups()), "") for m in _CSS_URL.finditer(css)
     )
     return [host for url in urls if (host := _remote_host(url))]
 
@@ -315,7 +340,7 @@ class _AssetFinder(HTMLParser):
         self.in_style = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = dict(attrs)
+        values = dict(reversed(attrs))  # of two equal attributes the first counts
         self.in_style = tag == "style"
         self.hosts += _css_hosts(values.get("style") or "")
         rels = set((values.get("rel") or "").lower().split())
@@ -323,7 +348,7 @@ class _AssetFinder(HTMLParser):
             return
         for name in _FETCHING_ATTRS.get(tag, ()):
             value = values.get(name) or ""
-            for url in _srcset_urls(value) if name == "srcset" else [value]:
+            for url in _srcset_urls(value) if name.endswith("srcset") else [value]:
                 if host := _remote_host(url):
                     self.hosts.append(host)
 
@@ -386,7 +411,8 @@ def third_party_assets(site: Path) -> list[str]:
     for sheet in sorted(site.rglob("*.css")):
         hosts = _css_hosts(sheet.read_text(encoding="utf-8", errors="replace"))
         found += [f"{sheet.relative_to(site).as_posix()}: {host}" for host in hosts]
-    for script in sorted((site / "assets" / "javascripts").rglob("*.js")):
+    scripts = (site / "assets" / "javascripts").rglob("*")
+    for script in sorted(p for p in scripts if p.suffix in (".js", ".mjs")):
         if _REMOTE_MERMAID.search(script.read_text(encoding="utf-8", errors="replace")):
             found.append(f"{script.relative_to(site).as_posix()}: Mermaid not self-hosted")
     bundles = sorted((site / "assets" / "javascripts").glob("bundle.*.js"))
@@ -470,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
         for leak in leaks:
             print(f"  {leak}", file=sys.stderr)
         return 1
+    # Asked again: the build took a while.
+    _safe_output(args.site_dir, stage_dir, _source_docs(args.config))
     if site_dir.exists():
         shutil.rmtree(site_dir)
     site_dir.parent.mkdir(parents=True, exist_ok=True)

@@ -32,7 +32,7 @@ fn main() -> ExitCode {
     let mut reached = false;
     for f in 0..200u64 {
         nes.run_frame();
-        let status = nes.bus_mut().peek_cpu(0x6000);
+        let status = nes.peek(0x6000);
         if status == 0x81 {
             println!("frame {f}: status=0x81 (press RESET) — issuing Nes::reset()");
             reached = true;
@@ -54,12 +54,10 @@ fn main() -> ExitCode {
     for f in 0..after {
         nes.run_frame();
         let pc = nes.cpu().pc;
-        let status = nes.bus_mut().peek_cpu(0x6000);
+        let status = nes.peek(0x6000);
         let mut text = [0u8; 24];
         for (i, slot) in text.iter_mut().enumerate() {
-            *slot = nes
-                .bus_mut()
-                .peek_cpu(0x6004 + u16::try_from(i).unwrap_or(0));
+            *slot = nes.peek(0x6004 + u16::try_from(i).unwrap_or(0));
         }
         let text_str: String = text
             .iter()

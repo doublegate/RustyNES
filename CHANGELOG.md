@@ -80,12 +80,38 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Added
 
+- The Netplay window shows the time to the furthest player and back.
+- Lua: `tastudio:onqueryitembg`, `onqueryitemtext` and `onqueryitemicon` decorate the piano roll.
 - The Datach games share the main unit's memory, as on the console. The first game loaded gives it
   its own; what another game had is kept beside its save as `.before-shared`. A save or a shared
   file that cannot be read, or has a wrong length, is left as it is, and a message says so.
 
 ### Fixed
 
+- **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a
+  TAStudio project or a save would be lost, and quitting also for a movie or an HD pack being built.
+  Closing a game or opening another ends a movie, which is then offered for saving.
+- **Disk games:** opening the disk that is running no longer brings back an older save.
+- **A/V recordings** no longer share files, end with their game, and are kept when writing or
+  encoding fails.
+- **Races:** "That's not me" no longer deletes a newer answer, and a run whose saving was not
+  confirmed is kept.
+- **RetroAchievements:** hardcore holds from the first frame after a saved login, every frame counts
+  once, and rewinding does not count as playing.
+- **Speedrun timers, RAM cheats and the lag counter** wait for the end of a frame that a breakpoint
+  stopped in.
+- **Netplay:** the microphone key, a mouse, light gun, mat or keyboard, and console settings changed
+  during a match no longer part the players. A match started from a paused game has sound, and every
+  refusal says why.
+- **Spectating** keeps your game until there is a match to show, and says so when none comes.
+- **Vs. DualSystem cabinets:** save states, Reset, coins and screenshots work from the menus.
+- **A PAL game opened after an NTSC one,** or the other way round, runs at its own speed on a
+  synchronised display.
+- **Keys and mouse buttons** no longer stay held behind a window or after the focus is lost.
+- **Settings:** one wrong value in `config.toml` no longer resets every setting, the Netplay and
+  Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
+- Lua's `emu:setScreenBuffer` is shown on the desktop.
+- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
 - HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
   a picture; the first tiles after a load are not missing; the row is right in the last column;
   parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
@@ -120,6 +146,29 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Internal
 
+- **The profile-guided Linux build now has a profile for the emulator.** Until v3.8.2 the training
+  program and the shipped one were built with different features, so none of the emulator's functions
+  had one, and no figure we gave for that build was about the emulator. The build is judged on its use
+  of the profile, its output and its speed now.
+- **Releases build exactly the tag they name**, and Trunk, XcodeGen, fastlane and the handbook's
+  Python packages are checked by hash.
+- **A change of the game database or another compiled text runs the tests**, and a change of
+  documents alone runs the tests that read documents. `scripts/ci/workflow_audit.py` keeps these rules.
+- **The speed checks time what ships:** the HD-pack record is off as in the programs, with a row of its
+  own; a slow row is decided on several copies of each program; old or unreadable results are refused;
+  `ab_check.sh` uses one compiler for both sides.
+- **The test runners** read verdicts more strictly and no longer disturb the console they watch.
+- **A picture may stand for accuracy only if the board that ran is one we measure.** One did not:
+  mapper 30's picture was of another board and is replaced.
+- **The merge check** accepts an acknowledgement only from someone who may write, and only if the
+  reviewer took it (`T-CI-REVIEW-HELPERS`).
+- **The handbook's builder** no longer deletes a folder behind a symlink or one it did not build.
+- **The citation scan** reads every program in the repository, and asks again when a file gains or
+  loses a citation.
+- **The macOS bundle's** oldest system version is checked for every architecture.
+- **`tests/framework/` is gone.** Three validators of the first phase that nothing built or ran
+  since December 2025; the test harness does their work.
+- **Architecture, security and tooling pages** are corrected, with a test for what can be counted.
 - Every dependency at its newest compatible release: Rust 1.101.0 (also the minimum), lz4_flex 1.0
   (no `unsafe` left in it), wasm-bindgen 0.2.131, rmcp 3.17.1 and about 35 smaller crates; wrangler
   4.177.0, Mermaid 12.4.1, Zensical 0.1.8. wgpu 31 waits for egui (`docs/agents/dependencies.md`).
@@ -134,6 +183,11 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - The speed check in CI no longer times a commit that changes only the workspace's version.
   v3.8.2's merge failed it on an AMD EPYC 9V45, where identical copies of one program run at
   different speeds (`T-CI-BENCH-ZEN5-PLACEMENT`, `docs/performance.md`).
+- The script that keeps our offline copy of the NESdev wiki can find what changed by itself
+  (`--changed-since`), or take the titles from a file. It asks only for addresses the site's
+  `robots.txt` allows, one at a time, and stops when the site refuses one. All 250 articles that
+  had changed since May 2026 are up to date in the copy, and the pages it fetched earlier open in a
+  browser again.
 - `scripts/ci/pr-review-round.sh` no longer waits for a review that is there when the comment
   with its older rounds is long, and `pr-thread-answer.sh` takes no number with a leading zero.
 

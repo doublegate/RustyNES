@@ -260,43 +260,6 @@ pub struct Mmc3 {
     mmc6_protect: u8,
     /// MC-ACC: falling A12 edges counted, modulo 8.
     mcacc_prescaler: u8,
-
-    // v2.1.5 F5.0 MMC3 R1/R2 residual instrumentation study (`mmc3-a12-phase-
-    // probe`, default-off): purely OBSERVATIONAL tallies of *qualifying*
-    // (`gap >= 3`) A12 rising edges, bucketed by the M2-phase half of the host
-    // CPU cycle in which they were observed. `sub_dot < 2` is the PRE-access
-    // (M2-low, φ1) half; `sub_dot >= 2` is the POST-access (M2-high, φ2) half.
-    // The `*_irq_*` pair further restricts to rises that actually clocked the
-    // counter to a state that asserts the IRQ line (`clock_irq()` returned
-    // true). These are counters only — they do NOT influence `irq_pending_line`
-    // or any emulated state, so the timeline is byte-identical to the default
-    // build. Surfaced via `debug_state().extra` for the study fixture to read.
-    // See ADR 0002 §"Decision update (2026-07-11, v2.1.5 F5.0 instrumentation
-    // study)". Compiled out entirely when the feature is off.
-    #[cfg(feature = "mmc3-a12-phase-probe")]
-    probe: Mmc3A12PhaseProbe,
-}
-
-/// Observational A12-phase probe state for the v2.1.5 F5.0 MMC3 R1/R2 residual
-/// instrumentation study. See the field doc on [`Mmc3::probe`]. Every counter
-/// is monotonic over a run; none feeds back into emulated state.
-#[cfg(feature = "mmc3-a12-phase-probe")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct Mmc3A12PhaseProbe {
-    /// Qualifying (`gap >= 3`) A12 rises seen in the PRE-access (M2-low, φ1,
-    /// `sub_dot < 2`) half of a host CPU cycle.
-    qual_rises_pre: u64,
-    /// Qualifying (`gap >= 3`) A12 rises seen in the POST-access (M2-high, φ2,
-    /// `sub_dot >= 2`) half of a host CPU cycle. **The study's headline metric:
-    /// if this is 0 across all four failing sub-tests, no A12-phase / M2-half-
-    /// cycle filter refinement can move the residual (axis B is dead).**
-    qual_rises_post: u64,
-    /// Of the qualifying rises, those that clocked the counter to an
-    /// IRQ-asserting state (`clock_irq()` true) in the PRE-access half.
-    irq_clock_pre: u64,
-    /// Of the qualifying rises, those that clocked the counter to an
-    /// IRQ-asserting state (`clock_irq()` true) in the POST-access half.
-    irq_clock_post: u64,
 }
 
 impl Mmc3 {
@@ -397,8 +360,6 @@ impl Mmc3 {
             mmc6_ram_enabled: false,
             mmc6_protect: 0,
             mcacc_prescaler: 0,
-            #[cfg(feature = "mmc3-a12-phase-probe")]
-            probe: Mmc3A12PhaseProbe::default(),
         };
         mapper.update_prg_offsets();
         mapper.update_chr_offsets();
@@ -1278,19 +1239,13 @@ impl Mapper for Mmc3 {
         self.notify_a12_at_sub_dot(level, 1);
     }
 
-    fn notify_a12_at_sub_dot(&mut self, level: bool, sub_dot: u8) {
+    fn notify_a12_at_sub_dot(&mut self, level: bool, _sub_dot: u8) {
         // Track the M2-cycles-since-last-fall filter.  A rising edge that
         // arrives < 3 CPU cycles after the prior fall is filtered.
         //
-        //
-        // `sub_dot` (the M2 half of the CPU cycle the rise landed in) is read
-        // only by the `mmc3-a12-phase-probe` tally below. Until v2.9.9 the
-        // `mmc3-m2-phase-irq` experiment also used it to defer M2-high rises.
-        // The deferral that replaced it (`irq_assert_pending_next_cycle`)
-        // needs no phase: the bus's order gives it the same split (see that
-        // field's doc and ADR 0002's 2026-10-05 correction).
-        #[cfg(not(feature = "mmc3-a12-phase-probe"))]
-        let _ = sub_dot;
+        // The M2 half of the CPU cycle the rise landed in (`_sub_dot`) is not
+        // needed: the bus's order gives `irq_assert_pending_next_cycle` the same
+        // split (see that field's doc and ADR 0002's 2026-10-05 correction).
         if self.variant == Mmc3Variant::McAcc {
             // Falling edges through the divide-by-8 prescaler; the counter
             // clocks on the first edge of each group of eight.
@@ -1306,43 +1261,10 @@ impl Mapper for Mmc3 {
         if !self.last_a12 && level {
             // Rising edge.
             let gap = self.cpu_cycle.saturating_sub(self.a12_low_cycle);
-            // Restructured from the original `if gap >= 3 && self.clock_irq()`
-            // into a nested form so the v2.1.5 F5.0 probe can observe the
-            // *qualifying* rise (gap accepted) independently of whether it went
-            // on to clock the counter. This is behavior-identical: `clock_irq`
-            // (which mutates) is still only evaluated when `gap >= 3`, exactly
-            // the short-circuit the original `&&` provided.
-            if gap >= 3 {
-                // v2.1.5 F5.0 instrumentation study (observational only — no
-                // emulated-state change): bucket this qualifying A12 rise by the
-                // M2-phase half of the host CPU cycle it landed in. See ADR 0002
-                // F5.0. `sub_dot` carries real phase data only when the paired
-                // `rustynes-core/mmc3-a12-phase-probe` seeds it on the live
-                // one-clock scheduler path.
-                #[cfg(feature = "mmc3-a12-phase-probe")]
-                {
-                    if sub_dot >= 2 {
-                        self.probe.qual_rises_post += 1;
-                    } else {
-                        self.probe.qual_rises_pre += 1;
-                    }
-                }
-                if self.clock_irq() {
-                    // Of the qualifying rises, count those that actually clocked
-                    // the counter into an IRQ-asserting state, by phase half —
-                    // the strictest form of the study's question.
-                    #[cfg(feature = "mmc3-a12-phase-probe")]
-                    {
-                        if sub_dot >= 2 {
-                            self.probe.irq_clock_post += 1;
-                        } else {
-                            self.probe.irq_clock_pre += 1;
-                        }
-                    }
-                    // Seen by the CPU from the next cycle on; see the field
-                    // doc on `irq_assert_pending_next_cycle`.
-                    self.irq_assert_pending_next_cycle = true;
-                }
+            if gap >= 3 && self.clock_irq() {
+                // Seen by the CPU from the next cycle on; see the field
+                // doc on `irq_assert_pending_next_cycle`.
+                self.irq_assert_pending_next_cycle = true;
             }
         } else if self.last_a12 && !level {
             // Falling edge.
@@ -1402,29 +1324,6 @@ impl Mapper for Mmc3 {
             "prg_ram".into(),
             format!("en={} prot={}", self.prg_ram_enabled, self.prg_ram_protect),
         ));
-        // v2.1.5 F5.0 instrumentation study: surface the observational A12-phase
-        // tallies so the `mmc3_r1r2_phase_probe` fixture can read them after a
-        // run without new trait methods. Present only under the (default-off)
-        // probe feature — the shipped `debug_state` is unchanged. See ADR 0002.
-        #[cfg(feature = "mmc3-a12-phase-probe")]
-        {
-            info.extra.push((
-                "probe_qual_pre".into(),
-                format!("{}", self.probe.qual_rises_pre),
-            ));
-            info.extra.push((
-                "probe_qual_post".into(),
-                format!("{}", self.probe.qual_rises_post),
-            ));
-            info.extra.push((
-                "probe_irq_pre".into(),
-                format!("{}", self.probe.irq_clock_pre),
-            ));
-            info.extra.push((
-                "probe_irq_post".into(),
-                format!("{}", self.probe.irq_clock_post),
-            ));
-        }
         info
     }
 

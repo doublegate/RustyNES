@@ -670,6 +670,22 @@ fn settle_network_controller_port(nes: &mut Nes, expansion: ExpansionDevice) {
     }
 }
 
+/// Drive an attached SNES mouse from the host's.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_snes_mouse(nes: &mut Nes, inputs: &FrameInputs) {
+    let (dx, dy) = inputs.mouse_delta;
+    // v1.5.0 D4 — reported sensitivity is now configurable (was hardcoded 0);
+    // default 0 keeps the report byte-identical.
+    nes.set_snes_mouse(
+        1,
+        dx,
+        dy,
+        inputs.mouse_pressed,
+        inputs.mouse_right,
+        inputs.mouse_sensitivity.min(2),
+    );
+}
+
 /// v3.7.4 (IN-2) — drive an attached Hori Track from the host: the axes from
 /// the mouse motion (4 host pixels a step, the signed 4-bit range), rotation
 /// switch at R (axis 1 points left, axis 2 down), its embedded pad from the
@@ -1212,6 +1228,13 @@ pub struct EmuCore {
     /// inert and byte-identical to a build without the feature.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     pub av_recorder: Option<crate::av_record::AvRecorder>,
+    /// v3.8.3 — a recording that ended by itself, for the app to finish: with the reason
+    /// when a write failed, without one when its game was closed or replaced.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    av_ended: Vec<(crate::av_record::AvRecorder, Option<String>)>,
+    /// v3.8.3 — the finished frames `RetroAchievements` has still to look at.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    ra_frames: crate::ra_frames::RaFrames,
     /// v1.6.0 "Studio" Workstream H — HD-pack HD-AUDIO mixer, installed by the
     /// host when a pack that declares `<bgm>`/`<sfx>` tracks loads. A read-only
     /// tap on the FRONTEND audio path: when `Some`, each produced frame the
@@ -1321,6 +1344,23 @@ impl FdsWrite {
         }
         crate::atomic_write::write_atomic(&self.path, &self.bytes)
     }
+}
+
+/// What the shell shows of a loaded game ([`EmuCore::game_facts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameFacts {
+    /// A Vs. `DualSystem` cabinet: two consoles, of which these are the main one's.
+    pub cabinet: bool,
+    /// Sides of the disk, 0 for a cartridge.
+    pub disk_sides: usize,
+    /// The one in the drive.
+    pub inserted_disk_side: Option<usize>,
+    /// It takes coins.
+    pub vs_system: bool,
+    /// The cartridge has a barcode reader.
+    pub barcode_reader: bool,
+    /// The region's name.
+    pub region: &'static str,
 }
 
 /// v2.9.9 (NF-17) — the save identity of `nes`: the key of its save-state
@@ -1554,6 +1594,57 @@ impl EmuCore {
         }
     }
 
+    /// v3.8.3 — whether a game is loaded: a console, or a Vs. `DualSystem` cabinet, which
+    /// is in `dual` and leaves `nes` empty. The shell asked `nes` alone, so with a cabinet
+    /// running its menus said that nothing was loaded, and without the emulation thread
+    /// the cabinet never ran.
+    #[must_use]
+    pub const fn is_loaded(&self) -> bool {
+        self.nes.is_some() || self.dual.is_some()
+    }
+
+    /// v3.8.3 — what the shell's menus and status bar show of the loaded game. `None`
+    /// without one.
+    #[must_use]
+    pub fn game_facts(&self) -> Option<GameFacts> {
+        let cabinet = self.dual.as_deref();
+        let nes = self
+            .nes
+            .as_ref()
+            .or_else(|| cabinet.map(rustynes_core::VsDualSystem::main))?;
+        Some(GameFacts {
+            cabinet: cabinet.is_some(),
+            disk_sides: nes.disk_side_count(),
+            inserted_disk_side: nes.inserted_disk_side(),
+            vs_system: cabinet.is_some() || nes.is_vs_system(),
+            barcode_reader: nes.has_barcode_reader(),
+            region: match nes.region() {
+                rustynes_core::Region::Pal => "PAL",
+                rustynes_core::Region::Dendy => "Dendy",
+                rustynes_core::Region::Ntsc => "NTSC",
+            },
+        })
+    }
+
+    /// v3.8.3 — the picture of the game as RGBA with its width and height: the console's,
+    /// or both screens of a cabinet arranged as `layout` says. `None` without a game.
+    #[must_use]
+    pub fn picture(&self, layout: crate::gfx::DualLayout) -> Option<(Vec<u8>, u32, u32)> {
+        if let Some(nes) = self.nes.as_ref() {
+            let (w, h) = (crate::gfx::NES_W, crate::gfx::NES_H);
+            return Some((nes.framebuffer().to_vec(), w, h));
+        }
+        let dual = self.dual.as_ref()?;
+        let mut both = Vec::new();
+        let (w, h) = crate::gfx::compose_dual_into(
+            &mut both,
+            dual.main_framebuffer(),
+            dual.sub_framebuffer(),
+            layout,
+        );
+        Some((both, w, h))
+    }
+
     /// v2.9.7 — the loaded game's identity (the save-state slot key): the
     /// single console's `rom_sha256`, or the MAIN console's for a Vs.
     /// `DualSystem` cabinet (both consoles run the same image). `None` with no
@@ -1731,6 +1822,12 @@ impl EmuCore {
         self.race.unload();
         self.movie.stop_playback(None);
         self.installs = self.installs.wrapping_add(1);
+        // v3.8.3 — an A/V recording too: it went on into the next game, at the picture
+        // rate of the one it was started on, or stood armed with no game at all.
+        #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+        self.end_av_recording(None);
+        #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+        self.ra_frames.clear();
         // A recording begun and not one frame long is nothing to offer.
         if let Some(movie) = self.movie.finish_recording().filter(|m| !m.is_empty()) {
             self.interrupted_recording = Some(movie);
@@ -1827,6 +1924,10 @@ impl EmuCore {
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_recorder: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            av_ended: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+            ra_frames: crate::ra_frames::RaFrames::default(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "hd-pack"))]
             hd_audio: None,
             lag_frames: 0,
@@ -1927,20 +2028,7 @@ impl EmuCore {
                     ExpansionDevice::PowerPad => {
                         nes.set_power_pad(1, inputs.power_pad);
                     }
-                    ExpansionDevice::SnesMouse => {
-                        let (dx, dy) = inputs.mouse_delta;
-                        // v1.5.0 D4 — reported sensitivity is now configurable
-                        // (was hardcoded 0); default 0 keeps the report
-                        // byte-identical.
-                        nes.set_snes_mouse(
-                            1,
-                            dx,
-                            dy,
-                            inputs.mouse_pressed,
-                            inputs.mouse_right,
-                            inputs.mouse_sensitivity.min(2),
-                        );
-                    }
+                    ExpansionDevice::SnesMouse => drive_snes_mouse(nes, inputs),
                     ExpansionDevice::FamilyKeyboard => {
                         nes.set_family_keyboard(1, inputs.family_keyboard);
                     }
@@ -1977,6 +2065,24 @@ impl EmuCore {
             if inputs.power_pad_active {
                 nes.set_power_pad(1, inputs.power_pad);
             }
+        }
+    }
+
+    /// v3.8.3 — the motion in `inputs` has been played in the first frame of a turn that
+    /// catches up: for the others the mouse lies still. It used to move as far in each.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn still_pointer(&mut self, inputs: &FrameInputs) {
+        if inputs.mouse_delta == (0, 0) {
+            return;
+        }
+        let still = FrameInputs {
+            mouse_delta: (0, 0),
+            ..*inputs
+        };
+        match (inputs.expansion, self.nes.as_mut()) {
+            (ExpansionDevice::SnesMouse, Some(nes)) => drive_snes_mouse(nes, &still),
+            (ExpansionDevice::HoriTrack, Some(nes)) => drive_hori_track(nes, &still),
+            _ => {}
         }
     }
 
@@ -2923,11 +3029,18 @@ impl EmuCore {
                 }
             }
 
+            // v3.8.3 — what is done once a frame waits for the frame to end. At a
+            // breakpoint inside it a split could be taken on a value the game had only
+            // for a moment, a cheat was poked between two instructions of the game and
+            // again at the end, and the frame counted as a lag frame if the stop came
+            // before the game had read the pad.
+            let finished = fx.breakpoint_hit.is_none();
             // v3.5.0 (`T-SPEEDRUN-MEMIF`) — time and publish the finished
             // persistent frame (both paths above end on it), before any
             // caller-side poke below changes RAM for the next one.
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(sr) = self.speedrun.as_mut()
+            if finished
+                && let Some(sr) = self.speedrun.as_mut()
                 && let Some(event) = sr.after_frame(nes)
                 && let Some(timer) = sr.timer()
             {
@@ -2966,6 +3079,7 @@ impl EmuCore {
                 crate::session_policy::hardcore::Feature::Cheats,
                 hardcore_blocked,
             ) && self.movie.mode() == crate::movie_ui::MovieMode::Idle
+                && finished
             {
                 for cheat in &self.raw_cheats {
                     match cheat.compare {
@@ -2986,7 +3100,8 @@ impl EmuCore {
             // `rom_write_refusal`, which also reads the movie state directly;
             // a refused one is drained like any locked poke and its reason
             // published. Every queued poke is drained either way, so nothing
-            // is deferred to a later unlocked frame.
+            // is deferred to a later unlocked frame. At a breakpoint too: an edit made
+            // while the game stands there is for the instruction it stands at.
             let hardcore_refuses = crate::session_policy::hardcore::refuses(
                 crate::session_policy::hardcore::Feature::MemoryEditor,
                 hardcore_blocked,
@@ -3048,21 +3163,23 @@ impl EmuCore {
             // per-frame output, so determinism is unaffected. Counted on forward
             // frames only (this is the non-rewind branch); a rewind step never
             // re-runs a frame, so it cannot create or undo a lag verdict.
-            if !nes.was_input_polled_this_frame() {
+            if finished && !nes.was_input_polled_this_frame() {
                 self.lag_frames = self.lag_frames.saturating_add(1);
             }
         }
 
         // v2.7.0 — drive RetroAchievements after the frame. Only the
-        // synchronous (winit-thread) drive passes a session; the emulation
-        // thread leaves `ra` None and drives RA itself per published frame.
+        // synchronous (winit-thread) drive passes a session; for the emulation
+        // thread, which cannot, the frame's memory is kept (`ra_frames`).
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
+            // Not a frame of the game yet when a breakpoint stopped inside it.
+            let ran = !rewinding && fx.breakpoint_hit.is_none();
             if let Some(ra) = sinks.ra.as_deref_mut() {
-                // Not a frame of the game yet when a breakpoint stopped inside it.
-                let ran = !rewinding && fx.breakpoint_hit.is_none();
                 drive_ra(self.nes.as_mut(), ra, ran);
                 fx.ra_polled = true;
+            } else if ran && let Some(nes) = self.nes.as_mut() {
+                self.ra_frames.finished(nes);
             }
         }
         // v1.6.0 "Studio" Workstream G — A/V recording tap. A read-only copy of
@@ -3093,8 +3210,7 @@ impl EmuCore {
             } else if let Some(rec) = self.av_recorder.as_mut() {
                 // v3.8.2 (S4.7) — a rewind step is a picture without sound.
                 if let Err(e) = rec.push_silent_frame() {
-                    eprintln!("rustynes: A/V recording stopped (audio): {e}");
-                    self.av_recorder = None;
+                    self.end_av_recording(Some(e.to_string()));
                 }
             }
             if fx.breakpoint_hit.is_none() {
@@ -3237,9 +3353,42 @@ impl EmuCore {
             return;
         };
         if let Err(e) = rec.push_video(&self.present_fb) {
-            eprintln!("rustynes: A/V recording stopped (video): {e}");
-            self.av_recorder = None;
+            self.end_av_recording(Some(e.to_string()));
         }
+    }
+
+    /// v3.8.3 — the game was reset: the achievements start over, and have no use for the
+    /// frames before it.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    pub fn forget_ra_frames(&mut self) {
+        self.ra_frames.clear();
+    }
+
+    /// How many frames achievements have still to look at.
+    #[cfg(all(test, feature = "retroachievements"))]
+    pub const fn ra_frames_waiting(&self) -> usize {
+        self.ra_frames.waiting()
+    }
+
+    /// v3.8.3 — the A/V recording ends here, because of `why` if a write failed. What was
+    /// captured is kept for the app to finish ([`Self::take_ended_av_recording`]): until
+    /// v3.8.3 a full disk threw a long take away, with a line on stderr.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn end_av_recording(&mut self, why: Option<String>) {
+        if let Some(rec) = self.av_recorder.take() {
+            if let Some(why) = &why {
+                eprintln!("rustynes: A/V recording stopped: {why}");
+            }
+            self.av_ended.push((rec, why));
+        }
+    }
+
+    /// v3.8.3 — the A/V recordings that ended by themselves, and why if a write failed.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    pub fn take_ended_av_recording(
+        &mut self,
+    ) -> Vec<(crate::av_record::AvRecorder, Option<String>)> {
+        std::mem::take(&mut self.av_ended)
     }
 
     /// v1.6.0 "Studio" Workstream G — feed `samples`, a frame's drained audio
@@ -3252,8 +3401,7 @@ impl EmuCore {
             return;
         };
         if let Err(e) = rec.push_audio(samples) {
-            eprintln!("rustynes: A/V recording stopped (audio): {e}");
-            self.av_recorder = None;
+            self.end_av_recording(Some(e.to_string()));
         }
     }
 
@@ -3317,6 +3465,10 @@ impl EmuCore {
         let mut produced = 0u32;
         while target <= now && produced < MAX_CATCHUP_FRAMES {
             let t0 = Instant::now();
+            #[cfg(not(target_arch = "wasm32"))]
+            if produced == 1 {
+                self.still_pointer(inputs);
+            }
             fx.merge(self.produce_one_frame(inputs, sinks));
             self.perf.record_produce_cost(t0.elapsed());
             self.perf.record_produced(Instant::now());
@@ -3427,18 +3579,25 @@ impl EmuCore {
 
     /// v2.9.9 (NF-16) — record the outcome of a write taken by
     /// [`Self::fds_due_write`]: a failure is logged and retried at the next
-    /// check, even though the disk's dirty latch was already cleared.
+    /// check, even though the disk's dirty latch was already cleared. v3.8.3: the first
+    /// failure of a run has a message for the status bar, as
+    /// [`Self::battery_written`] has.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn fds_written(&mut self, write: &FdsWrite, result: &std::io::Result<()>) {
-        if let Err(e) = result {
-            eprintln!(
-                "rustynes: FDS disk save failed {}: {e}",
-                write.path.display()
-            );
-        }
-        if let Some(save) = self.fds_save.as_mut() {
-            save.retry = result.is_err();
-        }
+    pub fn fds_written(
+        &mut self,
+        write: &FdsWrite,
+        result: &std::io::Result<()>,
+    ) -> Option<String> {
+        let failed_before = self
+            .fds_save
+            .as_mut()
+            .is_some_and(|save| std::mem::replace(&mut save.retry, result.is_err()));
+        let e = result.as_ref().err()?;
+        eprintln!(
+            "rustynes: FDS disk save failed {}: {e}",
+            write.path.display()
+        );
+        (!failed_before).then(|| crate::tf!(FdsNotSaved, e))
     }
 
     /// v2.9.9 (NF-16) — write the disk now, under the caller's lock, if it
@@ -3451,7 +3610,7 @@ impl EmuCore {
     /// perhaps with a write half done and the motor on (`T-FDS-REFUSAL-REPORT`), and
     /// that is told. A flush the game outlives says nothing: it may finish the write.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_fds_now(&mut self, closing: bool) -> bool {
+    fn flush_fds_now(&mut self, closing: bool) -> std::io::Result<()> {
         if closing
             && self.fds_save.is_some()
             && let Some(why) = self.nes.as_mut().and_then(Nes::take_last_disk_save_refusal)
@@ -3459,11 +3618,26 @@ impl EmuCore {
             eprintln!("rustynes: the last FDS disk write was not saved: {why}");
         }
         let Some(write) = self.fds_due_write(true) else {
-            return true;
+            return Ok(());
         };
         let result = write.write();
-        self.fds_written(&write, &result);
-        result.is_ok()
+        let _told = self.fds_written(&write, &result);
+        result
+    }
+
+    /// v3.8.3 — write what the game has saved and is not in its file yet, before the game
+    /// goes. An error says why it could not be: then the console holds the only copy, and
+    /// [`Self::detach_battery`] would let that go.
+    ///
+    /// # Errors
+    ///
+    /// The reason, for the player.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_save_now(&mut self) -> Result<(), String> {
+        let battery = self.flush_battery(true);
+        let disk = self.flush_fds_now(false);
+        self.save_unwritten = battery.is_err() || disk.is_err();
+        battery.and(disk).map_err(|e| e.to_string())
     }
 
     /// v2.7.3 (FE-01) — bind the just-installed cartridge's battery RAM to its
@@ -3625,9 +3799,7 @@ impl EmuCore {
     pub fn flush_battery_now(&mut self) -> bool {
         // v2.9.9 (NF-16) — the FDS disk is the game's save too.
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.save_unwritten = !(self.flush_battery(true) & self.flush_fds_now(false));
-        }
+        let _ = self.write_save_now();
         #[cfg(target_arch = "wasm32")]
         if let Some(write) = self.web_battery_due(true) {
             crate::wasm_idb::spawn_battery_write(write);
@@ -3756,19 +3928,6 @@ impl EmuCore {
                 .has_rom_edits()
                 .then_some(SESSION_REFUSED_FOR_ROM_EDITS),
         }
-    }
-
-    /// v3.8.0 — begin watching a match: cold-boot the console as the players'
-    /// was, off the player's save ([`Self::start_sandboxed_session`]).
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use = "false means nothing was done, to save the game"]
-    pub fn start_spectating(&mut self) -> bool {
-        self.start_sandboxed_session(|emu| {
-            emu.nes.as_mut().is_some_and(|nes| {
-                rustynes_core::power_on_for_movie(nes);
-                true
-            })
-        })
     }
 
     /// v2.9.0 — stop persisting the cartridge's battery RAM for the rest of
@@ -3942,31 +4101,29 @@ impl EmuCore {
     /// land before the `Nes` it copies from is replaced, and by
     /// [`Self::start_sandboxed_session`], before a movie replaces it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_battery(&mut self, force: bool) -> bool {
+    fn flush_battery(&mut self, force: bool) -> std::io::Result<()> {
         let (Some(save), Some(nes)) = (self.battery.as_mut(), self.nes.as_mut()) else {
-            return true;
+            return Ok(());
         };
-        match save.flush(nes, force) {
-            Ok(_) => true,
-            Err(e) => {
-                eprintln!(
-                    "rustynes: battery save failed {}: {e}",
-                    save.path().display()
-                );
-                false
-            }
-        }
+        save.flush(nes, force).map(|_| ()).inspect_err(|e| {
+            eprintln!(
+                "rustynes: battery save failed {}: {e}",
+                save.path().display()
+            );
+        })
     }
 
     /// v2.7.3 (FE-01) — final write for the outgoing cartridge, then unbind it.
-    /// Call BEFORE a new ROM replaces the `Nes`, on close, and on exit.
+    /// Call BEFORE a new ROM replaces the `Nes`, on close, and on exit. What cannot be
+    /// written is gone after this: the app asks [`Self::write_save_now`] first.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn detach_battery(&mut self) {
-        self.flush_battery(true);
+        // (Each has said on stderr what went wrong.)
+        let _told = self.flush_battery(true);
         self.battery = None;
         // v2.9.9 (NF-16) — the outgoing FDS disk's final write. The periodic
         // check is throttled, so up to a second of writes can be pending.
-        self.flush_fds_now(true);
+        let _told = self.flush_fds_now(true);
         self.fds_save = None;
     }
 
@@ -4094,6 +4251,30 @@ pub(crate) fn drive_ra(
     }
     ra.refresh_views();
     ra.expire_toasts();
+}
+
+/// v3.8.3 — [`drive_ra`] for a game that runs on the emulation thread: evaluate each frame
+/// it has finished since the last call, in order and on the memory the frame left, or
+/// `idle` if there is none.
+#[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+pub(crate) fn drive_ra_frames(core: &mut EmuCore, ra: &mut rustynes_ra::RaSession) {
+    let any = core.nes.as_mut().is_some_and(|nes| {
+        core.ra_frames.each(nes, |nes, read| {
+            let reset = ra.do_frame(&mut |a| read(nes, a));
+            if reset {
+                nes.reset();
+                ra.reset(&mut |a| nes.cpu_bus_peek(a));
+            }
+            reset
+        })
+    });
+    if any {
+        ra.refresh_views();
+        ra.expire_toasts();
+    } else {
+        drive_ra(core.nes.as_mut(), ra, false);
+    }
+    core.ra_frames.want(ra.game_loaded);
 }
 
 /// Apply the player's configured console options to `nes` (only those that
@@ -4876,6 +5057,97 @@ pub(crate) mod tests {
         );
     }
 
+    /// v3.8.3 — a breakpoint inside a frame is not the end of it: no cheat is poked, the
+    /// timer sees nothing, no lag frame is counted and achievements get nothing. They all
+    /// come once, when the frame ends.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_frame_is_over_once() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&pad_reading_rom()).unwrap());
+        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        core.reset_lag_frames();
+        core.speedrun = Some(
+            crate::speedrun_host::SpeedrunHost::new(
+                &crate::speedrun_host::SpeedrunOptions::default(),
+            )
+            .unwrap(),
+        );
+        core.raw_cheats = vec![RawCheat {
+            address: 0x20,
+            value: 7,
+            compare: None,
+            enabled: true,
+        }];
+        #[cfg(feature = "retroachievements")]
+        core.ra_frames.want(true);
+        let run = |core: &mut EmuCore| core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        for frame in 0..5 {
+            let nes = core.nes.as_mut().unwrap();
+            nes.wram_mut()[0x20] = 0;
+            nes.add_breakpoint(0xC00A);
+            assert!(run(&mut core).break_stop().is_some(), "frame {frame}");
+            let nes = core.nes.as_mut().unwrap();
+            assert_eq!(
+                nes.wram()[0x20],
+                0,
+                "frame {frame}: between two instructions"
+            );
+            nes.clear_breakpoints();
+            assert_eq!(core.speedrun.as_ref().unwrap().game_bound(), frame > 0);
+            assert!(run(&mut core).break_stop().is_none());
+            assert_eq!(core.nes.as_ref().unwrap().wram()[0x20], 7);
+            assert!(core.speedrun.as_ref().unwrap().game_bound());
+        }
+        assert_eq!(core.lag_frames(), 0, "it reads the pad in every frame");
+        #[cfg(feature = "retroachievements")]
+        {
+            // A rewind step is no frame played.
+            core.nes.as_mut().unwrap().enable_rewind();
+            run(&mut core);
+            let mut back = quiet_inputs();
+            back.rewind_held = true;
+            for _ in 0..3 {
+                core.produce_one_frame(&back, &mut no_sinks());
+            }
+            let mut seen = 0;
+            let nes = core.nes.as_mut().unwrap();
+            core.ra_frames.each(nes, |_, _| {
+                seen += 1;
+                false
+            });
+            assert_eq!(seen, 6);
+        }
+    }
+
+    /// v3.8.3 — in a turn that catches up the mouse moves once.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_mouse_moves_once_in_a_turn_that_catches_up() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+        let mut inputs = quiet_inputs();
+        inputs.expansion = ExpansionDevice::SnesMouse;
+        inputs.mouse_delta = (9, -4);
+        for _ in 0..2 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        let device =
+            |core: &EmuCore| format!("{:?}", core.nes.as_ref().unwrap().expansion_device(1));
+        for (frames, dx) in [(1, "dx: 9"), (3, "dx: 0")] {
+            core.latch(&inputs);
+            let before = core.nes.as_ref().unwrap().frame();
+            let next = Instant::now();
+            let now = next + core.frame_duration * (frames - 1);
+            core.produce_due_frames(now, next, &inputs, &mut no_sinks());
+            assert_eq!(
+                core.nes.as_ref().unwrap().frame() - before,
+                u64::from(frames)
+            );
+            assert!(device(&core).contains(dx), "{frames}: {}", device(&core));
+        }
+    }
+
     /// A game that reads the pad and nothing else, stopped at C00A between the
     /// latch and the read.
     #[cfg(not(target_arch = "wasm32"))]
@@ -5382,6 +5654,34 @@ pub(crate) mod tests {
             assert_eq!(nes.cpu_overclock(), 1);
             assert!(!nes.sprite_limit_disabled());
         }
+    }
+
+    /// v3.8.3 (S5.4) — a cabinet is a loaded game to whoever asks, with the facts of its
+    /// main console and a picture of both screens.
+    #[test]
+    fn a_dual_cabinet_is_a_loaded_game() {
+        let rom = synth_nrom();
+        let mut core = EmuCore::new();
+        let side = crate::gfx::DualLayout::from_config("side_by_side");
+        assert!(!core.is_loaded() && core.game_facts().is_none() && core.picture(side).is_none());
+        core.set_nes(Nes::from_rom(&rom).unwrap());
+        let facts = core.game_facts().unwrap();
+        assert!(core.is_loaded() && !facts.cabinet && !facts.vs_system);
+        let (one, w, h) = core.picture(side).unwrap();
+        assert_eq!((w, h, one.len()), (256, 240, 256 * 240 * 4));
+        core.set_dual(Box::new(
+            rustynes_core::VsDualSystem::from_rom(&rom).unwrap(),
+        ));
+        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        let facts = core.game_facts().unwrap();
+        assert!(core.is_loaded() && facts.cabinet && facts.vs_system);
+        assert_eq!(facts.region, "NTSC");
+        let (both, w, h) = core.picture(side).unwrap();
+        assert!(w * h >= 2 * 256 * 240, "both screens: {w}x{h}");
+        let stacked = crate::gfx::DualLayout::from_config("stacked");
+        let (_, w2, h2) = core.picture(stacked).unwrap();
+        assert!(w2 < w && h2 > h, "as the layout says: {w2}x{h2}");
+        assert_eq!(both.len(), (w * h * 4) as usize);
     }
 
     /// v2.9.7 (`T-PS-dual-savestate`) — a Vs. `DualSystem` cabinet saves and

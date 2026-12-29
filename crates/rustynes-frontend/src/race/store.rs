@@ -515,22 +515,38 @@ impl RaceStore {
     /// Remove the ghost map [`Self::keep_found_map`] kept for a game. One of the
     /// player's own stays, and so does none.
     ///
+    /// `known` is the answer the caller knows to be saved. Another one, which another
+    /// window has saved since, stays too (v3.8.3): then this returns false.
+    ///
     /// # Errors
     ///
     /// It is still there, or it cannot be read, so that nothing says whose it is.
-    pub fn drop_found_map(&self, rom_sha256: &[u8; 32]) -> Result<(), String> {
+    pub fn drop_found_map(
+        &self,
+        rom_sha256: &[u8; 32],
+        known: Option<&GhostMap>,
+    ) -> Result<bool, String> {
         crate::after_ui::not_in_a_pass("a ghost map was removed");
         let path = self.map_path(rom_sha256);
         if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
-            return Ok(());
+            return Ok(true);
         }
         let _alone = self.alone()?;
         let say = |what, e: std::io::Error| format!("cannot {what} {}: {e}", path.display());
         match is_ours(&path, MAX_MAP_BYTES) {
-            Ok(true) => std::fs::remove_file(&path).map_err(|e| say("remove", e)),
-            Ok(false) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            // One that does not load is nobody's newer answer.
+            Ok(true)
+                if load_map(&path, rom_sha256)
+                    .is_ok_and(|now| known != Some(&now.into_found())) =>
+            {
+                Ok(false)
+            }
+            Ok(true) => std::fs::remove_file(&path)
+                .map(|()| true)
+                .map_err(|e| say("remove", e)),
+            Ok(false) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
             Err(e) => Err(say("read", e)),
         }
     }
@@ -766,12 +782,13 @@ fn is_ours(path: &Path, limit: u64) -> std::io::Result<bool> {
 ///
 /// # Errors
 ///
-/// Anything else is there, which may be the player's.
+/// Anything else is there, which may be the player's, or nothing says what is.
 fn clear_way(path: &Path, limit: u64) -> Result<(), String> {
     match is_ours(path, limit) {
         Ok(true) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        _ => Err(format!("{} is in the way", path.display())),
+        Ok(false) => Err(format!("{} is in the way", path.display())),
+        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
     }
 }
 
@@ -799,18 +816,38 @@ fn write_sure(path: &Path, map: &str) -> Result<Option<String>, String> {
 ///
 /// Something of the player's is in the way, or a write failed.
 fn write_run(path: &Path, movie: &[u8], record: &str) -> Result<(), String> {
+    write_run_by(path, movie, record, crate::atomic_write::write_atomic)
+}
+
+/// [`write_run`], with `write` for the recording.
+fn write_run_by(
+    path: &Path,
+    movie: &[u8],
+    record: &str,
+    write: impl Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let whole = movie.len() as u64;
     let beside = record_path(path);
     clear_way(&beside, MAX_RECORD_BYTES)?;
     let record = marked(&beside, record, MAX_RECORD_BYTES)?;
     claim(path)?;
     write_new(&beside, &record)
-        .and_then(|()| {
-            crate::atomic_write::write_atomic(path, movie)
-                .map_err(|e| format!("cannot save the run: {e}"))
-        })
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(path); // only the claim
+        .and_then(|()| write(path, movie).map_err(|e| format!("cannot save the run: {e}")))
+        .or_else(|e| {
+            // v3.8.3 — the claim is empty. If this is not, the recording is in its place
+            // and only the last step failed, which makes sure of that: it was deleted here.
+            if std::fs::symlink_metadata(path)
+                .is_ok_and(|m| m.is_file() && whole > 0 && m.len() == whole)
+            {
+                eprintln!(
+                    "rustynes: the run is in {}, but the system did not confirm it: {e}",
+                    path.display()
+                );
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(path);
             drop_lone_records(path.parent().unwrap_or(path));
+            Err(e)
         })
 }
 
@@ -1143,10 +1180,11 @@ mod tests {
                 .expect_err("less")
                 .contains("another one")
         );
-        store.drop_found_map(&ROM).expect("nothing to do");
+        let drop_it = || store.drop_found_map(&ROM, Some(&map(1, 1)));
+        assert_eq!(drop_it(), Ok(true), "nothing to do");
         assert_eq!(std::fs::read_dir(dir.path()).expect("there").count(), 0);
         keep(&store, &map(1, 1)).expect("small");
-        store.drop_found_map(&ROM).expect("ours");
+        assert_eq!(drop_it(), Ok(true), "ours");
         assert_eq!(store.map(&ROM), Ok(None));
     }
 
@@ -1161,7 +1199,7 @@ mod tests {
         let mut bytes = ours.clone();
         bytes.push(0xFF);
         std::fs::write(&path, &bytes).expect("written");
-        store.drop_found_map(&ROM).expect("not an error");
+        store.drop_found_map(&ROM, None).expect("not an error");
         assert_eq!(std::fs::read(&path).expect("it stays"), bytes);
         assert!(clear_way(&path, MAX_MAP_BYTES).is_err());
         #[cfg(unix)]
@@ -1170,7 +1208,7 @@ mod tests {
             std::fs::write(&real, &ours).expect("written");
             std::fs::remove_file(&path).expect("removed");
             std::os::unix::fs::symlink(&real, &path).expect("linked");
-            store.drop_found_map(&ROM).expect("not an error");
+            store.drop_found_map(&ROM, None).expect("not an error");
             assert_eq!(std::fs::read(&path).expect("it stays"), ours);
             assert!(clear_way(&path, MAX_MAP_BYTES).is_err());
         }
@@ -1240,7 +1278,7 @@ mod tests {
         let read = store.map(&ROM).expect("readable").expect("there");
         assert!(!read.is_found());
         assert_eq!(read.parts(), map(1, 3).parts());
-        store.drop_found_map(&ROM).expect("nothing of ours");
+        store.drop_found_map(&ROM, None).expect("nothing of ours");
         assert!(store.map(&ROM).expect("readable").is_some(), "it stays");
         assert!(keep(&store, &map(2, 3)).is_err(), "nor is it written over");
     }
@@ -1259,9 +1297,41 @@ mod tests {
             .expect_err("not asked about");
         assert!(said.contains("changed since"), "{said}");
         assert_eq!(store.map(&ROM), Ok(Some(first.clone())));
-        store.drop_found_map(&ROM).expect("taken back elsewhere");
+        // Nor is it removed by a "no" to an older one, or where none was known.
+        for known in [Some(&second), None] {
+            assert_eq!(store.drop_found_map(&ROM, known), Ok(false));
+            assert_eq!(store.map(&ROM), Ok(Some(first.clone())));
+        }
+        let gone = store.drop_found_map(&ROM, Some(&first));
+        assert_eq!(gone, Ok(true), "taken back elsewhere");
         assert!(store.keep_found_map(&second, Some(&first)).is_err());
         assert_eq!(store.map(&ROM), Ok(None));
+    }
+
+    /// v3.8.3 — a run that is in its place stays there, with its record, though the
+    /// system would not confirm that it is on the disk. One that is not leaves nothing.
+    #[test]
+    fn an_unconfirmed_run_is_kept() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("run.rnm");
+        let fail = || Err(std::io::Error::other("no fsync here"));
+        write_run_by(&path, b"a movie", "a record", |at, bytes| {
+            std::fs::write(at, bytes)?;
+            fail()
+        })
+        .expect("it is there");
+        assert_eq!(std::fs::read(&path).expect("there"), b"a movie");
+        assert!(record_path(&path).exists());
+        // Nothing of it, or a part of it, is not the run.
+        for there in [&b""[..], b"a mo"] {
+            let path = dir.path().join("other.rnm");
+            write_run_by(&path, b"a movie", "a record", |at, _| {
+                std::fs::write(at, there)?;
+                fail()
+            })
+            .expect_err("not there");
+            assert!(!path.exists());
+        }
     }
 
     /// Runs `with` while `path` has mode `mode`, unless modes mean nothing here (root).
@@ -1389,13 +1459,15 @@ mod tests {
         under_mode(&path, 0o000, || {
             assert!(
                 store
-                    .drop_found_map(&ROM)
+                    .drop_found_map(&ROM, Some(&map(1, 3)))
                     .expect_err("there")
                     .contains("cannot read")
             );
         });
         assert!(path.exists());
-        store.drop_found_map(&ROM).expect("and then it can");
+        store
+            .drop_found_map(&ROM, Some(&map(1, 3)))
+            .expect("and then it can");
         assert!(!path.exists());
     }
 }

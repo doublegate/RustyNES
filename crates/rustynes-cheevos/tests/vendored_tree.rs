@@ -346,6 +346,51 @@ fn a_hunk_without_its_marker_is_seen() {
     }
 }
 
+/// A patch of ours names us as a holder in `REUSE.toml`, beside upstream, whose lines
+/// stand around the change; a backported one names upstream alone (v3.8.3).
+#[test]
+fn our_own_patches_name_both_holders() {
+    let doc = std::fs::read_to_string(vendor().join("PATCHES.md")).unwrap();
+    let reuse = std::fs::read_to_string(vendor().join("../../../REUSE.toml")).unwrap();
+    let ours: Vec<String> = patches()
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| {
+            let (_, section) = doc
+                .split_once(&format!("### {name}"))
+                .unwrap_or_else(|| panic!("PATCHES.md has no section {name}"));
+            let section = section.split("\n### ").next().unwrap();
+            section.contains("**Source:** RustyNES")
+        })
+        .collect();
+    assert_ne!(ours.len(), 0, "PATCHES.md names no patch of ours");
+    // The holders as the record has them: the quoted values of that key, on one line.
+    let holders = |entry: &str| -> Vec<String> {
+        let line = entry
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("SPDX-FileCopyrightText"))
+            .unwrap_or_default();
+        line.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    };
+    let listed: Vec<&str> = reuse
+        .split("[[annotations]]")
+        .filter(|entry| {
+            let holders = holders(entry);
+            entry.contains("vendor/patches/0")
+                && ["RetroAchievements.org", "DoubleGate"]
+                    .iter()
+                    .all(|who| holders.iter().any(|h| h.ends_with(who)))
+        })
+        .flat_map(|entry| entry.split('"').filter(|s| s.contains("vendor/patches/0")))
+        .map(|path| path.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(listed, ours, "left: REUSE.toml, right: PATCHES.md");
+}
+
 /// Every patch is described in `PATCHES.md`, and every hunk of it adds its
 /// marker. The version the library reports is still the release's.
 #[test]

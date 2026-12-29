@@ -282,6 +282,25 @@ pub fn window_peak(peaks: &[f32], start: usize, end: usize) -> f32 {
 /// integration-test crate boundary; `#[allow(dead_code)]` on the parent
 /// module covers the case where another harness file imports `common`
 /// without using these.
+/// Whether a picture of this board may be kept as a measure of accuracy (ADR 0011).
+///
+/// It asks the console that was built, so after the game database has corrected the
+/// header. Two boards of one number can be of different tiers, and a dump can lie in
+/// the folder of one mapper and be another, so neither the folder's name nor the raw
+/// header answers the question. `Err` says which board it is.
+pub fn accuracy_board(nes: &rustynes_core::Nes) -> Result<(), String> {
+    use rustynes_core::rustynes_mappers::{MapperTier, mapper_tier};
+    let (mapper, submapper) = (nes.mapper_id(), nes.submapper());
+    let tier = mapper_tier(mapper, submapper);
+    if tier.is_some_and(MapperTier::is_accuracy_gated) {
+        return Ok(());
+    }
+    Err(format!(
+        "it runs as mapper {mapper}, submapper {submapper}, whose tier is {tier:?}: no measure of \
+         accuracy. Keep it for the coverage sweep, which asks only whether it boots (ADR 0011)"
+    ))
+}
+
 #[cfg(feature = "commercial-roms")]
 pub mod external {
     use std::fs;
@@ -761,9 +780,12 @@ pub mod external {
     /// Panics on file-read / ROM-parse failure — these are hard-fail
     /// in a regression harness (the user is expected to have staged
     /// the ROMs at `tests/roms/external/`).
-    #[allow(clippy::too_many_lines)]
+    ///
+    /// The two accuracy suites use this one, so it refuses a board that is no measure
+    /// of accuracy ([`super::accuracy_board`]). The coverage sweep, which only asks
+    /// whether a ROM boots, uses [`run_capture_model`].
     pub fn run_capture(rom_rel: &str, script: InputScript) -> CaptureResult {
-        run_capture_opt(rom_rel, script).unwrap_or_else(|| {
+        capture(rom_rel, script, ConsoleModel::Nes, true).unwrap_or_else(|| {
             panic!(
                 "run_capture({rom_rel}): FDS disk but no BIOS — set RUSTYNES_FDS_BIOS \
                  or stage tests/roms/external/fds/disksys.rom"
@@ -794,11 +816,22 @@ pub mod external {
     /// dumps the way a player must run them, as a Famicom, instead of listing
     /// them as blank. The model is applied with a power-cycle, so the warm-up
     /// counter starts from the model's own state rather than the NES one.
-    #[allow(clippy::too_many_lines)]
     pub fn run_capture_model(
         rom_rel: &str,
         script: InputScript,
         model: ConsoleModel,
+    ) -> Option<CaptureResult> {
+        capture(rom_rel, script, model, false)
+    }
+
+    /// The one capture behind the three above. `accuracy`: refuse a board that is no
+    /// measure of it.
+    #[allow(clippy::too_many_lines)]
+    fn capture(
+        rom_rel: &str,
+        script: InputScript,
+        model: ConsoleModel,
+        accuracy: bool,
     ) -> Option<CaptureResult> {
         let path = external_rom_path(rom_rel);
         // The SHA-256 pins the *staged file* (archive bytes for a `.zip`/`.7z`,
@@ -822,6 +855,9 @@ pub mod external {
             Load::Ok(nes) => *nes,
             Load::SkipNoBios => return None,
         };
+        if accuracy && let Err(why) = super::accuracy_board(&nes) {
+            panic!("{rom_rel}: {why}");
+        }
         if model != ConsoleModel::Nes {
             nes.set_console_model(model);
             nes.power_cycle();

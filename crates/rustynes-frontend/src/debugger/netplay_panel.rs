@@ -52,6 +52,8 @@ pub struct NetplayStatusView {
     pub resimulated_frames: u32,
     /// The most recent tick stalled for time-sync (no frame produced).
     pub stalled: bool,
+    /// v3.8.3 — milliseconds to the furthest player and back, once measured.
+    pub ping_ms: Option<u32>,
     /// v1.7.0 H8 — confirmed-but-unshown frames buffered while `Spectating`
     /// (how far behind the live match); `0` otherwise.
     pub spectator_pending: u32,
@@ -194,13 +196,72 @@ pub struct NetplayPanelState {
     /// `true` once the fields have been seeded from config (so we don't
     /// clobber user edits on later syncs).
     seeded: bool,
+    /// v3.8.3 — what is wrong with a field, since a button was pressed on it.
+    problem: Option<Problem>,
+    /// v3.8.3 — a setting was changed here and is not in the file yet.
+    unsaved: bool,
     /// Pending request, drained by the app.
     request: Option<NetplayRequest>,
     /// Latest status pushed by the app.
     status: NetplayStatusView,
 }
 
+/// v3.8.3 — a field a button could not do anything with. It did nothing, and said nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Problem {
+    Port,
+    MatchId,
+}
+
 impl NetplayPanelState {
+    /// Have what was changed here saved: the field is left, or the window or the program
+    /// is closed with it.
+    pub fn save_changes(&mut self) {
+        if std::mem::take(&mut self.unsaved) {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::after_ui::save_config();
+        }
+    }
+
+    /// Host was pressed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn host(&mut self, config: &mut crate::config::NetplayConfig) {
+        let Ok(port) = self.host_port.trim().parse::<u16>() else {
+            self.problem = Some(Problem::Port);
+            return;
+        };
+        let num_players = self.host_num_players.clamp(2, 4);
+        config.host_port = port;
+        config.num_players = num_players;
+        self.problem = None;
+        self.request = Some(NetplayRequest::Host { port, num_players });
+    }
+
+    /// Watch was pressed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn watch(&mut self, config: &crate::config::NetplayConfig) {
+        let match_id = config.edge_match.trim().to_string();
+        if match_id.is_empty() {
+            self.problem = Some(Problem::MatchId);
+            return;
+        }
+        self.problem = None;
+        self.request = Some(NetplayRequest::EdgeSpectate { match_id });
+    }
+
+    /// Say `what` is wrong with a field, below it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn say_problem(&self, ui: &mut egui::Ui, what: Problem) {
+        if self.problem == Some(what) {
+            let text = match what {
+                Problem::Port => crate::t!(NpBadPort),
+                Problem::MatchId => crate::t!(NpNoMatchId),
+            };
+            ui.colored_label(egui::Color32::from_rgb(0xE0, 0x40, 0x40), text);
+        }
+    }
+
     /// Drain the pending request (host / join / leave), if any.
     pub fn take_request(&mut self) -> Option<NetplayRequest> {
         self.request.take()
@@ -226,6 +287,9 @@ impl NetplayPanelState {
         }
         self.host_port = host_port.to_string();
         self.join_remote = last_join.to_string();
+        // Once, as a start. (Until v3.8.3 it was filled in again as soon as it was empty,
+        // so it could not be cleared to type another.)
+        self.spectate_remote = last_join.to_string();
         self.host_num_players = num_players.clamp(2, 4);
         self.seeded = true;
     }
@@ -260,7 +324,18 @@ pub fn show(
         },
         open,
         |ui| {
+            let before = config.netplay.clone();
             body(ui, state, config);
+            // Something else was asked for.
+            if state.request.is_some() {
+                state.problem = None;
+            }
+            state.unsaved |= config.netplay != before;
+            // Not for every letter typed. Until v3.8.3 nothing here asked for a save, and
+            // what was set lasted until the next one somebody else asked for.
+            if !ui.ctx().egui_wants_keyboard_input() {
+                state.save_changes();
+            }
         },
     );
 }
@@ -342,6 +417,9 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
                 st.confirmed_frame
                     .map_or_else(|| "-".to_string(), |f| f.to_string()),
             ));
+            if let Some(ms) = st.ping_ms {
+                ui.label(crate::tf!(NpPing, ms));
+            }
             // v3.7.0 — a spectate-relay publisher that stopped (refused or
             // disconnected). Play is unaffected, so this is a note, not an
             // error state.
@@ -393,7 +471,10 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
         ui.label(egui::RichText::new(crate::t!(NpHostHeading)).strong());
         ui.horizontal(|ui| {
             ui.label(crate::t!(NpLocalPort));
-            ui.add(egui::TextEdit::singleline(&mut state.host_port).desired_width(70.0));
+            let port = egui::TextEdit::singleline(&mut state.host_port).desired_width(70.0);
+            if ui.add(port).changed() {
+                state.problem = None;
+            }
         });
         if state.host_num_players < 2 {
             state.host_num_players = 2;
@@ -414,14 +495,10 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
             crate::t!(NpForensicsOptIn),
         );
         ui.checkbox(&mut config.netplay.edge_publish, crate::t!(NpEdgePublish));
-        if ui.button(crate::t!(NpHostButton)).clicked()
-            && let Ok(port) = state.host_port.trim().parse::<u16>()
-        {
-            let num_players = state.host_num_players.clamp(2, 4);
-            config.netplay.host_port = port;
-            config.netplay.num_players = num_players;
-            state.request = Some(NetplayRequest::Host { port, num_players });
+        if ui.button(crate::t!(NpHostButton)).clicked() {
+            state.host(&mut config.netplay);
         }
+        state.say_problem(ui, Problem::Port);
     });
 
     ui.separator();
@@ -450,9 +527,6 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
     // --- Spectate (read-only) (v1.7.0 H8) ---
     ui.add_enabled_ui(!active, |ui| {
         ui.label(egui::RichText::new(crate::t!(NpSpectateHeading)).strong());
-        if state.spectate_remote.is_empty() {
-            state.join_remote.clone_into(&mut state.spectate_remote);
-        }
         ui.horizontal(|ui| {
             ui.label(crate::t!(NpHostPort));
             ui.add(
@@ -470,15 +544,16 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
         // v3.7.0 — through the hosted relay, by match id.
         ui.horizontal(|ui| {
             ui.label(crate::t!(NpEdgeMatch));
-            ui.add(egui::TextEdit::singleline(&mut config.netplay.edge_match).desired_width(120.0));
-            if ui.button(crate::t!(NpEdgeWatch)).clicked()
-                && !config.netplay.edge_match.trim().is_empty()
-            {
-                state.request = Some(NetplayRequest::EdgeSpectate {
-                    match_id: config.netplay.edge_match.trim().to_string(),
-                });
+            let id = &mut config.netplay.edge_match;
+            let id = ui.add(egui::TextEdit::singleline(id).desired_width(120.0));
+            if id.changed() {
+                state.problem = None;
+            }
+            if ui.button(crate::t!(NpEdgeWatch)).clicked() {
+                state.watch(&config.netplay);
             }
         });
+        state.say_problem(ui, Problem::MatchId);
         if config.netplay.edge_publish && config.netplay.edge_match_is_guessable() {
             ui.colored_label(
                 egui::Color32::from_rgb(0xE0, 0xB0, 0x40),
@@ -648,6 +723,107 @@ mod tests {
         assert_eq!(s.host_port, "7000");
         assert_eq!(s.join_remote, "1.2.3.4:7000");
         assert_eq!(s.host_num_players, 3);
+    }
+
+    /// What is said of a field goes when the field is edited.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editing_the_field_takes_its_complaint_back() {
+        let ctx = egui::Context::default();
+        let mut config = crate::config::Config::default();
+        let mut s = NetplayPanelState::default();
+        s.seed(7000, "", 2);
+        for problem in [Problem::Port, Problem::MatchId] {
+            let text = |s: &NetplayPanelState, c: &crate::config::Config| match problem {
+                Problem::Port => s.host_port.clone(),
+                Problem::MatchId => c.netplay.edge_match.clone(),
+            };
+            // From field to field, with a letter for each, until it is this one's turn.
+            let edited = (0..60).any(|_| {
+                s.problem = Some(problem);
+                let before = text(&s, &config);
+                let key = egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                for event in [Some(key), Some(egui::Event::Text("1".into())), None] {
+                    let input = egui::RawInput {
+                        events: event.into_iter().collect(),
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| body(ui, &mut s, &mut config));
+                    out.textures_delta.clear();
+                }
+                text(&s, &config) != before
+            });
+            assert!(edited, "{problem:?}: the field was not reached");
+            assert_eq!(s.problem, None);
+        }
+    }
+
+    /// v3.8.3 — a button that cannot do anything says why, and stops saying it once it
+    /// can.
+    #[test]
+    fn a_field_that_does_not_do_is_named() {
+        let mut config = crate::config::NetplayConfig::default();
+        let mut s = NetplayPanelState::default();
+        for bad in ["", "70000", "seven"] {
+            s.host_port = bad.into();
+            s.host(&mut config);
+            assert_eq!((s.problem, s.take_request()), (Some(Problem::Port), None));
+        }
+        s.host_port = " 7001 ".into();
+        s.host(&mut config);
+        assert_eq!(s.problem, None);
+        assert!(matches!(
+            s.take_request(),
+            Some(NetplayRequest::Host { port: 7001, .. })
+        ));
+        assert_eq!(config.host_port, 7001);
+        config.edge_match = "  ".into();
+        s.watch(&config);
+        assert_eq!(
+            (s.problem, s.take_request()),
+            (Some(Problem::MatchId), None)
+        );
+    }
+
+    /// v3.8.3 — what is changed in the window is asked to be saved, and the address to
+    /// watch can be cleared.
+    #[test]
+    fn changes_are_saved_and_the_address_stays_empty() {
+        let ctx = egui::Context::default();
+        let mut config = crate::config::Config::default();
+        config.netplay.last_join_address = "1.2.3.4:7000".into();
+        let mut s = NetplayPanelState::default();
+        let draw = |s: &mut NetplayPanelState, config: &mut crate::config::Config| {
+            let (mut out, mut open) = (std::collections::HashSet::new(), true);
+            let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui.ctx(), &mut out, &mut open, s, config);
+            });
+            drawn.textures_delta.clear();
+        };
+        draw(&mut s, &mut config);
+        assert_eq!(s.spectate_remote, "1.2.3.4:7000");
+        s.spectate_remote.clear();
+        draw(&mut s, &mut config);
+        assert_eq!(s.spectate_remote, "", "it was filled in again");
+        assert!(!crate::after_ui::is_queued(), "nothing was changed");
+        // As a change the body made.
+        s.unsaved = true;
+        draw(&mut s, &mut config);
+        assert!(crate::after_ui::is_queued() && !s.unsaved);
+        // Closed with a field still being typed in: the overlay asks for it, and so does
+        // the end of the program.
+        let overlay = include_str!("mod.rs");
+        assert!(overlay.contains("} else {\n            self.netplay_ui.save_changes();"));
+        let app = include_str!("../app.rs");
+        let end = app.split("fn write_what_is_left(").nth(1).expect("there");
+        let saves = end.find("debugger.save_changes();").expect("saves");
+        assert!(saves < end.find("self.run_after_ui();").expect("runs"));
     }
 
     #[test]

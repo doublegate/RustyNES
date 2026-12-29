@@ -20,6 +20,18 @@ use thiserror::Error;
 /// Number of save-state slots per ROM.
 pub const NUM_SLOTS: u8 = 10;
 
+/// A slot file, if it can be one: a state is well under 2 MiB, a cabinet's twice that.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_slot(path: &Path) -> std::io::Result<Vec<u8>> {
+    crate::bounded_read::read_limited(path, 64 * 1024 * 1024)
+}
+
+/// The browser keeps its states elsewhere.
+#[cfg(target_arch = "wasm32")]
+fn read_slot(path: &Path) -> std::io::Result<Vec<u8>> {
+    fs::read(path)
+}
+
 /// Errors raised by [`save_to_slot`] / [`load_from_slot`].
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -125,7 +137,7 @@ pub fn load_from_slot(
     slot: u8,
 ) -> Result<Vec<u8>, SaveError> {
     let path = slot_path(data_dir, rom_sha256, slot)?;
-    fs::read(&path).map_err(|e| map_io(&path, e))
+    read_slot(&path).map_err(|e| map_io(&path, e))
 }
 
 /// `true` if a slot file exists.
@@ -174,7 +186,7 @@ pub fn slot_meta(
     let modified = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     // A read / parse failure is non-fatal: report the slot as occupied with
     // no thumbnail rather than erroring out the whole grid.
-    let thumbnail = fs::read(&path)
+    let thumbnail = read_slot(&path)
         .ok()
         .and_then(|blob| rustynes_core::Nes::extract_thumbnail(&blob).ok().flatten());
     Ok(Some(SlotMeta {

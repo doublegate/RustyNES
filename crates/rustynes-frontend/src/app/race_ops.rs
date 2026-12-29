@@ -697,8 +697,7 @@ impl App {
             emu.finish_recording()
         };
         if let Some(movie) = movie.filter(|m| !m.is_empty()) {
-            let outcome = self.movie_save_dialog(&movie);
-            self.ui.set_status(outcome);
+            self.deliver_movie(movie);
         }
     }
 
