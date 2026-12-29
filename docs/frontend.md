@@ -111,7 +111,9 @@ or after Close ROM) calls `resolve_pacing` itself, after the install has set
 startup path's `resolve_pacing` lives in `finish_start_nes`, which a bare launch
 never reaches, so before this the first game kept the constructor's
 `Wallclock` placeholder whatever `[graphics] pacing_mode` said. A reload over a
-running game keeps its regime, as before. The game-database overlay directory
+running game keeps its regime unless the new game runs at another rate, and is resolved
+anew then (v3.8.3): a PAL game loaded after an NTSC one on a 60 Hz display kept one frame
+per refresh, a fifth too fast. The game-database overlay directory
 is configured on both constructor paths, so a menu-loaded ROM sees the same
 overlay a command-line ROM would. The window title is plain `RustyNES` with no
 ROM (also after Close ROM) and `RustyNES - <game>` with one.
@@ -228,11 +230,25 @@ not the winit thread:
   drive on the RA build). Neither thread blocks the other on I/O or present.
 - It reads inputs from a lock-free `SharedInput` (published by the winit
   thread on every input event + gamepad pump) so the late input latch
-  survives the thread split.
+  survives the thread split. What holds when the thread starts, and when a game is
+  installed, is published before a frame can run (v3.8.3): a saved RetroAchievements
+  login begins hardcore before there is a thread, whose first frame ran with cheats.
+  Mouse motion in it is a sum that one frame takes from (`SharedInput::take`), at most
+  one report's worth; it was a value a second publish replaced and every frame of a
+  fast-forward or a catch-up played again.
 - **Netplay runs synchronously on the winit thread** (it owns the
   `UdpSocket`); while a session is active the emu thread is paused so the two
   never both drive the core. **RetroAchievements stays on the winit thread**
-  (`rc_client` is single-threaded C). Their HTTPS and WebSocket traffic
+  (`rc_client` is single-threaded C), and evaluates every frame the emulation thread has
+  finished, one by one and in order (v3.8.3, `ra_frames.rs`). While a game's achievements
+  are loaded each such frame leaves a copy of work RAM and `$6000-$7FFF` (10 KiB) under
+  the lock it ran with, and the value of every other address (a register, ROM in a bank)
+  that an evaluation has read before; the first time one is read, it is from the console as
+  it is by then. A rewind step, a frame a breakpoint stopped inside and a race
+  waiting for its ghost leave none. Before, one wakeup was one evaluation of whatever was
+  in memory by then: frames caught up in one turn counted once, a value that stood for a
+  single frame could be missed, and rewinding counted as playing. At most 600 frames wait
+  (ten seconds, 6 MB); past that the oldest are given up. Their HTTPS and WebSocket traffic
   does not run there: the lobby signalling, the spectate relay,
   `rc_client`'s server calls and the badge downloads run on the
   `netplay-signal`, `netplay-edge`, `ra-http` and `ra-badge` worker threads,
@@ -328,6 +344,12 @@ a chooser or an atomic write inside it is a failed assertion.
 
 <!-- Diagram source: images/frontend/threading.mmd (both versions: python3 docs/images/render_mermaid.py) -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/threading-dark.svg"><img src="images/frontend/threading-light.svg" alt="The native threading model. Input: the window thread&#x27;s input events and gamepad pump write SharedInput (lock-free), which the emulation thread latches late, paced by its pacer. Nes::run_frame (plus run-ahead) runs under the EmuHandle lock; an EmuFrame event starts the video path (the window thread takes a short lock and copies the framebuffer, shader passes and the egui shell draw on the copy, then present) and the audio path is the SPSC sample ring read by the cpal callback"></picture>
+
+What follows a frame waits for its end (v3.8.3): the speedrun timer and memory export, the
+raw RAM cheats and the lag-frame count skip a frame that a breakpoint has stopped inside,
+and run once when it is finished. An edit made in the debugger while the game stands there
+waits less: it goes in when the game goes on, before the rest of that frame, on Resume as on
+Frame Advance.
 
 A frame's path: the window thread publishes input to `SharedInput`; the
 emulation thread, paced, latches it as late as it can, runs the frame (and any
@@ -1188,6 +1210,15 @@ ring. `produce_dual_frame` routes `rewind_held` and the run-ahead depth to
 them; the cabinet still keeps stock timing (no overclock). Real-cabinet boot stays fixture-limited (the circulating
 dumps are the MAME maincpu half only).
 
+**A cabinet is a loaded game to the shell (v3.8.3).** Whoever asks whether there is a
+game asks `EmuCore::is_loaded`, and the menus and the status bar show
+`EmuCore::game_facts`: the main console's, with `cabinet` set. They looked at `nes`, which
+a cabinet leaves empty, so save states, coins and Reset were greyed out or did nothing,
+screenshots said that no ROM was loaded, and a build without the emulation thread never ran
+the cabinet. Reset presses the button of both consoles; a screenshot, to a file or the
+clipboard, is both screens in the chosen layout. What works on one console only stays
+off, and the F6/F7/F8 keys say so.
+
 **Present-path parity (v2.1.10 "Web Parity").** The **libretro** core
 (`crates/rustynes-libretro`) now presents Vs. `DualSystem` cabinets too: it detects
 them with the same `Emu::from_rom` and composes the two 256×240 framebuffers
@@ -1563,7 +1594,8 @@ reorganized the order and regrouped several items — see the per-menu notes):
 - **File** — Open ROM (`F12`, native), Open Recent (MRU, missing files greyed
   out), Close ROM (v1.3.0), a **Save States** submenu (Save/Load State, Active
   Slot 0-7 radio, Save-to-Slot / Load-from-Slot, Manage States…), Take
-  Screenshot + Copy to Clipboard (native), Quit.
+  Screenshot + Copy to Clipboard (native), Quit. Close ROM, opening another game and
+  Quit ask first when something would be lost ([below](#leaving-a-game-or-the-program-v383)).
 - **Emulation** — Pause/Resume (disabled during netplay), Reset, Power Cycle,
   Frame Advance (`\`, single-steps one frame while paused), a hold-`Tab` Fast
   Forward hint, Run-Ahead selector (0-3, not in the browser), Speed presets, Region (read-only
@@ -1680,7 +1712,8 @@ FPS counter (I7). The **Keyboard Shortcuts** window reads the live `[input]` /
 `[input.system]` bindings with a Player/device selector (I9). The **Input
 Display** uses a per-group palette (D-pad green / Select-Start yellow / B-A
 Nintendo red) (I5; the two HUDs were later merged into one "Input Display" panel
-in v1.7.0 beta.5 #51). Settings: the
+in v1.7.0 beta.5 #51). Since v3.8.3 the shortcuts window also has the speed keys and the
+microphone, and shows the Power Pad and Family BASIC keys as they are bound. Settings: the
 Shaders "Shader stack" header defaults open, the Input tab auto-saves every
 control in both the Settings window and the standalone window, and the old "Save
 to disk" button is now "Export config..." (I3).
@@ -1954,6 +1987,11 @@ Pausing parks the emu thread (no `EmuFrame` pings), so the shell keeps
 repainting on input via `egui_wants_repaint` and draws a translucent
 centred **PAUSED** overlay. Fullscreen is a native borderless window mode
 (`F11`); the menu item is a read-only mirror that emits `ToggleFullscreen`.
+A key or mouse button that is let go counts wherever the keyboard and the pointer are by
+then (v3.8.3): a window, menu or text field that opened while it was down swallowed the
+release, and the game saw it held until it was pressed again. When the window loses the
+focus everything held on the keyboard and the mouse is let go; a gamepad stays as it is.
+
 Optional **pause-on-focus-loss** (`[ui] pause_on_focus_loss`, default off)
 auto-pauses on a `WindowEvent::Focused(false)` and auto-resumes on regaining
 focus, leaving a manual pause and netplay sessions untouched.
@@ -2013,7 +2051,8 @@ System hotkeys (rebindable via `[input.system]`):
 - `F11` — toggle borderless fullscreen (native)
 - `F12` — open a different ROM via the system file dialog
 - `M` — toggle the menu bar
-- `Esc` — exit fullscreen if fullscreen, otherwise quit
+- `Esc` — exit fullscreen if fullscreen, otherwise quit (which asks first if something is
+  not saved)
 - `` ` `` (backtick) — toggle the status-bar RetroAchievements read-out between
   its compact and long-form variants (v1.7.0 beta.5 #55; it formerly toggled the
   debugger overlay, which now opens from Debug → Show Debugger)
@@ -2842,10 +2881,10 @@ since v2.1.9 to an animated `.gif` (video-only) or a `.wav` (audio-only).
 wasm / `no_std` builds are byte-identical with it off (the module is not even
 compiled). Implemented in `src/av_record.rs`.
 
-- **Output format = the chosen extension (v2.1.9).** The recorder always
-  captures both raw streams to temp files; the file extension picked in the save
-  dialog (`Container::from_path`) selects which the single stop-time `ffmpeg`
-  pass consumes. `.mp4` / `.mkv` = the two-input A/V mux (unchanged); `.gif` =
+- **Output format = the chosen extension (v2.1.9).** The recorder captures the raw
+  streams the format holds to temp files (v3.8.3: only those; a `.wav` used to write
+  14.7 MB of picture a second for nothing, and a `.gif` its sound); the file extension
+  picked in the save dialog (`Container::from_path`) selects them. `.mp4` / `.mkv` = the two-input A/V mux (unchanged); `.gif` =
   video-only through the single-pass `palettegen` / `paletteuse` filtergraph
   (per-clip optimized palette + Bayer dither, decimated to 25 fps for a small
   crisp GIF); `.wav` = audio-only transcode of the mono `f32le` PCM to canonical
@@ -2874,19 +2913,28 @@ compiled). Implemented in `src/av_record.rs`.
   source the screenshot path reads) and the same audio samples the audio sink
   received that frame (`audio_buf[..n]`, mono `f32`). It **never** advances the
   emulator, mutates the core, or alters the per-frame framebuffer / audio, so the
-  **determinism contract is untouched** and **AccuracyCoin holds 139/141** (the two newest upstream PPU tests are known gaps). With
+  **determinism contract is untouched**. With
   the feature off the produce path is byte-identical.
-- **Encoder = external `ffmpeg` pipe.** The recorder spawns `ffmpeg`, streams
-  **rawvideo** (`rgba`, 256x240, at the region frame rate as an exact rational
-  `1e9 / frame_nanos`) over **stdin** (input 0), and writes the **mono `f32le`**
-  PCM to a small temp sidecar that `ffmpeg` reads as input 1 (a sidecar rather
-  than a second pipe avoids the classic two-pipe deadlock without threads).
-  Output is H.264 (`libx264`, `veryfast`, `yuv420p`) + AAC. The sidecar is muxed
-  and deleted at stop. This keeps the default build free of heavy media codecs —
-  the only dependency is the system `ffmpeg` binary at run time.
+- **Encoder = external `ffmpeg`, once, at the end.** While recording, **rawvideo**
+  (`rgba`, 256x240, at the region frame rate as an exact rational
+  `1e9 / frame_nanos`) and **mono `f32le`** PCM go to two capture files beside the
+  output. Stopping closes them and runs `ffmpeg` over both on a thread of its own, into
+  a staged file that is renamed over the chosen name when it is whole. The default
+  output is H.264 (`libx264`, `veryfast`, `yuv420p`) + AAC. This keeps the default build
+  free of heavy media codecs: the only dependency is the system `ffmpeg` binary at run
+  time.
+- **A take's files are its own (v3.8.3).** The captures and the staged file carry the
+  process number, a count and the time in their names
+  (`<out>.<take>.video.rustynes-avtmp`), and are created exclusively, so two copies of
+  the program recording to one name do not empty or delete each other's, and nothing is
+  written through a link that was there before. The last one to finish has the name.
+- **A recording that ends early is kept (v3.8.3).** When a write fails (a full disk), when
+  the game is closed or another is opened, and on Quit, what was captured is cut to whole
+  frames and encoded, and the status line says how far it goes. If the encode itself
+  fails, the captures stay and the message names them with their format. Before, all of
+  these deleted the take; only the full disk left a line, on stderr.
 - **Graceful fallback when `ffmpeg` is absent.** Arming fails with a clear toast
-  (`A/V recording unavailable (no ffmpeg?)`) and emulation continues untouched; a
-  broken video/audio pipe mid-recording auto-stops + drops the recorder.
+  (`A/V recording unavailable (no ffmpeg?)`) and emulation continues untouched.
 - **Menu wiring.** Tools → **Record A/V** toggles via `MenuAction::AvRecordToggle`
   dispatched *after* the egui pass (like the other tools). Start opens an rfd
   save dialog (default `<data_dir>/recordings/<rom>-<utc>.mp4`); a second click
@@ -2911,7 +2959,13 @@ byte-identical to the players' confirmed timeline (unit-tested). It runs behind
 the live match by the network latency; the status bar shows `NET spectate fN
 +pending` (`pending` = confirmed-but-unshown frames). The host-side
 broadcast/relay is a documented maintainer-manual carryover — see
-`docs/netplay-webrtc.md` §4.
+`docs/netplay-webrtc.md` §4. So a direct Spectate needs a broadcaster that forwards the
+match; the panel says so, and points to the relay, which RustyNES hosts can publish to.
+Since v3.8.3 nothing of the player's game is touched until there is a match to show: the
+cold boot comes with the first of it (`NetplayUi::take_console_to_watch`), for the relay
+as well. After 15 seconds without any, or 20 without anything new, the session ends with
+the reason. A relay that closes the connection is reported once the frames it sent before
+have been shown.
 
 Since v2.9.9 (NF-15) a spectator shows nothing until it has seen a player's
 `Sync` with its own identity (same ROM, same machine configuration); inputs
@@ -3072,7 +3126,19 @@ gets the inputs and runs its own emulator. The browser build has its own
 **Netplay (browser)** window that hosts or joins through the hosted lobby by
 room code, over WebRTC with TURN when a direct path fails; the Android and iOS
 apps join by room code too. A session refuses a peer of
-another emulation epoch or with other hardware options, with the reason. Design:
+another emulation epoch or with other hardware options, with the reason. A request that
+cannot be carried out (no game, an address that is none, no relay set up) says why on the
+status line, and a field that will not do is named below it (v3.8.3).
+
+Netplay has the console to itself (v3.8.3). The session gives it the players' pads; the
+microphone key, a mouse, light gun, mat or keyboard, and changes of the console's settings
+(Four Score, DIP switches, Port-2 device, console model, PPU revision, OAM decay) reached one side only
+and parted the peers. The devices rest while a session runs, and the settings are applied when
+it is left. Every way out of a session is one function, `App::end_netplay`: the Leave
+button, a save that cannot be written, closing the game, opening another (by the menu, a key
+or a dropped file), and the end of the program. A session that has failed still has the
+console until then, and one that takes another's place takes it over. A game that was paused goes on when a session is asked for, and is paused
+again if none comes of it. Design:
 [`netplay-webrtc.md`](netplay-webrtc.md), [`netplay-session.md`](netplay-session.md);
 settings: [`user-guide/configuration.md`](user-guide/configuration.md).
 
@@ -3189,6 +3255,10 @@ name since takes its place. A cheat file or an FDS disk save that does not load
 is copied to `<name>.corrupt.bak` before anything replaces it. Where that name
 is taken it is `<name>.corrupt.2.bak`, up to `.corrupt.9.bak`: no copy is
 replaced, and the same content is not copied twice (`atomic_write::set_aside`).
+A value of the wrong kind in `config.toml` costs that setting alone (v3.8.3,
+`Config::without_what_does_not_fit`): the log names it, and the file is copied the same
+way, since the next save writes it without the value. Until then it put every setting back
+to its default.
 A copy is readable by its owner only, and copies of `config.toml` that were
 wider are narrowed. Where no copy can be made, nothing replaces it: the cheats
 are not saved, which the Cheats panel says, and the disk game plays on without
@@ -3473,6 +3543,44 @@ save state. The module is [`battery_save`](../crates/rustynes-frontend/src/batte
   [`battery_policy`](../crates/rustynes-frontend/src/battery_policy.rs);
   `battery_save` keeps only what is specific to a file (the path, the metadata
   size check, the bounded read, the atomic write).
+
+## Leaving a game or the program (v3.8.3)
+
+Quit (menu, `Esc`, window close), File > Close ROM and opening another game, or the same
+one again, end what is running. `app/leave_ops.rs` first counts what would be lost:
+
+| What | Asked about on | "Save" does |
+| --- | --- | --- |
+| The game's battery RAM or disk, when it cannot be written | all three | tries the write again |
+| A `TAStudio` project that differs from its file | all three | opens the project save dialog |
+| A movie recording, or a finished one that could not be written | Quit (a ROM change offers a recording for saving by itself) | opens the `.rnm` save dialog |
+| The HD-Pack Builder's tiles | Quit (they outlive a ROM change) | opens the folder dialog |
+| An A/V recording | Quit | nothing to do: it is finished, and the program closes when that is done |
+
+With nothing on the list the game goes at once. Otherwise the shell shows a window with one
+row for each, *Keep playing* and *Go on without saving* (`UiShell::leave`,
+`MenuAction::Leave`). The game runs on behind it, and nothing has been ended: a chooser that
+is cancelled or a write that fails leaves its row there. When the last row is done the game,
+or the program, goes by itself.
+
+- **The game stands still while it is replaced.** `App::may_leave_game` holds the emulation
+  thread (`EmuControl::set_changing_game`), writes the save and keeps the thread held until
+  the next console is installed or the load has failed. An FDS disk that is opened again is
+  built from its `.fds.sav`; the game used to run on between that read and its own last
+  write, which the new console then wrote over.
+- **Shutting down happens once, however the event loop ends** (`App::shut_down`): from
+  `about_to_wait` on a quit, and again after `run_app` returned, for winit need not come to
+  `about_to_wait` after an exit it was told of elsewhere. If nobody could be asked, an
+  unsaved movie, project or HD-pack capture is written to `<data_dir>/recovered/`.
+- **"Go on without saving" is for the leave it was said of** (`LetGo`): that leave and the
+  rows that were on the list. Another leave drops it. If something new is in the way when
+  the leave is tried again, a save that fails only then, the whole list is shown again. Only
+  a quit keeps it beyond that one try, because it ends the program or waits, in sight, for
+  an A/V recording to be finished.
+- F7 and F8 are refused while a movie records, as the menu greys them: they threw the
+  recording away.
+
+The tests are in `app/leave_tests.rs`.
 
 ## Battery saves in the browser (`IndexedDB`, wasm-winit, v2.9.7)
 

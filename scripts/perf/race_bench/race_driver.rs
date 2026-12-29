@@ -120,7 +120,7 @@ impl App {
             Some(name) => {
                 let Some((since, frames, underruns)) = drive.from else {
                     if phase_for >= WARM_UP {
-                        drive.from = Some(self.start_measuring(now));
+                        drive.from = Some(self.start_measuring());
                         drive.seen = Seen::default();
                     }
                     return;
@@ -201,8 +201,10 @@ impl App {
         }
     }
 
-    fn start_measuring(&mut self, now: Instant) -> (Instant, u64, u64) {
+    fn start_measuring(&mut self) -> (Instant, u64, u64) {
         let mut emu = self.emu.lock();
+        // Once it is ours: the wait for it is in no frame that is counted.
+        let now = Instant::now();
         emu.perf.clear();
         let frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::frame);
         (now, frames, self.underruns())
@@ -220,17 +222,19 @@ impl App {
     }
 
     fn report(&self, name: &str, since: Instant, frames: u64, underruns: u64, seen: &Seen) {
-        let (view, at, status) = {
+        let (view, at, status, seconds) = {
             let emu = self.emu.lock();
+            // With the count of frames, not after what follows.
+            let seconds = since.elapsed().as_secs_f64();
             let at = emu.nes.as_ref().map_or(0, rustynes_core::Nes::frame);
-            (emu.perf.view(), at, emu.race.status())
+            (emu.perf.view(), at, emu.race.status(), seconds)
         };
         let (docked, popped) = self.race_window();
         let gaps = self.underruns();
         let p = view.produced;
         say(&json!({
             "phase": name,
-            "seconds": since.elapsed().as_secs_f64(),
+            "seconds": seconds,
             // A console that was started again counts from nothing.
             "frames": at.saturating_sub(frames),
             "underruns": gaps.saturating_sub(underruns),

@@ -614,8 +614,15 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
         ui.separator();
         ui.label(egui::RichText::new(crate::t!(RebindTurboHeading)).strong());
         ui.horizontal(|ui| {
-            ui.checkbox(&mut config.input.turbo_a, "Turbo A");
-            ui.checkbox(&mut config.input.turbo_b, "Turbo B");
+            for (on, label) in [
+                (&mut config.input.turbo_a, "Turbo A"),
+                (&mut config.input.turbo_b, "Turbo B"),
+            ] {
+                // v3.8.3 — kept: outside the Settings window nothing asked for a save.
+                if ui.checkbox(on, label).changed() {
+                    keep_turbo();
+                }
+            }
         });
         ui.horizontal(|ui| {
             ui.label(crate::t!(RebindTurboSpeed));
@@ -624,12 +631,10 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
             // loaded with an out-of-range `turbo_period` (e.g. 0 or 999) is
             // corrected even if the user never touches the slider.
             config.input.turbo_period = config.input.turbo_period.clamp(1, 8);
-            let mut period = config.input.turbo_period;
-            if ui
-                .add(egui::Slider::new(&mut period, 1..=8).text(crate::t!(RebindFrames)))
-                .changed()
-            {
-                config.input.turbo_period = period;
+            let period = &mut config.input.turbo_period;
+            let slider = ui.add(egui::Slider::new(period, 1..=8).text(crate::t!(RebindFrames)));
+            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                keep_turbo();
             }
         });
 
@@ -884,6 +889,13 @@ const fn system_slot(action: crate::input::SysAction) -> Slot {
         A::RaceRestart => Slot::RaceRestart,
         A::RaceGhostOff => Slot::RaceGhostOff,
     }
+}
+
+/// A turbo setting was changed. (The browser saves its settings in a way of its own.)
+#[cfg_attr(target_arch = "wasm32", allow(clippy::missing_const_for_fn))]
+fn keep_turbo() {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::after_ui::save_config();
 }
 
 fn slot_label(slot: Slot) -> &'static str {

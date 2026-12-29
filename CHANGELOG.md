@@ -75,9 +75,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
   signalling server refuse requests from other pages, kinds of request they do not know, every
   hardcore request, and connections or messages past their limits. The proxy serves nobody until
   `RA_ALLOWED_ORIGINS` names your page; the compose file sets it.
+  The casual flag is forwarded as it was checked.
 
 ### Added
 
+- The Netplay window shows the time to the furthest player and back.
+- Lua: `tastudio:onqueryitembg`, `onqueryitemtext` and `onqueryitemicon` decorate the piano roll.
 - **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
@@ -85,6 +88,30 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Fixed
 
+- **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a
+  TAStudio project or a save would be lost, and quitting also for a movie or an HD pack being built.
+  Closing a game or opening another ends a movie, which is then offered for saving.
+- **Disk games:** opening the disk that is running no longer brings back an older save.
+- **A/V recordings** no longer share files, end with their game, and are kept when writing or
+  encoding fails.
+- **Races:** "That's not me" no longer deletes a newer answer, and a run whose saving was not
+  confirmed is kept.
+- **RetroAchievements:** hardcore holds from the first frame after a saved login, every frame counts
+  once, and rewinding does not count as playing.
+- **Speedrun timers, RAM cheats and the lag counter** wait for the end of a frame that a breakpoint
+  stopped in.
+- **Netplay:** the microphone key, a mouse, light gun, mat or keyboard, and console settings changed
+  during a match no longer part the players. A match started from a paused game has sound, and every
+  refusal says why.
+- **Spectating** keeps your game until there is a match to show, and says so when none comes.
+- **Vs. DualSystem cabinets:** save states, Reset, coins and screenshots work from the menus.
+- **A PAL game opened after an NTSC one,** or the other way round, runs at its own speed on a
+  synchronised display.
+- **Keys and mouse buttons** no longer stay held behind a window or after the focus is lost.
+- **Settings:** one wrong value in `config.toml` no longer resets every setting, the Netplay and
+  Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
+- Lua's `emu:setScreenBuffer` is shown on the desktop.
+- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
 - **Android** no longer resumes a state that is older than the game's own save, or one taken in a
   movie or a netplay match.
 - **The web version** never replaces a save that it could not read, and finds a save that the
@@ -93,7 +120,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
   a save from iCloud does not replace a newer one on the phone.
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
 - **Cloud saves on phones:** a save from another device is taken only where this device's save is known
-  to be the older one. Otherwise you are asked which copy to keep.
+  to be the older one, and it is stored here before it counts as taken. Otherwise you are asked which
+  copy to keep. Nothing in the cloud is replaced that this device has not sent, taken or been told to
+  replace.
+- **Android:** opening the running game again no longer loses the moment in between.
+- **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
+  heard after it. A local match of three or four shows how many players are there.
+- **Races:** the challenges you keep are listed in one order on every system, and the oldest day is
+  dropped first even when file times are wrong.
 - **A movie whose file could not be written** is kept and can be saved again (iOS and the web), and on
   Android a kept one no longer takes the place of a later recording.
 - **Disk games on phones:** loading a state also updates the disk's save file.

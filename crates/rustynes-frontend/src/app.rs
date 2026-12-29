@@ -164,7 +164,7 @@ pub enum AppEvent {
     /// pushes, FDS flush, perf logging, RA drive) + requests a redraw.
     /// Native-only + behind the `emu-thread` feature.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    EmuFrame(crate::emu_thread::Drove),
+    EmuFrame,
     /// v3.8.0 (`T-GHOST-RACE`) — a racing worker thread has finished. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
     RaceJobDone,
@@ -1075,9 +1075,11 @@ const DISPLAY_SYNC_RATE_FALLBACK: f32 = 0.02;
 #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
 struct AvFinalize {
     /// The `AvRecorder::stop` running on its own thread.
-    handle: std::thread::JoinHandle<Result<PathBuf, crate::av_record::AvError>>,
+    handle: std::thread::JoinHandle<Result<crate::av_record::Saved, crate::av_record::AvError>>,
     /// Frames recorded, for the completion message.
     frames: u64,
+    /// The write that failed and ended it early, if one did.
+    broke_off: Option<String>,
 }
 
 /// Application state. Constructed in `resumed()` (per winit 0.30 idiom),
@@ -1198,7 +1200,10 @@ pub struct App {
     /// window. Polled by [`Self::poll_av_finalize`]; joined on exit so the
     /// recording still completes.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-    av_finalize: Option<AvFinalize>,
+    av_finalize: Vec<AvFinalize>,
+    /// v3.8.3 — a recorder was handed to the core, and may have ended by itself.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    av_armed: bool,
     /// v1.5.0 "Lens" Workstream I1 — a **persistent** system clipboard handle
     /// for File -> Copy Screenshot to Clipboard. On X11 / Wayland the clipboard
     /// content is *owned by the live process*: the previous code created a
@@ -1229,6 +1234,9 @@ pub struct App {
     /// egui pass and refreshed on each pump.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     script_draws: Vec<rustynes_script::DrawCmd>,
+    /// v3.8.3 — what the script painted with `emu:setScreenBuffer` in this redraw's
+    /// pump: shown in place of the frame, which was copied before the script ran.
+    script_screen: Option<Vec<u8>>,
     /// The `TasEditor` revision (or `None` for no editor) the last pushed
     /// `TasSnapshot` was built from. Lets `pump_scripts` skip the per-frame
     /// rebuild-and-clone of the whole editor when its state is unchanged — an
@@ -1240,7 +1248,7 @@ pub struct App {
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     script_no: u32,
     /// The editor of a test, which has no window and so no debugger to hold one.
-    #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     editor_in_test: Option<crate::tastudio::TasEditor>,
     /// v1.7.0 "Forge" Workstream E1 — the host-mediated IPC bridge that OWNS the
     /// `comm.*` TCP / HTTP / WebSocket / memory-mapped-file connections. `None`
@@ -1296,12 +1304,34 @@ pub struct App {
     /// into the event loop. `None` on native.
     #[cfg(target_arch = "wasm32")]
     proxy: Option<winit::event_loop::EventLoopProxy<AppEvent>>,
-    /// Raised when the user asks to quit (Esc, window close).
+    /// The program ends. Set by [`Self::about_to_quit`] once nothing is lost by it.
     should_exit: bool,
+    /// v3.8.3 — the player asked to quit (Esc, the menu, window close).
+    #[cfg(not(target_arch = "wasm32"))]
+    quit_asked: bool,
+    /// v3.8.3 — [`Self::shut_down`] has run.
+    #[cfg(not(target_arch = "wasm32"))]
+    is_shut_down: bool,
+    /// v3.8.3 — what waits for the answer in [`crate::ui_shell::UiShell::leave`].
+    #[cfg(not(target_arch = "wasm32"))]
+    leaving: Option<leave_ops::Leave>,
+    /// v3.8.3 — the player has said to go without saving.
+    #[cfg(not(target_arch = "wasm32"))]
+    let_go: Option<leave_ops::LetGo>,
+    /// v3.8.3 — a finished movie that could not be written.
+    #[cfg(not(target_arch = "wasm32"))]
+    kept_movies: Vec<rustynes_core::Movie>,
+    /// v3.8.3 — the hash of the `TAStudio` project last written or opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    project_in_file: Option<[u8; 32]>,
     /// `true` when emulation was auto-paused because the window lost focus
     /// (the `[ui] pause_on_focus_loss` `QoL`). Only an auto-pause is
     /// auto-resumed on regaining focus — a manual user pause is left alone.
     auto_paused: bool,
+    /// v3.8.3 — the game was paused when a netplay session was asked for, and no session
+    /// has begun yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    paused_before_netplay: bool,
     /// v2.8.0 Phase 2 — the resolved pacing regime (config `pacing_mode` ×
     /// measured/declared display refresh × ROM region). Native-only.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1712,7 +1742,9 @@ impl App {
             config_path,
             data_dir,
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-            av_finalize: None,
+            av_finalize: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+            av_armed: false,
             #[cfg(not(target_arch = "wasm32"))]
             clipboard: None,
             debugger: None,
@@ -1722,11 +1754,12 @@ impl App {
             script: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_draws: Vec::new(),
+            script_screen: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_no: 0,
-            #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             editor_in_test: None,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
@@ -1746,7 +1779,14 @@ impl App {
                 })
                 .ok(),
             should_exit: false,
+            quit_asked: false,
+            is_shut_down: false,
+            leaving: None,
+            let_go: None,
+            kept_movies: Vec::new(),
+            project_in_file: None,
             auto_paused: false,
+            paused_before_netplay: false,
             // Placeholder until `resumed()` reads the cartridge region;
             // any reasonable default (NTSC) keeps `WaitUntil` math sane
             // before the ROM is loaded.
@@ -1893,11 +1933,12 @@ impl App {
             script: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_draws: Vec::new(),
+            script_screen: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             tas_snapshot_revision: None,
             #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
             script_no: 0,
-            #[cfg(all(test, feature = "scripting", not(target_arch = "wasm32")))]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             editor_in_test: None,
             #[cfg(all(feature = "script-ipc", not(target_arch = "wasm32")))]
             script_host: None,
@@ -2206,6 +2247,15 @@ impl App {
         // v3.8.2 — a write queued for the game is still that game's.
         #[cfg(not(target_arch = "wasm32"))]
         self.run_after_ui();
+        #[cfg(not(target_arch = "wasm32"))]
+        let Some(_still) = self.may_leave_game(&leave_ops::Leave::CloseRom) else {
+            return;
+        };
+        // v3.8.3 — a match does not go on over no game, nor over another
+        // (`load_rom_at`). The menu has no such entries during one; a key and a dropped file
+        // are not asked.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_netplay();
         #[cfg(target_arch = "wasm32")]
         {
             self.leave_browser_netplay();
@@ -2423,6 +2473,16 @@ impl App {
                 return;
             }
         };
+        // v3.8.3 — the game that runs is saved and stands still from here on. An FDS disk
+        // that is opened again is built from its save below: a write the game made after
+        // that read was lost under the next one of the new console.
+        let leave = leave_ops::Leave::Open {
+            path: path.to_path_buf(),
+            slot,
+        };
+        let Some(_still) = self.may_leave_game(&leave) else {
+            return;
+        };
         // v1.2.0 Workstream B — load a ROM straight out of a `.zip` archive:
         // extract the first NES / FDS / NSF entry, then continue exactly as for
         // a bare file (soft-patching + the deterministic parse see the extracted
@@ -2634,8 +2694,13 @@ impl App {
         // pacing regime itself; see below.
         #[cfg(not(target_arch = "wasm32"))]
         let had_console;
+        #[cfg(not(target_arch = "wasm32"))]
+        let rate_changed;
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         let hardcore_began;
+        // v3.8.3 — as in `close_rom`, now that there is a game to take its place.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_netplay();
         {
             // By a handle of its own: the last step below needs all of `self`.
             let core = self.emu.clone();
@@ -2643,7 +2708,7 @@ impl App {
             let emu = &mut *guard;
             #[cfg(not(target_arch = "wasm32"))]
             {
-                had_console = emu.nes.is_some() || emu.dual.is_some();
+                had_console = emu.is_loaded();
             }
             // v2.7.3 (FE-01) — the outgoing cartridge's final battery write,
             // before its `Nes` is replaced.
@@ -2654,6 +2719,10 @@ impl App {
             {
                 let dir = data_dir.as_deref().filter(|_| !fds_keep);
                 emu.bind_fds_save(fds_key, dir);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                rate_changed = emu.frame_duration != nes.frame_duration();
             }
             emu.frame_duration = nes.frame_duration();
             emu.next_frame_time = Some(Instant::now() + emu.frame_duration);
@@ -2709,6 +2778,9 @@ impl App {
             {
                 hardcore_began = self.start_ra_hardcore_with_new_game();
             }
+            // v3.8.3 — and whatever else has changed since a frame ran last.
+            #[cfg(feature = "emu-thread")]
+            self.publish_shared_input();
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         if hardcore_began {
@@ -2741,10 +2813,12 @@ impl App {
         // `frame_duration` from the new console (the rate `resolve_pacing`
         // matches against the refresh), and BEFORE `set_has_rom(true)` below
         // lets the emulation thread produce (`resolve_pacing` publishes the
-        // regime to it). A reload over a running game keeps its regime, as
-        // before.
+        // regime to it). A reload over a running game keeps its regime, unless
+        // the game runs at another rate (v3.8.3): a PAL game loaded after an
+        // NTSC one on a 60 Hz display kept one frame per refresh, a fifth too
+        // fast, and the other way round it kept the wall clock.
         #[cfg(not(target_arch = "wasm32"))]
-        if !had_console {
+        if !had_console || rate_changed {
             self.resolve_pacing();
         }
         // v2.8.0 Phase 5 increment 3 — a reload keeps the pacing regime but
@@ -3460,6 +3534,8 @@ impl App {
         self.flush_fds_save(false);
         self.flush_battery();
         self.recover_audio();
+        #[cfg(feature = "av-record")]
+        self.collect_ended_av();
     }
 
     /// v2.7.3 (FE-01) — the periodic battery write. The copy is taken under a
@@ -3506,18 +3582,21 @@ impl App {
     /// the battery is -- `write_atomic` fsyncs, and this used to run after
     /// every produced frame with the emulation thread waiting on the lock.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_fds_save(&self, force: bool) {
+    fn flush_fds_save(&mut self, force: bool) {
         let Some(write) = self.emu.lock().fds_due_write(force) else {
             return;
         };
         let result = write.write();
-        self.emu.lock().fds_written(&write, &result);
+        let notice = self.emu.lock().fds_written(&write, &result);
+        if let Some(notice) = notice {
+            self.ui.set_status(StatusMessage::error(notice));
+        }
     }
 
     /// Cycle the inserted FDS disk side: ejected -> side 0 -> side 1 -> ... ->
     /// wrap back to ejected. A no-op for non-FDS games. Flushes any pending
     /// writes to the `.fds.sav` (native) before swapping so they aren't lost.
-    fn cycle_disk_side(&self) {
+    fn cycle_disk_side(&mut self) {
         let next = self.emu.lock().next_disk_side();
         if let Some(next) = next {
             self.set_disk_side(next);
@@ -3625,7 +3704,11 @@ impl App {
     /// Since v3.5.0 a movie records the swap and the history timeline keeps
     /// it (`EmuCore::swap_disk`; it cleared the timeline under
     /// `T-HISTORY-DISK-SWAP`, v3.3.0 to v3.4.x).
-    fn set_disk_side(&self, side: Option<usize>) {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(clippy::needless_pass_by_ref_mut) // the desktop's half needs it
+    )]
+    fn set_disk_side(&mut self, side: Option<usize>) {
         // Flush before swapping so an in-progress write isn't lost across the
         // eject. Native-only (the wasm build has no `.fds.sav` filesystem).
         #[cfg(not(target_arch = "wasm32"))]
@@ -3750,6 +3833,14 @@ impl App {
         });
     }
 
+    /// The game's picture as it is now ([`crate::emu::EmuCore::picture`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn game_picture(&self) -> Option<(Vec<u8>, u32, u32)> {
+        let layout = &self.config.graphics.dual_screen_layout;
+        let layout = crate::gfx::DualLayout::from_config(layout);
+        self.emu.lock().picture(layout)
+    }
+
     /// v1.0.0 — capture the current framebuffer to a PNG under
     /// `<data_dir>/screenshots/<rom>-<utc>.png` and toast the path. Native-only
     /// (the wasm build has no filesystem; the menu item is gated out there).
@@ -3757,11 +3848,7 @@ impl App {
     fn take_screenshot(&mut self) {
         // Copy the framebuffer under a brief lock; the encode + write run with
         // the guard dropped.
-        let frame = {
-            let guard = self.emu.lock();
-            guard.nes.as_ref().map(|nes| nes.framebuffer().to_vec())
-        };
-        let Some(frame) = frame else {
+        let Some((frame, width, height)) = self.game_picture() else {
             self.ui
                 .set_status(StatusMessage::info("Screenshot: no ROM loaded"));
             return;
@@ -3788,7 +3875,7 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let path = shots.join(format!("{stem}-{secs}.png"));
-        match encode_png_rgba(&frame, NES_W, NES_H) {
+        match encode_png_rgba(&frame, width, height) {
             Ok(png) => match crate::atomic_write::write_atomic(&path, &png) {
                 Ok(()) => {
                     eprintln!("rustynes: screenshot -> {}", path.display());
@@ -3812,7 +3899,7 @@ impl App {
     }
 
     /// v1.0.0 — copy the current framebuffer to the system clipboard as a raw
-    /// RGBA8 image (256x240, the NES native resolution), in addition to the
+    /// RGBA8 image (the NES's native 256x240, or a cabinet's two), in addition to the
     /// save-to-PNG path. Native-only (the wasm build has no `arboard` / system
     /// clipboard for images; the menu item is gated out there). Reuses the same
     /// brief-lock framebuffer grab as [`Self::take_screenshot`]. The `arboard`
@@ -3821,30 +3908,16 @@ impl App {
     fn screenshot_to_clipboard(&mut self) {
         // Copy the framebuffer under a brief lock; the clipboard set runs with
         // the guard dropped.
-        let frame = {
-            let guard = self.emu.lock();
-            guard.nes.as_ref().map(|nes| nes.framebuffer().to_vec())
-        };
-        let Some(frame) = frame else {
+        let Some((frame, width, height)) = self.game_picture() else {
             self.ui
                 .set_status(StatusMessage::info("Clipboard: no ROM loaded"));
             return;
         };
-        // `arboard` wants the bytes as `Cow<[u8]>`; the framebuffer is already
-        // tightly-packed RGBA8 (256 * 240 * 4 = NES_W * NES_H * 4).
-        let expected = NES_W as usize * NES_H as usize * 4;
-        if frame.len() != expected {
-            eprintln!(
-                "rustynes: clipboard screenshot: unexpected framebuffer size {} (want {expected})",
-                frame.len()
-            );
-            self.ui
-                .set_status(StatusMessage::info("Clipboard failed (bad frame)"));
-            return;
-        }
+        // `arboard` wants the bytes as `Cow<[u8]>`; the picture is already
+        // tightly-packed RGBA8.
         let image = arboard::ImageData {
-            width: NES_W as usize,
-            height: NES_H as usize,
+            width: width as usize,
+            height: height as usize,
             bytes: std::borrow::Cow::Owned(frame),
         };
         // v1.5.0 I1 — use the PERSISTENT clipboard handle (lazily created). On
@@ -3916,39 +3989,117 @@ impl App {
     /// abandon ffmpeg half-way and lose the take).
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     fn poll_av_finalize(&mut self, wait: bool) {
-        if !wait
-            && !self
-                .av_finalize
-                .as_ref()
-                .is_some_and(|f| f.handle.is_finished())
+        while let Some(at) = self
+            .av_finalize
+            .iter()
+            .position(|f| wait || f.handle.is_finished())
         {
-            return;
+            let AvFinalize {
+                handle,
+                frames,
+                broke_off,
+            } = self.av_finalize.remove(at);
+            let status = match handle.join() {
+                Ok(Ok(crate::av_record::Saved { path, lost })) => {
+                    eprintln!(
+                        "rustynes: A/V recording -> {} ({frames} frames)",
+                        path.display()
+                    );
+                    broke_off.or(lost).map_or_else(
+                        || StatusMessage::success(crate::tf!(AvSaved, path.display())),
+                        |why| StatusMessage::error(crate::tf!(AvSavedUpTo, why, path.display())),
+                    )
+                }
+                Ok(Err(e)) => {
+                    eprintln!("rustynes: A/V recording finalize failed: {e}");
+                    StatusMessage::error(crate::tf!(AvFailed, e))
+                }
+                Err(_) => {
+                    eprintln!("rustynes: A/V recording finalize thread panicked");
+                    StatusMessage::error(crate::tf!(AvFailed, "?"))
+                }
+            };
+            self.ui.set_status(status);
+            // A quit may have waited for this.
+            if self.leaving == Some(leave_ops::Leave::Quit) {
+                self.settle_leaving();
+            }
         }
-        let Some(AvFinalize { handle, frames }) = self.av_finalize.take() else {
-            return;
+    }
+
+    /// v3.8.3 — end the A/V recording under way, if there is one, and see to one that has
+    /// ended by itself: its game went, or a write failed. Both are encoded.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn finish_av_recording(&mut self) {
+        let (ended, running) = {
+            let mut emu = self.emu.lock();
+            (emu.take_ended_av_recording(), emu.av_recorder.take())
         };
-        match handle.join() {
-            Ok(Ok(path)) => {
-                eprintln!(
-                    "rustynes: A/V recording -> {} ({frames} frames)",
-                    path.display()
-                );
-                self.ui.set_status(StatusMessage::success(format!(
-                    "A/V recording saved: {}",
-                    path.display()
-                )));
-            }
-            Ok(Err(e)) => {
-                eprintln!("rustynes: A/V recording finalize failed: {e}");
-                self.ui
-                    .set_status(StatusMessage::info("A/V recording failed (encode)"));
-            }
-            Err(_) => {
-                eprintln!("rustynes: A/V recording finalize thread panicked");
-                self.ui
-                    .set_status(StatusMessage::info("A/V recording failed (encode)"));
-            }
+        self.av_armed = false;
+        for (recorder, why) in ended {
+            self.encode_av(recorder, why);
         }
+        if let Some(recorder) = running {
+            self.encode_av(recorder, None);
+        }
+    }
+
+    /// v3.8.3 — see to an A/V recording that has ended by itself. Asked after every frame,
+    /// so without a recording it does not go near the emulator lock.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn collect_ended_av(&mut self) {
+        if !self.av_armed {
+            return;
+        }
+        let ended = {
+            let mut emu = self.emu.lock();
+            self.av_armed = emu.av_recorder.is_some();
+            emu.take_ended_av_recording()
+        };
+        for (recorder, why) in ended {
+            self.encode_av(recorder, why);
+        }
+    }
+
+    /// Encode `recorder` on a thread of its own. v2.7.3 (SEC-05): `stop` waits for ffmpeg
+    /// to mux, seconds to minutes for a long take, and it used to freeze the window for
+    /// the whole encode. `broke_off` is why the recording ended early, if it did.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+    fn encode_av(&mut self, recorder: crate::av_record::AvRecorder, broke_off: Option<String>) {
+        use std::sync::{Arc, Mutex, PoisonError};
+        let frames = recorder.frames();
+        // Not moved into the thread: one that does not start would drop it, and its files.
+        let ours = Arc::new(Mutex::new(Some(recorder)));
+        let theirs = Arc::clone(&ours);
+        let status = match std::thread::Builder::new()
+            .name("av-finalize".into())
+            .spawn(move || {
+                let mut slot = theirs.lock().unwrap_or_else(PoisonError::into_inner);
+                let recorder = slot.take().expect("nobody else takes it");
+                drop(slot);
+                recorder.stop()
+            }) {
+            Ok(handle) => {
+                let status = broke_off.as_ref().map_or_else(
+                    || StatusMessage::info(crate::t!(AvFinishing)),
+                    |why| StatusMessage::error(crate::tf!(AvBrokeOff, why)),
+                );
+                self.av_finalize.push(AvFinalize {
+                    handle,
+                    frames,
+                    broke_off,
+                });
+                status
+            }
+            Err(e) => {
+                let mut slot = ours.lock().unwrap_or_else(PoisonError::into_inner);
+                let why = e.to_string();
+                let why = slot.take().map_or_else(|| why.clone(), |r| r.give_up(&why));
+                eprintln!("rustynes: A/V recording finalize thread failed: {why}");
+                StatusMessage::error(crate::tf!(AvFailed, why))
+            }
+        };
+        self.ui.set_status(status);
     }
 
     /// v1.6.0 "Studio" Workstream G — toggle A/V recording (native).
@@ -3964,36 +4115,15 @@ impl App {
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     fn handle_av_record_toggle(&mut self) {
         use crate::av_record::{AvParams, AvRecorder};
-        // Stop path: take the recorder out under a brief lock, then finalize
-        // it on its own thread. v2.7.3 (SEC-05): `stop` waits for ffmpeg to
-        // mux, seconds to minutes for a long take, and it used to run right
-        // here, freezing the window for the whole encode.
         if self.av_recording_active() {
-            let recorder = self.emu.lock().av_recorder.take();
-            if let Some(recorder) = recorder {
-                let frames = recorder.frames();
-                match std::thread::Builder::new()
-                    .name("av-finalize".into())
-                    .spawn(move || recorder.stop())
-                {
-                    Ok(handle) => {
-                        self.av_finalize = Some(AvFinalize { handle, frames });
-                        self.ui
-                            .set_status(StatusMessage::info("Finishing A/V recording..."));
-                    }
-                    Err(e) => {
-                        eprintln!("rustynes: A/V recording finalize thread failed: {e}");
-                        self.ui
-                            .set_status(StatusMessage::info("A/V recording failed (encode)"));
-                    }
-                }
-            }
+            self.finish_av_recording();
             return;
         }
-        // The previous take's temp and staging files are named after its
-        // output path, so a new take must not start while one is finishing:
-        // choosing the same file would write over what ffmpeg is reading.
-        if self.av_finalize.is_some() {
+        // One that has just ended by itself comes first.
+        self.collect_ended_av();
+        // Two takes do not share files (v3.8.3), but one with the same name would end up
+        // under the other, whichever is encoded first.
+        if !self.av_finalize.is_empty() {
             self.ui.set_status(StatusMessage::info(
                 "A/V recording: still finishing the previous recording",
             ));
@@ -4062,6 +4192,7 @@ impl App {
         match AvRecorder::start(params) {
             Ok(recorder) => {
                 self.emu.lock().av_recorder = Some(recorder);
+                self.av_armed = true;
                 eprintln!("rustynes: A/V recording armed -> {}", out_path.display());
                 self.ui.set_status(StatusMessage::success(format!(
                     "Recording A/V to {}",
@@ -4092,22 +4223,14 @@ impl App {
             // Now, not at the next turn of the event loop: the dialog holds that up,
             // and the emulation thread plays on.
             self.give_back_genie_codes();
-            let Some(movie) = finished else {
-                return;
-            };
-            let outcome = self.movie_save_dialog(&movie);
-            self.ui.set_status(outcome);
+            if let Some(movie) = finished {
+                self.deliver_movie(movie);
+            }
         } else {
-            // v2.3.0 — movies and netplay are mutually exclusive.
-            if self.netplay.is_active() {
-                eprintln!("rustynes: leave netplay before recording a movie");
+            if self.refuse_movie_action(false) || self.offer_kept_movie() {
                 return;
             }
             let mut guard = self.emu.lock();
-            if guard.nes.is_none() {
-                eprintln!("rustynes: movie record: no ROM loaded");
-                return;
-            }
             // v3.7.0 — no recording over live ROM edits
             // (`EmuCore::recording_refusal`).
             if let Some(why) = guard.recording_refusal() {
@@ -4155,6 +4278,32 @@ impl App {
         }
     }
 
+    /// v3.8.3 — whether a movie key has to be refused, and say why on the screen. The
+    /// menu greys these cases, and the keys did not ask: F7 and F8 during a recording
+    /// threw it away without a word. `over_recording`: this would end one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refuse_movie_action(&mut self, over_recording: bool) -> bool {
+        // v2.3.0 — movies and netplay are mutually exclusive.
+        let why = if self.netplay.is_active() {
+            crate::t!(MovieRefusedNetplay)
+        } else {
+            let emu = self.emu.lock();
+            if emu.dual.is_some() {
+                crate::t!(MovieRefusedCabinet)
+            } else if emu.nes.is_none() {
+                crate::t!(MovieRefusedNoGame)
+            // (A race has its own answer: `EmuCore::session_refusal`.)
+            } else if over_recording && emu.movie.is_recording() && !emu.race.is_active() {
+                crate::t!(MovieRefusedRecording)
+            } else {
+                return false;
+            }
+        };
+        eprintln!("rustynes: {why}");
+        self.ui.set_status(StatusMessage::info(why));
+        true
+    }
+
     /// `F7` — toggle TAS movie playback (native).
     ///
     /// **Start**: open a `.rnm` file via the rfd dialog, deserialize it,
@@ -4170,9 +4319,7 @@ impl App {
             eprintln!("rustynes: movie playback stopped");
             return;
         }
-        // v2.3.0 — movies and netplay are mutually exclusive.
-        if self.netplay.is_active() {
-            eprintln!("rustynes: leave netplay before playing a movie");
+        if self.refuse_movie_action(true) {
             return;
         }
         // v3.4.0 — RA hardcore prohibits recorded-input playback.
@@ -4190,6 +4337,8 @@ impl App {
             Ok(b) => b,
             Err(e) => {
                 eprintln!("rustynes: movie open failed {}: {e}", path.display());
+                self.ui
+                    .set_status(StatusMessage::error(crate::tf!(MovieNotOpened, e)));
                 return;
             }
         };
@@ -4264,10 +4413,10 @@ impl App {
     /// continuation. No-op if no ROM is loaded.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_movie_branch(&mut self) {
-        // v2.9.9 (NF-11) — movies and netplay are mutually exclusive (v2.3.0);
-        // record, play and import refused already, the branch did not.
-        if self.netplay.is_active() {
-            eprintln!("rustynes: leave netplay before branching a movie");
+        if self.refuse_movie_action(true) {
+            return;
+        }
+        if self.offer_kept_movie() {
             return;
         }
         let mut guard = self.emu.lock();
@@ -4321,13 +4470,65 @@ impl App {
             self.pause_emu_thread_for_netplay(on || in_session);
         });
         match claimed {
-            Ok(identity) => Some(identity),
+            Ok(identity) => {
+                // v3.8.3 — a session cannot be paused, and paced past the player's pause;
+                // but the sound went on standing still, for good. The pause comes back if
+                // no session comes of this (`Self::end_netplay`), unless it was the lost
+                // focus that paused.
+                if self.ui.paused {
+                    self.paused_before_netplay = !self.auto_paused;
+                    self.auto_paused = false;
+                    self.set_paused(false);
+                }
+                Some(identity)
+            }
             Err(why) => {
-                eprintln!("rustynes: netplay refused: {why}");
-                self.ui
-                    .set_status(StatusMessage::error(format!("Netplay refused: {why}")));
+                self.refuse_netplay(why);
                 None
             }
+        }
+    }
+
+    /// v3.8.3 — say on the screen why no netplay session starts. Most of the reasons were
+    /// on stderr only, and the button looked dead.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refuse_netplay(&mut self, why: &str) {
+        eprintln!("rustynes: netplay refused: {why}");
+        self.ui
+            .set_status(StatusMessage::error(crate::tf!(NpRefused, why)));
+    }
+
+    /// v3.8.3 — the one way out of netplay on the desktop: the Leave button, a save that
+    /// cannot be written, closing the game, opening another, and the end of the program all
+    /// come through here, and nothing else calls [`crate::netplay_ui::NetplayUi::leave`].
+    ///
+    /// Until then the session has the console, also one that failed: the game stands still,
+    /// and what is set waits. A session that takes another's place has it from that one, so
+    /// nothing ends between the two.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn end_netplay(&mut self) {
+        if !self.netplay.is_active() {
+            return;
+        }
+        self.netplay.leave();
+        // Before the emulation thread has the game again: it ran some frames of a game that
+        // was to stay paused, with the settings of the session.
+        self.apply_what_netplay_held_back();
+        if std::mem::take(&mut self.paused_before_netplay) {
+            // Hardcore has no say: this is the pause of before, and no frame has run since.
+            self.now_paused(true);
+        }
+        // v2.8.0 Phase 5 increment 3 — netplay released: resume the
+        // emulation thread (single-player produce returns to it). The
+        // thread also re-bases its pacer from `next_frame_time`.
+        #[cfg(feature = "emu-thread")]
+        if let Some(thread) = self.emu_thread.as_ref() {
+            self.emu.lock().next_frame_time = Some(Instant::now());
+            thread.control().set_netplay_paused(false);
+        }
+        // Clear the HUD back to Idle.
+        if let Some(debugger) = self.debugger.as_mut() {
+            debugger.set_netplay_status(netplay_status_view(&self.netplay.status()));
         }
     }
 
@@ -4335,22 +4536,8 @@ impl App {
     /// save could not be written, before it replaces the save RAM.
     #[cfg(not(target_arch = "wasm32"))]
     fn leave_netplay_for_unwritten_save(&mut self) {
-        self.handle_netplay_request(crate::debugger::NetplayRequest::Leave);
+        self.end_netplay();
         self.refuse_for_unwritten_save();
-    }
-
-    /// v2.9.0 — the cold boot a spectator needs: the players' timeline starts at
-    /// a power-on with cleared save RAM, and a spectator running mid-game from
-    /// its own save would replay their inputs against a different console (found
-    /// following `CodeRabbit` on #561). Kept off the `.sav` like every other such
-    /// session; if it cannot be, the session is left.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn cold_boot_spectator(&mut self) {
-        if self.netplay.phase() == crate::netplay_ui::NetplayPhase::Spectating
-            && !self.emu.lock().start_spectating()
-        {
-            self.leave_netplay_for_unwritten_save();
-        }
     }
 
     /// v2.9.9 (NF-12) — save a recording that a ROM install or Close ROM
@@ -4359,6 +4546,8 @@ impl App {
     /// browser. A no-op when nothing was interrupted. Called after the install
     /// lock is released, so the (blocking) native dialog never holds it.
     fn deliver_interrupted_recording(&mut self) {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
+        self.collect_ended_av();
         let Some(movie) = self.emu.lock().take_interrupted_recording() else {
             return;
         };
@@ -4367,22 +4556,15 @@ impl App {
             movie.len()
         )));
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let outcome = self.movie_save_dialog(&movie);
-            self.ui.set_status(outcome);
-        }
+        self.deliver_movie(movie);
         #[cfg(target_arch = "wasm32")]
         save_movie_wasm(&movie);
     }
 
-    /// Serialize + write `movie` to a `.rnm` file chosen via the rfd save
-    /// dialog (native). Defaults the directory to `<data_dir>/movies/`.
+    /// Ask for the `.rnm` file a recording goes to (native). Defaults the directory to
+    /// `<data_dir>/movies/`.
     #[cfg(not(target_arch = "wasm32"))]
-    ///
-    /// v2.9.9 (NF-20): returns the outcome for the caller's status line; it
-    /// was on stderr only, so a cancelled dialog discarded a recording with
-    /// nothing on screen to say so.
-    fn movie_save_dialog(&self, movie: &rustynes_core::Movie) -> StatusMessage {
+    fn ask_for_movie_file(&self) -> Option<PathBuf> {
         let dir = self.movies_dir();
         if let Some(d) = dir.as_ref() {
             // Best-effort: create the movies dir so the dialog opens there.
@@ -4394,26 +4576,7 @@ impl App {
         if let Some(d) = dir {
             dialog = dialog.set_directory(d);
         }
-        let Some(path) = dialog.save_file() else {
-            eprintln!("rustynes: movie save cancelled; recording discarded");
-            return StatusMessage::info(crate::t!(MovieNotSaved));
-        };
-        let bytes = movie.serialize();
-        match crate::atomic_write::write_atomic(&path, &bytes) {
-            Ok(()) => {
-                eprintln!(
-                    "rustynes: movie saved ({} frames, {} bytes) -> {}",
-                    movie.len(),
-                    bytes.len(),
-                    path.display()
-                );
-                movie_saved_status(movie)
-            }
-            Err(e) => {
-                eprintln!("rustynes: movie save failed {}: {e}", path.display());
-                StatusMessage::error(format!("Movie save failed: {e}"))
-            }
-        }
+        dialog.save_file()
     }
 
     /// v1.6.0 B1 — import an external TAS movie (FCEUX `.fm2` / `BizHawk` `.bk2`)
@@ -5183,12 +5346,20 @@ impl App {
         else {
             return;
         };
-        if let Err(e) = crate::atomic_write::write_atomic(&path, &bytes) {
-            eprintln!(
-                "rustynes: TAStudio project save failed {}: {e}",
-                path.display()
-            );
-        }
+        let status = match crate::atomic_write::write_atomic(&path, &bytes) {
+            Ok(()) => {
+                self.project_is_in_file(&bytes);
+                StatusMessage::success(crate::tf!(ProjectSaved, path.display()))
+            }
+            Err(e) => {
+                eprintln!(
+                    "rustynes: TAStudio project save failed {}: {e}",
+                    path.display()
+                );
+                StatusMessage::error(crate::tf!(ProjectNotSaved, e))
+            }
+        };
+        self.ui.set_status(status);
     }
 
     /// v1.6.0 "Studio" A2 — load a `.rnmproj` project into the active session.
@@ -5232,6 +5403,16 @@ impl App {
                     "TAStudio project not opened: {err}"
                 )));
             eprintln!("rustynes: TAStudio project parse failed: {err}");
+            return;
+        }
+        // As it would be written now, which is how it is compared.
+        let bytes = self
+            .debugger
+            .as_ref()
+            .and_then(DebuggerOverlay::tas_editor)
+            .map(crate::tastudio::TasEditor::to_rnmproj);
+        if let Some(bytes) = bytes {
+            self.project_is_in_file(&bytes);
         }
     }
 
@@ -5612,7 +5793,19 @@ impl App {
 
     /// Push the latest input state into the running emulator (controllers +
     /// expansion devices) — see [`crate::emu::EmuCore::latch`].
+    ///
+    /// v3.8.3: not into a console that netplay runs. The session gives it the players'
+    /// pads, and nothing else is exchanged: the microphone key, or a mouse, mat or
+    /// keyboard, reached this side's console alone and the peers parted. Nor when the
+    /// emulation thread runs the game, which latches what is published to it.
     fn latch_input(&self) {
+        if self.netplay_is_active() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.emu_thread_drives() {
+            return;
+        }
         let inputs = self.frame_inputs();
         self.emu.lock().latch(&inputs);
     }
@@ -5667,10 +5860,91 @@ impl App {
     /// console runs.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_expansion_device(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let device = self.config.input.expansion_device;
         let mut guard = self.emu.lock();
         if let Some(nes) = guard.nes.as_mut() {
             attach_expansion_device(device, nes);
+        }
+    }
+
+    /// A key for the game: the pads, the devices, and the system keys, of which the
+    /// action is returned.
+    fn game_key(
+        &mut self,
+        key: winit::keyboard::PhysicalKey,
+        state: winit::event::ElementState,
+    ) -> Option<SysAction> {
+        // v1.2.0 Workstream D — Family BASIC keyboard matrix: map the
+        // host key to a matrix index and set/clear the row bit. Tracked
+        // unconditionally (cheap); consumed only when a Family BASIC
+        // keyboard is the active device. Native-only.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let winit::keyboard::PhysicalKey::Code(code) = key {
+            // v3.5.0 (`FE-07`): the live, rebindable layout.
+            let pressed = state == winit::event::ElementState::Pressed;
+            for idx in self.input.family_keyboard_positions(code) {
+                let (row, bit) = (idx / 8, 1u8 << (idx % 8));
+                if pressed {
+                    self.family_keyboard[row] |= bit;
+                } else {
+                    self.family_keyboard[row] &= !bit;
+                }
+            }
+        }
+        let action = self.input.handle_key(key, state);
+        self.input_changed();
+        action
+    }
+
+    /// What is held has changed: the game sees it with its next frame.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(clippy::needless_pass_by_ref_mut) // the desktop's half needs it
+    )]
+    fn input_changed(&mut self) {
+        // v2.8.0 Phase 5 increment 3 — when the emu thread drives, publish
+        // the new input into its SharedInput immediately so a key press
+        // doesn't wait a full frame for the next `EmuFrame` republish; the
+        // direct latch is the synchronous-path write.
+        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+        self.publish_shared_input();
+        self.latch_input();
+    }
+
+    /// v3.8.3 — the window has lost the keyboard and the mouse, and will not hear of what
+    /// is let go from here on. A gamepad is not the window's, and stays as it is.
+    fn let_go_of_everything(&mut self) {
+        self.input.release_keys();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.mouse_pressed = false;
+            self.mouse_right_pressed = false;
+            self.family_keyboard = [0; 9];
+        }
+        self.input_changed();
+    }
+
+    /// v3.8.3 — the settings of the console itself that were changed while netplay ran it.
+    /// They are part of what the peers agreed on, so a change on one side parted them. They
+    /// wait until the session is over. Only what a change in the Settings applies to a
+    /// running game: the power-on options are no such thing, and applying them clears the
+    /// work RAM.
+    fn apply_what_netplay_held_back(&self) {
+        {
+            let mut guard = self.emu.lock();
+            if let Some(nes) = guard.nes.as_mut() {
+                nes.set_four_score(self.config.input.four_score);
+                self.apply_vs_db(nes);
+            }
+        }
+        self.apply_oam_decay();
+        self.apply_console_model();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.sync_expansion_device();
         }
     }
 
@@ -6013,19 +6287,8 @@ impl App {
             power_pad_active: crate::wasm_touch::touch_power_pad_active(),
             // v1.2.0 Workstream D — SNES mouse: report the motion accumulated
             // since the last frame latch (drained by the produce / publish path).
-            // v1.5.0 D4 — scale the accumulated motion by the pointer-speed
-            // multiplier (1.0 = the prior 1:1 motion, byte-identical) before the
-            // ±127 clamp the serial mouse reports.
             #[cfg(not(target_arch = "wasm32"))]
-            #[allow(clippy::cast_possible_truncation)]
-            mouse_delta: {
-                let (ax, ay) = self.mouse_motion_accum;
-                let scale = f64::from(self.config.input.pointer_scale.clamp(0.1, 8.0));
-                (
-                    (ax * scale).clamp(-127.0, 127.0) as i16,
-                    (ay * scale).clamp(-127.0, 127.0) as i16,
-                )
-            },
+            mouse_delta: self.mouse_delta(),
             #[cfg(not(target_arch = "wasm32"))]
             mouse_right: self.mouse_right_pressed,
             #[cfg(not(target_arch = "wasm32"))]
@@ -6043,13 +6306,35 @@ impl App {
         }
     }
 
-    /// v1.2.0 Workstream D — drain the SNES-mouse motion accumulator after the
-    /// per-frame latch has consumed it. Called once per produced / published
-    /// frame so each NES poll sees only that frame's motion (a real serial mouse
-    /// reports movement-since-last-strobe). Native-only.
+    /// v1.2.0 Workstream D — take the motion [`Self::frame_inputs`] has just handed over
+    /// out of the accumulator. Called after every produce and publish, so that each NES
+    /// poll sees only that frame's motion (a real serial mouse reports
+    /// movement-since-last-strobe). v3.8.3: what one report cannot hold, and the part of a
+    /// pixel, stay for the next one; they were thrown away. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
-    const fn drain_mouse_motion(&mut self) {
-        self.mouse_motion_accum = (0.0, 0.0);
+    fn drain_mouse_motion(&mut self) {
+        let (dx, dy) = self.mouse_delta();
+        let scale = f64::from(self.config.input.pointer_scale.clamp(0.1, 8.0));
+        let left = |sum: f64, taken: i16| {
+            // At most a few reports, or the pointer goes on when the hand has stopped.
+            (sum - f64::from(taken) / scale).clamp(-400.0 / scale, 400.0 / scale)
+        };
+        let (x, y) = self.mouse_motion_accum;
+        self.mouse_motion_accum = (left(x, dx), left(y, dy));
+    }
+
+    /// The motion since the last frame, as one report of the mouse. v1.5.0 D4 — scaled by
+    /// the pointer-speed multiplier (1.0 = the prior 1:1 motion, byte-identical) before
+    /// the ±127 clamp the serial mouse reports.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::cast_possible_truncation)]
+    fn mouse_delta(&self) -> (i16, i16) {
+        let (ax, ay) = self.mouse_motion_accum;
+        let scale = f64::from(self.config.input.pointer_scale.clamp(0.1, 8.0));
+        (
+            (ax * scale).clamp(-127.0, 127.0) as i16,
+            (ay * scale).clamp(-127.0, 127.0) as i16,
+        )
     }
 
     /// v1.1.0 beta.1 (T-110-B2) — the configured turbo/autofire button mask
@@ -6146,7 +6431,9 @@ impl App {
             .as_ref()
             .map(|a| a.make_producer(self.config.audio.drc));
         let control = std::sync::Arc::new(crate::emu_thread::EmuControl::new());
-        let shared_input = std::sync::Arc::new(crate::emu_thread::SharedInput::default());
+        // v3.8.3 — with what holds now, hardcore above all: a saved login has begun it by
+        // here, and the thread's first frame ran on "nothing is refused".
+        let shared_input = std::sync::Arc::new(self.new_shared_input());
         // v1.5.0 H1 — the emu thread publishes produced frames into this
         // shared handoff; the present path takes them lock-free.
         self.present_buffer.reset();
@@ -6160,31 +6447,33 @@ impl App {
         ));
     }
 
+    /// What the emulation thread finds published when it starts.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    fn new_shared_input(&self) -> crate::emu_thread::SharedInput {
+        let shared = crate::emu_thread::SharedInput::default();
+        shared.publish(&self.frame_inputs());
+        shared
+    }
+
     /// v2.8.0 Phase 5 increment 3 — handle [`AppEvent::EmuFrame`]: the emu
     /// thread just produced a frame, so the winit thread does the UI-side
     /// housekeeping (perf/HUD/FDS/perf-log pushes), drives RA (it stays on
     /// this thread), republishes input for the next frame, and requests a
     /// redraw. Native-only + `emu-thread`.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    #[cfg_attr(not(feature = "retroachievements"), allow(unused_variables))] // `drove`
-    fn on_emu_frame(&mut self, drove: crate::emu_thread::Drove) {
+    fn on_emu_frame(&mut self) {
         // v2.7.3 (DESK-03) — let the thread post the next wakeup. First, so a
         // frame produced while this handler runs still gets one.
         if let Some(thread) = self.emu_thread.as_ref() {
             thread.control().frame_event_handled();
-            // Review on #551: RA counts one `do_frame` per wakeup, so a live
-            // session turns fast-forward coalescing off.
-            #[cfg(feature = "retroachievements")]
-            thread.control().set_ra_every_frame(self.ra.is_some());
         }
         // RA stays on the winit thread (`rc_client` is single-threaded): the
-        // emu thread produced with `ra: None`, so drive it here against the
-        // freshly produced (between-frames) core state — mirroring the
-        // synchronous path's in-produce RA drive + `apply_produce_fx`.
+        // emu thread produced with `ra: None`, so evaluate here the frames it
+        // finished since the last time, each on the memory it left (v3.8.3,
+        // `ra_frames`) — mirroring the synchronous path's in-produce RA drive +
+        // `apply_produce_fx`.
         #[cfg(feature = "retroachievements")]
-        // Not a frame of the game while a race waits for its ghost. As it was
-        // then: the core may have moved on since.
-        self.poll_ra(drove == crate::emu_thread::Drove::Frame);
+        self.poll_ra();
         // v3.8.2 (S4.1) — after RA has been driven, as the synchronous path drives
         // it inside the produce.
         if let Some(thread) = self.emu_thread.as_ref() {
@@ -6247,14 +6536,14 @@ impl App {
         }
     }
 
-    /// Poll the RA session between frames; `ran` when a frame of the game has
-    /// just run.
+    /// Poll the RA session between frames, with those the emulation thread has finished
+    /// since the last time, if there are any.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn poll_ra(&mut self, ran: bool) {
+    fn poll_ra(&mut self) {
         {
             let mut guard = self.emu.lock();
             if let Some(ra) = self.ra.as_mut() {
-                crate::emu::drive_ra(guard.nes.as_mut(), ra, ran);
+                crate::emu::drive_ra_frames(&mut guard, ra);
             }
         }
         self.settle_ra();
@@ -6270,7 +6559,7 @@ impl App {
     fn poll_ra_login(&mut self) {
         let Some(ra) = self.ra.as_mut() else { return };
         if ra.waits_for_server() {
-            self.poll_ra(false);
+            self.poll_ra();
             return;
         }
         ra.expire_toasts();
@@ -6886,6 +7175,12 @@ impl App {
         {
             let mut guard = self.emu.lock();
             guard.leave_split_frame();
+            // v3.8.3 — a cabinet's Reset button is on both of its consoles.
+            if let Some(dual) = guard.dual.as_mut() {
+                for console in <[&mut Nes; 2]>::from(dual.split_mut()) {
+                    console.reset();
+                }
+            }
             if let Some(nes) = guard.nes.as_mut() {
                 nes.reset();
                 // v1.0.0 (UX3 BUG-3) — re-apply the configured Game Genie codes
@@ -6989,10 +7284,9 @@ impl App {
                     }
                 }
             }
-            MenuAction::Quit => {
-                self.should_exit = true;
-                event_loop.exit();
-            }
+            MenuAction::Quit => self.quit(event_loop),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuAction::Leave(answer) => self.answer_leaving(answer),
             MenuAction::TogglePause => {
                 // A manual pause/resume takes ownership of the pause state, so
                 // a subsequent focus-regain must not auto-resume it (and a
@@ -7442,6 +7736,8 @@ impl App {
     /// session (netplay / TAS replay / RA-hardcore), like the cheat path.
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn pump_scripts(&mut self, lock_wait: &mut Duration) {
+        // Of this redraw alone; there may be no console to paint on by now.
+        self.script_screen = None;
         // Console action (load / reload / stop) — taken without holding the
         // debugger borrow across the `&mut self` handler.
         let action = self
@@ -7542,6 +7838,9 @@ impl App {
             if let Err(e) = engine.on_frame(nes) {
                 err = Some(e.to_string());
             }
+            self.script_screen = engine
+                .take_screen_painted()
+                .then(|| nes.framebuffer().to_vec());
             // v2.1.10 (B9) — sample the sprite-0 hit verdict for the `spriteZeroHit`
             // event only when a script armed it (no cost otherwise). PPUSTATUS
             // bit 6 (`0x40`) is the sprite-0 hit flag; it is set once the hit
@@ -7612,6 +7911,7 @@ impl App {
         // commands above may have moved the cursor or renumbered the branches.
         self.refresh_tas_snapshot();
         self.fire_tas_events();
+        self.ask_for_tas_cells();
 
         // Apply control commands (these `&mut self` methods re-lock the emu).
         // `writes_locked` is the same gate `emu.write` uses; SetInput honors it.
@@ -7657,6 +7957,30 @@ impl App {
             && let Err(e) = crate::tastudio::script::fire(engine, &events)
             && let Some(dbg) = self.debugger.as_mut()
         {
+            dbg.script_panel().set_error(e.to_string());
+        }
+    }
+
+    /// v3.8.3 (`T-LUA-TAS-CELLS`) — ask the script how the cells look that the piano roll
+    /// has shown and nobody has asked about, for its next pass.
+    #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+    fn ask_for_tas_cells(&mut self) {
+        let revision = self
+            .scripted_editor()
+            .map(crate::tastudio::TasEditor::revision);
+        let (Some(engine), Some(dbg)) = (self.script.as_ref(), self.debugger.as_mut()) else {
+            return;
+        };
+        let again = engine.take_clear_icon_cache();
+        let cells = dbg.tas_cells();
+        let Some(revision) = revision.filter(|_| engine.needs_tas_cell_query()) else {
+            cells.clear();
+            return;
+        };
+        if again {
+            cells.ask_again();
+        }
+        if let Err(e) = ask_for_cells(engine, cells, (self.script_no, revision)) {
             dbg.script_panel().set_error(e.to_string());
         }
     }
@@ -8019,7 +8343,9 @@ impl App {
                     self.script_host = None;
                 }
                 self.script_draws.clear();
+                self.script_screen = None;
                 if let Some(dbg) = self.debugger.as_mut() {
+                    dbg.tas_cells().clear();
                     let p = dbg.script_panel();
                     p.set_unloaded();
                     p.push_log(["[script stopped]".to_owned()]);
@@ -8049,6 +8375,10 @@ impl App {
         self.tas_snapshot_revision = None;
         self.script_no = self.script_no.wrapping_add(1);
         self.script_draws.clear();
+        self.script_screen = None;
+        if let Some(dbg) = self.debugger.as_mut() {
+            dbg.tas_cells().clear();
+        }
         let src = match crate::bounded_read::read_to_string(path) {
             Ok(s) => s,
             Err(e) => {
@@ -8533,6 +8863,9 @@ impl App {
     /// neither re-pushed it nor kept it, so the rebuilt PPU ran with the decay
     /// model off; the core now keeps it across the cycle.
     fn apply_oam_decay(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let enabled = self.config.emulation.oam_decay;
         self.emu
             .lock()
@@ -8603,6 +8936,9 @@ impl App {
     /// function also re-applies the power-on work-RAM fill, which rewrites
     /// work RAM, so it must not run on a mid-game Settings change for this knob.
     fn apply_console_model(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let model = console_model_for(&self.config);
         self.emu
             .lock()
@@ -8845,6 +9181,11 @@ impl App {
             )));
             return;
         }
+        self.now_paused(paused);
+    }
+
+    /// [`Self::set_paused`] once nothing is against it.
+    fn now_paused(&mut self, paused: bool) {
         self.ui.paused = paused;
         // v1.7.1 — engage a sticky audio pause gate so the cpal callback plays
         // silence WITHOUT draining the buffered tail. Otherwise the producer
@@ -8904,6 +9245,22 @@ impl App {
         }
     }
 
+    /// The player asks to end the program. On the desktop v3.8.3 asks back first if
+    /// anything is not saved (`app/leave_ops.rs`), in the `about_to_wait` that follows.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(clippy::missing_const_for_fn))]
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = event_loop;
+            self.ask_to_quit();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.should_exit = true;
+            event_loop.exit();
+        }
+    }
+
     /// v1.5.0 "Lens" Workstream I2 — run a resolved system action. Extracted
     /// from the keyboard-event handler so BOTH the normal path (key not claimed
     /// by egui) and the global-hotkey path (key claimed by egui — `Tab` Fast
@@ -8917,8 +9274,7 @@ impl App {
                 if self.ui.fullscreen {
                     self.toggle_fullscreen();
                 } else {
-                    self.should_exit = true;
-                    event_loop.exit();
+                    self.quit(event_loop);
                 }
             }
             SysAction::SaveState => {
@@ -9275,6 +9631,7 @@ impl App {
     fn reset_ra(&mut self) {
         let Some(ra) = self.ra.as_mut() else { return };
         let mut guard = self.emu.lock();
+        guard.forget_ra_frames();
         let Some(nes) = guard.nes.as_mut() else {
             return;
         };
@@ -9317,8 +9674,7 @@ impl App {
         // then, so only the first can find a change) and release the file the
         // moment the session exists (`EmuCore::start_sandboxed_session`'s two
         // halves, split across the tick).
-        let connecting = self.netplay.phase() == crate::netplay_ui::NetplayPhase::Connecting;
-        if connecting {
+        if self.netplay.waits_to_begin() {
             // Claimed with the save written (`Self::claim_for_netplay`), and the
             // emulation thread parked since. Should anything have changed it all
             // the same and it cannot be written, there is no session.
@@ -9339,6 +9695,7 @@ impl App {
         // before every tick: on a disk it is a snapshot of the whole console.
         if let Some(before) = self.netplay.take_before_session() {
             emu.release_battery_for_session(before);
+            self.paused_before_netplay = false;
         }
         let Some(nes) = emu.nes.as_mut() else {
             return;
@@ -9634,17 +9991,13 @@ impl App {
             .hosted_base()
             .and_then(|base| rustynes_netplay::spectate_url(&base, match_id, None))
         else {
-            eprintln!(
-                "rustynes: watching via the relay needs a hosted base \
-                 ([netplay] hosted_base_url) and a match id of 1-32 of A-Z a-z 0-9 _ -"
-            );
+            self.refuse_netplay(crate::t!(NpEdgeNeeds));
             return;
         };
         let Some(identity) = self.claim_for_netplay() else {
             return;
         };
         self.netplay.start_edge_spectate(&url, identity);
-        self.cold_boot_spectator();
     }
 
     /// v2.3.0 — act on a netplay panel request (host / join / leave).
@@ -9657,28 +10010,19 @@ impl App {
     fn handle_netplay_request(&mut self, req: crate::debugger::NetplayRequest) {
         use crate::debugger::NetplayRequest;
         match req {
-            NetplayRequest::Leave => {
-                self.netplay.leave();
-                // v2.8.0 Phase 5 increment 3 — netplay released: resume the
-                // emulation thread (single-player produce returns to it). The
-                // thread also re-bases its pacer from `next_frame_time`.
-                #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                if let Some(thread) = self.emu_thread.as_ref() {
-                    self.emu.lock().next_frame_time = Some(Instant::now());
-                    thread.control().set_netplay_paused(false);
-                }
-                // Clear the HUD back to Idle.
-                if let Some(debugger) = self.debugger.as_mut() {
-                    debugger.set_netplay_status(netplay_status_view(&self.netplay.status()));
-                }
-            }
+            NetplayRequest::Leave => self.end_netplay(),
             NetplayRequest::Host { .. }
             | NetplayRequest::Join { .. }
             | NetplayRequest::Spectate { .. }
             | NetplayRequest::EdgeSpectate { .. }
                 if self.emu.lock().nes.is_none() =>
             {
-                eprintln!("rustynes: netplay needs a loaded ROM first");
+                let why = if self.emu.lock().dual.is_some() {
+                    crate::t!(MovieRefusedCabinet)
+                } else {
+                    crate::t!(NpNeedsGame)
+                };
+                self.refuse_netplay(why);
             }
             // v3.7.0 (#646 review) — no session over live ROM edits: the
             // identity names the clean ROM, the console runs the edited one.
@@ -9689,9 +10033,7 @@ impl App {
                 if self.emu.lock().session_refusal().is_some() =>
             {
                 let why = self.emu.lock().session_refusal().unwrap_or_default();
-                eprintln!("rustynes: netplay refused: {why}");
-                self.ui
-                    .set_status(StatusMessage::error(format!("Netplay refused: {why}")));
+                self.refuse_netplay(why);
             }
             NetplayRequest::Host { .. }
             | NetplayRequest::Join { .. }
@@ -9702,13 +10044,7 @@ impl App {
                     emu.movie.is_recording() || emu.movie.is_playing()
                 } =>
             {
-                eprintln!(
-                    "rustynes: netplay is mutually exclusive with TAS movie \
-                     record/playback — stop the movie first"
-                );
-                self.ui.set_status(StatusMessage::error(
-                    "Netplay refused: end the race, or stop the movie, first".to_string(),
-                ));
+                self.refuse_netplay(crate::t!(NpMovieRuns));
             }
             NetplayRequest::Host { port, num_players } => {
                 // v2.8.0 Phase 5 increment 3 — this pauses the emulation thread
@@ -9736,7 +10072,7 @@ impl App {
                         .set_desync_forensics(self.config.netplay.desync_forensics);
                     self.netplay.start_join(addr, identity);
                 }
-                Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+                Err(_) => self.refuse_netplay(&crate::tf!(NpBadAddress, remote)),
             },
             // v3.7.0 (`T-NETPLAY-EDGE-SPECTATE`) — watch through the hosted
             // relay: the same ROM, emu-thread and cold-boot plumbing as a
@@ -9750,9 +10086,8 @@ impl App {
                         return;
                     };
                     self.netplay.start_spectate(addr, identity);
-                    self.cold_boot_spectator();
                 }
-                Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+                Err(_) => self.refuse_netplay(&crate::tf!(NpBadAddress, remote)),
             },
         }
     }
@@ -9852,10 +10187,10 @@ impl App {
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         let no_rom = match self.emu_thread.as_ref() {
             Some(thread) => !thread.control().has_rom(),
-            None => self.emu.lock().nes.is_none(),
+            None => !self.emu.lock().is_loaded(),
         };
         #[cfg(not(all(not(target_arch = "wasm32"), feature = "emu-thread")))]
-        let no_rom = self.emu.lock().nes.is_none();
+        let no_rom = !self.emu.lock().is_loaded();
         if no_rom {
             #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
             self.poll_ra_login();
@@ -10816,7 +11151,7 @@ impl App {
         if self.active_pacing != ActivePacing::Display
             || self.netplay.is_active()
             || self.ui.paused
-            || self.emu.lock_timed(lock_wait).nes.is_none()
+            || !self.emu.lock_timed(lock_wait).is_loaded()
         {
             return;
         }
@@ -11178,6 +11513,8 @@ impl App {
                 .produce_due_frames(now, next, &inputs, &mut sinks)
         };
         self.apply_produce_fx(fx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.drain_mouse_motion();
     }
 
     /// Maximum frames to produce per pace iteration while fast-forwarding, so
@@ -11216,6 +11553,12 @@ impl App {
             // v3.8.2 (S4.1) — the rest of the burst would run past a stop.
             let stopped = fx.break_stop().is_some();
             self.apply_produce_fx(fx);
+            // The mouse has moved in this frame, and not again in the next one.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.mouse_delta() != (0, 0) {
+                self.drain_mouse_motion();
+                self.latch_input();
+            }
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
             emu.perf.record_produce_cost(t0.elapsed());
@@ -11268,14 +11611,18 @@ impl App {
         // If any tick failed to re-arm, winit's web backend would stop
         // calling `requestAnimationFrame` and the canvas would freeze.
         self.settle_failed_browser_netplay();
-        self.wasm_lobby.session = self.netplay_is_active();
+        let session = self.netplay_is_active();
+        // It has ended, however it did.
+        if std::mem::replace(&mut self.wasm_lobby.session, session) && !session {
+            self.apply_what_netplay_held_back();
+        }
         // v1.0.0 (BUG-4) — never honor pause while a browser netplay session is
         // active (it would stall the rollback session and desync the peer).
         let netplay_active = self
             .browser_netplay
             .as_ref()
             .is_some_and(crate::wasm_netplay::BrowserNetplay::is_active);
-        if self.emu.lock().nes.is_some() && (!self.ui.paused || netplay_active) {
+        if self.emu.lock().is_loaded() && (!self.ui.paused || netplay_active) {
             // Latch the browser-sourced input just before producing.
             self.latch_input();
             let now = Instant::now();
@@ -12034,6 +12381,8 @@ impl App {
         // was configured before it was installed (v2.9.8), so the first frame
         // the thread can produce already has every power-on setting.
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+        self.publish_shared_input();
+        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         if let Some(thread) = self.emu_thread.as_ref() {
             thread.control().set_has_rom(true);
         }
@@ -12078,6 +12427,33 @@ impl App {
     }
 }
 
+/// Ask `engine` about the cells that `cells` wants, `of` this script and revision. An
+/// error ends it: that cell counts as answered, or it would be raised in every redraw.
+#[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+fn ask_for_cells(
+    engine: &rustynes_script::ScriptEngine,
+    cells: &mut crate::debugger::tas_cells::TasCells,
+    of: (u32, u64),
+) -> Result<(), rustynes_script::ScriptError> {
+    for (frame, column) in cells.wanted(of.0, of.1) {
+        let said = engine.query_tas_cell(frame, column);
+        let (look, result) = match said {
+            Ok(said) => (
+                crate::debugger::tas_cells::CellLook {
+                    background: said.bg,
+                    text: said.text,
+                    icon: said.icon,
+                },
+                Ok(()),
+            ),
+            Err(e) => (crate::debugger::tas_cells::CellLook::default(), Err(e)),
+        };
+        cells.answer((frame, column), look);
+        result?;
+    }
+    Ok(())
+}
+
 /// v2.3.0 — convert the netplay UI's status into the debugger's
 /// (target-agnostic) view struct for the HUD + panel. Native-only (the source
 /// `NetplayStatus` lives in the native-only `netplay_ui` module).
@@ -12100,6 +12476,7 @@ fn netplay_status_view(s: &crate::netplay_ui::NetplayStatus) -> crate::debugger:
         rolled_back: s.rolled_back,
         resimulated_frames: s.resimulated_frames,
         stalled: s.stalled,
+        ping_ms: s.ping_ms,
         spectator_pending: s.spectator_pending,
         message: s.message.clone(),
         relay_note: s.relay_note.clone(),
@@ -12211,6 +12588,9 @@ impl App {
         const LIMIT: Duration = Duration::from_secs(20);
         self.should_exit = true;
         self.ui.save_unsaved_settings(&self.config);
+        if let Some(debugger) = self.debugger.as_mut() {
+            debugger.save_changes();
+        }
         self.run_after_ui();
         let left = crate::after_ui::wait_for_accepted(LIMIT);
         if left > 0 {
@@ -12560,7 +12940,7 @@ impl ApplicationHandler<AppEvent> for App {
             // v2.8.0 Phase 5 increment 3 — the emulation thread produced a
             // frame: do the winit-side housekeeping + request a redraw.
             #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-            AppEvent::EmuFrame(drove) => self.on_emu_frame(drove),
+            AppEvent::EmuFrame => self.on_emu_frame(),
             #[cfg(not(target_arch = "wasm32"))]
             AppEvent::RaceJobDone => self.race_tick(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -12615,10 +12995,7 @@ impl ApplicationHandler<AppEvent> for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => {
-                self.should_exit = true;
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => self.quit(event_loop),
             WindowEvent::Resized(size) => {
                 if let Some(gfx) = &mut self.gfx {
                     gfx.resize(size.width, size.height);
@@ -12652,6 +13029,8 @@ impl ApplicationHandler<AppEvent> for App {
                     .debugger
                     .as_ref()
                     .is_some_and(DebuggerOverlay::wants_egui_input);
+                // v3.8.3 — a release counts wherever the pointer is by then.
+                let egui_pointer = egui_pointer && state == winit::event::ElementState::Pressed;
                 if button == winit::event::MouseButton::Left && !egui_pointer {
                     self.mouse_pressed = state == winit::event::ElementState::Pressed;
                     // v2.3.6 workstream 0, defect 2 — clicking the game view pins
@@ -12717,6 +13096,15 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = path;
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                // v3.8.3 — a key let go is let go, whatever has the keyboard by then. A
+                // window that opened while it was down swallowed the release, and the
+                // button stayed held until the key was pressed again.
+                if event.state == winit::event::ElementState::Released {
+                    if let Some(action) = self.game_key(event.physical_key, event.state) {
+                        self.dispatch_sys_action(action, event_loop);
+                    }
+                    return;
+                }
                 // If the debugger is capturing a key for rebinding, route
                 // every key press there and skip emulator input.
                 let dbg_capturing = self
@@ -12745,7 +13133,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let shell_window_open = self.ui.show_settings_window
                     || self.ui.show_about
                     || self.ui.show_shortcuts
-                    || self.ui.show_welcome;
+                    || self.ui.show_welcome
+                    || self.ui.leave.is_some();
                 // v1.5.0 "Lens" Workstream I2 — split the "egui is busy" gate into
                 // two distinct levels:
                 //   - `text_input`: a real text widget has keyboard focus (a
@@ -12790,38 +13179,16 @@ impl ApplicationHandler<AppEvent> for App {
                     self.publish_shared_input();
                     return;
                 }
-                // v1.2.0 Workstream D — Family BASIC keyboard matrix: map the
-                // host key to a matrix index and set/clear the row bit. Tracked
-                // unconditionally (cheap); consumed only when a Family BASIC
-                // keyboard is the active device. Native-only.
-                #[cfg(not(target_arch = "wasm32"))]
-                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key {
-                    // v3.5.0 (`FE-07`): the live, rebindable layout.
-                    let pressed = event.state == winit::event::ElementState::Pressed;
-                    for idx in self.input.family_keyboard_positions(code) {
-                        let (row, bit) = (idx / 8, 1u8 << (idx % 8));
-                        if pressed {
-                            self.family_keyboard[row] |= bit;
-                        } else {
-                            self.family_keyboard[row] &= !bit;
-                        }
-                    }
-                }
-                let action = self.input.handle_key(event.physical_key, event.state);
-                if let Some(act) = action {
-                    self.dispatch_sys_action(act, event_loop);
-                }
                 // BUG-6 — reaching here means this key was NOT claimed by egui as
                 // text input, so the NES controller may latch it.
-                // v2.8.0 Phase 5 increment 3 — when the emu thread drives, publish
-                // the new input into its SharedInput immediately so a key press
-                // doesn't wait a full frame for the next `EmuFrame` republish; the
-                // direct latch is the synchronous-path write.
-                #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                self.publish_shared_input();
-                self.latch_input();
+                if let Some(act) = self.game_key(event.physical_key, event.state) {
+                    self.dispatch_sys_action(act, event_loop);
+                }
             }
             WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.let_go_of_everything();
+                }
                 // Pause-on-focus-loss (opt-in): auto-pause when the window
                 // loses focus and auto-resume when it regains focus. Never
                 // fights a manual user pause (only auto-resume what auto-pause
@@ -13056,66 +13423,26 @@ impl ApplicationHandler<AppEvent> for App {
                 // labels). Capture them under a brief lock BEFORE the egui pass
                 // so the build closure never re-locks. The owned `String`s live
                 // in locals that outlive `shell_frame` (which borrows them).
-                let (
-                    rom_loaded,
-                    fps,
-                    disk_sides,
-                    inserted_disk_side,
-                    vs_system,
-                    // v3.2.0 — a Datach cart (shows "Scan Barcode...").
-                    barcode_reader,
-                    mapper_label,
-                    region_label,
-                    movie_recording,
-                    movie_playing,
-                    // v1.7.0 H4 — running lag-frame tally (independent of `nes`).
-                    lag_frames,
-                ) = {
-                    let mut emu = self.emu.lock();
-                    let f = emu.current_fps();
-                    let rec = emu.movie.is_recording();
-                    let play = emu.movie.is_playing();
-                    let lag = emu.lag_frames();
-                    // v2.3.3 F3 — read the name cached at ROM load rather than
-                    // rebuilding it from `mapper_info()` here. See `EmuCore::mapper_name`.
-                    let mapper_name = emu.mapper_name.clone();
-                    emu.nes.as_mut().map_or_else(
-                        || {
-                            (
-                                false,
-                                f,
-                                0usize,
-                                None,
-                                false,
-                                false,
-                                String::new(),
-                                String::new(),
-                                rec,
-                                play,
-                                lag,
-                            )
-                        },
-                        |nes| {
-                            let region = match nes.region() {
-                                rustynes_core::Region::Pal => "PAL",
-                                rustynes_core::Region::Dendy => "Dendy",
-                                rustynes_core::Region::Ntsc => "NTSC",
-                            };
-                            (
-                                true,
-                                f,
-                                nes.disk_side_count(),
-                                nes.inserted_disk_side(),
-                                nes.is_vs_system(),
-                                nes.has_barcode_reader(),
-                                mapper_name,
-                                region.to_string(),
-                                rec,
-                                play,
-                                lag,
-                            )
-                        },
+                let (facts, fps, mapper_name, movie_recording, movie_playing, lag_frames) = {
+                    let emu = self.emu.lock();
+                    (
+                        emu.game_facts(),
+                        emu.current_fps(),
+                        // v2.3.3 F3 — read the name cached at ROM load rather than
+                        // rebuilding it from `mapper_info()` here. See
+                        // `EmuCore::mapper_name`.
+                        emu.mapper_name.clone(),
+                        emu.movie.is_recording(),
+                        emu.movie.is_playing(),
+                        // v1.7.0 H4 — running lag-frame tally (independent of `nes`).
+                        emu.lag_frames(),
                     )
+                };
+                let rom_loaded = facts.is_some();
+                let mapper_label = if rom_loaded {
+                    mapper_name
+                } else {
+                    String::new()
                 };
                 let netplay_active = self.netplay_is_active();
                 if let Some(debugger) = self.debugger.as_mut() {
@@ -13135,18 +13462,20 @@ impl ApplicationHandler<AppEvent> for App {
                 let shell_frame = crate::ui_shell::ShellFrame {
                     rom_label: &self.rom_label,
                     rom_loaded,
+                    cabinet: facts.is_some_and(|f| f.cabinet),
                     fps,
                     netplay_active,
-                    disk_sides,
-                    inserted_disk_side,
+                    disk_sides: facts.map_or(0, |f| f.disk_sides),
+                    inserted_disk_side: facts.and_then(|f| f.inserted_disk_side),
                     disk_side_names: &bundle_side_names,
                     bundle_slots: &bundle_slots,
                     bundle_slot,
-                    vs_system,
-                    barcode_reader,
+                    vs_system: facts.is_some_and(|f| f.vs_system),
+                    // v3.2.0 — a Datach cart (shows "Scan Barcode...").
+                    barcode_reader: facts.is_some_and(|f| f.barcode_reader),
                     tape,
                     mapper_label: &mapper_label,
-                    region_label: &region_label,
+                    region_label: facts.map_or("", |f| f.region),
                     run_ahead,
                     speed: self.speed,
                     paused: self.ui.paused,
@@ -13223,6 +13552,9 @@ impl ApplicationHandler<AppEvent> for App {
                 let ss_slot = self.active_save_slot;
                 #[cfg(not(target_arch = "wasm32"))]
                 let race_osd = self.race_ui.osd.clone();
+                // v3.8.3 — read here: not in the interface pass, nor under the core's lock.
+                #[cfg(not(target_arch = "wasm32"))]
+                self.save_states_ui.read_slots(ss_dir.as_deref(), ss_sha);
                 // v1.4.0 E2 — the wasm Save-States grid needs only the active
                 // slot + a rom-loaded flag (its slot data is held in the
                 // `wasm_save_states` thread-local, populated by the async scan).
@@ -13471,6 +13803,12 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let virtual_pad = &mut self.virtual_pad;
                     let index_arg = want_index.then_some(self.present_index_staging.as_slice());
+                    // v3.8.3 — what a script painted takes the frame's place, an HD
+                    // pack's as well.
+                    let painted = self.script_screen.as_deref();
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_dims = hd_dims.filter(|_| painted.is_none());
+                    let shown = painted.unwrap_or(&self.present_staging);
                     let video_phase = self.present_phase;
                     // ---- PHASE 1 — build the egui UI under a SCOPED emulator lock ----
                     // `run_shell_ui` is the only phase that needs `&mut Nes`, so the
@@ -13495,13 +13833,7 @@ impl ApplicationHandler<AppEvent> for App {
                         };
                         #[cfg(not(target_arch = "wasm32"))]
                         let extra = |ctx: &egui::Context, _cfg: &mut crate::config::Config| {
-                            save_states_ui.show(
-                                ctx,
-                                ss_dir.as_deref(),
-                                ss_sha,
-                                ss_slot,
-                                rom_loaded,
-                            );
+                            save_states_ui.show(ctx, ss_slot, rom_loaded);
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
@@ -13644,20 +13976,11 @@ impl ApplicationHandler<AppEvent> for App {
                             h,
                             overlay,
                         ),
-                        _ => gfx.render_with_overlay(
-                            &self.present_staging,
-                            index_arg,
-                            video_phase,
-                            overlay,
-                        ),
+                        _ => gfx.render_with_overlay(shown, index_arg, video_phase, overlay),
                     };
                     #[cfg(not(all(feature = "hd-pack", not(target_arch = "wasm32"))))]
-                    let render_result = gfx.render_with_overlay(
-                        &self.present_staging,
-                        index_arg,
-                        video_phase,
-                        overlay,
-                    );
+                    let render_result =
+                        gfx.render_with_overlay(shown, index_arg, video_phase, overlay);
                     debugger.free_shell_textures(texture_frees);
                     render_result
                 } else {
@@ -13867,6 +14190,12 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let virtual_pad = &mut self.virtual_pad;
                     let index_arg = want_index.then_some(self.present_index_staging.as_slice());
+                    // v3.8.3 — what a script painted takes the frame's place, an HD
+                    // pack's as well.
+                    let painted = self.script_screen.as_deref();
+                    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+                    let hd_dims = hd_dims.filter(|_| painted.is_none());
+                    let shown = painted.unwrap_or(&self.present_staging);
                     let video_phase = self.present_phase;
                     let overlay = |device: &wgpu::Device,
                                    queue: &wgpu::Queue,
@@ -13891,13 +14220,7 @@ impl ApplicationHandler<AppEvent> for App {
                         };
                         #[cfg(not(target_arch = "wasm32"))]
                         let extra = |ctx: &egui::Context, _cfg: &mut crate::config::Config| {
-                            save_states_ui.show(
-                                ctx,
-                                ss_dir.as_deref(),
-                                ss_sha,
-                                ss_slot,
-                                rom_loaded,
-                            );
+                            save_states_ui.show(ctx, ss_slot, rom_loaded);
                             // v1.8.9 — the on-screen virtual pad (a floating
                             // egui window; no-op + empty mask when hidden).
                             virtual_pad.show(ctx);
@@ -13986,24 +14309,14 @@ impl ApplicationHandler<AppEvent> for App {
                                 h,
                                 overlay,
                             ),
-                            _ => gfx.render_with_overlay(
-                                &self.present_staging,
-                                index_arg,
-                                video_phase,
-                                overlay,
-                            ),
+                            _ => gfx.render_with_overlay(shown, index_arg, video_phase, overlay),
                         }
                     };
                     #[cfg(all(not(feature = "hd-pack"), not(target_arch = "wasm32")))]
                     let render_result = if let Some((dw, dh)) = dual_present_dims {
                         gfx.render_dual(&self.present_dual, dw, dh, overlay)
                     } else {
-                        gfx.render_with_overlay(
-                            &self.present_staging,
-                            index_arg,
-                            video_phase,
-                            overlay,
-                        )
+                        gfx.render_with_overlay(shown, index_arg, video_phase, overlay)
                     };
                     // v2.9.7 "Tandem" — the browser presents a Vs. `DualSystem`
                     // cabinet through the same two-screen blit as the desktop.
@@ -14011,12 +14324,7 @@ impl ApplicationHandler<AppEvent> for App {
                     let render_result = if let Some((dw, dh)) = dual_present_dims {
                         gfx.render_dual(&self.present_dual, dw, dh, overlay)
                     } else {
-                        gfx.render_with_overlay(
-                            &self.present_staging,
-                            index_arg,
-                            video_phase,
-                            overlay,
-                        )
+                        gfx.render_with_overlay(shown, index_arg, video_phase, overlay)
                     };
                     // v1.5.0 A4 — write the HD pixel-inspector state (px/py/blend)
                     // + the (possibly closed) open flag back into the debugger now
@@ -14184,8 +14492,9 @@ impl ApplicationHandler<AppEvent> for App {
                     // v2.9.9 (NF-12): this used to take the `Nes` out and put it
                     // back through `set_nes`, which now ends the movie session
                     // (it is the install point) -- a binding edit must not.
+                    // v3.8.3: nor does it change the console of a netplay session.
                     let mut guard = self.emu.lock();
-                    if let Some(nes) = guard.nes.as_mut() {
+                    if let Some(nes) = guard.nes.as_mut().filter(|_| !self.netplay_is_active()) {
                         nes.set_four_score(self.config.input.four_score);
                         self.apply_vs_db(nes);
                     }
@@ -14523,32 +14832,14 @@ impl ApplicationHandler<AppEvent> for App {
         // the last pass is still to be written.
         #[cfg(not(target_arch = "wasm32"))]
         self.run_after_ui();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.about_to_quit() {
+            self.shut_down();
+            event_loop.exit();
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
         if self.should_exit {
-            // v2.8.0 Phase 5 increment 3 — stop + join the emulation thread
-            // BEFORE the final flushes so it can't produce mid-teardown.
-            #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-            if let Some(mut thread) = self.emu_thread.take() {
-                thread.shutdown();
-            }
-            // v2.2.0 — final FDS writable-disk flush so the last writes aren't
-            // lost on quit. No-op when clean / non-FDS. Native-only.
-            #[cfg(not(target_arch = "wasm32"))]
-            self.flush_fds_save(true);
-            // v2.7.3 (FE-01) — the final battery write on quit.
-            #[cfg(not(target_arch = "wasm32"))]
-            self.emu.lock().detach_battery();
-            // v3.8.0 — a race finished since the last redraw is still kept.
-            #[cfg(not(target_arch = "wasm32"))]
-            self.race_collect_result();
-            #[cfg(not(target_arch = "wasm32"))]
-            self.race_keep_waiting(true);
-            // v2.7.3 (SEC-05) — let a finishing A/V recording complete.
-            #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
-            self.poll_av_finalize(true);
-            // v2.7.0 — save the RA progress sidecar on quit. No-op when no RA
-            // session / game. Native-only + feature-gated.
-            #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-            self.save_ra_progress();
             event_loop.exit();
             return;
         }
@@ -14651,6 +14942,8 @@ fn drive_native(
         app.event_proxy = Some(event_loop.create_proxy());
     }
     let ended = event_loop.run_app(&mut app);
+    // Nothing to do if the loop ended the way it should.
+    app.shut_down();
     app.write_what_is_left();
     ended?;
     Ok(())
@@ -14772,10 +15065,20 @@ fn refuse_movie_in_netplay() {
 #[cfg(not(target_arch = "wasm32"))]
 mod find_ops;
 #[cfg(not(target_arch = "wasm32"))]
+mod leave_ops;
+#[cfg(not(target_arch = "wasm32"))]
 mod race_ops;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cabinet_tests;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "retroachievements"))]
 mod hardcore_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod leave_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod netplay_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod shell_tests;
 
 #[cfg(test)]
 mod tests {
@@ -17550,9 +17853,15 @@ mod tests {
             .map(|(_, rest)| rest.split_once(" fn ").map_or(rest, |(b, _)| b))
             .expect("handle_movie_branch exists");
         assert!(
-            body.contains("self.netplay.is_active()"),
+            body.trim_start()
+                .starts_with("if self.refuse_movie_action(true) {"),
             "the F8 movie branch starts a recording during netplay"
         );
+        let refuses = prod
+            .split_once("fn refuse_movie_action(&mut self, over_recording: bool) -> bool {")
+            .and_then(|(_, rest)| rest.split_once(" fn "))
+            .expect("refuse_movie_action exists");
+        assert!(refuses.0.contains("self.netplay.is_active()"));
     }
 
     /// v2.9.9 (NF-23) — the per-game overlay's post-construction settings go
@@ -17693,12 +18002,7 @@ mod tests {
         );
         assert!(export.contains("recording_snapshot()"));
         assert!(export.contains("self.ui.set_status("));
-        assert!(
-            prod.contains(
-                "fn movie_save_dialog(&self, movie: &rustynes_core::Movie) -> StatusMessage {"
-            ),
-            "the .rnm save dialog does not return its outcome"
-        );
+        // (The outcome of a recording that ends: `app/leave_ops.rs`.)
         let clip = body("fn handle_history_export_clip(&mut self, seconds: f64) {");
         assert!(clip.contains("self.ui.set_status("));
     }

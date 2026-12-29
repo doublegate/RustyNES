@@ -129,6 +129,9 @@ pub struct NetplayStatus {
     /// `true` if the most recent tick stalled for time-sync (no frame
     /// produced — the caller skipped rendering).
     pub stalled: bool,
+    /// v3.8.3 (`T-NETPLAY-PING`) — milliseconds to the furthest player and back, up to a
+    /// frame of its wait included (`InGame` only; `None` until measured).
+    pub ping_ms: Option<u32>,
     /// v1.7.0 H8 — when [`Spectating`](NetplayPhase::Spectating), how many
     /// fully-confirmed frames are buffered but not yet shown (how far the
     /// spectator is behind the live match). `0` in every other phase.
@@ -206,6 +209,10 @@ enum NetplayState {
         client: Box<rustynes_netplay::EdgeRelayClient>,
         /// The viewer.
         viewer: Box<rustynes_netplay::EdgeSpectator>,
+        /// v3.8.3 — why the relay closed the connection, if it has. Kept, because frames
+        /// that came before it are still shown first: the reason was dropped with the
+        /// tick that heard it, and the viewer then waited for ever.
+        closed: Option<String>,
     },
     /// Terminal error (until `leave`).
     Error(String),
@@ -216,6 +223,14 @@ enum NetplayState {
 /// frame 0): four times real time, so it reaches the live match without
 /// stalling the window.
 const EDGE_CATCH_UP_PER_TICK: u32 = 4;
+
+/// v3.8.3 — how long a spectator waits for a match to show up before it says that none
+/// does.
+const SPECTATE_FIRST_DATA: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// v3.8.3 — how long the match a spectator watches may stand still before it is over. The
+/// players' own session gives a silent peer five seconds.
+const SPECTATE_NO_NEWS: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// v3.8.2 — how many frames a relay viewer that is `behind` runs this tick.
 ///
@@ -264,6 +279,9 @@ pub struct NetplayUi {
     /// v3.7.0 — opt the next session into desync forensics
     /// (`[netplay] desync_forensics`).
     desync_forensics: bool,
+    /// v3.8.3 — a match is watched, but nothing of it has come yet, so the console is
+    /// still the player's game as it was.
+    awaiting_match: bool,
     /// v3.7.0 (`T-NETPLAY-EDGE-SPECTATE`) — the spectate-relay publish URL
     /// for the next session this peer hosts, if it publishes, and the match
     /// id it publishes under (shown in the panel: v3.7.1 mints a fresh one
@@ -295,6 +313,7 @@ impl Default for NetplayUi {
             config: SessionConfig::default(),
             spectator_delay_frames: 0,
             desync_forensics: false,
+            awaiting_match: false,
             edge_publish_url: None,
             edge_publisher: None,
             #[cfg(test)]
@@ -378,23 +397,55 @@ impl NetplayUi {
                     ..rustynes_netplay::EdgeConfig::default()
                 },
             )),
+            closed: None,
         };
+        self.begin_awaiting();
         self.status = NetplayStatus {
             phase: NetplayPhase::Spectating,
             ..NetplayStatus::default()
         };
     }
 
+    /// A match is about to be watched.
+    fn begin_awaiting(&mut self) {
+        self.awaiting_match = true;
+        self.last_peer_activity = std::time::Instant::now();
+        self.last_confirmed_tracker = 0;
+    }
+
+    /// v3.8.3 — the session has been asked for and has not touched the console: the
+    /// player's game is there as it was, and so is its save.
+    #[must_use]
+    pub fn waits_to_begin(&self) -> bool {
+        self.phase() == NetplayPhase::Connecting
+            || (self.phase() == NetplayPhase::Spectating && self.awaiting_match)
+    }
+
+    /// v3.8.3 — the first of a watched match is here: the console becomes the match's. A
+    /// cold boot with cleared save RAM, as the players began ([`Self::enter_game`]). It
+    /// was done as soon as Spectate was pressed, so a match that never came cost the
+    /// player the running game.
+    fn take_console_to_watch(&mut self, nes: &mut Nes) {
+        self.awaiting_match = false;
+        self.last_peer_activity = std::time::Instant::now();
+        self.before_session = Some(crate::emu::BeforeSession::of(nes));
+        rustynes_core::power_on_for_movie(nes);
+    }
+
     /// v3.7.0 — drive a relay viewer one tick.
     fn tick_edge_spectating(&mut self, nes: &mut Nes) -> NetplayTick {
-        let NetplayState::EdgeSpectating { client, viewer } = &mut self.state else {
+        let NetplayState::EdgeSpectating {
+            client,
+            viewer,
+            closed,
+        } = &mut self.state
+        else {
             unreachable!("tick_edge_spectating only runs in the EdgeSpectating state");
         };
-        let mut closed = None;
         for ev in client.poll() {
             match ev {
                 rustynes_netplay::EdgeEvent::Message(m) => viewer.on_message(&m),
-                rustynes_netplay::EdgeEvent::Closed(why) => closed = Some(why),
+                rustynes_netplay::EdgeEvent::Closed(why) => *closed = Some(why),
                 rustynes_netplay::EdgeEvent::Connected => {}
             }
         }
@@ -418,19 +469,53 @@ impl NetplayUi {
                 produced_frame: false,
             };
         }
-        let ran = viewer.catch_up(nes, edge_frames_per_tick(viewer.behind()));
+        if self.awaiting_match && viewer.behind() > 0 {
+            self.take_console_to_watch(nes);
+        }
+        let NetplayState::EdgeSpectating { viewer, closed, .. } = &mut self.state else {
+            unreachable!("nothing above changes the state");
+        };
+        let ran = if self.awaiting_match {
+            0
+        } else {
+            viewer.catch_up(nes, edge_frames_per_tick(viewer.behind()))
+        };
         self.status.phase = NetplayPhase::Spectating;
         self.status.current_frame = viewer.current_frame();
         self.status.spectator_pending = viewer.behind();
         self.status.stalled = ran == 0;
         if ran == 0
-            && let Some(why) = closed
+            && let Some(why) = closed.take()
         {
             self.fail(format!("spectate relay: {why}"));
+        } else {
+            let NetplayState::EdgeSpectating { viewer, .. } = &self.state else {
+                unreachable!("nothing above changes the state");
+            };
+            let received = viewer.current_frame() + viewer.behind();
+            self.end_a_silent_watch(received, ran > 0, crate::t!(NpNoSuchMatch));
         }
         NetplayTick {
             active: true,
             produced_frame: ran > 0,
+        }
+    }
+
+    /// v3.8.3 — a match that never comes, or comes no more, is said to be so. `confirmed`
+    /// frames of it have come so far, and one was shown in this tick if `shown`.
+    ///
+    /// What comes before the match has said what it is does not count: the wait for that
+    /// has one end, whoever sends what.
+    fn end_a_silent_watch(&mut self, confirmed: u32, shown: bool, nothing: &str) {
+        if !self.awaiting_match && confirmed > self.last_confirmed_tracker {
+            self.last_confirmed_tracker = confirmed;
+            self.last_peer_activity = std::time::Instant::now();
+        }
+        let quiet = self.last_peer_activity.elapsed();
+        if self.awaiting_match && quiet > SPECTATE_FIRST_DATA {
+            self.fail(nothing.to_string());
+        } else if !shown && quiet > SPECTATE_NO_NEWS {
+            self.fail(crate::t!(NpMatchGone).to_string());
         }
     }
 
@@ -582,11 +667,12 @@ impl NetplayUi {
     /// learns where to relay the input stream; after that it is purely
     /// poll-only. Any previous session is dropped.
     ///
-    /// The host-side spectator-broadcast wiring + the `deploy/` relay config are
-    /// a documented maintainer-manual carryover (like the live 2-4p host/TURN
-    /// matrix) — the frontend driver here is exercised by the loopback unit
-    /// test. The local emulator is power-cycled to the deterministic cold-boot
-    /// so frame 0 matches the players' canonical timeline.
+    /// No host of this program sends a match to a direct spectator; it takes a
+    /// broadcaster that forwards the players' stream. The panel says so, and v3.8.3
+    /// gives up after `SPECTATE_FIRST_DATA` without one, with the player's game as it
+    /// was: the console is taken only when there is a match to show, and is then
+    /// power-cycled to the deterministic cold boot so that frame 0 matches the
+    /// players' canonical timeline.
     pub fn start_spectate(&mut self, remote: SocketAddr, identity: SessionIdentity) {
         // A publishing session this replaces sends its tail first, and its
         // relay client goes with it (Antigravity on #653).
@@ -617,6 +703,7 @@ impl NetplayUi {
                     identity,
                 );
                 self.state = NetplayState::Spectating(Box::new(session));
+                self.begin_awaiting();
                 self.status = NetplayStatus {
                     phase: NetplayPhase::Spectating,
                     is_host: false,
@@ -891,6 +978,10 @@ impl NetplayUi {
                 self.status.confirmed_frame = session.last_confirmed_frame();
                 self.status.rolled_back = rolled_back;
                 self.status.resimulated_frames = resimulated_frames;
+                self.status.ping_ms = session
+                    .transport()
+                    .round_trip()
+                    .map(|t| u32::try_from(t.as_millis()).unwrap_or(u32::MAX));
                 self.status.stalled = !produced_frame;
                 self.status.diagnostics = diagnostics_view(session);
                 // v3.7.0 — publish the newly confirmed frames. A relay that
@@ -968,7 +1059,20 @@ impl NetplayUi {
         let NetplayState::Spectating(session) = &mut self.state else {
             unreachable!("tick_spectating only runs in the Spectating state");
         };
-        let out = session.advance(nes);
+        session.poll();
+        if self.awaiting_match && session.is_synced() && session.mismatch().is_none() {
+            self.take_console_to_watch(nes);
+        }
+        let NetplayState::Spectating(session) = &mut self.state else {
+            unreachable!("nothing above changes the state");
+        };
+        // Not before the console is the match's: this looks at the network again, and what
+        // came only now would be played on the player's own game.
+        let out = if self.awaiting_match {
+            rustynes_netplay::SpectatorOutcome::default()
+        } else {
+            session.advance(nes)
+        };
         // v2.9.9 (NF-15) — a stream announced for another game or another
         // machine configuration is refused with the reason, as the player
         // handshake refuses a mismatched peer. Before v2.9.9 nothing read the
@@ -1013,6 +1117,8 @@ impl NetplayUi {
         self.status.confirmed_frame = session.last_confirmed_frame();
         self.status.spectator_pending = session.pending_frames();
         self.status.stalled = !out.produced_frame;
+        let confirmed = session.last_confirmed_frame().map_or(0, |f| f + 1);
+        self.end_a_silent_watch(confirmed, out.produced_frame, crate::t!(NpNothingToWatch));
         NetplayTick {
             active: true,
             produced_frame: out.produced_frame,
@@ -1804,6 +1910,13 @@ mod tests {
             "every peer confirmed {frames} frames: {:?}",
             digests.iter().map(Vec::len).collect::<Vec<_>>()
         );
+        // v3.8.3 — and each knows how far the others are.
+        for ui in &uis {
+            let ping = ui.status().ping_ms;
+            // A figure, and no limit on it: it is the wall clock's, and on a busy test
+            // machine 2.4 s went by between a question and its answer.
+            assert!(ping.is_some(), "no round trip was measured");
+        }
         for f in 0..want {
             for (i, d) in digests.iter().enumerate().skip(1) {
                 assert_eq!(
@@ -1835,6 +1948,156 @@ mod tests {
     /// arrives in this no-host loopback), and leaves back to Idle. Asserts the
     /// determinism-safety surface: a spectator tick never produces a frame
     /// until inputs arrive, and `leave` is clean.
+    /// v3.8.3 — watching takes the console when there is a match to show, and not before:
+    /// with nothing coming the player's game stays as it was, and after a while the panel
+    /// says that nothing came. When the match stops, that is said too.
+    #[test]
+    fn a_match_that_never_comes_costs_the_player_nothing() {
+        use rustynes_netplay::{NetMessage, Transport as _};
+        let long_ago = std::time::Instant::now()
+            .checked_sub(SPECTATE_NO_NEWS * 2)
+            .expect("the machine has been up for a minute");
+        let rom = synth_nrom();
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        let identity = SessionIdentity::of(&nes);
+        nes.run_frame();
+        nes.wram_mut()[0x300] = 0x5A;
+        nes.set_microphone(true);
+        let players = UdpTransport::bind(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        )
+        .unwrap();
+        let address = players.local_addr().unwrap();
+        drop(players);
+
+        let mut ui = NetplayUi::default();
+        ui.start_spectate(address, identity);
+        for _ in 0..5 {
+            assert!(!ui.tick(&mut nes, Buttons::A).produced_frame);
+        }
+        assert!(ui.waits_to_begin() && ui.take_before_session().is_none());
+        assert_eq!(nes.wram()[0x300], 0x5A, "the player's game");
+        ui.last_peer_activity = long_ago;
+        ui.tick(&mut nes, Buttons::A);
+        assert_eq!(ui.phase(), NetplayPhase::Error);
+        assert_eq!(ui.status().message, crate::t!(NpNothingToWatch));
+        assert_eq!(nes.wram()[0x300], 0x5A);
+
+        ui.start_spectate(address, identity);
+        let NetplayState::Spectating(session) = &ui.state else {
+            panic!("spectating")
+        };
+        let port = session.transport().local_addr().unwrap().port();
+        let to = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let mut players = UdpTransport::bind(address, to).unwrap();
+        players.send(&NetMessage::Sync {
+            magic: NetMessage::SYNC_MAGIC,
+            identity,
+            key_share: [0; rustynes_netplay::KEY_SHARE_LEN],
+        });
+        for player in 0..2 {
+            players.send(&NetMessage::InputBatch {
+                player,
+                start_frame: 0,
+                inputs: vec![0; 3],
+            });
+        }
+        let mut shown = 0;
+        for _ in 0..500 {
+            shown += u32::from(ui.tick(&mut nes, Buttons::A).produced_frame);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            if shown == 3 {
+                break;
+            }
+        }
+        assert_eq!(shown, 3);
+        assert!(!ui.waits_to_begin() && ui.take_before_session().is_some());
+        assert_ne!(nes.wram()[0x300], 0x5A, "a cold boot");
+        assert!(!nes.bus_mut().microphone(), "nobody holds it in the match");
+        ui.tick(&mut nes, Buttons::A);
+        assert_eq!(ui.phase(), NetplayPhase::Spectating);
+        ui.last_peer_activity = long_ago;
+        ui.tick(&mut nes, Buttons::A);
+        assert_eq!(ui.status().message, crate::t!(NpMatchGone));
+    }
+
+    /// Inputs of a match that never says what it is do not put off the end of the wait,
+    /// and a relay that says nothing at all has the same limits.
+    #[test]
+    fn the_wait_for_a_match_has_an_end() {
+        use rustynes_netplay::{NetMessage, Transport as _};
+        let long_ago = std::time::Instant::now()
+            .checked_sub(SPECTATE_FIRST_DATA * 2)
+            .expect("the machine has been up for a minute");
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let identity = SessionIdentity::of(&nes);
+        let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let players = UdpTransport::bind(here, here).unwrap();
+        let address = players.local_addr().unwrap();
+        drop(players);
+        let mut ui = NetplayUi::default();
+        ui.start_spectate(address, identity);
+        let NetplayState::Spectating(session) = &ui.state else {
+            panic!("spectating")
+        };
+        let port = session.transport().local_addr().unwrap().port();
+        let to = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let mut players = UdpTransport::bind(address, to).unwrap();
+        for player in 0..2 {
+            players.send(&NetMessage::InputBatch {
+                player,
+                start_frame: 0,
+                inputs: vec![0; 3],
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        ui.last_peer_activity = long_ago;
+        ui.tick(&mut nes, Buttons::A);
+        assert_eq!(ui.status().message, crate::t!(NpNothingToWatch));
+
+        // It takes the connection and no more.
+        let relay = std::net::TcpListener::bind(here).unwrap();
+        ui.start_edge_spectate(&format!("ws://{}/", relay.local_addr().unwrap()), identity);
+        ui.last_peer_activity = long_ago;
+        ui.tick(&mut nes, Buttons::A);
+        assert_eq!(ui.phase(), NetplayPhase::Error);
+        assert_eq!(ui.status().message, crate::t!(NpNoSuchMatch));
+    }
+
+    /// v3.8.3 — the relay closes the connection while there are frames left to show: they
+    /// are shown, and then the viewer hears why there are no more.
+    #[test]
+    fn a_relay_that_closed_is_told_after_the_last_frame() {
+        use rustynes_netplay::NetMessage;
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let identity = SessionIdentity::of(&nes);
+        let mut ui = NetplayUi::default();
+        // Nobody listens there.
+        ui.start_edge_spectate("ws://127.0.0.1:9/", identity);
+        let NetplayState::EdgeSpectating { viewer, closed, .. } = &mut ui.state else {
+            panic!("spectating")
+        };
+        viewer.on_message(&NetMessage::Sync {
+            magic: NetMessage::SYNC_MAGIC,
+            identity,
+            key_share: [0; rustynes_netplay::KEY_SHARE_LEN],
+        });
+        viewer.on_message(&NetMessage::ConfirmedInputs {
+            num_players: 2,
+            start_frame: 0,
+            inputs: vec![[0; 4]; 6],
+        });
+        assert_eq!(viewer.behind(), 6);
+        *closed = Some("the match is over".into());
+        let mut shown = 0;
+        while ui.phase() == NetplayPhase::Spectating {
+            shown += u32::from(ui.tick(&mut nes, Buttons::A).produced_frame);
+        }
+        assert_eq!(shown, 6);
+        assert!(ui.status().message.contains("spectate relay"), "said");
+    }
+
     #[test]
     fn spectator_enters_phase_and_leaves_cleanly() {
         let rom = synth_nrom();

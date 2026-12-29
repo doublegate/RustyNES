@@ -506,30 +506,61 @@ fn rip_inner(args: &RipArgs) -> Result<u8, String> {
     let mut player = crate::hdpack_off::console(Nes::from_nsf(&nsf))
         .map_err(|e| format!("the written NSF does not load: {e}"))?;
     let mut played = Tracer::new(&mut player);
-    for _ in 0..game.frames() {
-        if !played.run_frame(&mut player) {
-            break;
-        }
-    }
+    let ran_out = (0..game.frames()).all(|_| played.run_frame(&mut player));
     let ours = game.writes_per_call(proposal.play.addr);
     let theirs = played.writes_per_call(proposal.play.addr);
+    if !ran_out {
+        println!(
+            "NOT verified: the NSF stopped after {} of {} frames (it jammed, or never came back)",
+            played.frames(),
+            game.frames()
+        );
+        return Ok(EXIT_CHECK_FAILED);
+    }
+    match compare_calls(&ours, &theirs, game.frames()) {
+        Ok((n, audible)) => {
+            println!(
+                "verified: the NSF's first {n} play calls make the game's APU writes ({audible} of them write)"
+            );
+            Ok(EXIT_OK)
+        }
+        Err(why) => {
+            println!(
+                "NOT verified: {} of the game's play calls, {} of the NSF's; {why}",
+                ours.len(),
+                theirs.len(),
+            );
+            Ok(EXIT_CHECK_FAILED)
+        }
+    }
+}
+
+/// How many play calls fewer than there should be the NSF may have made: a player starts
+/// a few frames after the console does. In a short run, no more than half.
+const LATE_CALLS: u64 = 10;
+
+/// Whether the NSF, played for `frames`, made in its play calls what the game made in
+/// its own. `Ok` is how many calls were compared and how many of them wrote anything.
+///
+/// v3.8.3: any beginning the two shared was enough, a single silent call as well, though
+/// the NSF had stopped calling after it.
+fn compare_calls(
+    ours: &[Vec<(u16, u8)>],
+    theirs: &[Vec<(u16, u8)>],
+    frames: u64,
+) -> Result<(usize, usize), String> {
     let n = ours.len().min(theirs.len());
-    let same = n > 0 && ours[..n] == theirs[..n];
-    let audible = ours[..n].iter().filter(|c| !c.is_empty()).count();
-    if same {
-        println!(
-            "verified: the NSF's first {n} play calls make the game's APU writes ({audible} of them write)"
-        );
-        Ok(EXIT_OK)
-    } else {
-        let first = (0..n).find(|&i| ours[i] != theirs[i]);
-        println!(
-            "NOT verified: {} of the game's play calls, {} of the NSF's; first difference at call {}",
-            ours.len(),
-            theirs.len(),
-            first.map_or_else(|| "none (no calls)".to_owned(), |i| i.to_string())
-        );
-        Ok(EXIT_CHECK_FAILED)
+    if let Some(at) = (0..n).find(|&i| ours[i] != theirs[i]) {
+        return Err(format!("first difference at call {at}"));
+    }
+    // The NSF is called once a frame; a game may call less often, or start later.
+    let due = (ours.len() as u64).min(frames);
+    if (theirs.len() as u64).saturating_add(LATE_CALLS.min(due / 2)) < due {
+        return Err(format!("the NSF should have made about {due}"));
+    }
+    match ours[..n].iter().filter(|c| !c.is_empty()).count() {
+        0 => Err("none of them writes".into()),
+        audible => Ok((n, audible)),
     }
 }
 
@@ -694,6 +725,28 @@ mod tests {
             ..args
         };
         assert_eq!(run_stems(&bad_rate), EXIT_ERROR);
+    }
+
+    /// v3.8.3 — a beginning in common is not a rip: the NSF has to go on as long as the
+    /// game did, and to have made a sound.
+    #[test]
+    fn a_rip_that_stops_early_is_not_verified() {
+        let call = |value| vec![(0x4000, value)];
+        let game: Vec<_> = (0..200).map(call).collect();
+        assert_eq!(compare_calls(&game, &game[..195], 200), Ok((195, 195)));
+        assert_eq!(compare_calls(&game[..50], &game, 200), Ok((50, 50)));
+        // A game that calls twice a frame.
+        assert_eq!(compare_calls(&game, &game[..99], 100), Ok((99, 99)));
+        for bad in [&game[..1], &game[..150], &[]] {
+            assert!(compare_calls(&game, bad, 200).is_err(), "{}", bad.len());
+        }
+        assert!(compare_calls(&game[..10], &game[..1], 10).is_err());
+        let mut other = game.clone();
+        other[120] = call(0xFF);
+        let why = compare_calls(&game, &other, 200).unwrap_err();
+        assert!(why.contains("at call 120"), "{why}");
+        let silent = vec![Vec::new(); 200];
+        assert!(compare_calls(&silent, &silent, 200).is_err());
     }
 
     #[test]

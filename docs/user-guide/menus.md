@@ -26,7 +26,7 @@ Famicom Disk System and Multicart appear only for games that use them; Ghost Rac
 | Open ROM… | `F12` | Native file picker for a `.nes` / `.fds` ROM, or a `.rnbundle` Multi-Disk bundle |
 | New Multi-Disk Bundle… | | Pick several `.fds` disks (or several cartridges) in order, then where to save the bundle; it is written and opened. See [Multi-Disk bundles](#multi-disk-bundles) (native only) |
 | Open Recent ▸ | | The recently-opened ROMs; missing files are greyed out. "Clear Recent" empties the list |
-| Close ROM | | Unload the game and go back to the empty window; locked during netplay, like Open ROM |
+| Close ROM | | Unload the game and go back to the empty window; asks first if its save could not be written or a TAStudio project is not saved; locked during netplay, like Open ROM |
 | Save States ▸ Save State | `F1` | Save to the active slot |
 | Save States ▸ Load State | `F4` | Load from the active slot |
 | Save States ▸ Active Slot ▸ | | Pick the active slot (Slot 1 to Slot 8) used by `F1` / `F4` |
@@ -35,7 +35,7 @@ Famicom Disk System and Multicart appear only for games that use them; Ghost Rac
 | Save States ▸ Manage States… | | Open the Save-States manager: a grid of slots, each with a thumbnail of the saved frame and its timestamp (or "Empty"), with per-slot Save / Load; the active slot is highlighted |
 | Take Screenshot | | Write a PNG of the current frame (native only) |
 | Copy Screenshot to Clipboard | | Copy the current frame to the system clipboard (native only) |
-| Quit | `Esc` | Close the window cleanly |
+| Quit | `Esc` | Close the window cleanly; asks first if a recording, a TAStudio project or the game's save is not on the disk |
 
 ### Emulation
 
@@ -105,7 +105,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 |------|-----|-------|
 | Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel. During a movie, netplay or `TAStudio`, a change to a Game Genie code takes effect when it ends. RAM cheats are off during a movie or netplay; in `TAStudio` they stay on while the game runs, and a change to them takes effect at once, but they are not applied while it seeks to a frame |
 | Movies & Recording ▸ | `F6` / `F7` / `F8` | Record / Play / Branch a TAS movie; import & export `.fm2` / `.bk2` and `.srt` subtitles; TAStudio; Replay / TAS; Record A/V…; Export Last 30s (`.rnm`) |
-| Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race (`[`), Turn Ghost Off (`]`), End Run, Find My Character, Mark my character, That's Not Me, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
+| Ghost Race ▸ | | Record a Run, Race Personal Best, Race a Movie File… (a `.rnm` from v3.7.4 or later), Restart Race (`[`), Turn Ghost Off (`]`), End Run, Find my character, Mark my character, That's not me, and Ghost Race Window (v3.8.0, native only, needs a loaded game) — see [Ghost Race window](#ghost-race-window) and [Ghost racing](../ghost-racing.md) |
 | Audio ▸ | | NSF Player (NSF / NSFe playback), Audio Mixer (per-channel balance, scopes, VU) |
 | Input ▸ | | Input Display (pads + every expansion peripheral), Virtual Pad (on-screen controller, native only) |
 | Game Data ▸ | | ROM Info (read-only browser), ROM Database (per-game override editor) |
@@ -189,7 +189,7 @@ window; there is no overlay to toggle first.
 | Item | Notes |
 |------|-------|
 | Documentation… | The in-app manual (native only) |
-| Keyboard Shortcuts | The full default-bindings table |
+| Keyboard Shortcuts | The keys as they are bound now, for the emulator, the pads, the Power Pad, the Family BASIC keyboard and the microphone |
 | About | Version, license, and project link |
 
 ## Status bar

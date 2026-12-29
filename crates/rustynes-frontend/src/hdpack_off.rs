@@ -61,6 +61,8 @@ mod tests {
             if below.extension().is_none_or(|e| e != "rs")
                 || INSTALLED.iter().any(|f| below == Path::new(f))
                 || below == Path::new("hdpack_off.rs")
+                // Test modules in files of their own.
+                || below.to_string_lossy().ends_with("_tests.rs")
             {
                 continue;
             }

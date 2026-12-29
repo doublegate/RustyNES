@@ -122,6 +122,8 @@ struct SealedMesh {
     handshake_reply: Option<Vec<u8>>,
     /// When each peer was last answered, rate-limiting the replies.
     last_reply: Vec<Option<Instant>>,
+    /// The round trip to each entry of `peers`.
+    ping: crate::ping::Ping,
 }
 
 impl UdpMeshTransport {
@@ -190,6 +192,7 @@ impl UdpMeshTransport {
         t.sealed = Some(Box::new(SealedMesh {
             auth,
             last_reply: vec![None; senders.len()],
+            ping: crate::ping::Ping::new(senders.len()),
             senders,
             players,
             handshake_reply,
@@ -234,17 +237,18 @@ impl UdpMeshTransport {
         };
         match sealed.auth.open(data) {
             Ok((sender, payload)) => {
-                let msg = NetMessage::from_bytes(payload);
-                if msg.is_none() {
-                    self.dropped_invalid = self.dropped_invalid.saturating_add(1);
-                    return None;
-                }
                 // The seal names the sender; a key exists only for a roster
                 // member, and every other member is in `senders`.
                 let Some(i) = sealed.senders.iter().position(|&s| s == sender) else {
                     self.refused = self.refused.saturating_add(1);
                     return None;
                 };
+                let ping = sealed.ping.hear(i, payload, Instant::now());
+                let msg = NetMessage::from_bytes(payload);
+                if msg.is_none() && ping.is_none() {
+                    self.dropped_invalid = self.dropped_invalid.saturating_add(1);
+                    return None;
+                }
                 // v3.4.0 (Cursor security review on #613): a message that
                 // names a player speaks for that seat, and the session takes
                 // the first confirmed input of a cell as final and an ack as
@@ -263,6 +267,10 @@ impl UdpMeshTransport {
                 if !same_peer(self.peers[i], from) {
                     self.peers[i] = from;
                     self.roamed = self.roamed.saturating_add(1);
+                }
+                if let Some(Some(answer)) = ping {
+                    let answer = sealed.auth.seal(&answer);
+                    let _ = self.socket.send_to(&answer, self.peers[i]);
                 }
                 msg
             }
@@ -329,7 +337,19 @@ impl Transport for UdpMeshTransport {
         }
     }
 
+    fn round_trip(&self) -> Option<Duration> {
+        self.sealed.as_ref()?.ping.round_trip()
+    }
+
     fn poll(&mut self) -> Vec<NetMessage> {
+        if let Some(sealed) = self.sealed.as_mut()
+            && let Some(ask) = sealed.ping.ask(Instant::now())
+        {
+            let ask = sealed.auth.seal(&ask);
+            for peer in &self.peers {
+                let _ = self.socket.send_to(&ask, peer);
+            }
+        }
         let mut out = Vec::new();
         let mut buf = [0u8; RECV_BUF_LEN];
         for _ in 0..MAX_DATAGRAMS_PER_POLL {
@@ -2093,6 +2113,9 @@ mod tests {
         )
         .unwrap();
         let mut buf = [0u8; 64];
+        // The first poll asks how far the peer is (`crate::ping`), and the next in a second.
+        assert_eq!(t.poll(), Vec::new());
+        peer.recv_from(&mut buf).expect("the question");
         peer.send_to(&[NetMessage::TAG_SYNC], me).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(t.poll(), Vec::new());

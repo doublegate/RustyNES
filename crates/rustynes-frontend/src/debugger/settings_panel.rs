@@ -1372,7 +1372,7 @@ pub fn shader_stack_section(
                         .get(&state.selected_preset)
                         .cloned()
                 {
-                    config.graphics.shader_stack = stack;
+                    config.pick_stack(stack);
                     state.preset_name_input.clone_from(&state.selected_preset);
                     state.apply.shader_stack = true;
                     save_config(config);
@@ -1435,7 +1435,7 @@ fn preset_chosen(
             let mapped = result.stack.passes.len();
             let unsupported = result.unsupported_count();
             if result.any_mapped() {
-                config.graphics.shader_stack = result.stack;
+                config.pick_stack(result.stack);
                 state.apply.shader_stack = true;
                 save_config(config);
             }

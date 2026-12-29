@@ -791,8 +791,10 @@ spectator *broadcast/relay* (a host fanning the confirmed input stream to N
 spectators) + the `deploy/` relay config are deployment-ready but not
 self-certifiable headlessly. The frontend driver + the determinism-safety
 property are exercised by unit tests (see the verified table below). Until the
-host-side spectator broadcast lands, the panel's Spectate control dials a host
-and waits for a stream; the byte-identical replay path it runs on receipt is the
+host-side spectator broadcast lands, the panel's Spectate control is for a
+broadcaster that forwards a match; a RustyNES host is watched through the hosted relay.
+The panel says so, and since v3.8.3 the wait ends after 15 seconds with that reason and
+the player's own game as it was. The byte-identical replay path it runs on receipt is the
 tested-and-proven part.
 
 ---

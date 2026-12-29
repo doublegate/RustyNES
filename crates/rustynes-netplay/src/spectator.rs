@@ -319,6 +319,15 @@ impl<T: Transport> SpectatorSession<T> {
         &self.transport
     }
 
+    /// Take in what has arrived, and show nothing (v3.8.3). A host that keeps the
+    /// player's own game until there is a match to watch asks this and
+    /// [`is_synced`](Self::is_synced), and only then readies the console for
+    /// [`advance`](Self::advance).
+    pub fn poll(&mut self) {
+        self.ingest();
+        self.recompute_confirmed();
+    }
+
     /// Advance one visual frame, if the next frame is fully confirmed.
     ///
     /// Polls the transport (folding in every player's `Input`, validating
@@ -340,8 +349,7 @@ impl<T: Transport> SpectatorSession<T> {
     /// being played. A relay that fans the match out to spectators must
     /// therefore forward a player's `Sync`, as it forwards `Roster`.
     pub fn advance(&mut self, nes: &mut Nes) -> SpectatorOutcome {
-        self.ingest();
-        self.recompute_confirmed();
+        self.poll();
         if !self.synced || self.mismatch.is_some() || self.lost.is_some() {
             return SpectatorOutcome::default();
         }

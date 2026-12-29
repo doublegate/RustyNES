@@ -92,7 +92,7 @@ impl StatusMessage {
     const ERROR: egui::Color32 = egui::Color32::from_rgb(0xE0, 0x60, 0x60);
 
     /// Whether this is an error message.
-    fn is_error(&self) -> bool {
+    pub(crate) fn is_error(&self) -> bool {
         self.color == Self::ERROR
     }
 
@@ -281,6 +281,71 @@ pub enum MenuAction {
     /// (native; the dispatch body is `#[cfg(not(wasm32))]`, the variant stays
     /// un-gated so the match remains exhaustive on every target).
     OpenDocumentation,
+    /// v3.8.3 — an answer to [`UiShell::leave`].
+    #[cfg(not(target_arch = "wasm32"))]
+    Leave(LeaveAnswer),
+}
+
+/// v3.8.3 — something that ends with the game or the program and is in no file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeaveRow {
+    /// The game's save cannot be written, for this reason.
+    Save(String),
+    /// A movie recording.
+    Movie {
+        /// How long it is.
+        frames: usize,
+        /// Its number among those that could not be written; `None` is the one under way.
+        kept: Option<usize>,
+    },
+    /// The `TAStudio` project.
+    Project,
+    /// The HD-Pack Builder's capture, of this many tiles.
+    Pack(usize),
+    /// An A/V recording that is being encoded. It saves itself.
+    Encoding,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LeaveRow {
+    fn text(&self) -> String {
+        match self {
+            Self::Save(why) => crate::tf!(LeaveSave, why),
+            Self::Movie { frames, .. } => crate::tf!(LeaveMovie, frames),
+            Self::Project => crate::t!(LeaveProject).to_owned(),
+            Self::Pack(tiles) => crate::tf!(LeavePack, tiles),
+            Self::Encoding => crate::t!(LeaveEncoding).to_owned(),
+        }
+    }
+
+    /// The label of the button that saves it, where the player can do that.
+    fn button(&self) -> Option<&'static str> {
+        match self {
+            Self::Save(_) => Some(crate::t!(LeaveTryAgain)),
+            Self::Movie { .. } | Self::Project | Self::Pack(_) => Some(crate::t!(LeaveSaveAs)),
+            Self::Encoding => None,
+        }
+    }
+}
+
+/// v3.8.3 — what stands in the way of closing the game or the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveView {
+    /// Each thing that is not saved.
+    pub rows: Vec<LeaveRow>,
+    /// It is the program that ends.
+    pub quitting: bool,
+}
+
+/// v3.8.3 — the player's answer to a [`LeaveView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeaveAnswer {
+    /// Save this one, and ask again if anything is left.
+    Save(LeaveRow),
+    /// Go, and lose what is on the list.
+    GoOn,
+    /// Do not go.
+    Stay,
 }
 
 /// Per-frame outputs from [`UiShell::build`].
@@ -338,6 +403,8 @@ pub struct UiShell {
     /// v3.2.0 — the digits typed into the Datach barcode window. Kept between
     /// openings so the same card can be swiped again.
     pub barcode_input: String,
+    /// v3.8.3 — the question what to do with unsaved work, while it stands.
+    pub leave: Option<LeaveView>,
 }
 
 /// v1.5.0 "Lens" Workstream I9 — selects which device the Keyboard Shortcuts
@@ -414,6 +481,7 @@ impl UiShell {
             ra_detail: false,
             show_barcode: false,
             barcode_input: String::new(),
+            leave: None,
         }
     }
 
@@ -464,6 +532,9 @@ pub struct ShellFrame<'a> {
     /// Whether a ROM is currently loaded (captured under a brief lock BEFORE the
     /// egui pass — never read inside the closure).
     pub rom_loaded: bool,
+    /// v3.8.3 — it is a Vs. `DualSystem` cabinet, two consoles in one: movies, `TAStudio`,
+    /// A/V recording, races, HD packs and the inspectors are for one (ADR 0032).
+    pub cabinet: bool,
     /// The latest measured frames-per-second.
     pub fps: f32,
     /// v1.0.0 (BUG-4) — whether a netplay session is active. The Pause menu item
@@ -571,6 +642,10 @@ impl UiShell {
         // floating windows + modals still take the `&Context`, reachable via
         // `ui.ctx()`.
         let ctx = root_ui.ctx().clone();
+        // First of all: a window that is open behind the question took the key.
+        #[cfg(not(target_arch = "wasm32"))]
+        let stay =
+            (self.leave.is_some() && esc_closes(&ctx, &mut true)).then_some(LeaveAnswer::Stay);
         if self.menu_visible {
             self.menu_bar(root_ui, config, frame, &mut out);
         }
@@ -580,6 +655,12 @@ impl UiShell {
         about_window(&ctx, &mut self.show_about);
         self.shortcuts_window(&ctx, config);
         self.barcode_window(&ctx, frame, &mut out);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(answer) =
+            stay.or_else(|| self.leave.as_ref().and_then(|v| leave_window(&ctx, v)))
+        {
+            out.action = Some(MenuAction::Leave(answer));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         crate::about_fx::render(&ctx);
 
@@ -1175,7 +1256,7 @@ impl UiShell {
                     // transport is in a movie's input stream and allowed
                     // while one records; loading a tape is not (the app's
                     // `session_policy` check says why).
-                    if rom {
+                    if rom && !frame.cabinet {
                         ui.separator();
                         ui.menu_button(ic(glyph::FLOPPY_DISK, "Data Recorder"), |ui| {
                             use rustynes_core::data_recorder::TapeMode;
@@ -1343,6 +1424,8 @@ impl UiShell {
 
                 // ----- Tools -----
                 ui.menu_button(ic(glyph::WRENCH, crate::t!(MenuTools)), |ui| {
+                    // What is below takes one console.
+                    let rom = rom && !frame.cabinet;
                     // v2.3.6 menu reorg — Tools had grown to twenty flat entries
                     // spanning cheats, TAS authoring, media capture, multiplayer,
                     // ROM inspection and provenance analysis, which is more than a
@@ -1550,9 +1633,9 @@ impl UiShell {
                                 ("Race a Movie File...", Race::RaceFile),
                                 ("Restart Race", Race::Restart),
                                 ("Turn Ghost Off", Race::GhostOff),
-                                ("Find My Character", Race::Find(Find::Start)),
+                                ("Find my character", Race::Find(Find::Start)),
                                 (crate::t!(MarkStart), Race::Find(Find::Mark(Mark::Start))),
-                                ("That's Not Me", Race::Find(Find::NotMe)),
+                                ("That's not me", Race::Find(Find::NotMe)),
                                 ("End Run", Race::End),
                                 ("Ghost Race Window", Race::Open),
                             ] {
@@ -2500,6 +2583,63 @@ fn esc_closes(ctx: &egui::Context, open: &mut bool) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn leave_window_id() -> egui::Id {
+    egui::Id::unique("leave-question")
+}
+
+/// v3.8.3 — the question what to do with unsaved work. Escape is "keep playing", which
+/// `UiShell::build` takes before any other window can.
+#[cfg(not(target_arch = "wasm32"))]
+fn leave_window(ctx: &egui::Context, view: &LeaveView) -> Option<LeaveAnswer> {
+    let mut answer = None;
+    let title = if view.quitting {
+        crate::t!(LeaveQuitTitle)
+    } else {
+        crate::t!(LeaveTitle)
+    };
+    egui::Window::new(title)
+        .id(leave_window_id())
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            // The answers below stay on the screen, however low the window is.
+            let room = (ctx.content_rect().height() - 110.0).max(40.0);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .show(ui, |ui| {
+                    for row in &view.rows {
+                        ui.add_space(6.0);
+                        ui.label(row.text());
+                        if let Some(label) = row.button()
+                            && ui.button(label).clicked()
+                        {
+                            answer = Some(LeaveAnswer::Save(row.clone()));
+                        }
+                    }
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(crate::t!(LeaveStay)).clicked() {
+                    answer = Some(LeaveAnswer::Stay);
+                }
+                let go_on = if view.quitting {
+                    crate::t!(LeaveQuitAnyway)
+                } else {
+                    crate::t!(LeaveGoOn)
+                };
+                // Nothing is lost by an encode, which ends by itself.
+                if view.rows.iter().any(|r| *r != LeaveRow::Encoding) && ui.button(go_on).clicked()
+                {
+                    answer = Some(LeaveAnswer::GoOn);
+                }
+            });
+        });
+    answer
+}
+
 /// Apply the configured [`AppTheme`] to the egui context.
 ///
 /// Called as the first statement of the shell egui closure each frame (guarded
@@ -2842,6 +2982,13 @@ fn system_hotkeys_grid(ui: &mut egui::Ui, config: &Config) {
                 (crate::t!(RebindActPause), s.pause.as_str()),
                 (crate::t!(RebindActFrameAdvance), s.frame_advance.as_str()),
                 (crate::t!(RebindActFastForward), s.fast_forward.as_str()),
+                (crate::t!(RebindActSpeedUp), s.speed_up.as_str()),
+                (crate::t!(RebindActSpeedDown), s.speed_down.as_str()),
+                (crate::t!(RebindActSpeedReset), s.speed_reset.as_str()),
+                (
+                    crate::t!(RebindMicrophoneKey),
+                    config.input.device_keys.microphone.as_str(),
+                ),
                 (crate::t!(RebindActMovieRecord), s.movie_record.as_str()),
                 (crate::t!(RebindActMoviePlay), s.movie_play.as_str()),
                 (crate::t!(RebindActMovieBranch), s.movie_branch.as_str()),
@@ -2878,9 +3025,9 @@ fn system_hotkeys_grid(ui: &mut egui::Ui, config: &Config) {
 }
 
 /// v1.5.0 I9 — the live per-device controller binding grid. Standard pads read
-/// the `[input]` `PadBindings`; the Power Pad + Family BASIC keyboard use the
-/// fixed default mapping documented in `input.rs` (they are not rebindable yet,
-/// so this reflects their actual host keys).
+/// the `[input]` `PadBindings`, the Power Pad and the Family BASIC keyboard
+/// `[input.device_keys]` (v3.8.3; until then the keys of before v3.5.0 were shown,
+/// whatever they had been changed to).
 fn device_bindings_grid(ui: &mut egui::Ui, config: &Config, device: ShortcutsDevice) {
     ui.label(egui::RichText::new(device.display_label()).strong());
     let pad = match device {
@@ -2916,32 +3063,70 @@ fn device_bindings_grid(ui: &mut egui::Ui, config: &Config, device: ShortcutsDev
             });
         return;
     }
-    // Non-rebindable devices: show the fixed default host-key layout.
-    let rows: &[(&str, &str)] = match device {
-        ShortcutsDevice::PowerPad => &[
-            (crate::t!(ShellPowerPadTopRow), "1  2  3  4"),
-            (crate::t!(ShellPowerPadMiddleRow), "Q  W  E  R"),
-            (crate::t!(ShellPowerPadBottomRow), "A  S  D  F"),
-            (crate::t!(ShellNote), crate::t!(ShellPowerPadNote)),
-        ],
-        ShortcutsDevice::FamilyKeyboard => &[
-            (crate::t!(ShellLayout), crate::t!(ShellKeyboardMatrix)),
-            (crate::t!(ShellLettersDigits), crate::t!(ShellAsLabelled)),
-            (crate::t!(ShellNote), crate::t!(ShellKeyboardDeviceNote)),
-        ],
-        _ => &[],
-    };
+    let rows = device_key_rows(&config.input.device_keys, device);
     egui::Grid::new("shortcuts_fixed")
         .num_columns(2)
         .spacing([32.0, 4.0])
         .striped(true)
         .show(ui, |ui| {
             for (a, k) in rows {
-                ui.label(*a);
-                ui.label(*k);
+                ui.label(a);
+                ui.add(egui::Label::new(k).wrap());
                 ui.end_row();
             }
         });
+}
+
+/// What the Keyboard Shortcuts window says of the mat and the keyboard: their keys as
+/// they are bound now.
+fn device_key_rows(
+    keys: &crate::config::DeviceKeyBindings,
+    device: ShortcutsDevice,
+) -> Vec<(&'static str, String)> {
+    let named = |keys: &[String]| -> String {
+        let shown = |k: &String| match k.as_str() {
+            "" => "-".to_string(),
+            k => pretty_key(k),
+        };
+        keys.iter().map(shown).collect::<Vec<_>>().join("  ")
+    };
+    match device {
+        ShortcutsDevice::PowerPad => {
+            let mut mat = keys.power_pad.clone();
+            mat.resize(12, String::new());
+            vec![
+                (crate::t!(ShellPowerPadTopRow), named(&mat[..4])),
+                (crate::t!(ShellPowerPadMiddleRow), named(&mat[4..8])),
+                (crate::t!(ShellPowerPadBottomRow), named(&mat[8..])),
+                (crate::t!(ShellNote), crate::t!(ShellPowerPadNote).into()),
+            ]
+        }
+        ShortcutsDevice::FamilyKeyboard => {
+            let default = crate::config::DeviceKeyBindings::default_family_keyboard();
+            let keys = if keys.family_keyboard == default {
+                (
+                    crate::t!(ShellLettersDigits),
+                    crate::t!(ShellAsLabelled).into(),
+                )
+            } else {
+                let mut bound = keys.family_keyboard.clone();
+                bound.retain(|k| !k.is_empty());
+                (crate::t!(ShellKeyboardKeys), named(&bound))
+            };
+            vec![
+                (
+                    crate::t!(ShellLayout),
+                    crate::t!(ShellKeyboardMatrix).into(),
+                ),
+                keys,
+                (
+                    crate::t!(ShellNote),
+                    crate::t!(ShellKeyboardDeviceNote).into(),
+                ),
+            ]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// v1.5.0 I9 — humanize a winit `KeyCode` config token for display (e.g.
@@ -3050,6 +3235,7 @@ mod tests {
         ShellFrame {
             rom_label: "A homebrew game with a name.nes",
             rom_loaded: true,
+            cabinet: false,
             fps: 60.0,
             netplay_active: false,
             disk_sides: 0,
@@ -3075,6 +3261,56 @@ mod tests {
             netplay_detail: None,
             lag_frames: Some(0),
         }
+    }
+
+    /// v3.8.3 — a long list in a low window leaves the answers on the screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_leave_question_fits_a_low_window() {
+        let view = LeaveView {
+            rows: vec![LeaveRow::Save("no space left".into()); 8],
+            quitting: true,
+        };
+        let ctx = egui::Context::default();
+        let size = egui::vec2(512.0, 240.0);
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                leave_window(ui.ctx(), &view);
+            });
+            out.textures_delta.clear();
+        }
+        let rect = ctx
+            .memory(|m| m.area_rect(leave_window_id()))
+            .expect("shown");
+        assert!(rect.top() >= 0.0 && rect.bottom() <= 240.0, "{rect:?}");
+        // And Escape answers it before another window sees the key.
+        let source = include_str!("ui_shell.rs");
+        let build = source
+            .split("let stay = (self.leave.is_some()")
+            .nth(1)
+            .unwrap();
+        assert!(build.contains("self.settings_window(&ctx"));
+    }
+
+    /// v3.8.3 — the shortcuts window shows the mat's keys as they are bound.
+    #[test]
+    fn the_shortcuts_window_shows_the_bound_device_keys() {
+        let mut keys = crate::config::DeviceKeyBindings::default();
+        let mat = |keys: &_| device_key_rows(keys, ShortcutsDevice::PowerPad);
+        assert_eq!(mat(&keys)[0].1, "1  2  3  4");
+        keys.power_pad[1] = "KeyP".into();
+        keys.power_pad.truncate(4);
+        assert_eq!(mat(&keys)[0].1, "1  P  3  4");
+        assert_eq!(mat(&keys)[2].1, "-  -  -  -");
+        let board = |keys: &_| device_key_rows(keys, ShortcutsDevice::FamilyKeyboard);
+        let before = board(&keys);
+        keys.family_keyboard = vec!["KeyL".into(), String::new()];
+        assert_eq!(board(&keys)[1].1, "L");
+        assert_ne!(board(&keys)[1], before[1]);
     }
 
     /// A value dragged over several frames is in the file once the button is up, and

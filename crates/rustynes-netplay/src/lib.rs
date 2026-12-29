@@ -130,6 +130,10 @@ pub mod connection;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod auth;
 
+// v3.8.3 (`T-NETPLAY-PING`) — the round-trip time of a sealed native transport.
+#[cfg(not(target_arch = "wasm32"))]
+mod ping;
+
 // The N-peer UDP roster handshake + mesh transport (v2.6.0). Native-only
 // (`std::net`); the in-memory `MeshTransport` covers the wasm + harness path.
 #[cfg(not(target_arch = "wasm32"))]

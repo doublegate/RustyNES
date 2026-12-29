@@ -299,7 +299,11 @@ impl RaceUi {
         match marking.answer(answer) {
             Err(why) => mark.note = why,
             Ok(Next::Ask) => mark.note = "",
-            Ok(Next::Solve) => return Marks::Solve(marking.clone()),
+            Ok(Next::Solve) => {
+                // v3.8.3 — also if it cannot start: what was said is of the last frame.
+                mark.note = "";
+                return Marks::Solve(marking.clone());
+            }
             Ok(Next::End) => {
                 self.find.mark = None;
                 return Marks::Say(crate::t!(MarkNoFrames));
@@ -393,20 +397,24 @@ impl RaceUi {
             self.map = None;
         }
         let dropped = match (store, &self.rom) {
-            (Some(store), Some(rom)) => store.drop_found_map(rom),
-            _ => Ok(()),
+            (Some(store), Some(rom)) => store.drop_found_map(rom, was_saved.as_deref()),
+            _ => Ok(true),
         };
         // Not known to be gone: the button stays, to try again.
         if dropped.is_ok() {
             self.find.saved = None;
         }
         match dropped {
-            Ok(()) if race.is_some() => {
+            // v3.8.3 — it was removed with this one.
+            Ok(false) => "Your answer is taken back here. Another RustyNES has saved a newer \
+                          one for this game, which stays; load the game again to use it."
+                .to_string(),
+            Ok(true) if race.is_some() => {
                 "The ghost is hidden and your answer is taken back. Your run is not \
                                 affected."
                     .to_string()
             }
-            Ok(()) => "Your answer for this game is taken back.".to_string(),
+            Ok(true) => "Your answer for this game is taken back.".to_string(),
             Err(e) => {
                 let hidden = race.map_or("Your", |_| "The ghost is hidden, but your");
                 format!(
@@ -450,14 +458,23 @@ impl MarkUi {
     }
 }
 
-/// The first of the runs on the disk that could be read, or why the first could not.
-fn first_that_loads<T>(kept: impl Iterator<Item = Result<T, String>>) -> Result<T, String> {
-    let mut why = None;
+/// The first of the runs on the disk that could be read and will `do_it`, or why the
+/// first could not. With none that will do, the first that could be read: what it is used
+/// for says why it does not.
+fn first_that_loads<T>(
+    kept: impl Iterator<Item = Result<T, String>>,
+    will_do: impl Fn(&T) -> bool,
+) -> Result<T, String> {
+    let (mut why, mut read) = (None, None);
     for run in kept {
         match run {
-            Ok(run) => return Ok(run),
+            Ok(run) if will_do(&run) => return Ok(run),
+            Ok(run) => _ = read.get_or_insert(run),
             Err(e) => _ = why.get_or_insert(e),
         }
+    }
+    if let Some(run) = read {
+        return Ok(run);
     }
     Err(why.map_or_else(
         || NO_RECORDING.to_string(),
@@ -466,18 +483,21 @@ fn first_that_loads<T>(kept: impl Iterator<Item = Result<T, String>>) -> Result<
 }
 
 impl App {
-    /// The recording to search: of the ghost that was not drawn, else of the last run.
+    /// The recording to search: of the ghost that was not drawn, else of the last run, else
+    /// the best one kept. v3.8.3: one too short to search only if there is no other; it hid
+    /// a longer one behind it.
     fn find_recording(&self) -> Result<GhostRun, String> {
         let recent = {
             let emu = self.emu.lock();
             let ghost = emu.race.setup().and_then(|s| s.ghost.clone());
-            ghost.or_else(|| emu.race.last().map(crate::race::RaceResult::as_ghost))
+            let last = emu.race.last().map(crate::race::RaceResult::as_ghost);
+            [ghost, last]
         };
-        // From the disk, without the lock.
-        recent.map_or_else(
-            || first_that_loads(self.race_ui.kept.iter().map(KeptRun::load)),
-            Ok,
-        )
+        // From the disk, without the lock, and only as far as needed.
+        let kept = self.race_ui.kept.iter().map(KeptRun::load);
+        first_that_loads(recent.into_iter().flatten().map(Ok).chain(kept), |run| {
+            crate::race::find::is_long_enough(&run.movie)
+        })
     }
 
     /// Take the answer the player gave in the Ghost Race window, if there is one. Called
@@ -925,7 +945,8 @@ mod tests {
         ui.read_map(&store, &ROM);
         assert_eq!(ui.map, Some(own));
         assert_eq!(ui.find.saved, other.find.saved);
-        store.drop_found_map(&ROM).expect("ours");
+        let known = other.find.saved.as_deref();
+        assert_eq!(store.drop_found_map(&ROM, known), Ok(true));
         other.read_map(&store, &ROM);
         assert_eq!((other.map, other.find.saved), (None, None));
     }
@@ -953,7 +974,7 @@ mod tests {
     #[test]
     fn a_run_that_cannot_be_read_says_so() {
         let read = |kept: &[Result<u8, &str>]| {
-            first_that_loads(kept.iter().map(|k| k.map_err(String::from)))
+            first_that_loads(kept.iter().map(|k| k.map_err(String::from)), |k| *k > 5)
         };
         assert_eq!(read(&[]), Err(NO_RECORDING.to_string()));
         assert_eq!(read(&[Err("damaged"), Ok(7), Ok(8)]), Ok(7));
@@ -961,6 +982,26 @@ mod tests {
             read(&[Err("damaged"), Err("too new")]),
             Err("No saved run of this game can be read: damaged".to_string())
         );
+        // Too short to be of use, unless there is nothing else.
+        assert_eq!(read(&[Ok(3), Err("damaged"), Ok(6)]), Ok(6));
+        assert_eq!(read(&[Err("damaged"), Ok(3), Ok(4)]), Ok(3));
+    }
+
+    /// v3.8.3 — "That's not me" in one window does not remove what another has saved since.
+    #[test]
+    fn a_no_does_not_remove_a_newer_answer() {
+        let (_dir, store, mut ui) = asked();
+        let (_, _, mut other) = asked();
+        ui.find_yes(Some(&store)).expect("said");
+        other.read_map(&store, &ROM);
+        other.find.asking = Asking::new(vec![candidate(0x40, 0)]);
+        other.find_yes(Some(&store)).expect("said");
+        let newer = saved(&store);
+        assert_ne!(newer.as_ref(), ui.map.as_deref());
+        let said = ui.find_not_me(Some(&store), None);
+        assert!(said.contains("newer"), "{said}");
+        assert_eq!(saved(&store), newer);
+        assert!(ui.map.is_none() && !ui.has_answer(), "gone here");
     }
 
     #[test]

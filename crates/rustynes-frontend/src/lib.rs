@@ -390,6 +390,8 @@ pub mod shm;
 pub mod memif;
 // v3.8.0 (`T-GHOST-RACE`) — ghost racing and same-seed challenges. Native-only:
 // see the platform table in `docs/ghost-racing.md`.
+#[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+mod ra_frames;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod race;
 #[cfg(not(target_arch = "wasm32"))]
