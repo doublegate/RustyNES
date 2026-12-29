@@ -326,6 +326,10 @@ pub fn show(
         |ui| {
             let before = config.netplay.clone();
             body(ui, state, config);
+            // Something else was asked for.
+            if state.request.is_some() {
+                state.problem = None;
+            }
             state.unsaved |= config.netplay != before;
             // Not for every letter typed. Until v3.8.3 nothing here asked for a save, and
             // what was set lasted until the next one somebody else asked for.
@@ -467,7 +471,10 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
         ui.label(egui::RichText::new(crate::t!(NpHostHeading)).strong());
         ui.horizontal(|ui| {
             ui.label(crate::t!(NpLocalPort));
-            ui.add(egui::TextEdit::singleline(&mut state.host_port).desired_width(70.0));
+            let port = egui::TextEdit::singleline(&mut state.host_port).desired_width(70.0);
+            if ui.add(port).changed() {
+                state.problem = None;
+            }
         });
         if state.host_num_players < 2 {
             state.host_num_players = 2;
@@ -537,7 +544,11 @@ fn body(ui: &mut egui::Ui, state: &mut NetplayPanelState, config: &mut crate::co
         // v3.7.0 — through the hosted relay, by match id.
         ui.horizontal(|ui| {
             ui.label(crate::t!(NpEdgeMatch));
-            ui.add(egui::TextEdit::singleline(&mut config.netplay.edge_match).desired_width(120.0));
+            let id = &mut config.netplay.edge_match;
+            let id = ui.add(egui::TextEdit::singleline(id).desired_width(120.0));
+            if id.changed() {
+                state.problem = None;
+            }
             if ui.button(crate::t!(NpEdgeWatch)).clicked() {
                 state.watch(&config.netplay);
             }
@@ -712,6 +723,45 @@ mod tests {
         assert_eq!(s.host_port, "7000");
         assert_eq!(s.join_remote, "1.2.3.4:7000");
         assert_eq!(s.host_num_players, 3);
+    }
+
+    /// What is said of a field goes when the field is edited.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editing_the_field_takes_its_complaint_back() {
+        let ctx = egui::Context::default();
+        let mut config = crate::config::Config::default();
+        let mut s = NetplayPanelState::default();
+        s.seed(7000, "", 2);
+        for problem in [Problem::Port, Problem::MatchId] {
+            let text = |s: &NetplayPanelState, c: &crate::config::Config| match problem {
+                Problem::Port => s.host_port.clone(),
+                Problem::MatchId => c.netplay.edge_match.clone(),
+            };
+            // From field to field, with a letter for each, until it is this one's turn.
+            let edited = (0..60).any(|_| {
+                s.problem = Some(problem);
+                let before = text(&s, &config);
+                let key = egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                for event in [Some(key), Some(egui::Event::Text("1".into())), None] {
+                    let input = egui::RawInput {
+                        events: event.into_iter().collect(),
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| body(ui, &mut s, &mut config));
+                    out.textures_delta.clear();
+                }
+                text(&s, &config) != before
+            });
+            assert!(edited, "{problem:?}: the field was not reached");
+            assert_eq!(s.problem, None);
+        }
     }
 
     /// v3.8.3 — a button that cannot do anything says why, and stops saying it once it

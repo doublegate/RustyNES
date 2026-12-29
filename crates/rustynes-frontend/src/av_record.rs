@@ -690,8 +690,13 @@ impl AvRecorder {
     pub fn push_audio(&mut self, samples: &[f32]) -> Result<(), AvError> {
         // f32le: little-endian IEEE-754, exactly what ffmpeg's `f32le` expects.
         if let Some(audio) = self.audio.as_mut() {
-            for &s in samples {
-                audio.write(&s.to_le_bytes()).map_err(AvError::Sidecar)?;
+            for some in samples.chunks(512) {
+                let mut bytes = [[0; 4]; 512];
+                for (four, s) in bytes.iter_mut().zip(some) {
+                    *four = s.to_le_bytes();
+                }
+                let bytes = bytes[..some.len()].as_flattened();
+                audio.write(bytes).map_err(AvError::Sidecar)?;
             }
         }
         self.samples += samples.len() as u64;
@@ -865,7 +870,7 @@ struct Capture {
     file: Option<io::BufWriter<std::fs::File>>,
     /// The bytes of one frame or sample.
     unit: u64,
-    /// The bytes it was given and, once closed, those it holds.
+    /// The bytes it was given, whether they arrived or not, and once closed those it holds.
     len: u64,
 }
 
@@ -884,9 +889,9 @@ impl Capture {
     /// Append whole frames or samples.
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let file = self.file.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
-        file.write_all(bytes)?;
+        // Before it is tried: one that fails may have put some of it into the file.
         self.len += bytes.len() as u64;
-        Ok(())
+        file.write_all(bytes)
     }
 
     /// Write what is buffered, as far as that goes, and close the file. Where a full disk
@@ -1549,6 +1554,21 @@ mod tests {
                 .starts_with("no thread; what was captured")
         );
         assert_eq!(std::fs::metadata(path).unwrap().len(), FRAME_BYTES as u64);
+    }
+
+    /// Nor one whose very first write failed on the way: some of it may be in the file.
+    #[test]
+    fn a_first_write_that_fails_does_not_make_it_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rec = recorder(&dir.path().join("a.gif"));
+        let video = rec.video.as_mut().unwrap();
+        let path = video.path.clone();
+        std::fs::write(&path, [7; 9]).unwrap();
+        video.file = Some(io::BufWriter::new(std::fs::File::open(&path).unwrap()));
+        assert!(rec.push_video(&vec![0; FRAME_BYTES]).is_err());
+        let why = rec.stop_with("false").unwrap_err().to_string();
+        assert!(why.contains("is kept at"), "{why}");
+        assert!(path.exists());
     }
 
     /// Sound that a picture-only take was given is nothing recorded.

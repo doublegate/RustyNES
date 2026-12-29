@@ -76,8 +76,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Fixed
 
-- **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a movie,
-  a TAStudio project, an HD pack being built or a save would be lost.
+- **Nothing is lost by leaving.** Quitting, closing a game or opening another asks first when a
+  TAStudio project or a save would be lost, and quitting also for a movie or an HD pack being built.
+  Closing a game or opening another ends a movie, which is then offered for saving.
 - **Disk games:** opening the disk that is running no longer brings back an older save.
 - **A/V recordings** no longer share files, end with their game, and are kept when writing or
   encoding fails.

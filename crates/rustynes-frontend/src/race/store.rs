@@ -826,6 +826,7 @@ fn write_run_by(
     record: &str,
     write: impl Fn(&Path, &[u8]) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    let whole = movie.len() as u64;
     let beside = record_path(path);
     clear_way(&beside, MAX_RECORD_BYTES)?;
     let record = marked(&beside, record, MAX_RECORD_BYTES)?;
@@ -835,7 +836,9 @@ fn write_run_by(
         .or_else(|e| {
             // v3.8.3 — the claim is empty. If this is not, the recording is in its place
             // and only the last step failed, which makes sure of that: it was deleted here.
-            if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            if std::fs::symlink_metadata(path)
+                .is_ok_and(|m| m.is_file() && whole > 0 && m.len() == whole)
+            {
                 eprintln!(
                     "rustynes: the run is in {}, but the system did not confirm it: {e}",
                     path.display()
@@ -1319,9 +1322,16 @@ mod tests {
         .expect("it is there");
         assert_eq!(std::fs::read(&path).expect("there"), b"a movie");
         assert!(record_path(&path).exists());
-        let path = dir.path().join("other.rnm");
-        write_run_by(&path, b"a movie", "a record", |_, _| fail()).expect_err("not there");
-        assert!(!path.exists());
+        // Nothing of it, or a part of it, is not the run.
+        for there in [&b""[..], b"a mo"] {
+            let path = dir.path().join("other.rnm");
+            write_run_by(&path, b"a movie", "a record", |at, _| {
+                std::fs::write(at, there)?;
+                fail()
+            })
+            .expect_err("not there");
+            assert!(!path.exists());
+        }
     }
 
     /// Runs `with` while `path` has mode `mode`, unless modes mean nothing here (root).

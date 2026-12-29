@@ -1317,10 +1317,7 @@ pub struct App {
     leaving: Option<leave_ops::Leave>,
     /// v3.8.3 — the player has said to go without saving.
     #[cfg(not(target_arch = "wasm32"))]
-    let_go: bool,
-    /// v3.8.3 — a save that cannot be written was among it.
-    #[cfg(not(target_arch = "wasm32"))]
-    save_let_go: bool,
+    let_go: Option<leave_ops::LetGo>,
     /// v3.8.3 — a finished movie that could not be written.
     #[cfg(not(target_arch = "wasm32"))]
     kept_movies: Vec<rustynes_core::Movie>,
@@ -1782,9 +1779,7 @@ impl App {
             quit_asked: false,
             is_shut_down: false,
             leaving: None,
-            let_go: false,
-            #[cfg(not(target_arch = "wasm32"))]
-            save_let_go: false,
+            let_go: None,
             kept_movies: Vec::new(),
             project_in_file: None,
             auto_paused: false,

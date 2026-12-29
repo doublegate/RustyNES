@@ -39,6 +39,34 @@ pub(super) enum Leave {
     No,
 }
 
+/// What the player has let go of (v3.8.3): the leave they said it for, and what stood on the
+/// list. It is for that leave alone, and [`App::may_leave`] takes it up with every call, so
+/// it cannot be left behind for another one. What was not on the list is asked about.
+pub(super) struct LetGo {
+    leave: Leave,
+    rows: Vec<LeaveRow>,
+}
+
+impl LetGo {
+    /// Whether `row` is something the player has seen on the list. A recording that has got
+    /// longer since is; a shorter one is another.
+    fn covers(&self, row: &LeaveRow) -> bool {
+        use LeaveRow::{Encoding, Movie, Pack, Project, Save};
+        self.rows.iter().any(|seen| match (seen, row) {
+            (Save(_), Save(_)) | (Project, Project) | (Encoding, Encoding) => true,
+            (Pack(seen), Pack(now)) => seen <= now,
+            (
+                Movie { frames: seen, kept },
+                Movie {
+                    frames: now,
+                    kept: which,
+                },
+            ) => kept == which && seen <= now,
+            _ => false,
+        })
+    }
+}
+
 /// The emulation thread runs no frame while this lives. Between the last write of a disk
 /// and the console that was built from it there must not be another write.
 #[must_use = "the game runs on when this is dropped"]
@@ -86,31 +114,35 @@ impl App {
     }
 
     /// Ask, or see that there is nothing to ask.
+    ///
+    /// The game's save is written in any case ([`Self::unfinished`]), also when the player
+    /// has let go of something: the game has run on behind the question, and the same disk
+    /// opened again would come back as it was before that.
     fn may_leave(&mut self, what: &Leave) -> bool {
-        let rows = if self.let_go {
-            // The save is written all the same. The player may have let go of something
-            // else, and the game has run on behind the question: the same disk opened
-            // again would come back as it was before that. If that is what fails now, it
-            // is asked about: it was not on the list.
-            let failed = (*what != Leave::No)
-                .then(|| self.emu.lock().write_save_now())
-                .and_then(Result::err);
-            let new = failed.filter(|_| !self.save_let_go);
-            new.into_iter().map(LeaveRow::Save).collect()
-        } else {
-            self.unfinished(what)
-        };
-        #[cfg(feature = "av-record")]
-        let mut rows = rows;
+        // Whatever was let go of is used up by this, or void: see `LetGo`.
+        let let_go = self.let_go.take().filter(|given| given.leave == *what);
+        let mut rows = self.unfinished(what);
+        // All of it or none: a list of only what is new would be all that the next answer
+        // is for, and what was let go of before would be asked about again after it.
+        if let Some(given) = &let_go
+            && rows.iter().all(|row| given.covers(row))
+        {
+            rows.clear();
+        }
         #[cfg(feature = "av-record")]
         if *what == Leave::Quit {
             // Last, when nothing else can keep the program running: this ends it.
             if rows.is_empty() {
                 self.finish_av_recording();
             }
-            if !self.av_finalize.is_empty() && !self.let_go {
+            if !self.av_finalize.is_empty() {
                 rows.push(LeaveRow::Encoding);
             }
+        }
+        // The one leave that is not over with this call. It ends the program, or waits for
+        // an encode and comes here again.
+        if *what == Leave::Quit && rows.iter().all(|row| *row == LeaveRow::Encoding) {
+            self.let_go = let_go;
         }
         // Without a window there is nobody to answer: what is unsaved is recovered.
         let go = rows.is_empty() || !self.can_ask();
@@ -125,6 +157,8 @@ impl App {
         go
     }
 
+    /// Whether the question can be shown. The overlay draws the shell, this window
+    /// included, and is there as soon as there is a picture to draw it on.
     const fn can_ask(&self) -> bool {
         self.debugger.is_some() || cfg!(test)
     }
@@ -203,13 +237,19 @@ impl App {
     /// Try again what the question is about: something on its list may be done.
     pub(super) fn settle_leaving(&mut self) {
         match self.leaving.take() {
-            None => {}
-            Some(Leave::Quit) => self.ask_to_quit(),
+            None => return,
+            // The event loop comes to it (`about_to_quit`).
+            Some(Leave::Quit) => return self.ask_to_quit(),
             Some(Leave::CloseRom) => self.close_rom(),
             Some(Leave::Open { path, slot }) => self.load_rom_at(&path, slot),
             Some(Leave::No) => {
                 self.may_leave(&Leave::No);
             }
+        }
+        // That was the try, also if it ended before the question: the file was gone.
+        self.let_go = None;
+        if self.leaving.is_none() {
+            self.ui.leave = None;
         }
     }
 
@@ -221,8 +261,7 @@ impl App {
                 self.ui.leave = None;
                 // What it waited for may have ended just now, and asked to quit again.
                 self.quit_asked = false;
-                self.let_go = false;
-                self.save_let_go = false;
+                self.let_go = None;
             }
             LeaveAnswer::GoOn => {
                 if self.leaving == Some(Leave::No) {
@@ -230,15 +269,13 @@ impl App {
                     self.ui
                         .set_status(StatusMessage::info(crate::t!(MovieNotSaved)));
                 }
-                let view = self.ui.leave.as_ref();
-                self.save_let_go |=
-                    view.is_some_and(|v| v.rows.iter().any(|r| matches!(r, LeaveRow::Save(_))));
-                self.let_go = true;
-                let quitting = self.leaving == Some(Leave::Quit);
+                if let (Some(leave), Some(view)) = (&self.leaving, &self.ui.leave) {
+                    self.let_go = Some(LetGo {
+                        leave: leave.clone(),
+                        rows: view.rows.clone(),
+                    });
+                }
                 self.settle_leaving();
-                // For this once. A quit takes it along.
-                self.let_go = quitting;
-                self.save_let_go &= quitting;
             }
             LeaveAnswer::Save(row) => {
                 match row {
@@ -339,7 +376,8 @@ impl App {
         // A race finished since the last redraw is still kept.
         self.race_collect_result();
         self.race_keep_waiting(true);
-        if !self.let_go {
+        // Set here only by a quit the player has let something go for.
+        if self.let_go.is_none() {
             self.recover_unsaved();
         }
         #[cfg(feature = "av-record")]

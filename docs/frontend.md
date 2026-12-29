@@ -3572,6 +3572,11 @@ or the program, goes by itself.
   `about_to_wait` on a quit, and again after `run_app` returned, for winit need not come to
   `about_to_wait` after an exit it was told of elsewhere. If nobody could be asked, an
   unsaved movie, project or HD-pack capture is written to `<data_dir>/recovered/`.
+- **"Go on without saving" is for the leave it was said of** (`LetGo`): that leave and the
+  rows that were on the list. Another leave drops it. If something new is in the way when
+  the leave is tried again, a save that fails only then, the whole list is shown again. Only
+  a quit keeps it beyond that one try, because it ends the program or waits, in sight, for
+  an A/V recording to be finished.
 - F7 and F8 are refused while a movie records, as the menu greys them: they threw the
   recording away.
 

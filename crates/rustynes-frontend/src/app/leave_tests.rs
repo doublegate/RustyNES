@@ -163,7 +163,7 @@ fn the_player_may_stay_or_let_the_save_go() {
     d.app.close_rom();
     d.app.answer_leaving(LeaveAnswer::GoOn);
     assert!(!d.has_game() && d.app.ui.leave.is_none());
-    assert!(!d.app.let_go, "for that once");
+    assert!(d.app.let_go.is_none(), "for that once");
 }
 
 /// Opening the running disk again builds the console from what the game has written by
@@ -446,7 +446,7 @@ fn staying_takes_the_quit_back() {
     d.app.settle_leaving();
     d.app.answer_leaving(LeaveAnswer::Stay);
     assert!(!d.app.about_to_quit(), "it quits all the same");
-    assert!(!d.app.let_go);
+    assert!(d.app.let_go.is_none());
 }
 
 /// Letting go of one thing is not letting go of a save that fails only then.
@@ -461,9 +461,13 @@ fn a_save_that_fails_only_now_is_asked_about() {
     d.block_saves("battery", true);
     d.app.answer_leaving(LeaveAnswer::GoOn);
     assert!(!d.app.about_to_quit(), "the save went without a word");
-    assert!(matches!(d.rows(), [LeaveRow::Save(_)]));
+    // The movie is on the list again: the next answer is for the list as it is read.
+    assert!(matches!(
+        d.rows(),
+        [LeaveRow::Movie { .. }, LeaveRow::Save(_)] | [LeaveRow::Save(_), LeaveRow::Movie { .. }]
+    ));
     d.app.answer_leaving(LeaveAnswer::GoOn);
-    assert!(d.app.about_to_quit());
+    assert!(d.app.about_to_quit(), "it asks for ever: {:?}", d.rows());
 }
 
 /// Two movies of one length are two: the row that is pressed is the one that is saved.
@@ -490,4 +494,162 @@ fn the_movie_that_is_picked_is_the_one_saved() {
     assert_eq!(saved.frames[0].p1, starts[1]);
     assert!(d.app.emu.lock().movie.is_recording(), "the other goes on");
     assert_eq!(d.app.kept_movies.len(), 1);
+}
+
+/// Permission to lose something is for one leave. The quit it was given for does not come
+/// about, because the save fails only then; the player closes the game instead; and what
+/// they do after that is asked about again, and recovered.
+#[test]
+fn permission_does_not_outlive_its_quit() {
+    let mut d = Desk::new();
+    d.play();
+    d.record(4);
+    assert!(!d.quit());
+    d.save_in_game(9);
+    d.block_saves("battery", true);
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    assert!(!d.app.about_to_quit());
+    d.block_saves("battery", false);
+    // The recording is the old game's, and has its own way out.
+    drop(d.app.emu.lock().finish_recording());
+    d.app.close_rom();
+    assert!(!d.has_game());
+    d.play();
+    d.record(5);
+    assert!(!d.quit(), "it quits without a word");
+    assert_eq!(d.rows(), [row(5, None)]);
+    d.app.answer_leaving(LeaveAnswer::Stay);
+    d.app.shut_down();
+    assert_eq!(d.saved("recovered").len(), 1);
+}
+
+/// Nor a try that ends before it comes to the question: the file to open has gone. The game
+/// stays, with its work, and the list of what would be lost does not.
+#[test]
+fn permission_ends_with_an_open_that_fails() {
+    let mut d = Desk::new();
+    d.play();
+    d.record(4);
+    let mut ed =
+        crate::tastudio::TasEditor::new(d.app.emu.lock().nes.as_ref().unwrap(), 1 << 20, 10);
+    ed.stamp_macro(0, &[rustynes_core::FrameInput::default(); 3]);
+    d.app.editor_in_test = Some(ed);
+    let path = d.file("other.nes", &rom(1));
+    d.app.load_rom_at(&path, 0);
+    assert_eq!(d.rows(), [LeaveRow::Project]);
+    std::fs::remove_file(&path).unwrap();
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    assert!(d.has_game());
+    assert!(d.app.ui.leave.is_none(), "its buttons do nothing any more");
+    d.file("other.nes", &rom(1));
+    d.app.load_rom_at(&path, 0);
+    assert_eq!(d.rows(), [LeaveRow::Project], "not asked");
+    std::fs::remove_file(&path).unwrap();
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    d.app.shut_down();
+    assert_eq!(d.saved("recovered").len(), 2, "the movie and the project");
+}
+
+/// The same for every leave, every answer to it and every leave that may follow: one after
+/// those, with work that is not saved, asks.
+#[test]
+fn after_any_answer_a_later_leave_asks_again() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Way {
+        Quit,
+        Close,
+        Open,
+        No,
+    }
+    let project = |d: &mut Desk| {
+        let mut ed =
+            crate::tastudio::TasEditor::new(d.app.emu.lock().nes.as_ref().unwrap(), 1 << 20, 10);
+        ed.stamp_macro(0, &[rustynes_core::FrameInput::default(); 3]);
+        d.app.editor_in_test = Some(ed);
+    };
+    // Returns whether the program ends.
+    let go = |d: &mut Desk, way: Way| -> bool {
+        match way {
+            Way::Quit => return d.quit(),
+            Way::Close => d.app.close_rom(),
+            Way::Open => {
+                let path = d.file("game.nes", &rom(1));
+                d.app.load_rom_at(&path, 0);
+            }
+            Way::No => {}
+        }
+        false
+    };
+    let mut walked = 0;
+    for first in [Way::Quit, Way::Close, Way::Open] {
+        for answer in [LeaveAnswer::GoOn, LeaveAnswer::Stay] {
+            // Whether the save fails between the question and the answer.
+            for fails in [false, true] {
+                for next in [Way::No, Way::Quit, Way::Close, Way::Open] {
+                    for last in [Way::Quit, Way::Close, Way::Open] {
+                        let name = format!("{first:?} {answer:?} {fails} {next:?} {last:?}");
+                        let mut d = Desk::new();
+                        d.play();
+                        project(&mut d);
+                        assert!(!go(&mut d, first), "{name}");
+                        assert_eq!(d.rows(), [LeaveRow::Project], "{name}");
+                        if fails {
+                            d.save_in_game(9);
+                            d.block_saves("battery", true);
+                        }
+                        d.app.answer_leaving(answer.clone());
+                        let ends = d.app.about_to_quit();
+                        if fails {
+                            assert!(!ends, "{name}: the save went without a word");
+                            d.block_saves("battery", false);
+                        }
+                        if ends || go(&mut d, next) {
+                            continue;
+                        }
+                        // A game again, with work that nobody has been asked about.
+                        // A question that stands is not answered: a file is dropped on it.
+                        d.app.editor_in_test = None;
+                        d.play();
+                        project(&mut d);
+                        assert!(!go(&mut d, last), "{name}: it ends");
+                        assert_eq!(d.rows(), [LeaveRow::Project], "{name}: not asked");
+                        walked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(walked > 100, "{walked}");
+}
+
+/// A quit that waits for an encode shows that it does, also after "quit without saving",
+/// and what was let go of is not asked about a second time when it is done.
+#[cfg(feature = "av-record")]
+#[test]
+fn a_quit_waits_for_an_encode_in_sight() {
+    let mut d = Desk::new();
+    d.play();
+    d.record(4);
+    let out = d.dir.path().join("a.gif");
+    let (stop, wait) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        let _ = wait.recv();
+        Ok(crate::av_record::Saved {
+            path: out,
+            lost: None,
+        })
+    });
+    d.app.av_finalize.push(super::AvFinalize {
+        handle,
+        frames: 1,
+        broke_off: None,
+    });
+    assert!(!d.quit());
+    assert_eq!(d.rows(), [row(4, None), LeaveRow::Encoding]);
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    assert!(!d.app.about_to_quit(), "the window would stand still");
+    assert_eq!(d.rows(), [LeaveRow::Encoding]);
+    drop(stop);
+    d.app.poll_av_finalize(true);
+    assert!(d.app.about_to_quit(), "{:?}", d.rows());
 }
