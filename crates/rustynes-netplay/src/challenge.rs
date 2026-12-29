@@ -63,6 +63,16 @@ pub struct Board {
     pub goal: String,
     /// The longest run allowed, in frames.
     pub limit: u32,
+    /// The machine it is run on, as the 32 hex digits its maker's program gave
+    /// (v3.8.3). `rom` leaves the file's header out, and two copies of a game whose
+    /// headers differ make two machines. `None` for a race that does not say.
+    pub machine: Option<String>,
+}
+
+/// Whether `text` can be [`Board::machine`].
+#[must_use]
+pub fn valid_machine(text: &str) -> bool {
+    valid_run_id(text)
 }
 
 /// A race someone made and shared.
@@ -178,6 +188,7 @@ pub fn create_request(
     epoch: u32,
     goal: &str,
     limit: u32,
+    machine: Option<&str>,
 ) -> (String, String) {
     // The caller has checked the goal's grammar; this only keeps the JSON whole
     // whatever it is given.
@@ -191,8 +202,11 @@ pub fn create_request(
         }
         s
     });
+    let machine = machine
+        .filter(|m| valid_machine(m))
+        .map_or_else(String::new, |m| format!(r#","machine":"{m}""#));
     let body = format!(
-        r#"{{"rom":"{}","epoch":{epoch},"goal":"{goal}","limit":{limit}}}"#,
+        r#"{{"rom":"{}","epoch":{epoch},"goal":"{goal}","limit":{limit}{machine}}}"#,
         hex(rom)
     );
     (format!("{base}/challenge/races"), body)
@@ -207,13 +221,15 @@ pub fn race_url(base: &str, id: &str) -> Option<String> {
 /// A result board.
 #[must_use]
 pub fn board_url(base: &str, b: &Board) -> String {
+    let machine = b.machine.as_deref().map(encode);
     format!(
-        "{base}/challenge/results?id={}&rom={}&epoch={}&limit={}&goal={}",
+        "{base}/challenge/results?id={}&rom={}&epoch={}&limit={}&goal={}{}",
         encode(&b.id),
         hex(&b.rom),
         b.epoch,
         b.limit,
-        encode(&b.goal)
+        encode(&b.goal),
+        machine.map_or_else(String::new, |m| format!("&machine={m}"))
     )
 }
 
@@ -396,6 +412,13 @@ pub fn parse_race(body: &str) -> Result<SharedRace, ChallengeError> {
             limit: small("limit")
                 .filter(|l| (1..=MAX_LIMIT_FRAMES).contains(l))
                 .ok_or(ChallengeError::Malformed("no limit"))?,
+            // One that is there and is none is not left out: the race would then seem
+            // to be for any machine.
+            machine: match f.get("machine") {
+                None => None,
+                Some(Json::Str(m)) if valid_machine(m) => Some(m.clone()),
+                Some(_) => return Err(ChallengeError::Malformed("no machine")),
+            },
         },
         seed: f.seed()?,
         closes_at: f.closes_at()?,
@@ -537,13 +560,16 @@ mod fetch {
         epoch: u32,
         goal: &str,
         limit: u32,
+        machine: Option<&str>,
         timeout: Duration,
     ) -> Result<SharedRace, ChallengeError> {
-        let (url, body) = create_request(base, rom, epoch, goal, limit);
+        let (url, body) = create_request(base, rom, epoch, goal, limit, machine);
         let post = Some(("application/json", body.as_bytes()));
         let race = parse_race(&text(&url, post, timeout)?)?;
         let b = &race.board;
-        if (&b.rom, b.epoch, b.goal.as_str(), b.limit) == (rom, epoch, goal, limit) {
+        // A service from before v3.8.3 keeps no machine and says none.
+        let same = b.machine.is_none() || b.machine.as_deref() == machine;
+        if same && (&b.rom, b.epoch, b.goal.as_str(), b.limit) == (rom, epoch, goal, limit) {
             Ok(race)
         } else {
             Err(ChallengeError::Malformed("a different race"))
@@ -615,6 +641,39 @@ mod tests {
             epoch: 13,
             goal: "0xH0015=1_d0xH0015!=1".into(),
             limit: 3600,
+            machine: None,
+        }
+    }
+
+    /// The machine is asked for, sent and read where there is one, and nowhere else: a
+    /// race from before v3.8.3 has none.
+    #[test]
+    fn a_board_says_its_machine() {
+        let mut b = board();
+        assert!(!board_url("https://h", &b).contains("machine"));
+        let print = "0f".repeat(16);
+        b.machine = Some(print.clone());
+        assert!(board_url("https://h", &b).ends_with(&format!("&machine={print}")));
+        assert!(submit_url("https://h", &b, "Ada", 9).contains(&format!("&machine={print}&")));
+        let body = |m| create_request("https://h", &b.rom, 13, "x", 60, m).1;
+        assert!(body(Some(&print)).ends_with(&format!(r#","machine":"{print}"}}"#)));
+        assert!(!body(None).contains("machine"));
+        assert!(
+            !body(Some("\"")).contains("machine"),
+            "nothing but a print goes in"
+        );
+
+        let race = |machine: &str| {
+            parse_race(&format!(
+                r#"{{"id":"r-ABCD2345","seed":"0000000000000007","rom":"{}","epoch":13,"goal":"x","limit":600,"closesAt":5{machine}}}"#,
+                "ab".repeat(32)
+            ))
+        };
+        assert_eq!(race("").expect("old").board.machine, None);
+        let said = race(&format!(r#","machine":"{print}""#)).expect("new");
+        assert_eq!(said.board.machine, Some(print));
+        for bad in ["\"\"", "\"0F\"", "7", "null"] {
+            assert!(race(&format!(r#","machine":{bad}"#)).is_err(), "{bad}");
         }
     }
 
@@ -754,7 +813,7 @@ mod tests {
         assert!(url.ends_with("&name=Ada%20L&frames=90"), "{url}");
         assert_eq!(race_url("https://h", "r-../../x"), None);
         assert_eq!(run_url("https://h", "nope"), None);
-        let (_, body) = create_request("https://h", &b.rom, 13, "a\"b\\", 60);
+        let (_, body) = create_request("https://h", &b.rom, 13, "a\"b\\", 60, None);
         assert!(body.contains(r#""goal":"a\"b\\""#), "{body}");
         assert!(Json::parse(&body).is_some());
     }

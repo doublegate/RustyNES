@@ -1378,7 +1378,12 @@ impl App {
                     Err(e) => return self.race_say(e),
                 };
                 self.race_online_job(move |_| {
-                    run(online::daily(&base, &rom_sha, &goal, limit)?, rom, map)
+                    let print = crate::race::challenge::machine_print(&rom)?;
+                    run(
+                        online::daily(&base, &rom_sha, print, &goal, limit)?,
+                        rom,
+                        map,
+                    )
                 });
             }
             OnlineRequest::Create { goal } => {
@@ -1387,7 +1392,12 @@ impl App {
                     Err(e) => return self.race_say(e),
                 };
                 self.race_online_job(move |_| {
-                    run(online::create(&base, &rom_sha, &goal, limit)?, rom, map)
+                    let print = crate::race::challenge::machine_print(&rom)?;
+                    run(
+                        online::create(&base, &rom_sha, &print, &goal, limit)?,
+                        rom,
+                        map,
+                    )
                 });
             }
             OnlineRequest::Join(id) => {

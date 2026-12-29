@@ -3,13 +3,14 @@
 // Same-seed races and the daily challenge (v3.8.0, T-GHOST-RACE, ADR 0053).
 //
 //   GET  /challenge/daily             today's id, seed and closing time
-//   POST /challenge/races             create a race: {"rom","epoch","goal","limit"}
+//   POST /challenge/races             create a race: {"rom","epoch","goal","limit","machine"}
 //   GET  /challenge/races/<id>        a race someone shared
 //   GET  /challenge/results?<board>   the fastest results of one board
 //   POST /challenge/results?<board>&name=&frames=   submit a run (.rnm body)
 //   GET  /challenge/movies/<result>   one result's run
 //
-// where <board> is id, rom, epoch, goal and limit: two results are only ever
+// where <board> is id, rom, epoch, goal, limit and machine (which may be left
+// out, as every version before v3.8.3 does): two results are only ever
 // listed together when they are runs of the same thing.
 //
 // # What the service checks, and what it cannot
@@ -93,6 +94,8 @@ export const KEEP_MS = 7 * DAY_MS;
 const CHALLENGE_ID = /^(?:d-\d{8}|r-[A-Z2-9]{8})$/;
 const RESULT_ID = /^[0-9a-f]{32}$/;
 const ROM = /^[0-9a-f]{64}$/;
+/** The print of a machine (Challenge::print in race/challenge.rs): a name, not a proof. */
+const MACHINE = /^[0-9a-f]{32}$/;
 /** Printable ASCII without spaces; the client checks the grammar. */
 const GOAL = /^[!-~]{1,256}$/;
 /**
@@ -109,6 +112,10 @@ export interface BoardKey {
   epoch: number;
   goal: string;
   limit: number;
+  /** v3.8.3: which machine it is run on. A ROM's hash leaves its header out, and two
+   * copies with different headers make two machines. Absent in what an older RustyNES
+   * sends, whose races and boards stay as they were. */
+  machine?: string;
 }
 
 export type Refusal = { ok: false; status: number; error: string; retryAfter?: number };
@@ -124,7 +131,7 @@ function int(raw: unknown, min: number, max: number): number | undefined {
   return n >= min && n <= max ? n : undefined;
 }
 
-/** The ROM, epoch, goal and limit of a board, from untrusted values. */
+/** The ROM, epoch, goal, limit and machine of a board, from untrusted values. */
 function parseRules(get: (k: string) => unknown): Omit<BoardKey, "id"> | undefined {
   const rom = get("rom");
   const goal = get("goal");
@@ -133,7 +140,10 @@ function parseRules(get: (k: string) => unknown): Omit<BoardKey, "id"> | undefin
   if (typeof rom !== "string" || !ROM.test(rom)) return undefined;
   if (typeof goal !== "string" || !GOAL.test(goal)) return undefined;
   if (epoch === undefined || limit === undefined) return undefined;
-  return { rom, epoch, goal, limit };
+  const machine = get("machine") ?? undefined;
+  if (machine === undefined) return { rom, epoch, goal, limit };
+  if (typeof machine !== "string" || !MACHINE.test(machine)) return undefined;
+  return { rom, epoch, goal, limit, machine };
 }
 
 /** The movie format this service reads: `MOVIE_FORMAT_VERSION` in movie.rs. */
@@ -323,7 +333,9 @@ function raceId(): string {
   return `r-${[...crypto.getRandomValues(new Uint8Array(8))].map((b) => alphabet[b & 31]).join("")}`;
 }
 
-const boardOf = (k: BoardKey): string => `${k.id} ${k.rom} ${k.epoch} ${k.limit} ${k.goal}`;
+/** A goal has no spaces, so a machine after it cannot be taken for a part of one. */
+const boardOf = (k: BoardKey): string =>
+  `${k.id} ${k.rom} ${k.epoch} ${k.limit} ${k.goal}${k.machine === undefined ? "" : ` ${k.machine}`}`;
 
 interface ChallengeRow extends Record<string, SqlStorageValue> {
   id: string;
@@ -334,6 +346,7 @@ interface ChallengeRow extends Record<string, SqlStorageValue> {
   frames: number | null;
   closes: number;
   salt: string | null;
+  machine: string | null;
 }
 
 interface Place extends Record<string, SqlStorageValue> {
@@ -371,13 +384,16 @@ export class ChallengeBoard {
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS challenges (
          id TEXT PRIMARY KEY, seed TEXT NOT NULL, rom TEXT, epoch INTEGER, goal TEXT, frames INTEGER,
-         closes INTEGER NOT NULL, expires INTEGER NOT NULL, salt TEXT);
+         closes INTEGER NOT NULL, expires INTEGER NOT NULL, salt TEXT, machine TEXT);
        CREATE TABLE IF NOT EXISTS results (
          id TEXT PRIMARY KEY, board TEXT NOT NULL, name TEXT NOT NULL, frames INTEGER NOT NULL,
          at INTEGER NOT NULL, size INTEGER NOT NULL, expires INTEGER NOT NULL, movie BLOB NOT NULL);
        CREATE TABLE IF NOT EXISTS holders (result TEXT PRIMARY KEY, challenge TEXT NOT NULL, who TEXT NOT NULL);
        CREATE INDEX IF NOT EXISTS results_board ON results (board, frames, at);`,
     );
+    // A table from before v3.8.3 has no `machine`. Its races keep none.
+    const known = this.sql.exec("SELECT 1 FROM pragma_table_info('challenges') WHERE name = 'machine'").toArray();
+    if (known.length === 0) this.sql.exec("ALTER TABLE challenges ADD COLUMN machine TEXT");
     // CHALLENGE_HIDDEN: result ids, comma-separated. Deleted, not filtered, so
     // that hiding a run also frees its place and its bytes.
     for (const id of (this.env.CHALLENGE_HIDDEN ?? "").split(",").map((h) => h.trim())) {
@@ -395,7 +411,7 @@ export class ChallengeBoard {
   private find(id: string, now: number): ChallengeRow | undefined {
     return this.sql
       .exec<ChallengeRow>(
-        "SELECT id, seed, rom, epoch, goal, frames, closes, salt FROM challenges WHERE id = ? AND expires > ?",
+        "SELECT id, seed, rom, epoch, goal, frames, closes, salt, machine FROM challenges WHERE id = ? AND expires > ?",
         id,
         now,
       )
@@ -404,7 +420,8 @@ export class ChallengeBoard {
 
   private insert(id: string, rules: Omit<BoardKey, "id"> | undefined, closes: number): void {
     this.sql.exec(
-      "INSERT INTO challenges (id, seed, rom, epoch, goal, frames, closes, expires, salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `INSERT INTO challenges (id, seed, rom, epoch, goal, frames, closes, expires, salt, machine)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       randomHex(8),
       rules?.rom ?? null,
@@ -414,6 +431,7 @@ export class ChallengeBoard {
       closes,
       closes + KEEP_MS,
       randomHex(16),
+      rules?.machine ?? null,
     );
   }
 
@@ -446,7 +464,8 @@ export class ChallengeBoard {
     const r = this.find(id, now);
     if (!r || r.rom === null || r.epoch === null || r.goal === null || r.frames === null) return refuse(404, "unknown");
     const closesAt = Math.floor(r.closes / 1000);
-    return { ok: true, id, seed: r.seed, rom: r.rom, epoch: r.epoch, goal: r.goal, limit: r.frames, closesAt };
+    const race = { id, seed: r.seed, rom: r.rom, epoch: r.epoch, goal: r.goal, limit: r.frames, closesAt };
+    return { ok: true, ...race, ...(r.machine === null ? {} : { machine: r.machine }) };
   }
 
   /** The challenge `key` names, if it exists and (for a race) has these rules. */
@@ -454,7 +473,12 @@ export class ChallengeBoard {
     const r = this.find(key.id, now);
     if (!r) return undefined;
     const open = r.rom === null;
-    const same = r.rom === key.rom && r.epoch === key.epoch && r.goal === key.goal && r.frames === key.limit;
+    const same =
+      r.rom === key.rom &&
+      r.epoch === key.epoch &&
+      r.goal === key.goal &&
+      r.frames === key.limit &&
+      r.machine === (key.machine ?? null);
     return open || same ? r : undefined;
   }
 

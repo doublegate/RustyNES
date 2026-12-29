@@ -178,6 +178,57 @@ describe("shared races", () => {
     }
   });
 
+  it("keeps a race's machine, and the races and boards of versions that name none", async () => {
+    const machine = "0f".repeat(16);
+    const made = await body(await create({ ...RULES, machine }));
+    expect(made).toMatchObject({ ...RULES, machine });
+    expect(await body(await get(`races/${made.id}`))).toMatchObject({ machine });
+    // Its board is asked for with it, and is no other's.
+    for (const rules of [{}, { machine: "1f".repeat(16) }]) {
+      expect((await submit(made.id, 100, { rules })).status).toBe(404);
+      expect((await get("results", { id: made.id, ...RULES, ...rules })).status).toBe(404);
+    }
+    expect((await submit(made.id, 100, { rules: { machine } })).status).toBe(200);
+    expect((await board(made.id, { machine })).results).toHaveLength(1);
+
+    const old = await body(await create(RULES));
+    expect(old).not.toHaveProperty("machine");
+    expect((await submit(old.id, 100)).status).toBe(200);
+    expect((await submit(old.id, 100, { rules: { machine } })).status).toBe(404);
+
+    // The daily has a board for each.
+    const day = await daily();
+    await submit(day, 100);
+    await submit(day, 90, { rules: { machine } });
+    expect((await board(day)).results.map((r: { frames: number }) => r.frames)).toEqual([100]);
+    expect((await board(day, { machine })).results.map((r: { frames: number }) => r.frames)).toEqual([90]);
+
+    for (const bad of ["", "0F".repeat(16), "0f".repeat(15), 7, null]) {
+      const status = (await create({ ...RULES, machine: bad })).status;
+      expect(status, JSON.stringify(bad)).toBe(bad === null ? 200 : 400);
+    }
+  });
+
+  it("adds the machine to a table from before, whose races go on", async () => {
+    const id = "r-OLDRACE2";
+    await runInDurableObject(env.BUDGET.getByName("old-table"), async (_o, state) => {
+      const sql = state.storage.sql;
+      sql.exec(`CREATE TABLE challenges (
+        id TEXT PRIMARY KEY, seed TEXT NOT NULL, rom TEXT, epoch INTEGER, goal TEXT, frames INTEGER,
+        closes INTEGER NOT NULL, expires INTEGER NOT NULL, salt TEXT)`);
+      const now = Date.now();
+      const { rom, epoch, goal, limit } = RULES;
+      sql.exec("INSERT INTO challenges VALUES (?, '07', ?, ?, ?, ?, ?, ?, 's')", id, rom, epoch, goal, limit, now + 1e6, now + 1e7);
+      for (let i = 0; i < 2; i++) {
+        const challenges = new ChallengeBoard(sql, env).open();
+        const race = challenges.race(id, now);
+        expect(race).toMatchObject({ ok: true, ...RULES });
+        expect(race).not.toHaveProperty("machine");
+        expect(challenges.results({ id, ...RULES }, now).ok).toBe(true);
+      }
+    });
+  });
+
   it("refuses a malformed race", async () => {
     for (const bad of [
       "not json",

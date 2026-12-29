@@ -72,9 +72,10 @@ pub(super) fn set_interval(frames: usize) {
 
 /// The largest record read. An hour-long run needs about 200 KiB.
 pub const MAX_RECORD_BYTES: u64 = 1024 * 1024;
-/// The newest format read. A record that names a challenge is of format 2 (v3.8.2), and
-/// any other is written as format 1, which every version reads.
-const RECORD_FORMAT: u32 = 2;
+/// The newest format read. A record that names a challenge with a machine's print is of
+/// format 3 (v3.8.3), one that names another challenge of format 2 (v3.8.2), and any other
+/// is written as format 1, which every version reads.
+const RECORD_FORMAT: u32 = 3;
 
 /// The challenge a run was made in, as far as its recording does not say: that has the
 /// start itself, and the record the goal.
@@ -91,6 +92,9 @@ pub struct RunOf {
     /// `Challenge::closes_at`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closes_at: Option<u64>,
+    /// `Challenge::print`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print: Option<String>,
 }
 
 /// A run's time and checkpoints.
@@ -232,6 +236,9 @@ impl RunRecord {
         if raw.format == 1 && raw.challenge.is_some() {
             return Err("[challenge] needs format = 2".to_string());
         }
+        if raw.format < 3 && raw.challenge.as_ref().is_some_and(|c| c.print.is_some()) {
+            return Err("print needs format = 3".to_string());
+        }
         if raw.interval != interval() {
             return Err("this run record was written by another version".to_string());
         }
@@ -303,7 +310,10 @@ impl RunRecord {
     fn to_toml(&self) -> String {
         let movie_sha256 = self.movie_sha256.expect("the record of a file");
         toml::to_string(&RawRecord {
-            format: if self.challenge.is_some() { 2 } else { 1 },
+            format: self
+                .challenge
+                .as_ref()
+                .map_or(1, |c| if c.print.is_some() { 3 } else { 2 }),
             frames: self.frames,
             goal: self.goal.clone(),
             epoch: self.epoch,
@@ -412,6 +422,7 @@ mod tests {
             epoch: 12,
             limit_frames: 900,
             closes_at: Some(u64::MAX >> 1),
+            print: None,
         });
         assert!(text.contains("format = 1\n"), "as every version reads it");
         let with = of.to_toml();
@@ -432,11 +443,11 @@ mod tests {
             );
         }
         for (from, to, why) in [
-            ("format = 1", "format = 3", "format 3 is not supported"),
+            ("format = 1", "format = 4", "format 4 is not supported"),
             (
                 "format = 1",
-                "format = 3\nnew = 1",
-                "format 3 is not supported",
+                "format = 4\nnew = 1",
+                "format 4 is not supported",
             ),
             ("format = 1", "format = 0", "format 0"),
             ("interval = 30", "interval = 1", "another version"),

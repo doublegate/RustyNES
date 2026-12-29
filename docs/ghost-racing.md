@@ -482,9 +482,13 @@ goes on.
 A challenge also says which machine it is for (since v3.8.2): the region and board that
 the header of your copy of the game gives, and the console's stock options. Someone
 whose copy has another header is told so, with what differs, before anything starts: on
-another board the two of you would not be playing the same game. A challenge file from before v3.8.2, and one from the online
-service, does not say it, and runs as before; a run sent from another board is then
-refused by whoever checks it, with the reason. A file that says it is of `format = 2`,
+another board the two of you would not be playing the same game. A race of the online service says it by a fingerprint of the
+same (since v3.8.3), so somebody who joins with another copy is told before the start, and
+today's challenge has a board for each. A challenge file from before v3.8.2, and an online
+race made by an earlier version or kept by a service that is not updated yet, does not say
+it, and runs as before; a run sent from another board is then
+refused by whoever checks it, with the reason. A file with a fingerprint says `format = 3`,
+which v3.8.2 and earlier do not open. A file that says it is of `format = 2`,
 which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
 the run record of a challenge's run, which names the challenge. An older version does not
 read such a record. Nor does it replace it: v3.8.2 raised the emulation epoch, and only a
