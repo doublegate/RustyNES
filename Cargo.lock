@@ -4755,6 +4755,10 @@ dependencies = [
 [[package]]
 name = "rustynes-gfx-shaders"
 version = "3.8.2"
+dependencies = [
+ "pollster",
+ "wgpu",
+]
 
 [[package]]
 name = "rustynes-hdpack"

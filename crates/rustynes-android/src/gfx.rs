@@ -21,6 +21,7 @@
 
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{AndroidDisplayHandle, HasWindowHandle, RawDisplayHandle};
+use rustynes_gfx_shaders::frame_texture::FrameTexture;
 
 /// NES framebuffer dimensions (must match `rustynes_mobile::{FRAME_WIDTH,_HEIGHT}`).
 const NES_W: u32 = 256;
@@ -54,7 +55,7 @@ pub struct AndroidGfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    nes_texture: wgpu::Texture,
+    nes_texture: FrameTexture,
     /// R16Uint palette-index texture for the Bisqwit NTSC pass (filter 4).
     index_texture: wgpu::Texture,
     uniform_buf: wgpu::Buffer,
@@ -137,8 +138,8 @@ impl AndroidGfx {
             .map_err(|e| format!("request_device: {e}"))?;
 
         let caps = surface.get_capabilities(&adapter);
-        // Match the NES texture format to the surface format so the sRGB round-trip
-        // is identity (the framebuffer is already in the final colour space).
+        // An sRGB surface where there is one. The NES texture is then sRGB too, so the
+        // round-trip is identity (the framebuffer is already in the final colour space).
         let format = caps
             .formats
             .iter()
@@ -160,21 +161,10 @@ impl AndroidGfx {
         };
         surface.configure(&device, &config);
 
-        let nes_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("nes framebuffer"),
-            size: wgpu::Extent3d {
-                width: NES_W,
-                height: NES_H,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let nes_view = nes_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Its format follows from the core's bytes and not from the surface
+        // (`frame_texture`, v3.8.3).
+        let nes_texture = FrameTexture::new(&device, format, NES_W, NES_H);
+        let nes_view = nes_texture.view();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("nes sampler (nearest)"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -538,25 +528,7 @@ impl AndroidGfx {
     }
 
     pub fn render(&mut self) {
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.nes_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &self.frame_buf,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(NES_W * 4),
-                rows_per_image: Some(NES_H),
-            },
-            wgpu::Extent3d {
-                width: NES_W,
-                height: NES_H,
-                depth_or_array_layers: 1,
-            },
-        );
+        self.nes_texture.upload(&self.queue, &self.frame_buf);
 
         // This wgpu returns the `CurrentSurfaceTexture` enum, not a `Result`.
         let frame = match self.surface.get_current_texture() {

@@ -327,6 +327,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 /// stay identical, so editing the model there regenerates this file.
 pub const BISQWIT_WGSL: &str = include_str!("bisqwit.wgsl");
 
+/// The texture the phone renderers put the picture into (v3.8.3).
+#[cfg(feature = "frame-texture")]
+pub mod frame_texture;
+
 // v2.1.9 "Presentation & Signal": the marquee CRT shader stack (B6) + the raw
 // NTSC signal-decode pass (P4) live in their own module + WGSL files so they add
 // atop the ladder above without disturbing it.
