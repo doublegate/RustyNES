@@ -51,7 +51,7 @@ Platform builds (Android sideload, iOS TestFlight, the libretro core), the 265-f
 
 ---
 
-Workspace baseline: edition 2024, Rust **1.100.1**, license **GPL-3.0-only** as a whole, per-file `GPL-3.0-or-later` unless a file says otherwise (ADR 0036, ADR 0054, ADR 0055), author **DoubleGate**. Release history is in `CHANGELOG.md`; the engine-lineage versioning note (why pre-2026-07-03 "v2.0" anchors are not RustyNES releases) is in `docs/agents/release-line.md`.
+Workspace baseline: edition 2024, Rust **1.101.0**, license **GPL-3.0-only** as a whole, per-file `GPL-3.0-or-later` unless a file says otherwise (ADR 0036, ADR 0054, ADR 0055), author **DoubleGate**. Release history is in `CHANGELOG.md`; the engine-lineage versioning note (why pre-2026-07-03 "v2.0" anchors are not RustyNES releases) is in `docs/agents/release-line.md`.
 
 ## Build / test / lint
 
@@ -104,7 +104,7 @@ cargo bench -p rustynes-mappers
 cargo bench -p rustynes-core
 ```
 
-Toolchain is **Rust 1.100.1** pinned in `rust-toolchain.toml`. **The libretro buildbot follows the same pin**: `.gitlab-ci.yml`'s `RUSTUP_TOOLCHAIN` must equal its `channel` (CI's `libretro-cross` job fails otherwise), so move both in one change; history in `docs/agents/build-and-frontend.md`.
+Toolchain is **Rust 1.101.0** pinned in `rust-toolchain.toml`. **The libretro buildbot follows the same pin**: `.gitlab-ci.yml`'s `RUSTUP_TOOLCHAIN` must equal its `channel` (CI's `libretro-cross` job fails otherwise), so move both in one change; history in `docs/agents/build-and-frontend.md`.
 
 On Linux, anything that pulls in `rustynes-frontend` (which `cargo test --workspace` does) needs the wgpu/winit/cpal system deps:
 

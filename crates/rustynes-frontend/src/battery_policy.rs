@@ -15,7 +15,7 @@
 //!
 //! # The three decisions
 //!
-//! 1. **Which cartridges persist at all** — [`persists`](crate::battery_policy::persists): the header's battery
+//! 1. **Which cartridges persist at all** — [`persists`]: the header's battery
 //!    bit AND a non-empty [`rustynes_core::Nes::save_data`]. Keyed on the bit,
 //!    never on `sram()` being non-empty: NROM exposes 8 KiB of work RAM for
 //!    every image, and MMC1 / MMC3 allocate RAM by default, so a volatile
@@ -23,7 +23,7 @@
 //!    on #549). `save_data()`, not `sram()`: on a self-flashable board (GTROM,
 //!    a flashable UNROM 512) the save is the flash image (v2.9.6).
 //! 2. **When a comparison is due** — at most once per
-//!    [`CHECK_PERIOD_FRAMES`](crate::battery_policy::CHECK_PERIOD_FRAMES)
+//!    [`CHECK_PERIOD_FRAMES`]
 //!    produced frames, or at once when forced (unload, ROM switch, exit, and on
 //!    the web a page hide). A game that uses its battery RAM as scratch memory
 //!    then costs one write a second, not sixty.

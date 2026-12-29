@@ -171,7 +171,7 @@ impl Inbox {
     }
 
     /// Whether a Lua stop set requests aside.
-    fn has_deferred(&self) -> bool {
+    const fn has_deferred(&self) -> bool {
         !self.deferred.is_empty()
     }
 

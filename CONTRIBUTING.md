@@ -50,7 +50,7 @@ Areas where help is especially valued:
 
 ### Prerequisites
 
-- **Rust 1.100.1** (pinned in `rust-toolchain.toml`; `rustup` auto-installs it, including the `wasm32-unknown-unknown` and `thumbv7em-none-eabihf` targets).
+- **Rust 1.101.0** (pinned in `rust-toolchain.toml`; `rustup` auto-installs it, including the `wasm32-unknown-unknown` and `thumbv7em-none-eabihf` targets).
 - **Git**.
 - **System libraries** for the `winit` + `wgpu` + `cpal` frontend.
 
@@ -134,7 +134,7 @@ forbids, so a flaky test is a bug to fix, not to retry.
 
 - **Format:** `cargo fmt` (rustfmt defaults).
 - **Lint:** pass `cargo clippy --workspace --all-targets -- -D warnings` with no warnings.
-- **Edition:** Rust 2024. **Toolchain:** 1.100.1 (pinned in `rust-toolchain.toml`). **MSRV:** 1.100 for every crate. The libretro buildbot uses the same toolchain (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`), and CI fails if the two ever differ, so move both in one change.
+- **Edition:** Rust 2024. **Toolchain:** 1.101.0 (pinned in `rust-toolchain.toml`). **MSRV:** 1.101 for every crate. The libretro buildbot uses the same toolchain (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`), and CI fails if the two ever differ, so move both in one change.
 - The chip stack (`rustynes-{cpu,ppu,apu,mappers,core}`) is `#![no_std]` + `extern crate alloc;`. `unsafe` is only permitted at OS and foreign-language boundaries: `rustynes-frontend` (OS shared memory, thread priority, process environment), `rustynes-cheevos` (rcheevos FFI), `rustynes-libretro` (the libretro C API), `rustynes-android` (JNI and the Android surface), `rustynes-ios` (the C ABI Swift calls, Metal), `rustynes-cosim` (outside the workspace; the C ABI an HDL testbench calls), and the one `lua-debug`-gated block in `rustynes-script` that loads Lua's `debug` library for the DAP debugger (ADR 0052). Every site **must** carry a `// SAFETY:` comment explaining the invariant.
 - No emojis in code, comments, or commits (project policy).
 

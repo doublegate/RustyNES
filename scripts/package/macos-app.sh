@@ -101,6 +101,13 @@ PLIST
 
 if [ "$(uname -s)" = Darwin ]; then
   plutil -lint "$app/Contents/Info.plist"
+  # The SDK of the build image does not decide the oldest macOS the program starts on;
+  # its own load command does, and it has to agree with the plist above.
+  minos="$(otool -l "$bin" | awk '$1 == "minos" && !seen { print $2; seen = 1 }')"
+  if [ "$minos" != 11.0 ]; then
+    echo "macos-app.sh: $bin asks for macOS '$minos', and Info.plist says 11.0" >&2
+    exit 1
+  fi
   codesign --force --sign - "$app"
   codesign --verify --strict --verbose=2 "$app"
 else

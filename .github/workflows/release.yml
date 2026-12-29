@@ -129,10 +129,11 @@ jobs:
           # a shrinking cohort, the release matrix ships aarch64 macOS only;
           # Intel-Mac users build from source (`cargo build --release -p
           # rustynes-frontend`). See docs/adr/0009-drop-x86_64-darwin-release-target.md.
-          # v3.0.1: macos-14 is deprecated (runner-images#13518: brownouts
-          # from 2026-10-05, unsupported from 2026-11-02); macos-15 is the
-          # next Apple-silicon image, still aarch64.
-          - os: macos-15
+          # v3.8.3: macos-26, the image `macos-latest` has named for the tests
+          # and the iOS build already (macos-15 since v3.0.1). Still aarch64.
+          # It links against the macOS 26 SDK; the app keeps running from
+          # macOS 11.0 (rustc's default for the target, and the Info.plist).
+          - os: macos-26
             target: aarch64-apple-darwin
             archive_ext: tar.gz
             bin_name: rustynes

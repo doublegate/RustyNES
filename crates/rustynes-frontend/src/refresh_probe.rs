@@ -24,7 +24,7 @@
 //! beating against each other, with duplicates and drops accruing at the same
 //! time — the signature of a phase beat rather than a shortfall of work.
 //!
-//! This module removes the second failure mode: [`best_divisor`](crate::refresh_probe::best_divisor)
+//! This module removes the second failure mode: [`best_divisor`]
 //! finds the
 //! integer `N` with `refresh / N` closest to the console rate, so a 120 Hz
 //! panel locks at `N = 2` and a 144 Hz panel is honestly rejected rather than
@@ -33,7 +33,7 @@
 //!
 //! # A note on where the refresh figure may come from
 //!
-//! [`estimate_hz_from_intervals`](crate::refresh_probe::estimate_hz_from_intervals)
+//! [`estimate_hz_from_intervals`]
 //! deliberately takes a plain slice of periods
 //! and does not care who produced them. It originally served a redraw-interval
 //! probe, which was **removed** in v2.3.3: a redraw interval measures the

@@ -264,13 +264,13 @@ impl HistoryViewer {
 
     /// Number of recorded input frames.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.inputs.len()
     }
 
     /// `true` if nothing has been recorded.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.inputs.is_empty()
     }
 
@@ -305,7 +305,7 @@ impl HistoryViewer {
 
     /// Number of start-anchors retained.
     #[must_use]
-    pub fn anchor_count(&self) -> usize {
+    pub const fn anchor_count(&self) -> usize {
         self.anchors.len()
     }
 

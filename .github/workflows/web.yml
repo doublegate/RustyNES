@@ -132,7 +132,7 @@ env:
   # wasm and its JS glue by their own contents (two hashes where 0.21 used
   # one). sw.js recognises the hashed names, and the step after the size
   # budget checks that it still does.
-  TRUNK_VERSION: "0.22.2"
+  TRUNK_VERSION: "0.22.3"
   # Repository ("project") Pages serve under /<repo>/, so every asset
   # URL trunk emits must be prefixed. Overrides Trunk.toml's local "/"
   # without editing it (local `trunk serve` stays root-mounted).

@@ -123,6 +123,7 @@ class Faults:
 
     down: bool = False  # closes every connection
     no_wasm: bool = False
+    wasm_delay: float = 0.0  # seconds before the wasm is sent
     no_script: bool = False
     no_index: bool = False  # index.html by its own name, not as the bare address
     index_status: int = 200  # the same
@@ -234,6 +235,8 @@ class Site:
                     self.close_connection = True
                     self.connection.close()
                     return
+                if path.endswith(".wasm"):
+                    time.sleep(f.wasm_delay)
                 if path.endswith(".wasm") and (odd := f.next_odd_wasm()):
                     self.reply(odd["status"], {"Content-Type": odd["type"]}, odd.get("body", b""))
                     return

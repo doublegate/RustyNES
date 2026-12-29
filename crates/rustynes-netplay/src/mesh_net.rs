@@ -546,13 +546,13 @@ impl MeshHost {
 
     /// How many joiners have been adopted so far.
     #[must_use]
-    pub fn joiners_ready(&self) -> usize {
+    pub const fn joiners_ready(&self) -> usize {
         self.joiners.len()
     }
 
     /// `true` once every expected joiner has been adopted.
     #[must_use]
-    pub fn roster_full(&self) -> bool {
+    pub const fn roster_full(&self) -> bool {
         self.joiners.len() + 1 >= self.num_players as usize
     }
 

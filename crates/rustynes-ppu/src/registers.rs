@@ -32,7 +32,7 @@ bitflags! {
     /// `$2001` PPUMASK.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct PpuMask: u8 {
-        /// Bit 0 — greyscale (output ANDed with `$30`).
+        /// Bit 0 — greyscale (output masked with `$30`).
         const GREYSCALE         = 0b0000_0001;
         /// Bit 1 — show BG in leftmost 8 pixels.
         const SHOW_BG_LEFT      = 0b0000_0010;

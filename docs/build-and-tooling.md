@@ -5,8 +5,8 @@
 ## Toolchain
 
 - **Rust edition**: 2024.
-- **MSRV (minimum supported Rust version)**: 1.100, the pinned toolchain, for every crate. The libretro buildbot builds on the same toolchain (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`, which CI's `libretro-cross` checks against `rust-toolchain.toml`); v3.0.1 held its seven crates at 1.96 for one day, until a test pipeline showed the build image no longer passed `-C ar`. (History: 1.86 until v1.3.0 "Bedrock", which moved to 1.96 for the edition-2024 + egui 0.34.3 / wgpu 29 / rfd 0.17.2 dependency tier; 1.96 until v3.0.1; 1.99 until v3.7.1.)
-- **Channel**: the pinned `1.100.1` stable release — *not* a floating `stable`. `rust-toolchain.toml` is the single source of truth: every GitHub Actions job resolves its toolchain from that file (`.github/actions/rust-setup` parses the `channel` and fails closed if it cannot), and local builds pick it up automatically as a directory override. **The libretro buildbot uses the same toolchain**: `RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml` (which outranks the file) must equal the pin, and CI's `libretro-cross` job fails if the two differ, so a pin move edits both files in one change. There is no `toolchain:` version literal anywhere in `.github/`. (Until v3.0.1 the buildbot was a 1.96.0 exception, because its build image passed `-C ar`, a hard error from Rust 1.97; the image dropped the flag on 2026-09-03, and `rust-toolchain.toml` keeps the two-line fix should it return.)
+- **MSRV (minimum supported Rust version)**: 1.101, the pinned toolchain, for every crate. The libretro buildbot builds on the same toolchain (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`, which CI's `libretro-cross` checks against `rust-toolchain.toml`); v3.0.1 held its seven crates at 1.96 for one day, until a test pipeline showed the build image no longer passed `-C ar`. (History: 1.86 until v1.3.0 "Bedrock", which moved to 1.96 for the edition-2024 + egui 0.34.3 / wgpu 29 / rfd 0.17.2 dependency tier; 1.96 until v3.0.1; 1.99 until v3.7.1.)
+- **Channel**: the pinned `1.101.0` stable release — *not* a floating `stable`. `rust-toolchain.toml` is the single source of truth: every GitHub Actions job resolves its toolchain from that file (`.github/actions/rust-setup` parses the `channel` and fails closed if it cannot), and local builds pick it up automatically as a directory override. **The libretro buildbot uses the same toolchain**: `RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml` (which outranks the file) must equal the pin, and CI's `libretro-cross` job fails if the two differ, so a pin move edits both files in one change. There is no `toolchain:` version literal anywhere in `.github/`. (Until v3.0.1 the buildbot was a 1.96.0 exception, because its build image passed `-C ar`, a hard error from Rust 1.97; the image dropped the flag on 2026-09-03, and `rust-toolchain.toml` keeps the two-line fix should it return.)
 - **Nightly** is used for exactly one thing: `cargo fuzz`, which requires it for the sanitizer flags it threads through `rustc` (`cargo +nightly fuzz run <target>` — see `fuzz/README.md`). CI's `fuzz` job builds the 11 targets with nightly and runs each for a fixed number of inputs from a fixed seed; the fuzz crate is its own workspace, so the pin does not apply to it. No build, test, lint, docs, release, or packaging path uses nightly. (`toolchain-canary.yml` also builds the workspace on current stable and beta once a week, as an early warning and not a gate.)
 - **Targets supported**: `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`. Tier 2: `aarch64-unknown-linux-gnu`. Cross-compile targets declared in `rust-toolchain.toml` (auto-installed): `thumbv7em-none-eabihf` (the `no_std` chip-stack gate) and `wasm32-unknown-unknown` (browser). Android arm64/arm/x86_64 via `cargo ndk` (arm64 and x86_64 by default; see `docs/android.md`). iOS `aarch64-apple-ios` and the Simulator targets via `scripts/build-ios-xcframework.sh` (`docs/ios.md`). The libretro core's targets are the buildbot's (`.gitlab-ci.yml`, `docs/libretro/architecture.md`). The `x86_64-apple-darwin` release target was retired (ADR 0009).
 
@@ -17,7 +17,7 @@ workspace member):
 
 ```text
 Cargo.toml                  # workspace manifest (default member: rustynes-libretro)
-rust-toolchain.toml         # pin 1.100.1 stable + thumbv7em + wasm32 targets
+rust-toolchain.toml         # pin 1.101.0 stable + thumbv7em + wasm32 targets
 crates/
 ├── rustynes-core/               # public re-exports + Nes facade + scheduler + save state
 ├── rustynes-cpu/                # 2A03 CPU
@@ -163,7 +163,7 @@ See `Cargo.toml` files per crate. Key choices:
 - **`thiserror`** 2.x for typed error enums. Derives `core::error::Error` (Rust 1.81+) — works in `no_std`. Workspace pin: `default-features = false` so the chip stack stays no_std-clean; `rustynes-frontend` and `rustynes-core`'s `std` feature opt back in to `thiserror/std`.
 - **`libm`** 0.2 (no_std soft-float math) — pulled by `rustynes-apu` for `expf` when the `rustynes-apu/std` feature is off.
 - **`serde`** (optional, behind `rustynes-core`'s `serde` feature). Save states are the core's own `.rns` section container, not a serde format.
-- **`lz4_flex`** 0.14 (save-state / rewind delta compression).
+- **`lz4_flex`** 1.0 (compresses the rewind history in memory; no file format holds its output).
 - **`winit`** 0.30 + **`wgpu`** 30 + **`naga`** 30 + **`cpal`** 0.18 + **`egui`** / **`egui-wgpu`** 0.38 + **`rfd`** 0.18 + **`gilrs`** 0.11 for the frontend (versions as `Cargo.toml` declares them at v3.8.0).
 - **`mlua`** 0.12 (vendored Lua 5.4, native scripting) / **`piccolo`** 0.3.3 (pure-Rust wasm Lua backend, ADR 0012) — mutually exclusive.
 - **`zip`** 9, **`sha1`** / **`md-5`** 0.11 (movie / interchange hashing).
@@ -210,7 +210,7 @@ cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-feature
 - `actions/rust-setup/action.yml` — shared composite action (toolchain +
   Linux wgpu/winit/cpal deps + cargo cache) used by the Rust workflows, so
   the setup steps + the apt package list live in exactly one place.
-- `workflows/ci.yml` — lint (fmt + clippy + rustdoc on the pinned 1.100.1
+- `workflows/ci.yml` — lint (fmt + clippy + rustdoc on the pinned 1.101.0
   toolchain, so the gate matches local) + the cross-platform test matrix +
   test-roms + no_std + wasm32 clippy + the frame-time bench gate (an
   absolute 10 ms ceiling and a same-runner base-vs-HEAD A/B that fails above

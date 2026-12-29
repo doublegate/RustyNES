@@ -34,8 +34,8 @@ port = 8081
 # LIBRARY version resolved in Cargo.lock exactly — the CLI and the
 # library are released in lockstep and version-check each other.
 # Check with `grep -A1 'name = "wasm-bindgen"' Cargo.lock`.
-wasm_bindgen = "0.2.130"
-# Built with trunk 0.22.2 (`TRUNK_VERSION` in .github/workflows/web.yml; move
+wasm_bindgen = "0.2.131"
+# Built with trunk 0.22.3 (`TRUNK_VERSION` in .github/workflows/web.yml; move
 # both together). v3.0.1: wasm-opt (binaryen) pinned too. Unset, trunk 0.21.14
 # fell back to its built-in default (`version_123`, about two years old), so the optimiser
 # that shapes the shipped demo was whatever that trunk release happened to
